@@ -120,14 +120,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut NewT
                 ui.text_edit_singleline(&mut d.number).labelled_by(l.id);
                 if ui.button("…").clicked() {
                     match state.parts_database() {
-                        Ok(_) => {
-                            d.chooser = Some(Box::new(PartsEditor {
-                                read_only: true,
-                                choosing: true,
-                                prop_tree: true,
-                                ..Default::default()
-                            }))
-                        }
+                        Ok(_) => d.chooser = Some(Box::new(PartsEditor::chooser())),
                         Err(e) => d.error = Some(e),
                     }
                 }

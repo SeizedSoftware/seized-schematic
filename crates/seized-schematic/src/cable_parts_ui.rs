@@ -255,7 +255,8 @@ impl AppState {
 
     /// Gives the cable of DT `dt` part `number` (`variant`) as its main cable part (CAB-028
     /// part number cell, CAB-030 Type "…"): its first cable part replaced, type and number of
-    /// connections overwritten without asking, the part stored.
+    /// connections overwritten without asking, the part stored. A conduit or line takes the
+    /// part's technical data (FLU-033).
     pub fn set_cable_part(&mut self, dt: &str, number: &str, variant: &str) -> Result<(), String> {
         let cable = self.cable_named(dt).ok_or("The cable no longer exists")?;
         let central = self.parts_database()?.session.doc.clone();
@@ -265,24 +266,36 @@ impl AppState {
         let main = cable.main(doc).ok_or("The cable has no main function")?;
         let mut rows = pr::rows(doc, main);
         let row = pr::Row::new(number, variant);
-        match main_part_row(doc, &central, &rows) {
+        let conduit = doc.get(main).is_some_and(cb::is_conduit);
+        // A conduit's or line's parts are of no cable group: its first is the main one.
+        let replaced = if conduit {
+            (!rows.is_empty()).then_some(0)
+        } else {
+            main_part_row(doc, &central, &rows)
+        };
+        match replaced {
             Some(k) => rows[k] = row,
             None => rows.insert(0, row),
         }
         let mut changes = self.store_missing_parts(&[(number.into(), variant.into())])?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         changes.extend(pr::set_rows(doc, main, &rows)?);
-        let facts = cp::Facts::of(&central, part);
-        changes.push(Change::set(
-            main,
-            cb::TYPE_KEY,
-            Value::Text(facts.cable_type),
-        ));
-        changes.push(Change::set(
-            main,
-            cb::CONNECTIONS_KEY,
-            Value::Text(facts.conductors.to_string()),
-        ));
+        let line = doc.get(main).ok_or("The cable has no main function")?;
+        if conduit {
+            changes.extend(seized_core::fluid_parts::conduit_data(&central, line, part));
+        } else {
+            let facts = cp::Facts::of(&central, part);
+            changes.push(Change::set(
+                main,
+                cb::TYPE_KEY,
+                Value::Text(facts.cable_type),
+            ));
+            changes.push(Change::set(
+                main,
+                cb::CONNECTIONS_KEY,
+                Value::Text(facts.conductors.to_string()),
+            ));
+        }
         let p = self.project.as_mut().ok_or("no project is open")?;
         p.session
             .commit("Part selection", changes)

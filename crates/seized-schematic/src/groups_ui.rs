@@ -95,7 +95,7 @@ impl AppState {
             .flat_map(|u| groups::members(doc, *u))
             .collect();
         groups::check_device_group(doc, &elements)?;
-        let (_, changes) = groups::device_group(page, &units);
+        let (_, changes) = groups::device_group(doc, page, &units);
         let label = self.i18n.tr("Group as device").to_string();
         self.commit_on_page(page, label, changes)
     }

@@ -5,7 +5,6 @@
 use crate::command::Change;
 use crate::device_tag::Completion;
 use crate::form_fill::Record;
-use crate::format::Choice;
 use crate::function::{self, Function};
 use crate::object::{Document, Object, ObjectId};
 use crate::panel_layout as pl;

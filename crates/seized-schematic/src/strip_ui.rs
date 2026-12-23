@@ -412,12 +412,7 @@ impl AppState {
                     return Err("Select a terminal".into());
                 }
                 self.parts_database()?;
-                d.accessory_chooser = Some(Box::new(crate::parts_editor::PartsEditor {
-                    read_only: true,
-                    choosing: true,
-                    prop_tree: true,
-                    ..Default::default()
-                }));
+                d.accessory_chooser = Some(Box::new(crate::parts_editor::PartsEditor::chooser()));
                 Ok(())
             }
             Command::DeleteAccessories => {

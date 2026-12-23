@@ -27,6 +27,8 @@ pub const SCHEMES_SETTING: &str = "project.numbering.connections.schemes";
 pub const CURRENT_SETTING: &str = "project.numbering.connections.current";
 /// The scheme every project has.
 pub const DEFAULT_SCHEME: &str = "Default";
+/// The delivered scheme of ISO 1219-2 line IDs.
+pub const LINE_ID_SCHEME: &str = "Line IDs (ISO 1219-2)";
 /// What a definition point shows before its connection has a designation (NUM-004).
 pub const UNDEFINED: &str = "????";
 /// The flag "manually set" of a definition point (NUM-004, NUM-016).
@@ -70,12 +72,39 @@ impl Default for Scheme {
     }
 }
 
-/// The schemes of the project, with the default unless it redefines it.
+impl Scheme {
+    /// FLU-028: the line IDs of ISO 1219-2 for the connections of the fluid trades. The size
+    /// is each connection's own, the number its net's: a line keeps it through its branches.
+    fn line_ids() -> Scheme {
+        Scheme {
+            filter: Filter {
+                trades: vec![crate::trade::Trade::FluidPower],
+                ..Filter::default()
+            },
+            groups: vec![FormatGroup {
+                extent: Extent::Net,
+                elements: vec![
+                    Element::Counter(Counter::default()),
+                    Element::Separator { text: "-".into() },
+                    Element::LineSize { individual: true },
+                ],
+                ..FormatGroup::default()
+            }],
+            ..Scheme::default()
+        }
+    }
+}
+
+/// The schemes of the project, with the delivered ones unless it redefines them.
 pub fn schemes(s: &crate::settings::Settings) -> Schemes<Scheme> {
     let mut v: Schemes<Scheme> = crate::numbering::read_schemes(&s.text(SCHEMES_SETTING));
     v.entry(DEFAULT_SCHEME.to_string()).or_insert(Named {
         description: "A counter per connection".into(),
         value: Scheme::default(),
+    });
+    v.entry(LINE_ID_SCHEME.to_string()).or_insert(Named {
+        description: "Fluid lines: line number and size, such as 1-Ø30x5".into(),
+        value: Scheme::line_ids(),
     });
     v
 }
@@ -102,12 +131,24 @@ pub struct Filter {
     /// Connection function definitions left out (wildcards allowed).
     #[serde(default)]
     pub excluded_definitions: Vec<String>,
+    /// The trades whose connections are taken (FLU-028); empty: every one.
+    #[serde(default)]
+    pub trades: Vec<crate::trade::Trade>,
+}
+
+/// Whether connection `c` belongs to one of `trades`, or `trades` names none.
+fn of_trades(trades: &[crate::trade::Trade], c: &Object) -> bool {
+    let trade = crate::fluid_line::trade_of(c);
+    trades.is_empty() || trades.iter().any(|t| t.includes(trade))
 }
 
 impl Filter {
     pub fn passes(&self, c: &Object) -> bool {
         let potential = crate::potential::potential_type(c);
         if self.excluded_potentials.contains(&potential) {
+            return false;
+        }
+        if !of_trades(&self.trades, c) {
             return false;
         }
         let def = c.text(connection::DEFINITION_KEY);
@@ -417,6 +458,12 @@ pub enum Element {
         individual: bool,
     },
     Counter(Counter),
+    /// The size of a fluid line as ISO 1219-2 writes it, `Ø30x5` (FLU-028); without one the
+    /// separator before it is left out too.
+    LineSize {
+        #[serde(default)]
+        individual: bool,
+    },
     Separator {
         text: String,
     },
@@ -442,6 +489,7 @@ impl Element {
             Element::Row { .. } => "R".into(),
             Element::Counter(c) if c.subcounter => "Cs".into(),
             Element::Counter(_) => "C".into(),
+            Element::LineSize { .. } => "Ø".into(),
             Element::Separator { text } => text.clone(),
         }
     }
@@ -1289,6 +1337,11 @@ fn element_value(doc: &Document, item: &Item, e: &Element) -> String {
             .map(|(p, at)| padding.apply(&crate::plot_frame::row_at(doc, p, at.y)))
             .unwrap_or_default(),
         Element::Counter(_) => String::new(),
+        Element::LineSize { .. } => doc
+            .get(item.id)
+            .and_then(crate::line_id::LineSize::of)
+            .map(|size| size.to_string())
+            .unwrap_or_default(),
         Element::Separator { text } => text.clone(),
     }
 }
@@ -1298,7 +1351,8 @@ fn individual(e: &Element) -> bool {
         Element::Property { individual, .. }
         | Element::Page { individual, .. }
         | Element::Column { individual, .. }
-        | Element::Row { individual, .. } => *individual,
+        | Element::Row { individual, .. }
+        | Element::LineSize { individual } => *individual,
         _ => false,
     }
 }
@@ -1378,7 +1432,9 @@ fn compose(doc: &Document, item: &Item, first: &Item, elements: &[Element], n: C
     } = n;
     let mut parts: Vec<String> = Vec::new();
     let mut skip_next_separator = false;
+    let mut previous = None;
     for e in elements {
+        let previous = previous.replace(e);
         let text = match e {
             Element::Counter(c) => {
                 let (n, is_first) = if c.subcounter {
@@ -1412,6 +1468,14 @@ fn compose(doc: &Document, item: &Item, first: &Item, elements: &[Element], n: C
                 }
                 v
             }
+            Element::LineSize { .. } => {
+                let source = if individual(e) { item } else { first };
+                let size = element_value(doc, source, e);
+                if size.is_empty() && matches!(previous, Some(Element::Separator { .. })) {
+                    parts.pop();
+                }
+                size
+            }
             _ => {
                 let source = if individual(e) { item } else { first };
                 element_value(doc, source, e)
@@ -1439,13 +1503,7 @@ pub fn designate(
     let index: HashMap<ObjectId, usize> =
         items.iter().enumerate().map(|(k, i)| (i.id, k)).collect();
     // FLU-028: only the connections of the trades asked for.
-    let of_trade = |id: ObjectId| {
-        options.trades.is_empty()
-            || doc.get(id).is_some_and(|o| {
-                let t = crate::fluid_line::trade_of(o);
-                options.trades.iter().any(|x| x.includes(t))
-            })
-    };
+    let of_trade = |id: ObjectId| doc.get(id).is_some_and(|o| of_trades(&options.trades, o));
     let chosen: BTreeSet<usize> = selected
         .iter()
         .filter(|i| of_trade(i.id))
@@ -2803,15 +2861,40 @@ mod tests {
     }
 
     #[test]
+    fn fluid_lines_get_line_ids_of_their_size() {
+        // FLU-028: the ISO 1219-2 scheme numbers fluid lines only, with each line's size.
+        use crate::trade::Trade;
+        let (mut s, p) = setup(1);
+        let hydraulic = column(&mut s, p[0], 20.0, 200.0, 2);
+        let bare = column(&mut s, p[0], 50.0, 200.0, 2);
+        column(&mut s, p[0], 80.0, 200.0, 2);
+        trade(&mut s, &hydraulic, Trade::Hydraulics);
+        trade(&mut s, &bare, Trade::Pneumatics);
+        s.connections.trade_defaults = vec![(
+            Trade::Hydraulics,
+            crate::connection_data::Defaults {
+                values: vec![(cd::CROSS_SECTION_KEY, Value::Text("30 x 5".into()))],
+            },
+        )];
+        trade(&mut s, &hydraulic, Trade::Hydraulics);
+        let settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let (_, sc) = super::scheme(&settings, Some(LINE_ID_SCHEME));
+        let mut got = run_designate(&mut s, &sc, &Options::default());
+        got.sort();
+        assert_eq!(got, ["1-Ø30x5", "2"]);
+    }
+
+    #[test]
     fn unmarked_pneumatic_connections_are_tubes_and_reservoir_lines_light_blue() {
         // FLU-029 acceptance: the pneumatic default "tube"; FLU-031 acceptance: both ends
         // reservoir: the reservoir line layer.
         use crate::point_logic::{PointKind, Port};
         use crate::trade::Trade;
         let (mut s, p) = setup(1);
-        s.connections.fluid_definitions = vec![
-            (Trade::Pneumatics, crate::fluid_line::definition_key("tube")),
-            (Trade::Hydraulics, crate::fluid_line::definition_key("pipe")),
+        s.connections.trade_defaults = vec![
+            (Trade::Pneumatics, crate::fluid_line::line_default("tube")),
+            (Trade::Hydraulics, crate::fluid_line::line_default("pipe")),
         ];
         let ids = column(&mut s, p[0], 20.0, 200.0, 2);
         trade(&mut s, &ids, Trade::Pneumatics);

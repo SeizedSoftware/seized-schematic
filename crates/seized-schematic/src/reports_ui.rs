@@ -1196,17 +1196,47 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
             .response
             .labelled_by(l.id);
         ui.end_row();
+        // FLU-038: the delivered schemes of the type fill in the filter, sorting and page
+        // break below.
+        let schemes = seized_core::fluid_schemes::reports(&n.report_type);
+        if !schemes.is_empty() {
+            let l = ui.label(i.tr("Scheme"));
+            let current = schemes
+                .iter()
+                .find(|(_, s)| *s == n.settings)
+                .map_or("(none)", |(name, _)| *name);
+            egui::ComboBox::from_id_salt("new_report_scheme")
+                .selected_text(i.tr(current))
+                .show_ui(ui, |ui| {
+                    for (name, settings) in &schemes {
+                        if ui.selectable_label(*name == current, i.tr(name)).clicked() {
+                            n.settings = settings.clone();
+                            state.report_filter_name = None;
+                        }
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            ui.end_row();
+        }
         // RPT-024: a filter scheme of the parts data.
         let l = ui.label(i.tr("Filter"));
         let mut chosen = state.report_filter_name.clone().unwrap_or_default();
         egui::ComboBox::from_id_salt("new_report_filter")
-            .selected_text(if chosen.is_empty() {
-                i.tr("Not activated").to_string()
-            } else {
+            .selected_text(if !chosen.is_empty() {
                 chosen.clone()
+            } else if n.settings.filter.is_some() {
+                i.tr("(as set)").to_string()
+            } else {
+                i.tr("Not activated").to_string()
             })
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut chosen, String::new(), i.tr("Not activated"));
+                if ui
+                    .selectable_value(&mut chosen, String::new(), i.tr("Not activated"))
+                    .clicked()
+                {
+                    n.settings.filter = None;
+                }
                 for name in state.parts_filter.schemes.names() {
                     ui.selectable_value(&mut chosen, name.to_string(), name);
                 }

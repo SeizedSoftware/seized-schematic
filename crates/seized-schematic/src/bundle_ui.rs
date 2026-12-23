@@ -1,14 +1,19 @@
 //! Bundle connection points in the editor (T7.6, ADR-0107; spec FLU-007, CON-015): placing
-//! them one per click, turned by Ctrl and mouse movement, from the insert center's special
-//! symbols or their command; their designation is edited in the properties.
+//! them one per click, turned by Ctrl and mouse movement, from the ribbon's gallery,
+//! the insert center's special symbols or their command; and their properties dialog.
 
+use eframe::egui;
 use seized_core::action::{ActionContext, ActionError, ActionRegistry, Param};
-use seized_core::bundle;
-use seized_core::object::ObjectId;
+use seized_core::bundle::{self, Overwrite};
+use seized_core::command::Change;
+use seized_core::format::Choice;
+use seized_core::object::{Object, ObjectId};
 use seized_core::symbol::{Direction, VariantName};
+use seized_core::value::Value;
 use seized_geom::Point;
 
-use crate::state::AppState;
+use crate::i18n::I18n;
+use crate::state::{AppState, Dialog};
 use crate::tools::Tool;
 
 impl AppState {
@@ -136,9 +141,10 @@ fn next(v: VariantName) -> VariantName {
 
 impl AppState {
     /// Overwrite bundle connection points (FLU-009): the cable of the selected cable
-    /// definition line writes its connections' colours, else their designations, into the
-    /// bundle connection points they pass. Returns how many points changed.
-    pub fn overwrite_bundle_points(&mut self) -> Result<usize, String> {
+    /// definition line writes its connections' colours or numbers into the bundle connection
+    /// points they pass; without `with`, the numbers when no connection has a colour. Returns
+    /// how many points changed.
+    pub fn overwrite_bundle_points(&mut self, with: Option<Overwrite>) -> Result<usize, String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let c = self.completion();
         let line = self
@@ -149,15 +155,15 @@ impl AppState {
             .find(|id| doc.get(*id).is_some_and(seized_core::cable::is_cable))
             .ok_or("Select a cable definition line first")?;
         let cable = seized_core::cable::cable_of(doc, line, &c).ok_or("The cable has no DT")?;
-        let mut changes = bundle::overwrite_from(doc, &cable.connections, false);
-        if changes.is_empty() {
-            changes = bundle::overwrite_from(doc, &cable.connections, true);
-        }
-        if changes.is_empty() {
-            return Err(
-                "The cable's connections pass no bundle, or have no colours or numbers".into(),
-            );
-        }
+        let ways = match with {
+            Some(w) => vec![w],
+            None => Overwrite::ALL.to_vec(),
+        };
+        let changes = ways
+            .into_iter()
+            .map(|w| bundle::overwrite_from(doc, &cable.connections, w))
+            .find(|c| !c.is_empty())
+            .ok_or("The cable's connections pass no bundle, or have no colours or numbers")?;
         let n = changes.len();
         let page = doc
             .get(line)
@@ -172,21 +178,258 @@ impl AppState {
     }
 }
 
+/// The properties dialog's tabs (FLU-007, CON-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Point,
+    Display,
+    SymbolData,
+}
+
+/// The properties of one or several bundle connection points as edited (CON-015).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PointDialog {
+    /// The points: the first one's values show, a field changed goes to all.
+    pub ids: Vec<ObjectId>,
+    pub tab: Tab,
+    pub designation: String,
+    pub description: String,
+    pub variant: VariantName,
+    pub display: Option<crate::arrangement_ui::Display>,
+    /// Designation, description and variant as opened, to tell which were changed.
+    initial: (String, String, VariantName),
+    pub error: Option<String>,
+}
+
+impl AppState {
+    /// Opens the properties of bundle connection points `ids` (CON-015).
+    pub fn open_bundle_points(&mut self, ids: &[ObjectId]) {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return;
+        };
+        let points: Vec<&Object> = ids
+            .iter()
+            .filter_map(|id| doc.get(*id))
+            .filter(|o| bundle::is(o))
+            .collect();
+        let Some(first) = points.first() else { return };
+        let designation = first.text(bundle::DESIGNATION_KEY).to_string();
+        let description = first.text(bundle::DESCRIPTION_KEY).to_string();
+        let variant =
+            seized_core::component::SymbolRef::of(first).map_or(VariantName::A, |r| r.variant);
+        let d = PointDialog {
+            ids: points.iter().map(|o| o.id).collect(),
+            tab: Tab::Point,
+            initial: (designation.clone(), description.clone(), variant),
+            designation,
+            description,
+            variant,
+            display: seized_core::component::arrangements(doc, first).map(|a| {
+                let named = seized_core::project_arrangements::for_symbol(doc, &a.symbol);
+                crate::arrangement_ui::Display::new(a, named)
+            }),
+            error: None,
+        };
+        self.dialog = Some(Dialog::BundlePoint(Box::new(d)));
+    }
+
+    /// OK in the properties: the changed fields to every point, the display to the first,
+    /// in one step.
+    fn apply_bundle_points(&mut self, d: &PointDialog) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let text = |t: &str| (!t.trim().is_empty()).then(|| Value::Text(t.trim().to_string()));
+        let mut set: Vec<(&str, Option<Value>)> = Vec::new();
+        if d.designation != d.initial.0 {
+            set.push((bundle::DESIGNATION_KEY, text(&d.designation)));
+        }
+        if d.description != d.initial.1 {
+            set.push((bundle::DESCRIPTION_KEY, text(&d.description)));
+        }
+        if d.variant != d.initial.2 {
+            set.push((
+                seized_core::component::VARIANT_KEY,
+                Some(Value::Text(d.variant.label().into())),
+            ));
+        }
+        let first = d
+            .ids
+            .first()
+            .and_then(|id| doc.get(*id))
+            .ok_or("The bundle connection point is gone")?;
+        let page = first
+            .parent
+            .ok_or("The bundle connection point is not placed")?;
+        let mut changes: Vec<Change> = d
+            .ids
+            .iter()
+            .flat_map(|id| {
+                set.iter().map(|(k, v)| Change::SetProp {
+                    id: *id,
+                    key: (*k).into(),
+                    slot: 0,
+                    value: v.clone(),
+                })
+            })
+            .collect();
+        if let Some(display) = &d.display {
+            changes.extend(display.changes(first));
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let label = self.i18n.tr("Bundle connection point").to_string();
+        self.commit_on_page(page, label, changes)
+    }
+}
+
+/// The properties dialog (CON-015); true when it closes.
+pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut PointDialog) -> bool {
+    if d.ids.len() > 1 {
+        ui.label(format!(
+            "{} {} ({})",
+            d.ids.len(),
+            i.tr("bundle connection points"),
+            i.tr("the fields changed go to all")
+        ));
+    }
+    ui.horizontal(|ui| {
+        for (tab, name) in [
+            (Tab::Point, "Bundle connection point"),
+            (Tab::Display, "Display"),
+            (Tab::SymbolData, "Symbol data"),
+        ] {
+            ui.selectable_value(&mut d.tab, tab, i.tr(name));
+        }
+    });
+    ui.separator();
+    match d.tab {
+        Tab::Point => {
+            egui::Grid::new("bundle_point")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    let l = ui.label(i.tr("Designation"));
+                    ui.text_edit_singleline(&mut d.designation)
+                        .labelled_by(l.id)
+                        .on_hover_text(i.tr("Several connections are separated by , or /"));
+                    ui.end_row();
+                    let l = ui.label(i.tr("Description"));
+                    ui.text_edit_singleline(&mut d.description)
+                        .labelled_by(l.id);
+                    ui.end_row();
+                });
+            ui.weak(i.tr(
+                "Each designation occurs twice in a bundle: where the connection enters and where it leaves",
+            ));
+        }
+        Tab::Display => {
+            let lang = state.lang.clone();
+            if let Some(disp) = d.display.as_mut()
+                && let Some(crate::arrangement_ui::Request::Save(name, default)) =
+                    crate::arrangement_ui::tab_ui(
+                        ui,
+                        i,
+                        &lang,
+                        &state.translation_languages(),
+                        disp,
+                        1,
+                    )
+                && let Err(e) = state.save_named_arrangement(disp, &name, default)
+            {
+                d.error = Some(e);
+            }
+        }
+        Tab::SymbolData => {
+            ui.label(i.tr("Variant"));
+            for (k, v) in VariantName::ALL.into_iter().take(8).enumerate() {
+                let turned = format!("{}: {}°", v.label(), k % 4 * 90);
+                let text = if k < 4 {
+                    turned
+                } else {
+                    format!("{turned}, {}", i.tr("mirrored"))
+                };
+                ui.radio_value(&mut d.variant, v, text);
+            }
+        }
+    }
+    if let Some(e) = &d.error {
+        ui.colored_label(ui.visuals().error_fg_color, e);
+    }
+    match crate::app::ok_cancel(ui, i, "OK") {
+        Some(true) => match state.apply_bundle_points(d) {
+            Ok(()) => true,
+            Err(e) => {
+                d.error = Some(e);
+                false
+            }
+        },
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// The bundle connection point symbols of the Insert tab's gallery (FLU-007): the symbol's
+/// number and the entry's text.
+pub const GALLERY: [(&str, &str); 5] = [
+    ("11", "Straight"),
+    ("12", "Angle"),
+    ("13", "T-node"),
+    ("14", "Double junction"),
+    ("15", "Distributor T-node"),
+];
+
+/// The placing command of the gallery.
+pub const GALLERY_ACTION: &str = "insert.bundle_connection_point";
+
 pub fn register(r: &mut ActionRegistry<AppState>) {
+    const WITH: &[Param] = &[Param::optional(
+        "With",
+        "What replaces the designations; empty: the colours, or the numbers when no connection has a colour",
+        "",
+    )
+    .one_of(&["", "Colours", "Numbers"])];
     r.register(
         seized_core::action::ActionDef::new(
             "edit.overwrite_bundle_points",
             "Overwrite bundle connection points",
             "Replace the designations of the bundle connection points the selected cable passes by its connections' colours or numbers",
-        ),
-        |s: &mut AppState, _| {
-            s.overwrite_bundle_points()
+        )
+        .params(WITH),
+        |s: &mut AppState, c| {
+            let with = c.get("With").unwrap_or_default();
+            let with = Overwrite::ALL.iter().copied().find(|w| w.name() == with);
+            s.overwrite_bundle_points(with)
                 .map(|_| ())
                 .map_err(ActionError::Failed)
         },
     );
     r.enabled_when("edit.overwrite_bundle_points", |s| {
         s.can_edit() && !s.element_selection.ids.is_empty()
+    });
+    const SYMBOL: &[Param] = &[Param::optional(
+        "Symbol",
+        "11 straight, 12 angle, 13 T-node, 14 double junction, 15 distributor T-node",
+        "12",
+    )
+    .one_of(&["11", "12", "13", "14", "15"])];
+    r.register(
+        seized_core::action::ActionDef::new(
+            GALLERY_ACTION,
+            "Bundle connection point…",
+            "Place bundle connection points, which gather connections into a thick bundle line and split it again; Ctrl and moving the mouse turns them",
+        )
+        .params(SYMBOL),
+        |s: &mut AppState, c| {
+            let number = c
+                .get("Symbol")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(bundle::ANGLE);
+            s.start_bundle_point(number, VariantName::A);
+            Ok(())
+        },
+    );
+    r.enabled_when(GALLERY_ACTION, |s| {
+        s.can_edit() && !s.open_pages().is_empty()
     });
     const PARAMS: &[Param] = &[
         Param::required(
@@ -267,6 +510,25 @@ mod tests {
             }
         ));
         assert_eq!(s.bundle_point_points().unwrap().len(), 3);
+        // CON-015: the designation typed for both goes to both, each keeping its turn; a field
+        // left alone changes nothing.
+        let ids: Vec<ObjectId> = bundle::on_page(&s.session().unwrap().doc, page)
+            .map(|o| o.id)
+            .collect();
+        s.edit_properties(ids.clone()).unwrap();
+        let Some(Dialog::BundlePoint(mut d)) = s.dialog.take() else {
+            panic!("the bundle connection points' own dialog")
+        };
+        assert_eq!((d.ids.len(), d.designation.as_str()), (2, "1"));
+        d.designation = "1/2".into();
+        s.apply_bundle_points(&d).unwrap();
+        let doc = &s.session().unwrap().doc;
+        for (id, turned) in ids.iter().zip(["A", "C"]) {
+            let o = doc.get(*id).unwrap();
+            assert_eq!(bundle::designations(o), ["1", "2"]);
+            assert_eq!(o.text(seized_core::component::VARIANT_KEY), turned);
+        }
+        assert!(bundle::unpaired(doc, &std::collections::BTreeSet::from([page])).is_empty());
         let mut c = ActionContext::from([("Symbol", "7")]);
         assert!(
             s.run_action(Some(Channel::Script), "InsertBundleConnectionPoint", &mut c)

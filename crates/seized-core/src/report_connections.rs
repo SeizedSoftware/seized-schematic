@@ -23,14 +23,18 @@ pub const CABLE_CONNECTION_DIAGRAM: &str = "cable_connection_diagram";
 pub const POTENTIAL_OVERVIEW: &str = "potential_overview";
 pub const CABLE_ASSIGNMENT_DIAGRAM: &str = "cable_assignment_diagram";
 
+/// FLU-032: the connections of each conduit, piping and hose line.
+pub const CONDUIT_LINE_PLAN: &str = "conduit_line_plan";
+
 /// The connection and cable report types, in the order they are generated.
-pub const TYPES: [&str; 7] = [
+pub const TYPES: [&str; 8] = [
     CONNECTION_LIST,
     DEVICE_CONNECTION_DIAGRAM,
     CABLE_DIAGRAM,
     CABLE_OVERVIEW,
     CABLE_CONNECTION_DIAGRAM,
     CABLE_ASSIGNMENT_DIAGRAM,
+    CONDUIT_LINE_PLAN,
     POTENTIAL_OVERVIEW,
 ];
 
@@ -89,8 +93,8 @@ pub fn records<'a>(
     Some(match report_type {
         CONNECTION_LIST => connection_list(ctx),
         DEVICE_CONNECTION_DIAGRAM => device_connection_diagram(ctx, cd),
-        CABLE_DIAGRAM => cable_rows(ctx, settings, None),
-        CABLE_CONNECTION_DIAGRAM => cable_rows(ctx, settings, Some(cd)),
+        CABLE_DIAGRAM | CONDUIT_LINE_PLAN => cable_rows(ctx, settings, report_type, None),
+        CABLE_CONNECTION_DIAGRAM => cable_rows(ctx, settings, report_type, Some(cd)),
         CABLE_OVERVIEW => cable_overview(ctx, settings, CABLE_OVERVIEW),
         CABLE_ASSIGNMENT_DIAGRAM => cable_overview(ctx, settings, CABLE_ASSIGNMENT_DIAGRAM),
         POTENTIAL_OVERVIEW => potential_overview(ctx.doc),
@@ -286,24 +290,31 @@ fn device_connection_diagram<'a>(
 }
 
 /// The project's cables with at least the minimum of connections (RPT-021) whose main
-/// function does not keep them out of `report_type` (CAB-009), by DT.
+/// function does not keep them out of `report_type` (CAB-009), by DT. The conduit / line plan
+/// takes the conduits, pipings and hose lines, one hose being enough; the reports on cables
+/// leave those out (FLU-032).
 fn reported_cables<'a>(
     doc: &'a Document,
     c: &crate::device_tag::Completion,
     settings: &RecordSettings,
     report_type: &str,
 ) -> Vec<(crate::cable::Cable, &'a Object)> {
+    let lines = report_type == CONDUIT_LINE_PLAN;
+    let least = if lines {
+        1
+    } else {
+        settings.min_cable_connections
+    };
     let suppressed = |main: &Object| {
         suppression_key(report_type)
             .is_some_and(|k| matches!(main.get(k), Some(crate::value::Value::Bool(true))))
     };
     let mut v: Vec<(crate::cable::Cable, &Object)> = crate::cable::cables(doc, c)
         .into_iter()
-        .filter(|k| k.connections.len() >= settings.min_cable_connections)
+        .filter(|k| k.connections.len() >= least)
         .filter_map(|k| {
             let main = k.main(doc).and_then(|m| doc.get(m))?;
-            // FLU-032: conduits and lines have no cable-specific reports.
-            (!suppressed(main) && !crate::cable::is_conduit(main)).then_some((k, main))
+            (!suppressed(main) && crate::cable::is_conduit(main) == lines).then_some((k, main))
         })
         .collect();
     v.sort_by(|(a, _), (b, _)| {
@@ -313,21 +324,29 @@ fn reported_cables<'a>(
 }
 
 /// One record per connection of each cable, in the cable's order (CAB-010): the cable
-/// diagram (FDEF-049) with the devices at its ends, or the cable-connection diagram with
+/// diagram (FDEF-049) and the conduit / line plan with the devices at its ends, or the cable-connection diagram with
 /// the targets on both sides traced through terminals.
 fn cable_rows<'a>(
     ctx: &Context<'a>,
     settings: &RecordSettings,
+    report_type: &str,
     connection_diagram: Option<&crate::form::ConnectionDiagram>,
 ) -> Vec<Item<'a>> {
     let doc = ctx.doc;
+    // What the forms of the type call the cable, its parts and its connections.
+    let [cable_name, reference_name, part_name, connection_name] =
+        if report_type == CONDUIT_LINE_PLAN {
+            ["conduit_line", "part_reference", "part", "connection"]
+        } else {
+            [
+                "cable",
+                "cable_part_reference",
+                "cable_part",
+                "cable_connection",
+            ]
+        };
     let cables = cable_index(doc, &ctx.completion);
     let mut out = Vec::new();
-    let report_type = if connection_diagram.is_some() {
-        CABLE_CONNECTION_DIAGRAM
-    } else {
-        CABLE_DIAGRAM
-    };
     for (cable, main) in reported_cables(doc, &ctx.completion, settings, report_type) {
         let (refs, parts) = parts_of(doc, main);
         let form = own_form(main, report_type);
@@ -352,14 +371,12 @@ fn cable_rows<'a>(
                 continue;
             };
             let mut record = Record::with("record", k);
-            record.objects.insert("cable".into(), vec![main]);
+            record.objects.insert(cable_name.into(), vec![main]);
+            record.objects.insert(reference_name.into(), refs.clone());
             record
                 .objects
-                .insert("cable_part_reference".into(), refs.clone());
-            record
-                .objects
-                .insert("cable_part".into(), parts.iter().map(|(_, p)| *p).collect());
-            record.objects.insert("cable_connection".into(), vec![k]);
+                .insert(part_name.into(), parts.iter().map(|(_, p)| *p).collect());
+            record.objects.insert(connection_name.into(), vec![k]);
             if let Some(cd) = connection_diagram {
                 // The internal side leads to the source end, the external to the target end.
                 for (name, here) in [("internal", target), ("external", source)] {

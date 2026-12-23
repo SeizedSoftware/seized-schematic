@@ -60,7 +60,7 @@ impl AppState {
         structure: &[(Block, String)],
         all: bool,
     ) -> Result<Vec<ObjectId>, String> {
-        let c = self.completion();
+        let mut c = self.completion();
         let accessories = self.settings.bool(ACCESSORIES_SETTING);
         self.parts_database()?;
         let central = &self
@@ -71,6 +71,14 @@ impl AppState {
             .doc;
         let part = parts::find(central, number, variant)
             .ok_or_else(|| format!("Part {number} is not in the parts database"))?;
+        // FLU-016: a part of one fluid trade gives its device that trade.
+        let trades: Vec<seized_core::trade::Trade> = seized_core::trade::of_part(part)
+            .into_iter()
+            .filter(|t| seized_core::trade::FLUID.contains(t))
+            .collect();
+        if let [only] = trades[..] {
+            c.online.trade = Some(only);
+        }
         // DEV-060, PLC-016: the device its macro defines.
         let from_macro = self.generating_macro(part, all)?;
         let project = &self.session().ok_or("no project is open")?.doc;
@@ -188,12 +196,7 @@ impl AppState {
         self.parts_database()?;
         Ok(NewDevice {
             structure,
-            chooser: PartsEditor {
-                read_only: true,
-                choosing: true,
-                prop_tree: true,
-                ..Default::default()
-            },
+            chooser: PartsEditor::chooser(),
             error: None,
         })
     }
@@ -220,6 +223,8 @@ impl AppState {
         let main = functions[0];
         self.place_device_functions(functions)?;
         self.inserting_device = Some((number.to_string(), variant.to_string()));
+        // PART-037: a part of several fluid trades asks which one applies.
+        self.ask_trade_for_part(main, number, variant);
         // DEV-060: with accessories to choose, device selection opens with the part
         // highlighted (required accessories and complete lists are in already).
         if self.settings.bool(ACCESSORIES_SETTING)
@@ -290,7 +295,20 @@ impl AppState {
             .inserting_device
             .clone()
             .ok_or("No device is being inserted")?;
-        self.insert_device(&number, &variant)
+        self.insert_device(&number, &variant)?;
+        // The next of the same devices has the trade chosen for the one before it.
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let answered = self.select_trade.as_ref().is_some_and(|q| {
+            q.functions
+                .iter()
+                .filter_map(|id| doc.get(*id))
+                .map(seized_core::trade::of)
+                .any(|t| seized_core::trade::FLUID.contains(&t) && q.choices.contains(&t))
+        });
+        if answered {
+            self.select_trade = None;
+        }
+        Ok(())
     }
 
     /// Shift+Tab while inserting a device (FUN-027): the function in hand takes the next

@@ -1,6 +1,6 @@
 //! The Select trade dialog (T7.8, ADR-0107; spec PART-037, FLU-016): a part of several
-//! fluid trades placed on a device asks which trade applies; the answer goes to every
-//! function of the device.
+//! fluid trades placed on a device asks which trade applies; the answer goes to the
+//! fluid functions of the device.
 
 use eframe::egui;
 use seized_core::format::Choice;
@@ -31,7 +31,11 @@ impl AppState {
         let Some(choices) = part.and_then(trade::choices) else {
             return;
         };
-        let functions = seized_core::function::device_of(doc, main, &self.completion());
+        let mut functions = seized_core::function::device_of(doc, main, &self.completion());
+        // A question still open for the same trades takes the next device in.
+        if let Some(q) = self.select_trade.take().filter(|q| q.choices == choices) {
+            functions.extend(q.functions);
+        }
         self.select_trade = Some(SelectTrade {
             functions,
             choices,
@@ -43,7 +47,11 @@ impl AppState {
     pub fn apply_selected_trade(&mut self) -> Result<(), String> {
         let q = self.select_trade.clone().ok_or("No trade is asked for")?;
         let t = q.chosen.ok_or("Choose a trade")?;
-        let changes = trade::set(&q.functions, t);
+        let media_code = self
+            .settings
+            .bool(seized_core::fluid_tag::MEDIA_CODE_SETTING);
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let changes = trade::set_device(doc, &q.functions, t, media_code);
         let label = self.i18n.tr("Select trade").to_string();
         let p = self.project.as_mut().ok_or("no project is open")?;
         p.session

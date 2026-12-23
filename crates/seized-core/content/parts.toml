@@ -298,3 +298,11 @@ description = "Fixed displacement pump 8 cm³"
 group = "fluid_power/pumps_fluid/fixed_displacement_pumps"
 size = [90, 90, 120]
 functions = [["pump_2_connection_points", ""]]
+
+# The part template of the DIN 20066 hose scheme (FLU-048): a configured hose line's type code
+# becomes a part made from it.
+[[part]]
+number = "Fluid-Hose-1"
+description = "Hose line, template for configured hose lines"
+group = "fluid_power/connections_fluid/tubes_fluid"
+functions = [["hose_line_definition", ""]]

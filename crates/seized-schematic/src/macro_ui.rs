@@ -664,18 +664,31 @@ impl AppState {
         self.insert_macro_from(path)
     }
 
+    /// The variant the selected page's type decides (FLU-036): fluid and electrical sections
+    /// of one macro file go by it, without asking.
+    fn variant_for_selected_page(&self, variants: &[seized_core::macros::Variant]) -> Option<char> {
+        let page = self.session()?.doc.get(self.selected_page?)?;
+        seized_core::macros::variant_for_page(
+            variants,
+            seized_core::page::PageRef(page).page_type(),
+        )
+    }
+
+    /// The variant of a part's macro `file` to place: the one for the selected page's type,
+    /// the part's own `letter`, else the first.
+    fn part_macro_letter(&self, file: &Path, letter: Option<char>) -> Result<char, String> {
+        let variants = macro_file::variants(file)?;
+        self.variant_for_selected_page(&variants)
+            .or(letter)
+            .or(variants.first().map(|v| v.letter))
+            .ok_or_else(|| format!("{} holds no variant", file.display()))
+    }
+
     /// Places the macro file at `path` (MAC-001): the variant for the page's type, the only
     /// one, or the one the user chooses when there are several.
     pub fn insert_macro_from(&mut self, path: PathBuf) -> Result<(), String> {
         let variants = macro_file::variants(&path)?;
-        // FLU-036: fluid and electrical sections go by the page type, without asking.
-        let page_type = self
-            .selected_page
-            .and_then(|p| self.session()?.doc.get(p))
-            .map(|p| seized_core::page::PageRef(p).page_type());
-        if let Some(letter) =
-            page_type.and_then(|t| seized_core::macros::variant_for_page(&variants, t))
-        {
+        if let Some(letter) = self.variant_for_selected_page(&variants) {
             return self.insert_macro(&path, letter);
         }
         match variants.as_slice() {
@@ -1068,13 +1081,7 @@ impl AppState {
         number: &str,
         variant: &str,
     ) -> Result<(), String> {
-        let letter = match letter {
-            Some(l) => l,
-            None => macro_file::variants(file)?
-                .first()
-                .map(|v| v.letter)
-                .ok_or_else(|| format!("{} holds no variant", file.display()))?,
-        };
+        let letter = self.part_macro_letter(file, letter)?;
         self.insert_macro(file, letter)?;
         if let Some(i) = self.inserting.as_mut() {
             i.part = Some((number.to_string(), variant.to_string()));
@@ -1091,13 +1098,7 @@ impl AppState {
         file: &Path,
         letter: Option<char>,
     ) -> Result<(), String> {
-        let letter = match letter {
-            Some(l) => l,
-            None => macro_file::variants(file)?
-                .first()
-                .map(|v| v.letter)
-                .ok_or_else(|| format!("{} holds no variant", file.display()))?,
-        };
+        let letter = self.part_macro_letter(file, letter)?;
         self.insert_macro(file, letter)?;
         if let Some(i) = self.inserting.as_mut() {
             i.targets = ids;

@@ -52,11 +52,12 @@ pub const VENDOR: &str = "SeizedSoftware";
 
 /// The assignments a property can have now (EDT-057): parts join with them (Phase 5),
 /// pre-planning segments too (EDT-054, ADR-0113).
-pub const ASSIGNABLE: [&str; 6] = [
+pub const ASSIGNABLE: [&str; 7] = [
     class::PROJECT,
     class::PAGE,
     crate::function::CLASS,
     crate::interruption::CLASS,
+    crate::bundle::CLASS,
     crate::connection::CLASS,
     crate::segments::CLASS,
 ];

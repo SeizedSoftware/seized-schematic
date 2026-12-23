@@ -4,6 +4,8 @@
 #   circuits   [circuit, moved right, moved up, { name in the circuit = name here }]
 #   settings   the project settings that differ from a new project's
 #   letters    device letters shown under others, after the names
+#   page       the page type's key; without one a multi-line schematic
+#   hoses      hose lines with what the hose line configurator sets
 
 forms = [
   "Table of contents",
@@ -175,3 +177,42 @@ circuits = [["Motor starter, reversing", 0, 0, { -Q1 = "-Q2", -K1 = "-K4", -K2 =
 name = "7"
 description = "Lifting table: control"
 circuits = [["Reversing control", 0, 0, { 24V = "24VS", -Q1 = "-Q2", -K1 = "-K4", -K2 = "-K5", -S1 = "-S5", -S2 = "-S6", -S3 = "-S7" }]]
+
+[[sample]]
+name = "Hydraulics"
+description = "Sample after ISO 1219-2: a power unit and two cylinders, with configured hose lines"
+frame = "A3 landscape"
+library = "Fluid_Symbol"
+forms = ["Conduit and line plan"]
+[sample.settings]
+"project.structure.page_blocks" = "function_designation:identifying"
+"project.structure.devices.general" = "function_designation:identifying"
+"project.structure.devices.cables" = "function_designation:identifying"
+"project.structure.devices.interruption_points" = ""
+"project.fluid.media_code" = true
+[[sample.pages]]
+name = "1"
+page = "fluid"
+function = "1"
+description = "Power unit"
+circuits = [["Hydraulic power unit", 0, 0, { -HQ1 = "-H0.1", -GP1 = "-H0.2", -QN1 = "-H0.3", -RM1 = "-H0.4" }]]
+[[sample.pages]]
+name = "2"
+page = "fluid"
+function = "1"
+description = "Clamp"
+circuits = [["Cylinder with 4-3 way valve", 0, 0, { -QM1 = "-H1.1", -RP1 = "-H1.2", -RP2 = "-H1.3", -MM1 = "-H1.4" }]]
+hoses = [
+  { line = [84, 184, 104, 184], tag = "-H1.5", pressure = 160, diameter = 10, hose_type = "1SN", length = 800, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
+  { line = [112, 184, 136, 184], tag = "-H1.6", pressure = 160, diameter = 10, hose_type = "1SN", length = 850, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
+]
+[[sample.pages]]
+name = "3"
+page = "fluid"
+function = "1"
+description = "Lift"
+circuits = [["Cylinder with 4-3 way valve", 0, 0, { -QM1 = "-H2.1", -RP1 = "-H2.2", -RP2 = "-H2.3", -MM1 = "-H2.4" }]]
+hoses = [
+  { line = [84, 184, 104, 184], tag = "-H2.5", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
+  { line = [112, 184, 136, 184], tag = "-H2.6", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
+]

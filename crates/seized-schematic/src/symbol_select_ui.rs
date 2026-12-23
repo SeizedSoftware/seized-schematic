@@ -28,10 +28,38 @@ pub struct SymbolDialog {
     pub swap_component: bool,
     /// Only symbols of the component's function category.
     pub same_category: bool,
+    /// Only symbols of one representation type (FLU-002); none offers both.
+    pub form: Option<Form>,
+    /// The symbol was chosen beside its counterpart: it is placed whatever the page's type.
+    pub exact: bool,
     /// How the symbols are listed (DEV-026).
     pub view: View,
     /// The list's sort, by a double-clicked header.
     pub sort: crate::table::Sort,
+}
+
+/// The representation type a symbol's library draws (ADR-0107).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    MultiLine,
+    SingleLine,
+}
+
+impl Form {
+    fn of(single_line: bool) -> Form {
+        if single_line {
+            Form::SingleLine
+        } else {
+            Form::MultiLine
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Form::MultiLine => "Multi-line",
+            Form::SingleLine => "Single-line",
+        }
+    }
 }
 
 /// How the symbol selection lists symbols (DEV-026): a list with columns, or a tree with
@@ -77,6 +105,7 @@ struct Row {
     library: String,
     prefix: String,
     default_variant: Option<VariantName>,
+    form: Form,
     symbol: Symbol,
 }
 
@@ -86,12 +115,13 @@ impl Row {
     }
 }
 
-fn rows(state: &AppState) -> Vec<Row> {
+fn all_rows(state: &AppState) -> Vec<Row> {
     let Some(s) = state.session() else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for lib in project_symbols::libraries(&s.doc) {
+        let form = Form::of(project_symbols::is_single_line(&s.doc, &lib.name));
         for symbol in project_symbols::symbols(&s.doc, lib.id).unwrap_or_default() {
             if symbol.prevent_placement {
                 continue;
@@ -100,6 +130,7 @@ fn rows(state: &AppState) -> Vec<Row> {
                 library: lib.name.clone(),
                 prefix: lib.prefix.clone(),
                 default_variant: lib.default_variant,
+                form,
                 symbol,
             });
         }
@@ -108,6 +139,17 @@ fn rows(state: &AppState) -> Vec<Row> {
 }
 
 impl AppState {
+    /// Symbol `number` of `library` as the page being edited takes it (FLU-001): its
+    /// single-line or multi-line counterpart by the page's type.
+    pub(crate) fn symbol_for_open_page(&self, library: &str, number: u32) -> (String, u32) {
+        match (self.session(), self.selected_page) {
+            (Some(s), Some(page)) => {
+                seized_core::component::symbol_for_page(&s.doc, page, library, number)
+            }
+            _ => (library.to_string(), number),
+        }
+    }
+
     /// Swaps the symbol (with `component`, also the function definition) of component `id`
     /// as one step (DEV-024, FUN-011).
     pub fn swap_symbol(
@@ -199,7 +241,7 @@ impl AppState {
 
     /// The first symbol of the project's libraries, in list order, showing `definition`.
     pub fn symbol_for_definition(&self, definition: &str) -> Option<(String, u32)> {
-        rows(self)
+        all_rows(self)
             .into_iter()
             .find(|r| r.symbol.function.as_deref() == Some(definition))
             .map(|r| (r.library, r.symbol.number))
@@ -211,7 +253,7 @@ impl AppState {
 /// The symbols the dialog offers, in its order (DEV-024, DEV-026): what fits the component
 /// when swapping, what the symbol filter passes, sorted as the list is.
 fn offered_rows(state: &AppState, d: &SymbolDialog) -> Vec<Row> {
-    let mut rows = rows(state);
+    let mut rows = all_rows(state);
     if let Some((points, variable, category)) = d.swap_for.and_then(|id| {
         let o = state.session()?.doc.get(id)?;
         let f = seized_core::function::Function(o);
@@ -234,6 +276,7 @@ fn offered_rows(state: &AppState, d: &SymbolDialog) -> Vec<Row> {
                         == category)
         });
     }
+    rows.retain(|r| d.form.is_none_or(|f| f == r.form));
     let fmt = state.display_format();
     rows.retain(|r| {
         state.symbol_filter.passes(
@@ -291,6 +334,17 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
             ui.selectable_value(&mut d.view, v, i.tr(label));
         }
         ui.separator();
+        let l = ui.label(i.tr("Representation type"));
+        egui::ComboBox::from_id_salt("symbol_form")
+            .selected_text(i.tr(d.form.map_or("All", Form::label)))
+            .show_ui(ui, |ui| {
+                for f in [None, Some(Form::MultiLine), Some(Form::SingleLine)] {
+                    ui.selectable_value(&mut d.form, f, i.tr(f.map_or("All", Form::label)));
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        ui.separator();
         if ui
             .button(i.tr("Symbol libraries…"))
             .on_hover_text(i.tr("Which libraries the project holds, and their preceding signs"))
@@ -316,6 +370,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
                 .find(|r| r.listed().to_lowercase().starts_with(&typed))
             {
                 d.selected = Some((row.library.clone(), row.symbol.number));
+                d.exact = false;
             }
         }
     });
@@ -342,21 +397,31 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
                 Some(r) => {
                     ui.strong(r.listed());
                     ui.label(&r.symbol.description);
-                    ui.weak(format!("{}: {}", i.tr("Symbol library"), r.library));
-                    // Four a row, so the dialog keeps its width.
-                    egui::Grid::new("symbol_variants")
-                        .num_columns(4)
-                        .show(ui, |ui| {
-                            for (k, (name, v)) in r.symbol.variants.iter().enumerate() {
-                                ui.vertical(|ui| {
-                                    preview(ui, v);
-                                    ui.small(name.label());
-                                });
-                                if k % 4 == 3 {
-                                    ui.end_row();
-                                }
-                            }
-                        });
+                    ui.weak(format!(
+                        "{}: {} ({})",
+                        i.tr("Symbol library"),
+                        r.library,
+                        i.tr(r.form.label())
+                    ));
+                    variants_ui(ui, "symbol_variants", &r.symbol);
+                    // FLU-001: the other representation type beside it, taken by a click.
+                    if let Some((library, symbol)) = twin(state, r) {
+                        ui.separator();
+                        let form = match r.form {
+                            Form::MultiLine => Form::SingleLine,
+                            Form::SingleLine => Form::MultiLine,
+                        };
+                        if ui
+                            .button(format!("{}: {library}", i.tr(form.label())))
+                            .on_hover_text(i.tr("Use this one, whatever the page's type"))
+                            .clicked()
+                        {
+                            d.selected = Some((library, symbol.number));
+                            d.form = None;
+                            d.exact = true;
+                        }
+                        variants_ui(ui, "symbol_twin_variants", &symbol);
+                    }
                 }
                 None => {
                     ui.weak(i.tr("Select a symbol."));
@@ -376,7 +441,12 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
             }
             return true;
         }
-        let variant = rows
+        let (library, number) = if d.exact {
+            (library, number)
+        } else {
+            state.symbol_for_open_page(&library, number)
+        };
+        let variant = all_rows(state)
             .iter()
             .find(|r| r.library == library && r.symbol.number == number)
             .map_or(VariantName::A, |r| {
@@ -398,6 +468,7 @@ fn row_ui(ui: &mut egui::Ui, d: &mut SymbolDialog, r: &Row, text: String, chosen
     let resp = ui.selectable_label(d.selected.as_ref() == Some(&key), text);
     if resp.clicked() {
         d.selected = Some(key.clone());
+        d.exact = false;
     }
     if resp.double_clicked() {
         d.selected = Some(key.clone());
@@ -467,6 +538,7 @@ fn list_view(
     });
     if let Some(r) = clicked.or(double) {
         d.selected = Some((rows[r].library.clone(), rows[r].symbol.number));
+        d.exact = false;
     }
     if double.is_some() {
         *chosen = true;
@@ -539,6 +611,29 @@ fn tree_view(ui: &mut egui::Ui, i: &I18n, d: &mut SymbolDialog, rows: &[Row], ch
                 }
             }
         });
+}
+
+/// The counterpart of `r` in the other representation type, with its library.
+fn twin(state: &AppState, r: &Row) -> Option<(String, Symbol)> {
+    let doc = &state.session()?.doc;
+    let (library, number) = project_symbols::counterpart(doc, &r.library, r.symbol.number)?;
+    let symbol = project_symbols::find(doc, &library, number)?;
+    Some((library, symbol))
+}
+
+/// The variants of `symbol`, four a row, so the dialog keeps its width.
+fn variants_ui(ui: &mut egui::Ui, id: &str, symbol: &Symbol) {
+    egui::Grid::new(id).num_columns(4).show(ui, |ui| {
+        for (k, (name, v)) in symbol.variants.iter().enumerate() {
+            ui.vertical(|ui| {
+                preview(ui, v);
+                ui.small(name.label());
+            });
+            if k % 4 == 3 {
+                ui.end_row();
+            }
+        }
+    });
 }
 
 /// A small drawing of `v`, fitted into a square.
@@ -795,6 +890,41 @@ mod single_line_tests {
             .unwrap();
         assert!(!Function(s.session().unwrap().doc.get(x).unwrap()).takes_parts());
         assert!(s.parts_tab(x).is_none());
+        // It stands for a terminal, or for its strip: then it is no terminal of the strip.
+        let strips = |s: &crate::state::AppState| {
+            seized_core::terminal::strips(&s.session().unwrap().doc, &s.completion())
+        };
+        let set = |s: &mut crate::state::AppState, designation: &str| {
+            let v = Value::Text(designation.into());
+            let key = seized_core::terminal::DESIGNATION_KEY;
+            s.commit_on_page(sl, "t".into(), vec![Change::set(x, key, v)])
+                .unwrap();
+        };
+        set(&mut s, "5");
+        assert_eq!(strips(&s)[0].terminals, [x]);
+        set(&mut s, "");
+        assert!(strips(&s).is_empty());
+        // FLU-001: a symbol is taken by the page's type, from either library.
+        s.open_page(sl);
+        assert_eq!(
+            s.symbol_for_open_page(NAME, 19),
+            (SINGLE_LINE_NAME.into(), 19)
+        );
+        assert_eq!(s.symbol_for_open_page(NAME, 1), (NAME.into(), 1));
+        s.open_page(ml);
+        assert_eq!(
+            s.symbol_for_open_page(SINGLE_LINE_NAME, 19),
+            (NAME.into(), 19)
+        );
+        // FLU-002: the selection lists one representation type.
+        let only = super::offered(
+            &s,
+            &super::SymbolDialog {
+                form: Some(super::Form::SingleLine),
+                ..Default::default()
+            },
+        );
+        assert!(!only.is_empty() && only.iter().all(|(l, _)| l == SINGLE_LINE_NAME));
         // FLU-006: a cable drawn on the single-line page is single-line.
         let doc = &s.session().unwrap().doc;
         let (w, ch) = seized_core::cable::new_line(
@@ -808,5 +938,12 @@ mod single_line_tests {
         .unwrap();
         s.commit_on_page(sl, "cable".into(), ch).unwrap();
         assert_eq!(rep(&s, w), Representation::SingleLine);
+        // It says how many conductors it uses, from the connection's "3+PE".
+        let ctx = s.derived().unwrap();
+        let o = s.session().unwrap().doc.get(w).unwrap();
+        assert_eq!(
+            seized_core::derived::value(&ctx, o, seized_core::cable::CONDUCTORS_USED_KEY, 0),
+            Some(Value::Int(4))
+        );
     }
 }

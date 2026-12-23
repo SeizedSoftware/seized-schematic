@@ -225,15 +225,15 @@ fn data_rules() -> Rules {
         one("connection_definition_point_exists", |_, o| {
             flag(!crate::connection::stored_definition_points(o).is_empty())
         }),
-        one("conduit_connection", |c, o| {
-            let conduit = crate::connection::stored_definition_points(o)
-                .into_iter()
-                .filter_map(|p| c.doc.get(p))
-                .any(|p| {
-                    p.get(crate::cable::ASSOCIATION_KEY).and_then(Value::as_int)
-                        == Some(crate::cable::ASSOCIATION_CONDUIT)
-                });
-            flag(conduit)
+        one("conduit_connection", |_, o| {
+            let association = o.get(crate::cable::ASSOCIATION_KEY).and_then(Value::as_int);
+            flag(association.is_some_and(|a| {
+                [
+                    crate::cable::ASSOCIATION_CONDUIT,
+                    crate::cable::ASSOCIATION_LINE,
+                ]
+                .contains(&a)
+            }))
         }),
         one(
             "unit_for_connection_cross_section_diameter_automatic",

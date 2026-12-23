@@ -32,12 +32,7 @@ impl AppState {
             context.remove(own);
         }
         self.part_request = Some(PartRequest {
-            editor: PartsEditor {
-                read_only: true,
-                choosing: true,
-                prop_tree: true,
-                ..Default::default()
-            },
+            editor: PartsEditor::chooser(),
             single: given(c, "SingleSelection") != Some("0"),
             action: action.to_string(),
             context,

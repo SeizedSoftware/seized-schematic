@@ -429,14 +429,7 @@ pub fn dialog_ui(
         }
         if ui.button(i.tr("Add part…")).clicked() {
             match state.parts_database() {
-                Ok(_) => {
-                    d.chooser = Some(PartsEditor {
-                        read_only: true,
-                        choosing: true,
-                        prop_tree: true,
-                        ..Default::default()
-                    })
-                }
+                Ok(_) => d.chooser = Some(PartsEditor::chooser()),
                 Err(e) => result = Err(e),
             }
         }

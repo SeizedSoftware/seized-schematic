@@ -1514,6 +1514,10 @@ fn expand_components(
                     });
                 }
             }
+            let mut it = it;
+            if let Some(hull) = seized_core::cable::conduit_outline(f) {
+                it.shape = hull;
+            }
             out.push(it);
             out.extend(label);
             out.extend(xref);

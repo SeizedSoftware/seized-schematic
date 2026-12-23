@@ -770,8 +770,45 @@ pub fn targets<'a>(
     if device.len() < 2 {
         return Vec::new();
     }
+    // FLU-015: an overview function (fluid power) refers to every function of its device on
+    // the fluid schematic, and with the setting they refer back.
+    let is_overview =
+        |o: &Object| Function(o).representation() == Representation::FluidFunctionOverview;
+    if is_overview(f) {
+        if !s.matrix.overview_to_schematic {
+            return Vec::new();
+        }
+        let mut out: Vec<&Object> = device
+            .iter()
+            .copied()
+            .filter(|g| page_type(doc, g) == Some(PageType::FluidSchematic))
+            .collect();
+        graphic_order(doc, st, &mut out);
+        return out;
+    }
+    let back: Vec<&Object> = device
+        .iter()
+        .copied()
+        .filter(|g| is_overview(g))
+        .filter(|_| {
+            s.matrix.schematic_to_overview && page_type(doc, f) == Some(PageType::FluidSchematic)
+        })
+        .collect();
+    let mut out = schematic_targets(doc, f, &device, s, st);
+    out.extend(back);
+    out
+}
+
+/// What schematic function `f` refers to within its `device` (EDT-003…006, EDT-018).
+fn schematic_targets<'a>(
+    doc: &'a Document,
+    f: &Object,
+    device: &[&'a Object],
+    s: &Settings,
+    st: &PageStructure,
+) -> Vec<&'a Object> {
     // FLU-024: a fluid solenoid and the coil of its device on electrical pages.
-    let actuations = actuations(doc, &device);
+    let actuations = actuations(doc, device);
     if !actuations.is_empty() {
         let mine: Vec<&Object> = actuations
             .iter()
@@ -791,11 +828,11 @@ pub fn targets<'a>(
     }
     // EDT-006: an additional representation and its exact counterpart refer to each other,
     // pair-style; a function with none refers on as usual.
-    let counterparts = additional(doc, &s.matrix, &device, f);
+    let counterparts = additional(doc, &s.matrix, device, f);
     if Representation::ADDITIONAL.contains(&Function(f).representation()) {
         return counterparts;
     }
-    let pairs = pairs(doc, &device);
+    let pairs = pairs(doc, device);
     for (p, w) in &pairs {
         if p.id == f.id {
             return vec![*w];
@@ -813,7 +850,12 @@ pub fn targets<'a>(
         .iter()
         .copied()
         .filter(|g| g.id != f.id)
-        .filter(|g| Function(g).representation() != Representation::PairCrossReference)
+        .filter(|g| {
+            !matches!(
+                Function(g).representation(),
+                Representation::PairCrossReference | Representation::FluidFunctionOverview
+            )
+        })
         .filter(|g| !(me.is_main() && paired(g)))
         .filter(|g| {
             let other = Function(g);
@@ -856,7 +898,8 @@ pub fn text(
         Display::Never => false,
         Display::Always => true,
         Display::Automatic => {
-            !crate::adoption::adopts(doc, f) && !crate::device_tag::shown(doc, f, c).is_empty()
+            !crate::adoption::adopts(doc, f, &c.inheritance)
+                && !crate::device_tag::shown(doc, f, c).is_empty()
         }
     };
     if !show || page_of(doc, f).is_none() {

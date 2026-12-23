@@ -490,7 +490,8 @@ pub fn cpu_name_error(project: &str, station: &str, cpu: &str) -> Option<String>
 }
 
 /// The plug designation of PLC point `o` as it applies (PLC-005, PLC-037): its own, else,
-/// unless the search is suppressed, the one of the PLC point it adopts its DT from.
+/// unless the search is suppressed (for fluid points it is where their DTs are not adopted,
+/// FLU-026), the one of the PLC point it adopts its DT from.
 pub fn plug_designation(doc: &Document, o: &Object) -> String {
     let mut seen = HashSet::new();
     let mut cur = o;
@@ -499,7 +500,7 @@ pub fn plug_designation(doc: &Document, o: &Object) -> String {
         if !own.is_empty() || flag(cur, PLUG_SUPPRESS_KEY) || !seen.insert(cur.id) {
             return own.to_string();
         }
-        match crate::adoption::source(doc, cur) {
+        match crate::adoption::source(doc, cur, &Default::default()) {
             Some(s) if is_point(s) => cur = s,
             _ => return String::new(),
         }
@@ -2015,7 +2016,7 @@ pub(crate) mod tests {
         let top = p.point(DI, "A1", pt(0.0, 20.0), "1", &[(PLUG_KEY, t("X1"))]);
         let below = p.point(DI, "", pt(0.0, 0.0), "2", &[]);
         assert_eq!(
-            crate::adoption::source(&p.s.doc, p.o(below)).map(|o| o.id),
+            crate::adoption::source(&p.s.doc, p.o(below), &Default::default()).map(|o| o.id),
             Some(top)
         );
         assert_eq!(plug_designation(&p.s.doc, p.o(below)), "X1");

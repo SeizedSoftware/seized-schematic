@@ -504,21 +504,7 @@ fn designate_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
         ],
     );
     ui.checkbox(&mut d.mark_manual, i.tr("Mark as manually set"));
-    // FLU-028: the trades numbered, none ticked: all.
-    ui.horizontal_wrapped(|ui| {
-        use seized_core::format::Choice;
-        ui.label(i.tr("Trades"));
-        for t in seized_core::trade::Trade::ALL {
-            let mut on = d.trades.contains(t);
-            if ui.checkbox(&mut on, i.tr(t.name())).changed() {
-                if on {
-                    d.trades.push(*t);
-                } else {
-                    d.trades.retain(|x| x != t);
-                }
-            }
-        }
-    });
+    trades_row(ui, i, &mut d.trades);
     ui.checkbox(&mut d.preview, i.tr("Preview of result"));
 }
 
@@ -722,6 +708,24 @@ fn pattern_list(ui: &mut egui::Ui, i: &I18n, label: &str, list: &mut Vec<String>
     }
 }
 
+/// FLU-028: the trades whose connections are numbered, none ticked: all.
+fn trades_row(ui: &mut egui::Ui, i: &I18n, trades: &mut Vec<seized_core::trade::Trade>) {
+    use seized_core::format::Choice;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(i.tr("Trades"));
+        for t in seized_core::trade::Trade::ALL {
+            let mut on = trades.contains(t);
+            if ui.checkbox(&mut on, i.tr(t.name())).changed() {
+                if on {
+                    trades.push(*t);
+                } else {
+                    trades.retain(|x| x != t);
+                }
+            }
+        }
+    });
+}
+
 /// The Filter tab (NUM-006).
 fn filter_tab(ui: &mut egui::Ui, i: &I18n, f: &mut cn::Filter) {
     ui.label(i.tr("Potential types to number"));
@@ -747,6 +751,7 @@ fn filter_tab(ui: &mut egui::Ui, i: &I18n, f: &mut cn::Filter) {
         "Connection function definitions not numbered (one per line, * and ? allowed)",
         &mut f.excluded_definitions,
     );
+    trades_row(ui, i, &mut f.trades);
 }
 
 /// The Placement tab (NUM-007).
@@ -1149,6 +1154,10 @@ fn group_editor(
                         ..cn::Counter::default()
                     }),
                 ),
+                (
+                    "Line size (ISO 1219-2)",
+                    cn::Element::LineSize { individual: true },
+                ),
                 ("Separator", cn::Element::Separator { text: ".".into() }),
             ];
             for (label, e) in add {
@@ -1249,6 +1258,9 @@ fn element_editor(ui: &mut egui::Ui, i: &I18n, e: &mut cn::Element) {
                 suppress_empty,
                 i.tr("Suppress empty, with the separator after it"),
             );
+            ui.checkbox(individual, i.tr("Show data of individual connections"));
+        }
+        cn::Element::LineSize { individual } => {
             ui.checkbox(individual, i.tr("Show data of individual connections"));
         }
         cn::Element::Page { origin, individual } => {

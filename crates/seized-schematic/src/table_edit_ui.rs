@@ -28,6 +28,8 @@ pub enum Col {
     Dt,
     /// Part `k` of the device identifier split into `of` parts (EDT-046).
     DtPart { k: usize, of: usize },
+    /// The whole DT beside its parts (read-only, FLU-022).
+    DtPreview,
     /// The property arrangement (DEV-040).
     Arrangement,
     /// A property.
@@ -161,6 +163,7 @@ impl AppState {
         if scheme.distribute_dt {
             let of = scheme.dt_columns.len();
             cols.extend((0..of).map(|k| Col::DtPart { k, of }));
+            cols.push(Col::DtPreview);
         } else {
             cols.push(Col::Dt);
         }
@@ -180,11 +183,12 @@ impl AppState {
             Col::Page => i.tr("Page").to_string(),
             Col::Definition => i.tr("Function definition").to_string(),
             Col::Dt => i.tr("DT").to_string(),
+            Col::DtPreview => i.tr("DT preview").to_string(),
             Col::DtPart { k, .. } => self
                 .table_scheme()
                 .dt_columns
                 .get(*k)
-                .cloned()
+                .map(|h| i.tr(h).to_string())
                 .unwrap_or_default(),
             Col::Arrangement => i.tr("Property arrangement").to_string(),
             Col::Prop(column) => {
@@ -212,7 +216,8 @@ impl AppState {
         };
         let f = seized_core::function::Function(o);
         let can = self.can_edit();
-        let dt_editable = can && !seized_core::adoption::adopts(&s.doc, o);
+        let dt_editable =
+            can && !seized_core::adoption::adopts(&s.doc, o, &self.completion().inheritance);
         match col {
             Col::Page => {
                 // A connection lies on the pages it is drawn on.
@@ -237,6 +242,7 @@ impl AppState {
                 false,
             ),
             Col::Dt => (f.device_tag(&self.page_structure.syntax), dt_editable),
+            Col::DtPreview => (f.device_tag(&self.page_structure.syntax), false),
             Col::DtPart { k, of } => {
                 let parts = table_edit::split(f.block(Block::Device), *of);
                 (parts.get(*k).cloned().unwrap_or_default(), dt_editable)
@@ -294,7 +300,7 @@ impl AppState {
             }
             let o = s.doc.get(*id).ok_or("the function no longer exists")?;
             match col {
-                Col::Page | Col::Definition => {}
+                Col::Page | Col::Definition | Col::DtPreview => {}
                 Col::Dt | Col::DtPart { .. } => {
                     let mut blocks = seized_core::device_tag::blocks_of(o);
                     if let Col::DtPart { k, of } = col {
@@ -312,7 +318,7 @@ impl AppState {
                             .map_err(|e| e.to_string())?
                             .blocks;
                     }
-                    violations.extend(check.check_dt(&blocks, &syntax));
+                    violations.extend(check.check_dt(Some(o), &blocks, &syntax));
                     for b in DEVICE_BLOCKS {
                         let new = blocks
                             .iter()

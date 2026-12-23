@@ -343,6 +343,18 @@ pub struct CategoriesDialog {
     pub error: Option<String>,
 }
 
+impl PartsEditor {
+    /// Parts management as a part selection: read-only, for choosing parts.
+    pub fn chooser() -> Self {
+        PartsEditor {
+            read_only: true,
+            choosing: true,
+            prop_tree: true,
+            ..Default::default()
+        }
+    }
+}
+
 impl AppState {
     /// The user's parts translation settings (PART-035).
     pub fn part_translation(&self) -> part_translation::Settings {

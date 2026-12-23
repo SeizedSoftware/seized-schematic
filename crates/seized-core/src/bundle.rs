@@ -32,6 +32,10 @@ pub const DOUBLE_JUNCTION: u32 = 14;
 pub const DISTRIBUTOR: u32 = 15;
 pub const SYMBOLS: [u32; 5] = [STRAIGHT, ANGLE, T_NODE, DOUBLE_JUNCTION, DISTRIBUTOR];
 
+/// On an interruption point: the last connection update found a bundle continuing here from
+/// its counterpart (FLU-008).
+pub const CONTINUED_KEY: &str = "bundle_continued";
+
 /// The thickness of a bundle line, mm.
 pub const LINE_THICKNESS: f64 = 1.0;
 
@@ -157,7 +161,9 @@ fn thick(
         .collect()
 }
 
-/// The bundle lines of `page` as segments (FLU-007, FLU-008).
+/// The bundle lines of `page` as segments (FLU-007, FLU-008). A line from an interruption
+/// point that continues a bundle of another page is one only once the connections were
+/// updated; the line leading into the interruption, on the source's page, at once.
 pub fn thick_lines(doc: &Document, page: ObjectId) -> Vec<(Point, Point)> {
     if on_page(doc, page).next().is_none() {
         return Vec::new();
@@ -167,8 +173,16 @@ pub fn thick_lines(doc: &Document, page: ObjectId) -> Vec<(Point, Point)> {
         &points,
         &crate::connection_symbol::break_points(doc, page),
     );
+    let shown = |i: usize| {
+        !is_interruption(doc, &points, i)
+            || doc.get(points[i].object).is_some_and(|o| {
+                matches!(o.get(CONTINUED_KEY), Some(Value::Bool(true)))
+                    || crate::interruption::is_source(doc, o)
+            })
+    };
     thick(doc, &points, &lines)
         .into_iter()
+        .filter(|(a, b)| shown(*a) && shown(*b))
         .map(|(a, b)| (points[a].at, points[b].at))
         .collect()
 }
@@ -179,16 +193,15 @@ pub fn reach(doc: &Document, pages: &BTreeSet<ObjectId>) -> BTreeSet<ObjectId> {
     crate::connection::expand(doc, pages)
 }
 
-/// The bundles on `pages` (ADR-0107): their bundle connection points joined by bundle
-/// lines, and across pages through paired interruption points on bundle lines (FLU-008);
-/// each bundle in placement order of its points. A bundle reaching a page outside `pages`
-/// takes in that page's points.
-pub fn bundles(doc: &Document, pages: &BTreeSet<ObjectId>) -> Vec<Vec<ObjectId>> {
-    let pages = reach(doc, pages);
-    // The nodes: bundle points, and interruption points on bundle lines.
+/// The bundle connection points of `pages` with the interruption points on their bundle
+/// lines, and the bundle lines joining them.
+fn network(
+    doc: &Document,
+    pages: &BTreeSet<ObjectId>,
+) -> (Vec<ObjectId>, Vec<(ObjectId, ObjectId)>) {
     let mut nodes: Vec<ObjectId> = Vec::new();
     let mut edges: Vec<(ObjectId, ObjectId)> = Vec::new();
-    for page in &pages {
+    for page in pages {
         if on_page(doc, *page).next().is_none() {
             continue;
         }
@@ -207,20 +220,61 @@ pub fn bundles(doc: &Document, pages: &BTreeSet<ObjectId>) -> Vec<Vec<ObjectId>>
             edges.push((points[a].object, points[b].object));
         }
     }
-    // Interruption points on bundle lines join their partners.
-    let ips: Vec<ObjectId> = nodes
+    (nodes, edges)
+}
+
+/// The pairs of interruption points among `nodes` that continue a bundle (FLU-008): both on
+/// a bundle line.
+fn continued(doc: &Document, nodes: &[ObjectId]) -> Vec<(ObjectId, ObjectId)> {
+    let ips: Vec<&Object> = nodes
         .iter()
-        .copied()
-        .filter(|id| doc.get(*id).is_some_and(crate::interruption::is))
+        .filter_map(|id| doc.get(*id))
+        .filter(|o| crate::interruption::is(o))
         .collect();
-    for id in &ips {
-        let Some(o) = doc.get(*id) else { continue };
+    let mut out = Vec::new();
+    for o in &ips {
         for (a, b) in crate::interruption::pairs(&crate::interruption::group(doc, o)) {
-            if (a.id == *id || b.id == *id) && ips.contains(&a.id) && ips.contains(&b.id) {
-                edges.push((a.id, b.id));
+            let both = [a, b].iter().all(|x| ips.iter().any(|i| i.id == x.id));
+            if both && (a.id == o.id || b.id == o.id) && !out.contains(&(a.id, b.id)) {
+                out.push((a.id, b.id));
             }
         }
     }
+    out
+}
+
+/// What the connection update of `pages` notes on their interruption points (FLU-008):
+/// whether a bundle continues there, which [`thick_lines`] then shows.
+pub fn note_continuations(doc: &Document, pages: &BTreeSet<ObjectId>) -> Vec<Change> {
+    let (nodes, _) = network(doc, pages);
+    let continued: BTreeSet<ObjectId> = continued(doc, &nodes)
+        .into_iter()
+        .flat_map(|(a, b)| [a, b])
+        .collect();
+    pages
+        .iter()
+        .flat_map(|p| doc.children(*p))
+        .filter(|o| crate::interruption::is(o))
+        .filter_map(|o| {
+            let new = continued.contains(&o.id).then_some(Value::Bool(true));
+            (o.get(CONTINUED_KEY) != new.as_ref()).then(|| Change::SetProp {
+                id: o.id,
+                key: CONTINUED_KEY.into(),
+                slot: 0,
+                value: new,
+            })
+        })
+        .collect()
+}
+
+/// The bundles on `pages` (ADR-0107): their bundle connection points joined by bundle
+/// lines, and across pages through paired interruption points on bundle lines (FLU-008);
+/// each bundle in placement order of its points. A bundle reaching a page outside `pages`
+/// takes in that page's points.
+pub fn bundles(doc: &Document, pages: &BTreeSet<ObjectId>) -> Vec<Vec<ObjectId>> {
+    let (nodes, mut edges) = network(doc, &reach(doc, pages));
+
+    edges.extend(continued(doc, &nodes));
     let mut parent: Vec<usize> = (0..nodes.len()).collect();
     fn root(parent: &mut [usize], mut k: usize) -> usize {
         while parent[k] != k {
@@ -317,15 +371,21 @@ fn points_of(doc: &Document, k: crate::connection::ConnectionRef<'_>) -> Vec<Obj
     out
 }
 
+crate::format::choice_enum!(
+    /// What replaces the designations of a cable's bundle connection points (FLU-009).
+    Overwrite {
+        Colors = 1 => "Colours",
+        Numbers = 2 => "Numbers",
+    }
+);
+
 /// Overwrite bundle connection points (FLU-009): for each of `connections` (a cable's) that
 /// runs through a bundle, the designation its entry and exit share is replaced by the
-/// connection's colour, or with `numbers` its designation. Connections without the value
-/// are left alone.
-pub fn overwrite_from(doc: &Document, connections: &[ObjectId], numbers: bool) -> Vec<Change> {
-    let key = if numbers {
-        crate::connection_data::DESIGNATION_KEY
-    } else {
-        crate::connection_data::COLOR_KEY
+/// connection's colour or number. Connections without the value are left alone.
+pub fn overwrite_from(doc: &Document, connections: &[ObjectId], with: Overwrite) -> Vec<Change> {
+    let key = match with {
+        Overwrite::Colors => crate::connection_data::COLOR_KEY,
+        Overwrite::Numbers => crate::connection_data::DESIGNATION_KEY,
     };
     // The designations as they become, per point.
     let mut now: Vec<(ObjectId, Vec<String>)> = Vec::new();
@@ -597,8 +657,14 @@ mod tests {
             s.commit("ip", ch).unwrap();
         };
         // Facing the entry's thick side (right) and the exit's (left).
+        s.connections.auto = false;
         ip(&mut s, page1, pt(a.x + 60.0, y), VariantName::B);
         ip(&mut s, page2, pt(b.x - 60.0, y), VariantName::D);
+        // FLU-008 acceptance: the continuation on page 2 is thick after the connections update.
+        assert_eq!(thick_lines(&s.doc, page1).len(), 1);
+        assert_eq!(thick_lines(&s.doc, page2).len(), 0);
+        let ch = connection::update_stale(&s.doc, &Options::default());
+        s.commit_system("update", ch).unwrap();
         assert_eq!(thick_lines(&s.doc, page1).len(), 1);
         assert_eq!(thick_lines(&s.doc, page2).len(), 1);
         assert_eq!(
@@ -638,7 +704,7 @@ mod tests {
                 Value::Text("BK".into()),
             ),
         );
-        let ch = overwrite_from(&doc, &k, false);
+        let ch = overwrite_from(&doc, &k, Overwrite::Colors);
         assert_eq!(ch.len(), 2);
         for c in &ch {
             crate::compress::apply_to(&mut doc, c);
@@ -647,10 +713,13 @@ mod tests {
             assert_eq!(doc.get(id).unwrap().text(DESIGNATION_KEY), "BK");
         }
         assert!(
-            overwrite_from(&doc, &k, false).is_empty(),
+            overwrite_from(&doc, &k, Overwrite::Colors).is_empty(),
             "nothing left to change"
         );
-        assert!(overwrite_from(&doc, &k, true).is_empty(), "no designation");
+        assert!(
+            overwrite_from(&doc, &k, Overwrite::Numbers).is_empty(),
+            "no designation"
+        );
     }
 
     #[test]

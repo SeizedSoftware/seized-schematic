@@ -327,7 +327,8 @@ impl AppState {
                 .amend_last(&label, messages)
                 .map_err(|e| e.to_string())?;
         }
-        let orphans = seized_core::adoption::orphans(&p.session.doc, &before);
+        let orphans =
+            seized_core::adoption::orphans(&p.session.doc, &before, &completion.inheritance);
         if orphans > 0 {
             self.status = format!(
                 "{orphans} {}",
@@ -560,6 +561,7 @@ impl AppState {
         for c in &mut changes {
             if let Change::Insert(o) = c {
                 seized_core::macro_box::remap_members(o, &map);
+                seized_core::multi_line::remap_pairs(o, &map);
                 if seized_core::placeholder::is(o) {
                     let from_page = sources
                         .get(&o.id)
@@ -1363,6 +1365,23 @@ impl AppState {
             self.inserting = None;
             self.tools.cancel();
             return Ok(());
+        }
+        // PART-037: a part of several fluid trades asks which one applies.
+        if let Some((number, variant)) = inserting.as_ref().and_then(|i| i.part.clone()) {
+            let main = self.session().and_then(|s| {
+                self.element_selection
+                    .ids
+                    .iter()
+                    .filter_map(|id| s.doc.get(*id))
+                    .find(|o| {
+                        o.class == seized_core::function::CLASS
+                            && seized_core::function::Function(o).is_main()
+                    })
+                    .map(|o| o.id)
+            });
+            if let Some(main) = main {
+                self.ask_trade_for_part(main, &number, &variant);
+            }
         }
         if inserting.is_some() && !drawing {
             self.macro_placed(offset);

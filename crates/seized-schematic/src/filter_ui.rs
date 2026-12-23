@@ -27,8 +27,12 @@ pub struct FilterChoice {
 
 impl FilterChoice {
     pub fn new(group: &str) -> Self {
+        let mut schemes = SchemeSet::new(group, Filter::default().to_values());
+        for (name, description, filter) in seized_core::fluid_schemes::filters(group) {
+            schemes.ship(name, description, filter.to_values());
+        }
         Self {
-            schemes: SchemeSet::new(group, Filter::default().to_values()),
+            schemes,
             active: None,
             last: None,
         }
@@ -184,6 +188,8 @@ impl NavList {
     pub fn tested(self, o: &Object) -> Object {
         if o.class == seized_core::function::CLASS {
             seized_core::filter::function_object(o)
+        } else if o.class == seized_core::connection::CLASS {
+            seized_core::filter::named_object(o)
         } else {
             o.clone()
         }

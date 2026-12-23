@@ -126,6 +126,14 @@ pub fn internal_sides(doc: &Document, o: &Object) -> Vec<bool> {
         .collect()
 }
 
+/// Whether single-line terminal `o` stands for its whole strip (FLU-005): it has the strip's
+/// designation only, and is no terminal of it.
+pub fn stands_for_strip(o: &Object) -> bool {
+    is_terminal(o)
+        && Function(o).representation() == function::Representation::SingleLine
+        && designation(o).is_empty()
+}
+
 /// A terminal strip: the functions of one DT (TRM-001, TRM-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Strip {
@@ -158,7 +166,7 @@ pub fn strips(doc: &Document, c: &Completion) -> Vec<Strip> {
         if !terminal && !is_strip_definition(o) {
             continue;
         }
-        if !Function(o).is_logical() {
+        if !Function(o).is_logical() || stands_for_strip(o) {
             continue;
         }
         let key = Function(o).device_key(c);
@@ -523,7 +531,7 @@ pub fn strip_along<'a>(
     } else {
         return None;
     };
-    crate::adoption::source(doc, &probe).filter(|o| same(o))
+    crate::adoption::source(doc, &probe, &Default::default()).filter(|o| same(o))
 }
 
 /// `X1:5` typed as a displayed DT (TRM-026): the DT before the colon, the designation after.
@@ -990,7 +998,11 @@ mod tests {
         assert!(!key(first).is_empty());
         assert_eq!(key(beside), key(first), "joined the strip");
         assert_ne!(key(elsewhere), key(first), "a strip of its own");
-        assert!(crate::adoption::adopts(&s.doc, s.doc.get(beside).unwrap()));
+        assert!(crate::adoption::adopts(
+            &s.doc,
+            s.doc.get(beside).unwrap(),
+            &Default::default()
+        ));
     }
 
     #[test]

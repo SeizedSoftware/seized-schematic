@@ -22,7 +22,11 @@ use crate::tools::Tool;
 #[derive(Default)]
 pub struct ImageCache {
     entries: HashMap<PathBuf, (Option<SystemTime>, Option<egui::TextureHandle>)>,
+    animations: HashMap<PathBuf, (Option<SystemTime>, Vec<Frame>)>,
 }
+
+/// A picture of an animation, and how long it shows.
+type Frame = (egui::TextureHandle, std::time::Duration);
 
 impl ImageCache {
     /// The texture of `file`, decoded on first use and again when it changes; `None` when
@@ -58,6 +62,73 @@ impl ImageCache {
         self.entries.insert(file.to_path_buf(), (modified, texture));
         id
     }
+
+    /// The picture an animated GIF `file` shows now, the next one asked for in time; any
+    /// other image as [`Self::texture`] gives it.
+    pub fn animated(&mut self, ctx: &egui::Context, file: &Path) -> Option<egui::TextureId> {
+        let gif = file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+        if !gif {
+            return self.texture(ctx, file);
+        }
+        let modified = std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        if self
+            .animations
+            .get(file)
+            .is_none_or(|(m, _)| *m != modified)
+        {
+            self.animations
+                .insert(file.to_path_buf(), (modified, frames(ctx, file)));
+        }
+        let shown = &self.animations[file].1;
+        if shown.len() < 2 {
+            return self.texture(ctx, file);
+        }
+        let total: std::time::Duration = shown.iter().map(|(_, d)| *d).sum();
+        let mut left = ctx.input(|i| i.time) % total.as_secs_f64();
+        for (texture, delay) in shown {
+            let delay = delay.as_secs_f64();
+            if left < delay {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(delay - left));
+                return Some(texture.id());
+            }
+            left -= delay;
+        }
+        shown.last().map(|(t, _)| t.id())
+    }
+}
+
+/// The pictures of the GIF `file`, those that read. A delay under 20 ms is what files made
+/// for old programs say for "as usual"; browsers take a tenth of a second for it, and so do
+/// these.
+fn frames(ctx: &egui::Context, file: &Path) -> Vec<Frame> {
+    use image::AnimationDecoder;
+    let Some(decoder) = std::fs::File::open(file)
+        .ok()
+        .and_then(|f| image::codecs::gif::GifDecoder::new(std::io::BufReader::new(f)).ok())
+    else {
+        return Vec::new();
+    };
+    decoder
+        .into_frames()
+        .map_while(Result::ok)
+        .enumerate()
+        .map(|(n, frame)| {
+            let delay = std::time::Duration::from(frame.delay());
+            let delay = if delay.as_millis() < 20 {
+                std::time::Duration::from_millis(100)
+            } else {
+                delay
+            };
+            let rgba = frame.into_buffer();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let name = format!("{}#{n}", file.display());
+            let texture = ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR);
+            (texture, delay)
+        })
+        .collect()
 }
 
 /// The copy dialog of an image being inserted (GED-043): keep it where it is, or copy it into
