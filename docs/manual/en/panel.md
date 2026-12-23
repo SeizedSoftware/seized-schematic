@@ -92,6 +92,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
 * {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle.
+* Where several mounting surfaces lie on the same spot, a list opens. Choose one with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
@@ -106,6 +107,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
+<!-- help: #view3d_measurement -->
 ### Change a 3D layout
 
 1. Select the items in the 3D view.
@@ -118,15 +120,18 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
-| {cmd:view3d.rotate} | Turns by any **Angle** about an edge. The end you click nearer to sets the direction |
+| {cmd:view3d.rotate} | Turns the selection about its middle by any **Angle**. The edge or auxiliary line you pick gives the direction of the axis; while the mounting aids are shown, the axes of mounting points can be picked too. The end you click nearer to sets the direction |
 | {cmd:view3d.change_length} | Moves the nearer end of a rail or duct. A typed number is the change in length |
 | {cmd:view3d.fit} | Ends the selected rails and ducts at one point |
 | {cmd:layout_space.unite} | Makes one item out of several. The point you click is its handle |
 | {cmd:view3d.align_horizontal} | Puts the middles on one line |
 | {cmd:view3d.space_horizontal} | Makes the gaps equal |
 | {cmd:view3d.line_up_left} | Closes the gaps |
-| {cmd:view3d.measure} | Measures between two points |
+| {cmd:view3d.measure} | Measures between two points or edges. A window shows the shortest distance and the coordinates. **Parallel to mounting surface** counts them on the surface both share, without the height |
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
+| {cmd:view3d.parallel_line} | Draws a line parallel to an edge or another line, through the point you pick. A click selects a line. Drag it or use {cmd:view3d.move} and {cmd:view3d.duplicate} as for items, and {cmd:view3d.delete} to remove it |
+| {cmd:view3d.surface_size} | Sets the usable area of a mounting surface. Click the surface, then drag its sides or type by how much a side moves out. What stands on it stays where it is. The space bar ends the command |
+| {cmd:view3d.field_size} | Sets in the same way the area of a mounting surface that is machined. Without it the whole surface counts |
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 

@@ -8,12 +8,14 @@ use seized_core::arrange3d as ar;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
 use seized_core::edit3d as e3;
+use seized_core::logic3d as lg;
 use seized_core::mechanics3d as m3;
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
-use seized_geom::model3d::Model;
+use seized_geom::model3d::{Model, Rigid};
 use seized_geom::view3d::Vec3;
 
+use crate::pick3d_ui::Pick;
 use crate::state::AppState;
 
 /// The options of the editing commands (T8.11).
@@ -23,8 +25,8 @@ pub struct EditUi {
     pub total: u32,
     /// Rotate around axis: by how many degrees.
     pub angle: f64,
-    /// Measure in the ground plane only.
-    pub ignore_z: bool,
+    /// Measure parallel to the mounting surface both elements share (P3D-040).
+    pub on_surface: bool,
 }
 
 impl Default for EditUi {
@@ -32,7 +34,7 @@ impl Default for EditUi {
         EditUi {
             total: 2,
             angle: 90.0,
-            ignore_z: false,
+            on_surface: false,
         }
     }
 }
@@ -122,30 +124,35 @@ impl AppState {
         Ok(out)
     }
 
-    /// Move (P3D-022): items `ids` picked up at `base` and put down at `target`.
+    /// Move (P3D-022): items `ids` and auxiliary lines `lines` picked up at `base` and put
+    /// down at `target`.
     pub fn move_3d(
         &mut self,
         ids: &[ObjectId],
+        lines: &[ObjectId],
         base: Vec3,
         target: ar::Target,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = ar::move_items(doc, ids, base, target)?;
+        let mut c = ar::move_items(doc, ids, base, target)?;
+        c.extend(e3::move_lines(doc, lines, target.from(doc, base)?));
         self.refuse_collisions(&c)?;
         self.commit_3d("Move", c)
     }
 
-    /// Duplicate (P3D-022): `total` of items `ids` in all, the first copy as a move from
+    /// Duplicate (P3D-022): `total` of items `ids` and lines `lines` in all, the first copy as a move from
     /// `base` to `target` puts it, each next one as much farther.
     pub fn duplicate_3d(
         &mut self,
         ids: &[ObjectId],
+        lines: &[ObjectId],
         base: Vec3,
         target: ar::Target,
         total: u32,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = ar::copy_items(doc, ids, base, target, total)?;
+        let mut c = ar::copy_items(doc, ids, base, target, total)?;
+        c.extend(e3::copy_lines(doc, lines, target.from(doc, base)?, total));
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
     }
@@ -263,18 +270,31 @@ impl AppState {
         )
     }
 
-    /// Measure (P3D-040): the result in the status line.
-    pub fn measure_3d(&mut self, a: Vec3, b: Vec3, ignore_z: bool) -> e3::Measure {
-        let m = e3::measure(a, b, ignore_z);
+    /// Measure (P3D-040): the result is drawn and stands in a window and the status line.
+    pub(crate) fn measure_3d(&mut self, a: Pick, b: Pick) {
+        let (m, _) = self.measurement_3d(&a, &b);
+        self.tools3d.measured = Some((a, b));
         self.status = format!(
             "{} {:.1} mm (dx {:.1}, dy {:.1}, dz {:.1})",
             self.i18n.tr("Distance"),
-            m.distance,
-            m.dx,
-            m.dy,
-            m.dz
+            m.distance(),
+            m.by().x,
+            m.by().y,
+            m.by().z
         );
-        m
+    }
+
+    /// The measurement between two picks, and the frame of the mounting surface both share:
+    /// it counts there while Parallel to mounting surface is on.
+    pub(crate) fn measurement_3d(&self, a: &Pick, b: &Pick) -> (e3::Measure, Option<Rigid>) {
+        let shared = self.session().and_then(|s| {
+            let on = |p: &Pick| p.item.filter(|id| s.doc.get(*id).is_some());
+            let surface = e3::common_surface(&s.doc, (on(a)?, a.at), (on(b)?, b.at))?;
+            Some(lg::world(&s.doc, s.doc.get(surface)?))
+        });
+        let span = |p: &Pick| p.edge.unwrap_or((p.at, p.at));
+        let frame = shared.as_ref().filter(|_| self.edit3d_ui.on_surface);
+        (e3::measure(span(a), span(b), frame), shared)
     }
 }
 
@@ -318,7 +338,8 @@ mod tests {
             )
             .unwrap();
         let up = ar::Target::By(v3(0.0, 100.0, 0.0));
-        s.duplicate_3d(&[rail], Vec3::default(), up, 3).unwrap();
+        s.duplicate_3d(&[rail], &[], Vec3::default(), up, 3)
+            .unwrap();
         s.change_length_3d(rail, 350.0, false).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
@@ -330,8 +351,7 @@ mod tests {
             .filter(|o| m3::length_kind(o).is_some())
             .count();
         assert_eq!(rails, 3);
-        let m = s.measure_3d(v3(0.0, 0.0, 0.0), v3(30.0, 40.0, 5.0), true);
-        assert!((m.distance - 50.0).abs() < 1e-9);
+        s.measure_3d(Pick::at(v3(0.0, 0.0, 0.0)), Pick::at(v3(30.0, 40.0, 0.0)));
         assert!(s.status.contains("50.0"));
         s.auxiliary_line_3d(v3(0.0, 0.0, 0.0), v3(100.0, 0.0, 0.0))
             .unwrap();

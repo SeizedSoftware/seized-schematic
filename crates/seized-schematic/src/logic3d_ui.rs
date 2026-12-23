@@ -297,6 +297,38 @@ impl AppState {
         self.commit_3d("Adjust axis", c)
     }
 
+    /// The rectangle Change size, or with `field` Field size, starts from (P3D-027).
+    pub(crate) fn surface_limits(&self, surface: ObjectId, field: bool) -> Option<lg::Limits> {
+        let doc = &self.session()?.doc;
+        let o = doc.get(surface)?;
+        let machined = seized_core::machining::field_rect(doc, o).filter(|_| field);
+        Some(
+            machined.map_or(lg::Limits::of(o), |(x, y, w, h)| lg::Limits {
+                min: (x, y),
+                max: (x + w, y + h),
+            }),
+        )
+    }
+
+    /// Change size, or with `field` Field size (P3D-027): `surface` reaches over `to`.
+    pub(crate) fn limit_surface(
+        &mut self,
+        surface: ObjectId,
+        to: lg::Limits,
+        field: bool,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = doc
+            .get(surface)
+            .ok_or("the mounting surface no longer exists")?;
+        if field {
+            let c = lg::resize_field(o, to)?;
+            return self.commit_sizes_3d("Field size", vec![c]);
+        }
+        let c = lg::resize_surface(doc, o, to)?;
+        self.commit_sizes_3d("Change size of mounting surface", c)
+    }
+
     /// Base point (P3D-032) named `name` at `frame` of `item`. A name another base point of
     /// the macro has gives the warning instead, unless `anyway`.
     pub fn add_base_point(
