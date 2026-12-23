@@ -1058,7 +1058,7 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 71] = [
+static REPORTED: &[Reported] = &[
     reported(
         numbers::SUBPROJECT_ORIGINAL_CHANGED,
         "Subproject {1}: {2} was changed in the original after the subproject was filed off",
