@@ -195,6 +195,7 @@ impl PropertyRegistry {
             r.define_harness();
             r.define_segment_templates();
             r.define_pct();
+            crate::part_lists::define(&mut r);
             r.define_parts();
             r.define_interruption_messages();
             r.define_layout_spaces();

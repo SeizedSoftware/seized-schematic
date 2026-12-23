@@ -149,6 +149,7 @@ impl AppState {
         save_connection(&self.config.root, c)?;
         // CLD-041: the portal icons follow this member's portal access.
         self.portal_allowed = client.portal_access().ok().map(|a| a.portal);
+        self.cloud_connection_changed();
         Ok(overview)
     }
 

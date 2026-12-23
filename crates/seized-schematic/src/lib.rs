@@ -230,6 +230,7 @@ mod panel_layout_ui;
 mod panels;
 mod part_check_ui;
 mod part_compare_ui;
+mod part_lists_ui;
 mod part_properties_ui;
 mod part_protection_ui;
 mod part_request_ui;

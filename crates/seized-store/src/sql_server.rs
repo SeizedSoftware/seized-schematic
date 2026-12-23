@@ -10,12 +10,21 @@ use seized_core::object::{Document, Object, ObjectId, PropertyBag};
 use seized_core::parts;
 use seized_core::props::PropertyRegistry;
 use seized_core::value::Value;
-use tiberius::{AuthMethod, Client, Config};
+
+use crate::parts_store::Format;
+use tiberius::{AuthMethod, Client, Config, SqlBrowser as _};
 use tokio::net::TcpStream;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 
 /// How long connecting may take before the test fails.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The client every connection goes through (UI-053, ADR-0271): built in, so there is no
+/// driver to install or to choose.
+pub const DRIVER: &str = concat!("Seized Schematic ", env!("CARGO_PKG_VERSION"), " (TDS 7.3)");
+
+/// The oldest SQL Server supported (PART-003), SQL Server 2017, by its major version.
+pub const OLDEST_SUPPORTED: u32 = 14;
 
 /// How the connection logs in (AUTO-053 `SqlLogin`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -31,7 +40,7 @@ pub enum Login {
 /// given, stands for everything else.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Server {
-    /// `host`, `host,port` or `host\instance,port`.
+    /// `host`, `host,port`, `host\instance` or `host\instance,port`.
     pub server: String,
     /// The database (catalog).
     pub catalog: String,
@@ -109,9 +118,12 @@ impl Server {
             return Ok(c);
         }
         let mut c = Config::new();
-        let (host, port) = split_server(&self.server)?;
-        c.host(host);
-        c.port(port);
+        let address = Address::parse(&self.server)?;
+        c.host(address.host);
+        match address.at {
+            At::Port(port) => c.port(port),
+            At::Instance(name) => c.instance_name(name),
+        }
         if !catalog.is_empty() {
             c.database(catalog);
         }
@@ -129,20 +141,65 @@ impl Server {
         Ok(c)
     }
 
-    /// Whether the settings reach the database: connected and `SELECT 1` answered
-    /// (PART-003 connection test).
-    pub fn test(&self) -> Result<(), String> {
+    /// Whether nothing is left to enter before connecting to the database.
+    pub fn is_complete(&self) -> bool {
+        !self.connection_string.trim().is_empty()
+            || (!self.server.trim().is_empty()
+                && !self.catalog.trim().is_empty()
+                && (self.login == Login::Integrated || !self.password.is_empty()))
+    }
+
+    /// The connection test (PART-003): the server and its master database answer, the server
+    /// is of a supported version, and the database named, if any, is reached.
+    pub fn test(&self) -> Result<Tested, String> {
         let catalog = self.catalog.trim().to_string();
         run(async move {
-            let mut client = self.connect(&catalog).await?;
-            client
-                .simple_query("SELECT 1")
+            let mut master = self.connect("master").await?;
+            let row = master
+                .simple_query(
+                    "SELECT CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(128)), \
+                     CAST(SERVERPROPERTY('Edition') AS NVARCHAR(128))",
+                )
                 .await
                 .map_err(sql)?
-                .into_results()
+                .into_row()
+                .await
+                .map_err(sql)?
+                .ok_or("The server does not tell its version")?;
+            let version = row.get::<&str, _>(0).unwrap_or_default().to_string();
+            let edition = row.get::<&str, _>(1).unwrap_or_default().to_string();
+            check_supported(&version, &edition)?;
+            drop(master);
+            if !catalog.is_empty() {
+                self.connect(&catalog).await?;
+            }
+            Ok(Tested {
+                driver: DRIVER.into(),
+                server: format!("{version} {edition}").trim().to_string(),
+            })
+        })
+    }
+
+    /// The databases of the server that the login may open, by name (PART-003), without the
+    /// server's own.
+    pub fn databases(&self) -> Result<Vec<String>, String> {
+        run(async move {
+            let mut master = self.connect("master").await?;
+            let rows = master
+                .simple_query(
+                    "SELECT name FROM sys.databases \
+                     WHERE database_id > 4 AND HAS_DBACCESS(name) = 1 ORDER BY name",
+                )
+                .await
+                .map_err(sql)?
+                .into_first_result()
                 .await
                 .map_err(sql)?;
-            Ok(())
+            Ok(rows
+                .iter()
+                .filter_map(|r| r.get::<&str, _>(0))
+                .map(str::to_string)
+                .collect())
         })
     }
 
@@ -231,10 +288,10 @@ impl Server {
         let config = self.config(catalog)?;
         let addr = config.get_addr();
         let connect = async {
-            let tcp = TcpStream::connect(&addr)
+            // A named instance without a port is looked up through the SQL Server Browser.
+            let tcp = TcpStream::connect_named(&config)
                 .await
                 .map_err(|e| format!("{addr}: {e}"))?;
-            tcp.set_nodelay(true).map_err(|e| e.to_string())?;
             Client::connect(config, tcp.compat_write())
                 .await
                 .map_err(sql)
@@ -245,34 +302,75 @@ impl Server {
     }
 }
 
-/// `host`, `host,port`, `host\instance,port`: the host and the port (1433 by default). A
-/// named instance needs its port, since instances are not looked up.
-fn split_server(server: &str) -> Result<(String, u16), String> {
-    let server = server.trim().trim_start_matches("tcp:");
-    if server.is_empty() {
-        return Err("Name the server".into());
+/// What a successful connection test tells (PART-003).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tested {
+    pub driver: String,
+    /// The server's version and edition.
+    pub server: String,
+}
+
+/// Refuses a server older than [`OLDEST_SUPPORTED`] (PART-003). Azure SQL reports version 12
+/// whatever it runs, so it goes by its edition.
+fn check_supported(version: &str, edition: &str) -> Result<(), String> {
+    let major: u32 = version
+        .split('.')
+        .next()
+        .and_then(|m| m.parse().ok())
+        .ok_or_else(|| format!("The server's version {version} is not understood"))?;
+    if major < OLDEST_SUPPORTED && !edition.contains("Azure") {
+        return Err(format!(
+            "SQL Server {version} is not supported: version {OLDEST_SUPPORTED} (SQL Server 2017) \
+             or newer is needed"
+        ));
     }
-    let (host, port) = match server.split_once(',') {
-        Some((h, p)) => (
-            h.trim(),
-            p.trim()
-                .parse::<u16>()
-                .map_err(|_| format!("{p} is no port"))?,
-        ),
-        None => (server, 1433),
-    };
-    let host = match host.split_once('\\') {
-        Some((h, instance)) => {
-            if !server.contains(',') {
-                return Err(format!(
-                    "The instance {instance} needs its port: write {h}\\{instance},<port>"
-                ));
+    Ok(())
+}
+
+/// How a server is found on its host.
+#[derive(Debug, PartialEq, Eq)]
+enum At {
+    Port(u16),
+    /// The instance's port, asked of the host's SQL Server Browser.
+    Instance(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Address {
+    host: String,
+    at: At,
+}
+
+impl Address {
+    /// `host`, `host,port`, `host\instance` or `host\instance,port`. A port given is used as it
+    /// is; without port and instance it is 1433.
+    fn parse(server: &str) -> Result<Address, String> {
+        let server = server.trim().trim_start_matches("tcp:");
+        let (name, port) = match server.split_once(',') {
+            Some((n, p)) => {
+                let p = p.trim();
+                let port = p.parse::<u16>().map_err(|_| format!("{p} is no port"))?;
+                (n.trim(), Some(port))
             }
-            h
+            None => (server, None),
+        };
+        let (host, instance) = match name.split_once('\\') {
+            Some((h, i)) => (h.trim(), i.trim()),
+            None => (name, ""),
+        };
+        if host.is_empty() {
+            return Err("Name the server".into());
         }
-        None => host,
-    };
-    Ok((host.to_string(), port))
+        let at = match port {
+            Some(p) => At::Port(p),
+            None if instance.is_empty() => At::Port(1433),
+            None => At::Instance(instance.into()),
+        };
+        Ok(Address {
+            host: host.into(),
+            at,
+        })
+    }
 }
 
 /// A database name used in a statement: letters, digits, `_`, `-`, `.` and spaces only.
@@ -441,6 +539,25 @@ impl ServerDb {
         ServerDb { server }
     }
 
+    /// The format the database was written in.
+    fn version(&self) -> Result<i64, String> {
+        let catalog = self.server.catalog.trim().to_string();
+        run(async move {
+            let mut client = self.server.connect(&catalog).await?;
+            let row = client
+                .simple_query("SELECT value FROM meta WHERE [key] = 'schema_version'")
+                .await
+                .map_err(sql)?
+                .into_row()
+                .await
+                .map_err(sql)?;
+            row.as_ref()
+                .and_then(|r| r.get::<&str, _>(0))
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| format!("{catalog} is not a parts database"))
+        })
+    }
+
     /// Every object of the database, as the file format loads it.
     pub fn load(&self) -> Result<Document, String> {
         let catalog = self.server.catalog.trim().to_string();
@@ -499,20 +616,58 @@ impl ChangeSink for ServerDb {
 }
 
 /// A parts database session over `server` (ADR-0105), as `PartsDb::open` gives one over a
-/// file.
-pub fn open_parts(server: &Server) -> Result<crate::parts_store::PartsDb, String> {
+/// file, and the database's format. One of another format opens for viewing only (NEWS-001).
+pub fn open_parts(server: &Server) -> Result<(crate::parts_store::PartsDb, Format), String> {
     let db = ServerDb::new(server.clone());
+    let format = Format::of(db.version()?);
     let doc = db.load()?;
     let root = doc
         .of_class(parts::DATABASE_CLASS)
         .find(|o| o.parent.is_none())
         .map(|o| o.id)
         .ok_or_else(|| format!("{} is not a parts database", server.catalog))?;
-    Ok(crate::parts_store::PartsDb {
-        session: Session::new(doc, PropertyRegistry::standard())
-            .with_sink(Box::new(db))
-            .with_rules(Box::new(parts::Stamped::system())),
-        root,
+    let mut session = Session::new(doc, PropertyRegistry::standard())
+        .with_sink(Box::new(db))
+        .with_rules(Box::new(parts::Stamped::system()));
+    session.read_only = format != Format::Current;
+    Ok((crate::parts_store::PartsDb { session, root }, format))
+}
+
+/// Copies the parts database on `server` as it is into a new file at `path`, the back-up an
+/// upgrade keeps (NEWS-001).
+fn back_up(server: &Server, path: &std::path::Path) -> Result<(), String> {
+    let doc = ServerDb::new(server.clone()).load()?;
+    let changes: Vec<Change> = doc.iter().cloned().map(Change::Insert).collect();
+    crate::ProjectDb::create(path)
+        .and_then(|mut db| db.write(&changes))
+        .map_err(|e| e.to_string())
+}
+
+/// Upgrades the parts database on `server` to this program's format (NEWS-001), after copying
+/// it into the file `backup`.
+pub fn upgrade_parts(server: &Server, backup: &std::path::Path) -> Result<(), String> {
+    let catalog = server.catalog.trim().to_string();
+    let version = ServerDb::new(server.clone()).version()?;
+    if Format::of(version) != Format::Older {
+        return Err(format!("{catalog} needs no upgrade"));
+    }
+    back_up(server, backup)?;
+    run(async move {
+        let mut client = server.connect(&catalog).await?;
+        // The tables a server database has are the same in every format so far: what later
+        // formats added serves multi-user editing of files (ADR-0095). Only the version
+        // changes, and only if nobody else upgraded it meanwhile.
+        let done = client
+            .execute(
+                "UPDATE meta SET value = @P1 WHERE [key] = 'schema_version' AND value = @P2",
+                &[&crate::SCHEMA_VERSION.to_string(), &version.to_string()],
+            )
+            .await
+            .map_err(sql)?;
+        if done.total() == 0 {
+            return Err(format!("{catalog} was changed meanwhile: open it again"));
+        }
+        Ok(())
     })
 }
 
@@ -521,24 +676,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn server_names_split_into_host_and_port() {
-        assert_eq!(split_server("db01").unwrap(), ("db01".into(), 1433));
-        assert_eq!(
-            split_server("tcp:db01,1450").unwrap(),
-            ("db01".into(), 1450)
-        );
-        assert_eq!(
-            split_server(r"db01\PARTS,1450").unwrap(),
-            ("db01".into(), 1450)
-        );
-        assert!(
-            split_server(r"db01\PARTS").is_err(),
-            "an instance needs its port"
-        );
-        assert!(split_server("db01,x").is_err());
-        assert!(split_server(" ").is_err());
+    fn server_names_split_into_host_and_port_or_instance() {
+        let at = |server: &str| Address::parse(server).unwrap().at;
+        assert_eq!(Address::parse("db01").unwrap().host, "db01");
+        assert_eq!(at("db01"), At::Port(1433));
+        assert_eq!(at("tcp:db01,1450"), At::Port(1450));
+        assert_eq!(at(r"db01\PARTS,1450"), At::Port(1450), "a port given holds");
+        assert_eq!(at(r"db01\PARTS"), At::Instance("PARTS".into()));
+        assert_eq!(Address::parse(r"db01\PARTS").unwrap().host, "db01");
+        assert!(Address::parse("db01,x").is_err());
+        assert!(Address::parse(" ").is_err());
+        assert!(Address::parse(r"\PARTS").is_err());
         assert!(valid_identifier("Parts 2026"));
         assert!(!valid_identifier("x]; DROP DATABASE y; --"));
+    }
+
+    #[test]
+    fn a_named_instance_is_asked_of_the_browser_on_its_host() {
+        let s = Server {
+            server: r"db01\PARTS".into(),
+            login: Login::Server,
+            user: "sa".into(),
+            ..Server::default()
+        };
+        assert_eq!(
+            s.config("").unwrap().get_addr(),
+            "db01:1434",
+            "the browser's port"
+        );
+    }
+
+    #[test]
+    fn servers_older_than_the_oldest_supported_are_refused() {
+        // PART-003: only versions declared as supported.
+        assert!(check_supported("13.0.7000.253", "Standard Edition").is_err());
+        assert!(check_supported("14.0.1000.169", "Express Edition").is_ok());
+        assert!(check_supported("16.0.1000.6", "Developer Edition").is_ok());
+        assert!(check_supported("12.0.2000.8", "SQL Azure").is_ok());
+        assert!(check_supported("", "").is_err());
     }
 
     #[test]

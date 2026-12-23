@@ -121,7 +121,7 @@ impl Http {
     fn reached(
         r: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     ) -> Result<ureq::http::Response<ureq::Body>, String> {
-        r.map_err(|e| format!("The server cannot be reached: {e}"))
+        r.map_err(|e| format!("{UNREACHABLE}: {e}"))
     }
 
     fn whole(mut r: ureq::http::Response<ureq::Body>) -> Result<(u16, Vec<u8>), String> {
@@ -207,6 +207,9 @@ impl Transport for Http {
         Ok((status, Vec::new()))
     }
 }
+
+/// How the error starts when no server answered, as opposed to one that refused.
+pub const UNREACHABLE: &str = "The server cannot be reached";
 
 /// A connection to one server with one token.
 #[derive(Clone)]

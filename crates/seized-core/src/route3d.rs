@@ -1221,6 +1221,7 @@ pub(crate) mod tests {
             legacy: Legacy {
                 by_category: vec![("3".into(), "Cable lug".into())],
                 default: "Stripped".into(),
+                own_types: vec![(7, "Ultrasonic weld".into())],
             },
             ..Options::default()
         };
@@ -1229,6 +1230,15 @@ pub(crate) mod tests {
         assert_eq!(w.text(crate::wiring3d::SOURCE_TERMINATION_KEY), "Cable lug");
         // The target device's point has no pattern point: untouched.
         assert_eq!(w.text(crate::wiring3d::TARGET_TERMINATION_KEY), "");
+        // NEWS-025: a processing type the company added shows its text.
+        let own = Change::set(point, crate::wiring3d::POINT_TERMINATION_KEY, Value::Int(7));
+        p.s.commit("own", vec![own]).unwrap();
+        p.route(None, &o);
+        let w = p.s.doc.get(k).unwrap();
+        assert_eq!(
+            w.text(crate::wiring3d::SOURCE_TERMINATION_KEY),
+            "Ultrasonic weld"
+        );
     }
 
     #[test]

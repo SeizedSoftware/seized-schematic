@@ -57,6 +57,14 @@ pub const NAMED: [(&str, &str, &str); 8] = [
     ),
 ];
 
+/// The command that signs in to the server: everybody may run it, since with the cloud
+/// sign-in nobody has a right before it.
+pub const SIGN_IN_ACTION: &str = "data.cloud";
+
+/// Commands also used where nothing is protected, such as on text (PART-043): they stay
+/// visible without their right.
+pub const SHARED_ACTIONS: [&str; 4] = ["edit.copy", "edit.cut", "edit.paste", "edit.delete"];
+
 /// Actions guarded by a named right instead of their own command right.
 const ACTION_RIGHTS: [(&str, &str); 1] =
     [("data.user_properties", CONFIGURE_USER_DEFINED_PROPERTIES)];
@@ -131,7 +139,7 @@ pub struct Principal {
     pub kind: Kind,
     #[serde(default)]
     pub description: String,
-    /// The team a cloud user was imported with (NEWS-021).
+    /// The team or teams a cloud user was imported with (NEWS-021).
     #[serde(default)]
     pub team: String,
     /// A team's or directory group's members.
@@ -196,6 +204,10 @@ pub struct Database {
     pub mode: Mode,
     #[serde(default)]
     pub principals: Vec<Principal>,
+    /// Whether the groups decide about windows ([`window`]). A database saved before there
+    /// were such rights does not know them, so they are not revoked.
+    #[serde(default)]
+    pub windows: bool,
     #[serde(default)]
     pub groups: Vec<Group>,
 }
@@ -216,6 +228,11 @@ pub fn command(action: &str) -> String {
 /// An API action's right: the action through the command line or a script.
 pub fn interface(action: &str) -> String {
     format!("api:{action}")
+}
+
+/// A window's right, by its title (PART-043): without it the window opens but changes nothing.
+pub fn window(title: &str) -> String {
+    format!("dialog:window.{title}")
 }
 
 /// A settings page's right (UI-045).
@@ -243,10 +260,11 @@ fn topic(id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The rights tree (PART-043): every command, API action ("[interface]") and settings page
-/// ("[dialog]"), and the named rights, by topic.
+/// The rights tree (PART-043): every command, API action ("[interface]"), window and settings
+/// page ("[dialog]"), and the named rights, by topic.
 pub fn catalogue<'a>(
     actions: impl IntoIterator<Item = &'a ActionDef>,
+    windows: &[&str],
     settings_categories: &[&str],
 ) -> Vec<Right> {
     let mut out: Vec<Right> = NAMED
@@ -258,7 +276,7 @@ pub fn catalogue<'a>(
         })
         .collect();
     for d in actions {
-        if ACTION_RIGHTS.iter().any(|(a, _)| *a == d.id) {
+        if d.id == SIGN_IN_ACTION || ACTION_RIGHTS.iter().any(|(a, _)| *a == d.id) {
             continue;
         }
         out.push(Right {
@@ -273,6 +291,13 @@ pub fn catalogue<'a>(
                 label: format!("{} [interface]", d.label.trim_end_matches('…')),
             });
         }
+    }
+    for w in windows {
+        out.push(Right {
+            id: window(w),
+            topic: "Windows".into(),
+            label: format!("{w} [dialog]"),
+        });
     }
     for c in settings_categories {
         out.push(Right {
@@ -317,6 +342,7 @@ pub fn default_database(catalogue: &[Right]) -> Database {
     Database {
         mode: Mode::Without,
         principals: Vec::new(),
+        windows: true,
         groups: vec![
             group(Predefined::Administrators, BTreeSet::new()),
             group(Predefined::Guests, BTreeSet::new()),
@@ -347,6 +373,145 @@ impl Effective {
     }
 }
 
+/// Gives the groups of a database that does not know window rights every one of
+/// `catalogue`: what was open stays so until the administrator revokes it.
+pub fn adopt_windows(db: &mut Database, catalogue: &[Right]) {
+    if std::mem::replace(&mut db.windows, true) {
+        return;
+    }
+    let prefix = window("");
+    for g in db.groups.iter_mut().filter(|g| !g.is_fixed()) {
+        g.rights.extend(
+            catalogue
+                .iter()
+                .map(|r| r.id.clone())
+                .filter(|id| id.starts_with(&prefix)),
+        );
+    }
+}
+
+/// Whether the registered name `registered` means the signed-in account `account`. On Windows
+/// an account carries its domain or computer (`DOMAIN\name`); a name registered without one
+/// means that name in any.
+fn means(registered: &str, account: &str) -> bool {
+    registered.eq_ignore_ascii_case(account)
+        || (!registered.contains('\\')
+            && account
+                .rsplit_once('\\')
+                .is_some_and(|(_, name)| registered.eq_ignore_ascii_case(name)))
+}
+
+/// Refuses a database nobody could manage any more (PART-040): with rights management on,
+/// somebody must be an administrator.
+pub fn check_administrator(db: &Database) -> Result<(), String> {
+    let administrators: Vec<&str> = db
+        .groups
+        .iter()
+        .filter(|g| g.predefined == Some(Predefined::Administrators))
+        .map(|g| g.name.as_str())
+        .collect();
+    let signs_in = |k: Kind| match db.mode {
+        Mode::Without => true,
+        Mode::Cloud => matches!(k, Kind::CloudUser | Kind::CloudTeam),
+        Mode::OsUser => matches!(k, Kind::OsUser | Kind::DirectoryGroup),
+    };
+    if db.mode == Mode::Without
+        || db
+            .principals
+            .iter()
+            .any(|p| signs_in(p.kind) && administrators.iter().any(|a| p.groups.contains(*a)))
+    {
+        return Ok(());
+    }
+    Err("Assign a user of this operating mode to Administrators first: nobody could manage rights otherwise".into())
+}
+
+/// The accounts and teams of the server to import (PART-042): `accounts` in no team first,
+/// then each of `teams` with its members. `find` looks in every column; a team also stays
+/// when one of its members matches, and then shows those.
+pub fn cloud_choices(
+    accounts: &[crate::cloud::Account],
+    teams: &[crate::cloud::Team],
+    find: &str,
+) -> (Vec<Principal>, Vec<(Principal, Vec<Principal>)>) {
+    let find = find.trim().to_lowercase();
+    let hit = |p: &Principal| {
+        [&p.name, &p.description, &p.team]
+            .iter()
+            .any(|t| t.to_lowercase().contains(&find))
+    };
+    let teams_of = |id: &str| -> String {
+        let names: Vec<&str> = teams
+            .iter()
+            .filter(|t| t.members.iter().any(|m| m == id))
+            .map(|t| t.name.as_str())
+            .collect();
+        names.join(", ")
+    };
+    let user = |a: &crate::cloud::Account| Principal {
+        name: a.email.clone(),
+        kind: Kind::CloudUser,
+        description: a.name.clone(),
+        team: teams_of(&a.id),
+        members: Vec::new(),
+        groups: BTreeSet::new(),
+    };
+    let alone = accounts
+        .iter()
+        .map(user)
+        .filter(|p| p.team.is_empty() && hit(p))
+        .collect();
+    let teams = teams
+        .iter()
+        .filter_map(|t| {
+            let members: Vec<Principal> = accounts
+                .iter()
+                .filter(|a| t.members.contains(&a.id))
+                .map(user)
+                .collect();
+            let team = Principal {
+                name: t.name.clone(),
+                kind: Kind::CloudTeam,
+                description: String::new(),
+                team: String::new(),
+                members: members.iter().map(|m| m.name.clone()).collect(),
+                groups: BTreeSet::new(),
+            };
+            if hit(&team) {
+                return Some((team, members));
+            }
+            let found: Vec<Principal> = members.into_iter().filter(|m| hit(m)).collect();
+            (!found.is_empty()).then_some((team, found))
+        })
+        .collect();
+    (alone, teams)
+}
+
+/// Registers `new` (PART-042), without rights until groups are assigned. A name registered
+/// already is refused; a team registered already takes over its members of now.
+pub fn register(db: &mut Database, new: Principal) -> Result<(), String> {
+    let name = new.name.trim().to_string();
+    if name.is_empty() {
+        return Err("Enter the user's or group's name".into());
+    }
+    match db
+        .principals
+        .iter_mut()
+        .find(|p| p.name.eq_ignore_ascii_case(&name))
+    {
+        Some(p) if p.kind == Kind::CloudTeam && new.kind == Kind::CloudTeam => {
+            p.members = new.members;
+        }
+        Some(_) => return Err(format!("{name} is registered already")),
+        None => db.principals.push(Principal {
+            name,
+            groups: BTreeSet::new(),
+            ..new
+        }),
+    }
+    Ok(())
+}
+
 /// The groups `user`, member of directory groups `directory_groups`, holds (PART-042): their
 /// own and those of every team or group they belong to.
 pub fn groups_of<'a>(
@@ -362,7 +527,7 @@ pub fn groups_of<'a>(
                     .iter()
                     .any(|g| g.eq_ignore_ascii_case(&p.name))
         } else {
-            p.name.eq_ignore_ascii_case(user)
+            means(&p.name, user)
         };
         if applies {
             out.extend(p.groups.iter().map(String::as_str));
@@ -411,7 +576,7 @@ pub fn is_registered(db: &Database, user: &str, directory_groups: &[String]) -> 
                     .iter()
                     .any(|g| g.eq_ignore_ascii_case(&p.name))
         } else {
-            p.name.eq_ignore_ascii_case(user)
+            means(&p.name, user)
         }
     })
 }
@@ -553,7 +718,7 @@ mod tests {
     }
 
     fn cat() -> Vec<Right> {
-        catalogue(defs().iter(), &["Projects", "User"])
+        catalogue(defs().iter(), &["Pages"], &["Projects", "User"])
     }
 
     fn user(name: &str, groups: &[&str]) -> Principal {
@@ -616,6 +781,94 @@ mod tests {
         // Without rights management everybody may do everything.
         db.mode = Mode::Without;
         assert!(effective(&db, "other", &[], &c).is_all());
+    }
+
+    #[test]
+    fn an_account_with_its_domain_is_the_name_registered_without_one() {
+        assert!(means("anna", "DOM\\Anna"));
+        assert!(means("DOM\\anna", "dom\\ANNA"));
+        assert!(!means("OTHER\\anna", "DOM\\anna"));
+        assert!(!means("anna", "anna.berg"));
+    }
+
+    #[test]
+    fn window_rights_come_to_databases_that_do_not_know_them_once() {
+        let c = cat();
+        let mut db = default_database(&c);
+        let right = window("Pages");
+        assert!(db.groups[3].rights.contains(&right), "a new one has them");
+        db.windows = false;
+        db.groups[3].rights.remove(&right);
+        adopt_windows(&mut db, &c);
+        assert!(db.groups[3].rights.contains(&right));
+        assert!(db.groups[0].rights.is_empty(), "fixed groups store nothing");
+        db.groups[3].rights.remove(&right);
+        adopt_windows(&mut db, &c);
+        assert!(!db.groups[3].rights.contains(&right), "revoked stays so");
+    }
+
+    #[test]
+    fn rights_management_needs_an_administrator_who_can_sign_in() {
+        let mut db = default_database(&cat());
+        assert!(check_administrator(&db).is_ok(), "off, everybody is one");
+        db.mode = Mode::Cloud;
+        db.principals.push(user("me", &["Administrators"]));
+        assert!(
+            check_administrator(&db).is_err(),
+            "an operating-system user cannot sign in to the cloud"
+        );
+        db.mode = Mode::OsUser;
+        assert!(check_administrator(&db).is_ok());
+        db.principals[0].groups = ["Guests".to_string()].into();
+        assert!(check_administrator(&db).is_err());
+    }
+
+    #[test]
+    fn server_users_without_team_come_first_and_find_opens_teams() {
+        // PART-042: the import from the server.
+        let account = |id: &str, name: &str| crate::cloud::Account {
+            id: id.into(),
+            email: format!("{id}@x"),
+            name: name.into(),
+            role: crate::cloud_access::Role::Designer,
+        };
+        let accounts = [
+            account("a", "Anna"),
+            account("b", "Bert"),
+            account("c", "Cleo"),
+        ];
+        let team = |name: &str, members: &[&str]| crate::cloud::Team {
+            id: name.into(),
+            name: name.into(),
+            members: members.iter().map(|m| m.to_string()).collect(),
+        };
+        let teams = [team("Panel", &["b", "c"]), team("Harness", &["c"])];
+        let (alone, all) = cloud_choices(&accounts, &teams, "");
+        assert_eq!(alone.len(), 1);
+        assert_eq!(alone[0].name, "a@x");
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].0.members, ["b@x", "c@x"]);
+        assert_eq!(all[1].1[0].team, "Panel, Harness");
+        let (alone, all) = cloud_choices(&accounts, &teams, "BERT");
+        assert!(alone.is_empty());
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].1.len(), 1, "the member found");
+        assert_eq!(all[0].0.members.len(), 2, "the team stays whole");
+        // A team registered passes its groups on; again, it takes its members of now.
+        let mut db = default_database(&cat());
+        db.mode = Mode::Cloud;
+        register(&mut db, all[0].0.clone()).unwrap();
+        db.principals[0].groups.insert("Guests".into());
+        assert!(groups_of(&db, "b@x", &[]).contains("Guests"));
+        let smaller = Principal {
+            members: vec!["c@x".into()],
+            ..all[0].0.clone()
+        };
+        register(&mut db, smaller).unwrap();
+        assert!(groups_of(&db, "b@x", &[]).is_empty());
+        assert!(db.principals[0].groups.contains("Guests"), "groups stay");
+        register(&mut db, all[0].1[0].clone()).unwrap();
+        assert!(register(&mut db, all[0].1[0].clone()).is_err());
     }
 
     #[test]

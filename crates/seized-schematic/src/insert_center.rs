@@ -92,7 +92,7 @@ impl Offer {
             return None;
         }
         let key = seized_core::tags::symbol_key(&e.library, e.number);
-        if !self.filter.allows(&e.library, &self.tags.of_symbol(&key)) {
+        if !self.filter.allows(&e.library, &self.tags.of_object(&key)) {
             return None;
         }
         let library_default = self.defaults.get(&e.library).copied().flatten();
@@ -606,7 +606,7 @@ impl AppState {
             .into_iter()
             .filter(|t| {
                 let key = seized_core::tags::symbol_key(&t.entry.library, t.entry.number);
-                let carried = tags.of_symbol(&key);
+                let carried = tags.of_object(&key);
                 let s = &t.symbol;
                 let def = s.function.as_deref().and_then(|k| defs.get(k));
                 // DEV-016: a scheme may restrict the properties searched.
@@ -821,7 +821,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 .map(|t| {
                     t.symbols
                         .iter()
-                        .flat_map(|k| all.of_symbol(k))
+                        .flat_map(|k| all.of_object(k))
                         .filter(|n| *n != name.as_str())
                         .map(str::to_string)
                         .collect()
@@ -837,8 +837,10 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 }
             }
             ui.separator();
+            let tagged = all.get(name).map(|t| t.symbols.clone()).unwrap_or_default();
+            devices_folder(state, ui, &i, Some(&tagged));
         }
-        Some(Folder::Devices) => devices_folder(state, ui, &i),
+        Some(Folder::Devices) => devices_folder(state, ui, &i, None),
         Some(Folder::Favorites) => {
             // DEV-015: favorites go to and come from other workstations as XML.
             ui.horizontal(|ui| {
@@ -863,6 +865,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                     }
                 }
             });
+            let parts = state.favorite_parts();
+            devices_folder(state, ui, &i, Some(&parts));
         }
         Some(Folder::Macros) => {
             use seized_core::macros::Kind;
@@ -1332,7 +1336,7 @@ fn tile_ui(
     // The tag marker opens the Assign tags dialog; filled when tagged (DEV-007).
     let tagged = !marks
         .tags
-        .of_symbol(&seized_core::tags::symbol_key(
+        .of_object(&seized_core::tags::symbol_key(
             &t.entry.library,
             t.entry.number,
         ))
@@ -1401,8 +1405,21 @@ fn tile_ui(
 
 /// The Devices folder (FUN-027): the parts of the parts database with function templates,
 /// accessories left out, the parts pre-filter and Find applied; double-click inserts the
-/// part's device.
-fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+/// part's device. With `only`, the devices of these keys, as a tag's or the Favorites folder
+/// shows them beside its symbols (DEV-006, DEV-007).
+fn devices_folder(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    only: Option<&std::collections::BTreeSet<String>>,
+) {
+    if only.is_some_and(|keys| {
+        !keys
+            .iter()
+            .any(|k| seized_core::tags::parse_part_key(k).is_some())
+    }) {
+        return;
+    }
     if state.parts_database().is_err() {
         ui.weak(i.tr("Choose a parts database first (Parts database…)"));
         return;
@@ -1430,6 +1447,12 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         .filter(|p| !seized_core::parts::is_supplemental(p))
         .filter(|p| !seized_core::function_template::templates(doc, p.id).is_empty())
         .filter(|p| prefilter.as_ref().is_none_or(|f| f.matches(p, &fmt)))
+        .filter(|p| {
+            only.is_none_or(|keys| {
+                let part = seized_core::parts::Part(p);
+                keys.contains(&seized_core::tags::part_key(part.number(), part.variant()))
+            })
+        })
         .map(|p| {
             let part = seized_core::parts::Part(p);
             let text = [
@@ -1448,10 +1471,14 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         })
         .collect();
     devices.sort();
-    if devices.is_empty() {
+    if devices.is_empty() && only.is_none() {
         ui.weak(i.tr("No part with function templates"));
     }
+    let tags = state.tags();
+    let favorites = state.favorite_parts();
     let mut chosen = None;
+    let mut favorite = None;
+    let mut tag = None;
     egui::ScrollArea::vertical()
         .id_salt("insert_center_devices")
         .show(ui, |ui| {
@@ -1461,10 +1488,29 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 } else {
                     format!("{n} ({v})  {t}")
                 };
+                let key = seized_core::tags::part_key(n, v);
                 let r = ui
-                    .selectable_label(false, label)
-                    .interact(egui::Sense::drag())
-                    .on_hover_text(i.tr("Double-click inserts the device"));
+                    .horizontal(|ui| {
+                        let is_favorite = favorites.contains(&key);
+                        if ui
+                            .selectable_label(is_favorite, if is_favorite { "★" } else { "☆" })
+                            .on_hover_text(i.tr("Favorite"))
+                            .clicked()
+                        {
+                            favorite = Some(key.clone());
+                        }
+                        if ui
+                            .selectable_label(!tags.of_object(&key).is_empty(), "#")
+                            .on_hover_text(i.tr("Assign tags"))
+                            .clicked()
+                        {
+                            tag = Some((key.clone(), label.clone()));
+                        }
+                        ui.selectable_label(false, label)
+                            .interact(egui::Sense::drag())
+                            .on_hover_text(i.tr("Double-click inserts the device"))
+                    })
+                    .inner;
                 // UI-022: dragged onto a page, the device is inserted there.
                 crate::device_insert_ui::drag_part(ui, &r, n, v);
                 if r.double_clicked() {
@@ -1472,6 +1518,15 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 }
             }
         });
+    if let Some(key) = favorite
+        && let Err(e) = state.toggle_favorite_part(&key)
+    {
+        state.status = e;
+    }
+    if let Some((key, label)) = tag {
+        let d = state.assign_tags_to(key, label);
+        state.dialog = Some(crate::state::Dialog::AssignTags(d));
+    }
     if let Some((n, v)) = chosen
         && let Err(e) = state.insert_device(&n, &v)
     {

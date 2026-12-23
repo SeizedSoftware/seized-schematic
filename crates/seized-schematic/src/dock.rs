@@ -6,6 +6,9 @@ use egui_stack::{DockState, NodeIndex, NodePath, SurfaceIndex, TabPath};
 use seized_core::object::ObjectId;
 use serde::{Deserialize, Serialize};
 
+/// Stands for the object of a tab where only the kind of tab counts.
+const NO_OBJECT: ObjectId = ObjectId(uuid::Uuid::nil());
+
 /// A dockable panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Tab {
@@ -91,6 +94,50 @@ pub enum Tab {
 impl Tab {
     #[cfg(test)]
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
+
+    /// One tab of every title: the windows rights are given on (PART-043).
+    pub const PANELS: [Tab; 40] = [
+        Tab::Pages,
+        Tab::Properties,
+        Tab::Editor,
+        Tab::Preview,
+        Tab::Layers,
+        Tab::Devices,
+        Tab::InsertCenter,
+        Tab::Connections,
+        Tab::InterruptionPoints,
+        Tab::Potentials,
+        Tab::TerminalStrips,
+        Tab::Plugs,
+        Tab::Cables,
+        Tab::Bom,
+        Tab::Messages,
+        Tab::Plc,
+        Tab::Macros,
+        Tab::Placeholders,
+        Tab::PanelLayout,
+        Tab::Preplanning,
+        Tab::Topology,
+        Tab::Harnesses,
+        Tab::SegmentTemplates,
+        Tab::Pipings,
+        Tab::ProjectOptions,
+        Tab::Comments,
+        Tab::View3d,
+        Tab::LayoutSpaces,
+        Tab::MountingLayout3d,
+        Tab::WiringManager,
+        Tab::ConfigLibraries,
+        Tab::ConfigProjects,
+        Tab::ConfigProperties,
+        Tab::ConfigLog,
+        Tab::ConfigSearch,
+        Tab::ConfigAnalysis,
+        Tab::ConfigExchange,
+        Tab::ConfigEditor(NO_OBJECT),
+        Tab::ConfigForm(NO_OBJECT, 0),
+        Tab::ConfigFormSource(NO_OBJECT),
+    ];
 
     pub fn title(self) -> &'static str {
         match self {

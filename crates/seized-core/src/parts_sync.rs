@@ -207,7 +207,7 @@ pub fn to_system(
         };
         let mut copy = Object::new(parts::CLASS);
         copy.parent = Some(root);
-        for (k, slot, val) in p.props.iter() {
+        for (k, slot, val) in p.props.iter().filter(|(k, _, _)| !parts::is_mark(k)) {
             copy.props.insert_raw(k, slot, val.clone());
         }
         let id = copy.id;

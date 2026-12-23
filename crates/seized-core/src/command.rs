@@ -707,6 +707,13 @@ impl Session {
         }
     }
 
+    /// Changes the definitions below the project's own through `f`, such as selection lists
+    /// kept in settings.
+    pub fn adapt_registry(&mut self, f: impl FnOnce(&mut PropertyRegistry)) {
+        f(&mut self.base);
+        self.registry = crate::user_properties::registry(&self.base, &self.doc);
+    }
+
     pub fn with_sink(mut self, sink: Box<dyn ChangeSink>) -> Self {
         self.sink = Some(sink);
         self

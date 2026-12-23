@@ -447,7 +447,16 @@ impl SeizedSchematicApp {
         let resp = ui
             .add_enabled(enabled, button)
             .on_hover_text(&tip)
-            .on_disabled_hover_text(format!("{}\n{tip}", i.tr("Not available")));
+            .on_disabled_hover_text(format!(
+                "{}\n{tip}",
+                i.tr(
+                    if self.state.actions.is_allowed(&self.state, &e.command.id) {
+                        "Not available"
+                    } else {
+                        "Blocked by the rights settings"
+                    }
+                )
+            ));
         if resp.clicked() {
             self.pending_command = Some(e.command.clone());
         }

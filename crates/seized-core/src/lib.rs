@@ -266,6 +266,7 @@ pub mod page_copy;
 pub mod panel_layout;
 pub mod part_check;
 pub mod part_data;
+pub mod part_lists;
 pub mod part_macro;
 pub mod part_properties;
 pub mod part_reference;
