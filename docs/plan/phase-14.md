@@ -116,23 +116,25 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    gap rows. A gap row can be out of date: check the code before building.
 2. Branch from `main`. Work in several pull requests when the portion is large; keep refactoring and behaviour changes in
    separate commits. Commit as `T14.n: …`.
-3. Edit the files you own. In shared files (`actions.rs`, `state.rs`, `app.rs`, `props.rs`, `settings.rs`, `i18n/de.toml`)
-   add only what you need and merge `main` before each push. If you need a change in another portion's file, ask that
-   portion. New UI tests go into a module of your own under `app/ui_tests/`, not into `app.rs`.
+3. Edit the files you own. In shared files (`actions.rs`, `state.rs`, `app.rs`, `props.rs`, `settings.rs`) add
+   only what you need and merge `main` before each push. If you need a change in another portion's file, ask that portion. New UI tests go into a module of your own under `app/ui_tests/`, not into `app.rs`.
 4. **ADR numbers are reserved** so that parallel work does not collide: T14.n takes 0214 + 3 × (n − 1) and the two after it
    (T14.1: 0214 to 0216, T14.36: 0319 to 0321). Unused numbers stay free.
-5. Write tests from the Acceptance lines first. Every new text gets its German translation.
-6. Your gap rows are those with the state `Open T14.n` in section 8 of KNOWN-GAPS. When a gap is closed, delete its text in
-   the same pull request; when nothing of a requirement is left, take its ID out of the state and its `~` out of the mapping
+5. Write tests from the Acceptance lines first. Every new text gets its German translation, in a file of your portion
+   (`crates/seized-schematic/i18n/de/t14-22.toml`), not in `general.toml`; `tools/check_i18n.py` checks them.
+6. Your gap rows are in `docs/spec/gaps/t14-n.md` (section 8 of KNOWN-GAPS explains them). When a gap is closed, delete its text
+   in the same pull request; when nothing of a requirement is left, take its ID out of the state and its `~` out of the mapping
    below; a row with no open ID is deleted or becomes `Decided`, with the reason for the deviation. Touch only your own
    rows. Sections 1 to 3, 6 and 7 name your portion where something needs a look before you build. `check_plan.py` fails
    when the ledger and this plan disagree, and when a portion is ticked while it has open rows.
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
    screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
-   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green; take in `main`
-   again only when there is a conflict. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower number
-   goes first. Edit KNOWN-GAPS last, just before the pull request is made ready: most conflicts are there.
+   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green. If `main` has
+   moved since that run, first merge it in on your machine: `cargo clippy --workspace --all-targets`,
+   `tools/check_i18n.py` and the plan checks must pass there. Push that merge only when there was a conflict or a repair,
+   which starts CI again. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower
+   number goes first.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
