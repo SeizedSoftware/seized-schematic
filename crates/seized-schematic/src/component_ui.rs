@@ -1978,10 +1978,7 @@ fn definition_row(
                     ..Default::default()
                 },
                 keep_logic: d.keep_logic,
-                selected: seized_core::function_definitions::library()
-                    .definitions
-                    .iter()
-                    .position(|x| x.key == d.definition),
+                selected: Some(d.definition.clone()),
                 ..Default::default()
             });
         }
@@ -2508,7 +2505,7 @@ pub fn dialog_ui(
             .order(egui::Order::Foreground)
             .show(
                 ui.ctx(),
-                |ui| match crate::function_definitions_ui::dialog_ui(ui, i, &mut c) {
+                |ui| match crate::function_definitions_ui::dialog_ui(state, ui, i, &mut c) {
                     crate::function_definitions_ui::Answer::Open => {}
                     crate::function_definitions_ui::Answer::Closed => keep = false,
                     crate::function_definitions_ui::Answer::Chosen(key) => {
@@ -2623,7 +2620,15 @@ pub fn dialog_ui(
         return false;
     }
     if let Some(mut selected) = d.logic_open.take() {
-        let keep = logic_window(ui.ctx(), i, &mut d.logic, &defaults, &mut selected);
+        let keep = logic_window(
+            ui.ctx(),
+            i,
+            &mut d.logic,
+            &defaults,
+            &mut selected,
+            &Field::ALL,
+            None,
+        );
         if keep {
             d.logic_open = Some(selected);
         }
@@ -2851,13 +2856,16 @@ pub(crate) fn full_dt_window(
 
 /// The connection point logic dialog (FUN-007): one column per point, one row per field;
 /// cells that differ from the definition's default are highlighted, and "Restore default"
-/// resets the selected cells (or every cell when none is selected). True while open.
+/// resets the selected cells (or every cell when none is selected). `fields` are the rows;
+/// `columns` name the points when they are not simply counted. True while open.
 pub(crate) fn logic_window(
     ctx: &egui::Context,
     i: &I18n,
     logic: &mut [PointLogic],
     defaults: &[PointLogic],
     selected: &mut Vec<(Field, usize)>,
+    fields: &[Field],
+    columns: Option<&[&str]>,
 ) -> bool {
     let mut open = true;
     let mut done = false;
@@ -2873,10 +2881,13 @@ pub(crate) fn logic_window(
                 egui::Grid::new("logic_grid").striped(true).show(ui, |ui| {
                     ui.label("");
                     for k in 0..logic.len() {
-                        ui.strong((k + 1).to_string());
+                        match columns.and_then(|c| c.get(k)) {
+                            Some(name) => ui.strong(*name),
+                            None => ui.strong((k + 1).to_string()),
+                        };
                     }
                     ui.end_row();
-                    for f in Field::ALL {
+                    for &f in fields {
                         let row = ui.label(i.tr(f.title()));
                         for (k, p) in logic.iter_mut().enumerate() {
                             let differs = defaults.get(k).is_some_and(|d| p.differs(d, f));
@@ -2908,7 +2919,7 @@ pub(crate) fn logic_window(
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Restore default")).clicked() {
                     for (k, (p, d)) in logic.iter_mut().zip(defaults).enumerate() {
-                        for f in Field::ALL {
+                        for &f in fields {
                             if selected.is_empty() || selected.contains(&(f, k)) {
                                 p.restore(d, f);
                             }

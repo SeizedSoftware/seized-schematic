@@ -94,6 +94,16 @@ pub enum FileKind {
     TaskFilters,
     /// Model variables (ECA-033).
     ModelVariables,
+    /// Configurator projects and their templates (ECM-006).
+    Imx,
+    ExcelWorkbook,
+    /// How an import is transformed: a stylesheet or a schema file (ECM-006).
+    ImportScheme,
+    /// 3D models a harness window reads, and those it writes (HLIB-055, HPRJ-041).
+    Model3d,
+    Model3dExport,
+    /// A page for the browser (HPRJ-051).
+    Html,
     /// A harness library export file (HLIB-009).
     HarnessLibrary,
     /// A text or CSV file of parts, its header or template file (HLIB-013).
@@ -105,6 +115,9 @@ impl FileKind {
         match self {
             FileKind::Ribbon => ("TOML", &["toml"]),
             FileKind::Step => ("STEP", &["step", "stp"]),
+            FileKind::Model3d => ("3D model", &["step", "stp", "glb", "gltf", "stl", "obj"]),
+            FileKind::Model3dExport => ("3D model", &["step", "stp", "gltf", "stl", "obj", "wrl"]),
+            FileKind::Html => ("HTML", &["html", "htm"]),
             FileKind::Svg => ("SVG image", &["svg"]),
             FileKind::SettingsPages => ("Settings", &["toml"]),
             FileKind::SettingsXml => ("Settings", &["xml"]),
@@ -148,6 +161,9 @@ impl FileKind {
             FileKind::TextTable => ("Text file", &["txt", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
+            FileKind::Imx => ("IMX", &["imx"]),
+            FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),
+            FileKind::ImportScheme => ("Stylesheet or schema", &["xsl", "xslt", "xml"]),
             FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
             FileKind::PreplanningMacro => (
                 "Seized Schematic pre-planning macro",

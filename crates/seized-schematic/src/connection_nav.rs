@@ -630,7 +630,7 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
 
 /// The New connection dialog (CON-033); true when it closes.
 pub fn new_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut NewDialog) -> bool {
-    let defs = crate::definition_point_ui::connection_definitions();
+    let defs = crate::definition_point_ui::connection_definitions(state);
     egui::Grid::new("new_connection")
         .num_columns(2)
         .show(ui, |ui| {

@@ -1,6 +1,6 @@
 # ADR-0018: Functions, devices and symbols
 
-**Status:** accepted (2026-11-05) · **Spec:** FUN-001…012, DEV-017, DEV-018, DEV-025, DEV-030…032, FDEF-001…017,
+**Status:** accepted (2026-11-05), own definitions added by ADR-0254 · **Spec:** FUN-001…012, DEV-017, DEV-018, DEV-025, DEV-030…032, FDEF-001…017,
 MD-013, MD-019, MD-020
 
 ## Context
@@ -22,8 +22,8 @@ page-copy machinery, undone through the session, and drawn through `io::scene` f
   compiled into the crate (`core/defs/function_definitions.toml`), read once into a `FunctionDefinitions` index. Each
   leaf has a stable key `discipline/area/category/group/definition` (FDEF-001 `definition_key` under its parents);
   a function stores that key as text. Connection point logic is a list per definition (count fixed, zero or open;
-  per point: potential type, intrinsic or not, designation and description recommendations). Users cannot add
-  definitions (the spec ships them closed); projects store only the keys, so a later library release improves
+  per point: potential type, intrinsic or not, designation and description recommendations). Users add
+  definitions of their own as ADR-0254 says; projects store only the keys, so a later library release improves
   existing projects instead of forking them.
 * **A function is one object; placing it reparents it.** Class `function`. A component's parent is its page, like any
   element, and it carries its placement: symbol reference (library, symbol number, variant), insertion point,

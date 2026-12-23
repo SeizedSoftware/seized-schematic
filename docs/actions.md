@@ -1495,6 +1495,7 @@ Channels: menus, command line, scripts.
 | `Delimiter` | The separator | yes | ; |  |
 | `Into` | Import below this project or component, by absolute name | yes |  |  |
 | `Project` | Create or overwrite this project instead of the file's | yes |  |  |
+| `Header` | For a built-in scheme: the number of header rows, or the text of the cell ending the header | yes |  |  |
 
 ## `config.import_excel`
 
@@ -1506,9 +1507,10 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `Scheme` | A stylesheet (.xsl), a schema file, or KeyValue[:map parameter], Parameter, Typed | no |  |  |
 | `Template` | An IMX template with an <importFragment/> the import fills | yes |  |  |
-| `File` | The workbook (.xlsx, .xlsm) | no |  |  |
+| `File` | The workbook (.xls, .xlsx, .xlsm) | no |  |  |
 | `Into` | Import below this project or component, by absolute name | yes |  |  |
 | `Project` | Create or overwrite this project instead of the file's | yes |  |  |
+| `Header` | For a built-in scheme: the number of header rows, or the text of the cell ending the header | yes |  |  |
 
 ## `config.import_imx`
 
@@ -1850,6 +1852,16 @@ Channels: menus, command line, scripts.
 | `Json` | The JSON, as text (a job's `trigger.json`) | no |  |  |
 | `Component` | The component, by absolute name; none: the model's one top-level component | yes |  |  |
 | `Parameter` | The parameter; none: the one the model variable names | yes |  |  |
+
+## `config.write_tutorial`
+
+Write the tutorial files: Write the configurator's tutorial into a folder: models, import files, job definitions and finished libraries (ECT-009)
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Folder` | A new or empty folder | no |  |  |
 
 ## `config.zip`
 
@@ -3405,7 +3417,7 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 
 ## `harness.cable_drawing_create`
 
-Create cable drawing: Derive a cable drawing from the cable units of the project's workspaces and workdesks
+Create cable drawing: Derive a cable drawing from the cable units of the open workspace or workdesk
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4406,7 +4418,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `master.function_definitions`
 
-Function definitions: Browse the function definitions delivered with Seized Schematic
+Function definitions: Browse the function definitions and add your own
 
 Channels: menus, command line, scripts, ribbon customization.
 

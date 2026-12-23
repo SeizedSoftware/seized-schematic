@@ -54,6 +54,14 @@ process list.
   of times. `href` is relative to the including file, or an absolute `file:///` URI.
 * Each job's log ends with how many days its results are kept.
 
+## Finding a fault in a worker
+
+A job's log is the first place: `/jobs/admin`, *Logs*, with the details shown. To follow the program itself, attach a
+debugger from outside; the program needs no option and opens no port for it. On Linux, `gdbserver 127.0.0.1:5005
+--attach $(pidof seized-schematic-cli)` on the server and `target remote` through an SSH tunnel; on Windows, *Attach to
+process* of the debugger. The port of the service is `--addr`; files a job needs only while it runs go to the system's
+folder for temporary files (`TMPDIR` on Linux and macOS, `TEMP` on Windows).
+
 ## Requests and the job API
 
 * `POST /api/v1/jobs/request/feed.jmx` with a token and `{"params": {…}, "json": {…}, "callback": {"href":

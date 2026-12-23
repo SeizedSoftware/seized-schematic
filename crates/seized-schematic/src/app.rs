@@ -497,7 +497,11 @@ impl SeizedSchematicApp {
             self.state.keymap.active(self.state.view3d.hovered)
         };
         for (id, key) in keys {
+            // A command that cannot run leaves its key to the view under the mouse: Del in a
+            // 3D window deletes there while the page editor has nothing selected.
             if let Some(sc) = shortcut::parse(&key)
+                && ctx.input(|i| i.key_pressed(sc.logical_key))
+                && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
             {
                 hits.push(id);
@@ -1974,7 +1978,7 @@ impl SeizedSchematicApp {
                     keep = !crate::qr_ui::qr_dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::FunctionDefinitions(d) => {
-                    keep = crate::function_definitions_ui::dialog_ui(ui, &i, d)
+                    keep = crate::function_definitions_ui::dialog_ui(&mut self.state, ui, &i, d)
                         == crate::function_definitions_ui::Answer::Open;
                 }
                 Dialog::SyncTexts(d) => {
@@ -2542,6 +2546,7 @@ impl eframe::App for SeizedSchematicApp {
         self.state.poll_local_web();
         self.state.poll_mcp();
         self.state.poll_remote();
+        self.state.log_profile();
         if self.state.mcp_running.is_some() {
             ctx.request_repaint();
         } else if self.state.local_web.is_some()
@@ -2682,7 +2687,16 @@ impl eframe::App for SeizedSchematicApp {
         let strips = crate::flyout_ui::strips(&mut self.state, ui);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            if !self.state.has_project() {
+            // HLIB-040: a library part's 3D window takes the whole work area. The library is of
+            // no project, and beside the project's panels its view would be a narrow strip.
+            if self.state.open_window3d_part().is_some() {
+                crate::harness_window3d_ui::show(&mut self.state, ui);
+                return;
+            }
+            // The configurator works on its model, with or without a project.
+            let configures = self.state.config_workbench.is_some()
+                && crate::dock::has_config_tab(&self.state.dock);
+            if !self.state.has_project() && !configures {
                 self.start_screen(ui);
                 return;
             }
@@ -2875,11 +2889,11 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
         crate::harness_display_ui::window(&mut self.state, &ctx);
+        crate::harness_table_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
         crate::config_workbench_ui::prune_editors(&mut self.state);
-        crate::harness_window3d_ui::window(&mut self.state, &ctx);
         crate::harness_window2d_ui::window(&mut self.state, &ctx);
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
@@ -2965,8 +2979,10 @@ mod ui_tests {
         }
     }
 
+    mod configurator;
     mod export3d;
     mod harness_library;
+    mod harness_window3d;
     mod import3d;
     mod large_project;
     mod manual;

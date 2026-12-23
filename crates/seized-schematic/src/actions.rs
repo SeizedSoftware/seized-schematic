@@ -5127,7 +5127,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         def(
             "master.function_definitions",
             "Function definitions",
-            "Browse the function definitions delivered with Seized Schematic",
+            "Browse the function definitions and add your own",
             None,
         ),
         |s: &mut AppState, _| {
@@ -5540,6 +5540,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::config_generate_ui::register(&mut r);
     crate::config_text_ui::register(&mut r);
     crate::config_import_ui::register(&mut r);
+    crate::config_tutorial::register(&mut r);
     crate::config_parts_ui::register(&mut r);
     crate::config_io_ui::register(&mut r);
     crate::config_layout3d_ui::register(&mut r);

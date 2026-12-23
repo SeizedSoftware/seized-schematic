@@ -44,9 +44,10 @@ The program's own command line (`/Name:value`, the project, the action) follows 
 | `-Dconfigurator.global_resource_path=…` | the global resource root |
 | `-Dconfigurator.pause_calculation=true` | a button pausing recalculation in a component's properties |
 | `-Dconfigurator.server_port=7171` | serve the web configurator on this port instead of opening a window ([web-configurator.md](web-configurator.md)) |
+| `-Dconfigurator.bind_address=0.0.0.0` | the address of this computer the web configurator listens on; `127.0.0.1` without it |
 | `-Dconfigurator.base_models=…`, `-Dconfigurator.session_models=…` | the web configurator's base models and per-session copies |
 | `-Dconfigurator.web_model=…`, `-Dconfigurator.web_component=…`, `-Dconfigurator.web_form=…` | the model (without `.sscm`), the project component and its initial form |
-| `-Dconfigurator.download_alias=https://…`, `-Dconfigurator.web_app=web`, `-Dconfigurator.idle_seconds=1800` | the download links' scheme and host, the name in the call URL, the idle time of a session |
+| `-Dconfigurator.download_alias=https://…`, `-Dconfigurator.web_app=web`, `-Dconfigurator.idle_seconds=1800`, `-Dconfigurator.max_sessions=50` | the download links' scheme and host, the name in the call URL, the idle time of a session, the number of sessions |
 | `-Duser.name=NAME` | the user name the program goes by |
 | `-Djobserver.server=…`, `-Djobserver.worker.autostart=true`, `-Djobserver.worker.slots=N`, `-Djobserver.worker.definitions=…`, `-Djobserver.worker.repository=…` | the desktop worker's settings ([job-server.md](job-server.md)) |
 

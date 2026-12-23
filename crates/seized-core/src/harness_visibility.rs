@@ -23,6 +23,8 @@ pub const COLORS_KEY: &str = "project.harness_highlight_colors";
 pub const COLOR_KEY: &str = "harness.highlight_color";
 /// Show whole path (HPRJ-079): highlighting a wire highlights what it runs in.
 pub const WHOLE_PATH_SETTING: &str = "user.harness.show_whole_path";
+/// The object under the mouse in a 3D window's tree is highlighted in the view (HLIB-041).
+pub const TREE_SETTING: &str = "user.harness.tree_highlighting";
 /// Enable highlighting (HPRJ-079): objects under the mouse are highlighted with a tooltip.
 pub const HOVER_SETTING: &str = "user.harness.hover_highlighting";
 

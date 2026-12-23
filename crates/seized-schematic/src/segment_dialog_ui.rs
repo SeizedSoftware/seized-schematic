@@ -74,7 +74,7 @@ pub enum Over {
     /// The definition of a template, or of a new one.
     Definition(
         Option<ObjectId>,
-        crate::function_definitions_ui::DefinitionsDialog,
+        Box<crate::function_definitions_ui::DefinitionsDialog>,
     ),
 }
 
@@ -1063,7 +1063,7 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut SegmentDial
                 .resizable(false)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
-                    answer = crate::function_definitions_ui::dialog_ui(ui, i, c);
+                    answer = crate::function_definitions_ui::dialog_ui(state, ui, i, c);
                 });
             match answer {
                 crate::function_definitions_ui::Answer::Open => {}

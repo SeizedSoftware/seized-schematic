@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use crate::command::Change;
 use crate::harness_doc as hd;
-use crate::harness_exchange::{File, FileConnection, FileEnd, FileFunction};
+use crate::harness_exchange::{FUNCTION_KEYS, File, FileConnection, FileEnd, FileFunction};
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_navigator::{self as hn, At};
 use crate::harness_paths::{self as hpa, Draft, End, PathKind};
@@ -385,6 +385,14 @@ pub fn place_function(
         PLACEMENT_SOURCE_KEY,
         Value::Text(f.dt.clone()),
     ));
+    // HDOC-052: the reports name the function text the electrical project gave it.
+    if let Some(t) = f.properties.get(FUNCTION_KEYS[0]).filter(|t| !t.is_empty()) {
+        out.push(Change::set(
+            id,
+            crate::harness_report_cells::FUNCTION_TEXT_KEY,
+            Value::Text(t.clone()),
+        ));
+    }
     // Harnesses from the hub (T10.11): the placement joins its source harness, made when
     // the document lacks it; no propagation, as the source says what belongs.
     if !f.wire_harness_name.is_empty() {

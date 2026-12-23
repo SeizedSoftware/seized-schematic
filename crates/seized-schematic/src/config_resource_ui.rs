@@ -17,12 +17,12 @@ use crate::state::AppState;
 /// The component this module logs as (ECA-032).
 const LOG_COMPONENT: &str = "ResourceSynchronizer";
 
-pub const GLOBAL_UNIT_SETTING: &str = "user.configurator.global_parameter_unit";
-pub const DISCIPLINE_UNIT_SETTING: &str = "user.configurator.discipline_parameter_unit";
-pub const CREATE_PARAMETERS_SETTING: &str = "user.configurator.create_parameters";
-pub const CREATE_UNITS_SETTING: &str = "user.configurator.create_parameter_units";
-pub const INTERNAL_SETTING: &str = "user.configurator.internal_resources";
-pub const STRUCTURE_SETTING: &str = "user.configurator.macro_structure_parameter";
+pub const GLOBAL_UNIT_VAR: &str = "config_model.global_parameter_unit";
+pub const DISCIPLINE_UNIT_VAR: &str = "config_model.discipline_parameter_unit";
+pub const CREATE_PARAMETERS_VAR: &str = "config_model.create_parameters";
+pub const CREATE_UNITS_VAR: &str = "config_model.create_parameter_units";
+pub const INTERNAL_VAR: &str = "config_model.internal_resources";
+pub const STRUCTURE_VAR: &str = "config_model.macro_structure_parameter";
 
 /// The resources part of the workbench.
 #[derive(Debug, Clone, Default)]
@@ -72,15 +72,15 @@ fn is_macro(p: &Path) -> bool {
 }
 
 impl AppState {
-    /// The resolution the preferences ask for (ECA-036, ECA-042).
+    /// The resolution the model variables ask for (ECA-036, ECA-042).
     pub fn config_resolution(&self) -> Resolution {
-        let text = |k: &str| self.settings.text(k).trim().to_string();
+        let text = |k: &str| self.model_var(k).trim().to_string();
         Resolution {
-            global_unit: text(GLOBAL_UNIT_SETTING),
-            discipline_unit: text(DISCIPLINE_UNIT_SETTING),
-            create_parameters: self.settings.bool(CREATE_PARAMETERS_SETTING),
-            create_units: self.settings.bool(CREATE_UNITS_SETTING),
-            structure_parameter: text(STRUCTURE_SETTING),
+            global_unit: text(GLOBAL_UNIT_VAR),
+            discipline_unit: text(DISCIPLINE_UNIT_VAR),
+            create_parameters: self.model_flag(CREATE_PARAMETERS_VAR),
+            create_units: self.model_flag(CREATE_UNITS_VAR),
+            structure_parameter: text(STRUCTURE_VAR),
         }
     }
 
@@ -95,7 +95,7 @@ impl AppState {
             let name = Path::new(path)
                 .file_name()
                 .map_or_else(|| "resource".into(), |n| n.to_string_lossy().into_owned());
-            let dir = std::env::temp_dir().join("seized-resources");
+            let dir = self.config_temp_dir().join("seized-resources");
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let file = dir.join(format!("{holder}-{name}"));
             std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -104,27 +104,27 @@ impl AppState {
         self.model_resource(path)
     }
 
-    /// The configurator's macro folder (ECA-045): an absolute setting as it is, a relative one
+    /// The configurator's macro folder (ECA-045): an absolute value as it is, a relative one
     /// below the resource root and the macros folder; none when not set. The resource root
     /// itself follows the path rule (ECA-026).
     pub fn config_macro_folder(&self) -> Result<Option<PathBuf>, String> {
-        self.composed_folder("user.configurator.macro_folder", true)
+        self.composed_folder("config_model.macro_folder", true)
     }
 
-    /// The configurator's image folder (ECA-045): an absolute setting as it is, a relative one
+    /// The configurator's image folder (ECA-045): an absolute value as it is, a relative one
     /// below the resource root; none when not set.
     pub fn config_image_folder(&self) -> Result<Option<PathBuf>, String> {
-        self.composed_folder("user.configurator.image_folder", false)
+        self.composed_folder("config_model.image_folder", false)
     }
 
     fn composed_folder(&self, key: &str, macros: bool) -> Result<Option<PathBuf>, String> {
         let vars = self.project_path_vars();
-        let expand = |k: &str| -> Result<PathBuf, String> {
-            vars.expand(self.settings.text(k).trim())
+        let expand = |text: String| -> Result<PathBuf, String> {
+            vars.expand(text.trim())
                 .map(PathBuf::from)
                 .map_err(|e| e.to_string())
         };
-        let v = expand(key)?;
+        let v = expand(self.model_var(key))?;
         if v.as_os_str().is_empty() {
             return Ok(None);
         }
@@ -134,18 +134,15 @@ impl AppState {
         let mut base =
             self.resolve_resource_path(&self.settings.text("user.configurator.resource_root"))?;
         if macros {
-            base = base.join(expand("user.macros_dir")?);
+            base = base.join(expand(self.settings.text("user.macros_dir"))?);
         }
         Ok(Some(base.join(v)))
     }
 
     /// ECM-046: component class `class`'s macro opened for editing in a project of its own,
-    /// unless the preferences keep macros to the external program.
+    /// unless the model variables keep macros to the external program.
     pub fn edit_config_macro(&mut self, class: ObjectId) -> Result<PathBuf, String> {
-        if self
-            .settings
-            .bool("user.configurator.edit_macros_externally")
-        {
+        if self.model_flag("config_model.edit_macros_externally") {
             return Err("Macros are edited only in the external program".into());
         }
         let doc = self.config_doc().ok_or("Choose a model file")?;
@@ -161,7 +158,8 @@ impl AppState {
         if !is_macro(&file) {
             return Err(format!("{path} is no macro"));
         }
-        let dir = std::env::temp_dir()
+        let dir = self
+            .config_temp_dir()
             .join("seized-macro-edit")
             .join(class.to_string());
         let _ = std::fs::remove_dir_all(&dir);
@@ -209,8 +207,7 @@ impl AppState {
             // ECM-043, ECA-041: a window macro's variant is chosen by a parameter, its first
             // variant by default.
             let variant = self
-                .settings
-                .text("user.configurator.variant_parameter")
+                .model_var("config_model.variant_parameter")
                 .trim()
                 .to_string();
             let window = file
@@ -284,7 +281,7 @@ impl AppState {
             .filter(|c| doc.get(c.id).is_none())
             .map(|c| c.id)
             .collect();
-        if self.settings.bool(INTERNAL_SETTING) {
+        if self.model_flag(INTERNAL_VAR) {
             for c in &created {
                 let path = w.doc.get(*c).map(|o| {
                     o.text(seized_core::config_discipline::RESOURCE_KEY)
@@ -379,7 +376,9 @@ impl AppState {
             }
         }
         let n = diffs.len();
+        let changed: Vec<ObjectId> = diffs.iter().map(|d| d.class).collect();
         self.workbench()?.resources.diffs = diffs;
+        self.report_filter_conflict(&changed);
         Ok(n)
     }
 
@@ -727,8 +726,7 @@ mod tests {
         let mut s = test_state(tmp.path());
         page_macro(&mut s, tmp.path(), 8);
         let l = library(&mut s, tmp.path());
-        s.settings
-            .set(STRUCTURE_SETTING, Value::Text("MacroStructure".into()))
+        s.set_model_variable(STRUCTURE_VAR, "MacroStructure")
             .unwrap();
         let rows = s.scan_resources(l, &tmp.path().join("macros")).unwrap();
         assert_eq!(rows.len(), 1);
@@ -784,7 +782,7 @@ mod tests {
         let mut s = test_state(tmp.path());
         let file = page_macro(&mut s, tmp.path(), 2);
         let l = library(&mut s, tmp.path());
-        s.settings.set(INTERNAL_SETTING, Value::Bool(true)).unwrap();
+        s.set_model_variable(INTERNAL_VAR, "true").unwrap();
         let rows = s.scan_resources(l, &tmp.path().join("macros")).unwrap();
         s.create_from_resources(l, &rows).unwrap();
         let class = cc::class_named(s.config_doc().unwrap(), "L.Page.Page")

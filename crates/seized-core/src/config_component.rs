@@ -35,6 +35,8 @@ pub const TYPE_KEY: &str = "config.type";
 pub const FORMULA_KEY: &str = "config.formula";
 /// The class an installed component or an instance is of.
 pub const OF_KEY: &str = "config.of";
+/// Where an installed component stands among its class's own (ECT-014).
+pub const INSTALLED_ORDER_KEY: &str = "config_installed.order";
 pub const MULTIPLICITY_KEY: &str = "config_placeholder.multiplicity";
 /// The placeholder an instance was inserted into.
 pub const PLACEHOLDER_KEY: &str = "config_instance.placeholder";
@@ -700,7 +702,29 @@ pub fn param_type(doc: &Document, p: &Object) -> String {
 
 /// Class `c`'s installed components, its own and inherited (ECC-002), in order.
 pub fn installed<'d>(doc: &'d Document, c: &'d Object) -> Vec<&'d Object> {
-    effective(doc, c, INSTALLED_CLASS)
+    let mut out = effective(doc, c, INSTALLED_CLASS);
+    // Stable: those never moved keep the order of their names, after the moved ones.
+    out.sort_by_key(|o| {
+        o.get(INSTALLED_ORDER_KEY)
+            .and_then(Value::as_int)
+            .unwrap_or(i64::MAX)
+    });
+    out
+}
+
+/// The changes putting installed components `ids` in this order (ECT-014). An instance of
+/// their class gets its components in it.
+pub fn order_installed(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
+    ids.iter()
+        .zip(0..)
+        .filter(|(id, k)| {
+            doc.get(**id)
+                .and_then(|o| o.get(INSTALLED_ORDER_KEY))
+                .and_then(Value::as_int)
+                != Some(*k)
+        })
+        .map(|(id, k)| Change::set(*id, INSTALLED_ORDER_KEY, Value::Int(k)))
+        .collect()
 }
 
 /// `base`, or `base_1`, `base_2`, … if class `class` has an installed component of that name
@@ -805,7 +829,7 @@ fn instance_tree(
     out.push(Change::Insert(i));
     // Installed components come with their component (ECC-002), with their disablers
     // (ECC-006).
-    for inst in effective(doc, c, INSTALLED_CLASS) {
+    for inst in installed(doc, c) {
         if let Some(ic) = class_named(doc, inst.text(OF_KEY)) {
             let child = instance_tree(doc, id, ic, cm::name(inst), out);
             // ECT-017: the installed component's values go with its instance.

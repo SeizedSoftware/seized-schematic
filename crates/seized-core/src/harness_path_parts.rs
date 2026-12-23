@@ -392,6 +392,27 @@ mod tests {
         apply_raw(&mut doc, cs);
         assert_eq!(hd::position(doc.get(clip).unwrap()), [100.0, 0.0, -10.0]);
         assert!(point_onto_clip(&doc, cp, b).is_err());
+        // HLIB-052: the clip takes 1 to 20 mm; a thicker bundle through it is a task.
+        let limits = |doc: &mut Document, d: f64| {
+            let c = Change::set(b, hpa::DIAMETER_KEY, Value::Dec(d));
+            apply_raw(doc, vec![c]);
+            let cs = crate::harness_tasks::process(&crate::harness_tasks::Context {
+                doc,
+                document,
+                load: &|_| None,
+            });
+            apply_raw(doc, cs);
+            crate::harness_tasks::tasks(doc, document)
+                .into_iter()
+                .map(crate::harness_tasks::text)
+                .filter(|t| t.contains("mm across where"))
+                .collect::<Vec<_>>()
+        };
+        assert!(limits(&mut doc, 12.0).is_empty());
+        let found = limits(&mut doc, 25.0);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].contains("25 mm across where CL1 takes ≤ 20 mm"));
+        assert_eq!(limits(&mut doc, 0.5).len(), 1);
     }
 
     #[test]

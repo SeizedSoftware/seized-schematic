@@ -97,15 +97,18 @@ commands:
         check a plug-in against the conformance checklist (ECT-004): file name,
         imports (only the host's), required exports, API version, manifest and
         native method registrations; prints each item, exits 1 when one fails
-  admin backup <folder> <archive> [--resources]
-  admin restore <archive> <folder> [--resources] [--replace]
-      [--paths relative|full|none]
+  admin backup <folder> <archive> [--resources] [--since <earlier archive>]
+  admin restore <archive> [<archives made since> ...] <folder> [--resources]
+      [--replace] [--paths relative|full|none]
         save a configuration folder (every user's, station's and company's settings,
         the rights database, the drop-ins) as one archive, and bring it back: into a
         new installation's folder, or, with --replace, over a shared one that a
         wrongly started client changed (ECA-052, ECA-053, ECA-070, ADR-0200); with
         --resources, a discipline's resource folder, restored below <folder>, into
-        the folder it was saved from (full) or flat (none) (ECA-067, ADR-0187)
+        the folder it was saved from (full) or flat (none) (ECA-067, ADR-0187); with
+        --since, only what changed after the earlier archive is saved: after the full
+        one (differential) or after the last one (incremental); restore takes the full
+        archive first and then those that build on it, in order (ECA-066)
   admin defaults [--import <settings file>] [--language de|en]
       [--set <setting>=<value> ...] [--file <defaults file>] [--clear]
         change the settings every user of this installation starts from, and
@@ -744,7 +747,7 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
             use seized_io::folder_archive::{self as fa, Kind, Paths};
             let a = Args::parse(
                 rest,
-                &["paths", "import", "language", "set", "file"],
+                &["paths", "since", "import", "language", "set", "file"],
                 &["replace", "resources", "clear"],
             )?;
             let kind = if a.flag("resources") {
@@ -754,16 +757,27 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
             };
             match a.positional.as_slice() {
                 ["backup", dir, archive] => {
-                    let bytes = fa::backup(Path::new(dir), kind, seized_core::APP_VERSION)
-                        .map_err(failed)?;
+                    let since = a
+                        .value("since")
+                        .map(|f| std::fs::read(f).map_err(|e| failed(format!("{f}: {e}"))))
+                        .transpose()?;
+                    let bytes = fa::backup(
+                        Path::new(dir),
+                        kind,
+                        seized_core::APP_VERSION,
+                        since.as_deref(),
+                    )
+                    .map_err(failed)?;
                     std::fs::write(archive, bytes).map_err(|e| failed(format!("{archive}: {e}")))
                 }
-                ["restore", archive, dir] => {
+                ["restore", archives @ .., dir] if !archives.is_empty() => {
                     let paths = Paths::of(a.value("paths").unwrap_or("relative"))
                         .map_err(Failure::Usage)?;
-                    let bytes =
-                        std::fs::read(archive).map_err(|e| failed(format!("{archive}: {e}")))?;
-                    let n = fa::restore(&bytes, kind, Path::new(dir), paths, a.flag("replace"))
+                    let archives = archives
+                        .iter()
+                        .map(|f| std::fs::read(f).map_err(|e| failed(format!("{f}: {e}"))))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let n = fa::restore(&archives, kind, Path::new(dir), paths, a.flag("replace"))
                         .map_err(failed)?;
                     writeln!(out, "{n} files restored").map_err(failed)
                 }
@@ -1024,6 +1038,21 @@ mod tests {
         std::fs::write(new.join("stray.txt"), "x").unwrap();
         run_ok(&["admin", "restore", &s(&archive), &s(&new), "--replace"]);
         assert!(!new.join("stray.txt").exists());
+        // ECA-066: what changed since, on top of it.
+        std::fs::write(config.join("user/bob.toml"), "y = 2\n").unwrap();
+        let later = s(&tmp.path().join("later.zip"));
+        run_ok(&[
+            "admin",
+            "backup",
+            &s(&config),
+            &later,
+            "--since",
+            &s(&archive),
+        ]);
+        assert_eq!(
+            run_ok(&["admin", "restore", &s(&archive), &later, &s(&new)]),
+            "2 files restored\n"
+        );
         assert!(matches!(run_err(&["admin", "nonsense"]), Failure::Usage(_)));
         // A resource folder, restored flat; a configuration archive is not one.
         let res = tmp.path().join("res");

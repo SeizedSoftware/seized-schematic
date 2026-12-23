@@ -301,7 +301,7 @@ mod tests {
         // bundle; choosing the row selects the bundle's elements on the first page.
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, first) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
-        let mut w = s.nailboard_wizard_from_open().unwrap();
+        let mut w = s.nailboard_wizard_from_open(DocKind::Nailboard).unwrap();
         let doc = s.project_doc().unwrap();
         let wh1 = *w
             .chosen

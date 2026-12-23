@@ -30,6 +30,29 @@ pub fn escape(name: &str) -> String {
     out
 }
 
+/// The name [`escape`] wrote.
+pub fn unescape(name: &str) -> String {
+    let mut units: Vec<u16> = Vec::new();
+    let mut rest = name;
+    while let Some(c) = rest.chars().next() {
+        let code = rest
+            .strip_prefix("_x")
+            .and_then(|r| Some((r.get(..4)?, r.get(4..)?.strip_prefix('_')?)))
+            .and_then(|(hex, after)| Some((u16::from_str_radix(hex, 16).ok()?, after)));
+        match code {
+            Some((unit, after)) => {
+                units.push(unit);
+                rest = after;
+            }
+            None => {
+                units.extend(c.encode_utf16(&mut [0; 2]).iter());
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// A free property's keyword.
 pub fn userdef(name: &str) -> String {
     format!("{USERDEF_PREFIX}{}", escape(name))
@@ -45,23 +68,6 @@ pub fn master(key: &str, slot: u16) -> String {
     }
 }
 
-/// The stored part the row's object uses: a placement's or a path's.
-fn part_of<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    [
-        (
-            crate::harness_doc::PART_KEY,
-            crate::harness_doc::VARIANT_KEY,
-        ),
-        (
-            crate::harness_paths::PART_KEY,
-            crate::harness_paths::VARIANT_KEY,
-        ),
-    ]
-    .into_iter()
-    .find(|(p, _)| !o.text(p).is_empty())
-    .and_then(|(p, v)| crate::part_reference::stored(doc, o.text(p), o.text(v)))
-}
-
 fn text(v: &Value) -> Option<String> {
     Some(match v {
         Value::Text(s) => s.clone(),
@@ -72,12 +78,9 @@ fn text(v: &Value) -> Option<String> {
     })
 }
 
-/// The prefixed keywords of the part object `o` uses, in key order: its free properties,
-/// then its master data. Free properties are kept out of the master data they are stored in.
-pub fn part_keywords(doc: &Document, o: &Object) -> Vec<(String, String)> {
-    let Some(part) = part_of(doc, o) else {
-        return Vec::new();
-    };
+/// The prefixed keywords of `part`, in key order: its free properties, then its master
+/// data. Free properties are kept out of the master data they are stored in.
+pub fn part_keywords(part: &Object) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = crate::harness_part_extras::free_properties(part)
         .into_iter()
         .map(|f| (userdef(&f.name), f.value))
@@ -94,7 +97,7 @@ pub fn part_keywords(doc: &Document, o: &Object) -> Vec<(String, String)> {
 /// Report `o`'s rows with every column of its type.
 fn all_rows(doc: &Document, o: &Object, t: ReportType) -> Vec<Row> {
     let mut whole = o.clone();
-    let keys: Vec<&str> = t.columns().iter().map(|c| c.key).collect();
+    let keys: Vec<&str> = t.columns().iter().map(|c| c.key.as_ref()).collect();
     whole
         .props
         .insert_raw(rep::COLUMNS_KEY, 0, Value::Text(keys.join(",")));
@@ -137,10 +140,10 @@ pub fn processing_xml(
             out.push_str(&format!("<{k}>{}</{k}>", xml_text(v)));
         };
         for (c, v) in t.columns().iter().zip(&r.cells) {
-            put(c.key, v);
+            put(&c.key, v);
         }
-        if let Some(obj) = r.object.and_then(|id| doc.get(id)) {
-            for (k, v) in part_keywords(doc, obj) {
+        if let Some(part) = crate::part_reference::stored(doc, &r.part.0, &r.part.1) {
+            for (k, v) in part_keywords(part) {
                 put(&k, &v);
             }
         }
@@ -255,6 +258,9 @@ mod tests {
     fn keywords_escape_what_an_xml_name_cannot_hold() {
         assert_eq!(userdef("Colour code"), "userdef_Colour_x0020_code");
         assert_eq!(userdef("Ø"), "userdef__x00D8_");
+        for name in ["Colour code", "Ø 5_x", "a_x00", "\u{1F50C}"] {
+            assert_eq!(unescape(&escape(name)), name);
+        }
         assert_eq!(master("part.manufacturer", 0), "master_manufacturer");
         assert_eq!(
             master("part.erp_pdm_number_n", 2),

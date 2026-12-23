@@ -138,6 +138,29 @@ mod tests {
     use seized_core::config_model::AssemblyKind;
 
     #[test]
+    fn a_model_of_an_older_version_is_upgraded_by_opening_it() {
+        // ECA-066: a database from an older version is updated before its use; read-only it
+        // cannot be, and says so.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("old.sscm");
+        let mut m = ModelDb::create(&file).unwrap();
+        let (_, cs) =
+            cm::add_assembly(&m.session.doc, AssemblyKind::Library, "Feeder", &[]).unwrap();
+        m.session.commit("New library", cs).unwrap();
+        m.save().unwrap();
+        drop(m);
+        crate::downgrade(&file, 1).unwrap();
+        let e = ModelDb::open(&file, true).err().unwrap().to_string();
+        assert!(e.contains("needs an upgrade"), "{e}");
+        ModelDb::open(&file, false).unwrap();
+        let m = ModelDb::open(&file, true).unwrap();
+        assert_eq!(
+            cm::assemblies(&m.session.doc, AssemblyKind::Library).len(),
+            1
+        );
+    }
+
+    #[test]
     fn edits_reach_the_file_on_save_and_discard_drops_them() {
         // ADR-0172: the unit of work.
         let tmp = tempfile::tempdir().unwrap();

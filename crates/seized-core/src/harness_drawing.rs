@@ -22,6 +22,7 @@ use crate::harness_routing as hr;
 use crate::harness_window2d as hw;
 use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
+use crate::text::Alignment as TextAt;
 use crate::value::{Lang, MlText, Value};
 
 /// The dimension line's distance from what it measures, and between two levels, mm.
@@ -197,8 +198,7 @@ fn default_mark(doc: &Document, o: &Object, set: &DisplaySet) -> Vec<Shape> {
         ],
         "label" => {
             let h = set.number("label.height").max(1.0);
-            let w = 2.0
-                + label_text(doc, o).chars().count() as f64 * set.number("label.text_size") * 0.7;
+            let w = 2.0 + crate::text::room(&label_text(doc, o), set.number("label.text_size"));
             vec![rect(w.max(h), h)]
         }
         "special" => vec![rect(MARK * 2.0, MARK)],
@@ -710,14 +710,16 @@ impl Draw<'_> {
                 let text = self.note(&p, &kind);
                 if self.set.flag("pin.notes") && !text.is_empty() {
                     let small = size.min(FAN_PITCH * 0.7);
-                    let width = small * 0.7 * text.chars().count() as f64;
-                    let x = if back.x > 0.0 {
-                        r + 1.0
+                    let (x, side) = if back.x > 0.0 {
+                        (r + 1.0, TextAt::LowerLeft)
                     } else {
-                        -r - 1.0 - width
+                        (-r - 1.0, TextAt::LowerRight)
                     };
                     let to = own + pt(x, 0.4);
-                    let own = [(crate::text::SIZE_KEY, Value::Coord(small))];
+                    let own = [
+                        (crate::text::SIZE_KEY, Value::Coord(small)),
+                        (crate::text::ALIGNMENT_KEY, Value::Int(side.code())),
+                    ];
                     self.text(to, &text, p.wire, "pin_label", own);
                 }
                 continue;
@@ -784,34 +786,13 @@ impl Draw<'_> {
     /// a box for one without a symbol, and the name.
     fn symbols(&mut self) {
         let place = self.set.flag("connectable_symbol.place");
-        for (pl, n, from) in self.l.symbols.clone() {
+        for (pl, n, _) in self.l.symbols.clone() {
             let Some(o) = self.doc.get(pl) else { continue };
-            let (a, b) = (self.l.point(from), self.l.point(n));
-            let dir = if self.cable {
-                self.l.direction(n)
-            } else {
-                (b.y - a.y).atan2(b.x - a.x).to_degrees()
-            };
-            let right = dir.to_radians().cos() >= 0.0;
-            let used = match (self.cable, right) {
-                (false, _) => hw::Use::Nailboard,
-                (true, true) => hw::Use::CableRight,
-                (true, false) => hw::Use::CableLeft,
-            };
-            let mut shapes = if place {
-                part_of(self.doc, o)
-                    .map(|p| hw::symbol_shapes(self.doc, p.id, used, b, dir))
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            if self.cable && shapes.is_empty() {
-                let x = if right { b.x } else { b.x - BOX[0] };
-                shapes.push(Shape::rect(
-                    pt(x, b.y - BOX[1] / 2.0),
-                    pt(x + BOX[0], b.y + BOX[1] / 2.0),
-                ));
-            }
+            let shapes: Vec<Shape> = symbol_places(self.doc, self.cable, &self.l, pl)
+                .into_iter()
+                .filter(|p| place || p.boxed)
+                .flat_map(|p| p.shapes)
+                .collect();
             let bounds = shapes
                 .iter()
                 .map(Shape::bounds)
@@ -843,16 +824,13 @@ impl Draw<'_> {
             }
             if kind == "label" {
                 let text = label_text(self.doc, o);
-                let size = self.set.number("label.text_size");
-                let along = unit(pt(dir.to_radians().cos(), dir.to_radians().sin()));
-                let half = size * 0.35 * text.chars().count() as f64;
-                let corner = at - along * half - across(along) * (size / 2.0);
+                let middle = Value::Int(TextAt::MiddleCentre.code());
+                let mut own = vec![(crate::text::ALIGNMENT_KEY, middle)];
                 // The text runs with its label unless the set turns it.
-                let mut own = Vec::new();
                 if self.set.number("label.text_angle") == 0.0 && dir != 0.0 {
                     own.push((crate::text::ANGLE_KEY, Value::Dec(dir)));
                 }
-                self.text(corner, &text, m, "label", own);
+                self.text(at, &text, m, "label", own);
             }
         }
     }
@@ -1026,13 +1004,13 @@ impl Draw<'_> {
             if self.set.flag(&format!("{kind}.show_leader")) {
                 self.shape(Shape::Line { a: at, b: to }, o, kind);
             }
-            let size = self.set.number(&format!("{kind}.text_size"));
-            let left = if a.cos() < 0.0 {
-                -1.0 - size * 0.7 * name.chars().count() as f64
+            let (x, side) = if a.cos() < 0.0 {
+                (-1.0, TextAt::LowerRight)
             } else {
-                1.0
+                (1.0, TextAt::LowerLeft)
             };
-            self.text(to + pt(left, 0.0), &name, o, kind, []);
+            let side = (crate::text::ALIGNMENT_KEY, Value::Int(side.code()));
+            self.text(to + pt(x, 0.0), &name, o, kind, [side]);
         }
     }
 
@@ -1181,25 +1159,112 @@ impl Draw<'_> {
                     }
                 }
                 if !shown.text.is_empty() {
-                    let width = d.size * 0.7 * shown.text.chars().count() as f64;
                     height = height.max(d.size);
-                    let left = match d.alignment {
-                        hdi::Alignment::Left => 0.0,
-                        hdi::Alignment::Center => width / 2.0,
-                        hdi::Alignment::Right => width,
+                    let side = match d.alignment {
+                        hdi::Alignment::Left => TextAt::LowerLeft,
+                        hdi::Alignment::Center => TextAt::LowerCentre,
+                        hdi::Alignment::Right => TextAt::LowerRight,
                     };
                     let own = [
                         (crate::format::COLOR_KEY, Value::Int(d.color)),
                         (crate::text::SIZE_KEY, Value::Coord(d.size)),
                         (crate::text::FONT_KEY, Value::Int(d.font)),
                         (crate::text::ANGLE_KEY, Value::Dec(d.rotation)),
+                        (crate::text::ALIGNMENT_KEY, Value::Int(side.code())),
                     ];
-                    self.text(to - pt(left, 0.0), &shown.text, id, "decoration", own);
+                    self.text(to, &shown.text, id, "decoration", own);
                 }
                 *used += height * LINE;
             }
         }
     }
+}
+
+/// One of the symbols a connectable object is drawn by.
+pub(crate) struct SymbolPlace {
+    /// The assembly's or device's part it is of, counted among its graphical ones; none for
+    /// the object's own symbol.
+    pub item: Option<usize>,
+    /// Its connecting point.
+    pub at: Point,
+    pub shapes: Vec<Shape>,
+    /// A cable drawing's box for a part without a symbol.
+    pub boxed: bool,
+}
+
+/// The symbols of connectable object `pl` on the drawing laid out as `l`: its own, or, for
+/// an assembly or device not drawn by its own symbol (HWS-011), those of its parts, one
+/// behind the other along the wire as they are inserted.
+pub(crate) fn symbol_places(
+    doc: &Document,
+    cable: bool,
+    l: &Layout,
+    pl: ObjectId,
+) -> Vec<SymbolPlace> {
+    let Some((_, n, from)) = l.symbols.iter().find(|(o, ..)| *o == pl) else {
+        return Vec::new();
+    };
+    let (a, b) = (l.point(*from), l.point(*n));
+    let dir = if cable {
+        l.direction(*n)
+    } else {
+        (b.y - a.y).atan2(b.x - a.x).to_degrees()
+    };
+    let along = pt(dir.to_radians().cos(), dir.to_radians().sin());
+    let right = along.x >= 0.0;
+    let used = match (cable, right) {
+        (false, _) => hw::Use::Nailboard,
+        (true, true) => hw::Use::CableRight,
+        (true, false) => hw::Use::CableLeft,
+    };
+    let symbol = |part: Option<ObjectId>, item: Option<usize>, at: Point| {
+        let mut shapes = part
+            .map(|p| hw::symbol_shapes(doc, p, used, at, dir))
+            .unwrap_or_default();
+        let boxed = cable && shapes.is_empty();
+        if boxed {
+            let x = if right { at.x } else { at.x - BOX[0] };
+            shapes.push(Shape::rect(
+                pt(x, at.y - BOX[1] / 2.0),
+                pt(x + BOX[0], at.y + BOX[1] / 2.0),
+            ));
+        }
+        SymbolPlace {
+            item,
+            at,
+            shapes,
+            boxed,
+        }
+    };
+    let part = doc.get(pl).and_then(|o| part_of(doc, o));
+    let inside: Vec<Option<ObjectId>> = part
+        .filter(|p| crate::harness_board_tables::is_assembly(p))
+        .filter(|p| !crate::harness_board_tables::prefers_symbol(p))
+        .map(|p| crate::harness_part_logic::contents(doc, p.id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, i)| i.graphical)
+        .map(|(_, i)| crate::part_reference::stored(doc, &i.number, &i.variant).map(|p| p.id))
+        .collect();
+    if inside.is_empty() {
+        return vec![symbol(part.map(|p| p.id), None, b)];
+    }
+    let mut at = b;
+    let mut out = Vec::new();
+    for (k, part) in inside.into_iter().enumerate() {
+        let s = symbol(part, Some(k), at);
+        // The next stands where this one ends along the wire.
+        let end = s
+            .shapes
+            .iter()
+            .map(Shape::bounds)
+            .flat_map(|r| [r.min, r.max, pt(r.min.x, r.max.y), pt(r.max.x, r.min.y)])
+            .map(|c| (c.x - b.x) * along.x + (c.y - b.y) * along.y)
+            .fold((at.x - b.x) * along.x + (at.y - b.y) * along.y, f64::max);
+        out.push(s);
+        at = b + along * end;
+    }
+    out
 }
 
 /// Where the `k`-th of `count` wires shown individually stands across its path.
@@ -1315,7 +1380,16 @@ pub fn update(
         ));
     }
     // HDOC-050: board tables filled again from the harnesses.
-    out.extend(crate::harness_board_tables::refresh(doc, board, page));
+    let symbols: Vec<(ObjectId, Point)> = l
+        .symbols
+        .iter()
+        .map(|(o, n, _)| (*o, l.point(*n)))
+        .chain(l.marks.iter().map(|(o, n)| (*o, l.point(*n))))
+        .collect();
+    out.extend(crate::harness_board_tables::refresh(
+        doc, board, page, &symbols,
+    ));
+    out.extend(crate::harness_board_balloons::refresh(doc, board, page, &l));
     // HDOC-024, HDOC-040: what is bound to a control point follows it; fan points are drawn
     // at theirs.
     let positions: BTreeMap<ObjectId, Point> =

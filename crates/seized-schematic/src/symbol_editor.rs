@@ -1484,10 +1484,7 @@ pub fn properties_dialog_ui(
                             min_points: Some(points),
                             ..Default::default()
                         },
-                        selected: definitions()
-                            .definitions
-                            .iter()
-                            .position(|x| Some(x.key.as_str()) == d.function.as_deref()),
+                        selected: d.function.clone(),
                         ..Default::default()
                     });
                 }
@@ -1562,7 +1559,15 @@ pub fn properties_dialog_ui(
         d.logic_open = Some(Vec::new());
     }
     if let Some(mut selected) = d.logic_open.take() {
-        if crate::component_ui::logic_window(ui.ctx(), i, &mut d.logic, &defaults, &mut selected) {
+        if crate::component_ui::logic_window(
+            ui.ctx(),
+            i,
+            &mut d.logic,
+            &defaults,
+            &mut selected,
+            &seized_core::point_logic::Field::ALL,
+            None,
+        ) {
             d.logic_open = Some(selected);
         } else if d.logic == defaults {
             // The definition's logic needs no copy.
@@ -1577,7 +1582,7 @@ pub fn properties_dialog_ui(
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
-                match crate::function_definitions_ui::dialog_ui(ui, i, &mut c) {
+                match crate::function_definitions_ui::dialog_ui(state, ui, i, &mut c) {
                     crate::function_definitions_ui::Answer::Open => {}
                     crate::function_definitions_ui::Answer::Closed => keep = false,
                     crate::function_definitions_ui::Answer::Chosen(key) => {

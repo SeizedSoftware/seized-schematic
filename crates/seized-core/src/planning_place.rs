@@ -496,7 +496,11 @@ pub fn match_items(items: &[&Object], functions: &[&Object]) -> Vec<(ObjectId, O
     };
     let fits = |item: &Object, f: &Object, by_id: bool| {
         if item.class != pl::PLC_CLASS {
-            return by_id || Function(f).definition_key() == item.text(ft::DEFINITION_KEY);
+            return by_id
+                || crate::own_definitions::same(
+                    Function(f).definition_key(),
+                    item.text(ft::DEFINITION_KEY),
+                );
         }
         let input = match item.get(pl::DIRECTION_KEY).and_then(Value::as_int) {
             Some(pl::DIRECTION_INPUT) => true,

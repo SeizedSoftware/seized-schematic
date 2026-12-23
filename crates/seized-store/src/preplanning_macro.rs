@@ -7,6 +7,7 @@ use std::path::Path;
 
 use seized_core::command::Change;
 use seized_core::object::Object;
+use seized_core::own_definitions;
 use seized_core::value::Value;
 
 use crate::ProjectDb;
@@ -49,11 +50,15 @@ pub fn save(
         .props
         .insert_raw(DESCRIPTION_KEY, 0, Value::Text(description.trim().into()));
     let mut changes = vec![Change::Insert(header)];
+    // The user's own function definitions travel with the templates that name them.
+    let empty = seized_core::object::Document::new();
+    changes.extend(own_definitions::companions(&empty, objects, None));
     changes.extend(objects.iter().cloned().map(Change::Insert));
     db.write(&changes).map_err(|e| failed(e.to_string()))
 }
 
-/// The description and the objects of the macro at `path`.
+/// The description and the objects of the macro at `path`; the definitions it holds are known
+/// once it is read.
 pub fn read(path: &Path) -> Result<(String, Vec<Object>), String> {
     let db = ProjectDb::open(path, true).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = db.load().map_err(|e| e.to_string())?;
@@ -64,7 +69,7 @@ pub fn read(path: &Path) -> Result<(String, Vec<Object>), String> {
         .unwrap_or_default();
     let objects = doc
         .iter()
-        .filter(|o| o.class != HEADER_CLASS)
+        .filter(|o| o.class != HEADER_CLASS && o.class != own_definitions::CLASS)
         .cloned()
         .collect();
     Ok((description, objects))

@@ -132,7 +132,10 @@ pub fn returning(doc: &Document, ids: &[ObjectId], c: &Completion) -> (Vec<Objec
             let part = pr::stored(doc, &r.number, &r.variant)?;
             ft::templates(doc, part.id).into_iter().find(|t| {
                 t.get(ft::POSITION_KEY).and_then(Value::as_int) == Some(row)
-                    && t.text(ft::DEFINITION_KEY) == Function(f).definition_key()
+                    && crate::own_definitions::same(
+                        t.text(ft::DEFINITION_KEY),
+                        Function(f).definition_key(),
+                    )
             })
         });
         let Some(t) = template else { continue };

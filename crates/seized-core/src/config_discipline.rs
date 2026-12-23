@@ -154,6 +154,11 @@ impl Structure {
         self.parents.get(&c).copied()
     }
 
+    /// Whether `c` is `top` or lies below it.
+    pub fn is_below(&self, c: ObjectId, top: ObjectId) -> bool {
+        std::iter::successors(Some(c), |x| self.parent(*x)).any(|x| x == top)
+    }
+
     /// The discipline children of `c`, in order.
     pub fn children(&self, c: ObjectId) -> &[ObjectId] {
         self.children.get(&c).map_or(&[], Vec::as_slice)
@@ -291,6 +296,25 @@ fn closeness(doc: &Document, a: ObjectId, b: ObjectId) -> usize {
     ca.iter()
         .find(|x| cb.contains(x))
         .map_or(0, |common| chain(doc, *common).len() + 1)
+}
+
+/// What a structure is generated from (ECA-032: the structure generator's debug output): the
+/// value of every plug and socket below configuration root `root`.
+pub fn plugs_and_sockets(doc: &Document, root: ObjectId) -> Vec<String> {
+    let mut out = Vec::new();
+    for id in cc::structure(doc, root) {
+        for ty in ["Plug", "Socket"] {
+            for p in typed(doc, id, ty) {
+                let n = cm::name(p);
+                let shown = match cc::value(doc, id, n) {
+                    Ok(d) => text_of(doc, &d),
+                    Err(e) => e,
+                };
+                out.push(format!("{ty} {}.{n} = {shown}", cm::absolute_name(doc, id)));
+            }
+        }
+    }
+    out
 }
 
 /// The schematic discipline structure below configuration root `root` (ADR-0175).

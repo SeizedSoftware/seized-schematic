@@ -1920,9 +1920,14 @@ impl PropertyRegistry {
             (crate::harness_window_exchange::FREE_KEY, "Free properties"),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
+            (w3::ANCHOR_KEY, "Anchor"),
         ] {
             self.define(w3::CLASS, PropertyDef::new(k, n, ValueType::Text));
         }
+        self.define(
+            w3::CLASS,
+            PropertyDef::new(w3::MARKER_SIZE_KEY, "Size", ValueType::Dec),
+        );
         for k in w3::PLACEMENT_KEYS {
             self.define(w3::CLASS, PropertyDef::new(k, k, ValueType::Dec).internal());
         }
@@ -2103,6 +2108,7 @@ impl PropertyRegistry {
             (rep::TYPE_KEY, "Report type"),
             (rep::SOURCES_KEY, "Report sources"),
             (rep::COLUMNS_KEY, "Columns"),
+            (rep::FILTER_KEY, "Filter"),
             (rep::SETTINGS_KEY, "Report settings"),
         ] {
             self.define(
@@ -2262,42 +2268,26 @@ impl PropertyRegistry {
         // T10.67: board tables and balloons (HDOC-023, HDOC-025, HDOC-026).
         {
             use crate::harness_board_tables as bt;
-            for k in [
-                bt::KIND_KEY,
-                bt::HIDDEN_KEY,
-                bt::SUBJECT_KEY,
-                bt::FILTER_KEY,
-                bt::NOTES_FILE_KEY,
-                bt::NOTES_TEXT_KEY,
-                bt::NOTES_SEPARATOR_KEY,
-                bt::HEADER_KEY,
-            ] {
+            for k in [bt::KIND_KEY, bt::SPEC_KEY] {
                 self.define(
                     class::GROUP,
                     PropertyDef::new(k, k, ValueType::Text).internal(),
                 );
             }
+            use crate::harness_board_balloons as bb;
             for c in crate::graphics::ELEMENT_CLASSES {
-                self.define(
-                    c,
-                    PropertyDef::new(bt::BALLOON_KEY, "Balloon of", ValueType::Text).internal(),
-                );
+                for (k, n) in [(bb::OF_KEY, "Balloon of"), (bb::AT_KEY, "Balloon drawn at")] {
+                    self.define(c, PropertyDef::new(k, n, ValueType::Text).internal());
+                }
             }
         }
         // T10.68: the raster (HDOC-034).
         {
             use crate::harness_board_raster as br;
-            for (k, t) in [
-                (br::AT_KEYS[0], ValueType::Dec),
-                (br::AT_KEYS[1], ValueType::Dec),
-                (br::SIZE_KEYS[0], ValueType::Dec),
-                (br::SIZE_KEYS[1], ValueType::Dec),
-                (br::COLUMNS_KEY, ValueType::Int),
-                (br::ROWS_KEY, ValueType::Int),
-                (br::REVERSE_KEY, ValueType::Bool),
-            ] {
-                self.define(br::CLASS, PropertyDef::new(k, k, t).internal());
-            }
+            self.define(
+                br::CLASS,
+                PropertyDef::new(br::SPEC_KEY, "Raster", ValueType::Text).internal(),
+            );
         }
         // T10.70: display configuration sets (HDOC-011, HDOC-018).
         {
@@ -2866,6 +2856,16 @@ impl PropertyRegistry {
             hg::HARNESS_CLASS,
             PropertyDef::new(hd::NAME_KEY, "Name", ValueType::Text),
         );
+        for (k, n) in [
+            (hg::PART_KEY, "Part number"),
+            (hg::ERP_KEY, "ERP number"),
+            (hg::DESCRIPTION_KEY, "Description"),
+        ] {
+            self.define(
+                hg::HARNESS_CLASS,
+                PropertyDef::new(k, n, ValueType::Text).category("General"),
+            );
+        }
         for c in [hd::PLACEMENT_CLASS, hd::PATH_CLASS] {
             self.define(
                 c,
@@ -2875,6 +2875,15 @@ impl PropertyRegistry {
         self.define(
             hd::PLACEMENT_CLASS,
             PropertyDef::new(hg::SEPARATOR_KEY, "Wire harness separator", ValueType::Bool),
+        );
+        self.define(
+            hd::PLACEMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_report_cells::FUNCTION_TEXT_KEY,
+                "Function text",
+                ValueType::Text,
+            )
+            .category("General"),
         );
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
@@ -3076,6 +3085,12 @@ impl PropertyRegistry {
                     ValueType::Text,
                 ),
                 (cc::INSTALLED_CLASS, cc::OF_KEY, "Class", ValueType::Text),
+                (
+                    cc::INSTALLED_CLASS,
+                    cc::INSTALLED_ORDER_KEY,
+                    "Position in the component",
+                    ValueType::Int,
+                ),
                 (cc::INSTANCE_CLASS, cc::OF_KEY, "Class", ValueType::Text),
                 (
                     cc::INSTANCE_CLASS,
@@ -3432,48 +3447,21 @@ impl PropertyRegistry {
                 "Selection formula",
                 ValueType::Text,
             ),
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_extension::CLASS_LIMIT_KEY,
-                "Selection class limit",
-                ValueType::Int,
-            ),
-            // T11.59: activation logic and the obsolete office version (ECA-048, ECA-035).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_model_vars::POSITIVE_LOGIC_KEY,
-                "Activation formulas enable",
-                ValueType::Bool,
-            ),
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_model_vars::OFFICE_VERSION_KEY,
-                "Default office version",
-                ValueType::Text,
-            ),
-            // T11.57: where the model's support requests go (ECA-050).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::support::SUPPORT_ADDRESS_KEY,
-                "Support address",
-                ValueType::Text,
-            ),
-            // T11.55: the parameter the job server fills from a request's JSON (ECA-034).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_job::JSON_PARAMETER_KEY,
-                "Job parameter from JSON",
-                ValueType::Text,
-            ),
-            // T11.39: the 3D layout's angle unit (ECA-047).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_layout3d::ANGLE_UNIT_KEY,
-                "3D layout angle unit",
-                ValueType::Text,
-            ),
         ] {
             self.define(c, PropertyDef::new(key, label, t));
+        }
+        // The model variables (ADR-0182, ADR-0292).
+        for v in crate::config_model_vars::VARIABLES {
+            use crate::config_model_vars::Kind;
+            let t = match v.kind {
+                Kind::Bool => ValueType::Bool,
+                Kind::Int { .. } => ValueType::Int,
+                Kind::Text | Kind::Choice(_) => ValueType::Text,
+            };
+            self.define(
+                crate::config_model::MODEL_CLASS,
+                PropertyDef::new(v.key, v.label, t),
+            );
         }
         // T11.7: a class's form UI document (ADR-0177).
         self.define(
@@ -3513,6 +3501,14 @@ impl PropertyRegistry {
                 crate::harness_reports::ROUNDING_KEY,
                 "Length rounding",
                 ValueType::Dec,
+            ),
+        );
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                crate::harness_report_types::GROUP_VARIANTS_KEY,
+                "Group variants in the aggregated bill of materials",
+                ValueType::Bool,
             ),
         );
         // T10.7: tags, constraints, mounting points and placed terminal levels.
@@ -4526,6 +4522,16 @@ impl PropertyRegistry {
                         .internal(),
                 );
             }
+            // A user's function definition (ADR-0254).
+            r.define(
+                crate::own_definitions::CLASS,
+                PropertyDef::new(
+                    crate::own_definitions::DATA_KEY,
+                    "Function definition",
+                    Text,
+                )
+                .internal(),
+            );
             // Connection point patterns (T5.3, PART-028) and a part's pattern (PART-013).
             {
                 use crate::part_data as pd;

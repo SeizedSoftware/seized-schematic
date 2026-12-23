@@ -916,15 +916,15 @@ fn main_functions(d: &SegmentDialog) -> usize {
     })
 }
 
-fn choosing() -> crate::function_definitions_ui::DefinitionsDialog {
-    crate::function_definitions_ui::DefinitionsDialog {
+fn choosing() -> Box<crate::function_definitions_ui::DefinitionsDialog> {
+    Box::new(crate::function_definitions_ui::DefinitionsDialog {
         choosing: true,
         offer: crate::function_definitions_ui::Offer {
             exact_only: true,
             ..Default::default()
         },
         ..Default::default()
-    }
+    })
 }
 
 /// A copy of the segment's template `t` after the last one.

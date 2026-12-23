@@ -171,7 +171,7 @@ fn value(doc: &Document, o: &Object, key: &str) -> String {
 
 /// Nailboard `o`'s objects of `kinds`, by kind and then name.
 fn objects<'d>(doc: &'d Document, o: &Object, kinds: &[Kind]) -> Vec<(Kind, &'d Object)> {
-    let mut v: Vec<(Kind, &Object)> = nb::source_objects(doc, &nb::sources(o))
+    let mut v: Vec<(Kind, &Object)> = nb::objects(doc, o)
         .into_iter()
         .filter_map(|x| Kind::of(x).filter(|k| kinds.contains(k)).map(|k| (k, x)))
         .collect();
