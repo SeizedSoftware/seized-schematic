@@ -27,6 +27,7 @@ pub mod master_data_store;
 pub mod models;
 pub mod multi_user;
 pub mod orders;
+pub mod os_directory;
 pub mod outline_file;
 pub mod parts_store;
 pub mod parts_xml;
@@ -214,10 +215,11 @@ impl ProjectDb {
         Self::init(conn, read_only, false)
     }
 
-    /// Opens a database of an older schema read-only, as it is, to read its objects
-    /// (NEWS-001: an older parts database viewed without upgrading it). Every schema since
-    /// the first holds the object and property tables the loader reads.
-    pub fn open_outdated(path: &Path) -> Result<Self> {
+    /// Opens a database of an older or newer schema read-only, as it is, to read its objects
+    /// (NEWS-001: a parts database viewed without upgrading it). Every schema since the first
+    /// holds the object and property tables the loader reads, and later ones keep them
+    /// (ADR-0271); a newer one that does not fails to load.
+    pub fn open_as_is(path: &Path) -> Result<Self> {
         let conn = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -230,24 +232,23 @@ impl ProjectDb {
         Self::init(Connection::open_in_memory()?, false, false)
     }
 
-    fn init(mut conn: Connection, read_only: bool, outdated: bool) -> Result<Self> {
+    fn init(mut conn: Connection, read_only: bool, as_is: bool) -> Result<Self> {
         conn.pragma_update(None, "foreign_keys", true)?;
         if !read_only {
             conn.pragma_update(None, "journal_mode", "WAL")?;
             conn.pragma_update(None, "synchronous", "NORMAL")?;
         }
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > SCHEMA_VERSION {
+        if version > SCHEMA_VERSION && !as_is {
             return Err(StoreError::TooNew {
                 found: version,
                 supported: SCHEMA_VERSION,
             });
         }
-        if outdated && version < 1 {
+        if as_is && version < 1 {
             return Err(StoreError::Corrupt("not a database of this program".into()));
         }
-        // An outdated database is read as it is (NEWS-001): nothing is written to it.
-        if version < SCHEMA_VERSION && !outdated {
+        if version < SCHEMA_VERSION && !as_is {
             if read_only {
                 return Err(StoreError::Corrupt(
                     "project needs an upgrade; open it writable once".into(),

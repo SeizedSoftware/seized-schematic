@@ -416,6 +416,14 @@ pub(crate) fn common_values<'k>(
         .collect()
 }
 
+/// Whether `text` is a web address and nothing else.
+fn is_web_address(text: &str) -> bool {
+    ["http://", "https://"].iter().any(|s| {
+        text.get(..s.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(s))
+    }) && !text.contains(char::is_whitespace)
+}
+
 /// Text shown in an editor for a value (multilingual: the UI language only). Units always
 /// follow a blank here, whatever the display setting, so the text parses back.
 pub(crate) fn edit_text(v: Option<&Value>, fmt: &DisplayFormat) -> String {
@@ -905,9 +913,10 @@ pub fn property_grid(
                         Ok(_) => choices
                             .iter()
                             .find(|(v, _)| Some(v) == current.as_ref())
-                            .or(choices.first())
+                            .or(choices.first().filter(|_| current.is_none()))
                             .map(|(_, n)| i.tr(n).to_string())
-                            .unwrap_or_default(),
+                            // A code no list entry has is shown as it is.
+                            .unwrap_or_else(|| edit_text(current.as_ref(), &fmt)),
                     };
                     egui::ComboBox::from_id_salt((&key, "choice"))
                         .selected_text(shown)
@@ -1124,6 +1133,16 @@ pub fn property_grid(
                             r
                         })
                         .inner;
+                    // NEWS-004: Ctrl+click opens a value that is an address, such as the
+                    // global asset ID.
+                    if is_web_address(&model_text) {
+                        let r = r
+                            .clone()
+                            .on_hover_text(i.tr("Ctrl+click opens the address"));
+                        if r.clicked() && ui.input(|inp| inp.modifiers.command) {
+                            state.open_document(&model_text);
+                        }
+                    }
                     // UI-032: the value-editing pop-up; the edit stays open while it is. A
                     // multilingual value adds the translation items (TRN-016).
                     // UI-032: a field with a stored selection list offers to update it.

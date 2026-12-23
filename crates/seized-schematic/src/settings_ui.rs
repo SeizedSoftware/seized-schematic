@@ -262,6 +262,12 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
             }
         });
     }
+    // PART-040: who is signed in, on every page of the display settings.
+    if page.starts_with("User/Display/") {
+        let l = ui.label(format!("{}: {}", i.tr("Signed in as"), state.signed_in));
+        l.on_hover_text(i.tr("The name rights management knows this user by"));
+        ui.separator();
+    }
     if page.ends_with("Display/Date, time and numbers") {
         // PRJ-015: the current result of the settings below.
         let f = state.display_format();

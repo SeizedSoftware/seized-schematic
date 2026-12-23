@@ -10,13 +10,16 @@ use seized_core::tags::{self, Tags};
 /// The Assign tags dialog of one symbol (DEV-007).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AssignDialog {
-    /// The symbol, as `library:number`, and how it is named.
+    /// The object's key and how it is named.
     pub key: String,
     pub label: String,
     pub assigned: Vec<String>,
     pub new_tag: String,
     pub error: Option<String>,
 }
+
+/// The user setting holding the keys of the favorite parts, one a line.
+const FAVORITE_PARTS_SETTING: &str = "user.insert_center.favorite_parts";
 
 /// The tag management dialog (DEV-008).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -40,31 +43,72 @@ impl AppState {
     }
 
     pub fn store_tags(&mut self, t: &Tags) -> Result<(), String> {
-        self.set_setting(tags::SETTING, seized_core::value::Value::Text(t.to_toml()))
+        self.set_setting(tags::SETTING, seized_core::value::Value::Text(t.to_toml()))?;
+        self.mark_parts();
+        Ok(())
+    }
+
+    /// The favorite parts' keys (DEV-006, NEWS-005).
+    pub fn favorite_parts(&self) -> std::collections::BTreeSet<String> {
+        self.settings
+            .text(FAVORITE_PARTS_SETTING)
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Makes the part of `key` a favorite, or no longer.
+    pub fn toggle_favorite_part(&mut self, key: &str) -> Result<(), String> {
+        let mut all = self.favorite_parts();
+        if !all.remove(key) {
+            all.insert(key.to_string());
+        }
+        let text = all.into_iter().collect::<Vec<_>>().join("\n");
+        self.set_setting(
+            FAVORITE_PARTS_SETTING,
+            seized_core::value::Value::Text(text),
+        )?;
+        self.mark_parts();
+        Ok(())
+    }
+
+    /// Shows the tags and favorites on the parts of the open database (NEWS-005).
+    pub(crate) fn mark_parts(&mut self) {
+        let (tags, favorites) = (self.tags(), self.favorite_parts());
+        if let Some(db) = self.parts.as_mut() {
+            seized_core::parts::mark(&mut db.session.doc, &tags, &favorites);
+        }
     }
 
     /// The Assign tags dialog for symbol `number` of `library`.
     pub fn assign_tags_dialog(&self, library: &str, number: u32) -> AssignDialog {
-        let key = tags::symbol_key(library, number);
+        self.assign_tags_to(
+            tags::symbol_key(library, number),
+            format!("{library} {number}"),
+        )
+    }
+
+    /// The Assign tags dialog for the object of `key`, shown as `label`.
+    pub fn assign_tags_to(&self, key: String, label: String) -> AssignDialog {
         AssignDialog {
             assigned: self
                 .tags()
-                .of_symbol(&key)
+                .of_object(&key)
                 .into_iter()
                 .map(str::to_string)
                 .collect(),
-            label: format!("{library} {number}"),
+            label,
             key,
             ..Default::default()
         }
     }
 
-    /// Gives the dialog's symbol exactly the dialog's tags (DEV-007): new ones are made,
+    /// Gives the dialog's object exactly the dialog's tags (DEV-007): new ones are made,
     /// removed ones detached, and a tag left without objects goes.
     pub fn apply_assigned_tags(&mut self, d: &AssignDialog) -> Result<(), String> {
         let mut t = self.tags();
         let before: Vec<String> = t
-            .of_symbol(&d.key)
+            .of_object(&d.key)
             .into_iter()
             .map(str::to_string)
             .collect();
@@ -430,7 +474,7 @@ mod tests {
         assert!(d.assigned.is_empty());
         d.assigned = vec!["Motor".into(), "Drive".into()];
         s.apply_assigned_tags(&d).unwrap();
-        assert_eq!(s.tags().of_symbol("IEC_Symbol:19"), ["Drive", "Motor"]);
+        assert_eq!(s.tags().of_object("IEC_Symbol:19"), ["Drive", "Motor"]);
         let mut d = s.assign_tags_dialog("IEC_Symbol", 19);
         d.assigned.retain(|n| n != "Drive");
         s.apply_assigned_tags(&d).unwrap();

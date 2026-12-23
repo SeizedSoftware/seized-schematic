@@ -36,7 +36,7 @@ pub const MULTI_SAME_KEY: &str = "terminal_strips_allow_same_designations_within
 pub const MAX_TARGETS: usize = 32;
 
 /// The terminal categories (TRM-003), by code.
-pub const CATEGORIES: [&str; 8] = [
+pub const CATEGORIES: [&str; 10] = [
     "Undefined",
     "Feed-through terminal",
     "Isolating terminal",
@@ -45,6 +45,8 @@ pub const CATEGORIES: [&str; 8] = [
     "Fuse terminal",
     "Test terminal",
     "Potential terminal",
+    "Resistance terminal",
+    "Thermocouple terminal",
 ];
 
 fn role(o: &Object) -> Option<ReportRole> {

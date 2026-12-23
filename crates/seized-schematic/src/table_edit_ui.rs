@@ -8,6 +8,7 @@
 use eframe::egui;
 use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::object::ObjectId;
+use seized_core::props::Slots;
 use seized_core::table_edit::{self, TableScheme};
 use seized_core::value::Value;
 
@@ -62,6 +63,8 @@ pub struct SchemeDialog {
     pub values: TableScheme,
     /// The DT column heading being added.
     pub heading: String,
+    /// The indexed property and the index being added as a column (NEWS-010).
+    pub indexed: (String, u16),
     pub error: Option<String>,
 }
 
@@ -567,6 +570,7 @@ fn scheme_bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
             scheme,
             name: String::new(),
             heading: String::new(),
+            indexed: (String::new(), 1),
             error: None,
         })));
     }
@@ -832,22 +836,24 @@ pub fn scheme_dialog_ui(
     });
     ui.separator();
     ui.strong(i.tr("Property columns"));
-    let mut candidates: Vec<(String, String)> = seized_core::props::PropertyRegistry::shared()
-        .class(seized_core::function::CLASS)
+    // An indexed property is a column per index (NEWS-010), added below.
+    let (single, indexed): (Vec<_>, Vec<_>) = seized_core::props::PropertyRegistry::shared()
+        .listed(seized_core::function::CLASS)
         .filter(|p| p.value_type.is_typed())
+        .partition(|p| p.slots == Slots::Single);
+    let mut candidates: Vec<(String, String)> = single
+        .into_iter()
         .map(|p| (p.key.clone(), p.name.clone()))
         .collect();
     candidates.push((
         seized_core::project_arrangements::REF_KEY.to_string(),
         "Property arrangement".to_string(),
     ));
-    // NEWS-010: the first 200 supplementary fields, each a column of its own.
-    candidates.retain(|(k, _)| k != table_edit::SUPPLEMENTARY_KEY);
-    candidates.extend((1..=table_edit::SUPPLEMENTARY_COLUMNS).map(|n| {
-        (
-            table_edit::indexed_column(table_edit::SUPPLEMENTARY_KEY, n),
-            format!("{} {n}", i.tr("Supplementary field")),
-        )
+    // The indexed columns there are, for their names.
+    candidates.extend(d.values.columns.iter().filter_map(|c| {
+        let (key, slot) = table_edit::column_key(c);
+        let p = indexed.iter().find(|p| slot > 0 && p.key == key)?;
+        Some((c.clone(), format!("{} {slot}", i.tr(&p.name))))
     }));
     candidates.sort_by(|a, b| a.1.cmp(&b.1));
     KeyList {
@@ -857,6 +863,38 @@ pub fn scheme_dialog_ui(
         editable: true,
     }
     .show(ui, i, &mut d.values.columns);
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Add indexed property"));
+        let mut indexed = indexed;
+        indexed.sort_by(|a, b| a.name.cmp(&b.name));
+        let chosen = indexed.iter().find(|p| p.key == d.indexed.0);
+        egui::ComboBox::from_id_salt("table_edit_indexed")
+            .selected_text(chosen.map_or("…", |p| i.tr(&p.name)))
+            .height(320.0)
+            .show_ui(ui, |ui| {
+                for p in &indexed {
+                    ui.selectable_value(&mut d.indexed.0, p.key.clone(), i.tr(&p.name))
+                        .on_hover_text(&p.key);
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        let last = match chosen.map(|p| p.slots) {
+            Some(Slots::Fixed(n)) => n.min(table_edit::INDEXED_COLUMNS),
+            _ => table_edit::INDEXED_COLUMNS,
+        };
+        let l = ui.label(i.tr("Index"));
+        ui.add(egui::DragValue::new(&mut d.indexed.1).range(1..=last))
+            .labelled_by(l.id);
+        let column = table_edit::indexed_column(&d.indexed.0, d.indexed.1);
+        let new = chosen.is_some() && !d.values.columns.contains(&column);
+        if ui
+            .add_enabled(new, egui::Button::new(i.tr("Add column")))
+            .clicked()
+        {
+            d.values.columns.push(column);
+        }
+    });
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "OK") {
         Some(true) => {

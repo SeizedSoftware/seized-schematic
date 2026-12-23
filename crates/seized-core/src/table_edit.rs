@@ -19,9 +19,9 @@ pub const SCHEME_GROUP: &str = "table_edit.functions";
 /// The characters that form a group of their own (EDT-046).
 pub const SPECIAL: &str = "=+-_/:&*?,.;";
 
-/// How many supplementary fields table editing offers as columns (NEWS-010), of the
-/// thousand a function has.
-pub const SUPPLEMENTARY_COLUMNS: u16 = 200;
+/// How many indexes of an indexed property table editing offers as columns (NEWS-010), of
+/// the thousand supplementary fields a function has.
+pub const INDEXED_COLUMNS: u16 = 200;
 /// The indexed property of functions table editing offers per index (NEWS-010).
 pub const SUPPLEMENTARY_KEY: &str = "supplementary_field";
 
