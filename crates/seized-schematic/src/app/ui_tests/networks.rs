@@ -327,6 +327,17 @@ fn a_net_is_defined_by_clicking_and_tracked() {
     h.run();
     h.key_press(egui::Key::Escape);
     h.run();
+    // A double-click opens the point again.
+    let point = doc(&h);
+    let point = point.children(page).find(|o| net::is(o)).unwrap();
+    let Some(seized_geom::Shape::Point { at }) = seized_core::graphics::shape_of(point) else {
+        panic!("a point")
+    };
+    double_click_page_at(&mut h, at.x as f32, at.y as f32);
+    let chains = h.state().state.net_point.as_ref().map(|d| d.chains.len());
+    assert_eq!(chains, Some(1));
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
+    h.run();
     let d = doc(&h);
     assert_eq!(cn::connections(&d).count(), 1, "wired once");
     assert_eq!(

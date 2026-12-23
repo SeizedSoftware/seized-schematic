@@ -651,47 +651,24 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_component(id);
     }
-    // CON-049: a double-click on a potential point opens its properties.
-    let potential_hit = view.cursor_mm.and_then(|p| {
+    // CON-017, CON-027, CON-047, CON-049: a double-click on an interruption point or on a
+    // connection, net or potential definition point opens its properties.
+    let connection_point_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::potential::is(doc.get(id)?).then_some(id)
+        let o = state.session()?.doc.get(id)?;
+        (o.class == seized_core::definition_point::CLASS
+            || seized_core::net::is(o)
+            || seized_core::potential::is(o)
+            || seized_core::interruption::is(o))
+        .then_some(id)
     });
     if !running
         && !on_block
         && response.double_clicked()
-        && let Some(id) = potential_hit
+        && let Some(id) = connection_point_hit
     {
         state.pending_direct_edit = None;
-        state.open_potential_point(id);
-    }
-    // CON-017: a double-click on an interruption point opens its properties.
-    let interruption_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::interruption::is(doc.get(id)?).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = interruption_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_interruption_point(id);
-    }
-    // CON-027: a double-click on a connection definition point opens its properties.
-    let definition_point_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        (doc.get(id)?.class == seized_core::definition_point::CLASS).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = definition_point_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_definition_point(id);
+        state.open_properties(id, false);
     }
     // CON-007: a double-click on a junction lists its variants (not for angles).
     let junction_hit = view.cursor_mm.and_then(|p| {
