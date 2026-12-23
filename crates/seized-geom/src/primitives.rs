@@ -459,7 +459,7 @@ impl Placement {
     }
 }
 
-/// The ray parameter at which `origin + t·dir` first meets `m`'s triangles (Möller–Trumbore).
+/// The ray parameter at which `origin + t·dir` first meets `m`'s triangles.
 pub fn ray_mesh(origin: Vec3, dir: Vec3, m: &Mesh) -> Option<f64> {
     ray_hit(origin, dir, m).map(|h| h.0)
 }
@@ -468,30 +468,37 @@ pub fn ray_mesh(origin: Vec3, dir: Vec3, m: &Mesh) -> Option<f64> {
 pub fn ray_hit(origin: Vec3, dir: Vec3, m: &Mesh) -> Option<(f64, [u32; 3])> {
     let mut best: Option<(f64, [u32; 3])> = None;
     for tri in &m.triangles {
-        let [a, b, c] = tri.map(|k| m.positions[k as usize]);
-        let (e1, e2) = (b - a, c - a);
-        let p = dir.cross(e2);
-        let det = e1.dot(p);
-        if det.abs() < 1e-12 {
-            continue;
-        }
-        let inv = 1.0 / det;
-        let s = origin - a;
-        let u = s.dot(p) * inv;
-        if !(0.0..=1.0).contains(&u) {
-            continue;
-        }
-        let q = s.cross(e1);
-        let v = dir.dot(q) * inv;
-        if v < 0.0 || u + v > 1.0 {
-            continue;
-        }
-        let t = e2.dot(q) * inv;
-        if t >= 0.0 && best.is_none_or(|b| t < b.0) {
+        let corners = tri.map(|k| m.positions[k as usize]);
+        if let Some(t) = ray_triangle(origin, dir, corners)
+            && best.is_none_or(|b| t < b.0)
+        {
             best = Some((t, *tri));
         }
     }
     best
+}
+
+/// The parameter `t ≥ 0` at which a ray meets a triangle (Möller–Trumbore), from either side.
+pub fn ray_triangle(origin: Vec3, dir: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f64> {
+    let (e1, e2) = (b - a, c - a);
+    let p = dir.cross(e2);
+    let det = e1.dot(p);
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = origin - a;
+    let u = s.dot(p) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = s.cross(e1);
+    let v = dir.dot(q) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = e2.dot(q) * inv;
+    (t >= 0.0).then_some(t)
 }
 
 /// The wire render mode (HLIB-056): each triangle edge as a thin tube of `radius`.

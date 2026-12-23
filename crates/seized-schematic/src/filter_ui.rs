@@ -104,10 +104,14 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The layout space navigator (P3D-003): the items of its layout spaces.
+    LayoutSpaces,
+    /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
+    MountingLayout,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 11] = [
+    pub const ALL: [NavList; 13] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -119,6 +123,8 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::LayoutSpaces,
+        NavList::MountingLayout,
     ];
 
     /// The scheme group of its filters.
@@ -135,6 +141,8 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::LayoutSpaces => "filter.layout_spaces",
+            NavList::MountingLayout => "filter.mounting_layout_3d",
         }
     }
 
@@ -166,6 +174,8 @@ impl NavList {
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
             NavList::Bom => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
+            NavList::MountingLayout => !seized_core::placement3d::is_item(o),
         }
     }
 

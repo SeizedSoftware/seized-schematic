@@ -234,7 +234,8 @@ fn op_text(op: Op) -> &'static str {
     }
 }
 
-fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<bool, ApiError> {
+/// Whether `org` has the folder `folder`.
+pub(crate) fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<bool, ApiError> {
     c.query_row(
         "SELECT COUNT(*) FROM folders WHERE id = ?1 AND organization = ?2",
         params![folder, org],
@@ -908,7 +909,7 @@ pub(crate) async fn link(
 ) -> Result<Response, ApiError> {
     let dir = s.dir.clone();
     let (file, item, access) = tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         let missing = || not_found("No such link");
         let (item, access, until): (String, String, Option<i64>) = c
             .query_row(

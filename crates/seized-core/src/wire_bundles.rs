@@ -175,9 +175,8 @@ fn value(
         "point" => crate::routing::designation(f, e.point),
         axis @ ("x" | "y" | "z") => crate::route3d::placement_of(doc, e.function, c)
             .map(|(item, _)| {
-                let p =
-                    crate::route3d::end_point(doc, item, &crate::routing::designation(f, e.point))
-                        .0;
+                let designation = crate::routing::designation(f, e.point);
+                let p = crate::route3d::end_point(doc, item, &designation, c).position;
                 let v = match axis {
                     "x" => p.x,
                     "y" => p.y,

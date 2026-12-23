@@ -10,23 +10,19 @@ use seized_core::macros::{Kind, Variant};
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_geom::model3d::{Quat, Rigid};
-use seized_geom::view3d::v3;
+use seized_geom::view3d::Vec3;
 use seized_store::macro_file::{self, NewVariant, SaveError};
 
 use crate::state::AppState;
 
-/// The navigator's inputs for 3D macros.
+/// The inputs for 3D macros.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Macro3dUi {
     /// The macro file (`.sschlm`).
     pub file: String,
     pub variant: char,
     pub description: String,
-    /// The handle in the layout space (P3D-044), by default its origin.
-    pub handle: (f64, f64, f64),
     pub overwrite: bool,
-    /// Where the handle goes on the mounting surface.
-    pub point: (f64, f64),
     /// Change rotation angle: 90° counter-clockwise steps, 0…3.
     pub steps: u8,
 }
@@ -37,9 +33,7 @@ impl Default for Macro3dUi {
             file: String::new(),
             variant: 'A',
             description: String::new(),
-            handle: (0.0, 0.0, 0.0),
             overwrite: false,
-            point: (0.0, 0.0),
             steps: 0,
         }
     }
@@ -47,14 +41,14 @@ impl Default for Macro3dUi {
 
 impl AppState {
     /// Save as 3D macro (P3D-044): items `ids` of the open layout space (all of them when
-    /// none are given) as variant `ui.variant` of the macro file `ui.file`, relative to the
-    /// handle, with their models embedded. An existing variant is replaced only with
+    /// none are given) as variant `ui.variant` of the macro file `ui.file`, relative to
+    /// `handle`, with their models embedded. An existing variant is replaced only with
     /// `ui.overwrite`.
-    pub fn save_3d_macro(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+    pub fn save_3d_macro(&mut self, ids: &[ObjectId], handle: Vec3) -> Result<(), String> {
         let ui = self.macro3d_ui.clone();
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
         let handle = Rigid {
-            translation: v3(ui.handle.0, ui.handle.1, ui.handle.2),
+            translation: handle,
             rotation: Quat::IDENTITY,
         };
         self.write_3d_macro(
@@ -140,9 +134,13 @@ impl AppState {
     }
 
     /// Insert 3D macro (P3D-044): variant `ui.variant` of `ui.file` onto mounting surface
-    /// `surface` with its handle at `ui.point`, turned `ui.steps` × 90°; its models stored in
+    /// `surface` with its handle at `at`, turned `ui.steps` × 90°; its models stored in
     /// the project first, refused where it would collide (P3D-037).
-    pub fn place_3d_macro(&mut self, surface: ObjectId) -> Result<Vec<ObjectId>, String> {
+    pub fn place_3d_macro(
+        &mut self,
+        surface: ObjectId,
+        at: (f64, f64),
+    ) -> Result<Vec<ObjectId>, String> {
         let ui = self.macro3d_ui.clone();
         let path = Path::new(ui.file.trim());
         let loaded = macro_file::load(path, ui.variant)?;
@@ -173,14 +171,8 @@ impl AppState {
         let s = doc
             .get(surface)
             .ok_or("the mounting surface no longer exists")?;
-        let (ids, changes) = m3d::place(
-            doc,
-            &loaded.objects,
-            s,
-            ui.point,
-            ui.steps,
-            (&name, ui.variant),
-        )?;
+        let (ids, changes) =
+            m3d::place(doc, &loaded.objects, s, at, ui.steps, (&name, ui.variant))?;
         self.refuse_collisions(&changes)?;
         let label = self.i18n.tr("Insert 3D macro").to_string();
         self.project
@@ -197,6 +189,7 @@ impl AppState {
 mod tests {
     use seized_core::mechanics3d::{EnclosureType, LengthKind};
     use seized_core::placement3d as p3;
+    use seized_geom::view3d::Vec3;
 
     #[test]
     fn two_variants_under_one_name_and_b_placed_in_another_project() {
@@ -225,8 +218,8 @@ mod tests {
                 )
                 .unwrap();
             s.macro3d_ui.variant = letter;
-            s.save_3d_macro(&[rail]).unwrap();
-            s.delete_item_3d(rail).unwrap();
+            s.save_3d_macro(&[rail], Vec3::default()).unwrap();
+            s.delete_items_3d(&[rail]).unwrap();
         }
         let letters: Vec<char> = seized_store::macro_file::variants(&file)
             .unwrap()
@@ -236,7 +229,7 @@ mod tests {
         assert_eq!(letters, ['A', 'B']);
         // Saving B again asks first.
         s.macro3d_ui.variant = 'B';
-        let e = s.save_3d_macro(&[panel]).unwrap_err();
+        let e = s.save_3d_macro(&[panel], Vec3::default()).unwrap_err();
         assert!(e.contains("Overwrite"), "{e}");
         // Into project B: its own panel, the macro placed turned twice.
         let b = tmp.path().join("b");
@@ -248,9 +241,8 @@ mod tests {
             .unwrap();
         let doc = &s.session().unwrap().doc;
         let surface_b = crate::devices3d_ui::surfaces(doc, space_b)[0].0;
-        s.macro3d_ui.point = (100.0, 200.0);
         s.macro3d_ui.steps = 2;
-        let placed = s.place_3d_macro(surface_b).unwrap();
+        let placed = s.place_3d_macro(surface_b, (100.0, 200.0)).unwrap();
         assert_eq!(placed.len(), 1);
         let doc = &s.session().unwrap().doc;
         let hash = doc.get(placed[0]).unwrap().text(p3::MODEL_KEY).to_string();

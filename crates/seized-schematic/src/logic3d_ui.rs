@@ -8,7 +8,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_geom::model3d::Rigid;
-use seized_geom::view3d::{Mesh, v3};
+use seized_geom::view3d::{Mesh, Vec3, v3};
 
 use crate::state::AppState;
 
@@ -18,18 +18,17 @@ const AID_THICKNESS: f64 = 1.0;
 /// Grid intersections drawn at most, so a huge unlimited grid cannot stall the view.
 const MAX_GRID_MARKS: usize = 2000;
 
-/// The navigator's inputs for the device logic commands.
+/// The inputs of the device logic commands.
 #[derive(Debug, Default)]
 pub struct LogicUi {
     pub move_by: f64,
     pub rotate_by: f64,
     pub base_point_name: String,
-    /// The duplicate warning of a base point waiting for "Place anyway" (P3D-032).
-    pub warning: Option<(ObjectId, String, String)>,
+    /// The duplicate warning of a base point waiting for "Place anyway" (P3D-032): its item,
+    /// name and frame, and the warning.
+    pub warning: Option<(ObjectId, String, Rigid, String)>,
     /// Placing enclosures, panels, rails and ducts (T8.5).
     pub mechanics: crate::mechanics3d_ui::MechanicsUi,
-    /// Exchange mounting surface: the surface chosen first (P3D-042).
-    pub exchange_source: Option<ObjectId>,
 }
 
 /// A box `min..max` in frame `f` as a mesh.
@@ -100,16 +99,6 @@ pub fn aid_meshes(doc: &seized_core::object::Document, space: ObjectId) -> Vec<M
 }
 
 impl AppState {
-    fn commit_logic(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
-        let label = self.i18n.tr(label).to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
-    }
-
     fn item_model(
         &mut self,
         item: ObjectId,
@@ -143,7 +132,7 @@ impl AppState {
             return Err("The item's model has no planar faces".into());
         }
         let n = surfaces.len();
-        self.commit_logic(
+        self.commit_3d(
             "Generate mounting surfaces",
             surfaces.into_iter().map(Change::Insert).collect(),
         )?;
@@ -155,6 +144,14 @@ impl AppState {
         let model = self.item_model(item)?;
         let area = lg::bottom_placement_area(item, &model)
             .ok_or("The item's model has no planar face facing down")?;
+        self.replace_placement_area(item, area)
+    }
+
+    fn replace_placement_area(
+        &mut self,
+        item: ObjectId,
+        area: seized_core::object::Object,
+    ) -> Result<ObjectId, String> {
         let id = area.id;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut changes: Vec<Change> = lg::of_item(doc, item)
@@ -163,7 +160,7 @@ impl AppState {
             .map(|o| Change::Remove(o.id))
             .collect();
         changes.push(Change::Insert(area));
-        self.commit_logic("Define placement area", changes)?;
+        self.commit_3d("Define placement area", changes)?;
         Ok(id)
     }
 
@@ -183,27 +180,123 @@ impl AppState {
     /// Move placement area `id` by `v` along its normal (P3D-031).
     pub fn move_placement_area(&mut self, id: ObjectId, v: f64) -> Result<(), String> {
         let changes = lg::move_area(self.logic_element(id, Kind::PlacementArea)?, v);
-        self.commit_logic("Move placement area", changes)
+        self.commit_3d("Move placement area", changes)
     }
 
     /// Rotate placement area `id` by `degrees` about its centre (P3D-031).
     pub fn rotate_placement_area(&mut self, id: ObjectId, degrees: f64) -> Result<(), String> {
         let changes = lg::rotate_area(self.logic_element(id, Kind::PlacementArea)?, degrees);
-        self.commit_logic("Rotate placement area", changes)
+        self.commit_3d("Rotate placement area", changes)
     }
 
     /// Turn placement area `id` around (P3D-031).
     pub fn turn_placement_area(&mut self, id: ObjectId) -> Result<(), String> {
         let changes = lg::turn_area(self.logic_element(id, Kind::PlacementArea)?);
-        self.commit_logic("Turn placement area around", changes)
+        self.commit_3d("Turn placement area around", changes)
     }
 
-    /// Base point (P3D-032) named `name` at the item's origin. A name another base point of
+    /// Mounting surface (P3D-027) on face `face` of `item`'s model and the faces in one plane
+    /// with it.
+    pub fn mounting_surface_on(&mut self, item: ObjectId, face: usize) -> Result<ObjectId, String> {
+        let model = self.item_model(item)?;
+        let faces = seized_geom::pick3d::coplanar(&model, face);
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = lg::surface_on_faces(doc, item, &model, &faces)?;
+        let id = o.id;
+        self.commit_3d("Mounting surface", vec![Change::Insert(o)])?;
+        Ok(id)
+    }
+
+    /// Define placement area (P3D-031) on face `face` of `item`'s model, replacing the one it
+    /// has.
+    pub fn placement_area_on(&mut self, item: ObjectId, face: usize) -> Result<ObjectId, String> {
+        let model = self.item_model(item)?;
+        let area = lg::area_on_face(item, &model, face)?;
+        self.replace_placement_area(item, area)
+    }
+
+    /// A handle or mounting point (P3D-028) named `name` at `frame` of `item`.
+    pub fn add_logic_point(
+        &mut self,
+        item: ObjectId,
+        kind: Kind,
+        name: &str,
+        frame: &Rigid,
+    ) -> Result<(), String> {
+        let o = if kind == Kind::Handle {
+            lg::handle(item, name.trim(), frame)
+        } else {
+            lg::new(item, kind, name.trim(), frame)
+        };
+        self.commit_3d(kind.label(), vec![Change::Insert(o)])
+    }
+
+    /// Mounting line (P3D-029) on `item` from `a` to `b` (layout space coordinates), what is
+    /// placed on it facing `normal`.
+    pub fn mounting_line_on(
+        &mut self,
+        item: ObjectId,
+        a: Vec3,
+        b: Vec3,
+        normal: Vec3,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = doc.get(item).ok_or("the item no longer exists")?;
+        if (b - a).cross(normal).length() < 1e-6 {
+            return Err("Pick two points apart on the face".into());
+        }
+        let local = p3::world(doc, o).inverse();
+        let line = lg::mounting_line(
+            item,
+            "",
+            local.apply(a),
+            local.apply(b),
+            local.apply_direction(normal),
+        );
+        self.commit_3d("Mounting line", vec![Change::Insert(line)])
+    }
+
+    /// Mounting grid (P3D-030) on `surface` from `at`.
+    pub fn mounting_grid_on(
+        &mut self,
+        surface: ObjectId,
+        at: (f64, f64),
+        increments: (f64, f64),
+        lines: (u32, u32),
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let s = doc
+            .get(surface)
+            .ok_or("the mounting surface no longer exists")?;
+        let grid = lg::mounting_grid(s, "", at, increments, lines)?;
+        self.commit_3d("Mounting grid", vec![Change::Insert(grid)])
+    }
+
+    /// Adjust X axis (P3D-027): `surface`'s X axis along the line from `a` to `b` (layout
+    /// space coordinates). What stands on the surface stays where it is.
+    pub fn adjust_surface_axis(
+        &mut self,
+        surface: ObjectId,
+        a: Vec3,
+        b: Vec3,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let s = doc
+            .get(surface)
+            .ok_or("the mounting surface no longer exists")?;
+        let item = s.parent.and_then(|p| doc.get(p));
+        let local = p3::world(doc, item.ok_or("The mounting surface is not on an item")?).inverse();
+        let c = lg::adjust_x_axis(s, local.apply(a), local.apply(b))?;
+        self.commit_3d("Adjust axis", c)
+    }
+
+    /// Base point (P3D-032) named `name` at `frame` of `item`. A name another base point of
     /// the macro has gives the warning instead, unless `anyway`.
     pub fn add_base_point(
         &mut self,
         item: ObjectId,
         name: &str,
+        frame: &Rigid,
         anyway: bool,
     ) -> Result<Option<String>, String> {
         let name = name.trim();
@@ -217,8 +310,8 @@ impl AppState {
         if !anyway && let Some(w) = lg::base_point_duplicate(doc, item, name, None) {
             return Ok(Some(w));
         }
-        let o = lg::new(item, Kind::BasePoint, name, &Rigid::IDENTITY);
-        self.commit_logic("Base point", vec![Change::Insert(o)])?;
+        let o = lg::new(item, Kind::BasePoint, name, frame);
+        self.commit_3d("Base point", vec![Change::Insert(o)])?;
         Ok(None)
     }
 
@@ -229,7 +322,7 @@ impl AppState {
             .filter(|o| lg::kind(o).is_some())
             .ok_or("Select a mounting aid")?;
         let changes = seized_core::command::remove_subtree(doc, id);
-        self.commit_logic("Delete", changes)
+        self.commit_3d("Delete", changes)
     }
 }
 
@@ -293,10 +386,20 @@ mod tests {
             s.generate_mounting_surfaces(item).is_err(),
             "not a door-type item"
         );
-        assert_eq!(s.add_base_point(item, "Start", false).unwrap(), None);
-        let w = s.add_base_point(item, "Start", false).unwrap();
+        assert_eq!(
+            s.add_base_point(item, "Start", &Rigid::IDENTITY, false)
+                .unwrap(),
+            None
+        );
+        let w = s
+            .add_base_point(item, "Start", &Rigid::IDENTITY, false)
+            .unwrap();
         assert!(w.unwrap().contains("already has a base point"));
-        assert_eq!(s.add_base_point(item, "Start", true).unwrap(), None);
+        assert_eq!(
+            s.add_base_point(item, "Start", &Rigid::IDENTITY, true)
+                .unwrap(),
+            None
+        );
         // Aids: hidden until toggled, then drawn in their colours.
         s.sync_view3d();
         let plain = s.view3d.scene.meshes.len();

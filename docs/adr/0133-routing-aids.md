@@ -1,6 +1,6 @@
 # ADR-0133: Routing aids
 
-**Status:** accepted (2026-11-20) · **Spec:** RTE-003, RTE-007, RTE-011, RTE-014…017 (T8.17) · **Builds on:** ADR-0121
+**Status:** accepted (2026-11-20); the entry distance superseded by ADR-0238 · **Spec:** RTE-003, RTE-007, RTE-011, RTE-014…017 (T8.17) · **Builds on:** ADR-0121
 (the 3D routing network)
 
 ## Context
@@ -71,9 +71,8 @@ T8.17 adds aids that must take part in this:
 
 ### Entry distance
 
-* A connection enters the network at the nearest node, whatever the clearance. There is no 10 mm minimum to fail on,
-  so a point 8 mm from a duct routes (RTE-003).
-* The finer track placement inside small gaps is not modelled; KNOWN-GAPS records it.
+* A connection enters the network whatever the clearance. There is no 10 mm minimum to fail on, so a point 8 mm from a
+  duct routes (RTE-003). ADR-0238 says where it enters and how far it leaves its device first.
 
 ## Consequences
 

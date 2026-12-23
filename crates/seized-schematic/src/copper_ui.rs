@@ -76,7 +76,7 @@ impl AppState {
         let rail = cu::rail_of_form(&form, p.radius, p.style, (width, thickness), delivery)?;
         let number = p.part.trim().to_string();
         let tables = self.bending_tables();
-        self.place_mechanics("Busbar (bending)", |doc, store| {
+        self.place_built("Busbar (bending)", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
@@ -104,7 +104,7 @@ impl AppState {
             .ok_or("Select a bent busbar")?;
         let new = f(&rail)?;
         let tables = self.bending_tables();
-        self.place_mechanics("Change busbar", |doc, store| {
+        self.place_built("Change busbar", |doc, store| {
             let mut changes = cu::reshape(doc, id, &new, store)?;
             changes.extend(seized_core::bending::store_length(id, &new, &tables));
             Ok((id, changes))
