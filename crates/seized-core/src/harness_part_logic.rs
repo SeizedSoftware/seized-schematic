@@ -233,13 +233,167 @@ pub fn check_logic(doc: &Document, part: ObjectId, a: &Aux) -> Result<(), String
     }
 }
 
+/// The prefixes new handles and mounting points are named with (HLIB-054).
+pub const HANDLE_PREFIX_SETTING: &str = "user.harness.handles.prefix";
+pub const MOUNTING_PREFIX_SETTING: &str = "user.harness.handles.mounting_prefix";
+/// The colour and the size (mm) new handles and mounting points are drawn in (HLIB-054).
+pub const HANDLE_COLOR_SETTING: &str = "user.harness.handles.color";
+pub const HANDLE_SIZE_SETTING: &str = "user.harness.handles.size";
+
+/// How new handles and mounting points look (HLIB-054: the defaults of the 3D settings).
+/// Objects that exist, imported ones included, keep their own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandleStyle {
+    pub handle_prefix: String,
+    pub mounting_prefix: String,
+    pub color: String,
+    pub size: f64,
+}
+
+impl Default for HandleStyle {
+    fn default() -> Self {
+        HandleStyle {
+            handle_prefix: "H".into(),
+            mounting_prefix: "MP".into(),
+            color: "#4d8ce6".into(),
+            size: 2.0,
+        }
+    }
+}
+
+impl HandleStyle {
+    pub fn of(s: &crate::settings::Settings) -> HandleStyle {
+        let default = HandleStyle::default();
+        let prefix = |k: &str, default: String| {
+            let t = s.text(k).trim().to_string();
+            if t.is_empty() { default } else { t }
+        };
+        HandleStyle {
+            handle_prefix: prefix(HANDLE_PREFIX_SETTING, default.handle_prefix),
+            mounting_prefix: prefix(MOUNTING_PREFIX_SETTING, default.mounting_prefix),
+            color: s.text(HANDLE_COLOR_SETTING),
+            size: s.dec(HANDLE_SIZE_SETTING),
+        }
+    }
+
+    /// The changes giving new object `id` of kind `a` this look; none for other kinds.
+    pub fn changes(&self, id: ObjectId, a: &Aux) -> Vec<Change> {
+        if !is_marker(a) {
+            return Vec::new();
+        }
+        vec![
+            Change::set(id, w3::COLOR_KEY, Value::Text(self.color.clone())),
+            Change::set(id, w3::MARKER_SIZE_KEY, Value::Dec(self.size)),
+        ]
+    }
+}
+
+/// Whether `a` is a point drawn as a marker with a size and colour of its own.
+pub fn is_marker(a: &Aux) -> bool {
+    matches!(a, Aux::MainHandle { .. } | Aux::Handle | Aux::MountingPoint)
+}
+
+/// The handles of the naming convention the width of a terminal is read between (HLIB-054):
+/// in a generated strip the next terminal's M2 lies on this one's M4, or on W.
+const WIDTH_HANDLES: (&str, &str) = ("M2", "M4");
+const WIDTH_HANDLE: &str = "W";
+
+fn handle_at(doc: &Document, part: ObjectId, name: &str) -> Option<(ObjectId, Vec3)> {
+    w3::objects(doc, part)
+        .into_iter()
+        .filter(|o| matches!(w3::aux(o), Some(Aux::Handle)))
+        .find(|o| o.text(w3::NAME_KEY).eq_ignore_ascii_case(name))
+        .map(|o| (o.id, w3::world(doc, o).t))
+}
+
+/// The width part `part` takes in a generated terminal strip (HLIB-054): from M2 to W, or
+/// to M4 without a width handle.
+pub fn strip_width(doc: &Document, part: ObjectId) -> Option<f64> {
+    let (_, from) = handle_at(doc, part, WIDTH_HANDLES.0)?;
+    let (_, to) =
+        handle_at(doc, part, WIDTH_HANDLE).or_else(|| handle_at(doc, part, WIDTH_HANDLES.1))?;
+    Some((to - from).length()).filter(|w| *w > 1e-9)
+}
+
+/// The width handle W of part `part` (HLIB-054), generated when the width of its mounting
+/// data is smaller than the distance between M2 and M4: on the line from M2 to M4, that
+/// width away from M2. A W that exists moves there; nothing is made otherwise.
+pub fn width_handle(doc: &Document, part: ObjectId) -> Vec<Change> {
+    let (Some((_, m2)), Some((_, m4)), Some(o)) = (
+        handle_at(doc, part, WIDTH_HANDLES.0),
+        handle_at(doc, part, WIDTH_HANDLES.1),
+        doc.get(part),
+    ) else {
+        return Vec::new();
+    };
+    let width = o
+        .get(crate::part_data::WIDTH_KEY)
+        .and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()))
+        .unwrap_or(0.0);
+    let Some(at) = (width > 0.0 && width < (m4 - m2).length() - 1e-6)
+        .then(|| seized_geom::design::at_distance(m2, m4, width))
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    match handle_at(doc, part, WIDTH_HANDLE) {
+        Some((_, p)) if (p - at).length() < 1e-6 => Vec::new(),
+        Some((id, p)) => doc.get(id).map_or_else(Vec::new, |o| {
+            let motion = Placement {
+                t: at - p,
+                ..Placement::default()
+            };
+            w3::transform(doc, o, &motion)
+        }),
+        None => {
+            let at = Placement {
+                t: at,
+                ..Placement::default()
+            };
+            w3::add_aux(doc, part, &Aux::Handle, &at, WIDTH_HANDLE)
+                .map(|(_, cs)| cs)
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// The bundle diameters placed part `o` allows (HLIB-052): the smallest and the largest of
+/// its part's clip points and leading paths, 0 for no limit.
+pub fn bundle_limits(project: &Document, o: &Object) -> Vec<(f64, f64)> {
+    let Some(p) = part_copy(project, o) else {
+        return Vec::new();
+    };
+    w3::objects(project, p.id)
+        .into_iter()
+        .filter_map(|o| match w3::aux(o)? {
+            Aux::ClipPoint {
+                max_bundle,
+                min_bundle,
+                ..
+            }
+            | Aux::LeadingPath {
+                max_bundle,
+                min_bundle,
+                ..
+            } => Some((min_bundle, max_bundle)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The default name of a new object `a` (HLIB-054's naming convention): main handle G1,
-/// handles H1 …, mounting points MP1 …, leading paths LP1 …, clip points CP1 ….
-pub fn default_name(doc: &Document, part: ObjectId, a: &Aux) -> Option<String> {
+/// handles and mounting points with the prefixes of `style`, leading paths LP1 …, clip
+/// points CP1 ….
+pub fn default_name(
+    doc: &Document,
+    part: ObjectId,
+    a: &Aux,
+    style: &HandleStyle,
+) -> Option<String> {
     let prefix = match a {
         Aux::MainHandle { .. } => "G",
-        Aux::Handle => "H",
-        Aux::MountingPoint => "MP",
+        Aux::Handle => style.handle_prefix.as_str(),
+        Aux::MountingPoint => style.mounting_prefix.as_str(),
         Aux::LeadingPath { .. } => "LP",
         Aux::ClipPoint { .. } => "CP",
         _ => return None,
@@ -399,7 +553,7 @@ mod tests {
     }
 
     fn add(s: &mut Session, part: ObjectId, a: Aux, at: Vec3) -> Result<ObjectId, String> {
-        let name = default_name(&s.doc, part, &a).unwrap_or_default();
+        let name = default_name(&s.doc, part, &a, &HandleStyle::default()).unwrap_or_default();
         let p = Placement {
             t: at,
             ..Placement::default()
@@ -507,6 +661,12 @@ mod tests {
             )
             .is_err()
         );
+        // HLIB-054: the connector's handles align with those of the device's other parts.
+        add(&mut s, con, Aux::Handle, v3(3.0, 0.0, 5.0)).unwrap();
+        let keys = w3::key_points(&s.doc, dev);
+        for p in [v3(100.0, 0.0, 0.0), v3(103.0, 0.0, 0.0)] {
+            assert!(keys.iter().any(|k| (*k - p).length() < 1e-9), "{keys:?}");
+        }
         // T10.21 AC: with MP1 and MP2, G cycles them; the main handle's list narrows it.
         for x in [10.0, 20.0] {
             add(&mut s, dev, Aux::MountingPoint, v3(x, 0.0, 0.0)).unwrap();
@@ -627,5 +787,57 @@ mod tests {
         assert_eq!(size(&s.doc, &opened), before);
         let reopened = w3::contents(&s.doc, asm, [1.0; 4]);
         assert!(size(&s.doc, &reopened) > before + 40.0);
+    }
+
+    #[test]
+    fn a_narrow_terminal_gets_a_width_handle_and_strips_use_it() {
+        let (mut s, root) = library();
+        let con = item(&mut s, root, ItemType::Connector, "T-1", "Connectors");
+        for (name, x) in [("M2", 0.0), ("M4", 8.0)] {
+            let at = Placement {
+                t: v3(x, 0.0, 0.0),
+                ..Placement::default()
+            };
+            let (_, cs) = w3::add_aux(&s.doc, con, &Aux::Handle, &at, name).unwrap();
+            s.commit("handle", cs).unwrap();
+        }
+        // HLIB-054: no width, or one that fills M2 to M4, needs no handle.
+        assert!(width_handle(&s.doc, con).is_empty());
+        assert_eq!(strip_width(&s.doc, con), Some(8.0));
+        let width = |s: &mut Session, w: f64| {
+            let c = Change::set(con, crate::part_data::WIDTH_KEY, Value::Dec(w));
+            s.commit("width", vec![c]).unwrap();
+            let cs = width_handle(&s.doc, con);
+            if !cs.is_empty() {
+                s.commit("W", cs).unwrap();
+            }
+        };
+        width(&mut s, 6.2);
+        assert!((strip_width(&s.doc, con).unwrap() - 6.2).abs() < 1e-9);
+        // It follows the width, and there is one of it.
+        width(&mut s, 5.0);
+        assert!((strip_width(&s.doc, con).unwrap() - 5.0).abs() < 1e-9);
+        assert!(width_handle(&s.doc, con).is_empty());
+        assert_eq!(named_points(&s.doc, con, false).len(), 3);
+    }
+
+    #[test]
+    fn handles_take_the_prefix_colour_and_size_of_the_settings() {
+        let (s, _) = library();
+        let style = HandleStyle {
+            handle_prefix: "V".into(),
+            size: 3.0,
+            ..HandleStyle::default()
+        };
+        let part = ObjectId::new();
+        let name = |a: &Aux| default_name(&s.doc, part, a, &style);
+        assert_eq!(name(&Aux::Handle).as_deref(), Some("V1"));
+        assert_eq!(name(&Aux::MountingPoint).as_deref(), Some("MP1"));
+        assert_eq!(style.changes(part, &Aux::Handle).len(), 2);
+        assert!(
+            style
+                .changes(part, &Aux::CoordinateSystem { size: 1.0 })
+                .is_empty()
+        );
     }
 }

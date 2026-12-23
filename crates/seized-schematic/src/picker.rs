@@ -88,6 +88,11 @@ pub enum FileKind {
     TaskFilters,
     /// Model variables (ECA-033).
     ModelVariables,
+    /// 3D models a harness window reads, and those it writes (HLIB-055, HPRJ-041).
+    Model3d,
+    Model3dExport,
+    /// A page for the browser (HPRJ-051).
+    Html,
     /// A harness library export file (HLIB-009).
     HarnessLibrary,
     /// A text or CSV file of parts, its header or template file (HLIB-013).
@@ -99,6 +104,9 @@ impl FileKind {
         match self {
             FileKind::Ribbon => ("TOML", &["toml"]),
             FileKind::Step => ("STEP", &["step", "stp"]),
+            FileKind::Model3d => ("3D model", &["step", "stp", "glb", "gltf", "stl", "obj"]),
+            FileKind::Model3dExport => ("3D model", &["step", "stp", "gltf", "stl", "obj", "wrl"]),
+            FileKind::Html => ("HTML", &["html", "htm"]),
             FileKind::Svg => ("SVG image", &["svg"]),
             FileKind::SettingsPages => ("Settings", &["toml"]),
             FileKind::SettingsXml => ("Settings", &["xml"]),

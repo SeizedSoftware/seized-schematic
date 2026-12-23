@@ -86,6 +86,12 @@ pub struct Viewport3d {
     pub nearest_cube: bool,
     /// The last click on the scene, until a document's selection takes it (HPRJ-080).
     pub clicked: Option<Click>,
+    /// The last click with the right button, until a command that is ended with it takes it
+    /// (HLIB-045, HLIB-049).
+    pub secondary: Option<Click>,
+    /// What orbiting turns about instead of the view's centre: the object the mouse was over
+    /// when the turn began (HLIB-041).
+    pub pivot: Option<Vec3>,
     /// The mouse over the scene in the last frame; none while it navigates (ADR-0235).
     pub hover: Option<Click>,
     /// A left drag over the scene, until the frame after its end.
@@ -103,6 +109,8 @@ pub struct Viewport3d {
     /// The saved view waiting for an answer: its tile, and whether it is to be deleted rather
     /// than replaced (P3D-010).
     pub confirm_view: Option<(i64, bool)>,
+    /// How long the drawn axes are (mm): a part's window is far smaller than a cabinet.
+    pub axis_length: f64,
     /// The camera's pixels per point of the screen.
     pixels_per_point: f64,
     /// The middle of the view on the screen.
@@ -156,6 +164,13 @@ pub enum Mark3d {
         at: Vec3,
         text: String,
     },
+    /// An annotation's text in its own font (HLIB-051).
+    Note {
+        at: Vec3,
+        text: String,
+        font: seized_geom::design::Font,
+        color: egui::Color32,
+    },
 }
 
 /// A left drag over the scene.
@@ -174,6 +189,7 @@ pub struct Click {
     pub dir: Vec3,
     pub ctrl: bool,
     pub alt: bool,
+    pub shift: bool,
     /// Where on the screen, for a list popup.
     pub screen: egui::Pos2,
 }
@@ -256,6 +272,8 @@ impl Default for Viewport3d {
             power_density: false,
             nearest_cube: false,
             clicked: None,
+            secondary: None,
+            pivot: None,
             hover: None,
             dragged: None,
             picker: Default::default(),
@@ -264,35 +282,25 @@ impl Default for Viewport3d {
             active_surface: None,
             only: None,
             confirm_view: None,
+            axis_length: AXIS_LENGTH,
             pixels_per_point: 1.0,
             centre: egui::Pos2::ZERO,
         }
     }
 }
 
-/// How long the drawn axes are, and how thick (mm).
+/// How long the axes of a layout space are drawn (mm), and how thick for their length.
 const AXIS_LENGTH: f64 = 500.0;
-const AXIS_THICKNESS: f64 = 4.0;
+const AXIS_THICKNESS: f64 = 4.0 / 500.0;
 
-/// The coordinate axes from the origin (P3D-001, GED-003): X red, Y green, Z blue.
-pub fn axes() -> Vec<Mesh> {
-    let t = AXIS_THICKNESS / 2.0;
+/// The coordinate axes from the origin (P3D-001, GED-003), `length` mm long: X red, Y green,
+/// Z blue.
+pub fn axes(length: f64) -> Vec<Mesh> {
+    let t = length * AXIS_THICKNESS / 2.0;
     vec![
-        Mesh::cuboid(
-            v3(0.0, -t, -t),
-            v3(AXIS_LENGTH, t, t),
-            [0.86, 0.2, 0.18, 1.0],
-        ),
-        Mesh::cuboid(
-            v3(-t, 0.0, -t),
-            v3(t, AXIS_LENGTH, t),
-            [0.2, 0.68, 0.25, 1.0],
-        ),
-        Mesh::cuboid(
-            v3(-t, -t, 0.0),
-            v3(t, t, AXIS_LENGTH),
-            [0.2, 0.4, 0.88, 1.0],
-        ),
+        Mesh::cuboid(v3(0.0, -t, -t), v3(length, t, t), [0.86, 0.2, 0.18, 1.0]),
+        Mesh::cuboid(v3(-t, 0.0, -t), v3(t, length, t), [0.2, 0.68, 0.25, 1.0]),
+        Mesh::cuboid(v3(-t, -t, 0.0), v3(t, t, length), [0.2, 0.4, 0.88, 1.0]),
     ]
 }
 
@@ -321,7 +329,9 @@ impl Viewport3d {
                 };
                 // Navigating by hand ends a running viewpoint change.
                 self.animation = None;
-                if orbit {
+                if orbit && let Some(p) = self.pivot {
+                    self.camera.orbit_about(p, dx, dy);
+                } else if orbit {
                     self.camera.orbit(dx, dy);
                 } else {
                     self.camera.pan(dx, dy);
@@ -366,8 +376,15 @@ impl Viewport3d {
     /// Shows layout space `id` (P3D-001): its axes, from the isometric default view; the
     /// camera is fitted anew.
     pub fn open(&mut self, id: ObjectId) {
+        self.open_scaled(id, AXIS_LENGTH);
+    }
+
+    /// [`Self::open`] with axes of `length` mm: the view of an empty space takes in its axes,
+    /// so they say how large what is drawn first becomes.
+    pub fn open_scaled(&mut self, id: ObjectId, length: f64) {
         let revision = self.scene.revision + 1;
-        self.scene = Arc::new(Scene::new(axes(), Vec::new(), revision));
+        self.axis_length = length;
+        self.scene = Arc::new(Scene::new(axes(length), Vec::new(), revision));
         self.layout_space = Some(id);
         self.forget_items();
         self.camera.view = Viewpoint::SouthWest.view();
@@ -394,7 +411,7 @@ impl Viewport3d {
     /// drawn with the axes. The camera keeps its view.
     pub fn set_items(&mut self, key: Vec<ItemKey>, meshes: Vec<Mesh>, models: Vec<Placed>) {
         let revision = self.scene.revision + 1;
-        let mut all = axes();
+        let mut all = axes(self.axis_length);
         all.extend(meshes);
         self.scene = Arc::new(Scene::new(all, models, revision));
         self.items_key = key;
@@ -417,6 +434,8 @@ impl Viewport3d {
         self.only = None;
         self.confirm_view = None;
         self.clicked = None;
+        self.secondary = None;
+        self.pivot = None;
         self.dragged = None;
     }
 
@@ -558,13 +577,14 @@ impl Viewport3d {
         let ppp = f64::from(ui.ctx().pixels_per_point());
         let c = rect.center();
         let at = (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp);
-        let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+        let held = ui.input(|i| i.modifiers);
         let (origin, dir) = self.camera.ray(at, self.depth());
         Click {
             origin,
             dir,
-            ctrl,
-            alt,
+            ctrl: held.command,
+            alt: held.alt,
+            shift: held.shift,
             screen: p,
         }
     }
@@ -578,6 +598,11 @@ impl Viewport3d {
         {
             self.clicked = Some(self.click_at(ui, rect, p));
         }
+        self.secondary = resp
+            .secondary_clicked()
+            .then(|| resp.interact_pointer_pos())
+            .flatten()
+            .map(|p| self.click_at(ui, rect, p));
         let navigates = resp.dragged_by(egui::PointerButton::Middle) || self.animation.is_some();
         // Something dragged here from a navigator keeps the hover to itself.
         let dropping = resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx());
@@ -646,6 +671,28 @@ impl Viewport3d {
                         egui::Stroke::new(2.0, *color),
                         egui::StrokeKind::Middle,
                     );
+                }
+                Mark3d::Note {
+                    at,
+                    text,
+                    font,
+                    color,
+                } => {
+                    let line = |on: bool| {
+                        let w = if on { font.size as f32 / 12.0 } else { 0.0 };
+                        egui::Stroke::new(w, *color)
+                    };
+                    let format = egui::TextFormat {
+                        font_id: egui::FontId::proportional(font.size.clamp(4.0, 200.0) as f32),
+                        color: *color,
+                        italics: font.italic,
+                        underline: line(font.underline),
+                        ..Default::default()
+                    };
+                    let job = egui::text::LayoutJob::single_section(text.clone(), format);
+                    let galley = painter.layout_job(job);
+                    let at = on_screen(at) - egui::vec2(0.0, galley.size().y);
+                    painter.galley(at, galley, *color);
                 }
                 Mark3d::Text { at, text } => {
                     let font = egui::FontId::proportional(13.0);

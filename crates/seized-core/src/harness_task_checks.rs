@@ -30,6 +30,13 @@ pub(crate) const TYPES: &[TaskType] = &[
         resolve: None,
     },
     TaskType {
+        key: "bundle_limit",
+        label: "{1} is {2} mm across where {3} takes {4} mm",
+        resolution: Resolution::Interactive,
+        check: bundle_limits,
+        resolve: None,
+    },
+    TaskType {
         key: "disconnected_protection",
         label: "{1} covers bundles that are not connected",
         resolution: Resolution::Interactive,
@@ -326,6 +333,70 @@ fn diameters(ctx: &Context) -> Vec<Found> {
                     &[format!("{} is {} mm across", b.text(hd::NAME_KEY), fmt(d))],
                 ));
                 break;
+            }
+        }
+    }
+    out
+}
+
+/// A leading placement with the bundle limits its clip points and paths set, and where its
+/// control points and clip points lie.
+type Limited<'a> = (&'a Object, Vec<(f64, f64)>, Vec<[f64; 3]>);
+
+/// Bundle limits (HLIB-052, HWS-038): bundles through a clip or another leading part whose
+/// clip points and leading paths take thinner or thicker bundles only. A bundle passes a
+/// leading part that sits on one of its control points or whose clip point one of them is on.
+fn bundle_limits(ctx: &Context) -> Vec<Found> {
+    use crate::harness_part_logic as lg;
+    let mut out = Vec::new();
+    let leading: Vec<Limited> = ctx
+        .doc
+        .children(ctx.document)
+        .filter(|o| o.class == hd::PLACEMENT_CLASS)
+        .map(|o| {
+            let points = lg::placed_clip_points(ctx.doc, o);
+            (
+                o,
+                lg::bundle_limits(ctx.doc, o),
+                points.into_iter().map(|p| p.1).collect(),
+            )
+        })
+        .filter(|(_, limits, _): &(_, Vec<_>, _)| !limits.is_empty())
+        .collect();
+    if leading.is_empty() {
+        return out;
+    }
+    for b in paths(ctx).filter(|p| kind(p) == "bundle") {
+        let Some(d) = dec(b, hpa::DIAMETER_KEY).filter(|d| *d > 0.0) else {
+            continue;
+        };
+        let cps = hpa::control_points(ctx.doc, b.id);
+        for (part, limits, points) in &leading {
+            let on = crate::harness_path_parts::on_point(part);
+            let through = cps.iter().any(|c| {
+                on == Some(c.id)
+                    || points.iter().any(|p| {
+                        hpa::CP_POSITION_KEYS
+                            .iter()
+                            .zip(p)
+                            .all(|(k, v)| (dec(c, k).unwrap_or(0.0) - v).abs() < 1e-3)
+                    })
+            });
+            if !through {
+                continue;
+            }
+            let bad = limits.iter().find_map(|(lo, hi)| {
+                if *hi > 0.0 && d > *hi + 1e-9 {
+                    Some(format!("≤ {}", fmt(*hi)))
+                } else if *lo > 0.0 && d < *lo - 1e-9 {
+                    Some(format!("≥ {}", fmt(*lo)))
+                } else {
+                    None
+                }
+            });
+            if let Some(limit) = bad {
+                let name = part.text(hd::NAME_KEY).to_string();
+                out.push(found(b, &[fmt(d), name, limit]));
             }
         }
     }

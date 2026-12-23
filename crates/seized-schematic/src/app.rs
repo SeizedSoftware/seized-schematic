@@ -497,7 +497,11 @@ impl SeizedSchematicApp {
             self.state.keymap.active(self.state.view3d.hovered)
         };
         for (id, key) in keys {
+            // A command that cannot run leaves its key to the view under the mouse: Del in a
+            // 3D window deletes there while the page editor has nothing selected.
             if let Some(sc) = shortcut::parse(&key)
+                && ctx.input(|i| i.key_pressed(sc.logical_key))
+                && self.state.action_enabled(&id)
                 && ctx.input_mut(|i| i.consume_shortcut(&sc))
             {
                 hits.push(id);
@@ -2658,7 +2662,12 @@ impl eframe::App for SeizedSchematicApp {
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
             if !self.state.has_project() {
-                self.start_screen(ui);
+                // The panels belong to a project; a library part's 3D window does not.
+                if self.state.open_window3d_part().is_some() {
+                    crate::tools3d_ui::show(&mut self.state, ui);
+                } else {
+                    self.start_screen(ui);
+                }
                 return;
             }
             let s = &mut self.state;
@@ -2845,7 +2854,6 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
         crate::config_workbench_ui::prune_editors(&mut self.state);
-        crate::harness_window3d_ui::window(&mut self.state, &ctx);
         crate::harness_window2d_ui::window(&mut self.state, &ctx);
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
@@ -2933,6 +2941,7 @@ mod ui_tests {
 
     mod export3d;
     mod harness_library;
+    mod harness_window3d;
     mod import3d;
     mod large_project;
     mod manual;

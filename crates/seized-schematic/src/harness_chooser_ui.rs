@@ -6,12 +6,13 @@ use eframe::egui;
 use seized_core::harness_cable_map as cm;
 use seized_core::harness_library::{self as hl, ItemType};
 use seized_core::harness_part_extras::LinkKind;
+use seized_core::harness_part_logic::InsertKind;
 use seized_core::harness_paths::EndSide;
 use seized_core::harness_queries as hq;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::parts::{self, Part};
 
-use crate::harness_library_ui::{Ask, LibraryWindow};
+use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
 use crate::state::AppState;
 use crate::widgets::text_field;
@@ -25,6 +26,8 @@ pub enum Purpose {
     Applicator(ObjectId),
     /// The object a cable carries at an end.
     CableEnd(ObjectId, EndSide),
+    /// The item placed in the 3D window of an assembly or device (HLIB-053).
+    Insert(ObjectId, InsertKind),
 }
 
 impl Purpose {
@@ -34,12 +37,13 @@ impl Purpose {
             Purpose::Link(..) => "Add accessories",
             Purpose::Applicator(_) => "Add crimp applicators",
             Purpose::CableEnd(..) => "Choose the connectable object",
+            Purpose::Insert(_, kind) => kind.label(),
         }
     }
 
     /// Whether only one part can be chosen.
     fn single(self) -> bool {
-        matches!(self, Purpose::CableEnd(..))
+        matches!(self, Purpose::CableEnd(..) | Purpose::Insert(..))
     }
 
     /// Whether `o` may be chosen; an obsolete part never is (HPRT-004).
@@ -58,6 +62,7 @@ impl Purpose {
                 o.id != owner && !matches!(t, ItemType::DrawingHeader | ItemType::DrawingBorder)
             }
             Purpose::Applicator(_) => t == ItemType::CrimpApplicator,
+            Purpose::Insert(host, kind) => o.id != host && kind.allows(t),
             Purpose::CableEnd(cable, _) => doc
                 .get(cable)
                 .and_then(hl::item_type)
@@ -125,6 +130,7 @@ impl AppState {
                     let amount = if kind == LinkKind::Accessory { "1" } else { "" };
                     self.add_harness_link(owner, kind, &number, &variant, amount)?;
                 }
+                Purpose::Insert(_, kind) => self.start_window3d_insert(kind, &number, &variant)?,
                 Purpose::Applicator(terminal) => self.add_terminal_applicator(terminal, &number)?,
                 Purpose::CableEnd(cable, side) => {
                     self.set_cable_end(cable, side, Some((&number, &variant)))?;
@@ -140,10 +146,10 @@ pub fn window(
     state: &mut AppState,
     ctx: &egui::Context,
     i: &I18n,
-    w: &mut LibraryWindow,
+    chooser: &mut Option<Chooser>,
     ask: &mut Option<Ask>,
 ) {
-    let Some(mut c) = w.chooser.take() else {
+    let Some(mut c) = chooser.take() else {
         return;
     };
     let Some(purpose) = c.purpose else { return };
@@ -181,7 +187,7 @@ pub fn window(
             s.refer_to_parts(purpose, &ids)
         }));
     } else if open {
-        w.chooser = Some(c);
+        *chooser = Some(c);
     }
 }
 

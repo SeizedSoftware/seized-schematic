@@ -345,15 +345,6 @@ pub fn sections(
 ) {
     let Ok(doc) = state.library_doc() else { return };
     let Some(o) = doc.get(part) else { return };
-    // HLIB-040, HLIB-057: the part's 3D window and 2D windows.
-    ui.horizontal(|ui| {
-        if ui.button(i.tr("3D window")).clicked() {
-            *ask = Some(Box::new(move |s: &mut AppState| s.open_part_window3d(part)));
-        }
-        if ui.button(i.tr("2D windows")).clicked() {
-            *ask = Some(Box::new(move |s: &mut AppState| s.open_part_window2d(part)));
-        }
-    });
     // HPRT-003: variants.
     egui::CollapsingHeader::new(i.tr("Variants")).show(ui, |ui| {
         ui.horizontal(|ui| {

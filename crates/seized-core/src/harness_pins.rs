@@ -230,6 +230,11 @@ fn ids_text(ids: &[ObjectId]) -> String {
         .join("\n")
 }
 
+/// The change mapping `pins` to connection pin `c`.
+pub fn set_mapped(c: ObjectId, pins: &[ObjectId]) -> Change {
+    Change::set(c, MAPPED_KEY, Value::Text(ids_text(pins)))
+}
+
 /// The pins connection pin `c` maps.
 pub fn mapped(c: &Object) -> Vec<ObjectId> {
     c.text(MAPPED_KEY)

@@ -338,6 +338,47 @@ pub fn text_field(text: &mut dyn egui::TextBuffer, width: f32) -> egui::TextEdit
         .min_size(egui::vec2(width, 0.0))
 }
 
+/// A one-line field for a stored text: what is typed is kept beside the document while the
+/// field has the focus, and returned once when it is left (or confirmed with Enter) changed.
+/// `salt` tells the field's object and property apart from every other.
+pub fn draft_field(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    stored: &str,
+    width: f32,
+) -> (egui::Response, Option<String>) {
+    draft(ui, salt, stored, |t| text_field(t, width))
+}
+
+/// [`draft_field`] of several lines.
+pub fn draft_lines(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    stored: &str,
+    rows: usize,
+) -> (egui::Response, Option<String>) {
+    draft(ui, salt, stored, |t| multiline(t).desired_rows(rows))
+}
+
+fn draft(
+    ui: &mut egui::Ui,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    stored: &str,
+    make: impl FnOnce(&mut String) -> egui::TextEdit<'_>,
+) -> (egui::Response, Option<String>) {
+    let id = egui::Id::unique("draft_field").with(salt);
+    let kept: Option<String> = ui.data(|d| d.get_temp(id));
+    let mut text = kept.unwrap_or_else(|| stored.to_string());
+    let r = ui.add(make(&mut text).id(id));
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, text));
+        return (r, None);
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    let left = r.lost_focus() && text != stored;
+    (r, left.then_some(text))
+}
+
 /// A text field of several lines; every one in the application is made here. Enter
 /// confirms the dialog a field is in (`ok_cancel`), so the line break is Ctrl+Enter in all
 /// of them (GED-041): with the toolkit's default, Enter both broke the line and closed

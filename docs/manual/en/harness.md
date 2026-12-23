@@ -82,7 +82,7 @@ In the routing window choose what wires may use, for example bundles and cable d
 {cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Choose the columns and their order, then **Export**. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
 
 <a id="harness-library"></a>
-<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart; #harness_window2d; #harness_window3d -->
+<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart; #harness_window2d -->
 ### Maintain the harness library
 
 1. {cmd:harness.library_new} creates a library, {cmd:harness.library_open} opens one.
@@ -96,6 +96,19 @@ A new part is a draft until you save it. **Save** shows which parts have errors;
 **Export library…** and **Import library…** carry parts to another library. When a part is already there, choose whether to overwrite it, to keep both or to skip it. **Batch actions…** change all parts at once, **Statistics** counts them, and **AWG chart** lists the wire sizes in millimetres.
 
 A library from an older version is upgraded when you open it. A backup is made first.
+
+<a id="harness-window3d"></a>
+<!-- help: #harness_pin_mapping -->
+### Build a part in the 3D window
+
+**3D window** at the top of the part's page shows the part alone in the 3D view. The library window steps aside meanwhile; **Harness library** brings it back, **Close** ends the 3D window. On the left is the tree of everything in the part, on the right are the commands and the properties of the selection.
+
+1. Choose a body, for example **Cylinder**, and click its points in the view. The size is shown while you move. The right mouse button ends a chain of points, Space repeats the last command, Esc leaves it.
+2. Select by a click or by a frame; Ctrl adds to the selection. **Move** and **Rotate** under the handles show arrows and rings to drag. With Ctrl a ring turns in steps of 15°. Del deletes the selection.
+3. **Import …** reads one or more STEP, glTF, STL or OBJ files. A STEP assembly keeps its parts as a tree.
+4. Place the pins, the handles and the leading paths. **Pin mapping** connects the pins of an assembly with the pins of the parts inside it.
+
+Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.
 
 <a id="harness-library-search"></a>
 ### Find parts in the library

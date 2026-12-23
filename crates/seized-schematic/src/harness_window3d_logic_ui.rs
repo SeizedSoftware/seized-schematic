@@ -15,11 +15,11 @@ use seized_geom::leading;
 use seized_geom::primitives::Placement;
 use seized_geom::view3d::Vec3;
 
+use crate::harness_chooser_ui::{Chooser, Purpose};
 use crate::harness_library_ui::Ask;
 use crate::harness_window3d_tools_ui::Tool;
 use crate::harness_window3d_ui::Window3d;
 use crate::state::AppState;
-use crate::widgets::text_field;
 
 impl AppState {
     /// Inserts library item `number`/`variant` into the open window's part (HLIB-053), at
@@ -41,11 +41,30 @@ impl AppState {
             .ok_or_else(|| format!("{number} is not in the library"))?
             .id;
         let (id, cs) = lg::insert(doc, part, kind, item, at)?;
-        self.library_commit("Insert item", cs)?;
+        self.window3d_commit("Insert item", cs)?;
         if let Some(w) = &mut self.harness_w3d {
             w.selection = vec![id];
         }
         Ok(id)
+    }
+
+    /// Takes the item the component navigator chose (HLIB-053): the next click places it, a
+    /// non-graphical one needs no place.
+    pub fn start_window3d_insert(
+        &mut self,
+        kind: InsertKind,
+        number: &str,
+        variant: &str,
+    ) -> Result<(), String> {
+        if kind == InsertKind::NonGraphical {
+            return self
+                .insert_window3d_item(kind, number, variant, &Placement::default())
+                .map(drop);
+        }
+        let w = self.harness_w3d.as_mut().ok_or("Open a 3D window")?;
+        w.tools.insert = (number.into(), variant.into());
+        w.tools.tool = Tool::Insert { kind };
+        Ok(())
     }
 
     /// A control point on leading path `path` where the world point `p` is nearest it
@@ -73,7 +92,7 @@ impl AppState {
             min_bundle,
         };
         let json = serde_json::to_string(&a).map_err(|e| e.to_string())?;
-        self.library_commit(
+        self.window3d_commit(
             "Control point",
             vec![Change::set(path, w3::AUX_KEY, Value::Text(json))],
         )
@@ -88,6 +107,8 @@ pub fn commands(
     w: &mut Window3d,
     ask: &mut Option<Ask>,
 ) {
+    let Ok(doc) = state.library_doc() else { return };
+    crate::harness_window3d_pins_ui::commands(ui, i, doc, w, ask);
     let t = &mut w.tools;
     ui.horizontal_wrapped(|ui| {
         for (label, template) in [
@@ -128,12 +149,12 @@ pub fn commands(
     });
     ui.horizontal(|ui| {
         for (k, label) in ["Diameter", "Min. bending radius"].iter().enumerate() {
-            ui.label(i.tr(label));
-            ui.add(egui::DragValue::new(&mut t.path[k]).range(0.0..=10_000.0));
+            let l = ui.label(i.tr(label)).id;
+            ui.add(egui::DragValue::new(&mut t.path[k]).range(0.0..=10_000.0))
+                .labelled_by(l);
         }
     });
     // HLIB-053: library items into assemblies and devices.
-    let Ok(doc) = state.library_doc() else { return };
     let host = doc
         .get(w.part)
         .and_then(seized_core::harness_library::item_type);
@@ -144,23 +165,10 @@ pub fn commands(
                 | seized_core::harness_library::ItemType::Device
         )
     ) {
-        ui.horizontal(|ui| {
-            ui.label(i.tr("Part number"));
-            ui.add(text_field(&mut t.insert.0, 90.0));
-            ui.add(text_field(&mut t.insert.1, 30.0));
-        });
         ui.horizontal_wrapped(|ui| {
             for kind in InsertKind::ALL {
                 if ui.small_button(i.tr(kind.label())).clicked() {
-                    let (number, variant) = t.insert.clone();
-                    if kind == InsertKind::NonGraphical {
-                        *ask = Some(Box::new(move |s: &mut AppState| {
-                            s.insert_window3d_item(kind, &number, &variant, &Placement::default())
-                                .map(drop)
-                        }));
-                    } else {
-                        t.tool = Tool::Insert { kind };
-                    }
+                    w.chooser = Some(Chooser::new(Purpose::Insert(w.part, kind)));
                 }
             }
         });
@@ -195,13 +203,17 @@ pub fn insert_properties(
     if ins.graphical || !uncountable {
         return;
     }
-    ui.label(i.tr("Length (mm)"));
+    let l = ui.label(i.tr("Length (mm)")).id;
     let mut v = ins.length.unwrap_or(0.0);
-    if changed(&ui.add(egui::DragValue::new(&mut v).range(0.0..=1.0e7))) && v > 0.0 {
+    if changed(
+        &ui.add(egui::DragValue::new(&mut v).range(0.0..=1.0e7))
+            .labelled_by(l),
+    ) && v > 0.0
+    {
         let id = o.id;
         *ask = Some(Box::new(move |s: &mut AppState| {
             let c = lg::set_length(s.library_doc()?, id, v)?;
-            s.library_commit("Length", vec![c])
+            s.window3d_commit("Length", vec![c])
         }));
     }
     ui.end_row();
@@ -221,10 +233,11 @@ pub fn properties(
     match &mut e {
         Aux::MainHandle { mounting } => {
             // HLIB-054: the named mounting points it attaches to, one per line.
-            ui.label(i.tr("Mounting points"));
-            let mut text = mounting.join("\n");
-            let r = ui.add(crate::widgets::multiline(&mut text).desired_rows(3));
-            if r.lost_focus() {
+            let l = ui.label(i.tr("Mounting points")).id;
+            let stored = mounting.join("\n");
+            let (r, new) = crate::widgets::draft_lines(ui, (id, "mounting"), &stored, 3);
+            r.labelled_by(l);
+            if let Some(text) = new {
                 *mounting = text
                     .lines()
                     .map(str::trim)
@@ -248,8 +261,11 @@ pub fn properties(
                 ("Max. bundle diameter", max_bundle),
                 ("Min. bundle diameter", min_bundle),
             ] {
-                ui.label(i.tr(label));
-                done |= changed(&ui.add(egui::DragValue::new(v).range(0.0..=10_000.0)));
+                let l = ui.label(i.tr(label)).id;
+                done |= changed(
+                    &ui.add(egui::DragValue::new(v).range(0.0..=10_000.0))
+                        .labelled_by(l),
+                );
                 ui.end_row();
             }
             ui.label(i.tr("Length"));
@@ -272,8 +288,11 @@ pub fn properties(
                 ("Max. bundle diameter", max_bundle),
                 ("Min. bundle diameter", min_bundle),
             ] {
-                ui.label(i.tr(label));
-                done |= changed(&ui.add(egui::DragValue::new(v).range(0.0..=10_000.0)));
+                let l = ui.label(i.tr(label)).id;
+                done |= changed(
+                    &ui.add(egui::DragValue::new(v).range(0.0..=10_000.0))
+                        .labelled_by(l),
+                );
                 ui.end_row();
             }
         }
@@ -282,7 +301,7 @@ pub fn properties(
     if done && e != *a {
         *ask = Some(Box::new(move |s: &mut AppState| {
             let json = serde_json::to_string(&e).map_err(|x| x.to_string())?;
-            s.library_commit(
+            s.window3d_commit(
                 "Logic object",
                 vec![Change::set(id, w3::AUX_KEY, Value::Text(json))],
             )
@@ -348,6 +367,7 @@ mod tests {
             dir: v3(0.0, 0.0, -1.0),
             ctrl: false,
             alt: false,
+            shift: false,
             screen: egui::Pos2::ZERO,
         };
         assert!(s.take_window3d_tool_click(&c));

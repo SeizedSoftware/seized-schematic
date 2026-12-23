@@ -4,6 +4,8 @@
 //! read into a 3D window as groups and bodies, or into a document as an imported model under
 //! Parts with its transparency slider.
 
+use std::path::PathBuf;
+
 use eframe::egui;
 use seized_core::export3d::StepVersion;
 use seized_core::harness_doc_exchange as hx;
@@ -13,6 +15,7 @@ use seized_core::value::Value;
 use seized_io::mesh_formats;
 
 use crate::harness_library_ui::Ask;
+use crate::picker::FileKind;
 use crate::state::AppState;
 
 impl AppState {
@@ -53,6 +56,74 @@ impl AppState {
         }
         self.report_missing_faces(&missing);
         Ok(id)
+    }
+
+    /// Asks where to export the open 3D window to, and exports it.
+    pub fn export_window3d_dialog(&mut self) -> Result<(), String> {
+        let part = self.open_window3d_part().ok_or("Open a 3D window")?;
+        let number = self
+            .library_doc()?
+            .get(part)
+            .map(|o| seized_core::parts::Part(o).number().to_string())
+            .unwrap_or_default();
+        match self.model_target(&number, FileKind::Model3dExport, "step") {
+            Some(f) => self.export_window3d(&f),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks for 3D model files, several at once, and imports each (HLIB-055).
+    pub fn import_window3d_dialog(&mut self) -> Result<(), String> {
+        for f in self
+            .picker
+            .open_files(&self.projects_dir, FileKind::Model3d)
+        {
+            self.import_window3d(&f)?;
+        }
+        Ok(())
+    }
+
+    /// Asks where to save a file named after `name`, whose characters may not all be allowed
+    /// in file names.
+    fn model_target(&self, name: &str, kind: FileKind, ext: &str) -> Option<PathBuf> {
+        let name: String = name
+            .chars()
+            .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
+            .collect();
+        self.picker
+            .save_file(&self.projects_dir, &format!("{name}.{ext}"), kind)
+    }
+
+    /// Asks where to save harness document `document` in one of its formats, and saves it.
+    fn export_document_dialog(&mut self, document: ObjectId, kind: FileKind) -> Result<(), String> {
+        let name = self
+            .project_doc()?
+            .get(document)
+            .map(|o| o.text(seized_core::harness_project::NAME_KEY).to_string())
+            .unwrap_or_default();
+        let ext = match kind {
+            FileKind::Html => "html",
+            FileKind::Image => "png",
+            _ => "step",
+        };
+        let Some(f) = self.model_target(&name, kind, ext) else {
+            return Ok(());
+        };
+        match kind {
+            FileKind::Html => self.export_harness_html(document, &f),
+            FileKind::Image => self.export_view_image(&f),
+            _ => self.export_harness_document(document, &f),
+        }
+    }
+
+    fn import_document_dialog(&mut self, document: ObjectId) -> Result<(), String> {
+        for f in self
+            .picker
+            .open_files(&self.projects_dir, FileKind::Model3d)
+        {
+            self.import_harness_model(document, &f)?;
+        }
+        Ok(())
     }
 
     /// Exports harness 3D document `document`'s 3D-exportable parts to `path` (HPRJ-041).
@@ -173,31 +244,24 @@ impl AppState {
     }
 }
 
-/// The 3D window's Export and Import rows.
-pub fn window_exchange(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    file: &mut String,
-) -> Option<bool> {
-    let mut out = None;
+/// The 3D window's Export and Import commands, each with its file dialog.
+pub fn window_exchange(ui: &mut egui::Ui, i: &crate::i18n::I18n, ask: &mut Option<Ask>) {
     egui::CollapsingHeader::new(i.tr("3D model")).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(i.tr("File"));
-            ui.add(egui::TextEdit::singleline(file).desired_width(180.0))
-                .on_hover_text(
-                    i.tr("STEP, glTF, STL, OBJ or VRML; import reads STEP, glTF, STL and OBJ"),
-                );
-        });
-        ui.horizontal(|ui| {
-            if ui.button(i.tr("Export")).clicked() {
-                out = Some(true);
+            let export = ui
+                .button(i.tr("Export …"))
+                .on_hover_text(i.tr("STEP, glTF, STL, OBJ or VRML"));
+            if export.clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| s.export_window3d_dialog()));
             }
-            if ui.button(i.tr("Import")).clicked() {
-                out = Some(false);
+            let import = ui
+                .button(i.tr("Import …"))
+                .on_hover_text(i.tr("One or more STEP, glTF, STL or OBJ files"));
+            if import.clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| s.import_window3d_dialog()));
             }
         });
     });
-    out
 }
 
 /// The 3D document panel's 3D model rows (HPRJ-041, HPRJ-042): export, import, and the
@@ -208,36 +272,25 @@ pub fn document_exchange(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
     document: ObjectId,
-    file: &mut String,
     asks: &mut Vec<Ask>,
 ) {
     egui::CollapsingHeader::new(i.tr("3D model")).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(i.tr("File"));
-            ui.add(egui::TextEdit::singleline(file).desired_width(180.0));
-            if ui.button(i.tr("Export")).clicked() {
-                let f = std::path::PathBuf::from(file.trim());
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.export_harness_document(document, &f)
-                }));
+        // HPRJ-050, HPRJ-051: also the view as a picture, the document as one HTML file.
+        ui.horizontal_wrapped(|ui| {
+            for (label, kind) in [
+                ("Export …", FileKind::Model3dExport),
+                ("Export image …", FileKind::Image),
+                ("Export to HTML file …", FileKind::Html),
+            ] {
+                if ui.button(i.tr(label)).clicked() {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.export_document_dialog(document, kind)
+                    }));
+                }
             }
-            if ui.button(i.tr("Import")).clicked() {
-                let f = std::path::PathBuf::from(file.trim());
+            if ui.button(i.tr("Import …")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
-                    s.import_harness_model(document, &f).map(drop)
-                }));
-            }
-        });
-        // HPRJ-050, HPRJ-051: the view as a PNG, the document as one HTML file.
-        ui.horizontal(|ui| {
-            if ui.button(i.tr("Export image")).clicked() {
-                let f = std::path::PathBuf::from(file.trim());
-                asks.push(Box::new(move |s: &mut AppState| s.export_view_image(&f)));
-            }
-            if ui.button(i.tr("Export to HTML file")).clicked() {
-                let f = std::path::PathBuf::from(file.trim());
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.export_harness_html(document, &f)
+                    s.import_document_dialog(document)
                 }));
             }
         });

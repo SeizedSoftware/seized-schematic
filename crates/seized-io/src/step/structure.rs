@@ -21,6 +21,25 @@ pub struct Solid {
     pub shells: Vec<u64>,
 }
 
+/// A node of the product structure as the file places it: an assembly or a part, once per
+/// occurrence.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Node {
+    pub name: String,
+    pub parent: Option<usize>,
+    /// The product's custom properties, as name and text.
+    pub props: Vec<(String, String)>,
+}
+
+/// Where the solids of a file are: each solid's places with the node it belongs to there,
+/// the nodes, and whether the file is an assembly.
+#[derive(Debug, Default)]
+pub struct Placements {
+    pub of: HashMap<u64, Vec<(Rigid, Option<usize>)>>,
+    pub nodes: Vec<Node>,
+    pub assembly: bool,
+}
+
 /// The file's entities, its lengths converted to mm and angles to radians.
 pub struct File<'a> {
     data: Exchange<'a>,
@@ -362,15 +381,59 @@ impl<'a> File<'a> {
             .collect()
     }
 
-    /// Where the file places each solid (mm), once per occurrence, and whether it is an
-    /// assembly. Representations are linked by shape representation relationships (same
+    /// The custom properties of the product each representation shows: the descriptive and
+    /// measured items its property definitions list. The validation properties a CAD system
+    /// adds for checking an exchange (volume, area) say nothing about the part.
+    fn product_props(&self) -> HashMap<u64, Vec<(String, String)>> {
+        let shapes = self.product_shapes();
+        let mut out: HashMap<u64, Vec<(String, String)>> = HashMap::new();
+        for (_, r) in self.named("PROPERTY_DEFINITION_REPRESENTATION") {
+            let read = || {
+                let property = self
+                    .simple(as_ref(r.params.first())?)
+                    .filter(|p| p.name == "PROPERTY_DEFINITION")?;
+                let kind = as_text(property.params.first());
+                if kind.to_ascii_lowercase().contains("validation property") {
+                    return None;
+                }
+                let representation = shapes.get(&as_ref(property.params.get(2))?)?;
+                let items = self.simple(as_ref(r.params.get(1))?)?;
+                Some((*representation, kind, items))
+            };
+            let Some((representation, kind, items)) = read() else {
+                continue;
+            };
+            for item in as_list(items.params.get(1)) {
+                let Param::Ref(id) = item else { continue };
+                let Some(item) = self.simple(*id) else {
+                    continue;
+                };
+                let value = match item.name {
+                    "DESCRIPTIVE_REPRESENTATION_ITEM" => as_text(item.params.get(1)),
+                    "VALUE_REPRESENTATION_ITEM" | "MEASURE_REPRESENTATION_ITEM" => {
+                        let Some(v) = as_real(item.params.get(1)) else {
+                            continue;
+                        };
+                        v.to_string()
+                    }
+                    _ => continue,
+                };
+                let name = as_text(item.params.first());
+                let name = if name.is_empty() { kind.clone() } else { name };
+                if !name.is_empty() {
+                    out.entry(representation).or_default().push((name, value));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where the file places each solid (mm), once per occurrence, with the product
+    /// structure. Representations are linked by shape representation relationships (same
     /// coordinates), in assemblies by ones with an item-defined transformation mapping the
     /// component's placement onto the assembly's, and by mapped items. A solid without a name
     /// of its own is given its product's.
-    pub fn placements(
-        &self,
-        solids: &mut [Solid],
-    ) -> Result<(HashMap<u64, Vec<Rigid>>, bool), String> {
+    pub fn placements(&self, solids: &mut [Solid]) -> Result<Placements, String> {
         let solid_ids: HashSet<u64> = solids.iter().map(|s| s.id).collect();
         // Representation → the solids among its items.
         let mut rep_solids: HashMap<u64, Vec<u64>> = HashMap::new();
@@ -459,7 +522,11 @@ impl<'a> File<'a> {
                 .get(&s.id)
                 .map_or(String::new(), |n| (*n).clone());
         }
-        let mut out: HashMap<u64, Vec<Rigid>> = HashMap::new();
+        let props = self.product_props();
+        let mut out = Placements {
+            assembly,
+            ..Placements::default()
+        };
         let mut reps: Vec<u64> = rep_solids.keys().chain(children.keys()).copied().collect();
         reps.sort_unstable();
         reps.dedup();
@@ -477,8 +544,8 @@ impl<'a> File<'a> {
             }
             visited_roots.extend(g.iter().copied());
             // Depth-first through the assembly; the depth bound stops cyclic files.
-            let mut stack = vec![(root, Rigid::IDENTITY, 0usize)];
-            while let Some((rep, t, depth)) = stack.pop() {
+            let mut stack = vec![(root, Rigid::IDENTITY, 0usize, None)];
+            while let Some((rep, t, depth, parent)) = stack.pop() {
                 steps += 1;
                 if steps > MAX_PLACED {
                     return Err(format!(
@@ -488,25 +555,40 @@ impl<'a> File<'a> {
                 if depth > 64 {
                     continue;
                 }
-                for r in group(rep) {
+                let same = group(rep);
+                let node = out.nodes.len();
+                out.nodes.push(Node {
+                    name: same
+                        .iter()
+                        .find_map(|r| products.get(r))
+                        .cloned()
+                        .unwrap_or_default(),
+                    parent,
+                    props: same
+                        .iter()
+                        .find_map(|r| props.get(r))
+                        .cloned()
+                        .unwrap_or_default(),
+                });
+                for r in same {
                     for s in rep_solids.get(&r).into_iter().flatten() {
-                        out.entry(*s).or_default().push(t);
+                        out.of.entry(*s).or_default().push((t, Some(node)));
                     }
                     for (c, ct) in children.get(&r).into_iter().flatten() {
-                        stack.push((*c, t.then_inner(ct), depth + 1));
+                        stack.push((*c, t.then_inner(ct), depth + 1, Some(node)));
                     }
                 }
             }
         }
         // A solid outside every representation stands where it is.
         for s in solids {
-            let v = out.entry(s.id).or_default();
+            let v = out.of.entry(s.id).or_default();
             if v.is_empty() {
-                v.push(Rigid::IDENTITY);
+                v.push((Rigid::IDENTITY, None));
             }
-            v.dedup();
+            v.dedup_by(|a, b| a.0 == b.0);
         }
-        Ok((out, assembly))
+        Ok(out)
     }
 
     /// The representation a mapped item repeats, and where.

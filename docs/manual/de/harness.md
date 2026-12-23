@@ -89,6 +89,18 @@ Ein neues Teil ist ein Entwurf, bis Sie es speichern. **Speichern** zeigt, welch
 
 Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorher entsteht eine Sicherung.
 
+<a id="harness-window3d"></a>
+### Ein Teil im 3D-Fenster bauen
+
+**3D-Fenster** oben auf der Seite des Teils zeigt das Teil allein in der 3D-Ansicht. Das Bibliotheksfenster tritt so lange zurück; **Kabelbaumbibliothek** holt es wieder nach vorn, **Schließen** beendet das 3D-Fenster. Links steht der Baum mit allem, was das Teil enthält, rechts stehen die Befehle und die Eigenschaften der Auswahl.
+
+1. Wählen Sie einen Körper, zum Beispiel **Zylinder**, und klicken Sie seine Punkte in der Ansicht an. Beim Bewegen wird das Maß angezeigt. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste wiederholt den letzten Befehl, Esc verlässt ihn.
+2. Wählen Sie mit einem Klick oder einem Rahmen; Strg erweitert die Auswahl. **Verschieben** und **Drehen** bei den Griffpunkten zeigen Pfeile und Ringe zum Ziehen. Mit Strg dreht ein Ring in Schritten von 15°. Entf löscht die Auswahl.
+3. **Importieren …** liest eine oder mehrere STEP-, glTF-, STL- oder OBJ-Dateien. Eine STEP-Baugruppe behält ihre Teile als Baum.
+4. Setzen Sie die Pins, die Griffpunkte und die Führungspfade. **Pinzuordnung** verbindet die Pins einer Baugruppe mit den Pins der Teile darin.
+
+Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.
+
 <a id="harness-library-search"></a>
 ### Teile in der Bibliothek finden
 
