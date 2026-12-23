@@ -199,8 +199,7 @@ fn write_literal(f: &mut std::fmt::Formatter<'_>, d: &Datum) -> std::fmt::Result
         Datum::Null => f.write_str("null"),
         Datum::Bool(b) => write!(f, "{b}"),
         Datum::Int(i) => write!(f, "{i}"),
-        Datum::Real(r) if r.fract() == 0.0 && r.is_finite() => write!(f, "{r:.1}"),
-        Datum::Real(r) => write!(f, "{r}"),
+        Datum::Real(r) => f.write_str(&real_text(*r)),
         Datum::Str(s) => {
             f.write_str("'")?;
             for c in s.chars() {
@@ -2087,8 +2086,7 @@ impl<'d> Context<'d> {
                 if !(2..=36).contains(&radix) {
                     return Err(format!("{radix} is no radix (2 to 36)"));
                 }
-                // Java reads an unsigned 32-bit pattern only through Long; asInteger takes
-                // what fits an Integer.
+                // As Java's parseInt: `ffffffff` is 4294967295, too large, and not -1.
                 let v = i64::from_str_radix(s.trim(), radix as u32)
                     .map_err(|_| format!("{s} is no Integer in base {radix}"))?;
                 Datum::Int(
@@ -3042,20 +3040,22 @@ fn arith_or_compare(op: &str, a: Datum, b: Datum) -> Result<Datum, String> {
     })
 }
 
-/// A Double as the formulas show it (ECF-006, ECF-017): whole values keep `.0`.
+/// A Double as the formulas show it (ECF-006, ECF-017): the shortest digits that read back
+/// as the same number, at least one after the point; from 10⁷ up and below 10⁻³ with an
+/// exponent (`1.25E7`), as Java writes it, so that texts built from numbers match the
+/// reference's.
 pub fn real_text(r: f64) -> String {
     if r.is_nan() {
         "NaN".into()
     } else if r.is_infinite() {
-        if r > 0.0 {
-            "Infinity".into()
-        } else {
-            "-Infinity".into()
-        }
-    } else if r.fract() == 0.0 && r.abs() < 1e16 {
-        format!("{r:.1}")
+        if r > 0.0 { "Infinity" } else { "-Infinity" }.into()
+    } else if r == 0.0 || (1e-3..1e7).contains(&r.abs()) {
+        format!("{r:?}")
     } else {
-        r.to_string()
+        let text = format!("{r:e}");
+        let (digits, exponent) = text.split_once('e').expect("an exponent");
+        let point = if digits.contains('.') { "" } else { ".0" };
+        format!("{digits}{point}E{exponent}")
     }
 }
 
@@ -3238,13 +3238,16 @@ fn hash(s: &str, algorithm: &str) -> Result<String, String> {
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     Ok(
         match algorithm.to_ascii_uppercase().replace('-', "").as_str() {
+            "MD2" => hex(&md2::Md2::digest(s.as_bytes())),
             "MD5" => hex(&md5::compute(s.as_bytes()).0),
+            // Java calls SHA-1 `SHA` too.
+            "SHA" | "SHA1" => hex(&sha1::Sha1::digest(s.as_bytes())),
             "SHA256" => hex(&sha2::Sha256::digest(s.as_bytes())),
             "SHA384" => hex(&sha2::Sha384::digest(s.as_bytes())),
             "SHA512" => hex(&sha2::Sha512::digest(s.as_bytes())),
             other => {
                 return Err(format!(
-                    "{other} is no supported hash algorithm (MD5, SHA-256, SHA-384, SHA-512)"
+                    "{other} is no supported hash algorithm (MD2, MD5, SHA-1, SHA-256, SHA-384, SHA-512)"
                 ));
             }
         },
@@ -3455,6 +3458,16 @@ mod tests {
             assert_eq!(shown(f), want, "{f}");
         }
         assert!(shown("='abc'.hash('SHA-256')").starts_with("ba7816bf"));
+        // ECF-013: the older algorithms, their published test values.
+        assert_eq!(
+            shown("='abc'.hash('MD2')"),
+            "da853b0d3f88d99b30283a69e6ded6bb"
+        );
+        assert_eq!(
+            shown("='abc'.hash('SHA-1')"),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert!(shown("='abc'.hash('CRC')").contains("no supported hash"));
         assert!(
             calc("=1/0").is_err(),
             "Integer division by zero stays an error"
@@ -3856,6 +3869,31 @@ mod tests {
         array.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(array, ["text1", "text2", "text5", "text10", "text30"]);
         assert_eq!(natural_cmp("a01", "a1"), std::cmp::Ordering::Greater);
+    }
+
+    #[test]
+    fn doubles_are_written_as_java_writes_them() {
+        for (r, want) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (100.0, "100.0"),
+            (0.001, "0.001"),
+            (0.0001, "1.0E-4"),
+            (9_999_999.5, "9999999.5"),
+            (1e7, "1.0E7"),
+            (-12_500_000.0, "-1.25E7"),
+            (1e20, "1.0E20"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (f64::NEG_INFINITY, "-Infinity"),
+            (f64::NAN, "NaN"),
+        ] {
+            assert_eq!(real_text(r), want);
+        }
+        // The text reads back, in formulas too.
+        assert_eq!(shown("=(1.0E20).asString.asDouble = 1e20"), "true");
+        let e = parse("=1e20 + 2e-9").unwrap();
+        assert_eq!(e.to_string(), "1.0E20 + 2.0E-9");
+        assert_eq!(parse(&e.to_string()).unwrap(), e);
     }
 
     #[test]
