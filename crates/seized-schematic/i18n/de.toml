@@ -6400,7 +6400,6 @@
 "BMEcat data fields" = "BMEcat-Datenfelder"
 
 # Parts, rights and ECLASS (T14.20)
-"Project import" = "Projektimport"
 "Before the import into the current version" = "Vor dem Import in die aktuelle Version"
 "The project was made by an older version and has to be imported first" = "Das Projekt wurde mit einer älteren Version erstellt und muss zuerst importiert werden"
 "Overwrite a report project…" = "Auswertungsprojekt überschreiben…"

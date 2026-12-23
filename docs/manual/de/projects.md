@@ -49,7 +49,7 @@ Es gibt zwei Wege, festzuhalten, was sich nach der Freigabe eines Projekts geän
 2. Klicken Sie auf ein zuletzt benutztes Projekt, oder wählen Sie die **Projektdatei** mit **Durchsuchen…**. Die Nadel hält ein Projekt in der Liste.
 3. Wählen Sie den **Modus** und klicken Sie auf **Öffnen**.
 
-Hat eine ältere Version des Programms das Projekt erstellt, fragt das Programm, bevor es das Projekt umwandelt. Vorher sichert es das Projekt in sein Verzeichnis, als Datei mit der Endung `.sschbak`, die {cmd:project.restore} liest. Ältere Versionen können das umgewandelte Projekt nicht öffnen. Um viele Projekte auf einmal umzuwandeln, führen Sie mit {cmd:tools.automation_run} das Schema **Projektimport** aus.
+Hat eine ältere Version des Programms das Projekt erstellt, fragt das Programm, bevor es das Projekt umwandelt. Vorher sichert es das Projekt in sein Verzeichnis, als Datei mit der Endung `.sschbak`, die {cmd:project.restore} liest. Ältere Versionen können das umgewandelte Projekt nicht öffnen. Um viele Projekte auf einmal umzuwandeln, führen Sie mit {cmd:tools.automation_run} das Schema `Project import` aus.
 
 Das Programm fragt auch, wenn das Projekt in einem Ordner liegt, den ein Synchronisierungsdienst kopiert, denn solche Dienste können eine offene Datenbank beschädigen. Legen Sie gemeinsame Projekte stattdessen auf einen Dateiserver.
 

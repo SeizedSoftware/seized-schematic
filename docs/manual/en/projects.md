@@ -51,7 +51,7 @@ There are two ways to record what changed after a project was released:
 2. Click a recently used project, or choose the **Project file** with **Browse…**. The pin keeps a project in the list.
 3. Choose the **Mode** and click **Open**.
 
-If an older version of the program made the project, the program asks before it converts it. It first backs the project up into its directory, as a file with the ending `.sschbak` that {cmd:project.restore} reads. Older versions cannot open the converted project. To convert many projects at once, run the scheme **Project import** with {cmd:tools.automation_run}.
+If an older version of the program made the project, the program asks before it converts it. It first backs the project up into its directory, as a file with the ending `.sschbak` that {cmd:project.restore} reads. Older versions cannot open the converted project. To convert many projects at once, run the scheme `Project import` with {cmd:tools.automation_run}.
 
 The program also asks when the project lies in a folder that a synchronisation service copies, because such services can damage an open database. Keep shared projects on a file server instead.
 

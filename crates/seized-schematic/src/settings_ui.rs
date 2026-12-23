@@ -1,6 +1,6 @@
 //! The Settings dialog (T0.6; spec UI-042, UI-043, UI-044, UI-048, UI-050).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eframe::egui;
@@ -16,9 +16,10 @@ pub struct SettingsUi {
     pub open: bool,
     pub page: String,
     pub search: String,
-    /// The one text field being typed into (setting path, text); exists only while that field
-    /// has focus, so values changed elsewhere (import, reset) are never overwritten.
-    pub editing: Option<(String, String)>,
+    /// The text being typed into a field, by setting path, and the pass that showed it last.
+    /// A text exists only while its field has focus, so values changed elsewhere (import,
+    /// reset) are never overwritten; the pass in which another field takes the focus knows both.
+    pub editing: BTreeMap<String, (u64, String)>,
     pub io_path: String,
     pub io_extend: bool,
     /// Import makes a backup of the values it replaces first (HLIB-065).
@@ -331,6 +332,12 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
 /// The settings of page `page`, each with its editor: for the settings dialog, and for a
 /// navigator's own (GED-086).
 pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
+    // What was typed into a field that is no longer shown is given up.
+    let pass = ui.ctx().cumulative_pass_nr();
+    state
+        .settings_ui
+        .editing
+        .retain(|_, (shown, _)| *shown + 1 >= pass);
     let i = state.i18n.clone();
     let defs: Vec<SettingDef> = defs_on_page(state, page).into_iter().cloned().collect();
     let read_only_project = state.project.as_ref().is_some_and(|p| p.is_read_only());
@@ -552,24 +559,22 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                                 Value::Dec(x) => x.to_string(),
                                 other => other.as_text().unwrap_or_default().to_string(),
                             };
-                            let is_editing =
-                                matches!(&state.settings_ui.editing, Some((p, _)) if p == d.path);
-                            let mut text = if is_editing {
-                                state
-                                    .settings_ui
-                                    .editing
-                                    .as_ref()
-                                    .map(|(_, t)| t.clone())
-                                    .unwrap_or_default()
-                            } else {
-                                model_text
-                            };
+                            let typed = state
+                                .settings_ui
+                                .editing
+                                .get(d.path)
+                                .map(|(_, t)| t.clone());
+                            let is_editing = typed.is_some();
+                            let mut text = typed.unwrap_or(model_text);
                             let r =
                                 ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0));
                             if r.has_focus() {
-                                state.settings_ui.editing = Some((d.path.to_string(), text));
-                            } else if r.lost_focus() && is_editing {
-                                state.settings_ui.editing = None;
+                                state
+                                    .settings_ui
+                                    .editing
+                                    .insert(d.path.to_string(), (pass, text));
+                            } else if is_editing {
+                                state.settings_ui.editing.remove(d.path);
                                 match d.parse_text(&text) {
                                     Ok(v) if v != current => new_value = Some(v),
                                     Ok(_) => {}
@@ -597,7 +602,7 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                     if let Err(e) = state.reset_settings(d.path) {
                         state.settings_ui.message = Some(e);
                     }
-                    state.settings_ui.editing = None;
+                    state.settings_ui.editing.clear();
                 }
                 if let Some(v) = new_value {
                     match state.set_setting(d.path, v) {
@@ -638,23 +643,23 @@ fn translated_ui(
                 let label = ui.label(l.to_string());
                 let key = format!("{path}#{l}");
                 let shown = texts.get_exact(l).unwrap_or_default().to_string();
-                let typed = match &state.settings_ui.editing {
-                    Some((k, t)) if *k == key => Some(t.clone()),
-                    _ => None,
-                };
+                let typed = state.settings_ui.editing.get(&key).map(|(_, t)| t.clone());
                 let is_editing = typed.is_some();
                 let mut text = typed.unwrap_or(shown);
                 let r = ui
                     .add(
-                        egui::TextEdit::multiline(&mut text)
+                        crate::widgets::multiline(&mut text)
                             .desired_rows(2)
                             .desired_width(300.0),
                     )
                     .labelled_by(label.id);
                 if r.has_focus() {
-                    state.settings_ui.editing = Some((key, text));
+                    state
+                        .settings_ui
+                        .editing
+                        .insert(key, (ui.ctx().cumulative_pass_nr(), text));
                 } else if is_editing {
-                    state.settings_ui.editing = None;
+                    state.settings_ui.editing.remove(&key);
                     texts.set(l.clone(), text);
                     changed = Some(translations_text(&texts));
                 }
@@ -774,7 +779,7 @@ fn import_from(state: &mut AppState, path: &std::path::Path, only: Option<&[&str
         Ok(msg) => msg,
         Err(e) => e,
     });
-    state.settings_ui.editing = None;
+    state.settings_ui.editing.clear();
 }
 
 /// The file name offered for an export of `node` (UI-044): its categories.
@@ -845,6 +850,27 @@ mod tests {
             }),
             dir.to_path_buf(),
         )
+    }
+
+    #[test]
+    fn a_typed_setting_is_kept_when_a_field_above_takes_the_focus() {
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 1600.0))
+            .build_ui_state(
+                |ui, s: &mut AppState| settings_grid(s, ui, "User/Parts"),
+                state(tmp.path()),
+            );
+        h.run_steps(3);
+        let (above, below) = ("SQL Server", "SQL Server user");
+        h.get_by_label(below).focus();
+        h.run_steps(2);
+        h.get_by_label(below).type_text("reader");
+        h.run_steps(2);
+        h.get_by_label(above).focus();
+        h.run_steps(3);
+        assert_eq!(h.state().settings.text("user.parts.sql_user"), "reader");
     }
 
     #[test]
