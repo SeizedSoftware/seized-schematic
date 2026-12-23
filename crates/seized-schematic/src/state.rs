@@ -882,6 +882,7 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
     /// The report of the last Generate routing path network, open (RTE-019).
@@ -1297,6 +1298,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,
             wiring_ui: Default::default(),

@@ -71,7 +71,7 @@ A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. **New device…** makes a device from a part of the parts database and places it with the next click.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some, with Ctrl or Shift several, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. A cube marks the devices that are placed; a double click shows them in the view, and **Delete placement** takes them out again. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. It turns red where items would collide, and the program refuses such a place.
 

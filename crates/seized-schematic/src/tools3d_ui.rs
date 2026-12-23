@@ -297,7 +297,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.place_devices",
         "Place devices",
-        "Place the devices ticked in the 3D mounting layout navigator with the mouse",
+        "Place the devices selected in the 3D mounting layout navigator with the mouse",
         None,
         Command::Devices,
     ),
@@ -761,10 +761,16 @@ impl AppState {
             Vec::new()
         };
         let devices = if command == Command::Devices {
-            if self.place_ui.chosen.is_empty() {
-                return Err("Tick the devices to place in the 3D mounting layout navigator".into());
+            if self.mounting_nav.selected.is_empty() {
+                return Err(
+                    "Select the devices to place in the 3D mounting layout navigator".into(),
+                );
             }
-            self.place_ui.chosen.clone()
+            let devices = self.devices_to_place(&self.mounting_nav.selected);
+            if devices.is_empty() {
+                return Err("The selected devices are placed already".into());
+            }
+            devices
         } else {
             Vec::new()
         };
@@ -1100,7 +1106,9 @@ impl AppState {
                     .collect();
                 let a = self.arrangement_on(doc, surface);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
-                self.place_ui.chosen.retain(|id| !functions.contains(id));
+                self.mounting_nav
+                    .selected
+                    .retain(|id| !functions.contains(id));
             }
             Command::Length(kind) => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -1791,7 +1799,7 @@ impl AppState {
         if self.tools3d.running.as_ref().is_some_and(dropped) {
             return;
         }
-        let devices = self.devices_of(&functions.0);
+        let devices = self.devices_to_place(&self.devices_of(&functions.0));
         if devices.is_empty() {
             return;
         }

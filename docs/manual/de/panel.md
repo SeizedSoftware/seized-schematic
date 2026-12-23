@@ -67,7 +67,7 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:in
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 

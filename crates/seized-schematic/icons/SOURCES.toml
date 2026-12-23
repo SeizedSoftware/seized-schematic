@@ -427,6 +427,8 @@
 "ui/function-pid" = { kind = "tabler", from = "pipeline" }
 "ui/function-single-line" = { kind = "own", from = "coil-single-line" }
 "ui/function-topology" = { kind = "tabler", from = "route" }
+"ui/in-layout-space" = { kind = "own", from = "cube" }
+"ui/only-in-layout-space" = { kind = "own", from = "dashed cube + exclamation mark" }
 "ui/main-function" = { kind = "tabler", from = "crown" }
 "ui/page-external" = { kind = "tabler", from = "file-symlink" }
 "ui/page-fluid" = { kind = "tabler", from = "droplet" }

@@ -60,6 +60,9 @@ pub mod ui {
     pub const FUNCTION_DETAILED_PANEL_LAYOUT: &str = "ui/function-detailed-panel-layout";
     pub const MAIN_FUNCTION: &str = "ui/main-function";
     pub const UNPLACED: &str = "ui/unplaced";
+    /// A device in a layout space, and one that is only there (P3D-006).
+    pub const IN_LAYOUT_SPACE: &str = "ui/in-layout-space";
+    pub const ONLY_IN_LAYOUT_SPACE: &str = "ui/only-in-layout-space";
     pub const SAFETY: &str = "ui/safety";
     pub const DEVICE_PROTECTION: &str = "ui/device-protection";
     pub const CHANGE_PROTECTION: &str = "ui/change-protection";
@@ -375,6 +378,8 @@ mod tests {
             ui::FUNCTION_FUNCTIONAL,
             ui::FUNCTION_PANEL_LAYOUT,
             ui::FUNCTION_DETAILED_PANEL_LAYOUT,
+            ui::IN_LAYOUT_SPACE,
+            ui::ONLY_IN_LAYOUT_SPACE,
             ui::MAIN_FUNCTION,
             ui::UNPLACED,
             ui::SAFETY,

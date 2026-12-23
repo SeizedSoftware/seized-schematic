@@ -1,7 +1,6 @@
 //! Placing devices in the application (T8.6; spec P3D-003, P3D-004, P3D-006, P3D-017,
-//! P3D-018): the 3D mounting layout navigator listing the project's devices and placing the
-//! selected ones one after another onto a mounting surface, the layout space navigator's
-//! Hide, Show and Delete, and busbar systems.
+//! P3D-018): the devices of the 3D mounting layout navigator one after another onto a
+//! mounting surface, the layout space navigator's Hide, Show and Delete, and busbar systems.
 
 use std::collections::HashMap;
 
@@ -11,15 +10,12 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 
-use crate::filter_ui::NavList;
 use crate::macro3d_ui::DeviceBody;
 use crate::state::AppState;
 
-/// The 3D mounting layout navigator's inputs.
+/// What the commands placing in 3D take.
 #[derive(Debug, Clone)]
 pub struct PlaceUi {
-    /// The devices ticked for placing, by their main function.
-    pub chosen: Vec<ObjectId>,
     /// The Dimensions dialog's values for devices whose part has none (P3D-018).
     pub dimensions: (f64, f64, f64),
     /// Busbar systems (P3D-017).
@@ -30,7 +26,6 @@ pub struct PlaceUi {
 impl Default for PlaceUi {
     fn default() -> Self {
         PlaceUi {
-            chosen: Vec::new(),
             dimensions: (45.0, 90.0, 70.0),
             busbars: Busbars {
                 poles: 3,
@@ -42,33 +37,6 @@ impl Default for PlaceUi {
             supports: 2,
         }
     }
-}
-
-/// The project's devices to place (P3D-006): main functions with a device tag, with whether
-/// the device already has a 3D placement.
-pub fn devices(
-    doc: &Document,
-    c: &seized_core::device_tag::Completion,
-) -> Vec<(ObjectId, String, bool)> {
-    let placed: std::collections::HashSet<String> = doc
-        .of_class(seized_core::function::CLASS)
-        .filter(|o| p3::is_item(o))
-        .map(|o| seized_core::function::Function(o).device_key(c))
-        .filter(|k| !k.is_empty())
-        .collect();
-    seized_core::function::devices(doc, c)
-        .into_iter()
-        .filter(|d| !d.tag.is_empty())
-        .filter_map(|d| {
-            let id = d.main.or_else(|| {
-                d.functions
-                    .iter()
-                    .copied()
-                    .find(|f| doc.get(*f).is_some_and(|o| !p3::is_item(o)))
-            })?;
-            Some((id, d.tag.clone(), placed.contains(&d.tag)))
-        })
-        .collect()
 }
 
 /// Device `function` as it is placed: by its body of `bodies`, else a cuboid.
@@ -106,28 +74,10 @@ pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
 }
 
 impl AppState {
-    /// The devices functions `ids` belong to, each once, as [`devices`] lists them.
-    pub fn devices_of(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
-        let Some(s) = self.session() else {
-            return Vec::new();
-        };
-        let c = self.completion();
-        let tags: std::collections::HashSet<String> = ids
-            .iter()
-            .filter_map(|id| s.doc.get(*id))
-            .map(|o| seized_core::function::Function(o).device_key(&c))
-            .collect();
-        devices(&s.doc, &c)
-            .into_iter()
-            .filter(|(_, tag, _)| tags.contains(tag))
-            .map(|(id, _, _)| id)
-            .collect()
-    }
-
     /// New device (P3D-006): the device just generated with `functions` is placed with the
     /// next click in the 3D view.
     pub(crate) fn place_generated_3d(&mut self, functions: &[ObjectId]) -> Result<(), String> {
-        self.place_ui.chosen = self.devices_of(functions);
+        self.mounting_nav.selected = self.devices_of(functions);
         self.start_tool3d(crate::tools3d_ui::Command::Devices)
     }
 
@@ -325,149 +275,6 @@ pub const PLACEMENT_TAB_KEYS: [&str; 6] = [
     p3::ATTACHED_KEY,
 ];
 
-/// The 3D mounting layout navigator (P3D-006): the project's devices, placed ones marked;
-/// ticked ones are placed onto the chosen surface of the open layout space.
-pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
-    use eframe::egui;
-    let i = state.i18n.clone();
-    if state.view3d.layout_space.is_none() {
-        ui.label(i.tr("Open a layout space in the layout space navigator"));
-        return;
-    }
-    crate::filter_ui::nav_selector(state, ui, NavList::MountingLayout);
-    let c = state.completion();
-    let edit = state.can_edit();
-    let Some(s) = state.session() else {
-        return;
-    };
-    let mut list = devices(&s.doc, &c);
-    list.retain(|(id, _, _)| {
-        s.doc
-            .get(*id)
-            .is_some_and(|o| state.nav_passes(NavList::MountingLayout, o))
-    });
-    let mut p = std::mem::take(&mut state.place_ui);
-    p.chosen.retain(|id| list.iter().any(|(f, _, _)| f == id));
-    let (mut place, mut new) = (false, false);
-    // MFG-034: devices and connections from lists, for placing here afterwards.
-    let mut import = None;
-    ui.horizontal(|ui| {
-        for (kind, label) in [
-            (
-                seized_core::list_import::Kind::Devices,
-                "Import device data",
-            ),
-            (
-                seized_core::list_import::Kind::Connections,
-                "Import connection data",
-            ),
-        ] {
-            if ui
-                .add_enabled(edit, egui::Button::new(i.tr(label)))
-                .clicked()
-            {
-                import = Some(kind);
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.label(i.tr("Dimensions"));
-        for (label, v) in [
-            ("Width", &mut p.dimensions.0),
-            ("Height", &mut p.dimensions.1),
-            ("Depth", &mut p.dimensions.2),
-        ] {
-            let l = ui.label(i.tr(label));
-            ui.add(egui::DragValue::new(v).range(1.0..=5000.0))
-                .labelled_by(l.id);
-        }
-    })
-    .response
-    .on_hover_text(i.tr("Width, height and depth of devices whose part has none"));
-    ui.horizontal_wrapped(|ui| {
-        place = ui
-            .add_enabled(
-                edit && !p.chosen.is_empty(),
-                egui::Button::new(i.tr("Place devices")),
-            )
-            .clicked();
-        new = ui
-            .add_enabled(edit, egui::Button::new(i.tr("New device…")))
-            .on_hover_text(i.tr("Choose a part and place its device with the next click"))
-            .clicked();
-    });
-    ui.separator();
-    egui::ScrollArea::vertical()
-        .max_height(300.0)
-        .show(ui, |ui| {
-            if list.is_empty() {
-                ui.label(i.tr("No devices"));
-            }
-            for (id, tag, placed) in &list {
-                let mut on = p.chosen.contains(id);
-                let text = if *placed {
-                    format!("{tag}  ({})", i.tr("placed"))
-                } else {
-                    tag.clone()
-                };
-                let row = ui.checkbox(&mut on, text);
-                // P3D-006: dragged onto a surface of the 3D view, with the ticked ones when it
-                // is one of them.
-                let ids = if p.chosen.contains(id) {
-                    p.chosen.clone()
-                } else {
-                    vec![*id]
-                };
-                row.interact(egui::Sense::drag())
-                    .dnd_set_drag_payload(crate::device_nav::DraggedFunctions(ids));
-                if row.changed() {
-                    if on {
-                        p.chosen.push(*id);
-                    } else {
-                        p.chosen.retain(|x| x != id);
-                    }
-                }
-            }
-        });
-    state.place_ui = p;
-    if place && let Err(e) = state.start_tool3d(crate::tools3d_ui::Command::Devices) {
-        state.status = e;
-    }
-    if new {
-        match state.new_device_dialog(Vec::new()) {
-            Ok(d) => {
-                state.dialog = Some(crate::state::Dialog::NewDevice(Box::new(
-                    crate::device_insert_ui::NewDevice {
-                        place_3d: true,
-                        ..d
-                    },
-                )));
-            }
-            Err(e) => state.status = e,
-        }
-    }
-    if let Some(kind) = import {
-        state.open_list_import(kind);
-    }
-}
-
-pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
-    use seized_core::action::ActionDef;
-    r.register(
-        ActionDef::new(
-            "data.mounting_layout_3d_navigator",
-            "3D mounting layout",
-            "Open the 3D mounting layout navigator: the project's devices, placed onto a mounting surface one after another",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
-        |s: &mut AppState, _| {
-            crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::MountingLayout3d);
-            Ok(())
-        },
-    );
-    r.enabled_when("data.mounting_layout_3d_navigator", AppState::has_project);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,18 +312,19 @@ mod tests {
                 .commit_system("f", vec![Change::Insert(f)])
                 .unwrap();
         }
-        let c = s.completion();
+        let placed = |s: &AppState| -> Vec<bool> {
+            let all = s.mounting_devices();
+            let all = all.iter().flat_map(|g| &g.devices);
+            all.map(|d| !d.to_place()).collect()
+        };
+        assert_eq!(placed(&s), [false; 3]);
         let doc = &s.session().unwrap().doc;
-        let listed = devices(doc, &c);
-        assert!(listed.iter().all(|(_, _, placed)| !placed), "{listed:?}");
-        assert_eq!(listed.len(), 3);
         let (surface, label) = surfaces(doc, space).into_iter().next().unwrap();
         assert_eq!(label, "MP1 Mounting panel / Front");
-        let chosen: Vec<ObjectId> = listed.iter().map(|(f, _, _)| *f).collect();
         let ids = s
             .place_devices_3d(
                 surface,
-                &chosen,
+                &fs,
                 (20.0, 20.0),
                 &Arrangement {
                     distance: 10.0,
@@ -526,12 +334,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ids.len(), 3);
-        let c = s.completion();
-        assert!(
-            devices(&s.session().unwrap().doc, &c)
-                .iter()
-                .all(|(_, _, placed)| *placed)
-        );
+        assert_eq!(placed(&s), [true; 3]);
         s.sync_view3d();
         let drawn = s.view3d.scene.models.len();
         s.hide_3d(&[panel]).unwrap();

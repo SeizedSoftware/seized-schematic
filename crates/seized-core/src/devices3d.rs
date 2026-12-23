@@ -605,6 +605,94 @@ pub fn delete_function(
         .collect()
 }
 
+// --- The 3D mounting layout navigator (P3D-006) ------------------------------------------
+
+/// A device of the 3D mounting layout navigator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mounted {
+    /// The function that stands for it: its main function, else another one of the project;
+    /// its first 3D item when it has nothing else.
+    pub id: ObjectId,
+    /// The full device tag; empty for a part without one.
+    pub tag: String,
+    /// What it is called below its structure: `-K1`, for a part without a tag its item and
+    /// part number.
+    pub name: String,
+    /// All its functions, 3D items included.
+    pub functions: Vec<ObjectId>,
+    /// Its 3D items.
+    pub items: Vec<ObjectId>,
+    /// Whether one of its functions stands on a page of the schematic.
+    pub in_schematic: bool,
+}
+
+impl Mounted {
+    /// Whether Place puts it into a layout space: it is in none yet.
+    pub fn to_place(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// The devices of one structure, `=A1+K1`; an empty name for devices without structure
+/// identifiers, `None` for parts without a device tag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MountedGroup {
+    pub name: Option<String>,
+    pub devices: Vec<Mounted>,
+}
+
+/// The device tree `tree` as the 3D mounting layout navigator lists it: every device with a
+/// tag, and what has a part but no tag.
+pub fn mounted(doc: &Document, tree: &[crate::device_tree::StructureRow]) -> Vec<MountedGroup> {
+    let device = |d: &crate::device_tree::DeviceRow| {
+        let part = d.functions.iter().find_map(|f| {
+            crate::part_reference::references(doc, f.id)
+                .into_iter()
+                .next()
+        });
+        if d.tag.is_empty() && part.is_none() {
+            return None;
+        }
+        let objects: Vec<&Object> = d.functions.iter().filter_map(|f| doc.get(f.id)).collect();
+        let (items, others): (Vec<&Object>, Vec<&Object>) =
+            objects.iter().partition(|o| p3::is_item(o));
+        // An item mounted on another one of the device goes with that one.
+        let own: std::collections::HashSet<ObjectId> = items.iter().map(|o| o.id).collect();
+        let first = others.first().or(items.first())?;
+        let name = if d.tag.is_empty() {
+            let number = part.map_or("", |r| r.text(crate::part_reference::NUMBER_KEY));
+            if p3::is_item(first) {
+                format!("{} {number}", label(doc, first))
+            } else {
+                format!("{} {number}", d.functions[0].label)
+            }
+        } else {
+            d.name.clone()
+        };
+        Some(Mounted {
+            id: first.id,
+            tag: d.tag.clone(),
+            name,
+            functions: objects.iter().map(|o| o.id).collect(),
+            items: items
+                .iter()
+                .filter(|o| o.parent.is_none_or(|p| !own.contains(&p)))
+                .map(|o| o.id)
+                .collect(),
+            in_schematic: others
+                .iter()
+                .any(|o| Function(o).is_placed(doc) && !crate::panel_layout::is_placement(o)),
+        })
+    };
+    tree.iter()
+        .map(|s| MountedGroup {
+            name: s.name.clone(),
+            devices: s.devices.iter().filter_map(device).collect(),
+        })
+        .filter(|g| !g.devices.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,6 +908,61 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn devices_are_listed_with_their_placements_and_parts_without_a_tag() {
+        // P3D-006: placed or not, only in the layout space, a part without a device tag.
+        let (mut s, root, space) = project();
+        let mut hashes = store();
+        let (_, front) = panel(&mut s, space, &mut hashes);
+        let def = crate::panel_layout::PLACEMENT;
+        let k1 = function(&mut s, root, "K1", def);
+        let k2 = function(&mut s, root, "K2", def);
+        let part = function(&mut s, root, "", def);
+        let bare = function(&mut s, root, "", def);
+        let c = crate::part_reference::set_rows(
+            &s.doc,
+            part,
+            &[crate::part_reference::Row::new("ABC", "")],
+        )
+        .unwrap();
+        s.commit("part", c).unwrap();
+        let to = ToPlace {
+            function: k1,
+            size: (45.0, 90.0, 70.0),
+            body: None,
+        };
+        let at = [Rigid::default()];
+        let surface = s.doc.get(front).unwrap();
+        let (items, c) = place_devices_at(&s.doc, surface, &[to], &at, &mut hashes).unwrap();
+        s.commit("place", c).unwrap();
+        let listed = |s: &Session| {
+            let ctx = crate::derived::Context::new(
+                &s.doc,
+                &crate::settings::Settings::default(),
+                crate::value::DisplayFormat::new(
+                    crate::value::Lang::new("en"),
+                    crate::value::Lang::new("en"),
+                ),
+            );
+            mounted(&s.doc, &crate::device_tree::tree(&ctx, None))
+        };
+        let groups = listed(&s);
+        let all: Vec<&Mounted> = groups.iter().flat_map(|g| &g.devices).collect();
+        let of = |id: ObjectId| all.iter().find(|d| d.functions.contains(&id));
+        assert_eq!(of(k1).unwrap().items, items);
+        assert_eq!(of(k1).unwrap().id, k1);
+        assert!(!of(k1).unwrap().in_schematic);
+        assert!(of(k2).unwrap().to_place());
+        assert!(of(part).unwrap().name.ends_with(" ABC"));
+        assert!(of(bare).is_none(), "neither a tag nor a part");
+        assert_eq!(groups.last().unwrap().name, None);
+        // Without its function of the project the placement stands for the device.
+        s.commit("gone", vec![Change::Remove(k1)]).unwrap();
+        let groups = listed(&s);
+        let left = groups.iter().flat_map(|g| &g.devices);
+        assert!(left.into_iter().any(|d| d.id == items[0]));
     }
 
     #[test]

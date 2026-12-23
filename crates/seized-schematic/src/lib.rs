@@ -218,6 +218,7 @@ mod mechanics3d_ui;
 mod messages_ui;
 mod model_vars_ui;
 mod model_view_ui;
+mod mounting_nav;
 mod multi_user_ui;
 mod nav_commands;
 mod nav_list;
