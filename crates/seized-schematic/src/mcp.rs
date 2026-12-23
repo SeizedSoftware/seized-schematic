@@ -151,7 +151,7 @@ impl Drop for McpServer {
     }
 }
 
-fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -192,6 +192,10 @@ impl AppState {
         if name.is_empty() || name.contains(char::is_whitespace) {
             return Err("A token's name is one word".into());
         }
+        // The names of clients that come without a token of the list.
+        if matches!(name, "stdio" | crate::remote::LOCAL_CLIENT) {
+            return Err(format!("{name} is the program's own name for a client"));
+        }
         let mut list = tokens(&self.settings.text(TOKENS_SETTING));
         if list.iter().any(|(n, _, _)| n == name) {
             return Err(format!("There is a token named {name} already"));
@@ -215,6 +219,12 @@ impl AppState {
         {
             return Some(("stdio".into(), self.stdio_profile()));
         }
+        self.token_client(token)
+    }
+
+    /// The client a token of the settings belongs to, with its profile: agents and programs
+    /// under remote control alike (ADR-0223).
+    pub(crate) fn token_client(&self, token: &str) -> Option<(String, Effect)> {
         tokens(&self.settings.text(TOKENS_SETTING))
             .into_iter()
             .find(|(_, t, _)| same_token(t, token))
@@ -350,10 +360,10 @@ impl AppState {
         let port = listener.address.port();
         let bridge_token = random_token();
         let discovery = self.config.root.join(DISCOVERY_FILE);
-        std::fs::create_dir_all(&self.config.root).map_err(|e| e.to_string())?;
-        std::fs::write(
+        // Whoever reads the token may do what the user lets agents do.
+        seized_remote::registry::write_private(
             &discovery,
-            json!({"port": port, "token": bridge_token, "pid": std::process::id()}).to_string(),
+            &json!({"port": port, "token": bridge_token, "pid": std::process::id()}).to_string(),
         )
         .map_err(|e| format!("{}: {e}", discovery.display()))?;
         self.mcp = Some(McpServer {

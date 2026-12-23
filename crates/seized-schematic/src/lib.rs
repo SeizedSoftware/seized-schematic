@@ -285,6 +285,7 @@ mod protection_ui;
 mod qr_ui;
 mod recent;
 mod referenced_ui;
+mod remote;
 mod remote_session;
 mod render3d;
 mod reports_ui;
@@ -478,6 +479,10 @@ pub fn run() {
         );
         print!("{}", session::report(&failed));
         exit(if failed.iter().any(|c| c.fatal) { 2 } else { 0 });
+    }
+    // API-017: clients find the program to start.
+    if let Err(e) = remote::note_installation() {
+        eprintln!("{APP_NAME}: this installation is not noted for remote control: {e}");
     }
     if cmd.auto {
         // AUTO-008: run the action and exit, without a window. Failures are printed as

@@ -84,6 +84,7 @@ impl SeizedSchematicApp {
             &cmd.startup,
         ));
         let s = &mut app.state;
+        s.remote_options = cmd.remote.clone();
         // AUTO-009: another company's settings, and settings reset to their defaults.
         if let Some(company) = &cmd.company
             && let Err(e) = s.use_company(company)
@@ -547,6 +548,20 @@ impl SeizedSchematicApp {
                     {
                         self.state.status = e;
                     }
+                }
+                // UI-052: that other programs can control this instance is always to be seen.
+                if let Some(address) = self.state.remote.as_ref().map(|r| r.address()) {
+                    if ui
+                        .small_button(i.tr("Stop remote access"))
+                        .on_hover_text(i.tr("Take no calls from other programs until Seized Schematic is started again (UI-052)"))
+                        .clicked()
+                    {
+                        self.state.stop_remote();
+                    }
+                    ui.label(format!("{} {address}", i.tr("Remote access")))
+                        .on_hover_text(i.tr(
+                            "Other programs can run actions here (settings: Remote access)",
+                        ));
                 }
                 // UI-012: "#" for out-of-date connections in the project, "*" on the page.
                 let markers = self.state.connection_markers();
@@ -2503,13 +2518,17 @@ impl eframe::App for SeizedSchematicApp {
     /// something else.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.state.wake.set(ctx);
-        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001:
-        // the agents' requests, never inside a user's edit.
+        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001,
+        // API-017: agents' and other programs' requests, never inside a user's edit.
         self.state.poll_local_web();
         self.state.poll_mcp();
+        self.state.poll_remote();
         if self.state.mcp_running.is_some() {
             ctx.request_repaint();
-        } else if self.state.local_web.is_some() || self.state.mcp.is_some() {
+        } else if self.state.local_web.is_some()
+            || self.state.mcp.is_some()
+            || self.state.remote.is_some()
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
         if self.state.close_now() {

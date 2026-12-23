@@ -4897,6 +4897,47 @@ impl SettingsRegistry {
         ] {
             r.declare(d);
         }
+        // UI-052, ADR-0223: remote control of this instance by other programs.
+        for d in [
+            def(
+                "station.remote.enabled",
+                Layer::Station,
+                "Remote access",
+                Bool,
+                Value::Bool(false),
+                "Allow remote access",
+                "Other programs with a token run actions in this program while it is open (UI-052)",
+            ),
+            def(
+                "station.remote.ports",
+                Layer::Station,
+                "Remote access",
+                Text,
+                Value::Text(String::new()),
+                "Ports",
+                "The first free one is taken, so that several open programs each get their own, for example 8080, 8090-8093; empty for 49152 to 65535 (ECA-054)",
+            ),
+            def(
+                "station.remote.interface",
+                Layer::Station,
+                "Remote access",
+                Text,
+                Value::Text("127.0.0.1".into()),
+                "Interface",
+                "The address the program listens on; anything but 127.0.0.1 lets other computers reach it",
+            ),
+            def(
+                "station.remote.local_profile",
+                Layer::Station,
+                "Remote access",
+                Choice(&["read", "edit", "files", "external"]),
+                Value::Text("edit".into()),
+                "Profile of your own programs",
+                "What programs you run on this computer may do without a token from the list",
+            ),
+        ] {
+            r.declare(d);
+        }
         // MCP-001, ADR-0194: the server agents reach the open project through.
         for d in [
             def(
@@ -4936,7 +4977,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(String::new()),
                 "Tokens",
-                "One client per line: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
+                "One client per line, agents and programs with remote access alike: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
             ),
             def(
                 "user.mcp.stdio_profile",
