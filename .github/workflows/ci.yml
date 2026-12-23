@@ -1,8 +1,9 @@
 name: CI
 
-# Linux runs on every pull request and every push to main. Windows and macOS take much longer, so
-# they run every night main has changed (nightly.yml calls this workflow) and on demand:
-# `gh workflow run CI`.
+# Linux runs on every pull request. Windows and macOS join once a pull request is no draft any more,
+# on every push to main, and on demand: `gh workflow run CI --ref <branch>`. GitHub often has no
+# macOS machine free, so drafts do not ask for one (ADR-0312). A job that got no machine is asked
+# for again by retry.yml.
 #
 # Every job runs on GitHub's hosted runners. Never add a self-hosted one: anyone can open a pull
 # request, and its code would run on that machine.
@@ -10,6 +11,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -18,8 +20,10 @@ on:
         type: string
         required: true
 
+# A newer commit of a branch replaces the run of the one before. On main every commit has its own
+# run: merges follow each other faster than a macOS run takes, so replacing would finish none.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id }}
   cancel-in-progress: true
 
 # Nothing here writes to the repository.
@@ -75,19 +79,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os || (github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]')) }}
+        os: ${{ fromJSON(inputs.os || ((github.event_name != 'pull_request' || !github.event.pull_request.draft) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]')) }}
     env:
       # Full debug information makes linking the test programs slow and takes more disk than the
       # runners have. Line tables keep the backtraces readable.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     runs-on: ${{ matrix.os }}
+    # Four times what the slowest system needs. A job that hangs would hold up macOS on main.
+    timeout-minutes: 120
+    # On main one macOS job runs and only the newest commit waits behind it; the commits between
+    # show it as cancelled. Everything else runs at once.
+    concurrency:
+      group: test-${{ matrix.os }}-${{ github.event_name }}-${{ github.ref }}-${{ (matrix.os != 'macos-latest' || github.ref != 'refs/heads/main') && github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       # The version and components come from rust-toolchain.toml.
       - run: rustup toolchain install
+      # Every branch reads main's cache. Saving one for each branch and system as well goes past
+      # the 10 GB a repository has, and main's is thrown out.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: |
