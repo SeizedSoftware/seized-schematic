@@ -996,8 +996,16 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
         h.state_mut().state.edit3d_ui.angle = 90.0;
         command(h, "Edit", "Rotate around axis");
     };
+    let middle = |h: &Checked| {
+        let o = doc(h).get(id).unwrap();
+        p3::world(doc(h), o).apply(v3(100.0, 0.0, 0.0))
+    };
+    let before = middle(&h);
     turn(&mut h);
     click_on(&mut h, panel, (200.0, 700.0));
+    // The line gives the direction only, the rail turns about its own middle.
+    let off = middle(&h) - before;
+    assert!(off.x.hypot(off.y) < 20.0, "{off:?}");
     assert!((x_axis(&h).z.abs() - 1.0).abs() < 1e-6, "{:?}", x_axis(&h));
 
     // While the mounting aids show, the axes of a mounting point count too.
@@ -1016,11 +1024,25 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     let (a, b) = axis(&mut h, true).expect("the axis");
     assert!((b - a).x > 99.0, "towards the end pointed at: {a:?} {b:?}");
 
-    // A line is selected with a click and deleted.
+    // A line is selected with a click, moved, duplicated and deleted like an item.
     h.state_mut().state.view3d.show_aids = false;
-    let count = lines(&h).len();
     click_on(&mut h, panel, (200.0, 700.0));
     assert_eq!(h.state().state.selected_lines_3d().len(), 1);
+    command(&mut h, "Edit", "Move");
+    click_on(&mut h, panel, (200.0, 700.0));
+    click_on(&mut h, panel, (300.0, 700.0));
+    let xs = |h: &Checked| -> Vec<f64> {
+        let mut xs: Vec<f64> = lines(h).iter().map(|l| l.0.x.round()).collect();
+        xs.sort_by(f64::total_cmp);
+        xs
+    };
+    assert_eq!(xs(&h), [300.0]);
+    h.state_mut().state.edit3d_ui.total = 3;
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (300.0, 700.0));
+    click_on(&mut h, panel, (350.0, 700.0));
+    assert_eq!(xs(&h), [300.0, 350.0, 400.0]);
+    let count = lines(&h).len();
     h.key_press(egui::Key::Delete);
     h.run_steps(3);
     assert_eq!(lines(&h).len(), count - 1);

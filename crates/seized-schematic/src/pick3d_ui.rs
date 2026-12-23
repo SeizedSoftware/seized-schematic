@@ -283,7 +283,7 @@ impl AppState {
             .map(|o| o.id)
     }
 
-    fn auxiliary_line_under(&self, ray: &Ray) -> Option<ObjectId> {
+    pub(crate) fn auxiliary_line_under(&self, ray: &Ray) -> Option<ObjectId> {
         let doc = &self.session()?.doc;
         let lines = doc
             .children(self.mouse_space()?)

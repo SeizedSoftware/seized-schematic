@@ -124,7 +124,7 @@ impl Command {
             Command::Move | Command::Copy => {
                 &[(Point, "Pick the base point"), (Drop, "Pick the target")]
             }
-            Command::Rotate => &[(Edge, "Pick an edge or a line to turn about")],
+            Command::Rotate => &[(Edge, "Pick an edge or a line as the axis")],
             Command::ChangeLength => &[
                 (LengthItem, "Pick a rail or duct near the end to move"),
                 (Point, "Pick the new end"),
@@ -242,6 +242,8 @@ pub struct Running {
     devices: Vec<ObjectId>,
     /// The items it works on.
     items: Vec<ObjectId>,
+    /// The auxiliary lines moved or duplicated with them (P3D-039).
+    lines: Vec<ObjectId>,
     held: Held,
     /// What the mouse is over.
     pub under: Option<Pick>,
@@ -786,15 +788,21 @@ impl AppState {
     pub fn start_tool3d(&mut self, command: Command) -> Result<(), String> {
         self.mouse_space()
             .ok_or("Open a layout space in the layout space navigator")?;
+        let moves = matches!(command, Command::Move | Command::Copy);
+        let lines = if moves {
+            self.selected_lines_3d()
+        } else {
+            Vec::new()
+        };
         let items = if command.needs_selection() {
             let doc = &self.session().ok_or("no project is open")?.doc;
             let selected = self.selected_items_3d();
-            let items = if matches!(command, Command::Move | Command::Copy) {
+            let items = if moves {
                 to_move(doc, &selected)
             } else {
                 selected
             };
-            if items.is_empty() {
+            if items.is_empty() && lines.is_empty() {
                 return Err("Select 3D items first".into());
             }
             items
@@ -820,12 +828,13 @@ impl AppState {
             self.view3d.show_directions = true;
         }
         // P3D-028: a group with a handle of its own is picked up by it.
-        let handle = matches!(command, Command::Move | Command::Copy)
+        let handle = moves
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
             .flatten();
         self.run_tool3d(command, items, devices, Held::Not);
-        if let (Some(at), Some(r)) = (handle, &mut self.tools3d.running) {
-            r.picks.push(Pick::at(at));
+        if let Some(r) = &mut self.tools3d.running {
+            r.lines = lines;
+            r.picks.extend(handle.map(Pick::at));
         }
         Ok(())
     }
@@ -847,6 +856,7 @@ impl AppState {
             half: None,
             devices,
             items,
+            lines: Vec::new(),
             held,
             under: None,
         });
@@ -1224,14 +1234,15 @@ impl AppState {
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let (base, target) = self.drop_target(doc, r, &last).ok_or("Pick the target")?;
                 if r.command == Command::Move {
-                    self.move_3d(&r.items, base, target)?;
+                    self.move_3d(&r.items, &r.lines, base, target)?;
                 } else {
                     let total = self.edit3d_ui.total;
-                    self.duplicate_3d(&r.items, base, target, total)?;
+                    self.duplicate_3d(&r.items, &r.lines, base, target, total)?;
                 }
             }
             Command::Rotate => {
-                let (a, b) = last.edge.ok_or("Pick an edge")?;
+                let edge = last.edge.ok_or("Pick an edge")?;
+                let (a, b) = self.axis_through(&r.items, edge)?;
                 self.rotate_3d(&r.items, a, b, self.edit3d_ui.angle)?;
             }
             Command::ChangeLength => {
@@ -1478,6 +1489,7 @@ impl AppState {
             (Command::Rotate, _, _) => {
                 let turned = p
                     .edge
+                    .and_then(|edge| self.axis_through(&r.items, edge).ok())
                     .and_then(|(a, b)| e3::axis_rotation(a, b, self.edit3d_ui.angle).ok());
                 if let Some(turn) = turned {
                     out.extend(self.body_boxes(doc, &r.items).into_iter().flat_map(
@@ -1677,25 +1689,39 @@ impl AppState {
         } else {
             &[]
         };
-        moved
-            .into_iter()
-            .flat_map(|(id, parent, t)| {
-                let world = |id: ObjectId| {
-                    doc.get(id)
-                        .filter(|o| p3::is_item(o))
-                        .map_or(Rigid::IDENTITY, |o| p3::world(doc, o))
-                };
-                let by = world(parent)
-                    .then_inner(&t)
-                    .then_inner(&world(id).inverse());
-                let boxes: Vec<(Rigid, Vec3, Vec3)> = self
-                    .body_boxes(doc, &[id])
-                    .into_iter()
-                    .map(|(at, lo, hi)| (by.then_inner(&at), lo, hi))
-                    .collect();
-                self.placed_marks(doc, &boxes, Some(parent), without)
-            })
-            .collect()
+        let by = target.from(doc, base).unwrap_or_default();
+        let lines = r.lines.iter().filter_map(|id| doc.get(*id));
+        let lines = lines.map(|o| {
+            let (a, b) = e3::aux_ends(o);
+            line(vec![a + by, b + by], LINE_COLOR, 2.0)
+        });
+        let items = moved.into_iter().flat_map(|(id, parent, t)| {
+            let world = |id: ObjectId| {
+                doc.get(id)
+                    .filter(|o| p3::is_item(o))
+                    .map_or(Rigid::IDENTITY, |o| p3::world(doc, o))
+            };
+            let by = world(parent)
+                .then_inner(&t)
+                .then_inner(&world(id).inverse());
+            let boxes: Vec<(Rigid, Vec3, Vec3)> = self
+                .body_boxes(doc, &[id])
+                .into_iter()
+                .map(|(at, lo, hi)| (by.then_inner(&at), lo, hi))
+                .collect();
+            self.placed_marks(doc, &boxes, Some(parent), without)
+        });
+        items.chain(lines).collect()
+    }
+
+    /// The axis items `ids` turn about when the line `edge` is picked for it (P3D-023):
+    /// along that line, through the middle of the box around them all.
+    fn axis_through(&self, ids: &[ObjectId], edge: (Vec3, Vec3)) -> Result<(Vec3, Vec3), String> {
+        let (lo, hi) = self
+            .bounds_3d(ids)
+            .ok_or("The selected items are not shown")?;
+        let centre = (lo + hi) * 0.5;
+        Ok((centre, centre + (edge.1 - edge.0)))
     }
 
     /// The box in the scene around items `ids` with what is mounted on them; none when they
@@ -1705,7 +1731,13 @@ impl AppState {
         let corners = self
             .body_boxes(doc, ids)
             .into_iter()
-            .flat_map(|(t, a, b)| [a, b, v3(a.x, b.y, a.z), v3(b.x, a.y, b.z)].map(|p| t.apply(p)));
+            // All eight: of a turned box any of them may stick out farthest.
+            .flat_map(|(t, a, b)| {
+                [a.z, b.z].into_iter().flat_map(move |z| {
+                    [(a.x, a.y), (b.x, a.y), (b.x, b.y), (a.x, b.y)]
+                        .map(|(x, y)| t.apply(v3(x, y, z)))
+                })
+            });
         corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
             let (lo, hi) = b.unwrap_or((p, p));
             Some((
@@ -1755,10 +1787,8 @@ impl AppState {
             .map_or(v3(0.0, 0.0, 1.0), |s| {
                 lg::world(doc, s).apply_direction(v3(0.0, 0.0, 1.0))
             });
-        let bounds = self.bounds_3d(&ids);
-        let (lo, hi) = bounds.ok_or("The selected items are not shown")?;
-        let centre = (lo + hi) * 0.5;
-        self.rotate_3d(&ids, centre, centre + axis, QUARTER)
+        let (a, b) = self.axis_through(&ids, (Vec3::default(), axis))?;
+        self.rotate_3d(&ids, a, b, QUARTER)
     }
 
     /// Deletes the selected items with all mounted on them.
@@ -1914,8 +1944,12 @@ impl AppState {
 
     /// Dragging a selected item moves the selection, with Ctrl a copy of it (P3D-022).
     fn drag_selection(&mut self, d: &crate::viewport3d::Dragged) {
-        let hit = self.view3d.picker.face(&d.from.ray());
-        if d.done || !self.can_edit() || hit.is_none_or(|h| !self.selection3d.contains(&h.id)) {
+        let ray = d.from.ray();
+        // As a click would: a line comes before the item behind it.
+        let hit = self
+            .auxiliary_line_under(&ray)
+            .or_else(|| self.view3d.picker.face(&ray).map(|h| h.id));
+        if d.done || !self.can_edit() || hit.is_none_or(|id| !self.selection3d.contains(&id)) {
             return;
         }
         let command = if d.from.ctrl {

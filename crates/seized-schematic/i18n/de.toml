@@ -9211,7 +9211,7 @@
 "Pick a rail or duct near the end to move" = "Eine Schiene oder einen Kanal nahe dem zu verschiebenden Ende wählen"
 "Pick a rail or duct whose length to adopt" = "Eine Schiene oder einen Kanal wählen, deren Länge übernommen wird"
 "Pick an edge along the axis" = "Eine Kante entlang der Achse wählen"
-"Pick an edge or a line to turn about" = "Eine Kante oder Linie wählen, um die gedreht wird"
+"Pick an edge or a line as the axis" = "Eine Kante oder Linie als Achse wählen"
 "Pick the handle" = "Den Bezugspunkt wählen"
 "Pick the insertion point" = "Den Einfügepunkt wählen"
 "Pick the mounting surface to exchange it with" = "Die Montagefläche wählen, mit der getauscht wird"

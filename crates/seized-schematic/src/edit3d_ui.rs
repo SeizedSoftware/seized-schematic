@@ -124,30 +124,35 @@ impl AppState {
         Ok(out)
     }
 
-    /// Move (P3D-022): items `ids` picked up at `base` and put down at `target`.
+    /// Move (P3D-022): items `ids` and auxiliary lines `lines` picked up at `base` and put
+    /// down at `target`.
     pub fn move_3d(
         &mut self,
         ids: &[ObjectId],
+        lines: &[ObjectId],
         base: Vec3,
         target: ar::Target,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = ar::move_items(doc, ids, base, target)?;
+        let mut c = ar::move_items(doc, ids, base, target)?;
+        c.extend(e3::move_lines(doc, lines, target.from(doc, base)?));
         self.refuse_collisions(&c)?;
         self.commit_3d("Move", c)
     }
 
-    /// Duplicate (P3D-022): `total` of items `ids` in all, the first copy as a move from
+    /// Duplicate (P3D-022): `total` of items `ids` and lines `lines` in all, the first copy as a move from
     /// `base` to `target` puts it, each next one as much farther.
     pub fn duplicate_3d(
         &mut self,
         ids: &[ObjectId],
+        lines: &[ObjectId],
         base: Vec3,
         target: ar::Target,
         total: u32,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = ar::copy_items(doc, ids, base, target, total)?;
+        let mut c = ar::copy_items(doc, ids, base, target, total)?;
+        c.extend(e3::copy_lines(doc, lines, target.from(doc, base)?, total));
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
     }
@@ -333,7 +338,8 @@ mod tests {
             )
             .unwrap();
         let up = ar::Target::By(v3(0.0, 100.0, 0.0));
-        s.duplicate_3d(&[rail], Vec3::default(), up, 3).unwrap();
+        s.duplicate_3d(&[rail], &[], Vec3::default(), up, 3)
+            .unwrap();
         s.change_length_3d(rail, 350.0, false).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(

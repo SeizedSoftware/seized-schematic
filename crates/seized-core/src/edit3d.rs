@@ -346,6 +346,34 @@ pub fn auxiliary_line(space: ObjectId, a: Vec3, b: Vec3) -> Object {
     o
 }
 
+/// Moves auxiliary lines `ids` by `by` (P3D-039).
+pub fn move_lines(doc: &Document, ids: &[ObjectId], by: Vec3) -> Vec<Change> {
+    let lines = ids.iter().filter_map(|id| doc.get(*id));
+    lines
+        .flat_map(|o| {
+            let (a, b) = aux_ends(o);
+            let (a, b) = (a + by, b + by);
+            let values = AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]);
+            values.map(|(k, v)| Change::set(o.id, k, Value::Dec(v)))
+        })
+        .collect()
+}
+
+/// Copies of auxiliary lines `ids`, `total` of each in all, each `by` farther than the one
+/// before (P3D-039).
+pub fn copy_lines(doc: &Document, ids: &[ObjectId], by: Vec3, total: u32) -> Vec<Change> {
+    let lines = ids.iter().filter_map(|id| doc.get(*id));
+    lines
+        .filter_map(|o| Some((o.parent?, aux_ends(o))))
+        .flat_map(|(space, (a, b))| {
+            (1..total).map(move |k| {
+                let by = by * f64::from(k);
+                Change::Insert(auxiliary_line(space, a + by, b + by))
+            })
+        })
+        .collect()
+}
+
 /// The ends of auxiliary line `o`.
 pub fn aux_ends(o: &Object) -> (Vec3, Vec3) {
     let d = |k: &str| match o.get(k) {
