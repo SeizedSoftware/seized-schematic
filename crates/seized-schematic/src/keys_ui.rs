@@ -14,6 +14,8 @@ pub struct KeysUi {
     pub selected: Option<String>,
     pub recording: bool,
     pub recorded: Option<String>,
+    /// The first key of a sequence whose second is being recorded (ECU-088).
+    pub first: Option<String>,
     pub message: Option<String>,
     /// The column the table is sorted by, and whether backwards (ECA-023).
     pub sort: Option<(Column, bool)>,
@@ -162,7 +164,10 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     if state.keys_ui.recording
         && let Some(k) = captured_key(ctx)
     {
-        state.keys_ui.recorded = Some(k);
+        state.keys_ui.recorded = Some(match state.keys_ui.first.take() {
+            Some(first) => crate::shortcut::sequence(&first, &k),
+            None => k,
+        });
         state.keys_ui.recording = false;
     }
     let i = state.i18n.clone();
@@ -290,6 +295,10 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                 if ui.button(rec_label).clicked() {
                     state.keys_ui.recording = true;
                     state.keys_ui.recorded = None;
+                    state.keys_ui.first = None;
+                }
+                if let Some(first) = &state.keys_ui.first {
+                    ui.label(first);
                 }
                 if let Some(k) = state.keys_ui.recorded.clone() {
                     ui.label(&k);
@@ -299,13 +308,32 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                         return;
                     }
                     let scope = state.actions.get(&id).map(|d| d.scope).unwrap_or_default();
-                    match state.keymap.action_for(&k, scope).map(str::to_string) {
-                        Some(other) if other != id => {
-                            let name = state
+                    // ECU-088: Alt+E then Alt+M.
+                    if !k.contains(' ')
+                        && ui
+                            .button(i.tr("Add a second key"))
+                            .on_hover_text(i.tr("The two are then pressed one after the other"))
+                            .clicked()
+                    {
+                        state.keys_ui.first = state.keys_ui.recorded.take();
+                        state.keys_ui.recording = true;
+                        return;
+                    }
+                    let names: Vec<String> = state
+                        .keymap
+                        .holders(&k, scope)
+                        .into_iter()
+                        .filter(|other| *other != id)
+                        .map(|other| {
+                            state
                                 .actions
-                                .get(&other)
-                                .map(|d| i.tr(d.label).to_string())
-                                .unwrap_or(other);
+                                .get(other)
+                                .map_or(other.to_string(), |d| i.tr(d.label).to_string())
+                        })
+                        .collect();
+                    match names.is_empty() {
+                        false => {
+                            let name = names.join(", ");
                             ui.colored_label(
                                 ui.visuals().warn_fg_color,
                                 format!("{} {name}", i.tr("Currently used by")),
@@ -322,7 +350,7 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                                 save(state);
                             }
                         }
-                        _ => {
+                        true => {
                             if ui.button(i.tr("Assign")).clicked() {
                                 let _ = state.keymap.assign(&id, &k, false);
                                 state.keys_ui.recorded = None;
@@ -336,6 +364,7 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     state.keys_ui.open = open;
     if !open {
         state.keys_ui.recording = false;
+        state.keys_ui.first = None;
     }
 }
 

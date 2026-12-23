@@ -471,6 +471,7 @@ impl SeizedSchematicApp {
             || self.state.dialog.is_some()
             || self.state.keys_ui.recording
         {
+            self.state.key_pending = None;
             return;
         }
         let mut hits = Vec::new();
@@ -496,6 +497,7 @@ impl SeizedSchematicApp {
         } else {
             self.state.keymap.active(self.state.view3d.hovered)
         };
+        self.key_sequences(ctx, &keys, &mut hits);
         for (id, key) in keys {
             // A command that cannot run leaves its key to the view under the mouse: Del in a
             // 3D window deletes there while the page editor has nothing selected.
@@ -510,6 +512,87 @@ impl SeizedSchematicApp {
         for id in hits {
             if self.state.action_enabled(&id) {
                 self.run(&id, &mut ActionContext::new());
+            }
+        }
+    }
+
+    /// Shortcuts of two keys pressed one after the other (ECU-088: Alt+E then Alt+M). The
+    /// first key is taken only when a command behind it can run; the next key press then
+    /// belongs to the sequence, whatever it is. Escape or a click ends it.
+    fn key_sequences(
+        &mut self,
+        ctx: &egui::Context,
+        keys: &[(String, String)],
+        hits: &mut Vec<String>,
+    ) {
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.state.key_pending = None;
+        }
+        // Both keys can come within one frame, so the presses are gone through in order.
+        let presses: Vec<(egui::Modifiers, egui::Key, bool)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } => Some((*modifiers, *key, *repeat)),
+                    _ => None,
+                })
+                .collect()
+        });
+        for (modifiers, key, repeat) in presses {
+            let text = shortcut::canonical(&egui::KeyboardShortcut::new(modifiers, key));
+            let used = match self.state.key_pending.take() {
+                // The first key held down is no second key.
+                Some(first) if repeat && first == text => {
+                    self.state.key_pending = Some(first);
+                    true
+                }
+                Some(first) => {
+                    let whole = shortcut::sequence(&first, &text);
+                    let hit = keys.iter().find(|(_, k)| *k == whole);
+                    self.state.status = match hit {
+                        Some((id, _)) => {
+                            hits.push(id.clone());
+                            String::new()
+                        }
+                        None if key == egui::Key::Escape => String::new(),
+                        None => format!("{whole}: {}", self.state.i18n.tr("No command")),
+                    };
+                    true
+                }
+                None => {
+                    let begins = !repeat
+                        && keys.iter().any(|(id, k)| {
+                            k.split_once(' ').is_some_and(|(first, _)| first == text)
+                                && self.state.action_enabled(id)
+                        });
+                    if begins {
+                        self.state.status =
+                            format!("{text}: {}", self.state.i18n.tr("Press the second key…"));
+                        self.state.key_pending = Some(text);
+                    }
+                    begins
+                }
+            };
+            if used {
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| match e {
+                        egui::Event::Key {
+                            key: k,
+                            pressed: true,
+                            modifiers: m,
+                            ..
+                        } => (*m, *k) != (modifiers, key),
+                        // What the key would have typed, into the input box for one.
+                        egui::Event::Text(_) => false,
+                        _ => true,
+                    });
+                });
             }
         }
     }

@@ -787,6 +787,8 @@ pub struct AppState {
     pub keys_ui: KeysUi,
     /// Shortcut bindings; defaults come from the action registry (see `SeizedSchematicApp`).
     pub keymap: Keymap,
+    /// The first key of a two-key shortcut, pressed and waiting for the second (ECU-088).
+    pub key_pending: Option<String>,
     /// Every action (ADR-0093): shared, so code holding the state runs actions through
     /// [`AppState::run_action`] while the registry is borrowed.
     pub actions: Rc<seized_core::action::ActionRegistry<AppState>>,
@@ -1420,6 +1422,7 @@ impl AppState {
             settings_ui: SettingsUi::default(),
             keys_ui: KeysUi::default(),
             keymap: Keymap::from_defs(std::iter::empty()),
+            key_pending: None,
             actions: Rc::new(crate::actions::build_registry()),
             dock: dock::default_layout(),
             focused_tab: None,
