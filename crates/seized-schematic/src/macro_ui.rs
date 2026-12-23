@@ -982,6 +982,15 @@ impl AppState {
         use seized_core::part_macro as pm;
         let standard = pm::Standard::from_key(self.settings.text(pm::STANDARD_SETTING).trim());
         let m = pm::schematic(part, &self.settings.text(pm::COMPANY_SETTING), standard)?;
+        Some(self.macro_location(&m))
+    }
+
+    /// The file of macro reference `m` (a relative one below the macros folder) and the
+    /// letter of its preset variant.
+    pub(crate) fn macro_location(
+        &self,
+        m: &seized_core::part_macro::MacroRef,
+    ) -> (PathBuf, Option<char>) {
         let file = PathBuf::from(m.file.trim());
         let file = if file.is_absolute() {
             file
@@ -993,7 +1002,7 @@ impl AppState {
             .and_then(|v| u32::try_from(v).ok())
             .and_then(|v| char::from_u32('A' as u32 + v))
             .filter(char::is_ascii_uppercase);
-        Some((file, letter))
+        (file, letter)
     }
 
     /// Assign function templates (PART-021) to the part variants `ids` of the central parts
