@@ -65,6 +65,8 @@ Frühere Programmversionen öffnen eine aktualisierte Datenbank schreibgeschütz
 
 * **Artikel hinzufügen…**, **Artikel tauschen…** und **Menge…** wirken auf viele Betriebsmittel zugleich.
 * **Projektartikel hinzufügen…** fügt einen Artikel hinzu, der zu keinem Betriebsmittel gehört, zum Beispiel die Dokumentation.
+* Die **Liste** hat eine Spalte für die **Platzierung** auf einer Montageplatte und eine für die **Darstellungsart**. Ein Rechtsklick auf einen Spaltentitel wählt weitere Spalten.
+* Ein Doppelklick öffnet die Eigenschaften des platzierten Artikels. Bei einem noch nicht platzierten Artikel öffnet er **Artikel bearbeiten…** im Navigator.
 * **Positionsnummern neu nummerieren…** gibt den Artikeln ihre Positionsnummern.
 * **Exportieren…** schreibt die Liste, **Importieren…** liest Änderungen zurück.
 
