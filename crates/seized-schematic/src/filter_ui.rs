@@ -104,10 +104,12 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The comments navigator (PRJ-074).
+    Comments,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 11] = [
+    pub const ALL: [NavList; 12] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -119,6 +121,7 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::Comments,
     ];
 
     /// The scheme group of its filters.
@@ -135,6 +138,7 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::Comments => "filter.comments",
         }
     }
 
@@ -147,6 +151,7 @@ impl NavList {
             NavList::DeviceList => seized_core::device_list::CLASS,
             NavList::Macros => seized_core::macro_box::CLASS,
             NavList::Segments => seized_core::segments::CLASS,
+            NavList::Comments => seized_core::comment::CLASS,
             _ => seized_core::function::CLASS,
         }
     }
@@ -166,6 +171,7 @@ impl NavList {
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
             NavList::Bom => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::Comments => seized_core::comment::is(o),
         }
     }
 
@@ -216,6 +222,10 @@ pub fn symbol_object(library: &str, s: &seized_core::symbol::Symbol) -> Object {
     }
     o
 }
+
+/// The pseudo-property of the comment filter that says whether a comment lies on a page
+/// (PRJ-074).
+const COMMENT_PLACED_KEY: &str = "comment.placed";
 
 /// The pseudo-property of the project filter that holds a project's folder (PRJ-020).
 pub const DIRECTORY_KEY: &str = "directory";
@@ -458,6 +468,27 @@ impl AppState {
                 }
             }
         }
+        // PRJ-074: a comment is tested by where it is, too.
+        if list == NavList::Comments
+            && let Some(doc) = self.session().map(|s| &s.doc)
+        {
+            let page = seized_core::comment::page_of(doc, o).and_then(|p| doc.get(p));
+            let name = page
+                .map(|p| seized_core::page::PageRef(p).full_name(&self.page_structure))
+                .unwrap_or_default();
+            for (key, v) in [
+                (
+                    seized_core::derived::PAGE_NAME_FULL_KEY,
+                    seized_core::value::Value::Text(name),
+                ),
+                (
+                    COMMENT_PLACED_KEY,
+                    seized_core::value::Value::Bool(page.is_some()),
+                ),
+            ] {
+                tested.props.insert_raw(key, 0, v);
+            }
+        }
         f.matches(&tested, &self.display_format())
     }
 
@@ -654,6 +685,13 @@ impl AppState {
             .collect();
         if target == FilterTarget::Projects {
             v.push((DIRECTORY_KEY.into(), "Directory".into()));
+        }
+        if target == FilterTarget::Nav(NavList::Comments) {
+            v.push((
+                seized_core::derived::PAGE_NAME_FULL_KEY.into(),
+                "Page".into(),
+            ));
+            v.push((COMMENT_PLACED_KEY.into(), "Placed".into()));
         }
         v.sort_by(|a, b| a.1.cmp(&b.1));
         let mut out: Vec<Choice> = v.into_iter().map(own).collect();

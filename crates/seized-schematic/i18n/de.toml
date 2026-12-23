@@ -8721,3 +8721,6 @@
 "Delete permanently" = "Endgültig löschen"
 "Delete the selected deletion markers with what they store; Delete puts them back" = "Die ausgewählten Löschmarkierungen mit ihren gespeicherten Daten löschen; Löschen stellt sie wieder her"
 "Working section" = "Arbeitsbereich"
+"The PDF does not name the project pages it shows. Assign them:" = "Die PDF nennt die gezeigten Projektseiten nicht. Bitte zuordnen:"
+"PDF page" = "PDF-Seite"
+"Do not import" = "Nicht importieren"

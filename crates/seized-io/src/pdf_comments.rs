@@ -1,5 +1,7 @@
-//! Comments read back from a reviewed PDF export (spec PRJ-069, PRJ-072): the annotations a
-//! reviewer added in a PDF viewer, on the project pages the export's page map names.
+//! Comments read back from a reviewed PDF (spec PRJ-069, PRJ-072): the annotations a
+//! reviewer added in a PDF viewer, on the project pages the export's page map names. A PDF
+//! without the map (another program's print of the project, or one a viewer saved anew) is
+//! read onto the pages its reader assigns.
 //!
 //! Notes and free texts become text comments, polygons and polylines polygon comments,
 //! anything else (squares, circles, highlights, ink) a rectangle comment around it. An
@@ -15,6 +17,101 @@ use seized_core::object::ObjectId;
 use seized_geom::{Point, Shape};
 
 use crate::pdf::{MappedPage, PAGE_MAP_KEY, parse_page_map};
+
+/// A page of the PDF as its reader sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfPage {
+    /// Its number in the file, from 1.
+    pub number: usize,
+    /// The comments on it, replies left out.
+    pub comments: usize,
+}
+
+/// A project page a PDF page shows: the page and the size of its sheet in mm. The PDF page
+/// is taken to show the whole sheet.
+pub type Sheet = (ObjectId, (f64, f64));
+
+/// Where a PDF page's points lie on a project page: measured from the corner of its box,
+/// turned as the PDF shows them, then mapped.
+struct Placed {
+    corner: (f64, f64),
+    size: (f64, f64),
+    /// Quarter turns clockwise the page is shown with (`/Rotate`).
+    turns: i64,
+    map: MappedPage,
+}
+
+impl Placed {
+    fn to_mm(&self, x: f64, y: f64) -> Point {
+        let (w, h) = self.size;
+        let (x, y) = (x - self.corner.0, y - self.corner.1);
+        let (x, y) = match self.turns {
+            1 => (y, w - x),
+            2 => (w - x, h - y),
+            3 => (h - y, x),
+            _ => (x, y),
+        };
+        self.map.to_mm(x, y)
+    }
+
+    /// A page the export's map places.
+    fn mapped(map: &MappedPage) -> Placed {
+        Placed {
+            corner: (0.0, 0.0),
+            size: (0.0, 0.0),
+            turns: 0,
+            map: map.clone(),
+        }
+    }
+
+    /// PDF page `page` of `doc`, what it shows stretched over `sheet`.
+    fn over(doc: &Document, page_dict: &Dictionary, sheet: Sheet) -> Option<Placed> {
+        let of = |key: &[u8]| {
+            let v = inherited(doc, page_dict, key)?;
+            <[f64; 4]>::try_from(list(doc, v)).ok()
+        };
+        let [x0, y0, x1, y1] = of(b"CropBox").or_else(|| of(b"MediaBox"))?;
+        let (w, h) = ((x1 - x0).abs(), (y1 - y0).abs());
+        let (page, (sheet_w, sheet_h)) = sheet;
+        if [w, h, sheet_w, sheet_h].iter().any(|v| *v <= 0.0) {
+            return None;
+        }
+        let turns = inherited(doc, page_dict, b"Rotate")
+            .and_then(|o| o.as_i64().ok())
+            .unwrap_or(0)
+            .rem_euclid(360)
+            / 90;
+        let (shown_w, shown_h) = if turns % 2 == 1 { (h, w) } else { (w, h) };
+        Some(Placed {
+            corner: (x0.min(x1), y0.min(y1)),
+            size: (w, h),
+            turns,
+            map: MappedPage {
+                page,
+                kx: shown_w / sheet_w,
+                ky: shown_h / sheet_h,
+                ox: 0.0,
+                oy: 0.0,
+            },
+        })
+    }
+}
+
+/// `key` of `page`, or of the page tree node it is inherited from.
+fn inherited<'a>(doc: &'a Document, page: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+    let mut at = page;
+    // A damaged file may hold a cycle of parents.
+    for _ in 0..64 {
+        if let Ok(v) = at.get(key) {
+            return Some(deref(doc, v));
+        }
+        let Object::Dictionary(up) = deref(doc, at.get(b"Parent").ok()?) else {
+            return None;
+        };
+        at = up;
+    }
+    None
+}
 
 /// A reply to a PDF comment.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,32 +137,95 @@ pub struct PdfComment {
     pub replies: Vec<Reply>,
 }
 
-/// The comments of reviewed PDF `bytes`. Refused when the file is no PDF, or no export of
-/// Seized Schematic (it has no page map).
-pub fn read(bytes: &[u8]) -> Result<Vec<PdfComment>, String> {
-    let doc = Document::load_mem(bytes).map_err(|e| format!("not a readable PDF: {e}"))?;
-    let map = doc
-        .catalog()
-        .ok()
-        .and_then(|c| c.get(PAGE_MAP_KEY.as_bytes()).ok())
-        .and_then(|o| match o {
-            Object::String(s, _) => std::str::from_utf8(s).ok(),
-            _ => None,
-        })
-        .and_then(parse_page_map)
-        .ok_or("The PDF was not exported by Seized Schematic: its pages are unknown")?;
+/// A reviewed PDF, read once and laid on the project's pages as often as they are assigned.
+pub struct Reviewed {
+    doc: Document,
+    map: Option<Vec<MappedPage>>,
+}
+
+impl Reviewed {
+    /// Reads `bytes`; refused when they are no PDF.
+    pub fn read(bytes: &[u8]) -> Result<Reviewed, String> {
+        let doc = Document::load_mem(bytes).map_err(|e| format!("not a readable PDF: {e}"))?;
+        if doc.get_pages().is_empty() {
+            return Err("The PDF has no pages".into());
+        }
+        let map = doc
+            .catalog()
+            .ok()
+            .and_then(|c| c.get(PAGE_MAP_KEY.as_bytes()).ok())
+            .and_then(|o| match o {
+                Object::String(s, _) => std::str::from_utf8(s).ok(),
+                _ => None,
+            })
+            .and_then(parse_page_map);
+        Ok(Reviewed { doc, map })
+    }
+
+    /// Whether the file says itself which project page each of its pages shows.
+    pub fn knows_its_pages(&self) -> bool {
+        self.map.is_some()
+    }
+
+    /// Its pages with how many comments each holds.
+    pub fn pages(&self) -> Vec<PdfPage> {
+        // Counted on a page of any size: the count does not depend on where they lie.
+        let sheet = (ObjectId::new(), (100.0, 100.0));
+        self.doc
+            .get_pages()
+            .into_values()
+            .enumerate()
+            .map(|(n, id)| {
+                let placed = self
+                    .doc
+                    .get_dictionary(id)
+                    .ok()
+                    .and_then(|p| Placed::over(&self.doc, p, sheet));
+                PdfPage {
+                    number: n + 1,
+                    comments: comments(&self.doc, |k| placed.as_ref().filter(|_| k == n)).len(),
+                }
+            })
+            .collect()
+    }
+
+    /// The comments on the project pages the file's page map names.
+    pub fn mapped(&self) -> Vec<PdfComment> {
+        let placed: Vec<Placed> = self.map.iter().flatten().map(Placed::mapped).collect();
+        comments(&self.doc, |n| placed.get(n))
+    }
+
+    /// The comments with PDF page n + 1 laid over `sheets[n]`; those of pages without a
+    /// sheet are left out.
+    pub fn over(&self, sheets: &[Option<Sheet>]) -> Vec<PdfComment> {
+        let placed: Vec<Option<Placed>> = self
+            .doc
+            .get_pages()
+            .into_values()
+            .zip(sheets)
+            .map(|(id, sheet)| {
+                let page = self.doc.get_dictionary(id).ok()?;
+                Placed::over(&self.doc, page, (*sheet)?)
+            })
+            .collect();
+        comments(&self.doc, |n| placed.get(n).and_then(Option::as_ref))
+    }
+}
+
+/// The comments of `doc`, each PDF page (from 0) placed as `placed` says.
+fn comments<'p>(doc: &Document, placed: impl Fn(usize) -> Option<&'p Placed>) -> Vec<PdfComment> {
     let mut out: Vec<PdfComment> = Vec::new();
     // Replies and states by the object they answer, applied once every comment is read.
     let mut answers: Vec<((u32, u16), Dictionary)> = Vec::new();
     let mut by_object: BTreeMap<(u32, u16), usize> = BTreeMap::new();
     for (n, (_, page_id)) in doc.get_pages().into_iter().enumerate() {
-        let Some(mapped) = map.get(n) else {
+        let Some(mapped) = placed(n) else {
             continue;
         };
         let Ok(page) = doc.get_dictionary(page_id) else {
             continue;
         };
-        let annots = match page.get(b"Annots").map(|a| deref(&doc, a)) {
+        let annots = match page.get(b"Annots").map(|a| deref(doc, a)) {
             Ok(Object::Array(a)) => a.clone(),
             _ => Vec::new(),
         };
@@ -74,11 +234,11 @@ pub fn read(bytes: &[u8]) -> Result<Vec<PdfComment>, String> {
                 Object::Reference(r) => Some(r),
                 _ => None,
             };
-            let Object::Dictionary(d) = deref(&doc, &a) else {
+            let Object::Dictionary(d) = deref(doc, &a) else {
                 continue;
             };
             let subtype = name(d, b"Subtype");
-            let hidden = int(&doc, d, b"F").is_some_and(|f| f & 2 != 0);
+            let hidden = int(doc, d, b"F").is_some_and(|f| f & 2 != 0);
             if hidden || matches!(subtype.as_str(), "Link" | "Popup" | "Widget") {
                 continue;
             }
@@ -86,7 +246,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<PdfComment>, String> {
                 answers.push((*parent, d.clone()));
                 continue;
             }
-            let Some(c) = comment(&doc, d, &subtype, mapped, page_id, id) else {
+            let Some(c) = comment(doc, d, &subtype, mapped, page_id, id) else {
                 continue;
             };
             if let Some(id) = id {
@@ -99,21 +259,21 @@ pub fn read(bytes: &[u8]) -> Result<Vec<PdfComment>, String> {
         let Some(c) = by_object.get(&parent).and_then(|k| out.get_mut(*k)) else {
             continue;
         };
-        let state = text(&doc, &d, b"State");
+        let state = text(doc, &d, b"State");
         if !state.is_empty() {
             c.status = state;
             continue;
         }
-        let t = text(&doc, &d, b"Contents");
+        let t = text(doc, &d, b"Contents");
         if !t.is_empty() {
             c.replies.push(Reply {
-                author: text(&doc, &d, b"T"),
+                author: text(doc, &d, b"T"),
                 text: t,
-                date: date(&text(&doc, &d, b"M")),
+                date: date(&text(doc, &d, b"M")),
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// The comment annotation `d` of subtype `subtype` makes on its project page.
@@ -121,15 +281,17 @@ fn comment(
     doc: &Document,
     d: &Dictionary,
     subtype: &str,
-    mapped: &MappedPage,
+    mapped: &Placed,
     page_id: (u32, u16),
     id: Option<(u32, u16)>,
 ) -> Option<PdfComment> {
     let rect = numbers(doc, d, b"Rect");
     let [x0, y0, x1, y1] = rect.get(..4)?.try_into().ok()?;
+    // On a turned page another pair of corners is the lower left and the upper right.
+    let (a, b) = (mapped.to_mm(x0, y0), mapped.to_mm(x1, y1));
     let (lo, hi) = (
-        mapped.to_mm(x0.min(x1), y0.min(y1)),
-        mapped.to_mm(x0.max(x1), y0.max(y1)),
+        Point::new(a.x.min(b.x), a.y.min(b.y)),
+        Point::new(a.x.max(b.x), a.y.max(b.y)),
     );
     let (kind, shape) = match subtype {
         "Text" | "FreeText" => (Kind::Text, Shape::Point { at: lo }),
@@ -159,13 +321,13 @@ fn comment(
     let nm = text(doc, d, b"NM");
     let pdf_id = if nm.is_empty() {
         let (n, g) = id.unwrap_or(page_id);
-        format!("{}:{n}:{g}", mapped.page)
+        format!("{}:{n}:{g}", mapped.map.page)
     } else {
         nm
     };
     Some(PdfComment {
         pdf_id,
-        page: mapped.page,
+        page: mapped.map.page,
         kind,
         shape,
         text: text(doc, d, b"Contents"),
@@ -196,8 +358,13 @@ fn int(doc: &Document, d: &Dictionary, key: &[u8]) -> Option<i64> {
 }
 
 fn numbers(doc: &Document, d: &Dictionary, key: &[u8]) -> Vec<f64> {
-    match d.get(key).map(|o| deref(doc, o)) {
-        Ok(Object::Array(a)) => a
+    d.get(key).map(|o| list(doc, o)).unwrap_or_default()
+}
+
+/// The numbers of array `o`.
+fn list(doc: &Document, o: &Object) -> Vec<f64> {
+    match deref(doc, o) {
+        Object::Array(a) => a
             .iter()
             .filter_map(|o| match deref(doc, o) {
                 Object::Integer(i) => Some(*i as f64),
@@ -354,7 +521,10 @@ mod tests {
                 },
             ],
         );
-        let c = read(&pdf).unwrap();
+        let r = Reviewed::read(&pdf).unwrap();
+        assert!(r.knows_its_pages());
+        assert_eq!(r.pages()[0].comments, 3);
+        let c = r.mapped();
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].kind, Kind::Text);
         assert_eq!(c[0].text, "Check K1");
@@ -375,12 +545,52 @@ mod tests {
         assert!((c[1].shape.bounds().max.x - 60.0).abs() < 0.01);
         assert_eq!(c[2].kind, Kind::Polygon);
         assert_eq!(date("D:19700102000000"), Some(86_400));
-        // A PDF without the page map is refused.
-        let mut plain = Document::with_version("1.7");
-        let mut bytes = Vec::new();
-        let cat = plain.add_object(dictionary! { "Type" => "Catalog" });
-        plain.trailer.set("Root", cat);
-        plain.save_to(&mut bytes).unwrap();
-        assert!(read(&bytes).is_err());
+        assert!(Reviewed::read(b"no PDF").is_err());
+    }
+
+    #[test]
+    fn comments_of_a_foreign_pdf_lie_where_its_page_shows_them() {
+        // PRJ-072: a PDF without the page map, its page shown turned by 90 degrees and its
+        // box off the origin, laid over an A4 sheet.
+        let note = |x: i64, y: i64| {
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Text",
+                "Rect" => vec![x.into(), y.into(), x.into(), y.into()],
+                "Contents" => s("Here"),
+            }
+        };
+        let bytes = |turn: i64, x: i64, y: i64| {
+            let mut doc = Document::load_mem(&reviewed(ObjectId::new(), vec![note(x, y)])).unwrap();
+            doc.catalog_mut().unwrap().remove(PAGE_MAP_KEY.as_bytes());
+            let id = *doc.get_pages().values().next().unwrap();
+            let page = doc.get_dictionary_mut(id).unwrap();
+            page.set("Rotate", turn);
+            page.set(
+                "CropBox",
+                vec![10.into(), 20.into(), 210.into(), 320.into()],
+            );
+            let mut out = Vec::new();
+            doc.save_to(&mut out).unwrap();
+            out
+        };
+        let page = ObjectId::new();
+        let at = |turn, x, y, sheet| {
+            let r = Reviewed::read(&bytes(turn, x, y)).unwrap();
+            assert!(!r.knows_its_pages());
+            assert!(r.over(&[None]).is_empty());
+            let c = r.over(&[Some((page, sheet))]);
+            assert_eq!(c[0].page, page);
+            let Shape::Point { at } = c[0].shape else {
+                panic!()
+            };
+            (at.x.round(), at.y.round())
+        };
+        // The box is 200 by 300 points: the sheet measures the same in mm.
+        assert_eq!(at(0, 30, 60, (200.0, 300.0)), (20.0, 40.0));
+        assert_eq!(at(180, 30, 60, (200.0, 300.0)), (180.0, 260.0));
+        // Turned clockwise, the lower left corner shows at the upper left.
+        assert_eq!(at(90, 10, 20, (300.0, 200.0)), (0.0, 200.0));
+        assert_eq!(at(90, 30, 60, (300.0, 200.0)), (40.0, 180.0));
+        assert_eq!(at(270, 30, 60, (300.0, 200.0)), (260.0, 20.0));
     }
 }

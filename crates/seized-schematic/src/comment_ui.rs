@@ -392,8 +392,12 @@ impl AppState {
 }
 
 /// Comments read from a reviewed PDF, waiting for confirmation (PRJ-072).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct PdfImport {
+    reviewed: std::sync::Arc<seized_io::pdf_comments::Reviewed>,
+    /// The PDF's pages with the project page each shows, when the file does not say so:
+    /// the reader assigns them. Empty for an export of the program.
+    pub pages: Vec<AssignedPage>,
     pub comments: Vec<seized_io::pdf_comments::PdfComment>,
     /// How many are new, how many overwrite comments imported before, and how many lie on
     /// pages the project no longer has.
@@ -402,31 +406,96 @@ pub struct PdfImport {
     pub unknown: usize,
 }
 
+/// A page of a PDF without a page map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AssignedPage {
+    pub number: usize,
+    pub comments: usize,
+    pub page: Option<ObjectId>,
+}
+
+impl std::fmt::Debug for PdfImport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PdfImport")
+            .field("pages", &self.pages)
+            .field("comments", &self.comments)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Two imports are the same when they would write the same: the file read is not compared.
+impl PartialEq for PdfImport {
+    fn eq(&self, o: &Self) -> bool {
+        self.pages == o.pages && self.comments == o.comments
+    }
+}
+
 impl AppState {
     /// Reads the comments of reviewed PDF `path` (PRJ-072) and counts what importing them
-    /// adds and overwrites.
+    /// adds and overwrites. The pages of a PDF without a page map are taken to be the
+    /// project's, in order, until the user assigns them otherwise.
     pub fn read_pdf_comments(&self, path: &std::path::Path) -> Result<PdfImport, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let comments = seized_io::pdf_comments::read(&bytes)?;
+        let reviewed = seized_io::pdf_comments::Reviewed::read(&bytes)?;
         let doc = &self.session().ok_or("no project is open")?.doc;
+        let pages = if reviewed.knows_its_pages() {
+            Vec::new()
+        } else {
+            let own = seized_core::page::pages(doc, &self.page_structure);
+            reviewed
+                .pages()
+                .into_iter()
+                .enumerate()
+                .map(|(n, p)| AssignedPage {
+                    number: p.number,
+                    comments: p.comments,
+                    page: own.get(n).map(|p| p.0.id),
+                })
+                .collect()
+        };
+        let mut p = PdfImport {
+            reviewed: std::sync::Arc::new(reviewed),
+            pages,
+            comments: Vec::new(),
+            new: 0,
+            overwritten: 0,
+            unknown: 0,
+        };
+        self.lay_out_pdf_comments(&mut p)?;
+        Ok(p)
+    }
+
+    /// Lays `p`'s comments on the pages assigned now and counts them anew.
+    pub fn lay_out_pdf_comments(&self, p: &mut PdfImport) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        p.comments = if p.reviewed.knows_its_pages() {
+            p.reviewed.mapped()
+        } else {
+            let sheets: Vec<Option<seized_io::pdf_comments::Sheet>> = p
+                .pages
+                .iter()
+                .map(|a| {
+                    let page = doc.get(a.page?)?;
+                    Some((page.id, seized_core::page::PageRef(page).sheet_mm(doc)))
+                })
+                .collect();
+            p.reviewed.over(&sheets)
+        };
         let known: std::collections::BTreeSet<&str> = cm::comments(doc)
             .into_iter()
             .map(|o| o.text(cm::PDF_ID_KEY))
             .filter(|t| !t.is_empty())
             .collect();
         let on_page = |c: &&seized_io::pdf_comments::PdfComment| doc.get(c.page).is_some();
-        let unknown = comments.iter().filter(|c| !on_page(c)).count();
-        let overwritten = comments
+        p.unknown = p.comments.iter().filter(|c| !on_page(c)).count();
+        p.overwritten = p
+            .comments
             .iter()
             .filter(on_page)
             .filter(|c| known.contains(c.pdf_id.as_str()))
             .count();
-        Ok(PdfImport {
-            new: comments.len() - unknown - overwritten,
-            overwritten,
-            unknown,
-            comments,
-        })
+        p.new = p.comments.len() - p.unknown - p.overwritten;
+        Ok(())
     }
 
     /// Imports `p`'s comments (PRJ-072) as one step: new ones on the layer of PDF comments,
@@ -536,8 +605,63 @@ impl AppState {
     }
 }
 
+/// The project page each PDF page with comments shows, for a PDF that does not say; true
+/// when one was changed.
+fn assign_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, pages: &mut [AssignedPage]) -> bool {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return false;
+    };
+    let own: Vec<(ObjectId, String)> = seized_core::page::pages(doc, &state.page_structure)
+        .into_iter()
+        .map(|p| (p.0.id, p.full_name(&state.page_structure)))
+        .collect();
+    let mut changed = false;
+    ui.label(i.tr("The PDF does not name the project pages it shows. Assign them:"));
+    egui::ScrollArea::vertical()
+        .max_height(240.0)
+        .show(ui, |ui| {
+            egui::Grid::new("pdf_comment_pages")
+                .num_columns(3)
+                .show(ui, |ui| {
+                    for h in ["PDF page", "Comments", "Page"] {
+                        ui.strong(i.tr(h));
+                    }
+                    ui.end_row();
+                    for a in pages.iter_mut().filter(|a| a.comments > 0) {
+                        let l = ui.label(a.number.to_string());
+                        ui.label(a.comments.to_string());
+                        let none = i.tr("Do not import");
+                        let shown = own
+                            .iter()
+                            .find(|(id, _)| Some(*id) == a.page)
+                            .map_or(none, |(_, n)| n.as_str());
+                        egui::ComboBox::from_id_salt(("pdf_page", a.number))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                changed |= ui.selectable_value(&mut a.page, None, none).changed();
+                                for (id, name) in &own {
+                                    changed |=
+                                        ui.selectable_value(&mut a.page, Some(*id), name).changed();
+                                }
+                            })
+                            .response
+                            .labelled_by(l.id);
+                        ui.end_row();
+                    }
+                });
+        });
+    ui.separator();
+    changed
+}
+
 /// The confirmation of a PDF comment import; returns true when it closes.
 pub fn import_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, p: &mut PdfImport) -> bool {
+    if p.pages.iter().any(|a| a.comments > 0) && assign_ui(state, ui, i, &mut p.pages) {
+        if let Err(e) = state.lay_out_pdf_comments(p) {
+            state.status = e;
+            return true;
+        }
+    }
     ui.label(format!("{} {}", i.tr("New comments:"), p.new));
     ui.label(format!(
         "{} {}",
@@ -760,6 +884,7 @@ const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
 /// under them) and the unplaced ones, or a list.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
+    crate::filter_ui::nav_selector(state, ui, crate::filter_ui::NavList::Comments);
     let rows = state.comment_rows();
     let mut ask: Option<Ask> = None;
     ui.horizontal(|ui| {
@@ -769,8 +894,15 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             .labelled_by(l.id);
     });
     let find = state.comments_nav.find.to_lowercase();
+    let passes = |r: &Row| {
+        state
+            .session()
+            .and_then(|s| s.doc.get(r.id))
+            .is_some_and(|o| state.nav_passes(crate::filter_ui::NavList::Comments, o))
+    };
     let shown: Vec<&Row> = rows
         .iter()
+        .filter(|r| passes(r))
         .filter(|r| {
             find.is_empty()
                 || r.text.to_lowercase().contains(&find)
@@ -1127,5 +1259,76 @@ mod tests {
         assert_eq!((p.new, p.overwritten), (0, 3));
         s.import_pdf_comments(&p).unwrap();
         assert_eq!(s.comment_rows().len(), 3, "overwritten, not added");
+    }
+
+    #[test]
+    fn comments_of_a_foreign_pdf_go_to_the_pages_assigned_and_the_filter_limits_the_list() {
+        // PRJ-072: a PDF of another program names no project pages: its pages are the
+        // project's in order until assigned otherwise. PRJ-074: a filter scheme limits the
+        // navigator by status and placement.
+        use lopdf::{Object, dictionary};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let [first, second] = ["1", "2"].map(|n| {
+            s.create_page(n, seized_core::PageType::SchematicMultiLine, "", "", "")
+                .unwrap()
+        });
+        let mut doc = lopdf::Document::with_version("1.7");
+        let tree = doc.new_object_id();
+        let note = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Text",
+            "Rect" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            "Contents" => lopdf::text_string("Why?"),
+            "NM" => lopdf::text_string("n"),
+        });
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => tree,
+            "MediaBox" => vec![0.into(), 0.into(), 842.into(), 595.into()],
+            "Annots" => vec![Object::Reference(note)],
+        });
+        doc.objects.insert(
+            tree,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+            }),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        doc.trailer.set("Root", root);
+        let file = tmp.path().join("other.pdf");
+        doc.save(&file).unwrap();
+        let mut p = s.read_pdf_comments(&file).unwrap();
+        assert_eq!((p.new, p.pages.len()), (1, 1));
+        assert_eq!(p.pages[0].page, Some(first));
+        p.pages[0].page = Some(second);
+        s.lay_out_pdf_comments(&mut p).unwrap();
+        assert_eq!(s.import_pdf_comments(&p).unwrap(), 1);
+        assert_eq!(s.comment_rows()[0].page, Some(second));
+        p.pages[0].page = None;
+        s.lay_out_pdf_comments(&mut p).unwrap();
+        assert!(p.comments.is_empty(), "not imported");
+
+        use crate::filter_ui::NavList;
+        use seized_core::filter::{Criterion, Filter, Operator, Row as FilterRow};
+        let passing = |s: &mut AppState, key: &str, value: &str| {
+            let f = Filter {
+                rows: vec![FilterRow::Criterion(Criterion {
+                    active: true,
+                    ..Criterion::new(key, Operator::Equal, value)
+                })],
+            };
+            s.nav_filters.get_mut(&NavList::Comments).unwrap().active = Some(("F".into(), f));
+            let doc = &s.session().unwrap().doc;
+            cm::comments(doc)
+                .into_iter()
+                .filter(|o| s.nav_passes(NavList::Comments, o))
+                .count()
+        };
+        let name = s.comment_rows()[0].page_name.clone();
+        assert_eq!(
+            passing(&mut s, seized_core::derived::PAGE_NAME_FULL_KEY, &name),
+            1
+        );
+        assert_eq!(passing(&mut s, cm::STATUS_KEY, "Accepted"), 0);
     }
 }
