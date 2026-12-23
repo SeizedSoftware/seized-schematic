@@ -833,7 +833,7 @@ pub struct AppState {
     /// Work temporarily in the entire project, past the working section (PRJ-077).
     pub section_entire: bool,
     /// The pages of the user's working section while one limits them (ADR-0098).
-    pub section_pages_cache: Option<std::collections::BTreeSet<ObjectId>>,
+    pub section_cache: Option<std::collections::BTreeSet<ObjectId>>,
     /// Automated processing schemes (AUTO-003, ADR-0094).
     pub automation_schemes: SchemeSet,
     pub cleanup_schemes: SchemeSet,
@@ -1403,7 +1403,7 @@ impl AppState {
             external_edit_schemes: seized_core::external_edit::default_schemes(),
             external_editor: None,
             section_entire: false,
-            section_pages_cache: None,
+            section_cache: None,
             automation_schemes: seized_core::automated::default_schemes(),
             cleanup_schemes: seized_core::cleanup::default_schemes(),
             list_columns: crate::navigator::default_column_schemes(),

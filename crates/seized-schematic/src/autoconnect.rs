@@ -129,9 +129,19 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
-        let scope = (!regenerate).then(|| self.update_scope());
+        // PRJ-076: in a working section the update covers the section's pages, and never the
+        // whole project.
+        let scope = match (&self.section_cache, regenerate) {
+            (None, true) => None,
+            (None, false) => Some(self.update_scope()),
+            (Some(section), true) => Some(section.clone()),
+            (Some(section), false) => {
+                Some(self.update_scope().intersection(section).copied().collect())
+            }
+        };
         // CON-050: potentials are assigned only by an update of the whole project.
-        let project_wide = regenerate || self.settings.bool(connection::UPDATE_PROJECT_SETTING);
+        let project_wide = self.section_cache.is_none()
+            && (regenerate || self.settings.bool(connection::UPDATE_PROJECT_SETTING));
         let unplaced = self.unplaced_in_scope(regenerate);
         let p = self.project.as_mut().ok_or("no project is open")?;
         let s = &mut p.session;
@@ -196,7 +206,10 @@ impl AppState {
         let Some(page) = self.selected_page else {
             return;
         };
-        if !self.settings.bool(connection::AUTO_UPDATE_SETTING) || !self.can_edit() {
+        if !self.settings.bool(connection::AUTO_UPDATE_SETTING)
+            || !self.can_edit()
+            || !self.in_section(page)
+        {
             return;
         }
         let Some(p) = self.project.as_mut() else {

@@ -5428,6 +5428,21 @@ impl PropertyRegistry {
                     .category("Geometry"),
             );
         }
+        // PRJ-079, PRJ-080: what the catalogue defines for functions and pages only.
+        {
+            use crate::working_section as ws;
+            r.define(
+                crate::interruption::CLASS,
+                PropertyDef::new(crate::xref::EXTERNAL_KEY, "Cross reference external", Text)
+                    .category("Data"),
+            );
+            for c in [crate::layout_space::CLASS, crate::segments::CLASS] {
+                r.define(
+                    c,
+                    PropertyDef::new(ws::NUMBER_KEY, "Subproject number", Text).category("Data"),
+                );
+            }
+        }
         // DEV-062/067: change protection's sources and its lifting, on everything that can be
         // protected; the indicators are derived (ADR-0034).
         {

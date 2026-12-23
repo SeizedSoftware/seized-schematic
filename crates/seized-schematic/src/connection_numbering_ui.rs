@@ -185,11 +185,33 @@ impl AppState {
         Ok((scheme, cn::Connections::of(doc, &self.page_structure)))
     }
 
+    /// The pages the dialog's command covers: the chosen ones, or all; in a working section
+    /// those of the section (PRJ-076). A connection belongs to a section when one of its
+    /// ends does.
+    fn numbering_pages(&self, d: &RunDialog) -> Vec<ObjectId> {
+        match &self.section_cache {
+            Some(scope) if d.pages.is_empty() => scope.iter().copied().collect(),
+            Some(scope) => d
+                .pages
+                .iter()
+                .copied()
+                .filter(|p| scope.contains(p))
+                .collect(),
+            None => d.pages.clone(),
+        }
+    }
+
     /// The preview of designating (NUM-016, NUM-017).
     pub fn connection_proposals(&mut self, d: &RunDialog) -> Result<Vec<cn::Proposal>, String> {
         let (scheme, all) = self.numbering_input(d)?;
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let items = cn::selection(doc, &all, &d.pages, &d.connections, &scheme.filter);
+        let items = cn::selection(
+            doc,
+            &all,
+            &self.numbering_pages(d),
+            &d.connections,
+            &scheme.filter,
+        );
         Ok(cn::designate(
             doc,
             &all,
@@ -220,7 +242,13 @@ impl AppState {
             self.numbering_input(d)?
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let items = cn::selection(doc, &all, &d.pages, &d.connections, &scheme.filter);
+        let items = cn::selection(
+            doc,
+            &all,
+            &self.numbering_pages(d),
+            &d.connections,
+            &scheme.filter,
+        );
         let (changes, messages, summary) = match d.command {
             Command::Place => {
                 let p = cn::place(doc, &all, &items, &scheme);
@@ -252,6 +280,8 @@ impl AppState {
                 (c, Vec::new(), format!("{n} change(s)"))
             }
         };
+        // Definition points of a connection that leads out of the working section.
+        let changes = self.within_section(changes);
         for m in messages {
             self.report_error(m);
         }

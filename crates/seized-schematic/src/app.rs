@@ -2424,7 +2424,12 @@ impl egui_stack::TabViewer for DockViewer<'_> {
             )
             .into();
         }
-        self.state.i18n.tr(tab.title()).into()
+        let title = self.state.i18n.tr(tab.title()).to_string();
+        if tab.is_navigator() {
+            self.state.section_title(title).into()
+        } else {
+            title.into()
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {

@@ -636,31 +636,24 @@ fn touches_user_properties(doc: &Document, applied: &[Change], inverse: &[Change
     })
 }
 
-/// Refuses `changes` touching an object on a page outside `scope` (ADR-0098: an object on
-/// no page, or a new one, is outside no section).
+/// Refuses `changes` touching an object on a page, in a layout space or below a segment
+/// outside `scope` (ADR-0098: an object of none of them, or a new one, is outside no
+/// section).
 fn out_of_scope(
     doc: &Document,
     scope: &std::collections::BTreeSet<ObjectId>,
     changes: &[Change],
 ) -> Result<(), String> {
-    for c in changes {
-        let start = match c {
+    let outside = |c: &Change| {
+        let at = match c {
             Change::Insert(o) => o.parent,
             other => Some(other.target()),
         };
-        let mut id = start;
-        for _ in 0..64 {
-            let Some(o) = id.and_then(|i| doc.get(i)) else {
-                break;
-            };
-            if o.class == crate::props::class::PAGE {
-                if !scope.contains(&o.id) {
-                    return Err("The change is outside your working section".into());
-                }
-                break;
-            }
-            id = o.parent;
-        }
+        at.and_then(|id| crate::working_section::member_of(doc, id))
+            .is_some_and(|m| !scope.contains(&m))
+    };
+    if changes.iter().any(outside) {
+        return Err("The change is outside your working section".into());
     }
     Ok(())
 }

@@ -1946,6 +1946,23 @@ fn designation_sets(state: &AppState, id: ObjectId, sets: &[Vec<String>]) -> Vec
     seized_core::adoption::chain_sets(sets, &used, mine.len())
 }
 
+/// What object `id` of a subproject refers to in the original project (PRJ-079), as a row
+/// of a properties grid; no row for any other object.
+pub fn external_reference_row(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId) {
+    let text = state
+        .session()
+        .and_then(|s| s.doc.get(id))
+        .map(|o| o.text(seized_core::xref::EXTERNAL_KEY))
+        .unwrap_or_default();
+    if !text.is_empty() {
+        ui.label(i.tr("External cross-reference"));
+        ui.label(text).on_hover_text(i.tr(
+            "In the project this one is a subproject of; @ stands for a reference of this project",
+        ));
+        ui.end_row();
+    }
+}
+
 /// A field of one line per connection point, with a menu of the definition's recommended
 /// sets (FUN-006).
 fn per_point_field(
@@ -2205,6 +2222,7 @@ pub fn dialog_ui(
                     )
                     .labelled_by(l.id);
                     ui.end_row();
+                    external_reference_row(state, ui, i, d.id);
                     let l = ui.label(i.tr("Cross-reference display"));
                     egui::ComboBox::from_id_salt("xref_display")
                         .selected_text(i.tr(d.xref_display.label()))

@@ -204,7 +204,7 @@ impl AppState {
                 .map(|p| p.id)
                 .collect::<BTreeSet<_>>()
         });
-        let section = self.section_scope();
+        let section = self.section_cache.clone();
         let fmt = self.display_format();
         Ok(move |doc: &Document, o: &Object| {
             let mut at = Some(o);

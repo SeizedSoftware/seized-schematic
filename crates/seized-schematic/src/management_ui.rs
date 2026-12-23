@@ -22,8 +22,8 @@ pub struct ManagementUi {
     /// Text of the Rename field and the Move target field.
     pub rename: String,
     pub move_target: String,
-    /// A rename onto an existing project, waiting for confirmation (PRJ-018).
-    pub confirm_overwrite: Option<(PathBuf, String)>,
+    /// An operation waiting for confirmation, and why it asks (PRJ-018, PRJ-079).
+    pub confirm: Option<(Operation, String)>,
     pub message: Option<String>,
     /// Edit mode (PRJ-024): the selected project's text properties being edited.
     pub editing: Option<BTreeMap<String, String>>,
@@ -31,6 +31,66 @@ pub struct ManagementUi {
     pub tab: Tab,
     /// The selected project's data, read for the Statistics and Status tabs.
     pub loaded: Option<Loaded>,
+}
+
+/// What project management does to project files (PRJ-018).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Operation {
+    /// The project and its new name; `overwrite` replaces the project having it.
+    Rename {
+        path: PathBuf,
+        name: String,
+        overwrite: bool,
+    },
+    Move {
+        paths: Vec<PathBuf>,
+        target: PathBuf,
+    },
+    Delete(Vec<PathBuf>),
+}
+
+impl Operation {
+    fn paths(&self) -> &[PathBuf] {
+        match self {
+            Operation::Rename { path, .. } => std::slice::from_ref(path),
+            Operation::Move { paths, .. } | Operation::Delete(paths) => paths,
+        }
+    }
+
+    /// The button going on with it.
+    fn go_on(&self) -> &'static str {
+        match self {
+            Operation::Rename {
+                overwrite: true, ..
+            } => "Replace",
+            Operation::Rename { .. } => "Rename",
+            Operation::Move { .. } => "Move",
+            Operation::Delete(_) => "Delete",
+        }
+    }
+}
+
+/// Whether the project at `path` is a subproject, or has subprojects filed off: renamed,
+/// moved or deleted, the two would no longer find each other (PRJ-079).
+fn has_subproject_link(path: &Path) -> bool {
+    use seized_core::working_section as ws;
+    let Ok(db) = seized_store::ProjectDb::open(
+        &project_file::data_dir_of(path).join(project_file::DB_FILE),
+        true,
+    ) else {
+        return false;
+    };
+    let layer = seized_store::settings_store::read_project_layer(&db);
+    let sections = layer
+        .get(ws::SETTING)
+        .and_then(seized_core::value::Value::as_text)
+        .map(ws::Sections::from_text)
+        .unwrap_or_default();
+    sections.sections.iter().any(|s| s.subproject > 0)
+        || db.load().is_ok_and(|doc| {
+            doc.of_class(seized_core::props::class::PROJECT)
+                .any(|p| !p.text(crate::subprojects_ui::SUBPROJECT_OF_KEY).is_empty())
+        })
 }
 
 /// The tabs of a selected project (PRJ-024, PRJ-025, PRJ-036, PRJ-038).
@@ -656,8 +716,7 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             .on_hover_text(i.tr("Move the selected projects to the trash"))
             .clicked()
         {
-            result = state.management_delete(&selected);
-            m.selected.clear();
+            result = start(state, i, m, Operation::Delete(selected.clone()));
         }
         if ui
             .add_enabled(
@@ -736,17 +795,12 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             .clicked()
             && let Some(p) = &one
         {
-            match state.management_rename(p, &m.rename, false) {
-                Ok(new) => {
-                    m.selected = BTreeSet::from([new]);
-                    m.rename.clear();
-                }
-                // PRJ-018: renaming onto an existing project asks first.
-                Err(ProjectError::Exists(_)) => {
-                    m.confirm_overwrite = Some((p.clone(), m.rename.trim().to_string()));
-                }
-                Err(e) => result = Err(e.to_string()),
-            }
+            let op = Operation::Rename {
+                path: p.clone(),
+                name: m.rename.trim().to_string(),
+                overwrite: false,
+            };
+            result = start(state, i, m, op);
         }
         ui.separator();
         let l = ui.label(i.tr("Move to"));
@@ -764,36 +818,84 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             )
             .clicked()
         {
-            result = state.management_move(&selected, Path::new(m.move_target.trim()));
-            m.selected.clear();
+            let op = Operation::Move {
+                paths: selected.clone(),
+                target: PathBuf::from(m.move_target.trim()),
+            };
+            result = start(state, i, m, op);
         }
     });
-    if let Some((path, name)) = m.confirm_overwrite.clone() {
-        ui.horizontal(|ui| {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                format!(
-                    "{} {name}. {}",
-                    i.tr("A project exists named"),
-                    i.tr("Replace it (it goes to the trash)?")
-                ),
-            );
-            if ui.button(i.tr("Replace")).clicked() {
-                match state.management_rename(&path, &name, true) {
-                    Ok(new) => {
-                        m.selected = BTreeSet::from([new]);
-                        m.rename.clear();
-                    }
-                    Err(e) => result = Err(e.to_string()),
-                }
-                m.confirm_overwrite = None;
+    if let Some((op, why)) = m.confirm.clone() {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, why);
+            if ui.button(i.tr(op.go_on())).clicked() {
+                m.confirm = None;
+                result = run(state, i, m, op);
             }
             if ui.button(i.tr("Cancel")).clicked() {
-                m.confirm_overwrite = None;
+                m.confirm = None;
             }
         });
     }
     m.message = result.err();
+}
+
+/// Runs `op`, asking first when it takes a subproject or its original apart (PRJ-079).
+fn start(
+    state: &mut AppState,
+    i: &I18n,
+    m: &mut ManagementUi,
+    op: Operation,
+) -> Result<(), String> {
+    if let Some(p) = op.paths().iter().find(|p| has_subproject_link(p)) {
+        let name = p.file_stem().unwrap_or_default().to_string_lossy();
+        let why = i.tr(
+            "is a subproject or has subprojects filed off. Renamed, moved or deleted, it can no longer be stored back.",
+        );
+        m.confirm = Some((op.clone(), format!("{name} {why}")));
+        return Ok(());
+    }
+    run(state, i, m, op)
+}
+
+fn run(state: &mut AppState, i: &I18n, m: &mut ManagementUi, op: Operation) -> Result<(), String> {
+    match op {
+        Operation::Rename {
+            path,
+            name,
+            overwrite,
+        } => match state.management_rename(&path, &name, overwrite) {
+            Ok(new) => {
+                m.selected = BTreeSet::from([new]);
+                m.rename.clear();
+                Ok(())
+            }
+            // PRJ-018: renaming onto an existing project asks first.
+            Err(ProjectError::Exists(_)) if !overwrite => {
+                let why = format!(
+                    "{} {name}. {}",
+                    i.tr("A project exists named"),
+                    i.tr("Replace it (it goes to the trash)?")
+                );
+                let op = Operation::Rename {
+                    path,
+                    name,
+                    overwrite: true,
+                };
+                m.confirm = Some((op, why));
+                Ok(())
+            }
+            Err(e) => Err(e.to_string()),
+        },
+        Operation::Move { paths, target } => {
+            m.selected.clear();
+            state.management_move(&paths, &target)
+        }
+        Operation::Delete(paths) => {
+            m.selected.clear();
+            state.management_delete(&paths)
+        }
+    }
 }
 
 fn project_tree(

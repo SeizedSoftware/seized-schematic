@@ -530,6 +530,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
                     ui.label("");
                     ui.checkbox(&mut d.all_references, i.tr("Display all cross-references"));
                     ui.end_row();
+                    crate::component_ui::external_reference_row(state, ui, i, d.id);
                 });
             // CON-019: the names in use; a choice takes the name (and the first point's
             // description); a single point chosen in the tree gives its editable data.

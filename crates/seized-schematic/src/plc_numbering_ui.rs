@@ -97,6 +97,7 @@ impl AppState {
         doc.of_class(seized_core::function::CLASS)
             .map(|o| o.id)
             .filter(io)
+            .filter(|id| self.in_section(*id))
             .collect()
     }
 

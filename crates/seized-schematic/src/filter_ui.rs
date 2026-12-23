@@ -256,6 +256,24 @@ pub struct FilterDialog {
     pub message: Option<String>,
     /// The find field of the criteria tree (UI-024).
     pub find: String,
+    /// The scheme becomes the navigator's filter when saved; not while a working section's
+    /// criteria are edited (PRJ-077).
+    pub activate: bool,
+}
+
+impl FilterDialog {
+    /// The dialog editing filter scheme `scheme` of `target`.
+    fn new(target: FilterTarget, scheme: String, filter: Filter) -> Self {
+        FilterDialog {
+            target,
+            scheme,
+            filter,
+            name: String::new(),
+            message: None,
+            find: String::new(),
+            activate: true,
+        }
+    }
 }
 
 /// A property offered as a criterion, under its group in the criteria tree (UI-024).
@@ -855,15 +873,28 @@ pub fn apply_selector(state: &mut AppState, target: FilterTarget, out: SelectorO
                 .unwrap_or_default();
             (name, f)
         });
-        state.filter_dialog = Some(FilterDialog {
-            target,
-            scheme,
-            filter,
-            name: String::new(),
-            message: None,
-            find: String::new(),
-        });
+        state.filter_dialog = Some(FilterDialog::new(target, scheme, filter));
     }
+}
+
+/// Opens the filter dialog on the page filter scheme of a working section (PRJ-077), the
+/// default one while `scheme` names none, leaving the active filter alone.
+pub fn edit_section_scheme(state: &mut AppState, scheme: &str) {
+    let schemes = &state.page_filter.schemes;
+    let name = if schemes.get(scheme).is_some() {
+        scheme
+    } else {
+        seized_core::scheme::DEFAULT_SCHEME
+    };
+    let filter = schemes
+        .get(name)
+        .and_then(|s| Filter::from_values(&s.values).ok())
+        .unwrap_or_default();
+    let d = FilterDialog::new(FilterTarget::Pages, name.to_string(), filter);
+    state.filter_dialog = Some(FilterDialog {
+        activate: false,
+        ..d
+    });
 }
 
 /// The filter dialog (UI-024): scheme toolbar, the rows, OK/Apply/Cancel.
@@ -944,6 +975,9 @@ fn save_and_activate(state: &mut AppState, d: &FilterDialog) -> Result<(), Strin
         return Err("Shipped filters cannot be changed: enter a name and click New.".into());
     }
     state.save_filter(d.target, &d.scheme, &d.filter)?;
+    if !d.activate {
+        return Ok(());
+    }
     state.activate_filter(d.target, Some(&d.scheme))
 }
 
