@@ -212,7 +212,7 @@ fn create_parts(file: &Path) -> Result<(), String> {
 
 /// An application state that keeps to folder `work`, with the delivered settings: the
 /// content does not depend on the user's, and names the program as its creator.
-fn state_in(work: &Path) -> AppState {
+pub(crate) fn state_in(work: &Path) -> AppState {
     let env = FixedEnv {
         user: seized_core::APP_NAME.into(),
         host: String::new(),
@@ -224,7 +224,7 @@ fn state_in(work: &Path) -> AppState {
 }
 
 /// Adds library `name` to the project unless it is there.
-fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
+pub(crate) fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
     use seized_core::project_symbols as ps;
     let p = s.project.as_mut().ok_or("no project is open")?;
     if ps::libraries(&p.session.doc).iter().any(|l| l.name == name) {
@@ -238,7 +238,7 @@ fn need_library(s: &mut AppState, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn draw(s: &mut AppState, page: ObjectId, d: &Drawing<'_>) -> Result<(), String> {
+pub(crate) fn draw(s: &mut AppState, page: ObjectId, d: &Drawing<'_>) -> Result<(), String> {
     let completion = s.completion();
     let p = s.project.as_mut().ok_or("no project is open")?;
     d.draw(&mut p.session, page, &completion)
@@ -293,7 +293,7 @@ fn write_macros(
     Ok(())
 }
 
-fn representation(page: PageType) -> seized_core::function::Representation {
+pub(crate) fn representation(page: PageType) -> seized_core::function::Representation {
     use seized_core::function::Representation as R;
     match page {
         PageType::FluidSchematic => R::FluidPower,

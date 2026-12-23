@@ -1,0 +1,3 @@
+Symbol;Address;Type;Comment
+(*{LOOP:s|mroot.rmos('T_Schematic.Sensor')}*)(*{s.$DT}*);(*{s.$IP}*);BOOL;(*{s.$Functiontext}*)
+(*{END_LOOP}*)
