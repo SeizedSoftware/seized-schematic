@@ -794,6 +794,18 @@ impl SeizedSchematicApp {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        // PART-003: what parts management opened works on its database.
+        let managing = self
+            .state
+            .parts_management_dialog()
+            .then(|| self.state.enter_parts_management());
+        self.show_dialogs(ctx);
+        if let Some(turn) = managing {
+            self.state.leave_parts_management(turn);
+        }
+    }
+
+    fn show_dialogs(&mut self, ctx: &egui::Context) {
         crate::config_files_ui::command_browser(&mut self.state, ctx);
         crate::part_request_ui::window(&mut self.state, ctx);
         crate::updates_ui::show(&mut self.state, ctx);
@@ -1084,7 +1096,7 @@ impl SeizedSchematicApp {
                 Dialog::ConfirmUpgrade { path, mode } => {
                     ui.set_max_width(420.0);
                     ui.label(i.tr(
-                        "The project was made by an older version. Import it? Its old database is kept beside it; afterwards older versions cannot open it.",
+                        "The project was made by an older version. Import it? It is backed up into its directory first; afterwards older versions cannot open it.",
                     ));
                     match ok_cancel(ui, &i, "Import") {
                         Some(true) => {
@@ -2931,7 +2943,13 @@ impl eframe::App for SeizedSchematicApp {
         crate::cloud_parts::prompt(&mut self.state, &ctx);
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
-        crate::catalog_ui::window(&mut self.state, &ctx);
+        // PART-003: what the portal imports goes where it was opened from.
+        if self.state.parts_editor.is_some() {
+            self.state
+                .in_parts_management(|s| crate::catalog_ui::window(s, &ctx));
+        } else {
+            crate::catalog_ui::window(&mut self.state, &ctx);
+        }
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
@@ -2960,11 +2978,23 @@ impl eframe::App for SeizedSchematicApp {
         crate::table_edit_ui::window(&mut self.state, &ctx);
         crate::format_editor::window(&mut self.state, &ctx);
         crate::format_editor::table_window(&mut self.state, &ctx);
-        crate::user_props_ui::window(&mut self.state, &ctx);
+        let state = &mut self.state;
+        if state
+            .user_props
+            .as_ref()
+            .is_some_and(|d| d.target == crate::property_panel::GridDoc::Parts)
+        {
+            state.in_parts_management(|s| crate::user_props_ui::window(s, &ctx));
+        } else {
+            crate::user_props_ui::window(state, &ctx);
+        }
         crate::protection_ui::window(&mut self.state, &ctx);
         crate::nav_list::window(&mut self.state, &ctx);
         crate::management_ui::show(&mut self.state, &ctx);
-        crate::parts_editor::show(&mut self.state, &ctx);
+        let state = &mut self.state;
+        if state.in_parts_management(|s| crate::parts_editor::show(s, &ctx)) {
+            crate::parts_editor::offer_sync(state);
+        }
         crate::property_panel::config_window(&mut self.state, &ctx, &mut self.prop_cfg_name);
         startup_windows(&mut self.state, &ctx);
         if let Some((id, args)) = self.state.pending_action.take() {

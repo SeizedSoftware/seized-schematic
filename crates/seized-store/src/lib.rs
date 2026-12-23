@@ -229,6 +229,31 @@ impl ProjectDb {
         Self::init(conn, true, true)
     }
 
+    /// Opens a package (a basic project or back-up) of this or an older schema without
+    /// upgrading it: the archive of a project not upgraded yet keeps its schema (NEWS-022),
+    /// and its files are the package's own table. One of a newer schema is refused.
+    pub(crate) fn open_package(path: &Path, read_only: bool) -> Result<Self> {
+        let found = Self::schema_version_at(path)?;
+        if found > SCHEMA_VERSION {
+            return Err(StoreError::TooNew {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if read_only {
+            return Self::open_as_is(path);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Ok(Self {
+            conn,
+            read_only: false,
+            shared: None,
+        })
+    }
+
     /// An in-memory database (tests, scratch projects).
     pub fn in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?, false, false)
