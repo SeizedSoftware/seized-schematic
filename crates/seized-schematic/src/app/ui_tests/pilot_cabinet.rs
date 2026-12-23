@@ -885,8 +885,9 @@ fn mount_and_wire(h: &mut Checked) {
     // from the left, X1 at 142.5 and X2 at 247.5.
     let upper_to_middle = 800.0 - 520.0;
     let upper_to_lower = 800.0 - 240.0;
-    // Q1, Q2, X1 and X2 are 90 mm high and K1 80 mm; all stand 85 mm from the centre line
-    // below them, as their top points do from the one above, 95 mm at K1.
+    // The rails hold the devices by their middle, 140 mm from the centre lines above and
+    // below: Q1, Q2, X1 and X2, 90 mm high, are 85 mm from both, points included, and K1,
+    // 80 mm high, 90 mm.
     let expected = [
         (
             ("-Q1", "-X1"),
@@ -905,16 +906,16 @@ fn mount_and_wire(h: &mut Checked) {
         // Top of K1 to the bottom of Q2.
         (
             ("-K1", "-Q2"),
-            [95.0 + 17.5 + 221.5 + upper_to_middle + 166.5 + 20.0 + 85.0; 3],
+            [90.0 + 17.5 + 221.5 + upper_to_middle + 166.5 + 20.0 + 85.0; 3],
         ),
         (
             ("-K1", "-X2"),
             [
                 // Bottom of K1 along the middle duct to the top of X2, twice; round the
                 // upright one to its bottom.
-                85.0 + 17.5 + 14.0 + 12.5 + 85.0,
-                85.0 + 17.5 + 14.0 + 12.5 + 85.0,
-                85.0 + 17.5 + 221.5 + upper_to_middle + 207.5 + 12.5 + 85.0,
+                90.0 + 17.5 + 14.0 + 12.5 + 85.0,
+                90.0 + 17.5 + 14.0 + 12.5 + 85.0,
+                90.0 + 17.5 + 221.5 + upper_to_middle + 207.5 + 12.5 + 85.0,
             ],
         ),
     ];
