@@ -70,7 +70,6 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 {cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden.
 
 <a id="harness-display"></a>
-<!-- help: #harness_display_configurations -->
 ### Das Aussehen der Zeichnungen festlegen
 
 {cmd:harness.display_configurations} enthält die Darstellungskonfigurationen des Projekts. Eine Konfiguration legt fest, wie jede Art von Objekt in Nagelbrettern und Kabelzeichnungen aussieht.
