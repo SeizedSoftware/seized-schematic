@@ -52,14 +52,7 @@ fn number(o: &Object, key: &str) -> Option<f64> {
 /// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
 /// asks for them.
 pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    let r = crate::part_reference::references(doc, f)
-        .into_iter()
-        .next()?;
-    let part = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )?;
+    let part = p3::part_of(doc, doc.get(f)?)?;
     let dims = (
         number(part, crate::part_data::WIDTH_KEY)?,
         number(part, crate::part_data::HEIGHT_KEY)?,
@@ -287,7 +280,7 @@ pub fn shown_label(
     }
     if on("part_number") {
         parts.extend(
-            crate::part_reference::references(doc, o.id)
+            crate::part_reference::references(doc, p3::part_holder(doc, o).id)
                 .iter()
                 .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string()),
         );
