@@ -324,7 +324,7 @@ pub fn delivered() -> &'static [Form] {
                 form
             })
             .collect();
-        // The columns are where functional placing puts the texts (`sequence::Kind`).
+        // The columns are where functional placing puts the texts (`sequence::library`).
         let (dt, text) = (
             crate::derived::DT_FULL_KEY,
             crate::function::FUNCTION_TEXT_KEY,

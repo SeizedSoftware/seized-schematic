@@ -11,6 +11,7 @@ use seized_core::page::PageRef;
 use seized_core::report::{self, Output};
 use seized_core::report_template;
 use seized_core::value::Value;
+use seized_geom::Point;
 
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -90,6 +91,11 @@ pub struct ReportsDialog {
     /// whether devices already reported are hidden.
     pub panel: Option<ObjectId>,
     pub hide_reported: bool,
+    /// The new report is placed by hand on the page being edited (RPT-023), as a wiring
+    /// diagram whose devices come from a mounting panel must be (RPT-026).
+    pub manual_placement: bool,
+    /// RPT-026: the prompt offering that, open for the panel chosen without it.
+    pub ask_manual: bool,
 }
 
 impl AppState {
@@ -204,6 +210,55 @@ impl AppState {
                 });
         }
         self.report_form(&name)
+    }
+
+    /// Hangs `reports` on the cursor, one after the other (RPT-017, GED-082), each as the
+    /// outline of its form; every click generates one there.
+    pub fn start_placing_reports(&mut self, reports: Vec<NewReport>) -> Result<(), String> {
+        let Some(n) = reports.first() else {
+            return Ok(());
+        };
+        let form = self.form_to_place(n)?;
+        // The area its rows fill, below and beside the origin.
+        let mut outline = form.graphics.shapes.clone();
+        outline.push(seized_geom::Shape::Rectangle {
+            corner: form.origin,
+            width: form.column_width * f64::from(form.columns),
+            height: -form.row_height * f64::from(form.rows),
+            angle: 0.0,
+        });
+        // A form is drawn as on its page, so its content is far from the page's corner.
+        let to_cursor = seized_geom::Transform::translate(Point::ORIGIN - form.top_left());
+        let outline = outline.iter().map(|s| s.transform(&to_cursor)).collect();
+        self.start_tool(crate::tools::Tool::PlaceReport { reports, outline });
+        Ok(())
+    }
+
+    fn form_to_place(&mut self, n: &NewReport) -> Result<Form, String> {
+        match n.form.as_deref().filter(|f| !f.is_empty()) {
+            Some(name) => self.report_form(name),
+            None => self.form_for(&n.report_type, None),
+        }
+    }
+
+    /// Generates the first of the `reports` on the cursor with its form's top left at `at`
+    /// on `page`; the next one then hangs there, or the command ends (RPT-017).
+    pub(crate) fn place_report(
+        &mut self,
+        page: ObjectId,
+        at: Point,
+        mut reports: Vec<NewReport>,
+    ) -> Result<(), String> {
+        self.tools.cancel();
+        if reports.is_empty() {
+            return Ok(());
+        }
+        let mut n = reports.remove(0);
+        let current = n.embedded.is_some_and(|(_, _, c)| c);
+        let to = Point::ORIGIN + (at - self.form_to_place(&n)?.top_left());
+        n.embedded = Some((page, to, current));
+        self.generate_report(&n)?;
+        self.start_placing_reports(reports)
     }
 
     fn report_stamp(&self) -> report::Stamp {
@@ -1117,6 +1172,8 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
         available,
         panel,
         hide_reported,
+        manual_placement,
+        ask_manual,
         ..
     } = d
     else {
@@ -1302,6 +1359,7 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
                 && !panels.is_empty()
             {
                 let l = ui.label(i.tr("Mounting panel"));
+                let mut select = false;
                 ui.horizontal(|ui| {
                     let shown = panel
                         .and_then(|p| panels.iter().find(|(id, _)| *id == p))
@@ -1323,18 +1381,40 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
                             egui::Button::new(i.tr("Select from panel")),
                         )
                         .clicked()
-                        && let Some(p) = *panel
                     {
-                        match state.panel_report_devices(&n.report_type, p, *hide_reported) {
-                            Ok(v) => {
-                                n.settings.selection = v.clone();
-                                *available = Some((n.report_type.clone(), v));
-                            }
-                            Err(e) => state.status = e,
-                        }
+                        select = *manual_placement;
+                        *ask_manual = !*manual_placement;
                     }
                 });
                 ui.end_row();
+                if *ask_manual {
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        ui.label(i.tr(
+                            "A mounting panel's devices need manual placement and manual selection. Switch both on?",
+                        ));
+                        ui.horizontal(|ui| {
+                            if ui.button(i.tr("Yes")).clicked() {
+                                *manual_placement = true;
+                                *ask_manual = false;
+                                select = true;
+                            }
+                            if ui.button(i.tr("No")).clicked() {
+                                *ask_manual = false;
+                            }
+                        });
+                    });
+                    ui.end_row();
+                }
+                if select && let Some(p) = *panel {
+                    match state.panel_report_devices(&n.report_type, p, *hide_reported) {
+                        Ok(v) => {
+                            n.settings.selection = v.clone();
+                            *available = Some((n.report_type.clone(), v));
+                        }
+                        Err(e) => state.status = e,
+                    }
+                }
             }
             ui.label(i.tr("Manual selection"));
             ui.vertical(|ui| match available.as_ref() {
@@ -1403,8 +1483,13 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
         ui.end_row();
     });
     let mut close = false;
+    ui.checkbox(manual_placement, i.tr("Manual placement"))
+        .on_hover_text(
+            i.tr("Placed by hand on the page being edited instead of on pages of its own"),
+        );
     ui.horizontal(|ui| {
-        if ui.button(i.tr("Generate")).clicked() {
+        let generate = egui::Button::new(i.tr("Generate"));
+        if ui.add_enabled(!*manual_placement, generate).clicked() {
             let n = n.clone();
             match state.generate_report(&n) {
                 Ok(blocks) => {
@@ -1424,12 +1509,14 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
             && let Some(page) = page
         {
             let mut n = n.clone();
-            n.embedded = Some((page, seized_geom::Point::new(0.0, 0.0), d.current_page));
-            state.start_tool(crate::tools::Tool::PlaceReport {
-                report: Box::new(n),
-            });
-            d.placing = true;
-            close = true;
+            n.embedded = Some((page, Point::ORIGIN, d.current_page));
+            match state.start_placing_reports(vec![n]) {
+                Ok(()) => {
+                    d.placing = true;
+                    close = true;
+                }
+                Err(e) => d.error = Some(e),
+            }
         }
         ui.add_enabled(
             page.is_some(),
@@ -1977,7 +2064,7 @@ mod tests {
             let k = s
                 .place_symbol(
                     page,
-                    seized_geom::Point::new(x, 200.0),
+                    Point::new(x, 200.0),
                     "IEC_Symbol",
                     1,
                     seized_core::symbol::VariantName::A,
@@ -2024,7 +2111,7 @@ mod tests {
         f.rows = 1;
         // The part number at (20, 250).
         f.placeholders.push(form::PlaceholderText {
-            at: seized_geom::Point::new(20.0, 250.0),
+            at: Point::new(20.0, 250.0),
             element: "part".into(),
             format: crate::form_editor::property_format(seized_core::parts::NUMBER_KEY, 0),
             ..crate::form_editor::default_placeholder(report::PARTS_LIST)
@@ -2063,7 +2150,7 @@ mod tests {
         let mut f = Form::new("Summary", report::SUMMARIZED_PARTS_LIST);
         f.rows = 1;
         f.placeholders.push(form::PlaceholderText {
-            at: seized_geom::Point::new(20.0, 250.0),
+            at: Point::new(20.0, 250.0),
             element: "part".into(),
             format: crate::form_editor::property_format(seized_core::parts::NUMBER_KEY, 0),
             ..crate::form_editor::default_placeholder(report::SUMMARIZED_PARTS_LIST)
@@ -2178,7 +2265,7 @@ mod tests {
                 form: None,
                 settings,
                 template: None,
-                embedded: Some((page, seized_geom::Point::new(30.0, 40.0), false)),
+                embedded: Some((page, Point::new(30.0, 40.0), false)),
                 source_project: String::new(),
             })
             .unwrap();
@@ -2196,7 +2283,7 @@ mod tests {
         ids.push(k);
         s.element_selection.page = Some(page);
         s.element_selection.ids = ids.into_iter().collect();
-        s.duplicate_elements(page, seized_geom::Point::new(0.0, -100.0), 2)
+        s.duplicate_elements(page, Point::new(0.0, -100.0), 2)
             .unwrap();
         let d = doc(&s);
         let copy = report::report_blocks(&d)
@@ -2241,8 +2328,7 @@ mod tests {
             .collect();
         s.insert_macro(&tmp.path().join("macros").join("WithReport.sschwm"), 'A')
             .unwrap();
-        s.pick_point(page, seized_geom::Point::new(300.0, 100.0), false)
-            .unwrap();
+        s.pick_point(page, Point::new(300.0, 100.0), false).unwrap();
         let d = doc(&s);
         let new: Vec<&seized_core::object::Object> = report::report_blocks(&d)
             .into_iter()
@@ -2287,14 +2373,11 @@ mod tests {
             form: None,
             settings: Default::default(),
             template: None,
-            embedded: Some((page, seized_geom::Point::new(0.0, 0.0), false)),
+            embedded: Some((page, Point::new(0.0, 0.0), false)),
             source_project: String::new(),
         };
-        s.start_tool(crate::tools::Tool::PlaceReport {
-            report: Box::new(new.clone()),
-        });
-        s.pick_point(page, seized_geom::Point::new(30.0, 40.0), false)
-            .unwrap();
+        s.start_placing_reports(vec![new.clone()]).unwrap();
+        s.pick_point(page, Point::new(30.0, 40.0), false).unwrap();
         assert!(
             matches!(s.tools.active, crate::tools::Tool::Idle),
             "placed once"
@@ -2326,10 +2409,7 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(
-            texts.contains(&seized_geom::Point::new(50.0, 290.0)),
-            "{texts:?}"
-        );
+        assert!(texts.contains(&Point::new(50.0, 290.0)), "{texts:?}");
         // Updated with the reports: made anew where it is.
         s.update_report(block).unwrap();
         assert_eq!(objects(&s).len(), made.len());
@@ -2367,7 +2447,7 @@ mod tests {
         assert_eq!(left, 0, "its objects are gone");
         // The current page option: the page without devices reports none.
         let n = NewReport {
-            embedded: Some((other, seized_geom::Point::new(0.0, 0.0), true)),
+            embedded: Some((other, Point::new(0.0, 0.0), true)),
             source_project: String::new(),
             ..new.clone()
         };
@@ -2379,7 +2459,7 @@ mod tests {
             .count();
         let all = s
             .generate_report(&NewReport {
-                embedded: Some((other, seized_geom::Point::new(0.0, 0.0), false)),
+                embedded: Some((other, Point::new(0.0, 0.0), false)),
                 source_project: String::new(),
                 ..new
             })
@@ -2769,7 +2849,7 @@ mod tests {
         let k = s
             .place_symbol(
                 page,
-                seized_geom::Point::new(100.0, 200.0),
+                Point::new(100.0, 200.0),
                 "IEC_Symbol",
                 1,
                 seized_core::symbol::VariantName::A,

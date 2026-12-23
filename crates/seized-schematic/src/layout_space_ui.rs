@@ -125,7 +125,7 @@ enum Ask {
     Track(Option<ObjectId>),
     /// T8.12.
     UpdatePlacement(ObjectId),
-    RenumberLegend,
+    EditLegend,
     /// T8.13.
     Copy(ObjectId),
     Cut(ObjectId),
@@ -376,7 +376,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     }
                     for (enabled, label, a) in [
                         (true, "Stop tracking", Ask::Track(None)),
-                        (edit, "Renumber legend items", Ask::RenumberLegend),
+                        (edit, "Edit legend item…", Ask::EditLegend),
                         (true, "Mounting clearances", Ask::ToggleClearances),
                     ] {
                         if ui
@@ -721,12 +721,15 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             Ok(())
         }
         Some(Ask::UpdatePlacement(id)) => state.update_part_placement(id),
-        Some(Ask::RenumberLegend) => state.renumber_legend(10, 10),
         Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
         Some(Ask::Activate(surface)) => {
             state.activate_surface(surface);
             Ok(())
         }
+        Some(Ask::EditLegend) => match state.view3d.layout_space {
+            Some(space) => state.open_legend_edit(space),
+            None => Err("Open a layout space".into()),
+        },
         Some(Ask::Attach(id)) => match state.selection3d.first().copied() {
             Some(target) if target != id => state.attach_3d(id, target),
             _ => Err("Select the item to attach to first".into()),

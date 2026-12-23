@@ -252,6 +252,13 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         let r = ui.max_rect();
         crate::project_groups_ui::paint_edge(ui, r.shrink2(egui::vec2(-6.0, 0.0)), c);
     }
+    settings_grid(state, ui, page);
+}
+
+/// The settings of page `page`, each with its editor: for the settings dialog, and for a
+/// navigator's own (GED-086).
+pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
+    let i = state.i18n.clone();
     let defs: Vec<SettingDef> = defs_on_page(state, page).into_iter().cloned().collect();
     let read_only_project = state.project.as_ref().is_some_and(|p| p.is_read_only());
     egui::Grid::new(("settings_page", page))

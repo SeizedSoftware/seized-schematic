@@ -151,7 +151,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
 | [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [ ] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
-| [ ] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
+| [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
 | [ ] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
@@ -687,7 +687,7 @@ T14.13: AUTO-036~ MD-054..056~ MD-058~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..
   PART-027~
 T14.14: AUTO-052~ CON-038~ FUN-021~ FUN-026~ FUN-028~ FUN-029~ FUN-053~ MAC-002~ MAC-008~ MAC-015~ MAC-022~ MAC-025~
   NEWS-007..009~ NEWS-011~ NEWS-015~ TRM-038~ UI-047~
-T14.15: GED-072~ GED-073~ GED-075~ GED-078~ GED-080..084~ GED-086..089~ PDAT-025~
+T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~
 T14.17: TRN-001~ TRN-004~ TRN-014~ TRN-031..038~
