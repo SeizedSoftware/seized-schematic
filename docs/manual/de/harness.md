@@ -69,6 +69,19 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 
 {cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden.
 
+<a id="harness-display"></a>
+<!-- help: #harness_display_configurations -->
+### Das Aussehen der Zeichnungen festlegen
+
+{cmd:harness.display_configurations} enthält die Darstellungskonfigurationen des Projekts. Eine Konfiguration legt fest, wie jede Art von Objekt in Nagelbrettern und Kabelzeichnungen aussieht.
+
+1. Wählen Sie eine Konfiguration, oder geben Sie einen Namen ein und klicken Sie auf **Hinzufügen** oder **Klonen**.
+2. Wählen Sie **Nagelbrett** oder **Kabelzeichnung** und links die Art des Objekts. Rechts stehen seine Farben, Größen und weiteren Einstellungen.
+3. **Dekorationen** fügt neben jedem Objekt einer Art einen Text, einen Wert oder ein Symbol hinzu. Eine Formel kann festlegen, wann sie angezeigt wird.
+4. **Positionsnummern** gibt jeder Teileart eigene Nummern mit Text davor und danach.
+
+Eine Zeichnung ändert sich, wenn Sie die Konfiguration im Nagelbrettfenster wählen und auf **Anwenden** klicken. Mit **Darstellungskonfiguration vermeiden** behalten die ausgewählten Objekte ihr eigenes Aussehen.
+
 <a id="harness-reports"></a>
 ### Auswertungen anlegen
 

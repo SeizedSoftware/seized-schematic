@@ -386,7 +386,7 @@ fn settings(
                 let l = ui.label(i.tr(def.label));
                 let mut v = set.get(&def.key);
                 let changed = match &mut v {
-                    Setting::Color(c) => color(ui, i, bg, c, &i.tr(def.label)),
+                    Setting::Color(c) => color(ui, i, bg, c, i.tr(def.label)),
                     Setting::Bool(b) => ui.checkbox(b, "").labelled_by(l.id).changed(),
                     Setting::Number(x) => {
                         let r = ui.add(egui::DragValue::new(x).speed(0.5)).labelled_by(l.id);
@@ -575,7 +575,7 @@ fn draft_form(
             .labelled_by(l.id);
         ui.end_row();
         ui.label(i.tr("Color"));
-        color(ui, i, bg, &mut d.color, &i.tr("Color"));
+        color(ui, i, bg, &mut d.color, i.tr("Color"));
         ui.end_row();
         for (label, v) in [("Font", &mut d.font), ("Priority", &mut d.priority)] {
             let l = ui.label(i.tr(label));
