@@ -248,16 +248,32 @@ pub fn set_data(
         {
             return Err("An unplaced connection is multi-line or single-line (CON-040)".into());
         }
-        return Ok(values
-            .iter()
-            .filter(|(k, v)| o.get(k) != v.as_ref())
-            .map(|(k, v)| Change::SetProp {
-                id,
-                key: (*k).into(),
+        return Ok(set_props(o, values));
+    }
+    // ADR-0267: a net-based connection keeps its data at its net definition point, by its
+    // net IDs, except what a definition point on its lines says already. Set on the
+    // connection too, so that they show before the next update.
+    if c.administration() == Administration::NetBased {
+        let (on_points, own) = split_by_points(doc, o, values);
+        let mut changes = Vec::new();
+        for (point, key, value) in on_points {
+            changes.push(Change::SetProp {
+                id: point,
+                key: key.into(),
                 slot: 0,
-                value: v.clone(),
-            })
-            .collect());
+                value,
+            });
+        }
+        // What it differs in only: the rest it inherits from the net.
+        let own: Vec<(&str, Option<Value>)> = own
+            .into_iter()
+            .filter(|(k, v)| o.get(k) != v.as_ref())
+            .collect();
+        if !own.is_empty() {
+            changes.push(crate::net::set_connection_data(doc, c, &own)?);
+        }
+        changes.extend(set_props(o, values));
+        return Ok(changes);
     }
     // Only what the connection's data differ in goes to the point: the rest it inherits.
     let differing: Vec<&(&str, Option<Value>)> = values
@@ -301,9 +317,50 @@ pub fn set_data(
     Ok(changes)
 }
 
+/// The changes giving `o` those of `values` it differs in.
+fn set_props(o: &Object, values: &[(&str, Option<Value>)]) -> Vec<Change> {
+    values
+        .iter()
+        .filter(|(k, v)| o.get(k) != v.as_ref())
+        .map(|(k, v)| Change::SetProp {
+            id: o.id,
+            key: (*k).into(),
+            slot: 0,
+            value: v.clone(),
+        })
+        .collect()
+}
+
+type PointValue<'a> = (ObjectId, &'a str, Option<Value>);
+
+/// `values` of net-based connection `o` apart: those a definition point on its lines gives,
+/// with that point, and the rest.
+fn split_by_points<'a>(
+    doc: &Document,
+    o: &Object,
+    values: &[(&'a str, Option<Value>)],
+) -> (Vec<PointValue<'a>>, Vec<(&'a str, Option<Value>)>) {
+    let points: Vec<&Object> = connection::stored_definition_points(o)
+        .into_iter()
+        .filter_map(|p| doc.get(p))
+        .collect();
+    let (mut on_points, mut own) = (Vec::new(), Vec::new());
+    for (k, v) in values {
+        let giving = points.iter().find(|p| {
+            p.get(k).is_some_and(|x| !cd::is_empty(x)) && cd::passes(cd::valid_data(p), k)
+        });
+        match giving {
+            Some(p) => on_points.push((p.id, *k, v.clone())),
+            None => own.push((*k, v.clone())),
+        }
+    }
+    (on_points, own)
+}
+
 /// Exchange source and target of connections `ids` (CON-025, also from the navigator):
-/// placed ones through their definition points ([`dp::exchange`]); unplaced ones directly,
-/// their ends and end-dependent pairs swapped and the flag turned round.
+/// placed ones through their definition points ([`dp::exchange`]); net-based ones at their
+/// net definition point; unplaced ones directly, their ends and end-dependent pairs swapped
+/// and the flag turned round.
 pub fn exchange(
     doc: &Document,
     ids: &[ObjectId],
@@ -313,7 +370,29 @@ pub fn exchange(
         .iter()
         .copied()
         .partition(|id| doc.get(*id).is_some_and(is_unplaced));
+    let (net, placed): (Vec<ObjectId>, Vec<ObjectId>) = placed.into_iter().partition(|id| {
+        doc.get(*id)
+            .is_some_and(|o| ConnectionRef(o).administration() == Administration::NetBased)
+    });
     let mut changes = dp::exchange(doc, &placed, options)?;
+    // Several connections of one definition point: each sees the ones before.
+    let mut scratch = doc.clone();
+    for id in net {
+        let c = scratch
+            .get(id)
+            .map(ConnectionRef)
+            .ok_or("The connection is gone")?;
+        let mut set: Vec<(&str, Option<Value>)> =
+            vec![(connection::EXCHANGE_KEY, Some(Value::Bool(!c.exchanged())))];
+        for (s, t) in cd::END_PAIRS {
+            set.push((s, c.0.get(t).cloned()));
+            set.push((t, c.0.get(s).cloned()));
+        }
+        let mut turned = set_data(&scratch, id, &set, options)?;
+        turned.extend(set_props(c.0, &end_props(c.target(), c.source())));
+        crate::compress::apply_all(&mut scratch, &turned);
+        changes.extend(turned);
+    }
     for id in unplaced {
         let o = doc.get(id).ok_or("The connection is gone")?;
         let c = ConnectionRef(o);

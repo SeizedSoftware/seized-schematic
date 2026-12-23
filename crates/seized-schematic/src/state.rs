@@ -606,6 +606,8 @@ pub struct AppState {
     pub preplanning_nav: crate::preplanning_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,
+    /// The Edit revision marker window of the navigators (CON-051).
+    pub marker_dialog: Option<crate::nav_commands::MarkerDialog>,
     pub template_nav: crate::segment_template_ui::TemplateNav,
     /// PRE-054: the delete planning objects dialog after a macro variant exchange.
     pub planning_deletion: Option<Vec<seized_core::segment_graphics::DeleteRow>>,
@@ -869,6 +871,8 @@ pub struct AppState {
     pub component_table_schemes: SchemeSet,
     /// The Edit plug dialog's column schemes (TRM-044).
     pub plug_column_schemes: SchemeSet,
+    /// The column schemes of the connection point pattern tab (CAB-060).
+    pub pattern_column_schemes: SchemeSet,
     /// The connection point table's column schemes (P3D-035).
     pub point_column_schemes: SchemeSet,
     /// The central parts database, once opened (PART-002, ADR-0064).
@@ -1297,6 +1301,7 @@ impl AppState {
             preplanning_nav: Default::default(),
             topology_nav: Default::default(),
             harness_nav: Default::default(),
+            marker_dialog: None,
             template_nav: Default::default(),
             planning_deletion: None,
             standard_change: None,
@@ -1467,6 +1472,7 @@ impl AppState {
                 std::collections::BTreeMap::new(),
             ),
             plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
+            pattern_column_schemes: crate::topology_tabs::COLUMN_TABLE.default_schemes(),
             point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
@@ -1783,6 +1789,12 @@ impl AppState {
         ));
         warnings.extend(seized_store::scheme_store::load(
             &mut self.plug_column_schemes,
+            &self.config,
+            &user,
+            None,
+        ));
+        warnings.extend(seized_store::scheme_store::load(
+            &mut self.pattern_column_schemes,
             &self.config,
             &user,
             None,

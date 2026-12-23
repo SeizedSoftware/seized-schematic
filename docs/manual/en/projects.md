@@ -146,7 +146,7 @@ The projects themselves stay in their folders. Everybody must reach those folder
 * {cmd:project.reorganize} shrinks the project's database after much was deleted.
 
 <a id="revise"></a>
-<!-- help: Generate revision; Complete pages; Complete project; Remove write protection; Edit revision data; Delete revision markers; Deleted pages; Describe the change -->
+<!-- help: Generate revision; Complete pages; Complete project; Remove write protection; Edit revision data; Delete revision markers; Edit revision marker; Deleted pages; Describe the change -->
 ### Track changes with revisions
 
 1. {cmd:data.revision_generate}: enter the name of the revision and a comment.
@@ -154,7 +154,7 @@ The projects themselves stay in their folders. Everybody must reach those folder
 3. {cmd:data.revision_complete_pages}: enter the **Revision index**, a **Description** and the **Reason for change** for the selected pages. **Update reports before completing** brings the reports up to date first.
 4. {cmd:data.revision_complete_project} completes the remaining pages and protects the project against changes. {cmd:data.revision_remove_protection} makes it editable again.
 
-{cmd:data.revision_edit} lists the revisions with their pages, merges them, and deletes the latest. {cmd:data.revision_deleted_pages} shows what was deleted in the meantime. {cmd:data.revision_delete_markers} removes the markers from selected pages or the project.
+{cmd:data.revision_edit} lists the revisions with their pages, merges them, and deletes the latest. {cmd:data.revision_deleted_pages} shows what was deleted in the meantime. {cmd:data.revision_delete_markers} removes the markers from selected pages or the project. In the topology and wire harness navigators **Edit revision marker…** changes the marker of the selected items.
 
 The project settings decide how closely changes are tracked:
 

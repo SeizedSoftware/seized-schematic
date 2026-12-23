@@ -221,6 +221,21 @@ pub fn pairs<'a>(group: &[&'a Object]) -> Vec<(&'a Object, &'a Object)> {
         .collect()
 }
 
+/// Every pair of the project's points (CON-016).
+pub fn all_pairs(doc: &Document) -> Vec<(ObjectId, ObjectId)> {
+    let mut done: std::collections::BTreeSet<ObjectId> = Default::default();
+    let mut out = Vec::new();
+    for o in all(doc) {
+        if done.contains(&o.id) {
+            continue;
+        }
+        let group = group(doc, o);
+        done.extend(group.iter().map(|g| g.id));
+        out.extend(pairs(&group).into_iter().map(|(a, b)| (a.id, b.id)));
+    }
+    out
+}
+
 /// The points `o` pairs with: the star source, the star source's targets, or its chain
 /// partner.
 pub fn partners<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
