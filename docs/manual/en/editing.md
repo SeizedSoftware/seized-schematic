@@ -43,7 +43,7 @@ The list stays until the next search. {cmd:edit.insert_into_results} adds the se
 2. Change the cells. Every change is effective at once.
 3. To use a spreadsheet, choose **Copy**, change the rows there, and paste them back with Ctrl+V.
 
-**Scheme** chooses the columns. **Configure…** makes a [scheme](glossary.md#scheme) of your own; the delivered one cannot be changed. **Distribute the DT over columns** gives identifier, counter and structure a column each.
+**Scheme** chooses the columns. **Configure…** makes a [scheme](glossary.md#scheme) of your own; the delivered one cannot be changed. **Distribute the DT over columns** gives identifier, counter and structure a column each. **Add indexed property** makes a column of one index of a property that has many, for example supplementary field 150.
 
 <a id="block-edit"></a>
 <!-- help: Properties -->

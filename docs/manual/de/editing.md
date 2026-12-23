@@ -41,7 +41,7 @@ Die Liste bleibt bis zur nächsten Suche. {cmd:edit.insert_into_results} fügt d
 2. Ändern Sie die Zellen. Jede Änderung wirkt sofort.
 3. Für eine Tabellenkalkulation wählen Sie **Kopieren**, ändern die Zeilen dort und fügen sie mit Strg+V wieder ein.
 
-**Schema** wählt die Spalten. **Konfigurieren…** legt ein eigenes [Schema](glossary.md#scheme) an; das ausgelieferte kann nicht geändert werden. **BMK auf Spalten verteilen** gibt Kennbuchstabe, Zähler und Struktur je eine Spalte.
+**Schema** wählt die Spalten. **Konfigurieren…** legt ein eigenes [Schema](glossary.md#scheme) an; das ausgelieferte kann nicht geändert werden. **BMK auf Spalten verteilen** gibt Kennbuchstabe, Zähler und Struktur je eine Spalte. **Indizierte Eigenschaft hinzufügen** macht einen Index einer Eigenschaft, die viele hat, zur Spalte, zum Beispiel Zusatzfeld 150.
 
 <a id="block-edit"></a>
 ### Eine Eigenschaft mehrerer Objekte ändern

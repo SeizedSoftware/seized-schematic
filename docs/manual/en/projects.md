@@ -168,10 +168,16 @@ When you type an identifier that does not exist yet, for example in the page dia
 * The conflict window appears when you edit something another person is editing. It names who that is, with telephone and e-mail if they entered them. Close it, and the data stays readable.
 
 <a id="rights"></a>
-<!-- help: #rights_management -->
+<!-- help: #rights_management; #rights_import -->
 ### Set up users and rights
 
-{cmd:settings.rights_management} is for administrators. Choose the operating mode, create users and permission groups, and tick which commands and data each group may use. A user gets the rights of the groups the user belongs to. Commands without a right are not offered.
+{cmd:settings.rights_management} is for administrators. Choose the operating mode, create users and permission groups, and tick which commands and data each group may use. A user gets the rights of the groups the user belongs to. Commands without a right are not offered, and the contents of windows without a right cannot be changed.
+
+* **Import from the operating system…** takes over users and groups of this computer or its domain, **Import from the server…** the accounts and teams of the data management server. With the server's accounts, everybody signs in as the account connected to the server.
+* Before you switch the mode, put a user who can sign in with it into **Administrators**. Otherwise the program refuses, because nobody could change the rights afterwards.
+* **Location of the rights database** is for administrators too. For a team, put it on a shared folder that others can only read. With **Local copy of**, a workstation copies the central database at each start and works without the network with the copy.
+
+Rights in the program do not replace those of the file system: who may write a file can change it with other programs.
 
 <a id="sections"></a>
 <!-- help: Define working sections; Define working sections as project administrator; Subprojects -->

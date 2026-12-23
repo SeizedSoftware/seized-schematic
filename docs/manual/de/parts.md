@@ -27,7 +27,14 @@ Ein Artikel kann Varianten mit derselben Artikelnummer haben. Ein Gehäuse kann 
 1. Wählen Sie {cmd:tools.parts_database}.
 2. Wählen Sie die Datei mit **Durchsuchen…**, oder legen Sie mit **Neu…** eine leere Datenbank an.
 
-{cmd:tools.sql_server} verbindet mit einer SQL-Server-Datenbank oder legt eine an. Bei einer Datenbank auf dem Server arbeitet das Programm mit einer lokalen Kopie und fragt, wenn sich beide Seiten geändert haben.
+{cmd:tools.sql_server} verbindet mit einer SQL-Server-Datenbank oder legt eine an. Der Server ist SQL Server 2017 oder neuer, oder Azure SQL. Geben Sie seinen Namen ein, mit Port oder Instanz, wenn er sie hat. **Auswählen…** neben der Datenbank listet die auf, die Ihre Anmeldung öffnen darf. Bei einer Datenbank auf dem Server arbeitet das Programm mit einer lokalen Kopie und fragt, wenn sich beide Seiten geändert haben.
+
+<a id="database-format"></a>
+### Eine Datenbank einer älteren Version aktualisieren
+
+Eine neue Programmversion kann Artikel in einem neuen Format speichern. Eine Datenbank in einem älteren Format öffnet sich schreibgeschützt, bis Sie sie aktualisieren; das Programm fragt danach, wenn Sie sie mit {cmd:tools.parts_database} öffnen, und legt vorher eine Sicherung der alten Datei an. Eine SQL-Server-Datenbank wird genauso aktualisiert, für alle, die sie verwenden.
+
+Frühere Programmversionen öffnen eine aktualisierte Datenbank schreibgeschützt. Aktualisieren Sie eine gemeinsame Datenbank erst, wenn jeder Arbeitsplatz die neue Version hat.
 
 <a id="edit-parts"></a>
 ### Artikel bearbeiten
@@ -38,6 +45,9 @@ Ein Artikel kann Varianten mit derselben Artikelnummer haben. Ein Gehäuse kann 
 
 * **Kopieren** und **Daten einfügen** übernehmen gewählte Teile eines anderen Artikels, zum Beispiel nur die Funktionsschablonen.
 * Das Register für Funktionsschablonen listet die Funktionen mit ihren Anschlüssen auf. Die erste ist die [Hauptfunktion](glossary.md#main-function).
+* **Maximieren** gibt der Artikelverwaltung das ganze Programmfenster, **Wiederherstellen** ihre vorherige Größe.
+* Strg+Klick auf eine Webadresse in einer Eigenschaft öffnet sie im Browser.
+* **Favorit** kennzeichnet einen Artikel für das [Einfügezentrum](devices.md#insert-center); Tags werden daneben eingegeben.
 
 <a id="assign"></a>
 ### Einem Betriebsmittel einen Artikel zuweisen
@@ -68,7 +78,22 @@ Ein Artikel kann Varianten mit derselben Artikelnummer haben. Ein Gehäuse kann 
 <a id="import-export"></a>
 ### Artikel importieren und exportieren
 
-In der Artikelverwaltung liest **Importieren…** Artikel aus einem Archiv, einer CSV-, XML-, ECLASS- oder BMEcat-Datei. Wählen Sie, was mit schon vorhandenen Artikeln geschieht. Eine Feldzuordnung sagt, welche Spalte in welche Eigenschaft geht. **Exportieren…** schreibt die gewählten Artikel oder alle.
+In der Artikelverwaltung liest **Importieren…** Artikel aus einem Archiv, einer CSV-, XML- oder BMEcat-Datei. Wählen Sie, was mit schon vorhandenen Artikeln geschieht. Eine Feldzuordnung sagt, welche Spalte in welche Eigenschaft geht. **Exportieren…** schreibt die gewählten Artikel oder alle.
+
+<a id="eclass"></a>
+### Den ECLASS-Katalog eines Herstellers importieren
+
+Der BMEcat-Katalog eines Herstellers beschreibt seine Artikel mit ECLASS-Klassen und -Merkmalen. Ein ECLASS-Schema sagt, welche Artikeleigenschaften sie füllen.
+
+1. Öffnen Sie im Import **…** neben **ECLASS-Schema** und geben Sie einen Namen ein.
+2. **Wörterbuch laden…** liest die Dateien Ihrer ECLASS-Version, XML oder CSV. ECLASS lizenziert sie, deshalb bringt das Programm keine mit. Das ist einmal nötig.
+3. Unter **Klassenstruktur** fügt **Neue Klasse…** die Klassen des Katalogs hinzu. Wählen Sie die Produktgruppen, die ihre Artikel bekommen.
+4. Unter **BMEcat-Datenfelder** wählen Sie, wohin die allgemeinen Daten gehen, zum Beispiel die Beschreibung.
+5. Unter **Eigenschaftszuordnung** fügt **Neues Merkmal…** Merkmale dieser Klassen hinzu, als Baum mit Blöcken (**Erweitert**) oder als Liste (**Basic**). Klicken Sie auf die Schaltfläche in der Zeile, um die Artikeleigenschaften zu wählen. Ein Merkmal mit mehreren Werten füllt sie von oben nach unten. Mit einer Bedingung gilt die Zeile nur, wo ein anderes Merkmal den eingegebenen Wert hat.
+6. Unter **Einstellungen** geben Sie das **Herstellerpräfix** ein: Mit `ABC` wird aus Artikel 4711 der Artikel `ABC.4711`. Das Programm kann auch Anschlussbilder und Bohrbilder aus den Anschlüssen und Befestigungspunkten im Katalog erzeugen.
+7. Wählen Sie **Speichern**, dann die Datei und **Importieren**. Ein **Dateityp** mit einer ECLASS-Version weist Kataloge einer anderen Version ab.
+
+Werte werden in die Einheit der Artikeleigenschaft umgerechnet, zum Beispiel cm in mm. Artikel ohne Nummer werden ausgelassen, und die Meldungen sagen, was nicht gepasst hat.
 
 <a id="catalog"></a>
 ### Artikel aus einem Katalog holen
@@ -92,7 +117,8 @@ Das Portal braucht eine Verbindung zu einem Katalogserver, die in den Einstellun
 * **Baumkonfiguration…** wählt die Ebenen des Baums, zum Beispiel Hersteller über Produktgruppe.
 * **Vorauswahllisten** sind Listen erlaubter Artikel, zum Beispiel die eines Kunden. Die Artikelauswahl lässt sich auf eine beschränken.
 * **Schreibschutz…** sperrt Eigenschaften, zum Beispiel die, die Ihr ERP-System pflegt.
-* **Eigenschaftsschemata** geben Artikeln einen Satz eigener [benutzerdefinierter Eigenschaften](editing.md#user-properties).
+* **Eigenschaftsschemata** geben Artikeln einen Satz eigener [benutzerdefinierter Eigenschaften](editing.md#user-properties). **Alle exportieren…** und **Importieren…** bringen die Schemata an einen anderen Arbeitsplatz.
+* **Anschlussbearbeitungsarten…** ergänzt die Liste, aus der Anschlüsse wählen, um eigene Arten mit einem Text in jeder Sprache.
 
 ## Referenz
 

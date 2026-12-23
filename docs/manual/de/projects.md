@@ -156,7 +156,13 @@ Geben Sie ein Kennzeichen ein, das es noch nicht gibt, etwa im Dialog einer Seit
 <a id="rights"></a>
 ### Benutzer und Rechte einrichten
 
-{cmd:settings.rights_management} ist für Administratoren. Wählen Sie die Betriebsart, legen Sie Benutzer und Rechtegruppen an und haken Sie an, welche Befehle und Daten jede Gruppe benutzen darf. Ein Benutzer hat die Rechte seiner Gruppen. Befehle ohne Recht werden nicht angeboten.
+{cmd:settings.rights_management} ist für Administratoren. Wählen Sie die Betriebsart, legen Sie Benutzer und Rechtegruppen an und haken Sie an, welche Befehle und Daten jede Gruppe benutzen darf. Ein Benutzer hat die Rechte seiner Gruppen. Befehle ohne Recht werden nicht angeboten, und der Inhalt von Fenstern ohne Recht lässt sich nicht ändern.
+
+* **Aus dem Betriebssystem importieren…** übernimmt Benutzer und Gruppen dieses Rechners oder seiner Domäne, **Vom Server importieren…** die Konten und Teams des Datenverwaltungsservers. Mit den Konten des Servers ist jeder als das Konto angemeldet, das mit dem Server verbunden ist.
+* Bevor Sie die Betriebsart wechseln, nehmen Sie einen Benutzer, der sich mit ihr anmelden kann, in **Administratoren** auf. Sonst lehnt das Programm ab, weil danach niemand die Rechte ändern könnte.
+* **Speicherort der Rechtedatenbank** ist ebenfalls Administratoren vorbehalten. Für ein Team legen Sie sie in einen gemeinsamen Ordner, den andere nur lesen können. Mit **Lokale Kopie von** kopiert ein Arbeitsplatz die zentrale Datenbank bei jedem Start und arbeitet ohne Netzwerk mit der Kopie.
+
+Rechte im Programm ersetzen nicht die des Dateisystems: Wer eine Datei schreiben darf, kann sie mit anderen Programmen ändern.
 
 <a id="sections"></a>
 ### Ein Projekt unter Bearbeitern aufteilen

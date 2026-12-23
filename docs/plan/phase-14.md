@@ -157,7 +157,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
 | [ ] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
-| [ ] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003~, 6 gap rows | T14.1 | 2 |
+| [x] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003 | T14.1 | 2 |
 | [ ] T14.21 | Fluid power and single-line diagrams | 11 gap rows | T14.1 | 2 |
 | [ ] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
 | [ ] T14.23 | Harness: the 3D workspace | HLIB-047 HLIB-040~ HPRJ-024~, 40 gap rows | T14.8 (pick service) | 3 |
@@ -439,7 +439,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** `seized-schematic`: parts_editor, parts_ui, parts_tab, parts_exchange_ui, parts_sync_ui, reports_ui, form_editor, labeling_ui, bom_nav, rights_ui, sql_server_ui, device_selection_ui; `seized-core`: parts, parts_exchange, report, form_fill, report_template, bom, labeling, rights, bmecat; `seized-store`: parts_store, parts_xml, rights_store, sql_server; `seized-io`: bmecat.
 
-**Gap rows.** 6, marked `Open T14.20` in section 8 of KNOWN-GAPS.
+**Gap rows.** None left (ADR-0271 to 0273).
 
 **Done when.** Every row is closed; the parts database upgrade is tested from every older schema. The common rules hold.
 
@@ -696,8 +696,7 @@ T14.17: TRN-001~ TRN-004~ TRN-014~ TRN-031..038~
 T14.18: AUTO-042~ CAB-041~ CAB-043..048~ CAB-050~ CAB-052..054~ CAB-056~ CAB-058~ CAB-060..063~ CAB-070~ CAB-071~
   CAB-073..075~ CON-009~ CON-039~ CON-043..047~ CON-050~
 T14.19: SYS-013 API-055~ AUTO-034~ PLC-004~ PLC-017~ PLC-023..025~ PLC-040..044~ PLC-047~ PLC-054~
-T14.20: UI-053 NEWS-001~ NEWS-002~ NEWS-004..006~ NEWS-010~ NEWS-025~ PART-003~ PART-039~
-  PART-041..043~
+T14.20: UI-053 PART-003
 T14.21: CON-015~ FLU-002~ FLU-005..007~ FLU-009~ FLU-012..016~ FLU-018~ FLU-020..022~ FLU-024~ FLU-025~ FLU-028~
   FLU-029~ FLU-031..033~ FLU-035~ FLU-036~ FLU-038..041~ FLU-043~ FLU-045..049~ PART-037~
 T14.22: API-054~ EDT-006~ EDT-051~ EDT-054~ MAC-022~ NEWS-026~ NEWS-028~ PRE-002~ PRE-005..007~ PRE-009..015~
