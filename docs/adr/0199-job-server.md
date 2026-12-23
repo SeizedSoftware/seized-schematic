@@ -109,7 +109,8 @@ Two facts constrain the design:
   JSON into a Map, OrderedMap, BidiMap or List parameter; the parameter defaults to the model variable
   `config_model.job_json_parameter`, the component to the model's one top-level component. Object keys come
   sorted: the JSON reader keeps no order.
-* **Callbacks** (ECS-046) are POSTed with the job's status once it finished, from a thread of their own; the answer
+* **Callbacks** (ECS-046) are POSTed with the job's status once it finished (since ADR-0294 only to the addresses the
+  operator names), from a thread of their own; the answer
   is ignored.
 * **Static method actions** (`Class:method`) of a job definition now run the class's or command's method
   (ADR-0181), instead of being refused.

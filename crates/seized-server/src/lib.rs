@@ -3,6 +3,7 @@
 //! access token (`Authorization: Bearer …`); the token names the account, and the account its
 //! organization and data-management role. Permissions follow `seized_core::cloud_access`.
 
+mod callbacks;
 mod catalog;
 mod downloads;
 mod jobs;
@@ -16,6 +17,7 @@ pub mod service;
 mod storage;
 mod viewer;
 
+pub use callbacks::{Callback, Origin};
 pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
 pub use markups::{relay_mails, take_mails};
@@ -152,6 +154,8 @@ pub struct Shared {
     exposed: Exposed,
     /// Delivers a finished job's status to its callback (ECS-046).
     callback: Callback,
+    /// Where callbacks may go (ADR-0294).
+    callbacks: Vec<Origin>,
     /// The mails finished jobs send (ECS-038).
     mail: JobMails,
     /// The folders job results lie below (ADR-0311).
@@ -164,22 +168,6 @@ impl Shared {
     pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-/// What delivers a callback: the URL and the JSON body. The answer is ignored (ECS-046).
-pub type Callback = Arc<dyn Fn(&str, Vec<u8>) + Send + Sync>;
-
-/// Callbacks POSTed over the network, each from a thread of its own so a slow receiver
-/// holds up nothing.
-fn http_callback() -> Callback {
-    Arc::new(|href: &str, body: Vec<u8>| {
-        let href = href.to_string();
-        std::thread::spawn(move || {
-            let _ = ureq::post(&href)
-                .header("Content-Type", "application/json")
-                .send(&body[..]);
-        });
-    })
 }
 
 /// How a server is set up.
@@ -199,6 +187,9 @@ pub struct Options {
     /// downloads and remove the results of old jobs. None by default, so that a worker's
     /// report alone never makes it serve or delete a folder.
     pub results: Vec<PathBuf>,
+    /// Where the callbacks of finished jobs may go (ADR-0294); a request naming another place
+    /// is refused. Nowhere by default: the server reaches what its callers do not.
+    pub callbacks: Vec<Origin>,
 }
 
 /// The mails a finished job sends to its definition's recipients (ECS-038, ECA-031): on
@@ -321,6 +312,7 @@ impl Default for Options {
             exposed: Exposed::ALL,
             mail: JobMails::default(),
             results: Vec::new(),
+            callbacks: Vec::new(),
         }
     }
 }
@@ -726,7 +718,7 @@ pub fn router_with(dir: &Path, options: Options) -> Result<Router, String> {
 }
 
 fn shared(dir: &Path, options: Options) -> Result<AppState, String> {
-    shared_with(dir, options, http_callback())
+    shared_with(dir, options, callbacks::http_callback())
 }
 
 fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppState, String> {
@@ -740,6 +732,7 @@ fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppSt
         exposed: options.exposed,
         mail: options.mail,
         results: options.results,
+        callbacks: options.callbacks,
         callback,
     }))
 }
