@@ -1443,8 +1443,8 @@ static REPORTED: [Reported; 63] = [
     ),
     reported(
         numbers::PLACEMENT_WRONG_PANEL,
-        "Device {1} is placed on mounting panel {2} of another structure",
-        "A part placement inherits the structure of the mounting panel it lies on (GED-081): a structure identifier the panel names, such as its location, must be the device's too. Move the placement to a panel of its structure, or correct the device tag.",
+        "Device {1} does not belong to mounting panel {2}",
+        "A part placement inherits the structure of the mounting panel it lies on (GED-081): a structure identifier the panel names, such as its location, must be the device's too, and so must its mounting site (describing) when the device names one. Move the placement to its own panel, or correct the device.",
         Category::Error,
         placement_issues,
     ),
@@ -1819,7 +1819,7 @@ fn placement_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         })
         .collect();
     out.extend(
-        crate::panel_layout::location_conflicts(ctx.doc)
+        crate::panel_layout::location_conflicts(ctx.doc, ctx.completion)
             .into_iter()
             .filter_map(|(id, panel)| {
                 let (o, p) = (ctx.doc.get(id)?, ctx.doc.get(panel)?);

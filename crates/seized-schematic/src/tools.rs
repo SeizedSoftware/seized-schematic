@@ -1103,7 +1103,8 @@ impl Tool {
             Tool::PlaceText { .. }
             | Tool::PlaceFunctional { .. }
             | Tool::PlaceGrafcet(_)
-            | Tool::PlaceSign { .. } => moved(Transform::translate(cursor)),
+            | Tool::PlaceSign { .. }
+            | Tool::PlacePart { .. } => moved(Transform::translate(cursor)),
             Tool::PlaceSymbol { first, .. } => {
                 let mut v: Vec<Shape> = moved(Transform::translate(cursor));
                 if let Some(a) = first {
@@ -2006,6 +2007,7 @@ impl AppState {
             Tool::PlaceFunctional { .. } | Tool::PlaceGrafcet(_) | Tool::PlaceSign { .. } => {
                 self.sequence_outline()
             }
+            Tool::PlacePart { .. } => self.panel_outline(),
             _ => Vec::new(),
         }
     }

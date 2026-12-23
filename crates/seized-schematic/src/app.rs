@@ -2895,6 +2895,7 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod manual;
+    mod panel_layout;
     mod pilot_cabinet;
     mod property_model;
     mod sequence;

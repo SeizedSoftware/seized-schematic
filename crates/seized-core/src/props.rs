@@ -3535,8 +3535,9 @@ impl PropertyRegistry {
         }
     }
 
-    /// ADR-0106: what a part placement stores of its own: its clearances, rotation and
-    /// whether its dimensions were entered by hand (GED-084, GED-086).
+    /// ADR-0106, ADR-0256: what a part placement stores of its own: its clearances, whether
+    /// its extension is its part's, the macro it is drawn with and its rail (GED-078,
+    /// GED-084, GED-086).
     fn define_panel_layout(&mut self) {
         use crate::panel_layout as pl;
         for (key, name, t) in [
@@ -3544,14 +3545,25 @@ impl PropertyRegistry {
             (pl::CLEARANCE_RIGHT_KEY, "Clearance right", ValueType::Dec),
             (pl::CLEARANCE_ABOVE_KEY, "Clearance above", ValueType::Dec),
             (pl::CLEARANCE_BELOW_KEY, "Clearance below", ValueType::Dec),
-            (pl::ROTATION_KEY, "Rotation", ValueType::Int),
-            (pl::MANUAL_KEY, "Manual input", ValueType::Bool),
+            (pl::MANUAL_KEY, "Extension of its own", ValueType::Bool),
+            (pl::GRAPHIC_KEY, "Part graphic", ValueType::Text),
+            (pl::RAIL_KEY, "Mounting rail", ValueType::Text),
         ] {
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(key, name, t).internal(),
             );
         }
+        // GED-081: entered on the panel and on a device's main function.
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                pl::MOUNTING_SITE_KEY,
+                "Mounting site (describing)",
+                ValueType::MlText,
+            )
+            .category("General"),
+        );
     }
 
     /// ADR-0116, ADR-0257: what operational sequence sheets store: the function a functional

@@ -49,10 +49,10 @@ pub fn panels<'a>(doc: &'a Document, c: &Completion) -> Vec<&'a Object> {
 
 /// The handle of placement `o`: the middle of its rectangle's left edge (GED-074).
 fn handle(o: &Object) -> (f64, f64) {
-    match crate::graphics::shape_of(o).map(|s| s.bounds()) {
-        Some(r) => (r.min.x, (r.min.y + r.max.y) / 2.0),
-        None => (0.0, 0.0),
-    }
+    pl::Body::of(o).map_or((0.0, 0.0), |b| {
+        let p = b.handle(pl::Handle::MiddleLeft);
+        (p.x, p.y)
+    })
 }
 
 /// The placements on mounting panel `panel` the enclosure legend lists (GED-082): the
@@ -372,7 +372,7 @@ mod tests {
                 self.page,
                 Point::new(x, y),
                 &pl::Item::new(p, tag(dt)),
-                0,
+                &pl::Placing::default(),
                 &self.c,
             )
             .unwrap();
