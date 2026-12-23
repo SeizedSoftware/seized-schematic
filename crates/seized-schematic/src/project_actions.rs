@@ -32,7 +32,7 @@ fn open_mode(c: &ActionContext) -> Result<OpenMode, ActionError> {
 
 impl AppState {
     /// The open project `name` names (AUTO-018): its file, or its name.
-    fn open_project_named(&self, name: &str) -> Option<PathBuf> {
+    pub(crate) fn open_project_named(&self, name: &str) -> Option<PathBuf> {
         let path = Path::new(name);
         self.project
             .iter()

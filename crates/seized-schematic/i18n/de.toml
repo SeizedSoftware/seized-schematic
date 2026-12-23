@@ -8013,7 +8013,7 @@
 "Tokens" = "Tokens"
 "New client" = "Neuer Client"
 "Create token" = "Token erzeugen"
-"The server is reachable from other computers on this interface" = "Der Server ist über diese Schnittstelle von anderen Rechnern erreichbar"
+"The server is reachable from other computers on this interface, and tokens and data cross the network unencrypted" = "Der Server ist über diese Schnittstelle von anderen Rechnern erreichbar, und Token und Daten gehen unverschlüsselt durch das Netzwerk"
 "The MCP server agents work on this project through (settings: AI agents)" = "Der MCP-Server, über den Agenten an diesem Projekt arbeiten (Einstellungen: KI-Agenten)"
 "Allow" = "Zulassen"
 "Refuse" = "Ablehnen"
@@ -8652,6 +8652,19 @@
 "Start an interactive command by its name with preset values" = "Einen interaktiven Befehl über seinen Namen mit voreingestellten Werten starten"
 "Update placed macros from their files; result is how many" = "Platzierte Makros aus ihren Dateien aktualisieren; das Ergebnis ist ihre Anzahl"
 "Update the unfrozen model views of the selected pages or the project from their layout spaces; result is how many changed" = "Die nicht eingefrorenen Modellansichten der ausgewählten Seiten oder des Projekts aus ihren Bauräumen aktualisieren; das Ergebnis ist die Anzahl der geänderten"
+
+# Remote access (UI-052, ADR-0223)
+"Remote access" = "Fernzugriff"
+"Allow remote access" = "Fernzugriff erlauben"
+"Other programs with a token run actions in this program while it is open (UI-052)" = "Andere Programme mit einem Token führen in diesem Programm Aktionen aus, solange es geöffnet ist (UI-052)"
+"Ports" = "Ports"
+"The first free one is taken, so that several open programs each get their own, for example 8080, 8090-8093; empty for 49152 to 65535 (ECA-054)" = "Der erste freie wird genommen, sodass mehrere geöffnete Programme je einen eigenen bekommen, zum Beispiel 8080, 8090-8093; leer für 49152 bis 65535 (ECA-054)"
+"The address the program listens on; anything but 127.0.0.1 lets other computers reach it" = "Die Adresse, an der das Programm erreichbar ist; mit einer anderen als 127.0.0.1 erreichen es auch andere Rechner"
+"Profile of your own programs" = "Profil Ihrer eigenen Programme"
+"What programs you run on this computer may do without a token from the list" = "Was Programme, die Sie auf diesem Rechner ausführen, ohne ein Token der Liste dürfen"
+"Stop remote access" = "Fernzugriff beenden"
+"Take no calls from other programs until Seized Schematic is started again (UI-052)" = "Keine Aufrufe anderer Programme annehmen, bis Seized Schematic neu gestartet wird (UI-052)"
+"Other programs can run actions here (settings: Remote access)" = "Andere Programme können hier Aktionen ausführen (Einstellungen: Fernzugriff)"
 
 # Working in the 3D view with the mouse (T14.8)
 "Activate directly" = "Direkt aktivieren"

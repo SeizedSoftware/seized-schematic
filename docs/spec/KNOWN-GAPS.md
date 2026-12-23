@@ -76,7 +76,6 @@ something is missing.
 | Portion | Requirements |
 |---|---|
 | T14.3 | API-001 · API-033 · API-049 · API-055 · AUTO-045 · AUTO-046 · AUTO-047 · AUTO-049 · AUTO-055 |
-| T14.4 | API-017 |
 | T14.14 | EDT-035 · GED-018 · NUM-027 |
 | T14.16 | PAGE-036 · PDAT-041 · PRJ-018 · UI-042 · UI-044 · UI-055 |
 | T14.17 | TRN-032 |
@@ -148,7 +147,7 @@ ticked while it has open rows. Escape a `|` inside a cell as `\|`.
 | API-023 (selection set objects) | The selection set returns object ids, not typed objects: ids are what every action and property call takes. Modal dialogs and the property panel contribute no selection. | Decided |
 | API-016 (offline dialogs, processes) | The engine embeds as a library (`seized_schematic::engine`, ADR-0101) without dialogs: the "few selected modal dialogs" need a window the host program does not give, and errors come back as results. Library loading from the binary folder and DPI manifests are .NET concerns with no counterpart. | Decided |
 | API-015 (ShowDecider) | RegisterScript never asks: a script of the same name already loaded is refused unless `RegisterAgain` is 1 (implied in quiet mode), so `ShowDecider` has nothing to show. | Decided |
-| AUTO-009 (general parameters) | `/SystemConfiguration` has no schemes to name; `/NoRemoting` and `/ServerPort` wait for remote control. Each is accepted and noted in the system messages. `/SetupRestore` takes back the one backup the last `/Setup` made. | Open T14.4: AUTO-009 |
+| AUTO-009 (general parameters) | `/SystemConfiguration` is accepted and noted in the system messages: it names a scheme of installed modules, and there is one program with everything in it. `/SetupRestore` takes back the one backup the last `/Setup` made. | Decided |
 | AUTO-009 (licence parameters) | `/Variant`, `/License` and `/Password` wait for licensing. Each is accepted and noted in the system messages. | Open T14.32: AUTO-009 |
 | AUTO-027 (export) | The project exchange types (PXFPROJECT, XMLPROJECT) write Seized Schematic's own project exchange file (`.sschx`), not another program's format. It is always the whole project: without its master data its pages could not be drawn, and connections carry data that nothing else holds, so EXPORTMASTERDATA and EXPORTCONNECTIONS are not read. FASTWEBVIEW and READONLYEXPORT are ignored for the reason under PAGE-047, and EXPORTMODEL because the PDF writer embeds no 3D models. | Decided |
 | AUTO-035 (label sort) | `label` takes a filter scheme of the parts or the report filter as FILTERSCHEME. There are no named sort schemes: reports and labels alike sort by a list of properties, so SORTSCHEME takes the property keys to sort by, separated by `;`. | Decided |

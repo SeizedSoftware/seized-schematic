@@ -38,6 +38,8 @@ pub struct SeizedSchematicApp {
     /// `/Frame:2`: minimize the window on the first frame (a window cannot start
     /// minimized).
     start_minimized: bool,
+    /// `/Frame:0`: hide it again, for eframe shows it with its first frame.
+    start_hidden: bool,
 }
 
 /// The window title (PRJ-009): the open project and the program; with `-showlocation`
@@ -82,6 +84,7 @@ impl SeizedSchematicApp {
             &cmd.startup,
         ));
         let s = &mut app.state;
+        s.remote_options = cmd.remote.clone();
         // AUTO-009: another company's settings, and settings reset to their defaults.
         if let Some(company) = &cmd.company
             && let Err(e) = s.use_company(company)
@@ -156,6 +159,7 @@ impl SeizedSchematicApp {
             }
         }
         self.start_minimized = cmd.frame == crate::cmdline::Frame::Minimized;
+        self.start_hidden = cmd.frame == crate::cmdline::Frame::Hidden;
         let s = &mut self.state;
         if !usable {
             return cmd.action.is_none();
@@ -213,6 +217,7 @@ impl SeizedSchematicApp {
             window_title: String::new(),
             prop_cfg_name: String::new(),
             start_minimized: false,
+            start_hidden: false,
         }
     }
 
@@ -543,6 +548,20 @@ impl SeizedSchematicApp {
                     {
                         self.state.status = e;
                     }
+                }
+                // UI-052: that other programs can control this instance is always to be seen.
+                if let Some(address) = self.state.remote.as_ref().map(|r| r.address()) {
+                    if ui
+                        .small_button(i.tr("Stop remote access"))
+                        .on_hover_text(i.tr("Take no calls from other programs until Seized Schematic is started again (UI-052)"))
+                        .clicked()
+                    {
+                        self.state.stop_remote();
+                    }
+                    ui.label(format!("{} {address}", i.tr("Remote access")))
+                        .on_hover_text(i.tr(
+                            "Other programs can run actions here (settings: Remote access)",
+                        ));
                 }
                 // UI-012: "#" for out-of-date connections in the project, "*" on the page.
                 let markers = self.state.connection_markers();
@@ -2494,16 +2513,39 @@ impl eframe::App for SeizedSchematicApp {
         crate::session::flush(&mut self.state);
     }
 
+    /// What goes on between frames, and also while the window is minimized, hidden or covered,
+    /// when `ui` is not called: other programs must not hang because the user looks at
+    /// something else.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.state.wake.set(ctx);
+        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001,
+        // API-017: agents' and other programs' requests, never inside a user's edit.
+        self.state.poll_local_web();
+        self.state.poll_mcp();
+        self.state.poll_remote();
+        if self.state.mcp_running.is_some() {
+            ctx.request_repaint();
+        } else if self.state.local_web.is_some()
+            || self.state.mcp.is_some()
+            || self.state.remote.is_some()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        if self.state.close_now() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.state.prop_ui.editing.start_frame();
         if std::mem::take(&mut self.start_minimized) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001:
-        // the agents' requests, between frames, never inside a user's edit.
-        self.state.poll_local_web();
-        self.state.poll_mcp();
+        // eframe shows every window once its first frame is drawn, also one built hidden.
+        if std::mem::take(&mut self.start_hidden) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         self.state.poll_delivered_content();
         if self.state.delivered_content.is_some() {
             // Taken over when done, also with nobody at the mouse.
@@ -2537,9 +2579,6 @@ impl eframe::App for SeizedSchematicApp {
         }
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
-        if self.state.local_web.is_some() || self.state.mcp.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        }
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
