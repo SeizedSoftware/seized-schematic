@@ -165,7 +165,9 @@ fn menu(
             Ask::DeleteMarkers(marked),
         );
     }
-    if let Some(c) = crate::nav_commands::menu(ui, i, these, false, Some(mode)) {
+    if let Some(c) =
+        crate::nav_commands::menu(ui, i, these, crate::nav_commands::Rows::Other, Some(mode))
+    {
         ask.replace(Some(Ask::Common(c)));
     }
 }

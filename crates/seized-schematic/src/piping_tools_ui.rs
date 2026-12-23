@@ -172,8 +172,8 @@ impl AppState {
 
     fn highlight_piping(&mut self, pdp: ObjectId) {
         self.highlight = Some(crate::potential_ui::Highlight {
-            signal: true,
-            key: piping::PDP_KEY,
+            tracked: crate::potential_ui::Tracked::Signal,
+            marked: crate::potential_ui::Marked::By(piping::PDP_KEY),
             name: pdp.to_string(),
         });
     }

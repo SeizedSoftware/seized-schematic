@@ -17,6 +17,7 @@ use seized_core::value::Value;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 /// The Accessories dialog (HWS-017): the part they serve and the choices, ticked or not.
 #[derive(Debug, Clone)]
@@ -179,14 +180,21 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .id(egui::Id::unique("harness_accessories_dialog"))
         .open(&mut open)
         .show(ctx, |ui| {
-            for (c, on) in d.choices.iter_mut() {
-                let label = if c.amount.is_empty() {
-                    c.number.clone()
-                } else {
-                    format!("{} ({})", c.number, c.amount)
-                };
-                ui.checkbox(on, label);
-            }
+            egui::Grid::new("harness_accessories_choices").show(ui, |ui| {
+                ui.strong(i.tr("Part number"));
+                ui.strong(i.tr("Number/units"));
+                ui.strong(i.tr("Place graphically"));
+                ui.end_row();
+                for (c, on) in d.choices.iter_mut() {
+                    ui.checkbox(on, &c.number);
+                    ui.add(text_field(&mut c.amount, 70.0))
+                        .accessible_name(i.tr("Number/units"));
+                    // HLIB-075: the part's own choice is where this placement starts.
+                    ui.checkbox(&mut c.graphical, "")
+                        .accessible_name(i.tr("Place graphically"));
+                    ui.end_row();
+                }
+            });
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Select all")).clicked() {
                     d.choices.iter_mut().for_each(|(_, on)| *on = true);
@@ -259,17 +267,11 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 let mut r: RepeatDraft = ui.data_mut(|x| x.get_temp(salt)).unwrap_or_default();
                 ui.horizontal(|ui| {
                     ui.label(i.tr("Number of ties"));
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut r.count).desired_width(40.0))
-                        .changed()
-                    {
+                    if ui.add(text_field(&mut r.count, 40.0)).changed() {
                         r.count_last = true;
                     }
                     ui.label(i.tr("Spacing"));
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut r.spacing).desired_width(50.0))
-                        .changed()
-                    {
+                    if ui.add(text_field(&mut r.spacing, 50.0)).changed() {
                         r.count_last = false;
                     }
                     if ui.button(i.tr("Repeat cable tie")).clicked() {

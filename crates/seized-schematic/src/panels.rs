@@ -46,7 +46,7 @@ fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),
         Tab::Pipings => crate::piping_ui::show(state, ui),
         Tab::LayoutSpaces => crate::layout_space_ui::show(state, ui),
-        Tab::MountingLayout3d => crate::devices3d_ui::show(state, ui),
+        Tab::MountingLayout3d => crate::mounting_nav::show(state, ui),
         Tab::WiringManager => crate::wiring3d_ui::show(state, ui),
         Tab::View3d => crate::tools3d_ui::show(state, ui),
         Tab::ProjectOptions => crate::options_nav::show(state, ui),
@@ -399,12 +399,15 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         // The editing frame first: Enter and Esc in it are its own (GED-070).
         crate::text_ui::direct_edit_ui(state, ui, &view, id);
         // UI-022: functions dropped from the device navigator are placed here.
-        if let Some(dragged) = response.dnd_release_payload::<crate::device_nav::DraggedFunctions>()
+        if let Some(dragged) =
+            crate::widgets::dropped::<crate::device_nav::DraggedFunctions>(&response)
         {
             state.drop_functions(id, dragged.0.clone());
         }
         // PRE-020: rows of the pre-planning navigator are placed here.
-        if let Some(d) = response.dnd_release_payload::<crate::segment_nav_ui::DraggedSegments>() {
+        if let Some(d) =
+            crate::widgets::dropped::<crate::segment_nav_ui::DraggedSegments>(&response)
+        {
             state.focus_page(id);
             if let Err(e) = state.drop_preplanned(&d.items) {
                 state.status = e;
@@ -412,7 +415,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         }
         // PRE-030: a segment template dropped here makes a segment and places it.
         if let Some(t) =
-            response.dnd_release_payload::<crate::segment_template_ui::DraggedTemplates>()
+            crate::widgets::dropped::<crate::segment_template_ui::DraggedTemplates>(&response)
             && let Some(t) = t.0.first()
         {
             state.focus_page(id);
@@ -422,7 +425,9 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         }
         // UI-022, FUN-027: a part dropped here inserts its device; with Ctrl+Shift held it
         // starts assigning the part to devices (FUN-016).
-        if let Some(part) = response.dnd_release_payload::<crate::device_insert_ui::DraggedPart>() {
+        if let Some(part) =
+            crate::widgets::dropped::<crate::device_insert_ui::DraggedPart>(&response)
+        {
             let assign = ui.input(|i| i.modifiers.command && i.modifiers.shift);
             if assign {
                 state.start_tool(crate::tools::Tool::AssignPart {
@@ -736,61 +741,27 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_component(id);
     }
-    // CON-049: a double-click on a potential point opens its properties.
-    let potential_hit = view.cursor_mm.and_then(|p| {
+    // CON-015, CON-017, CON-027, CON-047, CON-049, PRE-046: a double-click on an
+    // interruption point, a bundle connection point or a connection, net, potential or
+    // piping definition point opens its properties.
+    let connection_point_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::potential::is(doc.get(id)?).then_some(id)
+        let o = state.session()?.doc.get(id)?;
+        (o.class == seized_core::definition_point::CLASS
+            || seized_core::net::is(o)
+            || seized_core::potential::is(o)
+            || seized_core::bundle::is(o)
+            || seized_core::interruption::is(o)
+            || seized_core::piping::is(o))
+        .then_some(id)
     });
     if !running
         && !on_block
         && response.double_clicked()
-        && let Some(id) = potential_hit
+        && let Some(id) = connection_point_hit
     {
         state.pending_direct_edit = None;
-        state.open_potential_point(id);
-    }
-    // PRE-046: a double-click on a piping definition point opens its properties.
-    let piping_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::piping::is(doc.get(id)?).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = piping_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_piping_point(id);
-    }
-    // CON-017: a double-click on an interruption point opens its properties.
-    let interruption_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::interruption::is(doc.get(id)?).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = interruption_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_interruption_point(id);
-    }
-    // CON-027: a double-click on a connection definition point opens its properties.
-    let definition_point_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        (doc.get(id)?.class == seized_core::definition_point::CLASS).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = definition_point_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_definition_point(id);
+        state.open_properties(id, false);
     }
     // CON-007: a double-click on a junction lists its variants (not for angles).
     let junction_hit = view.cursor_mm.and_then(|p| {
@@ -918,7 +889,12 @@ fn editor_input(
                             && state.element_selection.contains(*id)
                     })
             });
-            if let Some((_, placed)) = hit {
+            // CAB-056: a route is taken by its path's middle or its unrouted line.
+            view.route_from = from
+                .filter(|_| !ctrl)
+                .and_then(|p| state.route_handle(page, geom(p), tol));
+            if view.route_from.is_some() {
+            } else if let Some((_, placed)) = hit {
                 // A property text of the one selected component moves alone (DEV-040).
                 view.move_placed = placed.filter(|_| state.element_selection.ids.len() == 1);
                 view.move_from = from;
@@ -927,6 +903,9 @@ fn editor_input(
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
+            if let (Some(handle), Some(to)) = (view.route_from.take(), view.cursor_mm) {
+                result = state.drop_route(page, handle, geom(to), tol);
+            }
             let placed = view.move_placed.take();
             if let (Some(from), Some(to)) = (view.move_from.take(), view.cursor_mm) {
                 // With snap to grid on, elements on the grid stay on it (GED-018).
@@ -956,7 +935,8 @@ fn editor_input(
         && (state.can_multi_connect()
             || state.drags_definition_points()
             || state.drags_potential_points()
-            || state.drags_piping_points())
+            || state.drags_piping_points()
+            || state.drags_net_points())
     {
         if response.drag_started_by(egui::PointerButton::Primary) {
             state.multi_connect = view
@@ -973,6 +953,8 @@ fn editor_input(
                 state.place_potential_points_across(page, from, to)
             } else if state.drags_piping_points() {
                 state.place_piping_points_across(page, from, to)
+            } else if state.drags_net_points() {
+                state.place_net_points_across(page, from, to)
             } else {
                 state.place_multi_connect(page, from, to)
             };
@@ -1052,6 +1034,10 @@ fn editor_input(
             } else {
                 state.next_macro_target();
             }
+        }
+        // CAB-047: Backspace turns the routing path into a partial one.
+        if key(egui::Key::Backspace) {
+            state.next_path_kind();
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
         // PRE-052: placing a symbol otherwise, the symbols of its function category.

@@ -712,7 +712,7 @@ pub fn editor_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Plug
                                 egui::Stroke::new(3.0, egui::Color32::RED),
                             );
                         }
-                        if let Some(p) = r.dnd_release_payload::<DraggedPin>() {
+                        if let Some(p) = crate::widgets::dropped::<DraggedPin>(&r) {
                             ask = Some(Command::MoveTo(p.0, row));
                         }
                         let v = d
@@ -959,7 +959,13 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                     ui.close();
                 }
             }
-            if let Some(c) = crate::nav_commands::menu(ui, &i, &these, true, Some(&nav.mode)) {
+            if let Some(c) = crate::nav_commands::menu(
+                ui,
+                &i,
+                &these,
+                crate::nav_commands::Rows::Functions,
+                Some(&nav.mode),
+            ) {
                 *ask = Some(Ask::Common(c));
             }
             if ui
@@ -1142,13 +1148,8 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
         }
         Some(Ask::PropertiesGlobal(id)) => state.open_component_global(id),
         Some(Ask::Place(ids)) => {
-            if state.open_pages().is_empty() {
-                state.status = state
-                    .i18n
-                    .tr("Open a page to place functions on")
-                    .to_string();
-            } else {
-                state.dialog = Some(Dialog::PlaceDevice(state.place_device_dialog(ids)));
+            if let Err(e) = state.place_functions(ids) {
+                state.status = e;
             }
         }
         Some(Ask::Delete(ids)) => state.dialog = Some(Dialog::ConfirmDeleteFunctions { ids }),

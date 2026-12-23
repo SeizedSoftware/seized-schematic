@@ -2,7 +2,7 @@
 //! PRJ-041…043). [`crate::compress`] runs them; each returns its changes and how many
 //! objects it touched.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::command::Change;
 use crate::compress::{Context, clear, ids, removed, unplaced};
@@ -651,36 +651,16 @@ fn own_property(key: &str) -> bool {
 /// of points that are gone or whose chains do not ask for them.
 fn invalid_net_connections(doc: &Document, ctx: &Context<'_>) -> Outcome {
     use crate::net;
-    let mut out = Vec::new();
-    let mut n = 0;
-    let mut valid: BTreeMap<ObjectId, Vec<(End, End)>> = BTreeMap::new();
-    for (ndp, seed) in net::seeds(doc, ctx.connections) {
-        let Some(o) = doc.get(ndp) else { continue };
-        let points = net::net_points(doc, seed);
-        let status = net::status(doc, o, &points);
-        if !status.invalid.is_empty() && (ctx.scope)(doc, o) {
-            // An unknown ID breaks its chain in two.
-            let chains: Vec<Vec<u32>> = net::chains(o)
-                .iter()
-                .flat_map(|c| c.split(|id| status.invalid.contains(id)))
-                .filter(|c| c.len() > 1)
-                .map(<[u32]>::to_vec)
-                .collect();
-            out.push(net::set_chains(ndp, &chains));
-            n += status.invalid.len();
-        }
-        valid.insert(ndp, status.connections);
-    }
+    let (mut out, n) = net::remove_invalid(doc, |o| (ctx.scope)(doc, o));
+    let wanted = net::Managed::of(doc).pairs;
     let gone = crate::connection::connections(doc)
         .filter(|k| !k.0.text(net::MANAGED_BY_KEY).is_empty())
         .filter(|k| {
             let ndp = object_at(doc, k.0, net::MANAGED_BY_KEY).map(|o| o.id);
-            let wanted = ndp.and_then(|id| valid.get(&id));
-            !wanted.is_some_and(|v| {
-                v.iter().any(|(a, b)| {
-                    (k.source() == Some(*a) && k.target() == Some(*b))
-                        || (k.source() == Some(*b) && k.target() == Some(*a))
-                })
+            !wanted.iter().any(|(a, b, by)| {
+                Some(*by) == ndp
+                    && ((k.source() == Some(*a) && k.target() == Some(*b))
+                        || (k.source() == Some(*b) && k.target() == Some(*a)))
             })
         })
         .map(|k| k.0.id)
@@ -694,14 +674,16 @@ fn invalid_net_connections(doc: &Document, ctx: &Context<'_>) -> Outcome {
 /// the others' chains, and of their properties those it lacks.
 fn merge_nets(doc: &Document, ctx: &Context<'_>) -> Outcome {
     use crate::net;
-    let mut nets: Vec<(Vec<End>, Vec<&Object>)> = Vec::new();
-    for (ndp, seed) in net::seeds(doc, ctx.connections) {
+    let mut nets: Vec<(End, Vec<&Object>)> = Vec::new();
+    let mut all = net::ProjectNets::of(doc);
+    for (ndp, seed) in all.seeds.clone() {
         let Some(o) = doc.get(ndp).filter(|o| (ctx.scope)(doc, o)) else {
             continue;
         };
-        match nets.iter_mut().find(|(points, _)| points.contains(&seed)) {
+        let root = all.root(seed);
+        match nets.iter_mut().find(|(r, _)| *r == root) {
             Some((_, v)) => v.push(o),
-            None => nets.push((net::net_points(doc, seed), vec![o])),
+            None => nets.push((root, vec![o])),
         }
     }
     let mut out = Vec::new();
@@ -1009,7 +991,7 @@ mod tests {
         let (mut s, page) = nt::setup();
         nt::column(&mut s, page, true);
         let place = |s: &mut Session, y: f64, data: &[(&str, Value)]| {
-            let (id, c) = net::place_on_line(&s.doc, page, pt(40.0, y), 5.0, data)
+            let (id, c) = net::place_on_line(&s.doc, page, pt(40.0, y), 5.0, None, data)
                 .unwrap()
                 .unwrap();
             s.commit("ndp", c).unwrap();
@@ -1055,7 +1037,7 @@ mod tests {
         nt::column(&mut s, page, true);
         let at = nt::top_line_middle(&s, page);
         let key = crate::connection_data::CROSS_SECTION_KEY;
-        let (_, c) = crate::net::place_on_line(&s.doc, page, at, 1.0, &[(key, t("2.5"))])
+        let (_, c) = crate::net::place_on_line(&s.doc, page, at, 1.0, None, &[(key, t("2.5"))])
             .unwrap()
             .unwrap();
         s.commit("ndp", c).unwrap();

@@ -656,9 +656,7 @@ pub fn assign(doc: &Document, seg: ObjectId, template: ObjectId) -> Result<Vec<C
     if segment_template(doc, s).is_some_and(|old| old.id != template) {
         let ch = unassign(doc, seg)?;
         let mut scratch = doc.clone();
-        for c in &ch {
-            crate::compress::apply_to(&mut scratch, c);
-        }
+        crate::compress::apply_all(&mut scratch, &ch);
         out.extend(ch);
         out.extend(assign(&scratch, seg, template)?);
         return Ok(out);
@@ -1139,9 +1137,7 @@ pub fn import(doc: &Document, root: ObjectId, list: Vec<Template>) -> Result<Vec
             .ok_or("A subordinate template is neither in the file nor in the project")?;
         let t = todo.remove(ready);
         let (_, ch) = create(&scratch, root, &t)?;
-        for c in &ch {
-            crate::compress::apply_to(&mut scratch, c);
-        }
+        crate::compress::apply_all(&mut scratch, &ch);
         out.extend(ch);
     }
     Ok(out)

@@ -68,6 +68,10 @@ pub struct Device {
 pub struct Row {
     #[serde(skip)]
     pub identifier: String,
+    /// The fluid devices tagged after ISO 1219-2 with this media code: start value and
+    /// increment number their items, circuit by circuit (FLU-020).
+    #[serde(skip)]
+    pub fluid: bool,
     /// The name of its offline format.
     pub format: String,
     /// Numbered at all.
@@ -84,6 +88,7 @@ impl Row {
     pub fn new(identifier: &str) -> Row {
         Row {
             identifier: identifier.to_string(),
+            fluid: false,
             format: DEFAULT_FORMAT.to_string(),
             enabled: true,
             only_marked: false,
@@ -93,29 +98,75 @@ impl Row {
         }
     }
 
-    fn matches(&self, letters: &str) -> bool {
-        if self.group {
-            letters.starts_with(&self.identifier)
+    /// The row of the fluid devices of media code `identifier` (FLU-020).
+    pub fn fluid(identifier: &str) -> Row {
+        Row {
+            fluid: true,
+            ..Row::new(identifier)
+        }
+    }
+
+    fn matches(&self, letters: &str, fluid: bool) -> bool {
+        self.fluid == fluid
+            && if self.group {
+                letters.starts_with(&self.identifier)
+            } else {
+                letters == self.identifier
+            }
+    }
+
+    /// Its key among the stored rows.
+    fn key(&self) -> String {
+        if self.fluid {
+            format!("fluid:{}", self.identifier)
         } else {
-            letters == self.identifier
+            self.identifier.clone()
         }
     }
 }
 
-/// The dialog's rows for `identifiers`: as last used in the project, else new.
-pub fn rows(s: &crate::settings::Settings, identifiers: &[String]) -> Vec<Row> {
+/// The rows the dialog offers for `devices` (NUM-035): one for each identifier, as last used
+/// in the project, else new; with `iso_fluid`, the fluid devices tagged after ISO 1219-2 have
+/// rows of their own, last (FLU-020).
+pub fn rows(
+    s: &crate::settings::Settings,
+    doc: &Document,
+    devices: &[Device],
+    iso_fluid: bool,
+) -> Vec<Row> {
     let stored: std::collections::BTreeMap<String, Row> =
         toml::from_str(&s.text(ROWS_SETTING)).unwrap_or_default();
-    identifiers
+    let ids: std::collections::BTreeSet<(bool, String)> = devices
         .iter()
-        .map(|id| match stored.get(id) {
-            Some(r) => Row {
-                identifier: id.clone(),
-                ..r.clone()
-            },
-            None => Row::new(id),
+        .filter_map(|d| doc.get(d.main))
+        .map(|o| {
+            let fluid = iso_fluid && iso_parts(o).is_some();
+            (fluid, letters(o.text(Block::Device.key())))
+        })
+        .collect();
+    ids.into_iter()
+        .map(|(fluid, identifier)| {
+            let new = Row {
+                fluid,
+                ..Row::new(&identifier)
+            };
+            match stored.get(&new.key()) {
+                Some(r) => Row {
+                    fluid,
+                    identifier,
+                    ..r.clone()
+                },
+                None => new,
+            }
         })
         .collect()
+}
+
+/// The ISO 1219-2 parts of fluid device `o`'s identifier, flagged "?" or not.
+fn iso_parts(o: &Object) -> Option<crate::fluid_tag::Parts> {
+    crate::fluid_tag::is_fluid(o)
+        .then(|| o.text(Block::Device.key()).trim_start_matches('?'))
+        .and_then(crate::fluid_tag::Parts::parse)
 }
 
 /// `rows` merged into the stored ones, as text for [`ROWS_SETTING`].
@@ -123,7 +174,7 @@ pub fn rows_text(s: &crate::settings::Settings, rows: &[Row]) -> String {
     let mut stored: std::collections::BTreeMap<String, Row> =
         toml::from_str(&s.text(ROWS_SETTING)).unwrap_or_default();
     for r in rows {
-        stored.insert(r.identifier.clone(), r.clone());
+        stored.insert(r.key(), r.clone());
     }
     toml::to_string(&stored).expect("rows serialise")
 }
@@ -200,18 +251,6 @@ fn representative<'a>(doc: &'a Document, d: &Device) -> Option<&'a Object> {
         .min_by_key(|o| position(o, &[], false))
 }
 
-/// The identifiers of `devices`, sorted: the rows the numbering dialog offers (NUM-035).
-pub fn identifiers(doc: &Document, devices: &[Device]) -> Vec<String> {
-    let mut v: Vec<String> = devices
-        .iter()
-        .filter_map(|d| doc.get(d.main))
-        .map(|o| letters(o.text(Block::Device.key())))
-        .collect();
-    v.sort();
-    v.dedup();
-    v
-}
-
 /// The graphical order (NUM-036): pages in `order`, then by rows (top to bottom, left to
 /// right) or by columns.
 fn position(o: &Object, order: &[ObjectId], by_columns: bool) -> (usize, i64, i64) {
@@ -267,7 +306,8 @@ fn structure(o: &Object) -> Vec<String> {
 /// identifier before the longest group. New identifiers that clash are errors.
 ///
 /// With `iso_fluid` (FLU-020, ADR-0108), a fluid device tagged after ISO 1219-2 keeps its
-/// media code and circuit; the row's start value and increment number its item.
+/// media code and circuit; the start value and increment of its media code's fluid row number
+/// the items of each circuit.
 pub fn plan(
     doc: &Document,
     devices: &[Device],
@@ -280,11 +320,13 @@ pub fn plan(
         .iter()
         .map(PageRef::id)
         .collect();
-    let row_of = |id: &str| -> Option<usize> {
-        let l = letters(id);
+    let iso_of = |o: &Object| iso_parts(o).filter(|_| iso_fluid);
+    let row_of = |o: &Object| -> Option<usize> {
+        let l = letters(o.text(Block::Device.key()));
+        let fluid = iso_of(o).is_some();
         rows.iter()
             .enumerate()
-            .filter(|(_, r)| r.enabled && r.matches(&l))
+            .filter(|(_, r)| r.enabled && r.matches(&l, fluid))
             .max_by_key(|(_, r)| (r.identifier == l, r.identifier.len()))
             .map(|(k, _)| k)
     };
@@ -297,7 +339,7 @@ pub fn plan(
         let mut mine: Vec<(&Device, &Object, Option<&Object>)> = devices
             .iter()
             .filter_map(|d| Some((d, doc.get(d.main)?, representative(doc, d))))
-            .filter(|(_, o, _)| row_of(o.text(Block::Device.key())) == Some(k))
+            .filter(|(_, o, _)| row_of(o) == Some(k))
             .filter(|(_, o, _)| !row.only_marked || o.text(Block::Device.key()).starts_with('?'))
             .collect();
         // Unplaced devices last, in the order they came.
@@ -319,7 +361,10 @@ pub fn plan(
                 row: &line,
             };
             let fixed = format.fixed(&parts);
-            let scope = if counter.subcounter {
+            let iso = iso_of(o);
+            let scope = if let Some(p) = &iso {
+                format!("circuit:{}", p.circuit)
+            } else if counter.subcounter {
                 fixed.clone()
             } else if counter.per_page {
                 format!("page:{page}")
@@ -336,9 +381,9 @@ pub fn plan(
                     row.start
                 }
             };
-            let iso = iso_fluid && crate::fluid_tag::is_fluid(o);
-            let mut new = match crate::fluid_tag::Parts::parse(old.trim_start_matches('?')) {
-                Some(mut p) if iso => {
+            let fluid = iso.is_some();
+            let mut new = match iso {
+                Some(mut p) => {
                     p.item = next;
                     p.text()
                 }
@@ -347,7 +392,7 @@ pub fn plan(
                 }
                 _ => format.compose(&parts, next),
             };
-            if !iso && format.keep_prefix && !id.prefix.is_empty() {
+            if !fluid && format.keep_prefix && !id.prefix.is_empty() {
                 new = format!("{}{new}", id.prefix);
             }
             proposals.push(Proposal {
@@ -403,7 +448,11 @@ pub fn check(doc: &Document, proposals: &mut [Proposal]) {
 
 /// The changes the preview's proposals make: each function of a device with its own DT
 /// takes the new identifier; adopting ones follow through the refresh.
-pub fn changes(doc: &Document, proposals: &[Proposal]) -> Vec<Change> {
+pub fn changes(
+    doc: &Document,
+    proposals: &[Proposal],
+    inh: &crate::boxes::Inheritance,
+) -> Vec<Change> {
     proposals
         .iter()
         .filter(|p| p.new != p.old)
@@ -412,7 +461,7 @@ pub fn changes(doc: &Document, proposals: &[Proposal]) -> Vec<Change> {
                 .functions
                 .iter()
                 .filter_map(|f| doc.get(*f))
-                .filter(|o| !crate::adoption::adopts(doc, o))
+                .filter(|o| !crate::adoption::adopts(doc, o, inh))
                 .map(|o| Change::set(o.id, Block::Device.key(), Value::Text(p.new.clone())))
                 .collect::<Vec<_>>()
         })
@@ -519,7 +568,11 @@ mod tests {
             add(&mut s, p[0], (170.0, 200.0), "A1", "KA1"),
         ];
         let d = devices(&s.doc, &ids, &Completion::default());
-        assert_eq!(identifiers(&s.doc, &d), ["K", "KA", "KT"]);
+        let offered: Vec<String> = rows(&settings(), &s.doc, &d, false)
+            .into_iter()
+            .map(|r| r.identifier)
+            .collect();
+        assert_eq!(offered, ["K", "KA", "KT"]);
         let mut row = Row::new("K");
         row.group = true;
         let f = defaults();
@@ -662,7 +715,7 @@ mod tests {
         };
         let plan = plan(&s.doc, &d, &[row], &defaults(), &st, false);
         let edit = crate::command::Edit {
-            user: changes(&s.doc, &plan),
+            user: changes(&s.doc, &plan, &Default::default()),
             system: Vec::new(),
         };
         s.commit_edit("number", edit).unwrap();
@@ -721,7 +774,7 @@ mod tests {
         s.commit_edit_then(
             "number",
             crate::command::Edit {
-                user: changes(&s.doc, &plan),
+                user: changes(&s.doc, &plan, &Default::default()),
                 system: Vec::new(),
             },
             |doc| crate::adoption::refresh(doc, &before, &c),
@@ -756,20 +809,74 @@ mod tests {
         };
         let p2 = plan(&s.doc, &d, &[marked], &f, &st, false);
         assert_eq!(news(&p2), ["K7"]);
-        s.commit("number", changes(&s.doc, &p2)).unwrap();
+        s.commit("number", changes(&s.doc, &p2, &Default::default()))
+            .unwrap();
         assert_eq!(s.doc.get(flagged).unwrap().text(Block::Device.key()), "K7");
         assert_eq!(s.doc.get(k5).unwrap().text(Block::Device.key()), "K5");
     }
 
     #[test]
     fn rows_are_remembered_per_identifier() {
+        let (mut project, p) = project();
+        let ids = [
+            add(&mut project, p[0], (50.0, 200.0), "", "K1"),
+            add(&mut project, p[0], (90.0, 200.0), "", "M1"),
+        ];
+        let d = devices(&project.doc, &ids, &Completion::default());
         let mut s = settings();
         let mut r = Row::new("K");
         r.start = 100;
         let text = rows_text(&s, &[r]);
         s.set(ROWS_SETTING, Value::Text(text)).unwrap();
-        let back = rows(&s, &["K".to_string(), "M".to_string()]);
+        let back = rows(&s, &project.doc, &d, false);
         assert_eq!((back[0].start, back[1].start), (100, 1));
         assert_eq!(back[0].identifier, "K");
+    }
+
+    #[test]
+    fn fluid_devices_number_their_items_circuit_by_circuit() {
+        // FLU-020 acceptance: P1.1, P1.2, P1.3 with start 5 and increment 3 become P1.5,
+        // P1.8, P1.11. Circuit 2 starts anew, and the signal lamp P1 has its own row.
+        let (mut s, p) = project();
+        let mut tagged = |x: f64, dt: &str, fluid: bool| {
+            let id = add(&mut s, p[0], (x, 200.0), "", dt);
+            if fluid {
+                s.commit(
+                    "t",
+                    crate::trade::set(&[id], crate::trade::Trade::Pneumatics),
+                )
+                .unwrap();
+            }
+            id
+        };
+        let ids = [
+            tagged(50.0, "P1.1", true),
+            tagged(70.0, "P1.2", true),
+            tagged(90.0, "P2.1", true),
+            tagged(110.0, "P1.3", true),
+            tagged(130.0, "P1", false),
+        ];
+        let d = devices(&s.doc, &ids, &Completion::default());
+        let mut r = rows(&settings(), &s.doc, &d, true);
+        let offered: Vec<(&str, bool)> =
+            r.iter().map(|r| (r.identifier.as_str(), r.fluid)).collect();
+        assert_eq!(offered, [("P", false), ("P", true)]);
+        r[0].start = 40;
+        (r[1].start, r[1].increment) = (5, 3);
+        let proposed = plan(&s.doc, &d, &r, &defaults(), &PageStructure::default(), true);
+        let new = |id: ObjectId| {
+            proposed
+                .iter()
+                .find(|x| x.device.main == id)
+                .unwrap()
+                .new
+                .clone()
+        };
+        assert_eq!(ids.map(new), ["P1.5", "P1.8", "P2.5", "P1.11", "P40"]);
+        // Both rows are remembered beside each other.
+        let mut kept = settings();
+        let text = rows_text(&kept, &r);
+        kept.set(ROWS_SETTING, Value::Text(text)).unwrap();
+        assert_eq!(rows(&kept, &s.doc, &d, true), r);
     }
 }

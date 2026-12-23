@@ -111,6 +111,7 @@ pub fn library() -> SymbolLibrary {
             block_formats: Vec::new(),
             connection: None,
             pct_type: None,
+            topology: None,
             variants: [
                 (A, all.clone()),
                 (B, all),

@@ -51,7 +51,7 @@ roxmltree = "0.21.2"
 # Asking whether the session is a remote one (SYS-010) and writing to the console the program was
 # started from; eframe already builds it.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Console", "Win32_System_RemoteDesktop"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_RemoteDesktop"] }
 
 # Files opened in Finder (platform.rs), in the versions eframe already builds.
 [target.'cfg(target_os = "macos")'.dependencies]

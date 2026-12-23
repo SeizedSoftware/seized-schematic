@@ -8,6 +8,7 @@
 "StartInteraction" = { kind = "own", from = "cursor + start triangle" }
 "data.align_connection_designations" = { kind = "own", from = "align-connection-designations" }
 "data.cables" = { kind = "own", from = "cable + badge list" }
+"data.configure_hose_lines" = { kind = "own", from = "hose with a fitting at each end" }
 "data.connection_tables" = { kind = "own", from = "connection-tables" }
 "data.connections_navigator" = { kind = "own", from = "connections-navigator" }
 "data.delete_connection_designations" = { kind = "own", from = "delete-connection-designations" }
@@ -75,6 +76,7 @@
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }
 "harness.nailboard_create" = { kind = "own", from = "a board with a flattened harness" }
+"harness.display_configurations" = { kind = "own", from = "a board with a palette of two swatches beside its settings" }
 "harness.toggle_cutting" = { kind = "own", from = "a box with a dashed cutting line through it" }
 "harness.translation_editor" = { kind = "own", from = "a two-column table with a letter in each column" }
 "configurator.workbench" = { kind = "own", from = "three model blocks and a plus for building from them" }
@@ -215,6 +217,7 @@
 "insert.comment_polygon" = { kind = "own", from = "polygon + message lines" }
 "insert.angle" = { kind = "own", from = "angle" }
 "insert.break_point" = { kind = "own", from = "break-point" }
+"insert.bundle_connection_point" = { kind = "own", from = "bundle-connection-point" }
 "insert.connection_definition_point" = { kind = "own", from = "connection-definition-point" }
 "insert.diagonal_connection" = { kind = "own", from = "diagonal-connection" }
 "insert.distributed_terminal" = { kind = "own", from = "distributed-terminal" }
@@ -379,6 +382,7 @@
 "view.reset_layout" = { kind = "tabler", from = "layout-off" }
 "view.rotated_placements" = { kind = "own", from = "rotated-placements" }
 "view.signal_tracking" = { kind = "own", from = "signal-tracking" }
+"view.net_tracking" = { kind = "own", from = "junction in a frame" }
 "view.synchronize_selection" = { kind = "own", from = "synchronize-selection" }
 "view.system_messages" = { kind = "tabler", from = "alert-triangle" }
 "view.workspaces" = { kind = "tabler", from = "layout-grid" }
@@ -427,6 +431,27 @@
 "ui/function-pid" = { kind = "tabler", from = "pipeline" }
 "ui/function-single-line" = { kind = "own", from = "coil-single-line" }
 "ui/function-topology" = { kind = "tabler", from = "route" }
+"ui/in-layout-space" = { kind = "own", from = "cube" }
+"ui/only-in-layout-space" = { kind = "own", from = "dashed cube + exclamation mark" }
+"ui/layout-space" = { kind = "own", from = "open room corner" }
+"ui/enclosure" = { kind = "own", from = "cabinet on feet" }
+"ui/frame-profile" = { kind = "own", from = "profile section" }
+"ui/wall-panel" = { kind = "own", from = "standing plate" }
+"ui/enclosure-door" = { kind = "own", from = "cabinet with open door" }
+"ui/mounting-panel" = { kind = "own", from = "plate with four holes" }
+"ui/rail" = { kind = "own", from = "mounting rail with slots" }
+"ui/wire-duct" = { kind = "own", from = "slotted duct" }
+"ui/locked-area" = { kind = "own", from = "crossed rectangle" }
+"ui/locked-area-cutouts" = { kind = "own", from = "rectangle + crossed hole" }
+"ui/cutout" = { kind = "own", from = "plate with a hole" }
+"ui/placement-area" = { kind = "own", from = "arrow onto a face" }
+"ui/handle-3d" = { kind = "own", from = "crosshair with a ring" }
+"ui/mounting-surface" = { kind = "own", from = "lying face" }
+"ui/mounting-surface-active" = { kind = "own", from = "lying face + check mark" }
+"ui/mounting-point" = { kind = "own", from = "ring with a point" }
+"ui/mounting-line" = { kind = "own", from = "line between two points" }
+"ui/mounting-grid" = { kind = "own", from = "grid" }
+"ui/base-point" = { kind = "own", from = "arrow onto a base line" }
 "ui/main-function" = { kind = "tabler", from = "crown" }
 "ui/page-external" = { kind = "tabler", from = "file-symlink" }
 "ui/page-fluid" = { kind = "tabler", from = "droplet" }
@@ -524,6 +549,8 @@
 "insert.routing_point" = { kind = "own", from = "circle on a crossing" }
 "insert.structure_routing_point" = { kind = "own", from = "circle on a crossing + box" }
 "insert.routing_path" = { kind = "own", from = "two points joined by a polyline" }
+"insert.partial_routing_path_up" = { kind = "own", from = "routing point + arrow up" }
+"insert.partial_routing_path_down" = { kind = "own", from = "routing point + arrow down" }
 "insert.topology_function" = { kind = "own", from = "square on a crossing" }
 "topology.route" = { kind = "own", from = "two points + route + arrow" }
 "topology.change_route" = { kind = "own", from = "two points + route + dashed alternative" }

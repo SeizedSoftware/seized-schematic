@@ -94,7 +94,7 @@ macro_rules! choice_enum {
             #[default]
             $($(#[$vm])* $v,)+
         }
-        impl Choice for $name {
+        impl $crate::format::Choice for $name {
             const ALL: &'static [Self] = &[$($name::$v,)+];
             fn code(self) -> i64 {
                 match self { $($name::$v => $code,)+ }

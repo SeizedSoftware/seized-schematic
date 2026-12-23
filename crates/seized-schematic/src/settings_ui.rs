@@ -293,6 +293,16 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // FLU-048: the configurator's schemes are edited in its own dialog.
+    if page
+        .strip_prefix("User/")
+        .is_some_and(|p| p == crate::hose_settings_ui::SETTINGS_PAGE)
+    {
+        if ui.button(i.tr("Hose line configurator…")).clicked() {
+            state.open_hose_settings();
+        }
+        ui.separator();
+    }
     // MD-003: the folders come from the directory scheme chosen here.
     if page == "User/Paths" {
         crate::master_data_ui::directories(state, ui, &i);

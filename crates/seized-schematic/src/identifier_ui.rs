@@ -910,7 +910,7 @@ fn table(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mu
                             prefill_find(ed);
                         }
                         row_label.dnd_set_drag_payload(DraggedRow(n));
-                        if let Some(from) = row_label.dnd_release_payload::<DraggedRow>()
+                        if let Some(from) = crate::widgets::dropped::<DraggedRow>(&row_label)
                             && from.0 != n
                             && managing
                         {

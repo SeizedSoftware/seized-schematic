@@ -30,21 +30,34 @@ Nobody had run the ignored measurements since they were written: one looked for 
 project of 500 pages did not finish in five minutes. Every search for a page's children or for objects of a class
 passed over the whole project. `Document` now files objects by class and parent, and 500 pages open in half a second.
 
-## Amended 2026-12-23: Windows and macOS before the merge
+## Amended 2026-12-23: Windows before the merge, macOS right after it
 
 On the public repository a run takes about 20 minutes on Windows and 30 on macOS, so waiting a night is no longer
 needed. macOS machines are the bottleneck: in the first five hours about half of the macOS jobs were cancelled by
 GitHub after 15 minutes in the queue ("The job was not acquired by Runner"), with fewer than the plan's five running at
 the time. The shortage is GitHub's, so the workflows ask less often and ask again.
 
-* **All three systems** run on a pull request that is ready for review and on every push to `main`. A draft runs Linux
-  only.
+* **All three systems** run on every push to `main`. A pull request runs Linux, and Windows once it is ready for review.
+* **macOS does not hold up a merge.** It did for one evening: pull requests waited over half an hour for a machine, ran
+  into conflicts with what was merged meanwhile, and started again. All 14 macOS jobs that got a machine that day passed,
+  while Windows failed 7 of 50. A pull request that touches something of macOS itself asks for a run by hand.
 * **On `main`** Linux and Windows test every commit. One macOS job runs at a time and only the newest commit waits
   behind it: the tip is always tested in the end, a commit between two merges may not be.
 * **`retry.yml`** asks again for a job that got no machine, up to ten attempts, as long as its commit is still the tip of
   its branch. It never repeats a job that ran: a failing test stays failed.
 * **Only `main` saves a build cache**; the branches read it.
 * Not Intel machines (`macos-15-intel`): the packages are built for Apple silicon.
+
+## Amended 2026-12-23: parallel branches
+
+A pull request can be green and without a conflict, and still break `main` with what was merged meanwhile: a changed
+signature, or a translation that two branches added and git put into the file twice.
+
+* **A file for each portion** where all of them met: `i18n/<language>/*.toml` and `docs/spec/gaps/*.md`. The program
+  reads all files of a language as one. A text in two files is allowed when both translate it alike.
+* **`tools/check_i18n.py`** names a key given twice within the first job of CI.
+* **`ci.yml` answers the merge queue** (`merge_group`), which tests what is merged on top of the newest `main`, on Linux
+  and Windows. Until the queue is switched on in the repository's settings, whoever merges checks that on their own machine.
 
 ## Consequences
 

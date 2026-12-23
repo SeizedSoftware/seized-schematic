@@ -8,8 +8,10 @@ use seized_core::harness_part_extras::{self as px, DocKind, Free, LinkKind};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
+use crate::harness_chooser_ui::{Chooser, Purpose};
 use crate::harness_library_ui::{Ask, LibraryWindow};
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 /// The texts typed into the sections until added.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,14 +19,14 @@ pub struct Form {
     pub variant: String,
     pub free: crate::free_ui::FreeDraft,
     pub new_tag: String,
-    pub preview: String,
     pub doc_kind: Option<DocKind>,
     pub doc_path: String,
     pub doc_description: String,
-    pub link_number: String,
-    pub link_variant: String,
-    pub link_amount: String,
+    /// The user-defined property chosen to be added (HPRT-006).
+    pub add_property: String,
     pub list_name: String,
+    /// The crimp applicator row selected (HPRT-034).
+    pub applicator: Option<String>,
     /// The accessory or alternative row selected (the Delete key removes it, HPRT-010).
     pub selected_link: Option<ObjectId>,
 }
@@ -45,7 +47,8 @@ impl AppState {
 
     pub fn set_harness_free(&mut self, id: ObjectId, all: &[Free]) -> Result<(), String> {
         let o = self.library_doc()?.get(id).ok_or("No such part")?.clone();
-        let c = px::set_free_properties(&o, all)?;
+        let all = px::mark_edited(&px::free_properties(&o), all);
+        let c = px::set_free_properties(&o, &all)?;
         self.library_commit("Free properties", vec![c])
     }
 
@@ -147,7 +150,33 @@ impl AppState {
         Ok(id)
     }
 
-    /// Sets a link's flag or amount.
+    /// An accessory's count or length (HPRT-010).
+    pub fn set_harness_link_amount(&mut self, id: ObjectId, amount: &str) -> Result<(), String> {
+        let c = px::set_link_amount(id, amount)?;
+        self.library_commit("Accessory", vec![c])
+    }
+
+    /// Opens an attached document with the program of its type (HPRT-007): an embedded one
+    /// from a copy in the temporary folder, a web link in the browser.
+    pub fn open_part_document(&self, id: ObjectId) -> Result<(), String> {
+        let d = self.library_doc()?.get(id).ok_or("No such document")?;
+        let path = match DocKind::of(d.text(px::DOC_KIND_KEY)).unwrap_or(DocKind::Linked) {
+            DocKind::Web => {
+                let url = d.text(px::DOC_PATH_KEY).trim();
+                // Only a web address goes to the browser: a library from someone else must
+                // not start a program through a made-up address.
+                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return Err(format!("{url} is no web address"));
+                }
+                std::path::PathBuf::from(url)
+            }
+            DocKind::Linked => std::path::PathBuf::from(d.text(px::DOC_PATH_KEY)),
+            DocKind::Embedded => px::unpack_document(d, &std::env::temp_dir())?,
+        };
+        crate::session::open_with_system(&path)
+    }
+
+    /// Sets a link's flag.
     pub fn set_harness_link(
         &mut self,
         id: ObjectId,
@@ -158,12 +187,29 @@ impl AppState {
     }
 }
 
-/// A table of the links of `kind` under `owner`, with Add and the Delete key (HPRT-010).
+/// A checkbox for yes/no property `key` of link `r`.
+fn link_flag(
+    ui: &mut egui::Ui,
+    r: &seized_core::object::Object,
+    (key, name): (&'static str, &str),
+    ask: &mut Option<Ask>,
+) {
+    let id = r.id;
+    let mut v = r.get(key).and_then(Value::as_bool) == Some(true);
+    if ui.checkbox(&mut v, "").accessible_name(name).changed() {
+        *ask = Some(Box::new(move |s: &mut AppState| {
+            s.set_harness_link(id, key, Value::Bool(v))
+        }));
+    }
+}
+
+/// A table of the links of `kind` under `owner`; Add opens the component navigator, the
+/// Delete key and the context menu remove a row (HPRT-010).
 fn links_table(
     state: &AppState,
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
-    f: &mut Form,
+    w: &mut LibraryWindow,
     owner: ObjectId,
     kind: LinkKind,
     ask: &mut Option<Ask>,
@@ -182,65 +228,110 @@ fn links_table(
             }
             ui.end_row();
             for r in &rows {
-                let on = f.selected_link == Some(r.id);
-                if ui
-                    .selectable_label(on, r.text(px::LINK_NUMBER_KEY))
-                    .clicked()
-                {
-                    f.selected_link = Some(r.id);
+                let id = r.id;
+                let on = w.extras.selected_link == Some(id);
+                let row = ui.selectable_label(on, r.text(px::LINK_NUMBER_KEY));
+                if row.clicked() || row.secondary_clicked() {
+                    w.extras.selected_link = Some(id);
                 }
+                row.context_menu(|ui| {
+                    if ui.button(i.tr("Delete")).clicked() {
+                        *ask = Some(Box::new(move |s: &mut AppState| s.remove_harness_child(id)));
+                        ui.close();
+                    }
+                });
                 ui.label(r.text(px::LINK_VARIANT_KEY));
                 if kind == LinkKind::Accessory {
-                    let mut v =
-                        r.get(px::LINK_MANDATORY_KEY).and_then(Value::as_bool) == Some(true);
-                    if ui.checkbox(&mut v, "").changed() {
-                        let id = r.id;
+                    link_flag(ui, r, (px::LINK_MANDATORY_KEY, i.tr("Mandatory")), ask);
+                    let shown = r.text(px::LINK_AMOUNT_KEY).to_string();
+                    let field = format!("{}#{}", id.0, px::LINK_AMOUNT_KEY);
+                    let text = w.fields.entry(field.clone()).or_insert(shown.clone());
+                    let edit = ui
+                        .add(text_field(text, 70.0))
+                        .accessible_name(i.tr("Number/units"))
+                        .on_hover_text(i.tr("A count, or a length such as 150 mm"));
+                    if edit.lost_focus() && *text != shown {
+                        let t = text.clone();
+                        w.fields.remove(&field);
                         *ask = Some(Box::new(move |s: &mut AppState| {
-                            s.set_harness_link(id, px::LINK_MANDATORY_KEY, Value::Bool(v))
+                            s.set_harness_link_amount(id, &t)
                         }));
                     }
-                    ui.label(r.text(px::LINK_AMOUNT_KEY));
-                    let mut g =
-                        r.get(px::LINK_GRAPHICAL_KEY).and_then(Value::as_bool) == Some(true);
-                    if ui.checkbox(&mut g, "").changed() {
-                        let id = r.id;
-                        *ask = Some(Box::new(move |s: &mut AppState| {
-                            s.set_harness_link(id, px::LINK_GRAPHICAL_KEY, Value::Bool(g))
-                        }));
-                    }
+                    link_flag(
+                        ui,
+                        r,
+                        (px::LINK_GRAPHICAL_KEY, i.tr("Place graphically")),
+                        ask,
+                    );
                 }
                 ui.end_row();
             }
         });
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut f.link_number)
-                .hint_text(i.tr("Part number"))
-                .desired_width(110.0),
-        );
-        ui.add(
-            egui::TextEdit::singleline(&mut f.link_variant)
-                .hint_text(i.tr("Variant"))
-                .desired_width(40.0),
-        );
-        if kind == LinkKind::Accessory {
-            ui.add(
-                egui::TextEdit::singleline(&mut f.link_amount)
-                    .hint_text(i.tr("Count or length"))
-                    .desired_width(70.0),
-            );
-        }
-        if ui.button(i.tr("Add")).clicked() {
-            let (n, v, a) = (
-                f.link_number.clone(),
-                f.link_variant.clone(),
-                f.link_amount.clone(),
-            );
-            *ask = Some(Box::new(move |s: &mut AppState| {
-                s.add_harness_link(owner, kind, &n, &v, &a).map(drop)
-            }));
+    if ui.button(i.tr("Add…")).clicked() {
+        w.chooser = Some(Chooser::new(Purpose::Link(owner, kind)));
+    }
+}
+
+/// Add of a user-defined property (HPRT-006): one the library defines and the part does not
+/// have yet, with its value.
+fn user_properties(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    w: &mut LibraryWindow,
+    part: ObjectId,
+    ask: &mut Option<Ask>,
+) {
+    let Ok(doc) = state.library_doc() else { return };
+    let Some(o) = doc.get(part) else { return };
+    let keys = crate::harness_library_view_ui::user_keys(doc);
+    let caption = |k: &str| crate::harness_library_view_ui::caption(state, k);
+    ui.strong(i.tr("User-defined properties"));
+    let chosen = w.extras.add_property.clone();
+    egui::Grid::new(("harness_user_properties", part)).show(ui, |ui| {
+        for k in keys.iter().filter(|k| o.get(k).is_some() || **k == chosen) {
+            ui.label(caption(k));
+            let shown = state.harness_text(part, k);
+            let text = w
+                .fields
+                .entry(format!("{}#{k}", part.0))
+                .or_insert(shown.clone());
+            if ui
+                .add(text_field(text, 180.0))
+                .accessible_name(caption(k))
+                .lost_focus()
+                && *text != shown
+            {
+                let (k, v) = (k.clone(), text.clone());
+                *ask = Some(Box::new(move |s: &mut AppState| {
+                    s.set_harness_text(part, &k, &v)
+                }));
+            }
+            if ui.small_button(i.tr("Remove")).clicked() {
+                if o.get(k).is_some() {
+                    let k = k.clone();
+                    *ask = Some(Box::new(move |s: &mut AppState| {
+                        s.set_harness_text(part, &k, "")
+                    }));
+                }
+                w.extras.add_property.clear();
+            }
+            ui.end_row();
         }
     });
+    let free: Vec<&String> = keys.iter().filter(|k| o.get(k).is_none()).collect();
+    if keys.is_empty() {
+        ui.weak(i.tr("The library defines no properties of its own."));
+    } else if !free.is_empty() {
+        ui.menu_button(i.tr("Add property"), |ui| {
+            for k in free {
+                if ui.button(caption(k)).on_hover_text(k.as_str()).clicked() {
+                    w.extras.add_property = k.clone();
+                    ui.close();
+                }
+            }
+        });
+    }
 }
 
 /// The part editor's further sections for part `part`.
@@ -254,7 +345,6 @@ pub fn sections(
 ) {
     let Ok(doc) = state.library_doc() else { return };
     let Some(o) = doc.get(part) else { return };
-    let f = &mut w.extras;
     // HLIB-040, HLIB-057: the part's 3D window and 2D windows.
     ui.horizontal(|ui| {
         if ui.button(i.tr("3D window")).clicked() {
@@ -275,6 +365,7 @@ pub fn sections(
                 ));
             }
         });
+        let f = &mut w.extras;
         ui.horizontal(|ui| {
             if ui.button(i.tr("New variant")).clicked() {
                 *ask = Some(Box::new(move |s: &mut AppState| {
@@ -282,7 +373,7 @@ pub fn sections(
                 }));
             }
             ui.add(
-                egui::TextEdit::singleline(&mut f.variant)
+                text_field(&mut f.variant, 180.0)
                     .hint_text(i.tr("Variant identifier"))
                     .desired_width(50.0),
             );
@@ -296,6 +387,10 @@ pub fn sections(
     });
     // HPRT-006: additional info.
     egui::CollapsingHeader::new(i.tr("Additional info")).show(ui, |ui| {
+        user_properties(state, ui, i, w, part, ask);
+        ui.separator();
+        ui.strong(i.tr("Free properties"));
+        let f = &mut w.extras;
         let names = px::used_names(doc.of_class(seized_core::parts::CLASS), px::FREE_KEY);
         if let Some(all) = crate::free_ui::editor(
             ui,
@@ -304,7 +399,7 @@ pub fn sections(
             &px::free_properties(o),
             &mut f.free,
             &names,
-            false,
+            !state.settings.bool(px::EDIT_FREE_SETTING),
         ) {
             *ask = Some(Box::new(move |s: &mut AppState| {
                 s.set_harness_free(part, &all)
@@ -334,7 +429,7 @@ pub fn sections(
                 }
             }
             ui.add(
-                egui::TextEdit::singleline(&mut f.new_tag)
+                text_field(&mut f.new_tag, 180.0)
                     .hint_text(i.tr("New tag"))
                     .desired_width(80.0),
             );
@@ -348,10 +443,18 @@ pub fn sections(
         });
         ui.horizontal(|ui| {
             ui.label(i.tr("Preview"));
-            ui.label(o.text(px::PREVIEW_KEY));
-            ui.add(egui::TextEdit::singleline(&mut f.preview).desired_width(140.0));
-            if ui.button(i.tr("Load")).clicked() {
-                let p = f.preview.clone();
+            let image = o.text(px::PREVIEW_KEY);
+            ui.label(if image.is_empty() {
+                i.tr("the part's drawing")
+            } else {
+                image
+            });
+            if ui.button(i.tr("Load…")).clicked()
+                && let Some(p) = state
+                    .picker
+                    .open_file(&state.projects_dir, crate::picker::FileKind::Image)
+            {
+                let p = p.display().to_string();
                 *ask = Some(Box::new(move |s: &mut AppState| {
                     s.set_harness_preview(part, &p)
                 }));
@@ -365,6 +468,7 @@ pub fn sections(
     });
     // HPRT-007: attached documents.
     egui::CollapsingHeader::new(i.tr("Attached documents")).show(ui, |ui| {
+        let f = &mut w.extras;
         for d in px::documents(doc, part) {
             ui.horizontal(|ui| {
                 let kind = DocKind::of(d.text(px::DOC_KIND_KEY)).unwrap_or(DocKind::Linked);
@@ -373,13 +477,19 @@ pub fn sections(
                 } else {
                     d.text(px::DOC_PATH_KEY)
                 };
-                ui.label(shown);
+                let id = d.id;
+                if ui
+                    .selectable_label(false, shown)
+                    .on_hover_text(i.tr("Double-click opens the document"))
+                    .double_clicked()
+                {
+                    *ask = Some(Box::new(move |s: &mut AppState| s.open_part_document(id)));
+                }
                 ui.weak(d.text(px::DOC_DESCRIPTION_KEY));
                 if kind == DocKind::Embedded {
                     ui.weak(i.tr("attached"));
                 }
                 if ui.small_button(i.tr("Remove")).clicked() {
-                    let id = d.id;
                     *ask = Some(Box::new(move |s: &mut AppState| s.remove_harness_child(id)));
                 }
             });
@@ -398,12 +508,20 @@ pub fn sections(
         });
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut f.doc_path)
+                text_field(&mut f.doc_path, 180.0)
                     .hint_text(i.tr("File or web address"))
                     .desired_width(180.0),
             );
+            if f.doc_kind != Some(DocKind::Web)
+                && ui.button(i.tr("Browse…")).clicked()
+                && let Some(p) = state
+                    .picker
+                    .open_file(&state.projects_dir, crate::picker::FileKind::Document)
+            {
+                f.doc_path = p.display().to_string();
+            }
             ui.add(
-                egui::TextEdit::singleline(&mut f.doc_description)
+                text_field(&mut f.doc_description, 180.0)
                     .hint_text(i.tr("Description"))
                     .desired_width(100.0),
             );
@@ -421,7 +539,7 @@ pub fn sections(
     });
     // HPRT-010: accessories (with accessory lists) and alternatives.
     egui::CollapsingHeader::new(i.tr("Accessories")).show(ui, |ui| {
-        links_table(state, ui, i, f, part, LinkKind::Accessory, ask);
+        links_table(state, ui, i, w, part, LinkKind::Accessory, ask);
         for l in px::links(doc, part, LinkKind::List) {
             ui.label(format!(
                 "{} {}",
@@ -431,12 +549,12 @@ pub fn sections(
         }
     });
     egui::CollapsingHeader::new(i.tr("Alternative parts")).show(ui, |ui| {
-        links_table(state, ui, i, f, part, LinkKind::Alternative, ask);
+        links_table(state, ui, i, w, part, LinkKind::Alternative, ask);
     });
     // The Delete key removes the selected accessory or alternative.
     if !ui.ctx().egui_wants_keyboard_input()
         && ui.input(|k| k.key_pressed(egui::Key::Delete))
-        && let Some(id) = f.selected_link.take()
+        && let Some(id) = w.extras.selected_link.take()
     {
         *ask = Some(Box::new(move |s: &mut AppState| s.remove_harness_child(id)));
     }
@@ -466,7 +584,7 @@ pub fn lists(
             })
             .id_salt(("harness_list", l.id))
             .show(ui, |ui| {
-                links_table(state, ui, i, &mut w.extras, l.id, LinkKind::Accessory, ask);
+                links_table(state, ui, i, w, l.id, LinkKind::Accessory, ask);
                 if let Some(part) = w.part
                     && ui.button(i.tr("Attach to the open part")).clicked()
                 {
@@ -480,7 +598,7 @@ pub fn lists(
         }
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut w.extras.list_name)
+                text_field(&mut w.extras.list_name, 180.0)
                     .hint_text(i.tr("Name"))
                     .desired_width(160.0),
             );

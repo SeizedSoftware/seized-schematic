@@ -22,6 +22,9 @@ pub const COUNT_KEY: &str = "part_ref.count";
 pub const SOURCE_KEY: &str = "part_ref.data_source";
 /// The row, from 1.
 pub const POSITION_KEY: &str = "part_ref.position";
+/// The "subset / length" the reference stands for, and its unit (CAB-050).
+pub const SUBSET_KEY: &str = "part_ref.subset_length_value";
+pub const SUBSET_UNIT_KEY: &str = "part_ref.unit_for_subset_length";
 /// At most this many parts per main function (FUN-034).
 pub const MAX_ROWS: usize = 50;
 
@@ -205,10 +208,40 @@ pub fn store_parts(
     Ok(out)
 }
 
+/// The part of the project (FLU-048) of number `code`, made in the store it has: a copy of its
+/// part `template` with everything under it; empty, or where the store lacks that part, a
+/// new one of product group fluid power, lines.
+pub fn project_part(project: &Document, code: &str, template: &str) -> Result<Vec<Change>, String> {
+    let store = store(project).ok_or("The project has no parts")?.id;
+    let (number, _) = parts::identity(code, "")?;
+    if let Some(from) = stored(project, template, "") {
+        let mut copy = project.copy_subtree(from.id, Some(store));
+        let part = copy
+            .iter_mut()
+            .find(|o| o.class == parts::CLASS)
+            .ok_or("The part template cannot be copied")?;
+        part.props
+            .insert_raw(parts::NUMBER_KEY, 0, Value::Text(number));
+        return Ok(copy.into_iter().map(Change::Insert).collect());
+    }
+    let (id, made) = parts::new_part(project, store, &number, "")?;
+    let classification = [
+        (parts::GENERIC_GROUP_KEY, "fluid_power"),
+        (parts::GROUP_KEY, "lines_conduits_fluid"),
+    ];
+    Ok(std::iter::once(made)
+        .chain(
+            classification
+                .into_iter()
+                .map(|(k, v)| Change::set(id, k, Value::Text(v.into()))),
+        )
+        .collect())
+}
+
 /// Copies of parts `wanted` of `central` under parts store `store_id` of `target`, with all
 /// a placed part needs without `central`: function templates, harness pins, numbers, 3D and
-/// 2D windows, accessories and positions, the connection point patterns, the materials and hatches they name, and the part
-/// property definitions (under `root`). Parts the store already holds are skipped.
+/// 2D windows, accessories and positions, the connection point and drilling patterns, the
+/// materials and hatches they name, and the part property definitions (under `root`). Parts the store already holds are skipped.
 pub fn copy_parts_into(
     target: &Document,
     root: ObjectId,
@@ -219,9 +252,20 @@ pub fn copy_parts_into(
     let mut out = Vec::new();
     let mut done: Vec<(String, String)> = Vec::new();
     let mut copied: Vec<&Object> = Vec::new();
-    // P3D-035: the connection point patterns the parts name, those of parts already held
-    // included: earlier versions stored parts without them.
-    let mut patterns: Vec<&str> = Vec::new();
+    // P3D-035, P3D-011: the connection point and drilling patterns the parts name, those of
+    // parts already held included: earlier versions stored parts without them.
+    let mut patterns: Vec<(&str, String)> = Vec::new();
+    let copies = |rows: crate::part_structure::Rows, part: ObjectId, to: ObjectId| {
+        rows.of(central, part).into_iter().map(move |r| {
+            let mut c = Object::new(rows.class);
+            c.parent = Some(to);
+            for (k, slot, v) in r.props.iter() {
+                c.props.insert_raw(k, slot, v.clone());
+            }
+            Change::Insert(c)
+        })
+    };
+    let drilling = crate::drilling::REFS;
     for (number, variant) in wanted {
         if done.contains(&(number.clone(), variant.clone())) {
             continue;
@@ -229,7 +273,14 @@ pub fn copy_parts_into(
         if let Some(held) = target.children(store_id).find(|o| {
             o.class == parts::CLASS && Part(o).number() == number && Part(o).variant() == variant
         }) {
-            patterns.push(held.text(crate::part_data::PATTERN_KEY));
+            done.push((number.clone(), variant.clone()));
+            patterns.extend(crate::part_data::pattern_names(target, held));
+            if drilling.of(target, held.id).is_empty()
+                && let Some(part) = parts::find(central, number, variant)
+            {
+                patterns.extend(crate::part_data::pattern_names(central, part));
+                out.extend(copies(drilling, part.id, held.id));
+            }
             continue;
         }
         done.push((number.clone(), variant.clone()));
@@ -242,7 +293,7 @@ pub fn copy_parts_into(
         }
         let copy_id = copy.id;
         copied.push(part);
-        patterns.push(part.text(crate::part_data::PATTERN_KEY));
+        patterns.extend(crate::part_data::pattern_names(central, part));
         out.push(Change::Insert(copy));
         for t in function_template::templates(central, part.id) {
             let mut c = Object::new(function_template::CLASS);
@@ -299,26 +350,21 @@ pub fn copy_parts_into(
                     .map(Change::Insert),
             );
         }
-        // ADR-0071: its accessories and positions, for the parts list's break-up.
+        // ADR-0071: its accessories and positions, for the parts list's break-up; PART-027:
+        // which drilling patterns it uses.
         for rows in [
             crate::part_structure::ACCESSORIES,
             crate::part_structure::POSITIONS,
+            drilling,
         ] {
-            for r in rows.of(central, part.id) {
-                let mut c = Object::new(rows.class);
-                c.parent = Some(copy_id);
-                for (k, slot, v) in r.props.iter() {
-                    c.props.insert_raw(k, slot, v.clone());
-                }
-                out.push(Change::Insert(c));
-            }
+            out.extend(copies(rows, part.id, copy_id));
         }
     }
     patterns.sort_unstable();
     patterns.dedup();
-    for name in patterns.into_iter().filter(|n| !n.is_empty()) {
-        if crate::part_data::pattern(target, name).is_none()
-            && let Some(pattern) = crate::part_data::pattern(central, name)
+    for (class, name) in patterns {
+        if crate::part_data::pattern_of(target, class, &name).is_none()
+            && let Some(pattern) = crate::part_data::pattern_of(central, class, &name)
         {
             out.extend(
                 central
@@ -445,7 +491,7 @@ pub const TRANSFER: [(&str, &str); 18] = [
     ),
     ("part.plugs_number_of_pins", "plugs_number_of_pins"),
 ];
-pub const CABLE_TRANSFER: [(&str, &str); 5] = [
+pub const CABLE_TRANSFER: [(&str, &str); 7] = [
     (
         "part.number_of_connections",
         "cable_conduit_number_of_connections",
@@ -460,6 +506,9 @@ pub const CABLE_TRANSFER: [(&str, &str); 5] = [
     ),
     ("part.length_prefabricated", "cable_conduit_length"),
     ("part.voltage", "cables_voltage"),
+    // FLU-040: a hose line's or pipe's dimensions at its ends.
+    crate::fluid_parts::PART_ENDS[0],
+    crate::fluid_parts::PART_ENDS[1],
 ];
 /// Technical characteristics come from the part only when its main template has none
 /// (FUN-043).

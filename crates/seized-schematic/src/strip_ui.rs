@@ -1902,7 +1902,13 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                 *ask = Some(Ask::Delete(these.clone()));
                 ui.close();
             }
-            if let Some(c) = crate::nav_commands::menu(ui, &i, &these, true, Some(&nav.mode)) {
+            if let Some(c) = crate::nav_commands::menu(
+                ui,
+                &i,
+                &these,
+                crate::nav_commands::Rows::Functions,
+                Some(&nav.mode),
+            ) {
                 *ask = Some(Ask::Common(c));
             }
         });
@@ -2083,13 +2089,8 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
         }
         Some(Ask::PropertiesGlobal(id)) => state.open_component_global(id),
         Some(Ask::Place(ids)) => {
-            if state.open_pages().is_empty() {
-                state.status = state
-                    .i18n
-                    .tr("Open a page to place functions on")
-                    .to_string();
-            } else {
-                state.dialog = Some(Dialog::PlaceDevice(state.place_device_dialog(ids)));
+            if let Err(e) = state.place_functions(ids) {
+                state.status = e;
             }
         }
         Some(Ask::Delete(ids)) => state.dialog = Some(Dialog::ConfirmDeleteFunctions { ids }),

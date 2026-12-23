@@ -85,7 +85,7 @@ Both show where their partner is. Ctrl and click jumps there. Several points of 
 The project settings under **Smart connect** have a page for each trade, chosen by the type of the page. They say how the points are counted and which **Interruption point symbol scheme** they use. **Interruption point symbol schemes…** edits the schemes: the symbol, variant, property arrangement and distance for each direction of the connection point, on the source page and on the target page.
 
 <a id="navigator"></a>
-<!-- help: panel:Connections; New connection; Delete connections; Interconnect devices -->
+<!-- help: panel:Connections; New connection; Delete connections; Interconnect devices; #interconnect_part_chooser -->
 ### Work in the connections navigator
 
 {cmd:data.connections_navigator} lists every connection with source, target and data.
@@ -106,10 +106,17 @@ The project settings under **Smart connect** have a page for each trade, chosen 
 {cmd:data.delete_connection_designations} removes numbers, empty points, or both. When you change the designation of a connection whose potential has others, the program asks whether they get it too.
 
 <a id="nets"></a>
-<!-- help: Net definition point -->
+<!-- help: Net definition point; Change target order -->
 ### Say in which order a net is wired
 
 {cmd:insert.net_definition_point} gives the net on a line a name and its **Daisy chains**: the order in which the connection points are wired. Use it when the drawing with T-nodes does not say it clearly enough.
+
+1. Draw the net's junctions with **Draw as point**, so that they name no targets.
+2. Place the net definition point on a line of the net. The connections the net has are taken over as chains.
+3. On the tab **Net connections** select the first connection point and click **Create daisy chain**. Click the other points in the order of the wire. **End daisy chain** finishes it. A net whose chains are all deleted has no connections.
+4. **Edit connection…** gives one connection of a chain its own data, for example another colour.
+
+**Change target order** says which wire of a point comes first when several leave it. A note tells you while the chains leave the net in several parts. {cmd:view.net_tracking} highlights the net on every page.
 
 ## Reference
 

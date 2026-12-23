@@ -109,13 +109,13 @@ pub fn conductors(doc: &Document, part: ObjectId) -> Vec<&Object> {
         .collect()
 }
 
-fn potential_of(v: Option<&Value>) -> Potential {
+pub(crate) fn potential_of(v: Option<&Value>) -> Potential {
     v.and_then(Value::as_int)
         .and_then(Potential::from_code)
         .unwrap_or_default()
 }
 
-fn protective(p: Potential) -> bool {
+pub(crate) fn protective(p: Potential) -> bool {
     matches!(p, Potential::PE | Potential::PEN)
 }
 

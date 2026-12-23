@@ -198,7 +198,7 @@ pub fn candidates(parts_doc: &Document, functions: &[&Object], o: Options) -> Ve
 
 /// Template data and the function property it fills (both ways: a template fills a function,
 /// a macro's function fills a template, PART-021).
-pub const TEMPLATE_DATA: [(&str, &str); 6] = [
+pub const TEMPLATE_DATA: [(&str, &str); 7] = [
     (
         ft::TECHNICAL_KEY,
         crate::part_reference::TECHNICAL_FUNCTION_KEY,
@@ -208,6 +208,8 @@ pub const TEMPLATE_DATA: [(&str, &str); 6] = [
     (ft::DATA_TYPE_KEY, crate::plc::DATA_TYPE_KEY),
     // PLC-005: a channel's signal range lives in the part's templates.
     (ft::SIGNAL_RANGE_KEY, crate::plc::SIGNAL_RANGE_KEY),
+    // FLU-040: the dimensions of a fluid device's points.
+    (ft::CONNECTION_DIMENSION_KEY, crate::fluid_check::ALL_KEY),
     // FUN-028: the template group places the group's functions together.
     (
         ft::TEMPLATE_GROUP_KEY,

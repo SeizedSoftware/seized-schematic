@@ -595,7 +595,8 @@ impl AppState {
                 &values,
                 self.page_structure.placement,
             ));
-            let violations = SyntaxCheck::from_settings(&self.settings).check_dt(&blocks, &syntax);
+            let violations =
+                SyntaxCheck::from_settings(&self.settings).check_dt(Some(o), &blocks, &syntax);
             if !self.syntax_gate_with(violations, true) {
                 return Ok(());
             }

@@ -1448,7 +1448,7 @@ mod tests {
             .map(|dt| function(&mut doc, page, COIL, dt))
             .collect();
         let alone = function(&mut doc, page, COIL, "K4");
-        let (_, changes) = crate::groups::device_group(page, &ids);
+        let (_, changes) = crate::groups::device_group(&doc, page, &ids);
         crate::command::apply_raw(&mut doc, changes);
         let s = settings();
         let ctx = ctx(&doc, &s);

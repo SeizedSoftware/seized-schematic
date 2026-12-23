@@ -50,6 +50,8 @@ pub const MULTI_LINE_VARIANT_SETTING: &str = "project.connections.definition_poi
 pub const SINGLE_LINE_VARIANT_SETTING: &str = "project.connections.definition_point.single_line";
 /// CON-044: the variant of potential definition points placed by hand, whatever the page.
 pub const POTENTIAL_VARIANT_SETTING: &str = "project.connections.potential_point";
+/// CON-044: the variant of net definition points placed by hand, whatever the page.
+pub const NET_VARIANT_SETTING: &str = "project.connections.net_point";
 pub const MATCHING_THE_LINE: &str = "Matching the line";
 
 /// The variant a definition point placed by hand on a page of `page_type` takes (CON-044);
@@ -69,6 +71,12 @@ pub fn manual_variant(
 /// matching its line.
 pub fn potential_variant(s: &Settings) -> Option<crate::symbol::VariantName> {
     crate::symbol::VariantName::parse(&s.text(POTENTIAL_VARIANT_SETTING))
+}
+
+/// The variant a net definition point placed by hand takes (CON-044); none: the one matching
+/// its line.
+pub fn net_variant(s: &Settings) -> Option<crate::symbol::VariantName> {
+    crate::symbol::VariantName::parse(&s.text(NET_VARIANT_SETTING))
 }
 
 /// CON-030: the colour table, one row per line (`code`, names, display colour).
@@ -219,7 +227,7 @@ pub fn project_cross_section_unit(s: &Settings) -> CrossSectionUnit {
 /// The data of a connection (and of a definition point, which carries the same keys) that
 /// the layers resolve, in the order the dialogs show them. Ends of a connection's other
 /// data (its ends, kind, administration, pages) are the update's own (ADR-0037).
-pub const INHERITED: [&str; 31] = [
+pub const INHERITED: [&str; 32] = [
     DESIGNATION_KEY,
     DESCRIPTION_KEY,
     COLOR_KEY,
@@ -257,6 +265,8 @@ pub const INHERITED: [&str; 31] = [
     // FLU-040: the dimensions at the ends, compared with the functions'.
     crate::fluid_check::SOURCE_KEY,
     crate::fluid_check::TARGET_KEY,
+    // FLU-027, FLU-031: the line type, when a point sets it apart from its ends' ports.
+    crate::fluid_line::PORT_KEY,
 ];
 
 /// The conductor count of a connection (FLU-003): free text such as `3+PE`, drawn at its
@@ -400,7 +410,8 @@ pub struct Defaults {
     pub values: Vec<(&'static str, Value)>,
 }
 
-/// The settings of the electrical defaults: (setting suffix, connection key, label).
+/// The settings of the defaults: (setting suffix, connection key, label). Electrical
+/// engineering has them all, a fluid trade the first [`FLUID_DEFAULT_SETTINGS`] (FLU-029).
 pub const DEFAULT_SETTINGS: [(&str, &str, &str); 14] = [
     (
         "cross_section",
@@ -458,13 +469,18 @@ pub const DEFAULT_SETTINGS: [(&str, &str, &str); 14] = [
     ("part_number", PART_NUMBER_KEY, "Part number"),
 ];
 
+/// How many of [`DEFAULT_SETTINGS`] the fluid trades have: those of the line itself, without
+/// the wire ends' ones and the part.
+pub const FLUID_DEFAULT_SETTINGS: usize = 7;
+
 impl Defaults {
-    /// The defaults set in the project settings: empty texts and zero numbers set nothing;
-    /// units are stored by name and become their codes.
-    pub fn from_settings(s: &Settings) -> Defaults {
+    /// The defaults the project settings under `prefix` set: empty texts and zero numbers set
+    /// nothing; units are stored by name and become their codes. A trade declares those of
+    /// the settings it has.
+    pub fn from_settings(s: &Settings, prefix: &str) -> Defaults {
         let mut values = Vec::new();
         for (suffix, key, _) in DEFAULT_SETTINGS {
-            let path = format!("{DEFAULTS_PREFIX}{suffix}");
+            let path = format!("{prefix}{suffix}");
             let Ok(v) = s.get(&path) else { continue };
             let v = match (key, v.clone()) {
                 (CROSS_SECTION_UNIT_KEY | ALTERNATIVE_UNIT_KEY, Value::Text(t)) => {

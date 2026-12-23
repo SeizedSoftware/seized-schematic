@@ -236,7 +236,6 @@ impl PropertyRegistry {
         );
     }
 
-    /// FLU-016: a function's subtrade, free text (the catalogue has it on connections).
     /// FLU-040: connection dimensions are text, not the catalogue's numbers: thread sizes
     /// such as "G3/4" are compared as written. Defined before the definition point mirrors
     /// the connection's data.
@@ -277,6 +276,15 @@ impl PropertyRegistry {
                 PropertyDef::new(key, name, ValueType::Text).category(&category),
             );
         }
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::hose::CONFIGURATION_KEY,
+                "Hose line configuration",
+                ValueType::Text,
+            )
+            .internal(),
+        );
     }
 
     /// CAB-070: functions join a wire harness or cable unit by name, as connections do.
@@ -3582,7 +3590,15 @@ impl PropertyRegistry {
         }
     }
 
+    /// FLU-016: a function's subtrade, a text in the project's languages (the catalogue has it
+    /// on connections).
     fn define_trades(&mut self) {
+        // FLU-016: a trade is chosen by name.
+        for class in [crate::function::CLASS, class::PAGE] {
+            if let Some(d) = self.get(class, crate::trade::KEY).cloned() {
+                self.define(class, d.choices::<crate::trade::Trade>());
+            }
+        }
         // FLU-028: a connection's trade, derived from its ends by the update.
         if let Some(d) = self.get(crate::function::CLASS, crate::trade::KEY).cloned() {
             self.define(crate::connection::CLASS, d.read_only());
@@ -3769,8 +3785,35 @@ impl PropertyRegistry {
     /// are function properties; connections are routed like cables, with a track and its
     /// path types.
     fn mirror_topology(&mut self) {
+        // CAB-075: a harness definition's descriptive mounting site, which its part
+        // references read as they read a structure box's.
+        if let Some(d) = self
+            .get(
+                crate::boxes::STRUCTURE_BOX_CLASS,
+                "mounting_site_describing",
+            )
+            .cloned()
+        {
+            self.define(crate::function::CLASS, d);
+        }
         use crate::routing as rt;
         use crate::topology as t;
+        // CAB-050: the order of the part, for the placeholders of a summarized parts list.
+        for (key, name, ty) in [
+            (
+                rt::ORDER_UNITS_KEY,
+                "Order quantity in delivery units",
+                ValueType::Int,
+            ),
+            (rt::ORDER_LENGTH_KEY, "Order length (m)", ValueType::Dec),
+        ] {
+            self.define(
+                crate::part_reference::CLASS,
+                PropertyDef::new(key, name, ty)
+                    .read_only()
+                    .category("Placement, quantities and assignment"),
+            );
+        }
         for key in [
             t::SOURCE_KEY,
             t::TARGET_KEY,
@@ -3781,7 +3824,7 @@ impl PropertyRegistry {
             rt::FILL_KEY,
             rt::PATH_CROSS_SECTION_KEY,
             rt::FILTER_KEY,
-            "topology_automatically_generated_routing_path",
+            t::AUTOMATIC_PATH_KEY,
         ] {
             if let Some(d) = self.get("routing_path_topology", key).cloned() {
                 self.define(crate::function::CLASS, d);
@@ -3824,6 +3867,11 @@ impl PropertyRegistry {
             rt::POINT_LENGTH_TARGET_KEY,
             rt::SPECIFICATION_KEY,
             rt::PROTECTED_KEY,
+            // CAB-045: what the ends' connection points ask for.
+            crate::wiring3d::SOURCE_TERMINATION_KEY,
+            crate::wiring3d::TARGET_TERMINATION_KEY,
+            crate::fluid_check::SOURCE_KEY,
+            crate::fluid_check::TARGET_KEY,
             t::TRACK_KEY,
             t::PATH_TYPES_KEY,
             // CAB-052: the splicers passed.
@@ -3835,6 +3883,19 @@ impl PropertyRegistry {
             if let Some(d) = self.get(crate::connection::CLASS, key).cloned() {
                 self.define(rt::CLASS, d);
             }
+        }
+        if let Some(d) = self
+            .get("routing_connection_topology", rt::SINGLE_LINE_KEY)
+            .cloned()
+        {
+            self.define(rt::CLASS, d);
+        }
+        // CAB-045: a cable is protected at its functions.
+        if let Some(d) = self
+            .get(crate::connection::CLASS, rt::PROTECTED_KEY)
+            .cloned()
+        {
+            self.define(crate::function::CLASS, d);
         }
         for (key, name) in [
             (rt::ROUTED_KEY, "Routed connection"),
@@ -3856,6 +3917,21 @@ impl PropertyRegistry {
                 ValueType::Text,
             )
             .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                t::RENAMED_POINTS_KEY,
+                "Identities of the part's connection points",
+                ValueType::Text,
+            )
+            .internal(),
+        );
+        // CAB-054: the general switch of a path's connection filter.
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(rt::FILTER_OFF_KEY, "Connection filter off", ValueType::Bool)
+                .internal(),
         );
     }
 
@@ -4660,6 +4736,23 @@ impl PropertyRegistry {
                         r.define(class, PropertyDef::new(key, name, Text));
                     }
                 }
+                // FLU-027, FLU-031: the line type of a fluid connection.
+                for class in [crate::connection::CLASS, crate::definition_point::CLASS] {
+                    r.define(
+                        class,
+                        PropertyDef::new(
+                            crate::fluid_line::PORT_KEY,
+                            "Pressure / control port",
+                            Int,
+                        )
+                        .choices::<crate::point_logic::Port>(),
+                    );
+                }
+                r.define(
+                    crate::connection::CLASS,
+                    PropertyDef::new(crate::cable::ASSOCIATION_KEY, "Connection association", Int)
+                        .choices::<crate::cable::Association>(),
+                );
                 // PLC-005: a PLC point template's signal range.
                 r.define(
                     crate::function_template::CLASS,
@@ -4669,10 +4762,14 @@ impl PropertyRegistry {
                         Text,
                     ),
                 );
-                // FUN-048: the subtrade of a function (a part definition point's).
+                // FLU-040: the dimensions of a fluid template's points.
                 r.define(
-                    crate::function::CLASS,
-                    PropertyDef::new("subtrade", "Subtrade", Text),
+                    crate::function_template::CLASS,
+                    PropertyDef::new(
+                        crate::function_template::CONNECTION_DIMENSION_KEY,
+                        "Connection dimension",
+                        Text,
+                    ),
                 );
                 // ADR-0074: project parts' origin and the cable length exclusion (CAB-031).
                 r.define(
@@ -5905,20 +6002,8 @@ impl PropertyRegistry {
                 PropertyDef::new(c::EXCHANGE_KEY, "Exchange source and target", Bool),
                 PropertyDef::new(cd::VALID_DATA_KEY, "Valid data", Int).choices::<cd::ValidData>(),
                 // CAB-002: whether the point's DT names a cable.
-                PropertyDef::new(crate::cable::ASSOCIATION_KEY, "Association", Int).editor(
-                    Editor::Choice(vec![
-                        (Value::Int(crate::cable::ASSOCIATION_CABLE), "Cable".into()),
-                        (
-                            Value::Int(crate::cable::ASSOCIATION_INDIVIDUAL),
-                            "Individual connection".into(),
-                        ),
-                        (
-                            Value::Int(crate::cable::ASSOCIATION_CONDUIT),
-                            "Conduit".into(),
-                        ),
-                        (Value::Int(crate::cable::ASSOCIATION_LINE), "Line".into()),
-                    ]),
-                ),
+                PropertyDef::new(crate::cable::ASSOCIATION_KEY, "Association", Int)
+                    .choices::<crate::cable::Association>(),
                 PropertyDef::new(crate::cable::DEFINED_BY_KEY, "Placed by cable line", Text)
                     .read_only()
                     .internal(),
@@ -6046,6 +6131,22 @@ impl PropertyRegistry {
                     PropertyDef::new(n::CHAINS_KEY, "Daisy chains", Text)
                         .category("Net connections"),
                 );
+                for (key, name) in [
+                    (crate::potential::NAME_KEY, "Potential name"),
+                    (crate::potential::SIGNAL_KEY, "Signal name"),
+                ] {
+                    r.define(
+                        n::CLASS,
+                        PropertyDef::new(key, name, Text).category("Net definition"),
+                    );
+                }
+                for (key, name) in [
+                    (n::MEMBERS_KEY, "Connection points of the net"),
+                    (n::DATA_KEY, "Data of the net's connections"),
+                    (n::TARGET_ORDER_KEY, "Target order"),
+                ] {
+                    r.define(n::CLASS, PropertyDef::new(key, name, Text).internal());
+                }
                 r.define(
                     crate::function::CLASS,
                     PropertyDef::new(n::IDS_KEY, "Net IDs", Text)
@@ -6164,6 +6265,12 @@ impl PropertyRegistry {
                 ] {
                     r.define(ip::CLASS, d.category("Interruption point"));
                 }
+                r.define(
+                    ip::CLASS,
+                    PropertyDef::new(crate::bundle::CONTINUED_KEY, "Bundle continued", Bool)
+                        .read_only()
+                        .internal(),
+                );
                 for b in crate::identifier::DEVICE_BLOCKS {
                     r.define(
                         ip::CLASS,
@@ -6361,6 +6468,21 @@ pub fn parse_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trade_is_chosen_by_name() {
+        for class in [
+            crate::function::CLASS,
+            crate::connection::CLASS,
+            class::PAGE,
+        ] {
+            let d = PropertyRegistry::shared().get(class, crate::trade::KEY);
+            assert!(
+                matches!(&d.unwrap().editor, Editor::Choice(c) if !c.is_empty()),
+                "{class}"
+            );
+        }
+    }
 
     #[test]
     fn slots_accept_ranges() {

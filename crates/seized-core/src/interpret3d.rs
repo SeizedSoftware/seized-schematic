@@ -295,7 +295,7 @@ mod tests {
                     translation: *at,
                     rotation: Quat::IDENTITY,
                 },
-                "mechanics/system_accessories/housings/panel/panel",
+                crate::mechanics3d::WALL_PANEL_DEFINITION,
             );
             for (k, v) in m3::PANEL_SIZE_KEYS.iter().zip([size.x, size.y, size.z]) {
                 o.props.insert_raw(k, 0, crate::value::Value::Dec(v));

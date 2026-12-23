@@ -45,7 +45,7 @@ Without these repository secrets the signing steps are skipped, and the run says
 * A new system release that nobody has tested gets a row with `state = "not-approved"`; one its vendor no longer
   supports stays with `state = "ended"`.
 * A known problem of a build is an entry of `[issues]`, named by every row it concerns; its text is shown at the first
-  start on such a computer and needs a line in `crates/seized-schematic/i18n/de.toml`.
+  start on such a computer and needs a line in `crates/seized-schematic/i18n/de/general.toml`.
 
 ## Building packages by hand
 

@@ -15,7 +15,7 @@ use seized_geom::Point;
 
 use crate::filter_ui::NavList;
 use crate::i18n::I18n;
-use crate::nav_commands::{Common, ListMode};
+use crate::nav_commands::{Click, Common, ListMode};
 use crate::panel_layout_ui::{Ask, Extension, Pending, ToPlace};
 use crate::state::AppState;
 
@@ -438,7 +438,13 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, ids: &[ObjectId], ask: &m
     item(ui, true, "Settings…", Do::Settings);
     if !functions.is_empty() {
         ui.separator();
-        if let Some(c) = crate::nav_commands::menu(ui, i, &functions, true, None) {
+        if let Some(c) = crate::nav_commands::menu(
+            ui,
+            i,
+            &functions,
+            crate::nav_commands::Rows::Functions,
+            None,
+        ) {
             *ask = Some(Do::Common(c));
         }
     }
@@ -546,7 +552,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
 }
 
 /// Yes and No; the answer once one is clicked.
-fn yes_no(ui: &mut egui::Ui, i: &I18n) -> Option<bool> {
+pub(crate) fn yes_no(ui: &mut egui::Ui, i: &I18n) -> Option<bool> {
     ui.horizontal(|ui| {
         let yes = ui.button(i.tr("Yes")).clicked();
         let no = ui.button(i.tr("No")).clicked();
@@ -699,9 +705,6 @@ fn questions(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         });
     }
 }
-
-/// A click on a row, with the keys held.
-type Click = Option<(ObjectId, egui::Modifiers)>;
 
 /// One row, part or placement: selecting, going to it, its menu.
 fn row(

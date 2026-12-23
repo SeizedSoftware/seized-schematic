@@ -52,6 +52,8 @@ pub struct SymbolPropertiesDialog {
     pub prevent_placement: bool,
     /// The PCT type whose loops it draws (PRE-044).
     pub pct_type: Option<u32>,
+    /// The page scale a topology symbol is sized for (CAB-043); none for other symbols.
+    pub topology: Option<f64>,
     /// The symbol's own connection point logic as edited; empty: the definition's.
     pub logic: Vec<seized_core::point_logic::PointLogic>,
     /// The logic dialog, open with its selected cells.
@@ -542,6 +544,7 @@ impl AppState {
             block_formats: Vec::new(),
             connection: None,
             pct_type: None,
+            topology: None,
             variants: [(VariantName::A, Variant::default())].into_iter().collect(),
         };
         let page = self.open_symbol_pages(library, &symbol)?;
@@ -724,6 +727,7 @@ impl AppState {
             default_variant: s.default_variant,
             prevent_placement: s.prevent_placement,
             pct_type: s.pct_type,
+            topology: s.topology,
             logic: s.logic,
             logic_open: None,
             choosing: None,
@@ -750,6 +754,7 @@ impl AppState {
         s.default_variant = d.default_variant;
         s.prevent_placement = d.prevent_placement;
         s.pct_type = d.pct_type;
+        s.topology = d.topology;
         s.logic = d.logic.clone();
         s.block_formats = d.block_formats.clone();
         let changes = seized_core::project_symbols::update_symbol(&p.session.doc, &e.library, &s)?;
@@ -1516,6 +1521,29 @@ pub fn properties_dialog_ui(
             // PRE-044: a symbol without a function and connection points can draw loops.
             if d.function.is_none() && points == 0 {
                 crate::loop_symbol_ui::type_choice(ui, i, &mut d.pct_type);
+                ui.end_row();
+            }
+            ui.label("");
+            let mut topology = d.topology.is_some();
+            // A symbol has a topology connection point or ordinary ones (CAB-043).
+            ui.add_enabled(
+                topology || points == 0,
+                egui::Checkbox::new(&mut topology, i.tr("Topology symbol")),
+            )
+            .on_hover_text(i.tr(
+                "Routing paths end at its insertion point. A topology symbol has no other connection points.",
+            ))
+            .on_disabled_hover_text(i.tr(
+                "Routing paths end at its insertion point. A topology symbol has no other connection points.",
+            ));
+            ui.end_row();
+            if topology != d.topology.is_some() {
+                d.topology = topology.then_some(1.0);
+            }
+            if let Some(scale) = &mut d.topology {
+                let l = ui.label(i.tr("For page scale 1:"));
+                ui.add(egui::DragValue::new(scale).range(0.001..=100_000.0))
+                    .labelled_by(l.id);
                 ui.end_row();
             }
         });

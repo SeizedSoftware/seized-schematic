@@ -110,6 +110,10 @@ pub struct Options {
     pub length_unit: crate::connection_data::LengthUnit,
     /// CON-043: PE terminals with rail contact are joined in strip order.
     pub pe_rail: bool,
+    /// CON-043: a net definition point with daisy chains also takes over its net's straight
+    /// lines, and the saddle jumpers between its points.
+    pub net_manage_all: bool,
+    pub net_saddle_jumpers: bool,
     /// CON-043: pins' direct connection points always make direct connections.
     pub direct_pins: bool,
     /// TRM-019: associated distributed terminals connected, and jumper optimization.
@@ -121,8 +125,9 @@ pub struct Options {
     /// MAC-002: a macro project makes connections within pages only: none joined through
     /// interruption points, no bus links.
     pub macro_project: bool,
-    /// FLU-029: the function definition each fluid trade's connections default to.
-    pub fluid_definitions: Vec<(crate::trade::Trade, String)>,
+    /// FLU-029: what each fluid trade's and process engineering's connections default to, in
+    /// place of `defaults`: their function definition among them.
+    pub trade_defaults: Vec<(crate::trade::Trade, crate::connection_data::Defaults)>,
     /// PRE-042: the connections of a piping run in its flow direction.
     pub piping_logic: bool,
 }
@@ -138,6 +143,8 @@ impl Default for Options {
             source: crate::value::Lang::new("en"),
             length_unit: cd::LengthUnit::M,
             pe_rail: false,
+            net_manage_all: false,
+            net_saddle_jumpers: false,
             direct_pins: true,
             distributed: crate::distributed::Settings {
                 connect: true,
@@ -146,7 +153,7 @@ impl Default for Options {
             line_by_potential: false,
             cable_points: Default::default(),
             macro_project: false,
-            fluid_definitions: Vec::new(),
+            trade_defaults: Vec::new(),
             piping_logic: true,
         }
     }
@@ -158,23 +165,21 @@ impl Options {
         Self {
             auto: s.bool(AUTO_UPDATE_SETTING),
             from_placement: s.bool(FROM_PLACEMENT_SETTING),
-            defaults: cd::Defaults::from_settings(s),
+            defaults: cd::Defaults::from_settings(s, cd::DEFAULTS_PREFIX),
             colors: cd::parse_color_table(&s.text(cd::COLOR_TABLE_SETTING)),
             source: crate::value::Lang::new(s.text("project.language.source")),
             length_unit: cd::project_length_unit(s),
             pe_rail: s.bool(crate::jumper::PE_RAIL_SETTING),
+            net_manage_all: s.bool(crate::net::MANAGE_ALL_SETTING),
+            // CON-043: the optimization decides about saddle jumpers itself.
+            net_saddle_jumpers: s.bool(crate::net::MANAGE_SADDLE_SETTING)
+                && !crate::distributed::Settings::from_settings(s).optimize,
             direct_pins: s.bool(crate::jumper::DIRECT_PINS_SETTING),
             distributed: crate::distributed::Settings::from_settings(s),
             line_by_potential: s.bool(cd::LINE_BY_POTENTIAL_SETTING),
             cable_points: crate::cable::PointSymbols::from_settings(s),
             macro_project: crate::macro_box::is_macro_project(s),
-            fluid_definitions: crate::trade::FLUID
-                .iter()
-                .filter_map(|t| {
-                    let path = crate::fluid_line::definition_setting(*t)?;
-                    Some((*t, crate::fluid_line::definition_key(&s.text(path))))
-                })
-                .collect(),
+            trade_defaults: crate::fluid_line::defaults(s),
             piping_logic: s.bool(crate::piping::LOGIC_SETTING),
         }
     }
@@ -647,6 +652,15 @@ impl<'a> ConnectionRef<'a> {
         }
     }
 
+    /// Whether the pages' connection update makes it: from their lines, or from the daisy
+    /// chains of a net definition point.
+    pub fn on_pages(&self) -> bool {
+        matches!(
+            self.administration(),
+            Administration::Placed | Administration::NetBased
+        )
+    }
+
     pub fn representation(&self) -> ConnectionRepresentation {
         match self.0.get(REPRESENTATION_KEY) {
             Some(Value::Int(c)) => ConnectionRepresentation::from_code(*c),
@@ -791,6 +805,96 @@ pub type Reached = Vec<(usize, Course)>;
 
 /// A segment of an autoconnect line, from its first point to its second.
 pub type Segment = (Point, Point);
+
+/// How the lines of a net on a page name their targets (CON-045).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wiring {
+    /// Without a junction: a line from point to point.
+    Direct,
+    /// Every junction specifies its targets.
+    Targets,
+    /// A junction leaves them open: the net is drawn with points.
+    Points,
+}
+
+/// A net as the lines of one page show it: what they join, whatever the tracking.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphicalNet {
+    /// The function points it joins, in page order.
+    pub ends: Vec<End>,
+    /// Its open ends: interruption, potential connection and bundle connection points.
+    pub open: Vec<End>,
+    pub lines: Vec<Segment>,
+    /// The junctions that specify targets.
+    pub specified: Vec<ObjectId>,
+}
+
+/// The nets the lines of `page` show (CON-045).
+pub fn graphical_nets(doc: &Document, page: ObjectId) -> Vec<GraphicalNet> {
+    if !autoconnects(doc, page) {
+        return Vec::new();
+    }
+    let g = PageGraph::of(doc, page);
+    g.nets()
+        .into_iter()
+        .filter(|net| net.len() > 1)
+        .map(|net| {
+            let ends = |open: bool| {
+                net.iter()
+                    .map(|i| &g.points[*i])
+                    .filter(|p| {
+                        p.target != open && (p.target || g.interruptions.contains(&p.object))
+                    })
+                    .map(PagePoint::end)
+                    .collect()
+            };
+            let mut specified: Vec<ObjectId> = net
+                .iter()
+                .filter_map(|i| g.junction(*i))
+                .filter(|(_, targets)| *targets)
+                .map(|(id, _)| id)
+                .collect();
+            specified.sort_unstable();
+            specified.dedup();
+            GraphicalNet {
+                ends: ends(false),
+                open: ends(true),
+                lines: net
+                    .iter()
+                    .filter_map(|i| Some((*i, g.partner[*i]?)))
+                    .filter(|(i, j)| i < j)
+                    .map(|(i, j)| (g.points[i].at, g.points[j].at))
+                    .collect(),
+                specified,
+            }
+        })
+        .collect()
+}
+
+/// Whether `at` lies on one of `lines`.
+pub(crate) fn on_lines(lines: &[Segment], at: Point) -> bool {
+    lines.iter().any(|(a, b)| {
+        crate::connection_symbol::nearest_on_segment(*a, *b, at).distance(at) < TOLERANCE
+    })
+}
+
+/// The page the function of `e` is placed on.
+pub(crate) fn page_of(doc: &Document, e: End) -> Option<ObjectId> {
+    let page = doc.get(e.function)?.parent?;
+    (doc.get(page)?.class == crate::props::class::PAGE).then_some(page)
+}
+
+/// The connection point type of `e` (FUN-007).
+pub(crate) fn point_kind(doc: &Document, e: End) -> PointKind {
+    doc.get(e.function)
+        .and_then(|f| {
+            Function(f)
+                .logic()
+                .get(e.point.checked_sub(1)?)
+                .map(|l| l.kind)
+        })
+        .unwrap_or_default()
+}
 
 /// A page's points, lines and connection symbols: what tracking walks (ADR-0037, ADR-0042).
 pub struct PageGraph {
@@ -1014,20 +1118,27 @@ impl PageGraph {
     /// The pairs of target points the page connects (CON-003, ADR-0042), each once, in
     /// tracking order: from each target point in page order, the targets it reaches. A net
     /// holding a junction without target specification leaves the order to the update: its
-    /// target points, sorted by `order`, are chained one to the next.
-    pub fn pairs(&self, order: impl Fn(usize, usize) -> Ordering) -> Vec<(usize, usize, Course)> {
+    /// target points, sorted by `order`, are chained one to the next. A net left to a net
+    /// definition point (`managed`, given its target points) connects nothing (CON-045).
+    pub fn pairs(
+        &self,
+        order: impl Fn(usize, usize) -> Ordering,
+        managed: impl Fn(&[End], Wiring) -> bool,
+    ) -> Vec<(usize, usize, Course)> {
         let mut out = Vec::new();
         let mut found: BTreeSet<(usize, usize)> = BTreeSet::new();
         for net in self.nets() {
-            let point_wired = net.iter().any(|i| {
-                let p = &self.points[*i];
-                !p.target
-                    && self
-                        .symbols
-                        .get(&p.object)
-                        .is_some_and(|s| !s.specify_targets)
-            });
-            if point_wired {
+            let wiring = self.wiring(&net);
+            let ends: Vec<End> = net
+                .iter()
+                .map(|i| &self.points[*i])
+                .filter(|p| p.target)
+                .map(PagePoint::end)
+                .collect();
+            if managed(&ends, wiring) {
+                continue;
+            }
+            if wiring == Wiring::Points {
                 let mut targets: Vec<usize> =
                     net.into_iter().filter(|i| self.points[*i].target).collect();
                 targets.sort_by(|a, b| order(*a, *b));
@@ -1051,9 +1162,12 @@ impl PageGraph {
     }
 
     /// The open ends of the page (ADR-0045): per function point, the interruption points it
-    /// reaches with the course there. A net wired as a chain hands its interruption points
-    /// to its first function point in `order`.
-    pub fn halves(&self, order: impl Fn(usize, usize) -> Ordering) -> Vec<(usize, usize, Course)> {
+    /// reaches with the course there, and how its net is wired. A net wired as a chain hands
+    /// its interruption points to its first function point in `order`.
+    pub fn halves(
+        &self,
+        order: impl Fn(usize, usize) -> Ordering,
+    ) -> Vec<(usize, usize, Course, Wiring)> {
         let mut out = Vec::new();
         for net in self.nets() {
             let ips: Vec<usize> = net
@@ -1064,31 +1178,47 @@ impl PageGraph {
             if ips.is_empty() {
                 continue;
             }
-            let point_wired = net.iter().any(|i| {
-                let p = &self.points[*i];
-                !p.target
-                    && self
-                        .symbols
-                        .get(&p.object)
-                        .is_some_and(|s| !s.specify_targets)
-            });
+            let wiring = self.wiring(&net);
             let mut targets: Vec<usize> = net
                 .iter()
                 .copied()
                 .filter(|i| self.points[*i].target)
                 .collect();
-            if point_wired {
+            if wiring == Wiring::Points {
                 targets.sort_by(|a, b| order(*a, *b));
                 if let Some(first) = targets.first() {
-                    out.extend(ips.iter().map(|ip| (*first, *ip, self.course(*first, *ip))));
+                    out.extend(
+                        ips.iter()
+                            .map(|ip| (*first, *ip, self.course(*first, *ip), wiring)),
+                    );
                 }
                 continue;
             }
             for a in targets {
                 for (ip, course) in self.reach_all(a).1 {
-                    out.push((a, ip, course));
+                    out.push((a, ip, course, wiring));
                 }
             }
+        }
+        out
+    }
+
+    /// The junction point `i` belongs to, and whether it specifies its targets.
+    fn junction(&self, i: usize) -> Option<(ObjectId, bool)> {
+        let p = &self.points[i];
+        let s = self.symbols.get(&p.object).filter(|_| !p.target)?;
+        s.kind
+            .is_junction()
+            .then_some((p.object, s.specify_targets))
+    }
+
+    fn wiring(&self, net: &[usize]) -> Wiring {
+        let mut out = Wiring::Direct;
+        for (_, targets) in net.iter().filter_map(|i| self.junction(*i)) {
+            if !targets {
+                return Wiring::Points;
+            }
+            out = Wiring::Targets;
         }
         out
     }
@@ -1168,6 +1298,8 @@ pub struct Wanted {
     /// A connection whose data a generated jumper takes (CON-028: the jumper generation
     /// layer, TRM-019).
     pub layer: Option<ObjectId>,
+    /// The net definition point whose daisy chains make it (CON-045).
+    pub net: Option<ObjectId>,
 }
 
 /// The representation a connection between `ends` on a page of type `page` takes when it
@@ -1191,6 +1323,7 @@ fn derived_representation(
         match page {
             PageType::SchematicSingleLine => ConnectionRepresentation::SingleLine,
             PageType::ProcessInstrumentation => ConnectionRepresentation::PAndI,
+            PageType::FluidFunctionOverview => ConnectionRepresentation::FunctionOverview,
             _ => ConnectionRepresentation::MultiLine,
         }
     }
@@ -1208,11 +1341,7 @@ fn definition_point_places(doc: &Document, page: ObjectId) -> Vec<(ObjectId, Poi
 fn on_course(points: &[(ObjectId, Point)], course: &[Segment]) -> Vec<ObjectId> {
     let mut on: Vec<(ObjectId, Point)> = points
         .iter()
-        .filter(|(_, at)| {
-            course.iter().any(|(a, b)| {
-                crate::connection_symbol::nearest_on_segment(*a, *b, *at).distance(*at) < TOLERANCE
-            })
-        })
+        .filter(|(_, at)| on_lines(course, *at))
         .copied()
         .collect();
     on.sort_by(|(i, a), (j, b)| {
@@ -1237,6 +1366,7 @@ pub struct Half {
     pub lines: Vec<Segment>,
     pub definition_points: Vec<ObjectId>,
     pub potential_points: Vec<ObjectId>,
+    pub wiring: Wiring,
 }
 
 /// The potential definition points of `page` lying on lines, with their places.
@@ -1272,7 +1402,7 @@ pub fn page_halves(doc: &Document, page: ObjectId, options: &Options) -> Vec<Hal
             _ => a.cmp(&b),
         })
         .into_iter()
-        .map(|(a, ip, course)| {
+        .map(|(a, ip, course, wiring)| {
             let lines: Vec<Segment> = course
                 .into_iter()
                 .map(|(i, j)| (graph.points[i].at, graph.points[j].at))
@@ -1285,6 +1415,7 @@ pub fn page_halves(doc: &Document, page: ObjectId, options: &Options) -> Vec<Hal
                 definition_points: on_course(&places, &lines),
                 potential_points: on_course(&potentials, &lines),
                 lines,
+                wiring,
             }
         })
         .collect()
@@ -1315,6 +1446,7 @@ pub fn expand(doc: &Document, pages: &BTreeSet<ObjectId>) -> BTreeSet<ObjectId> 
 /// one side connected to each reaching the other. Source and target by the rules of
 /// CON-024; the pages, courses and definition points of both halves.
 pub fn assembled(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) -> Vec<Wanted> {
+    let managed = crate::net::Managed::of(doc);
     let pages = expand(doc, pages);
     let mut halves: HashMap<ObjectId, Vec<Half>> = HashMap::new();
     for page in &pages {
@@ -1334,6 +1466,18 @@ pub fn assembled(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) 
         for (a, b) in crate::interruption::pairs(&group) {
             for ha in halves.get(&a.id).into_iter().flatten() {
                 for hb in halves.get(&b.id).into_iter().flatten() {
+                    // ADR-0267: a net that is left to its definition point on one page is
+                    // on the others too, unless their junctions name targets.
+                    let wiring = match (ha.wiring, hb.wiring) {
+                        (Wiring::Targets, _) | (_, Wiring::Targets) => Wiring::Targets,
+                        (Wiring::Points, _) | (_, Wiring::Points) => Wiring::Points,
+                        _ => Wiring::Direct,
+                    };
+                    if managed.together(ha.end, hb.end)
+                        && managed.manages([ha.end], wiring, options.net_manage_all)
+                    {
+                        continue;
+                    }
                     out.extend(joined(doc, ha, hb, options));
                 }
             }
@@ -1376,6 +1520,7 @@ fn ending_at_interruptions(
                 potential_points: h.potential_points,
                 definition: None,
                 layer: None,
+                net: None,
             }
         })
         .collect()
@@ -1389,13 +1534,8 @@ fn joined(doc: &Document, ha: &Half, hb: &Half, options: &Options) -> Option<Wan
         return None;
     }
     let (s, t) = orient(doc, ha.end, hb.end, options);
-    let kind_of = |e: End| {
-        doc.get(e.function)
-            .and_then(|f| Function(f).logic().get(e.point - 1).map(|l| l.kind))
-            .unwrap_or_default()
-    };
-    let kind = match kind_of(s) {
-        PointKind::Undefined => kind_of(t),
+    let kind = match point_kind(doc, s) {
+        PointKind::Undefined => point_kind(doc, t),
         k => k,
     };
     let page_type = doc
@@ -1426,6 +1566,7 @@ fn joined(doc: &Document, ha: &Half, hb: &Half, options: &Options) -> Option<Wan
             .collect(),
         definition: None,
         layer: None,
+        net: None,
     })
 }
 
@@ -1467,9 +1608,10 @@ pub fn bundled(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) ->
 /// Every connection `pages` produce (ADR-0037, ADR-0045): those complete on each page, and
 /// those joined through interruption points with the pages they hang together with.
 pub fn derive(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) -> Vec<Wanted> {
+    let managed = crate::net::Managed::of(doc);
     let mut out: Vec<Wanted> = pages
         .iter()
-        .flat_map(|p| derive_page(doc, *p, options))
+        .flat_map(|p| derive_page(doc, *p, options, &managed))
         .collect();
     let mut keys: BTreeSet<(End, End)> = out.iter().map(|w| pair(w.source, w.target)).collect();
     // ADR-0107: the connections through the pages' bundles.
@@ -1488,11 +1630,118 @@ pub fn derive(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) -> 
         out.extend(ending_at_interruptions(doc, pages, options));
     }
     let mut out = continuous(doc, out, options);
-    jumpers(doc, pages, options, &mut out);
+    chained(doc, pages, options, &managed, &mut out);
+    jumpers(doc, pages, options, &managed, &mut out);
     if !options.macro_project {
         bus_links(doc, pages, &mut out);
     }
     out
+}
+
+/// Where the connection of a daisy chain runs: per page its lines there. Along the lines
+/// between its ends on one page, or through a pair of interruption points; without either
+/// (through a net-connecting function) it has no lines, only the pages of its ends.
+fn chain_course(
+    doc: &Document,
+    graphs: &mut HashMap<ObjectId, PageGraph>,
+    interruptions: &[(ObjectId, ObjectId)],
+    a: End,
+    b: End,
+) -> Vec<(ObjectId, Vec<Segment>)> {
+    let (Some(pa), Some(pb)) = (page_of(doc, a), page_of(doc, b)) else {
+        return Vec::new();
+    };
+    for p in [pa, pb] {
+        graphs.entry(p).or_insert_with(|| PageGraph::of(doc, p));
+    }
+    let (ga, gb) = (&graphs[&pa], &graphs[&pb]);
+    let lines = |g: &PageGraph, from: Option<usize>, to: Option<usize>| -> Vec<Segment> {
+        let (Some(i), Some(j)) = (from, to) else {
+            return Vec::new();
+        };
+        g.course(i, j)
+            .into_iter()
+            .map(|(i, j)| (g.points[i].at, g.points[j].at))
+            .collect()
+    };
+    let (ia, ib) = (ga.point_of(a), gb.point_of(b));
+    if pa == pb {
+        let direct = lines(ga, ia, ib);
+        if !direct.is_empty() {
+            return vec![(pa, direct)];
+        }
+    }
+    let open = |g: &PageGraph, id: ObjectId| g.points.iter().position(|p| p.object == id);
+    for (x, y) in interruptions.iter().flat_map(|(x, y)| [(*x, *y), (*y, *x)]) {
+        let first = lines(ga, ia, open(ga, x));
+        if first.is_empty() {
+            continue;
+        }
+        let second = lines(gb, open(gb, y), ib);
+        if !second.is_empty() {
+            return vec![(pa, first), (pb, second)];
+        }
+    }
+    let mut out = vec![(pa, Vec::new())];
+    if pb != pa {
+        out.push((pb, Vec::new()));
+    }
+    out
+}
+
+/// The connections of the daisy chains with an end on `pages` (CON-045, ADR-0267), added to
+/// `out`; one the lines make too becomes the net definition point's.
+fn chained(
+    doc: &Document,
+    pages: &BTreeSet<ObjectId>,
+    options: &Options,
+    managed: &crate::net::Managed,
+    out: &mut Vec<Wanted>,
+) {
+    if managed.pairs.is_empty() {
+        return;
+    }
+    let interruptions = crate::interruption::all_pairs(doc);
+    let mut graphs = HashMap::new();
+    let mut by_key: HashMap<(End, End), usize> = out
+        .iter()
+        .enumerate()
+        .map(|(k, w)| (pair(w.source, w.target), k))
+        .collect();
+    for (a, b, ndp) in &managed.pairs {
+        if ![*a, *b]
+            .into_iter()
+            .any(|e| page_of(doc, e).is_some_and(|p| pages.contains(&p)))
+        {
+            continue;
+        }
+        if let Some(k) = by_key.get(&pair(*a, *b)) {
+            out[*k].net = Some(*ndp);
+            continue;
+        }
+        let course = chain_course(doc, &mut graphs, &interruptions, *a, *b);
+        let half = |end: End, (page, lines): (ObjectId, Vec<Segment>)| Half {
+            end,
+            open_end: *ndp,
+            open_point: 1,
+            page,
+            definition_points: on_course(&definition_point_places(doc, page), &lines),
+            potential_points: on_course(&potential_point_places(doc, page), &lines),
+            lines,
+            wiring: Wiring::Points,
+        };
+        let mut course = course.into_iter();
+        // An end without a page of its own: nothing shows where it runs.
+        let Some(first) = course.next() else { continue };
+        let second = course.next().unwrap_or((first.0, Vec::new()));
+        if let Some(w) = joined(doc, &half(*a, first), &half(*b, second), options) {
+            by_key.insert(pair(*a, *b), out.len());
+            out.push(Wanted {
+                net: Some(*ndp),
+                ..w
+            });
+        }
+    }
 }
 
 /// PLC-007: the bus ports of one device and bus system (switch connection points of one
@@ -1524,6 +1773,7 @@ fn bus_links(doc: &Document, pages: &BTreeSet<ObjectId>, out: &mut Vec<Wanted>) 
             potential_points: Vec::new(),
             definition: Some(crate::jumper::INTERNAL_CONNECTION),
             layer: None,
+            net: None,
         });
     }
 }
@@ -1533,7 +1783,13 @@ fn bus_links(doc: &Document, pages: &BTreeSet<ObjectId>, out: &mut Vec<Wanted>) 
 /// end, and pins' direct points make direct connections with the project setting; closed
 /// switching jumpers, pins' manual saddle jumpers and, with the project setting, PE terminals
 /// with rail contact add jumpers of their own on the pages of their first terminal.
-fn jumpers(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options, out: &mut Vec<Wanted>) {
+fn jumpers(
+    doc: &Document,
+    pages: &BTreeSet<ObjectId>,
+    options: &Options,
+    managed: &crate::net::Managed,
+    out: &mut Vec<Wanted>,
+) {
     let terminals = doc
         .of_class(function::CLASS)
         .any(crate::terminal::is_terminal);
@@ -1541,20 +1797,10 @@ fn jumpers(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options, out: &
         doc.get(e.function)
             .and_then(|f| Function(f).definition().map(|d| d.report))
     };
-    let kind_of = |e: End| {
-        doc.get(e.function)
-            .and_then(|f| {
-                Function(f)
-                    .logic()
-                    .get(e.point.checked_sub(1)?)
-                    .map(|l| l.kind)
-            })
-            .unwrap_or_default()
-    };
     use crate::function_definitions::ReportRole;
     for w in out.iter_mut() {
         let (rs, rt) = (role(w.source), role(w.target));
-        let (ks, kt) = (kind_of(w.source), kind_of(w.target));
+        let (ks, kt) = (point_kind(doc, w.source), point_kind(doc, w.target));
         if options.direct_pins
             && ((rs == Some(ReportRole::Pin) && ks == PointKind::Direct)
                 || (rt == Some(ReportRole::Pin) && kt == PointKind::Direct))
@@ -1589,6 +1835,13 @@ fn jumpers(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options, out: &
             .map(|(a, b)| (a, b, crate::jumper::SADDLE, None)),
     );
     for (a, b, definition, layer) in generated {
+        // CON-043: the net definition point says which saddle jumpers its net has.
+        if options.net_saddle_jumpers
+            && definition == crate::jumper::SADDLE
+            && managed.together(a, b)
+        {
+            continue;
+        }
         let Some(page) = doc.get(a.function).and_then(|o| o.parent) else {
             continue;
         };
@@ -1610,6 +1863,7 @@ fn jumpers(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options, out: &
             potential_points: Vec::new(),
             definition: Some(definition),
             layer,
+            net: None,
         });
     }
 }
@@ -1793,6 +2047,7 @@ fn continuous(doc: &Document, mut out: Vec<Wanted>, options: &Options) -> Vec<Wa
                         .collect(),
                     definition: None,
                     layer: None,
+                    net: None,
                 };
                 let (hi, lo) = (i.max(j), i.min(j));
                 out.remove(hi);
@@ -1810,7 +2065,12 @@ fn continuous(doc: &Document, mut out: Vec<Wanted>, options: &Options) -> Vec<Wa
 
 /// The connections the autoconnect lines of `page` stand for, with source and target
 /// decided (CON-024) and the connection point type inherited (CON-023).
-pub fn derive_page(doc: &Document, page: ObjectId, options: &Options) -> Vec<Wanted> {
+fn derive_page(
+    doc: &Document,
+    page: ObjectId,
+    options: &Options,
+    managed: &crate::net::Managed,
+) -> Vec<Wanted> {
     if !autoconnects(doc, page) {
         return Vec::new();
     }
@@ -1834,10 +2094,13 @@ pub fn derive_page(doc: &Document, page: ObjectId, options: &Options) -> Vec<Wan
     let on_points = |course: &[Segment]| on_course(&potentials, course);
     let on_course = |course: &[Segment]| on_course(&definition_points, course);
     let lines: Vec<(&EndFacts<'_>, &EndFacts<'_>, Vec<Segment>)> = graph
-        .pairs(|a, b| match (&all[a], &all[b]) {
-            (Some(x), Some(y)) => cmp(x, y),
-            _ => a.cmp(&b),
-        })
+        .pairs(
+            |a, b| match (&all[a], &all[b]) {
+                (Some(x), Some(y)) => cmp(x, y),
+                _ => a.cmp(&b),
+            },
+            |ends, wiring| managed.manages(ends.iter().copied(), wiring, options.net_manage_all),
+        )
         .into_iter()
         .filter_map(|(a, b, course)| {
             let course = course
@@ -1889,6 +2152,7 @@ pub fn derive_page(doc: &Document, page: ObjectId, options: &Options) -> Vec<Wan
                 lines: course,
                 definition: None,
                 layer: None,
+                net: None,
             }
         })
         .collect()
@@ -1919,10 +2183,15 @@ fn derived_props(
     existing: Option<&Object>,
 ) -> BTreeMap<&'static str, Option<Value>> {
     use crate::connection_data as cd;
+    // ADR-0267: the net-based connection's own data, below the points on its lines.
+    let own = w
+        .net
+        .and_then(|ndp| crate::net::own_point(doc, ndp, w.source, w.target));
     let points: Vec<&Object> = w
         .definition_points
         .iter()
         .filter_map(|id| doc.get(*id))
+        .chain(own.as_ref())
         .collect();
     // CON-028: the potential and signal layers, as the last project-wide update named them,
     // then the potential definition points on the connection's own course.
@@ -1930,14 +2199,18 @@ fn derived_props(
         .map(|o| crate::potential::layers(doc, o))
         .unwrap_or_default();
     layers.extend(w.potential_points.iter().filter_map(|id| doc.get(*id)));
+    // The net's data also where the connection does not run under its definition point.
+    if let Some(ndp) = w.net.filter(|id| !layers.iter().any(|o| o.id == *id)) {
+        layers.extend(doc.get(ndp));
+    }
     // CON-028: the jumper generation layer, after the potential's.
     layers.extend(w.layer.and_then(|id| doc.get(id)));
-    let mut resolved = cd::resolve_layers(
-        &options.defaults,
-        &layers,
-        &points,
-        options.line_by_potential,
-    );
+    // FLU-028: the trade from the ends; FLU-029: its own defaults.
+    let trade = crate::fluid_line::trade_between(doc, &[w.source, w.target]);
+    let defaults = trade
+        .and_then(|t| options.trade_defaults.iter().find(|(x, _)| *x == t))
+        .map_or(&options.defaults, |(_, d)| d);
+    let mut resolved = cd::resolve_layers(defaults, &layers, &points, options.line_by_potential);
     if let Some(o) = existing {
         crate::piping::add_size(doc, o, &points, &mut resolved);
     }
@@ -1987,8 +2260,6 @@ fn derived_props(
             .filter(|r| *r != ConnectionRepresentation::NotDefined)
             .unwrap_or(w.representation)
     };
-    // FLU-028: the trade from the ends; FLU-029: a fluid trade's default pipe or tube.
-    let trade = crate::fluid_line::trade_between(doc, &[w.source, w.target]);
     let definition = resolved
         .get(DEFINITION_KEY)
         .and_then(Value::as_text)
@@ -1996,14 +2267,25 @@ fn derived_props(
         .map(str::to_string)
         .or_else(|| w.definition.map(crate::jumper::definition))
         .or_else(|| {
-            let t = trade?;
-            options
-                .fluid_definitions
-                .iter()
-                .find(|(x, _)| *x == t)
-                .map(|(_, d)| d.clone())
+            let (_, d) = defaults.values.iter().find(|(k, _)| *k == DEFINITION_KEY)?;
+            d.as_text().map(str::to_string)
         })
         .unwrap_or_else(|| definition_for(w.kind));
+    // FLU-040: what no definition point says of the line's ends, its hose line or part does.
+    if trade.is_some() {
+        for (key, dimension) in
+            crate::fluid_parts::line_dimensions(doc, &points, &resolved, &definition)
+        {
+            resolved.entry(key).or_insert(Value::Text(dimension));
+        }
+    }
+    // FLU-027: a point that says nothing of the port leaves it to the ports at the ends.
+    if trade.is_some()
+        && crate::fluid_line::port_in(resolved.get(crate::fluid_line::PORT_KEY)).is_none()
+        && let Some(port) = crate::fluid_line::shared_port(doc, w.source, w.target)
+    {
+        resolved.insert(crate::fluid_line::PORT_KEY, Value::Int(port.code()));
+    }
     for (k, v) in resolved {
         out.insert(k, Some(v));
     }
@@ -2028,7 +2310,14 @@ fn derived_props(
         (DEFINITION_KEY, Value::Text(definition)),
         (
             ADMINISTRATION_KEY,
-            Value::Int(Administration::Placed.code()),
+            Value::Int(
+                if w.net.is_some() {
+                    Administration::NetBased
+                } else {
+                    Administration::Placed
+                }
+                .code(),
+            ),
         ),
         (REPRESENTATION_KEY, Value::Int(representation.code())),
         (PAGES_KEY, Value::Text(pages_text(&w.pages))),
@@ -2036,8 +2325,16 @@ fn derived_props(
         out.insert(k, Some(v));
     }
     out.insert(
+        crate::net::MANAGED_BY_KEY,
+        w.net.map(|id| Value::Text(id.to_string())),
+    );
+    out.insert(
         DEFINITION_POINTS_KEY,
         (!w.definition_points.is_empty()).then(|| Value::Text(pages_text(&w.definition_points))),
+    );
+    out.insert(
+        crate::cable::ASSOCIATION_KEY,
+        crate::cable::association(&points).map(|a| Value::Int(a.code())),
     );
     // CON-028, TRM-027: the terminal targets: a terminal's or pin's point marked as a cable
     // connection point makes its connections cable connections.
@@ -2057,10 +2354,7 @@ fn derived_props(
         })
     });
     out.insert(CABLE_CONNECTION_KEY, cable.then_some(Value::Bool(true)));
-    {
-        use crate::format::Choice;
-        out.insert(crate::trade::KEY, trade.map(|t| Value::Int(t.code())));
-    }
+    out.insert(crate::trade::KEY, trade.map(|t| Value::Int(t.code())));
     out
 }
 
@@ -2098,20 +2392,19 @@ pub fn line_formats(
     out
 }
 
-/// The lines of `page` with the stored placed connection each belongs to: the courses of
+/// The lines of `page` with the stored connection each belongs to: the courses of
 /// the connections complete on the page, and the halves to its interruption points of
 /// connections spanning pages (ADR-0045), only this page's part.
 pub fn page_courses(doc: &Document, page: ObjectId) -> Vec<(&Object, Vec<Segment>)> {
     let options = Options::default();
-    let placed: Vec<ConnectionRef<'_>> = connections(doc)
-        .filter(|c| c.administration() == Administration::Placed)
-        .collect();
+    let placed: Vec<ConnectionRef<'_>> = connections(doc).filter(ConnectionRef::on_pages).collect();
     let by_key: HashMap<(End, End), &Object> = placed
         .iter()
         .filter_map(|c| Some((c.key()?, c.0)))
         .collect();
     let mut out: Vec<(&Object, Vec<Segment>)> = Vec::new();
-    for w in derive_page(doc, page, &options) {
+    let managed = crate::net::Managed::of(doc);
+    for w in derive_page(doc, page, &options, &managed) {
         if let Some(o) = by_key.get(&pair(w.source, w.target)) {
             out.push((o, w.lines));
         }
@@ -2126,9 +2419,32 @@ pub fn page_courses(doc: &Document, page: ObjectId) -> Vec<(&Object, Vec<Segment
             out.push((o, w.lines));
         }
     }
+    // ADR-0267: the daisy chains' connections, this page's part. Those the lines make too
+    // are there already.
+    if !managed.pairs.is_empty() {
+        let interruptions = crate::interruption::all_pairs(doc);
+        let mut graphs = HashMap::new();
+        for (a, b, _) in &managed.pairs {
+            let Some(o) = by_key.get(&pair(*a, *b)) else {
+                continue;
+            };
+            if ![*a, *b].iter().any(|e| page_of(doc, *e) == Some(page))
+                || out.iter().any(|(x, _)| x.id == o.id)
+            {
+                continue;
+            }
+            out.extend(
+                chain_course(doc, &mut graphs, &interruptions, *a, *b)
+                    .into_iter()
+                    .filter(|(p, lines)| *p == page && !lines.is_empty())
+                    .map(|(_, lines)| (*o, lines)),
+            );
+        }
+    }
     for h in page_halves(doc, page, &options) {
         let spanning = placed.iter().find(|c| {
-            c.pages().contains(&page)
+            c.administration() == Administration::Placed
+                && c.pages().contains(&page)
                 && (c.source() == Some(h.end) || c.target() == Some(h.end))
                 && c.pages().len() > 1
         });
@@ -2171,9 +2487,7 @@ pub fn update_pages(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Option
     let mut existing: HashMap<(End, End), &Object> = HashMap::new();
     let mut stale: Vec<ObjectId> = Vec::new();
     for c in connections(doc) {
-        if c.administration() != Administration::Placed
-            || !c.pages().iter().any(|p| pages.contains(p))
-        {
+        if !c.on_pages() || !c.pages().iter().any(|p| pages.contains(p)) {
             continue;
         }
         match c.key() {
@@ -2222,10 +2536,12 @@ pub fn update_pages(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Option
     changes.extend(stale.into_iter().map(Change::Remove));
     // FLU-012: the multi-line connections single-line definition points define.
     changes.extend(crate::multi_line::sync(doc, options));
+    changes.extend(crate::bundle::note_continuations(doc, pages));
     // What the pages' connections are now produced from (T4.2: up-to-date check).
+    let managed = crate::net::Managed::of(doc);
     for page in pages {
         let Some(o) = doc.get(*page) else { continue };
-        let now = fingerprint(doc, *page).map(|f| Value::Text(format!("{f:016x}")));
+        let now = fingerprint_with(doc, *page, &managed).map(|f| Value::Text(format!("{f:016x}")));
         if o.get(FINGERPRINT_KEY) != now.as_ref() {
             changes.push(Change::SetProp {
                 id: *page,
@@ -2273,10 +2589,35 @@ impl Fnv {
 /// gave it. Last the connection definition points (T4.4), when there are any. None for a
 /// page with nothing to connect: one that does not autoconnect or has no connection points.
 pub fn fingerprint(doc: &Document, page: ObjectId) -> Option<u64> {
+    fingerprint_with(doc, page, &crate::net::Managed::of(doc))
+}
+
+/// [`fingerprint`] with what the net definition points manage, read once for many pages.
+fn fingerprint_with(doc: &Document, page: ObjectId, managed: &crate::net::Managed) -> Option<u64> {
     connection_fingerprint(doc, page).map(|f| {
         let f = with_interruption_points(doc, page, with_definition_points(doc, page, f));
-        with_potential_points(doc, page, f)
+        with_managed_nets(doc, page, managed, with_potential_points(doc, page, f))
     })
+}
+
+/// The fingerprint of `page` with what net definition points manage of it (ADR-0267); they
+/// may be on other pages. A page no point manages anything of keeps its fingerprint.
+fn with_managed_nets(
+    doc: &Document,
+    page: ObjectId,
+    managed: &crate::net::Managed,
+    base: u64,
+) -> u64 {
+    let parts = managed.on_page(doc, page);
+    if parts.is_empty() {
+        return base;
+    }
+    let mut h = Fnv(base);
+    h.field(b"managed nets");
+    for p in parts {
+        h.field(p.as_bytes());
+    }
+    h.0
 }
 
 /// The fingerprint of the lines and connection symbols of `page` (T4.2, T4.3): see
@@ -2562,9 +2903,10 @@ fn stored_fingerprint(o: &Object) -> Option<u64> {
 /// changed since their last update, and pages that are gone or no longer autoconnect while
 /// connections produced from them remain.
 pub fn stale_pages(doc: &Document) -> BTreeSet<ObjectId> {
+    let managed = crate::net::Managed::of(doc);
     let mut stale: BTreeSet<ObjectId> = doc
         .of_class(crate::props::class::PAGE)
-        .filter(|p| fingerprint(doc, p.id) != stored_fingerprint(p))
+        .filter(|p| fingerprint_with(doc, p.id, &managed) != stored_fingerprint(p))
         .map(|p| p.id)
         .collect();
     for c in connections(doc) {

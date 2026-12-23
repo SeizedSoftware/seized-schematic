@@ -262,6 +262,7 @@ pub enum Dialog {
     },
     /// The properties of an interruption point (CON-017).
     InterruptionPoint(Box<crate::interruption_ui::PointDialog>),
+    BundlePoint(Box<crate::bundle_ui::PointDialog>),
     /// Sorting the interruption points of one name (CON-021).
     SortInterruptionPoints(crate::interruption_ui::SortDialog),
     /// Confirmation before deleting interruption points (CON-020).
@@ -446,6 +447,7 @@ impl Dialog {
             Dialog::DefinitionPoint(d) => vec![d.id],
             Dialog::PotentialPoint(d) => vec![d.id],
             Dialog::PipingPoint(d) => vec![d.id],
+            Dialog::BundlePoint(d) => d.ids.clone(),
             Dialog::InterruptionPoint(d) => std::iter::once(d.id)
                 .chain(d.others.iter().copied())
                 .collect(),
@@ -612,10 +614,12 @@ pub struct AppState {
     /// The hose line configurator (FLU-045).
     pub hose: Option<crate::hose_ui::HoseConfig>,
     /// The hose line configurator settings (FLU-048, FLU-049).
-    pub hose_settings: Option<crate::hose_ui::HoseSettings>,
+    pub hose_settings: Option<crate::hose_settings_ui::HoseSettings>,
     pub preplanning_nav: crate::segment_nav_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,
+    /// The Edit revision marker window of the navigators (CON-051).
+    pub marker_dialog: Option<crate::nav_commands::MarkerDialog>,
     pub template_nav: crate::segment_template_ui::TemplateNav,
     /// PRE-054: the delete planning objects dialog after a macro variant exchange.
     pub planning_deletion: Option<Vec<seized_core::segment_graphics::DeleteRow>>,
@@ -717,6 +721,8 @@ pub struct AppState {
     /// The nailboard wizard and the open nailboard (ADR-0158).
     pub harness_new_nailboard: Option<crate::harness_nailboard_ui::NewNailboard>,
     pub harness_nailboard: Option<ObjectId>,
+    /// The display configurations being edited (HDOC-011).
+    pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -884,6 +890,8 @@ pub struct AppState {
     pub component_table_schemes: SchemeSet,
     /// The Edit plug dialog's column schemes (TRM-044).
     pub plug_column_schemes: SchemeSet,
+    /// The column schemes of the connection point pattern tab (CAB-060).
+    pub pattern_column_schemes: SchemeSet,
     /// The connection point table's column schemes (P3D-035).
     pub point_column_schemes: SchemeSet,
     /// The central parts database, once opened (PART-002, ADR-0064).
@@ -907,6 +915,7 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
     /// The report of the last Generate routing path network, open (RTE-019).
@@ -1319,6 +1328,7 @@ impl AppState {
             preplanning_nav: Default::default(),
             topology_nav: Default::default(),
             harness_nav: Default::default(),
+            marker_dialog: None,
             template_nav: Default::default(),
             planning_deletion: None,
             standard_change: None,
@@ -1337,6 +1347,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,
             wiring_ui: Default::default(),
@@ -1399,6 +1410,7 @@ impl AppState {
             harness_hub_window: None,
             harness_new_nailboard: None,
             harness_nailboard: None,
+            harness_display: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,
@@ -1489,6 +1501,7 @@ impl AppState {
                 std::collections::BTreeMap::new(),
             ),
             plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
+            pattern_column_schemes: crate::topology_tabs::COLUMN_TABLE.default_schemes(),
             point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
@@ -1805,6 +1818,12 @@ impl AppState {
         ));
         warnings.extend(seized_store::scheme_store::load(
             &mut self.plug_column_schemes,
+            &self.config,
+            &user,
+            None,
+        ));
+        warnings.extend(seized_store::scheme_store::load(
+            &mut self.pattern_column_schemes,
             &self.config,
             &user,
             None,
@@ -2294,7 +2313,22 @@ impl AppState {
         })
     }
 
-    /// Formats a length in millimetres with the user's display unit and decimals (UI-050).
+    /// The unit a number typed without one gets, by the unit settings: lengths and weights
+    /// have one, the other quantities their base unit (HPRT-005).
+    pub fn default_unit(
+        &self,
+        g: seized_core::units::UnitGroup,
+    ) -> &'static seized_core::units::Unit {
+        use seized_core::units::UnitGroup;
+        match g {
+            UnitGroup::Length => self.length_unit(),
+            UnitGroup::Mass => g
+                .unit(&self.settings.text("user.display.weight_unit"))
+                .unwrap_or(g.base()),
+            _ => g.base(),
+        }
+    }
+
     /// The unit lengths are shown and typed in (mm or inch, user setting).
     pub fn length_unit(&self) -> &'static seized_core::units::Unit {
         use seized_core::units::UnitGroup;
@@ -2303,6 +2337,7 @@ impl AppState {
             .unwrap_or(UnitGroup::Length.base())
     }
 
+    /// Formats a length in millimetres with the user's display unit and decimals (UI-050).
     pub fn fmt_length(&self, mm: f64) -> String {
         let unit = self.length_unit();
         let decimals = self.settings.int("user.display.decimals").clamp(0, 8) as usize;

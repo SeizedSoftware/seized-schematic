@@ -353,6 +353,7 @@ pub fn pair(
             }
             Change::Insert(mut o) => {
                 crate::macro_box::remap_members(&mut o, &renamed);
+                crate::multi_line::remap_pairs(&mut o, &renamed);
                 if crate::placeholder::is(&o) {
                     let data = crate::placeholder::Data::of(&o).remapped(&renamed, |_| true);
                     o.props.insert_raw(

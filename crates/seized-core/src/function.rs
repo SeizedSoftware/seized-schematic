@@ -577,7 +577,8 @@ pub fn create(
         .get(parent)
         .filter(|p| p.class == crate::props::class::PAGE)
         .map(|p| p.id);
-    if let Some(t) = crate::trade::for_new(doc, Function(&o).definition_key(), page) {
+    if let Some(t) = crate::trade::for_new(doc, Function(&o).definition_key(), page, c.online.trade)
+    {
         use crate::format::Choice;
         o.props
             .insert_raw(crate::trade::KEY, 0, Value::Int(t.code()));
@@ -781,7 +782,7 @@ pub const TABLE_SCHEME_KEYS: &str = "keys";
 /// The user setting naming the table configuration in use.
 pub const TABLE_SCHEME_SETTING: &str = "user.properties.function_table_scheme";
 /// The kinds' default tables.
-pub const DEFAULT_TABLE: &str = "general=technical_characteristics,engraving_text,manual_cross_reference\nterminals=main_terminal,terminal_category,technical_characteristics\nplugs=plug_designation,technical_characteristics\nplc=technical_characteristics,engraving_text\nplacement=legend_item,technical_characteristics\nmounting_panel=suppress_generation_of_the_enclosure_legend,mounting_site_describing";
+pub const DEFAULT_TABLE: &str = "general=technical_characteristics,engraving_text,manual_cross_reference,trade,subtrade\nterminals=main_terminal,terminal_category,technical_characteristics\nplugs=plug_designation,technical_characteristics\nplc=technical_characteristics,engraving_text,trade,subtrade\nplacement=legend_item,technical_characteristics\nmounting_panel=suppress_generation_of_the_enclosure_legend,mounting_site_describing";
 
 /// The kind of function a table configuration applies to (DEV-039: general devices,
 /// terminals, plugs, PLC connection points; GED-080: part placements, mounting panels).
@@ -849,7 +850,7 @@ thread_local! {
 /// The functions whose device identifier is `identifier`, in id order. Drawing a page asks
 /// this for each of its components; scanning all functions each time took 0.3 s a page in a
 /// project of 500 (SYS-003).
-fn with_identifier<'a>(doc: &'a Document, identifier: &str) -> Vec<&'a Object> {
+pub(crate) fn with_identifier<'a>(doc: &'a Document, identifier: &str) -> Vec<&'a Object> {
     BY_IDENTIFIER.with_borrow_mut(|by| {
         if by.revision != doc.revision() {
             *by = ByIdentifier {
@@ -1327,7 +1328,12 @@ mod tests {
         // fields (PLC-037), so the table does not repeat them.
         assert_eq!(
             table_keys(DEFAULT_TABLE, "plc"),
-            ["technical_characteristics", "engraving_text"]
+            [
+                "technical_characteristics",
+                "engraving_text",
+                "trade",
+                "subtrade"
+            ]
         );
         let s = with_table_keys(
             DEFAULT_TABLE,

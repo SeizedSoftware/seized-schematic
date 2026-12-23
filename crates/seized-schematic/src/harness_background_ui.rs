@@ -305,11 +305,9 @@ pub fn section(
                             let v = o.get(key).and_then(seized_core::value::Value::as_dec);
                             let shown = format!("{:.1}", v.unwrap_or(0.0));
                             let mut t = shown.clone();
-                            if ui
-                                .add(egui::TextEdit::singleline(&mut t).desired_width(50.0))
-                                .lost_focus()
-                                && t != shown
-                            {
+                            if crate::widgets::kept(ui, (id, key), &mut t, |ui, t| {
+                                ui.add(egui::TextEdit::singleline(t).desired_width(50.0))
+                            }) {
                                 let n = number(&t);
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     let (w, h) = if width {
@@ -334,15 +332,13 @@ pub fn section(
                             }));
                         }
                         let mut border = o.text(bg::BORDER_KEY).to_string();
-                        if ui
-                            .add(
-                                egui::TextEdit::singleline(&mut border)
+                        if crate::widgets::kept(ui, (id, "border"), &mut border, |ui, t| {
+                            ui.add(
+                                egui::TextEdit::singleline(t)
                                     .hint_text(i.tr("Border colour"))
                                     .desired_width(60.0),
                             )
-                            .lost_focus()
-                            && border != o.text(bg::BORDER_KEY)
-                        {
+                        }) {
                             asks.push(Box::new(move |s: &mut AppState| {
                                 s.set_harness_object_text(id, bg::BORDER_KEY, &border)
                             }));

@@ -467,13 +467,18 @@ pub fn compress(
     let mut done = Vec::new();
     for r in RULES.iter().filter(|r| ticked.contains(r.key)) {
         let (changes, count) = run(r.key, &scratch, ctx);
-        for c in &changes {
-            apply_to(&mut scratch, c);
-        }
+        apply_all(&mut scratch, &changes);
         all.extend(changes);
         done.push(Done { rule: *r, count });
     }
     (all, done)
+}
+
+/// [`apply_to`] for each of `changes`, in order.
+pub(crate) fn apply_all(doc: &mut Document, changes: &[Change]) {
+    for c in changes {
+        apply_to(doc, c);
+    }
 }
 
 /// Applies `c` to the scratch copy, as the session would.

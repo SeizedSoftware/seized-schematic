@@ -628,8 +628,13 @@ fn menu(
         });
     }
     ui.separator();
-    if let Some(c) = crate::nav_commands::menu(ui, i, these, false, Some(&state.template_nav.mode))
-    {
+    if let Some(c) = crate::nav_commands::menu(
+        ui,
+        i,
+        these,
+        crate::nav_commands::Rows::Other,
+        Some(&state.template_nav.mode),
+    ) {
         *ask = Some(Ask::Common(c));
     }
 }
@@ -762,7 +767,7 @@ impl TreeUi<'_> {
                 crate::segment_icon::show(ui, i, d);
                 let title = self.state.definition_title(&d.name);
                 let r = ui.selectable_label(false, title).on_hover_text(&d.name);
-                if let Some(t) = r.dnd_release_payload::<DraggedTemplates>() {
+                if let Some(t) = crate::widgets::dropped::<DraggedTemplates>(&r) {
                     let copy = ui.input(|inp| inp.modifiers.command);
                     out.dropped = Some((t.0.clone(), d.name.clone(), copy));
                 }
@@ -867,7 +872,7 @@ impl TreeUi<'_> {
 
 /// Segments of the pre-planning navigator dropped on row `r`.
 fn take_segments(r: &egui::Response, out: &mut Out) {
-    if let Some(d) = r.dnd_release_payload::<crate::segment_nav_ui::DraggedSegments>() {
+    if let Some(d) = crate::widgets::dropped::<crate::segment_nav_ui::DraggedSegments>(r) {
         out.segments.clone_from(&d.segments);
     }
 }

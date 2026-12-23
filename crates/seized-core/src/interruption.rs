@@ -71,6 +71,9 @@ pub struct XrefSettings {
     pub target_at_pair: bool,
     pub target_at_star: bool,
     pub target_below: bool,
+    /// On fluid pages the reference is written as ISO 1219-2 asks (FLU-035): the project
+    /// tags its fluid devices after that standard.
+    pub iso_1219: bool,
 }
 
 impl Default for XrefSettings {
@@ -88,6 +91,7 @@ impl Default for XrefSettings {
             target_at_pair: false,
             target_at_star: false,
             target_below: false,
+            iso_1219: false,
         }
     }
 }
@@ -118,6 +122,7 @@ impl XrefSettings {
             target_at_pair: s.bool(TARGET_AT_PAIR_SETTING),
             target_at_star: s.bool(TARGET_AT_STAR_SETTING),
             target_below: s.bool(TARGET_BELOW_SETTING),
+            iso_1219: s.bool(crate::fluid_tag::MEDIA_CODE_SETTING),
         }
     }
 }
@@ -214,6 +219,21 @@ pub fn pairs<'a>(group: &[&'a Object]) -> Vec<(&'a Object, &'a Object)> {
         .iter()
         .map(|[a, b]| (*a, *b))
         .collect()
+}
+
+/// Every pair of the project's points (CON-016).
+pub fn all_pairs(doc: &Document) -> Vec<(ObjectId, ObjectId)> {
+    let mut done: std::collections::BTreeSet<ObjectId> = Default::default();
+    let mut out = Vec::new();
+    for o in all(doc) {
+        if done.contains(&o.id) {
+            continue;
+        }
+        let group = group(doc, o);
+        done.extend(group.iter().map(|g| g.id));
+        out.extend(pairs(&group).into_iter().map(|(a, b)| (a.id, b.id)));
+    }
+    out
 }
 
 /// The points `o` pairs with: the star source, the star source's targets, or its chain
@@ -325,9 +345,13 @@ pub fn cross_reference(doc: &Document, o: &Object, st: &PageStructure, x: &XrefS
     } else {
         x.target_at_pair
     };
+    let iso = x.iso_1219 && on_fluid_page(doc, o);
     let refs: Vec<String> = shown
         .iter()
         .map(|p| {
+            if let Some(r) = iso.then(|| iso_1219_location(doc, p)).flatten() {
+                return r;
+            }
             let mut r = format!("{}{}", x.separator, location(doc, p, st, x));
             let reached = if with_targets {
                 targets(doc, p, st, &x.format, o.parent.and_then(|q| doc.get(q)))
@@ -343,6 +367,30 @@ pub fn cross_reference(doc: &Document, o: &Object, st: &PageStructure, x: &XrefS
         .collect();
     let refs = crate::xref::with_external(refs, external);
     crate::xref::layout(&refs, x.per_line, x.by_column)
+}
+
+/// The reference ISO 1219-2 writes behind the name of a point on a fluid page (FLU-035):
+/// `-P4-B/2` for a counterpart on the pneumatic page 4, row B, column 2.
+fn iso_1219_location(doc: &Document, o: &Object) -> Option<String> {
+    let page = doc.get(o.parent?)?;
+    let at = crate::component::insertion_point(o)?;
+    let trade = crate::trade::of_page(page).and_then(crate::fluid_tag::media_code);
+    Some(format!(
+        "-{}{}-{}/{}",
+        trade.unwrap_or_default(),
+        crate::page::PageRef(page).name(),
+        crate::plot_frame::row_at(doc, page, at.y),
+        crate::plot_frame::column_at(doc, page, at.x),
+    ))
+}
+
+fn on_fluid_page(doc: &Document, o: &Object) -> bool {
+    o.parent
+        .and_then(|p| doc.get(p))
+        .filter(|p| p.class == crate::props::class::PAGE)
+        .is_some_and(|p| {
+            crate::page::PageRef(p).page_type() == crate::page::PageType::FluidSchematic
+        })
 }
 
 /// Whether `o` refers to every other point of its name: a star source, or one asked to.
@@ -663,6 +711,41 @@ mod tests {
         // Not with full structure identifiers.
         x.format.full_structure = true;
         assert!(shown(&x).ends_with(" +S1-K2:A1"), "{}", shown(&x));
+    }
+
+    #[test]
+    fn a_fluid_page_refers_to_the_counterpart_as_iso_1219_2_asks() {
+        // FLU-035: the name, the trade and number of the counterpart's page, its row and
+        // column.
+        let (mut s, p) = pages(2);
+        let a = ip(&mut s, p[0], pt(40.0, 150.0), Direction::Up, "001");
+        ip(&mut s, p[1], pt(80.0, 150.0), Direction::Down, "001");
+        let x = XrefSettings {
+            iso_1219: true,
+            ..XrefSettings::default()
+        };
+        let st = PageStructure::default();
+        let shown = |s: &Session| cross_reference(&s.doc, s.doc.get(a).unwrap(), &st, &x);
+        assert!(
+            !shown(&s).contains("-P2"),
+            "an electrical page keeps its form"
+        );
+        let fluid = crate::page::PageType::FluidSchematic.key();
+        let trade = crate::format::Choice::code(crate::trade::Trade::Pneumatics);
+        let changes = p
+            .iter()
+            .flat_map(|page| {
+                [
+                    crate::command::Change::set(*page, "page_type", Value::Text(fluid.into())),
+                    crate::command::Change::set(*page, crate::trade::PAGE_KEY, Value::Int(trade)),
+                ]
+            })
+            .collect();
+        s.commit_system("fluid", changes).unwrap();
+        let text = shown(&s);
+        let (page, place) = text.rsplit_once('-').unwrap();
+        assert_eq!(page, "-P2");
+        assert!(place.contains('/'), "{text}");
     }
 
     #[test]

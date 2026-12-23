@@ -423,7 +423,7 @@ mod tests {
 
     fn settings(distance: f64) -> Arrows {
         Arrows {
-            symbol: "Special:19".into(),
+            symbol: "Special:21".into(),
             at_begin: true,
             at_end: true,
             distance,
@@ -503,13 +503,14 @@ mod tests {
         let x = line.0.x;
         let (top, low) = (line.0.y.max(line.1.y), line.0.y.min(line.1.y));
         let (a, b) = (pt(x, top - 5.0), pt(x, low + 5.0));
-        let before = connection::derive_page(&doc, page, &Default::default());
+        let pages = [page].into_iter().collect();
+        let before = connection::derive(&doc, &pages, &Default::default());
         let (_, ch) = interrupt(&doc, page, a, b, 1.0).unwrap();
         for c in &ch {
             crate::compress::apply_to(&mut doc, c);
         }
         assert_eq!(
-            connection::derive_page(&doc, page, &Default::default()),
+            connection::derive(&doc, &pages, &Default::default()),
             before
         );
         let parts = visible_parts(&doc, page, &[(line, 0.25)], true);

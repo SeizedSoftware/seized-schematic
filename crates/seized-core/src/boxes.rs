@@ -21,6 +21,9 @@ pub const NEST_TERMINALS: &str = "project.inheritance.terminals";
 pub const NEST_PLUGS: &str = "project.inheritance.plugs";
 pub const NEST_CABLES: &str = "project.inheritance.cables";
 /// PRJ-033: device and PLC boxes pass their structure on to interruption points.
+pub const NEST_FLUID: &str = "project.inheritance.fluid_devices";
+pub const NEST_ACROSS_TRADES: &str = "project.inheritance.across_trades";
+pub const NO_FLUID_ADOPTION: &str = "project.inheritance.no_fluid_adoption";
 pub const INTERRUPTION_POINTS: &str = "project.inheritance.interruption_points";
 /// Typed structure identifiers are strung onto the boxes' (PRJ-033, ADR-0025).
 pub const ALWAYS_NEST: &str = "project.inheritance.always_nest";
@@ -43,6 +46,11 @@ pub struct Inheritance {
     pub terminals: bool,
     pub plugs: bool,
     pub cables: bool,
+    pub fluid: bool,
+    /// Devices nest under a device box of another trade too (electrical in a fluid box).
+    pub across_trades: bool,
+    /// Fluid functions take the DT of the functions and boxes around them (PRJ-033).
+    pub fluid_adopts: bool,
     /// Extended reference identification (ADR-0024): pages give devices no structure.
     pub extended: bool,
     /// Structure boxes pass their product aspect on as a device prefix (ADR-0024); only
@@ -64,6 +72,9 @@ impl Default for Inheritance {
             terminals: true,
             plugs: true,
             cables: true,
+            fluid: true,
+            across_trades: false,
+            fluid_adopts: true,
             extended: false,
             product_aspect: false,
             always_nest: false,
@@ -81,6 +92,9 @@ impl Inheritance {
             terminals: s.bool(NEST_TERMINALS),
             plugs: s.bool(NEST_PLUGS),
             cables: s.bool(NEST_CABLES),
+            fluid: s.bool(NEST_FLUID),
+            across_trades: s.bool(NEST_ACROSS_TRADES),
+            fluid_adopts: !s.bool(NO_FLUID_ADOPTION),
             extended: s.bool(EXTENDED_REFERENCE),
             product_aspect: s.bool(EXTENDED_REFERENCE) && s.bool(PRODUCT_ASPECT),
             always_nest: s.bool(ALWAYS_NEST),
@@ -89,12 +103,22 @@ impl Inheritance {
         }
     }
 
-    /// Whether `o`'s own DT nests under a device box around it.
-    fn nests(&self, o: &Object) -> bool {
+    /// Whether `o` takes part in DT adoption (PRJ-033): fluid functions may be left out.
+    pub fn adopts(&self, o: &Object) -> bool {
+        self.fluid_adopts || !crate::fluid_tag::is_fluid(o)
+    }
+
+    /// Whether `o`'s own DT nests under device box `device` around it.
+    fn nests(&self, o: &Object, device: &Object) -> bool {
+        let fluid = crate::fluid_tag::is_fluid(o);
+        if !self.adopts(o) || (fluid != crate::fluid_tag::is_fluid(device) && !self.across_trades) {
+            return false;
+        }
         match Function(o).definition().map(|d| d.report) {
             Some(ReportRole::Terminal | ReportRole::TerminalStrip) => self.terminals,
             Some(ReportRole::Pin | ReportRole::Plug) => self.plugs,
             Some(ReportRole::Cable | ReportRole::Shield) => self.cables,
+            _ if fluid => self.fluid,
             _ => self.general,
         }
     }
@@ -276,7 +300,7 @@ fn surroundings(doc: &Document, o: &Object, c: &crate::device_tag::Completion) -
         .pop()
         .filter(|_| !crate::interruption::is(o) || inh.interruption_points);
     if let Some(device) = device_box {
-        if !crate::interruption::is(o) && inh.nests(o) {
+        if !crate::interruption::is(o) && inh.nests(o, device) {
             ctx.prefix = device.text(Block::Device.key()).to_string();
         }
         // The box's structure is the context's: its contents are its device's parts.
@@ -455,7 +479,8 @@ pub fn place_existing(
 ) -> Result<Vec<crate::command::Change>, String> {
     use crate::command::Change;
     let o = doc.get(id).ok_or("the box no longer exists")?;
-    if !is_device_box(o) {
+    // ADR-0266: a wire harness or cable unit definition is drawn as a box too.
+    if !is_device_box(o) && crate::harness::definition_kind(o).is_none() {
         return Err("Only boxes are drawn".into());
     }
     if Function(o).is_placed(doc) {

@@ -1182,9 +1182,13 @@ fn menu(
         Ask::GoToSegment(id, true),
     );
     item(ui, ask, true, "Tree view…", Ask::TreeView);
-    if let Some(c) =
-        crate::nav_commands::menu(ui, i, &segments, false, Some(&state.preplanning_nav.mode))
-    {
+    if let Some(c) = crate::nav_commands::menu(
+        ui,
+        i,
+        &segments,
+        crate::nav_commands::Rows::Other,
+        Some(&state.preplanning_nav.mode),
+    ) {
         *ask = Some(Ask::Common(c));
     }
 }
@@ -1503,14 +1507,15 @@ enum Dropped {
 /// Takes what is dropped on row `id`, a segment or the project.
 fn drop_on(ui: &egui::Ui, r: &egui::Response, id: ObjectId, out: &mut Out) {
     let keys = ui.input(|inp| inp.modifiers);
-    if let Some(d) = r.dnd_release_payload::<DraggedSegments>() {
+    if let Some(d) = crate::widgets::dropped::<DraggedSegments>(r) {
         if !d.segments.is_empty() && !d.segments.contains(&id) {
             out.dropped = Some((id, Dropped::Segments(d.segments.clone(), DropAs::of(keys))));
         }
-    } else if let Some(p) = r.dnd_release_payload::<DraggedPart>() {
+    } else if let Some(p) = crate::widgets::dropped::<DraggedPart>(r) {
         // PRE-017: a planning object of the part.
         out.dropped = Some((id, Dropped::Part(p.0.clone(), p.1.clone())));
-    } else if let Some(t) = r.dnd_release_payload::<crate::segment_template_ui::DraggedTemplates>()
+    } else if let Some(t) =
+        crate::widgets::dropped::<crate::segment_template_ui::DraggedTemplates>(r)
     {
         // PRE-030: a new segment, or with Ctrl+Shift the assignment to this one.
         let assign = keys.command && keys.shift;

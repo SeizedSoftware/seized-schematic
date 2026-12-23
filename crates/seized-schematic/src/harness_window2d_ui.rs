@@ -18,6 +18,7 @@ use crate::curves::Curve;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 use crate::tools::{Outcome, Tool};
+use crate::widgets::text_field;
 
 /// The commands the page editor has no counterpart for (HLIB-060).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -720,7 +721,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label(i.tr("Text"));
-                ui.add(egui::TextEdit::singleline(&mut w.text).desired_width(120.0));
+                ui.add(text_field(&mut w.text, 120.0));
                 ui.label(i.tr("Rows"));
                 ui.add(egui::DragValue::new(&mut w.rows).range(1..=200));
                 ui.label(i.tr("Columns"));
@@ -778,7 +779,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     w.view.request_fit();
                 }
                 // HLIB-063: the drawing to and from DXF or DWG.
-                ui.add(egui::TextEdit::singleline(&mut w.drawing_file).desired_width(120.0))
+                ui.add(text_field(&mut w.drawing_file, 120.0))
                     .on_hover_text(i.tr("DXF or DWG file"));
                 let f = std::path::PathBuf::from(w.drawing_file.trim());
                 if ui.small_button(i.tr("Export drawing")).clicked() {
@@ -798,9 +799,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     let mut title = d.table.title.clone().unwrap_or_default();
                     let mut note = d.table.note.clone().unwrap_or_default();
                     ui.label(i.tr("Title"));
-                    ui.add(egui::TextEdit::singleline(&mut title).desired_width(90.0));
+                    ui.add(text_field(&mut title, 90.0));
                     ui.label(i.tr("Note"));
-                    ui.add(egui::TextEdit::singleline(&mut note).desired_width(90.0));
+                    ui.add(text_field(&mut note, 90.0));
                     d.table.title = (!title.is_empty()).then_some(title);
                     d.table.note = (!note.is_empty()).then_some(note);
                     ui.checkbox(&mut d.table.header, i.tr("Use header"));
@@ -809,7 +810,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label(i.tr("File"));
-                    ui.add(egui::TextEdit::singleline(&mut d.file).desired_width(140.0));
+                    ui.add(text_field(&mut d.file, 140.0));
                     for (label, v, wid) in [
                         ("Separator", &mut d.separator, 24.0),
                         ("Ignore lines starting with", &mut d.ignore, 24.0),
@@ -817,7 +818,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         ("Rows", &mut d.rows, 48.0),
                     ] {
                         ui.label(i.tr(label));
-                        ui.add(egui::TextEdit::singleline(v).desired_width(wid));
+                        ui.add(text_field(v, wid));
                     }
                     if ui.button(i.tr("Import")).clicked() {
                         w.message = d.import().err();
@@ -1128,9 +1129,7 @@ fn properties(
             egui::Grid::new("w2d_props").show(ui, |ui| {
                 ui.label(i.tr("Name"));
                 let mut name = o.text(w2::ELEMENT_NAME_KEY).to_string();
-                if ui.text_edit_singleline(&mut name).lost_focus()
-                    && name != o.text(w2::ELEMENT_NAME_KEY)
-                {
+                if crate::widgets::kept(ui, id, &mut name, |ui, t| ui.add(text_field(t, 180.0))) {
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.set_window2d(id, w2::ELEMENT_NAME_KEY, Value::Text(name))
                     }));
@@ -1316,9 +1315,9 @@ fn points_panel(
                         let custom = o.text(p2::KIND_KEY) == p2::DIMENSION;
                         if custom {
                             let mut name = o.text(p2::NAME_KEY).to_string();
-                            let r =
-                                ui.add(egui::TextEdit::singleline(&mut name).desired_width(80.0));
-                            if r.lost_focus() && name != o.text(p2::NAME_KEY) {
+                            if crate::widgets::kept(ui, id, &mut name, |ui, t| {
+                                ui.add(text_field(t, 80.0))
+                            }) {
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     let c = p2::rename(s.library_doc()?, id, &name)?;
                                     s.library_commit("Rename point", vec![c])

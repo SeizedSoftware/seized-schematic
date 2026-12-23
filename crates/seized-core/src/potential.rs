@@ -410,6 +410,26 @@ pub fn assign(doc: &Document, options: &Options) -> Assignment {
             attach.push((w.source, *p));
         }
     }
+    // ADR-0267: lines left to a net definition point make no connection of their own: their
+    // potential definition points reach the net through its first point.
+    let managed = crate::net::Managed::of(doc);
+    if !managed.is_empty() {
+        for page in &pages {
+            for n in connection::graphical_nets(doc, *page) {
+                let Some(first) = n.ends.iter().find(|e| managed.has(**e)) else {
+                    continue;
+                };
+                attach.extend(
+                    on_page(doc, *page)
+                        .filter(|o| {
+                            crate::component::insertion_point(o)
+                                .is_some_and(|at| connection::on_lines(&n.lines, at))
+                        })
+                        .map(|o| (*first, o.id)),
+                );
+            }
+        }
+    }
     for page in &pages {
         for h in connection::page_halves(doc, *page, options) {
             if doc.get(h.open_end).is_some_and(is) {
@@ -418,17 +438,15 @@ pub fn assign(doc: &Document, options: &Options) -> Assignment {
         }
     }
     // ADR-0112: net definition points belong to nets, not to potentials.
-    let mut nets = crate::net::nets(doc);
+    let mut nets = crate::net::ProjectNets::of(doc);
     let mut by_net: HashMap<End, Vec<&Object>> = HashMap::new();
+    for (p, e) in nets.seeds.clone() {
+        by_net.entry(nets.root(e)).or_default().extend(doc.get(p));
+    }
     for (e, p) in attach {
-        let Some(o) = doc.get(p) else { continue };
-        if crate::net::is(o) {
-            let list = by_net.entry(nets.find(e)).or_default();
-            if !list.iter().any(|x| x.id == o.id) {
-                list.push(o);
-            }
+        let Some(o) = doc.get(p).filter(|o| !crate::net::is(o)) else {
             continue;
-        }
+        };
         let rp = potentials.find(e);
         let list = by_potential.entry(rp).or_default();
         if !list.iter().any(|x| x.id == o.id) {
@@ -543,9 +561,23 @@ pub fn assign(doc: &Document, options: &Options) -> Assignment {
             net_name: String::new(),
         };
         // ADR-0112: the graphically first net definition point of its net.
-        if let Some(ndp) = by_net.get(&nets.find(s)).and_then(|l| l.first()) {
+        if let Some(ndp) = by_net.get(&nets.root(s)).and_then(|l| l.first()) {
             d.net = Some(ndp.id);
             d.net_name = ndp.text(crate::net::NAME_KEY).to_string();
+            // CON-047: the potential and signal chosen for the net outrank those it meets.
+            let potential = potential_name(ndp);
+            if !potential.is_empty() && potential != d.potential {
+                let p = definition(doc, potential, false);
+                let text = |k| p.map(|p| p.text(k).to_string()).unwrap_or_default();
+                d.potential = potential.to_string();
+                d.kind = p.map(potential_type).unwrap_or_default();
+                d.value = text(VALUE_KEY);
+                d.frequency = text(FREQUENCY_KEY);
+                d.counter = text(COUNTER_KEY);
+            }
+            if !signal_name(ndp).is_empty() {
+                d.signal = signal_name(ndp).to_string();
+            }
         }
         // CON-048: without a defined type, the connection points' (undefined matches all);
         // a point contradicting the type in force is an error, the potential's type or the
@@ -639,35 +671,45 @@ pub fn layers<'a>(doc: &'a Document, c: &Object) -> Vec<&'a Object> {
     .collect()
 }
 
-/// The project-wide potential update (CON-050): the nets' net-based connections first
-/// (ADR-0112), then every connection gets its potential data, and a placed one's data are
+/// The project-wide potential update (CON-050): the points of the nets first, with the
+/// connections of the pages they change (ADR-0112, ADR-0267), then every connection gets its potential data, and a placed one's data are
 /// resolved again with the potential, signal and net layers.
 pub fn update(doc: &Document, options: &Options) -> Vec<Change> {
     let mut changes = crate::net::sync(doc, options);
     let mut scratch = doc.clone();
-    for c in &changes {
-        crate::compress::apply_to(&mut scratch, c);
-    }
+    crate::compress::apply_all(&mut scratch, &changes);
+    let pages = connection::update_stale(&scratch, options);
+    crate::compress::apply_all(&mut scratch, &pages);
+    changes.extend(pages);
     // ADR-0114: the pipings' data along their routes, which the connections' data build on.
     let pipings = crate::piping::sync(&scratch, options);
-    for c in &pipings {
-        crate::compress::apply_to(&mut scratch, c);
-    }
+    crate::compress::apply_all(&mut scratch, &pipings);
     changes.extend(pipings);
     changes.extend(update_potentials(&scratch, options));
     changes
 }
 
+/// [`update`] as it is once `changes` are made: what an edit of nets commits with them.
+pub fn update_after(doc: &Document, changes: &[Change], options: &Options) -> Vec<Change> {
+    let mut after = doc.clone();
+    crate::compress::apply_all(&mut after, changes);
+    update(&after, options)
+}
+
 fn update_potentials(doc: &Document, options: &Options) -> Vec<Change> {
     let a = assign(doc, options);
+    let indexes = crate::net::indexes(doc);
     let mut changes = Vec::new();
     for (id, data) in &a.data {
         let Some(o) = doc.get(*id) else { continue };
         let mut wanted: BTreeMap<&str, Option<Value>> = data.props().into_iter().collect();
+        wanted.extend(indexes.get(id).copied().unwrap_or_default().props());
         if !crate::unplaced::is_unplaced(o) {
+            let own = crate::net::own_point_of(doc, ConnectionRef(o));
             let cdps: Vec<&Object> = connection::stored_definition_points(o)
                 .into_iter()
                 .filter_map(|p| doc.get(p))
+                .chain(own.as_ref())
                 .collect();
             let mut probe = o.clone();
             for (k, v) in data.props() {

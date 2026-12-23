@@ -193,12 +193,17 @@ pub mod numbers {
     pub const DIMENSION_MISMATCH: u32 = 5010;
     /// FLU-040: a direct connection between function points of different dimensions.
     pub const DIRECT_DIMENSION_MISMATCH: u32 = 5011;
+    /// FLU-012: a multi-line connection made otherwise at a point a single-line definition
+    /// point defines one for.
+    pub const MULTI_LINE_CONFLICT: u32 = 5012;
     /// FLU-040: a function of a fluid definition whose trade is not fluid.
     pub const FLUID_TRADE: u32 = 19001;
     /// FLU-040: functions of one device with different fluid trades or subtrades.
     pub const MIXED_TRADES: u32 = 19002;
     /// FLU-040: a fluid function's point whose logic is not of the fluid kind.
     pub const FLUID_POINT_KIND: u32 = 19003;
+    /// FLU-028: an ISO 1219-2 line ID that contradicts the line's size or kind.
+    pub const LINE_ID: u32 = 19005;
     /// PRE-009: a piping or cable planning object without source or target segment.
     pub const CONNECTION_OBJECT_ENDS: u32 = 23001;
     /// PRE-032: a pipe class or substance naming no template.
@@ -1071,7 +1076,7 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 80] = [
+static REPORTED: &[Reported] = &[
     reported(
         numbers::SUBPROJECT_ORIGINAL_CHANGED,
         "Subproject {1}: {2} was changed in the original after the subproject was filed off",
@@ -1383,7 +1388,7 @@ static REPORTED: [Reported; 80] = [
     reported(
         numbers::PORT_MISMATCH,
         "Connection {1}: port {2} is connected to port {3}",
-        "A control or drain line connects only to a port of its kind (FLU-027): the pressure / control ports of a connection's ends do not fit. Correct the connection point logic, or the connection.",
+        "A control or drain line connects only to a port of its kind (FLU-027): the pressure / control ports of a connection's ends do not fit each other, or the port its definition point gives the connection. Correct the connection point logic, or the connection.",
         Category::Error,
         port_issues,
     ),
@@ -1400,6 +1405,13 @@ static REPORTED: [Reported; 80] = [
         "A direct connection joins two function points without a line between them, as a silencer screwed into a valve (FLU-040): both must have the same connection dimension.",
         Category::Error,
         dimension_issues,
+    ),
+    reported(
+        numbers::MULTI_LINE_CONFLICT,
+        "Connection {1} differs from the multi-line connection defined at a single-line connection",
+        "A connection definition point on a single-line connection defines a multi-line connection to the same connection point (FLU-012), with another target, designation or colour. Define the connection in one place: remove it here or at the definition point.",
+        Category::Error,
+        multi_line_conflicts,
     ),
     reported(
         numbers::FLUID_TRADE,
@@ -1419,6 +1431,13 @@ static REPORTED: [Reported; 80] = [
         numbers::FLUID_POINT_KIND,
         "Function {1}: connection point {2} is not a fluid point",
         "The connection points of a fluid power function are fluid points (FLU-040, FUN-007). Set the point's connection point logic to the fluid kind.",
+        Category::Warning,
+        fluid_issues,
+    ),
+    reported(
+        numbers::LINE_ID,
+        "Connection {1}: the line ID {2} does not fit the line {3}",
+        "The technical information of an ISO 1219-2 line ID is the size of the line (FLU-028): the nominal size of a tube (2-Ø20), the outside diameter with the wall thickness or the inner diameter of a pipe (1-Ø30x5, 3-Ø10/6). Number the connection again, or correct its cross-section / diameter or its function definition.",
         Category::Warning,
         fluid_issues,
     ),
@@ -1833,6 +1852,20 @@ fn shown(ctx: &CheckContext<'_>, id: ObjectId) -> String {
         .unwrap_or_default()
 }
 
+/// A connection by the tags at its ends.
+fn connection_name(ctx: &CheckContext<'_>, id: ObjectId) -> String {
+    ctx.doc
+        .get(id)
+        .and_then(crate::connection::ConnectionRef::of)
+        .map(|k| {
+            let end = |e: Option<crate::connection::End>| {
+                e.map(|e| shown(ctx, e.function)).unwrap_or_default()
+            };
+            format!("{} - {}", end(k.source()), end(k.target()))
+        })
+        .unwrap_or_default()
+}
+
 fn dimension_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     use crate::fluid_check as fc;
     let in_scope = || {
@@ -1840,18 +1873,7 @@ fn dimension_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
             .map(|k| k.0)
             .filter(|o| ctx.in_scope(o))
     };
-    let name = |id: ObjectId| {
-        ctx.doc
-            .get(id)
-            .and_then(crate::connection::ConnectionRef::of)
-            .map(|k| {
-                let end = |e: Option<crate::connection::End>| {
-                    e.map(|e| shown(ctx, e.function)).unwrap_or_default()
-                };
-                format!("{} - {}", end(k.source()), end(k.target()))
-            })
-            .unwrap_or_default()
-    };
+    let name = |id: ObjectId| connection_name(ctx, id);
     let mut out: Vec<Issue> = fc::end_mismatches(ctx.doc, in_scope())
         .into_iter()
         .map(|m| {
@@ -1905,10 +1927,25 @@ fn fluid_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                 )
             }),
     );
+    out.extend(
+        crate::connection::connections(ctx.doc)
+            .map(|k| k.0)
+            .filter(|o| ctx.in_scope(o))
+            .filter_map(|o| {
+                let line = crate::line_id::contradiction(o)?;
+                let id = o.text(crate::connection_data::DESIGNATION_KEY).to_string();
+                Some(Issue::new(
+                    o.id,
+                    numbers::LINE_ID,
+                    [connection_name(ctx, o.id), id, line],
+                ))
+            }),
+    );
     out
 }
 
 fn port_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
+    use crate::format::Choice;
     use crate::point_logic::Port;
     let port = |e: crate::connection::End| {
         ctx.doc
@@ -1917,6 +1954,7 @@ fn port_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
             .unwrap_or_default()
     };
     // FLU-027: control and drain lines connect only to their own kind; undefined fits all.
+    // A definition point's own port must fit both ends too.
     let clash = |a: Port, b: Port| {
         a != b
             && a != Port::Undefined
@@ -1929,8 +1967,13 @@ fn port_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         .filter(|k| ctx.in_scope(k.0))
         .filter_map(|k| {
             let (s, t) = (k.source()?, k.target()?);
-            let (a, b) = (port(s), port(t));
-            clash(a, b).then(|| {
+            let own = crate::fluid_line::port_in(k.0.get(crate::fluid_line::PORT_KEY))
+                .unwrap_or_default();
+            let ends = (port(s), port(t));
+            let (a, b) = [ends, (ends.0, own), (own, ends.1)]
+                .into_iter()
+                .find(|(a, b)| clash(*a, *b))?;
+            Some({
                 let name = |e: crate::connection::End| {
                     ctx.doc
                         .get(e.function)
@@ -1942,8 +1985,8 @@ fn port_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                     numbers::PORT_MISMATCH,
                     [
                         format!("{} - {}", name(s), name(t)),
-                        format!("{a:?}"),
-                        format!("{b:?}"),
+                        a.name().to_string(),
+                        b.name().to_string(),
                     ],
                 )
             })
@@ -1963,6 +2006,22 @@ fn multi_line_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
                 .map(|f| crate::device_tag::shown(ctx.doc, f, ctx.completion))
                 .unwrap_or_default();
             Some(Issue::new(p, numbers::MULTI_LINE_IGNORED, [name]))
+        })
+        .collect()
+}
+
+fn multi_line_conflicts(ctx: &CheckContext<'_>) -> Vec<Issue> {
+    crate::multi_line::conflicts(ctx.doc, ctx.completion)
+        .into_iter()
+        .filter_map(|(_, k)| {
+            let c = crate::connection::ConnectionRef::of(ctx.doc.get(k)?)?;
+            let name = |e: Option<crate::connection::End>| {
+                e.and_then(|e| ctx.doc.get(e.function))
+                    .map(|f| crate::device_tag::shown(ctx.doc, f, ctx.completion))
+                    .unwrap_or_default()
+            };
+            let ends = format!("{} - {}", name(c.source()), name(c.target()));
+            Some(Issue::new(k, numbers::MULTI_LINE_CONFLICT, [ends]))
         })
         .collect()
 }

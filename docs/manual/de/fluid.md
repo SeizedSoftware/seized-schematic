@@ -31,9 +31,20 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 ### Einen Fluidplan zeichnen
 
 1. Legen Sie eine Seite der Art **Fluidschaltplan** an.
-2. Platzieren Sie Symbole aus einer Fluidbibliothek. Das Programm bringt keine mit: Verwenden Sie die Bibliothek Ihrer Firma oder eines Herstellers, oder zeichnen Sie die Symbole, siehe [Symbolbibliotheken](libraries.md). Linien verbinden sich von selbst, siehe [Verbindungen](connections.md).
+2. Platzieren Sie Symbole aus der mitgelieferten Bibliothek `Fluid_Symbol` oder eine fertige Schaltung aus dem Makroordner `Fluid power`. Linien verbinden sich von selbst, siehe [Verbindungen](connections.md).
 3. Geben Sie die Kennzeichen ein, mit derselben Kreisnummer für alle Betriebsmittel eines Kreises.
 4. Passt ein Artikel zu mehreren Gewerken, fragt das Programm nach dem richtigen.
+5. {cmd:insert.cable} zeichnet auf einer Fluidseite die Linie eines Schlauchpakets, einer Rohrleitung oder einer Schlauchleitung quer über die Verbindungen darin. Der [Filter](devices.md) **Schlauchleitungen** und seine Nachbarn im Betriebsmittel-Navigator zeigen nur diese.
+
+Das Basisprojekt `Hydraulics` zeigt das alles: Kennzeichen nach ISO 1219-2, ein Aggregat, zwei Zylinder und konfigurierte Schlauchleitungen.
+
+<a id="fluid-tags"></a>
+### Fluidgeräte nach ISO 1219-2 kennzeichnen
+
+1. Schalten Sie in den Projekteinstellungen **Gewerkekennbuchstabe als Kennbuchstabe (Mediencode)** ein. Ein neues Ventil auf einer Hydraulikseite bekommt dann ein Kennzeichen wie `H1.3`: Mediencode, Kreisnummer und Bauteilnummer.
+2. In den Eigenschaften eines Betriebsmittels zeigt **BMK auswählen…** die verwendeten Kreise und Bauteile. Wählen Sie die Nummer eines Bauteils, oder klicken Sie bei einem Kreis auf **Nächste** für die nächste freie.
+3. {cmd:tools.numbering} hat eine Tabelle für Fluidgeräte: Startwert und Schrittweite für die Bauteile jedes Kreises.
+4. {cmd:edit.edit_in_table} kann Mediencode, Kreis- und Bauteilnummer in eigenen Spalten zeigen.
 
 <a id="hoses"></a>
 ### Schlauchleitungen konfigurieren
@@ -49,13 +60,16 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 
 1. Legen Sie eine Seite der Art **Topologie** an, wenn vorhanden mit einem Gebäudeplan im Hintergrund.
 2. Platzieren Sie {cmd:insert.routing_point} an Ecken und Abzweigen und verbinden Sie sie mit {cmd:insert.routing_path}. Geben Sie die Länge jedes Wegs ein.
-3. Wählen Sie Betriebsmittel im Betriebsmittel-Navigator und platzieren Sie sie mit {cmd:insert.topology_function}.
-4. {cmd:topology.route} findet für jede Verbindung den kürzesten Weg und speichert Weg und Länge.
+3. Wählen Sie Betriebsmittel im Betriebsmittel-Navigator und platzieren Sie sie mit {cmd:insert.topology_function}. Jedes erhält ein Symbol, das für den Maßstab der Seite gemacht ist.
+4. {cmd:topology.route} findet für jede markierte Verbindung, ohne Markierung für alle, den kürzesten Weg und speichert Weg und Länge. Geroutete Verbindungen werden entlang ihrer Wege gezeichnet, die übrigen als direkte Linien.
+5. Für ein anderes Stockwerk platzieren Sie {cmd:insert.partial_routing_path_up} auf einem Routingpunkt, dann {cmd:insert.partial_routing_path_down} auf dem Punkt des anderen Stockwerks. Die beiden gehören zusammen, und Kabel gehen von einem zum anderen über.
 
 * {cmd:data.topology_navigator} listet Wege, Punkte und Ziele auf. **Kabel / Verbindungen…** zeigt, was in einem Weg liegt.
-* {cmd:topology.change_route} verlegt Kabel auf einen anderen Weg.
-* {cmd:insert.structure_routing_point} platziert einen Punkt, der für einen ganzen Ort steht, zum Beispiel einen Schrank. **Topologiefunktionen erzeugen…** in seinem Kontextmenü im Navigator bindet die Betriebsmittel dieses Orts an ihn an.
-* **Bestelllängen…** addiert, was Sie bestellen müssen, in den Längen, die der Lieferant liefert.
+* {cmd:topology.change_route} verlegt Kabel auf einen anderen Weg. Mit der Maus ziehen Sie die Mitte eines Wegs auf einen anderen Weg.
+* **Verbindungsfilter…** im Kontextmenü eines Wegs wählt, welche Verbindungen ihn benutzen dürfen. Die Liste der Werte steht in den Projekteinstellungen. **Verbindungsfilter aus** lässt alle durch, ohne die Auswahl zu verlieren.
+* {cmd:insert.structure_routing_point} platziert einen Punkt, der für einen ganzen Ort steht, zum Beispiel einen Schrank. **Topologiefunktionen erzeugen…** in seinem Kontextmenü im Navigator bindet die Betriebsmittel dieses Orts an ihn an. Mit **Die erzeugten Funktionen automatisch platzieren** stehen sie danach in Spalten neben dem Punkt.
+* Um ein Topologiesymbol zu platzieren, bevor das Betriebsmittel feststeht, laden Sie mit {cmd:master.symbol_libraries} die Bibliothek für den Maßstab der Seite: `Topology_1`, `Topology_20`, `Topology_50` oder `Topology_100`. Das Einfügezentrum bietet dann ihre Symbole an. Eine Kabellinie auf einer Topologieseite ist ein Topologiekabel.
+* **Bestelllängen…** addiert, was Sie bestellen müssen, in den Längen, die der Lieferant liefert. Eine Artikelsummenstückliste kann dieselben Mengen zeigen.
 
 <a id="single-line"></a>
 ### Mit einpoligen Schaltplänen arbeiten
@@ -63,6 +77,28 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 1. Legen Sie eine Seite der Art **Schaltplan einpolig** an und platzieren Sie Symbole aus der mitgelieferten Bibliothek `IEC_single_line`.
 2. Geben Sie einem Symbol das Kennzeichen eines vorhandenen Betriebsmittels. Beide Darstellungen sind dann dasselbe Betriebsmittel.
 3. {cmd:edit.swap_representation} tauscht ein Symbol gegen sein Gegenstück. {cmd:data.sync_representations} gleicht die Daten an.
+
+Die Seite entscheidet, welche Form ein Symbol bekommt: Einfügezentrum und Symbolauswahl nehmen hier die einpolige, auf allpoligen Seiten die allpolige. Wollen Sie trotzdem die andere, wählen Sie die Kachel daneben.
+
+Eine einpolige Klemme steht für eine Klemme oder für die ganze Leiste: siehe **Steht für** in ihren Eigenschaften.
+
+<a id="single-line-connections"></a>
+### Festlegen, was eine Linie enthält
+
+1. Platzieren Sie einen {cmd:insert.connection_definition_point} auf der Linie und öffnen Sie seine Eigenschaften.
+2. Markieren Sie auf der Registerkarte **Geräte verbinden** Anschlüsse des linken und des rechten Betriebsmittels und klicken Sie auf **Verbindungen erzeugen**. Jedes Paar ist eine allpolige Verbindung mit eigener Bezeichnung und Farbe.
+3. Geben Sie ein **Kabel-BMK** ein und wählen Sie den **Kabeltyp**, um sie in ein Kabel zu legen. Der Dialog sagt, wie viele Adern frei sind.
+
+{cmd:data.interconnect_devices} macht dasselbe zwischen zwei beliebigen Betriebsmitteln, ohne Linie. Das Kontextmenü eines Anschlusses enthält **Drahtbrücke erzeugen**, **Isolierung hinzufügen…** für eine Ader, die unverbunden endet, und **Anschlusslogik…**. Bei einer Klemmenleiste wählen Sie, ob die innere, die äußere oder beide Seiten aufgeführt werden.
+
+<a id="bundles"></a>
+### Verbindungen als Bündel zeichnen
+
+1. Platzieren Sie einen {cmd:insert.bundle_connection_point}, wo Verbindungen zusammenkommen, und einen weiteren, wo sie sich trennen. Die dicke Linie dazwischen ist das Bündel.
+2. Doppelklicken Sie auf einen Punkt und geben Sie die **Bezeichnung** der Verbindung ein. Jede kommt zweimal vor: wo die Verbindung eintritt und wo sie austritt. Sind mehrere Punkte markiert, gelten die geänderten Felder für alle.
+3. {cmd:edit.overwrite_bundle_points} ersetzt die Bezeichnungen durch die Farben oder Nummern der Verbindungen des markierten Kabels.
+
+Ein Bündel, das an einer [Abbruchstelle](connections.md#interruption) endet, geht an ihrem Partner weiter. Die Linie dort wird dick, wenn die Verbindungen aktualisiert werden.
 
 <a id="sequence"></a>
 ### Funktionsabläufe zeichnen

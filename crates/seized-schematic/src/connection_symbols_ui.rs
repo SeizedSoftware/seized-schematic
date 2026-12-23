@@ -194,6 +194,18 @@ impl AppState {
         if self.start_loop_symbol(&library, number, &existing)? {
             return Ok(());
         }
+        // CAB-047: picked in the insert center, a partial routing path is placed on a
+        // routing point like by its command.
+        let partial = self.session().is_some_and(|s| {
+            seized_core::component::symbol(&s.doc, &library, number)
+                .is_some_and(|s| s.function.as_deref() == Some(seized_core::routing::PARTIAL_PATH))
+        });
+        if partial && existing.is_empty() {
+            self.start_tool(Tool::PartialPath {
+                up: number != cs::PARTIAL_PATH_DOWN,
+            });
+            return Ok(());
+        }
         if library != cs::LIBRARY {
             self.start_tool(Tool::PlaceSymbol {
                 library,
@@ -221,6 +233,9 @@ impl AppState {
             return;
         }
         let tool = match number {
+            cs::PARTIAL_PATH_UP | cs::PARTIAL_PATH_DOWN => Tool::PartialPath {
+                up: number == cs::PARTIAL_PATH_UP,
+            },
             cs::BREAK_POINT => Tool::InterruptConnection,
             // ADR-0043: picked in the insert center, it places on lines like its command.
             cs::DEFINITION_POINT => Tool::PlaceDefinitionPoint {
@@ -326,9 +341,9 @@ impl AppState {
                 };
                 Some(self.place_potential_point(page, p, tol, connection_point, variant, &data))
             }
-            Tool::TrackPotential { signal } => {
+            Tool::Track(tracked) => {
                 self.tools.on_page(page);
-                Some(self.track_at(page, p, tol, signal))
+                Some(self.track_at(page, p, tol, tracked))
             }
             Tool::PlaceInterruptionPoint {
                 number,

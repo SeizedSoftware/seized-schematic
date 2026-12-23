@@ -19,6 +19,7 @@ use crate::harness_library_ui::Ask;
 use crate::harness_window3d_tools_ui::Tool;
 use crate::harness_window3d_ui::Window3d;
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 impl AppState {
     /// Inserts library item `number`/`variant` into the open window's part (HLIB-053), at
@@ -145,8 +146,8 @@ pub fn commands(
     ) {
         ui.horizontal(|ui| {
             ui.label(i.tr("Part number"));
-            ui.add(egui::TextEdit::singleline(&mut t.insert.0).desired_width(90.0));
-            ui.add(egui::TextEdit::singleline(&mut t.insert.1).desired_width(30.0));
+            ui.add(text_field(&mut t.insert.0, 90.0));
+            ui.add(text_field(&mut t.insert.1, 30.0));
         });
         ui.horizontal_wrapped(|ui| {
             for kind in InsertKind::ALL {
@@ -222,8 +223,9 @@ pub fn properties(
             // HLIB-054: the named mounting points it attaches to, one per line.
             ui.label(i.tr("Mounting points"));
             let mut text = mounting.join("\n");
-            let r = ui.add(crate::widgets::multiline(&mut text).desired_rows(3));
-            if r.lost_focus() {
+            if crate::widgets::kept(ui, (id, "mounting"), &mut text, |ui, t| {
+                ui.add(crate::widgets::multiline(t).desired_rows(3))
+            }) {
                 *mounting = text
                     .lines()
                     .map(str::trim)

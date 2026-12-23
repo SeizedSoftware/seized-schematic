@@ -1,9 +1,9 @@
 name: CI
 
-# Linux runs on every pull request. Windows and macOS join once a pull request is no draft any more,
-# on every push to main, and on demand: `gh workflow run CI --ref <branch>`. GitHub often has no
-# macOS machine free, so drafts do not ask for one (ADR-0312). A job that got no machine is asked
-# for again by retry.yml.
+# Linux runs on every pull request, Windows once it is no draft any more and in the merge queue. All three systems run on
+# every push to main and on demand: `gh workflow run CI --ref <branch>`. GitHub has too few macOS
+# machines to have pull requests wait for one (ADR-0312). A job that got no machine is asked for
+# again by retry.yml.
 #
 # Every job runs on GitHub's hosted runners. Never add a self-hosted one: anyone can open a pull
 # request, and its code would run on that machine.
@@ -12,6 +12,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # The merge queue: a pull request on top of main and of those before it. Without a queue in the
+  # repository's settings this never runs.
+  merge_group:
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -49,6 +52,8 @@ jobs:
         run: |
           (cd plugins/sdk && cargo fmt --check)
           (cd plugins/template && cargo fmt --check)
+      - name: No translation is given twice
+        run: python3 tools/check_i18n.py
       - name: Property catalog is up to date with the spec
         run: python3 tools/gen_props.py && git diff --exit-code crates/seized-core/props/catalog.toml
       - name: Phase plans map every requirement
@@ -79,7 +84,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os || ((github.event_name != 'pull_request' || !github.event.pull_request.draft) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]')) }}
+        os: ${{ fromJSON(inputs.os || (!contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && '["ubuntu-latest","windows-latest","macos-latest"]' || github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]')) }}
     env:
       # Full debug information makes linking the test programs slow and takes more disk than the
       # runners have. Line tables keep the backtraces readable.

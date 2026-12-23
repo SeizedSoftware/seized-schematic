@@ -55,19 +55,34 @@ pub const NET_DEFINITION_POINT: u32 = 16;
 pub const PIPING_DEFINITION_POINT: u32 = 17;
 /// An interruption point drawn as a flag with a connection point at either end (CON-038).
 pub const INTERRUPTION_POINT_THROUGH: u32 = 18;
+/// Partial routing paths upwards and downwards (CAB-047; ADR-0265): functions, not
+/// connection symbols, placed on routing points of topology pages. The topology libraries
+/// have the same symbols, under the same numbers, for each page scale.
+pub const PARTIAL_PATH_UP: u32 = 19;
+pub const PARTIAL_PATH_DOWN: u32 = 20;
+
+/// The number of the partial routing path symbol running up or down.
+pub fn partial_path(up: bool) -> u32 {
+    if up {
+        PARTIAL_PATH_UP
+    } else {
+        PARTIAL_PATH_DOWN
+    }
+}
+
 /// The direction arrows of pipings (PRE-042, PRE-047): filled, open, and one without a
 /// graphic, which only keeps the automatic arrow off its line.
-pub const DIRECTION_ARROW: u32 = 19;
-pub const DIRECTION_ARROW_OPEN: u32 = 20;
-pub const DIRECTION_ARROW_EMPTY: u32 = 21;
+pub const DIRECTION_ARROW: u32 = 21;
+pub const DIRECTION_ARROW_OPEN: u32 = 22;
+pub const DIRECTION_ARROW_EMPTY: u32 = 23;
 /// The gap of two crossing pipings (PRE-051): variant A interrupts the vertical line, B the
 /// horizontal one, C both.
-pub const GAP: u32 = 22;
+pub const GAP: u32 = 24;
 /// The interruption of a piping between two points (PRE-051).
-pub const PIPING_INTERRUPTION: u32 = 23;
+pub const PIPING_INTERRUPTION: u32 = 25;
 /// The junctions of pipings (PRE-050): the piping runs straight through, or round a corner.
-pub const PIPING_JUNCTION: u32 = 24;
-pub const PIPING_JUNCTION_ANGULAR: u32 = 25;
+pub const PIPING_JUNCTION: u32 = 26;
+pub const PIPING_JUNCTION_ANGULAR: u32 = 27;
 /// The connection point of a piping junction its branch starts at (PRE-050).
 pub const PIPING_BRANCH_POINT: usize = 3;
 
@@ -342,9 +357,12 @@ pub fn specify_targets_outside_nets(
         .of_class(crate::props::class::PAGE)
         .map(|p| p.id)
         .collect();
-    let nets: Vec<Vec<crate::connection::End>> = crate::net::seeds(doc, options)
+    let mut all = crate::net::ProjectNets::of(doc);
+    let nets: Vec<Vec<crate::connection::End>> = all
+        .seeds
+        .clone()
         .into_iter()
-        .map(|(_, seed)| crate::net::net_points(doc, seed))
+        .map(|(_, seed)| all.points(doc, seed, options))
         .collect();
     let defined: Vec<_> = crate::connection::derive(doc, &pages, options)
         .into_iter()
@@ -549,7 +567,7 @@ pub fn routes(symbol: &Symbol, variant: VariantName, k: u16) -> Vec<Route> {
 }
 
 /// The project's root, the parent of its libraries.
-fn root_of(doc: &Document) -> Option<ObjectId> {
+pub(crate) fn root_of(doc: &Document) -> Option<ObjectId> {
     doc.of_class(crate::props::class::PROJECT)
         .next()
         .map(|o| o.id)
@@ -873,6 +891,7 @@ fn connection_symbol(
         block_formats: Vec::new(),
         connection: Some(spec),
         pct_type: None,
+        topology: None,
         variants: [(
             VariantName::A,
             Variant {
@@ -923,6 +942,7 @@ fn turn(s: &mut Symbol) {
 /// * Break point (5): no points (CON-008).
 /// * Diagonal connection (6): two points at the ends of its line; variants A–D face its
 ///   start up, left, down, right and its end the other way (CON-011).
+/// * Partial routing paths (18 up, 19 down): functions drawn as an arrow (CAB-047).
 /// * Connection definition point (7): no points, a small diamond on the line; variant A
 ///   for vertical lines shows its designation, colour and cross-section to the right,
 ///   variant B for horizontal ones above (CON-026, CON-044).
@@ -1095,6 +1115,8 @@ pub fn library() -> SymbolLibrary {
         turn(&mut s);
         add(s);
     }
+    add(crate::symbol_starter::topology::partial_path(true, 1));
+    add(crate::symbol_starter::topology::partial_path(false, 1));
     lib
 }
 
@@ -1337,15 +1359,15 @@ fn potential_point_symbol(number: u32) -> Symbol {
         let a = Variant {
             shapes: vec![circle.clone()],
             texts: vec![
-                text(name_key, Point::new(1.5, 1.5), Alignment::MiddleLeft),
-                text(signal_key, Point::new(1.5, -1.5), Alignment::MiddleLeft),
+                text(name_key, Point::new(1.5, 2.0), Alignment::MiddleLeft),
+                text(signal_key, Point::new(1.5, -2.0), Alignment::MiddleLeft),
             ],
             ..Variant::default()
         };
         let b = Variant {
             shapes: vec![circle],
             texts: vec![
-                text(name_key, Point::new(0.0, 4.5), Alignment::LowerCentre),
+                text(name_key, Point::new(0.0, 5.0), Alignment::LowerCentre),
                 text(signal_key, Point::new(0.0, 1.5), Alignment::LowerCentre),
             ],
             ..Variant::default()
@@ -1398,7 +1420,10 @@ fn interruption_point_symbol() -> Symbol {
             rotated: None,
             property: crate::xref::KEY.into(),
             slot: 0,
-            at: Point::new(0.0, -3.0),
+            // A row of references grows over the DT beside the arrowhead: far enough down to
+            // stay clear of it, also above an arrow pointing up, where the row stands on
+            // its baseline.
+            at: Point::new(0.0, -4.0),
             align: Alignment::UpperCentre.code(),
             angle: 0.0,
         },
@@ -1458,6 +1483,18 @@ fn interruption_point_through_symbol() -> Symbol {
     for (target, angle) in [(B, 90.0), (C, 180.0), (D, 270.0)] {
         s.derive_variant(A, target, angle, false, (false, false))
             .expect("a new variant of a valid symbol");
+    }
+    // Along a horizontal flag two upright texts side by side would run into each other: the
+    // DT goes above its middle, the cross-reference below.
+    for (name, x) in [(B, LENGTH / 2.0), (D, -LENGTH / 2.0)] {
+        let texts = &mut s.variants.get_mut(&name).expect("a derived variant").texts;
+        for (t, y, align) in [
+            (0, 2.5, Alignment::BasisCentre),
+            (1, -2.5, Alignment::UpperCentre),
+        ] {
+            texts[t].at = Point::new(x, y);
+            texts[t].align = align.code();
+        }
     }
     s
 }
@@ -1552,6 +1589,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_placed_texts_of_a_special_symbol_keep_clear_of_each_other() {
+        // CON-016, CON-038: names and references grow with their content; in no direction may
+        // one run into the other. Judged by the capitals, which a line of text surrounds
+        // with its spacing.
+        use crate::format::Choice;
+        use crate::text::{Alignment, LINE_PITCH, TextLook};
+        let mut close = Vec::new();
+        for (number, s) in &library().symbols {
+            for (variant, v) in &s.variants {
+                let inks: Vec<_> = v
+                    .texts
+                    .iter()
+                    .map(|t| {
+                        let size = 2.5;
+                        let ink = TextLook {
+                            lines: vec!["-2-D/2 -3-D/2".into()],
+                            at: t.at,
+                            size,
+                            font: 1,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                            alignment: Alignment::from_code(t.align),
+                            angle: t.angle,
+                            row_spacing: 1.0,
+                            text_box: crate::layers::TextBox::from_code(0),
+                            align_box: None,
+                        }
+                        .bounds();
+                        let spacing = size * (LINE_PITCH - 1.0) / 2.0;
+                        (
+                            ink.min.y + spacing,
+                            ink.max.y - spacing,
+                            ink.min.x,
+                            ink.max.x,
+                        )
+                    })
+                    .collect();
+                for (i, a) in inks.iter().enumerate() {
+                    for b in &inks[i + 1..] {
+                        let beside = a.3 <= b.2 || b.3 <= a.2;
+                        let apart = (a.0 - b.1).max(b.0 - a.1);
+                        if !beside && apart < 0.9 {
+                            close.push(format!("{number} {variant:?}: {apart:.2} mm"));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(close, Vec::<String>::new());
+    }
+
+    #[test]
     fn the_special_library_holds_every_kind_with_valid_tracking() {
         // CON-002: graphical symbols, no function definitions; tracking as a property.
         let lib = library();
@@ -1559,6 +1649,8 @@ mod tests {
         let kinds: Vec<Kind> = lib
             .symbols
             .values()
+            // CAB-047: beside them the two symbols of partial routing paths, functions.
+            .filter(|s| s.topology.is_none())
             .map(|s| s.connection.as_ref().unwrap().kind)
             .collect();
         assert_eq!(
@@ -1595,7 +1687,7 @@ mod tests {
             ]
         );
         for s in lib.symbols.values() {
-            assert!(s.function.is_none(), "{}", s.name);
+            assert_eq!(s.function.is_none(), s.topology.is_none(), "{}", s.name);
             s.validate().unwrap();
             let back = Symbol::from_toml(&s.to_toml()).unwrap();
             assert_eq!(&back, s, "{} round trips", s.name);

@@ -1087,6 +1087,19 @@ fn page_row(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId, text: &str, c
             state.dialog = state.page_properties_dialog();
             ui.close();
         }
+        // CAB-046: the connections of the selected pages.
+        if ui
+            .add_enabled(
+                state.can_edit(),
+                egui::Button::new(i.tr("Route (topology)")),
+            )
+            .clicked()
+        {
+            if let Err(e) = state.route_selection(&state.selection()) {
+                state.status = e;
+            }
+            ui.close();
+        }
         if ui.button(i.tr("Select all")).clicked() {
             state.extra_selection = cx.order.iter().copied().collect();
             ui.close();
@@ -1095,7 +1108,13 @@ fn page_row(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId, text: &str, c
         // PAGE-008: the shared commands; List with preselection restricts the list to the
         // tree's selection, Select in tree shows the list's page in the tree.
         let these = state.selection();
-        if let Some(c) = crate::nav_commands::menu(ui, &i, &these, false, Some(&state.nav.mode)) {
+        if let Some(c) = crate::nav_commands::menu(
+            ui,
+            &i,
+            &these,
+            crate::nav_commands::Rows::Other,
+            Some(&state.nav.mode),
+        ) {
             let mut selected = Vec::new();
             match state.nav.mode.apply(&mut selected, c) {
                 Some(other) => crate::nav_commands::run(state, other, None),
@@ -1287,7 +1306,7 @@ fn drop_target(state: &mut AppState, r: &egui::Response, assign: &[(Block, Strin
     };
     r.ctx.set_cursor_icon(cursor);
     state.drag_hint = Some(hint);
-    if allowed && let Some(dragged) = r.dnd_release_payload::<DraggedPages>() {
+    if allowed && let Some(dragged) = crate::widgets::dropped::<DraggedPages>(r) {
         let result = if copy {
             state.copy_pages_to(&dragged.0, assign)
         } else {
@@ -1307,7 +1326,7 @@ fn drop_segments(state: &mut AppState, r: &egui::Response, page: Option<ObjectId
         r.ctx.set_cursor_icon(egui::CursorIcon::Copy);
         state.drag_hint = Some(state.i18n.tr("Generate new page from macro").to_string());
     }
-    if let Some(d) = r.dnd_release_payload::<DraggedSegments>() {
+    if let Some(d) = crate::widgets::dropped::<DraggedSegments>(r) {
         // A link stands for its segment; templates and PLC addresses have no macro.
         let objects: Vec<ObjectId> = d
             .items

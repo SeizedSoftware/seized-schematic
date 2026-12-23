@@ -702,8 +702,8 @@ Other areas use this model as follows:
 | `part.connecting_cable_color` | Color of the connecting cable | text_ml | - | - | no |
 | `part.connecting_cable_length` | Length of the connecting cable supplied with the device | quantity | length | - | no |
 | `part.connection_cable_cross_section` | Conductor cross-section of the connecting cable | quantity | area | - | no |
-| `part.connection_dimension_source` | Size of the connection at the source end, such as a bolt diameter | quantity | - | - | no |
-| `part.connection_dimension_target` | Size of the connection at the target end, such as a bolt diameter | quantity | - | - | no |
+| `part.connection_dimension_source` | Size of the connection at the source end, such as G3/4 | text | - | - | no |
+| `part.connection_dimension_target` | Size of the connection at the target end, such as G3/4 | text | - | - | no |
 | `part.connection_point` | Designation of the connection point the data applies to | text | - | - | no |
 | `part.connection_point_cross_section` | Cross-section the connection point is made for | quantity | - | - | no |
 | `part.connection_point_type` | Kind of connection point, such as screw, spring or push-in | text_ml | - | - | no |

@@ -29,10 +29,10 @@ pub const SYNC_FRAMES_SETTING: &str = "project.master_data.synchronize_plot_fram
 /// EDT-058: the property configurations forms and plot frames bring are taken over.
 pub const PROPERTIES_SETTING: &str = "project.master_data.use_property_configurations";
 
-/// The date of the master data shipped with this version (MD-007), 2026-12-24: raised
+/// The date of the master data shipped with this version (MD-007), 2026-12-26: raised
 /// whenever a shipped symbol library, plot frame or form changes, so a newer program's data
 /// compare as newer than the copies an older one put into the folders.
-pub const SHIPPED_DATE: i64 = 1_798_070_400;
+pub const SHIPPED_DATE: i64 = 1_798_243_200;
 /// The [`SHIPPED_DATE`] whose data the user's folders were last brought up to (MD-007: the
 /// first start after installing a new version).
 pub const SHIPPED_SETTING: &str = "user.master_data.shipped";

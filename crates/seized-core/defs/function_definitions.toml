@@ -42,6 +42,7 @@ definitions = [
   { name = "Process engineering" },
   { name = "Switching jumper" },
   { name = "Phase busbar connection" },
+  { name = "Hose" },
 ]
 
 [[area.group]]
@@ -1317,6 +1318,7 @@ points = 0
 report = "cable"
 definitions = [
   { name = "Cable definition" },
+  { name = "Topology cable" },
 ]
 
 [[area.group]]

@@ -38,7 +38,7 @@ pub fn media_code(t: Trade) -> Option<&'static str> {
 }
 
 /// The parts of an ISO 1219-2 device identifier: media code, circuit and item.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Parts {
     pub media: String,
     pub circuit: u64,
@@ -74,6 +74,15 @@ fn all(doc: &Document) -> Vec<(ObjectId, Parts)> {
     doc.of_class(function::CLASS)
         .filter(|o| is_fluid(o))
         .filter_map(|o| Some((o.id, Parts::parse(o.text(Block::Device.key()))?)))
+        .collect()
+}
+
+/// The tags in use with media code `media`, by circuit and item, each once (FLU-021).
+pub fn in_use(doc: &Document, media: &str) -> std::collections::BTreeSet<Parts> {
+    all(doc)
+        .into_iter()
+        .map(|(_, p)| p)
+        .filter(|p| p.media == media)
         .collect()
 }
 
@@ -126,7 +135,7 @@ pub fn propose(doc: &Document, t: Trade) -> Option<String> {
 
 /// The changes numbering pasted fluid devices `copies` (FLU-019, "Number circuit number if
 /// existing"): off, each keeps its circuit and takes the next free item; on, each keeps its
-/// item and takes the next free circuit. Copies without the scheme are left alone.
+/// item and takes the next circuit that does not have the item yet. Copies without the scheme are left alone.
 pub fn number_copies(doc: &Document, copies: &[ObjectId], circuits: bool) -> Vec<Change> {
     // The project as it becomes, one copy after the other.
     let mut scratch = doc.clone();
@@ -140,7 +149,14 @@ pub fn number_copies(doc: &Document, copies: &[ObjectId], circuits: bool) -> Vec
         let mut without = scratch.clone();
         without.remove(*id);
         if circuits {
-            p.circuit = next_circuit(&without, &p.media);
+            let taken: std::collections::HashSet<u64> = all(&without)
+                .into_iter()
+                .filter(|(_, x)| x.media == p.media && x.item == p.item)
+                .map(|(_, x)| x.circuit)
+                .collect();
+            while taken.contains(&p.circuit) {
+                p.circuit += 1;
+            }
         } else {
             p.item = next_item(&without, &p.media, p.circuit);
         }
@@ -187,18 +203,6 @@ pub fn set_circuit(doc: &Document, devices: &[ObjectId], circuit: u64) -> Vec<Ch
                 .then(|| Change::set(*id, Block::Device.key(), Value::Text(p.text())))
         })
         .collect()
-}
-
-/// FLU-018: why device identifier `id` of a fluid device breaks the ISO 1219-2 structure:
-/// a prefix before the media code. None when it does not.
-pub fn syntax_problem(id: &str) -> Option<String> {
-    let d = DeviceIdentifier::parse(id);
-    (!d.prefix.is_empty()).then(|| {
-        format!(
-            "{id}: no prefix may stand before the media code {} (ISO 1219-2)",
-            d.letters
-        )
-    })
 }
 
 /// The displayed device identifier of fluid device `o` with the media code hidden in the
@@ -326,10 +330,10 @@ mod tests {
     #[test]
     fn pasted_copies_take_the_next_item_or_circuit() {
         // FLU-019: P0.1, P0.2 and P1.6 exist; a copy of P0.1 pasted three times becomes
-        // P0.3, P0.4, P0.5, or with "number circuit number" P2.1, P3.1, P4.1.
+        // P0.3, P0.4, P0.5, or with "number circuit number" P1.1, P2.1, P3.1.
         for (circuits, expected) in [
             (false, ["P0.3", "P0.4", "P0.5"]),
-            (true, ["P2.1", "P3.1", "P4.1"]),
+            (true, ["P1.1", "P2.1", "P3.1"]),
         ] {
             let mut f = fixture();
             for dt in ["P0.1", "P0.2", "P1.6"] {
@@ -378,19 +382,34 @@ mod tests {
         // FLU-018 acceptance: under ISO 1219-2 a prefix on a fluid DT is reported.
         let mut f = fixture();
         let v = f.valve(Some("P0.1"));
-        let check = crate::device_tag::SyntaxCheck {
-            fluid_media_code: true,
-            ..crate::device_tag::SyntaxCheck::from_settings(&crate::settings::Settings::new(
-                crate::settings::SettingsRegistry::standard(),
-            ))
-        }
-        .for_object(f.s.doc.get(v).unwrap());
-        let found = check.check_dt(
-            &[(Block::Device, "3P0.1".to_string())],
-            &crate::identifier::Syntax::default(),
+        let mut settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let check = |settings: &crate::settings::Settings, id: &str| {
+            crate::device_tag::SyntaxCheck::from_settings(settings).check_dt(
+                f.s.doc.get(v),
+                &[(Block::Device, id.to_string())],
+                &crate::identifier::Syntax::default(),
+            )
+        };
+        assert!(check(&settings, "3P0.1").is_empty(), "nothing is checked");
+        // The fluid rules are their own: the electrical ones do not reach a fluid device.
+        settings
+            .set("project.dt_check.devices.enabled", Value::Bool(true))
+            .unwrap();
+        assert!(check(&settings, "p0.1").is_empty());
+        settings
+            .set("project.dt_check.fluid.enabled", Value::Bool(true))
+            .unwrap();
+        assert_eq!(check(&settings, "p0.1").len(), 1, "upper-case letters only");
+        assert!(
+            check(&settings, "3P0.1").is_empty(),
+            "prefixes are permitted"
         );
+        settings.set(MEDIA_CODE_SETTING, Value::Bool(true)).unwrap();
+        let found = check(&settings, "3P0.1");
         assert_eq!(found.len(), 1);
         assert!(found[0].messages[0].contains("media code"));
-        assert!(syntax_problem("3P0.1").is_some() && syntax_problem("P0.1").is_none());
+        assert_eq!(found[0].positions, [0]);
+        assert!(check(&settings, "P0.1").is_empty());
     }
 }

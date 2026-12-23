@@ -167,12 +167,8 @@ impl AppState {
         let changes = change(self.project_doc()?.get(f).ok_or("The fan point is gone")?);
         self.harness_project_commit("Fan point", changes)?;
         self.board_bound(board, "Fan point", |d, page| {
-            Ok(bb::draw_fans(
-                d,
-                board,
-                page,
-                &bb::positions_on_page(d, page),
-            ))
+            let o = d.get(board).ok_or("The nailboard is gone")?;
+            Ok(bb::draw_fans(d, o, page, &bb::positions_on_page(d, page)))
         })
     }
 
@@ -228,7 +224,8 @@ impl AppState {
         let changes = f(self.project_doc()?)?;
         self.harness_project_commit(label, changes)?;
         self.board_bound(board, label, |d, page| {
-            Ok(bd::draw_spiders(d, board, page, true))
+            let o = d.get(board).ok_or("The nailboard is gone")?;
+            Ok(bd::draw_spiders(d, o, page))
         })
     }
 
@@ -387,6 +384,18 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .id(egui::Id::unique("harness_board_window"))
         .default_width(320.0)
         .show(ctx, |ui| {
+            // HLIB-073: the plug-ins that target this kind of document.
+            let module = if nb::is_cable_drawing(o) {
+                "cable_drawing"
+            } else {
+                "nailboard"
+            };
+            if let Some(item) = crate::plugins::items_menu(ui, &i, &state.plugin_menu(module)) {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.run_extension(&item.action);
+                    Ok(())
+                }));
+            }
             // HDOC-002: General info; name and dates read-only.
             egui::CollapsingHeader::new(i.tr("General info"))
                 .id_salt("harness_board_info")
@@ -409,14 +418,17 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             (hb::SCALE_KEY, "Scale"),
                             (hpj::DESCRIPTION_KEY, "Description"),
                         ] {
-                            ui.label(i.tr(label));
+                            let l = ui.label(i.tr(label));
                             let mut t = o.text(k).to_string();
-                            let r = if k == hpj::DESCRIPTION_KEY {
-                                ui.add(crate::widgets::multiline(&mut t))
-                            } else {
-                                ui.text_edit_singleline(&mut t)
-                            };
-                            if r.lost_focus() && t != o.text(k) {
+                            let left = crate::widgets::kept(ui, (board, k), &mut t, |ui, t| {
+                                let field = if k == hpj::DESCRIPTION_KEY {
+                                    crate::widgets::multiline(t)
+                                } else {
+                                    egui::TextEdit::singleline(t)
+                                };
+                                ui.add(field).labelled_by(l.id)
+                            });
+                            if left {
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     s.set_board_info(board, k, &t)
                                 }));
@@ -450,7 +462,15 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             segments_section(ui, doc, o, &i, board, &mut asks);
             dims_section(ui, doc, o, &i, board, &mut asks);
             tables_section(ui, doc, o, &i, board, &mut asks);
-            display_section(ui, doc, o, &i, board, !selected.is_empty(), &mut asks);
+            crate::harness_display_ui::section(
+                ui,
+                doc,
+                o,
+                &i,
+                board,
+                !selected.is_empty(),
+                &mut asks,
+            );
             environment_section(ui, o, &i, board, &mut asks);
             crate::harness_board_compare_ui::section(ui, doc, &i, board, &mut compare, &mut asks);
             ui.separator();
@@ -553,8 +573,11 @@ fn layers_section(
                 let lid = l.id;
                 ui.horizontal(|ui| {
                     let mut name = l.text(hd::NAME_KEY).to_string();
-                    let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(90.0));
-                    if r.lost_focus() && name != l.text(hd::NAME_KEY) {
+                    let label = ui.label(i.tr("Name"));
+                    if crate::widgets::kept(ui, lid, &mut name, |ui, t| {
+                        ui.add(egui::TextEdit::singleline(t).desired_width(90.0))
+                            .labelled_by(label.id)
+                    }) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.board_layers("Rename layer", |_| {
                                 Ok(vec![seized_core::command::Change::set(
@@ -1050,9 +1073,10 @@ fn dims_section(
                     }
                 });
                 for (w, _, text) in bd::legs(doc, sp) {
-                    let mut t = text.clone();
-                    let r = ui.text_edit_singleline(&mut t);
-                    if r.lost_focus() && t != text {
+                    let mut t = text;
+                    let wire = doc.get(w).map_or("", |o| o.text(hd::NAME_KEY));
+                    let l = ui.label(wire);
+                    if crate::widgets::kept_line(ui, (sid, w), &l, &mut t) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.board_spider(board, "Leg text", |d| {
                                 let o = d.get(sid).ok_or("The spider diagram is gone")?;
@@ -1172,22 +1196,16 @@ fn tables_section(
             for g in btab::tables(doc, page) {
                 let gid = g.id;
                 let label = btab::Kind::of(g.text(btab::KIND_KEY)).map_or("", |k| k.label());
-                let fid = egui::Id::unique(("harness_board_filter", gid));
-                let mut text: String = ui
-                    .data(|d| d.get_temp(fid))
-                    .unwrap_or_else(|| g.text(btab::FILTER_KEY).to_string());
+                let mut t = g.text(btab::FILTER_KEY).to_string();
                 ui.horizontal(|ui| {
-                    ui.label(format!("{} – {}", i.tr(label), i.tr("Filter")));
-                    let r = ui.text_edit_singleline(&mut text);
-                    if r.lost_focus() && text != g.text(btab::FILTER_KEY) {
-                        let t = text.clone();
+                    let l = ui.label(format!("{} – {}", i.tr(label), i.tr("Filter")));
+                    if crate::widgets::kept_line(ui, gid, &l, &mut t) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             let f = seized_core::table_filter::parse(&t)?;
                             s.board_tables(board, "Filter", |d, n| btab::set_filter(d, n, gid, f))
                         }));
                     }
                 });
-                ui.data_mut(|d| d.insert_temp(fid, text));
             }
             raster_controls(ui, doc, i, board, asks);
             header_controls(ui, doc, i, board, page, asks);
@@ -1312,314 +1330,6 @@ fn template_controls(
         }
     });
     ui.data_mut(|d| d.insert_temp(id, path));
-}
-
-/// HDOC-011 … HDOC-013, HDOC-018: the display configuration sets, their settings, and
-/// applying one.
-fn display_section(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    o: &seized_core::object::Object,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    has_selection: bool,
-    asks: &mut Vec<Ask>,
-) {
-    egui::CollapsingHeader::new(i.tr("Display configuration"))
-        .id_salt("harness_board_display")
-        .show(ui, |ui| {
-            let sets = dc::sets(doc);
-            let current = dc::active(doc, o).name;
-            let id = egui::Id::unique(("harness_display_chosen", board));
-            let mut chosen: String = ui
-                .data(|d| d.get_temp(id))
-                .unwrap_or_else(|| current.clone());
-            if !sets.iter().any(|s| s.name == chosen) {
-                chosen = current.clone();
-            }
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt(("harness_display_set", board))
-                    .selected_text(&chosen)
-                    .show_ui(ui, |ui| {
-                        for s in &sets {
-                            ui.selectable_value(&mut chosen, s.name.clone(), &s.name);
-                        }
-                    });
-                if ui.button(i.tr("Apply")).clicked() {
-                    let n = chosen.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.apply_display_set(board, &n)
-                    }));
-                }
-                if ui.button(i.tr("Set as default")).clicked() {
-                    let n = chosen.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.display_sets("Set as default", |d| dc::set_default(d, &n))
-                    }));
-                }
-                if ui.button(i.tr("Delete")).clicked() {
-                    let n = chosen.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.display_sets("Delete display configuration", |d| dc::delete(d, &n))
-                    }));
-                }
-            });
-            ui.label(format!("{} {}", i.tr("Drawn by"), current));
-            // Add, clone, rename; export and import.
-            let name_id = egui::Id::unique(("harness_display_name", board));
-            let (mut name, mut path): (String, String) =
-                ui.data(|d| d.get_temp(name_id)).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut name);
-                let n = name.trim().to_string();
-                let from = chosen.clone();
-                if ui.button(i.tr("Add")).clicked() {
-                    let n = n.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.display_sets("Add display configuration", |d| {
-                            if dc::named(d, &n).is_some() {
-                                return Err(format!("There is a set {n} already"));
-                            }
-                            dc::put(d, dc::DisplaySet::new(&n))
-                        })
-                    }));
-                }
-                if ui.button(i.tr("Clone")).clicked() {
-                    let (n, from) = (n.clone(), from.clone());
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.display_sets("Clone display configuration", |d| {
-                            dc::clone_set(d, &from, &n)
-                        })
-                    }));
-                }
-                if ui.button(i.tr("Rename")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.display_sets("Rename display configuration", |d| dc::rename(d, &from, &n))
-                    }));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("File"));
-                ui.text_edit_singleline(&mut path);
-                let p = std::path::PathBuf::from(path.trim());
-                if ui.button(i.tr("Export")).clicked() {
-                    let (p, n) = (p.clone(), chosen.clone());
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        let text = dc::export(s.project_doc()?, &n)?;
-                        std::fs::write(&p, text).map_err(|e| format!("{}: {e}", p.display()))
-                    }));
-                }
-                if ui.button(i.tr("Import")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        let text = std::fs::read_to_string(&p)
-                            .map_err(|e| format!("{}: {e}", p.display()))?;
-                        s.display_sets("Import display configuration", |d| dc::import(d, &text))
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(name_id, (name, path)));
-            ui.data_mut(|d| d.insert_temp(id, chosen.clone()));
-            // The chosen set's settings; switches hide what they turn off (HDOC-012).
-            if let Some(set) = sets.iter().find(|s| s.name == chosen) {
-                egui::Grid::new(("harness_display_settings", board)).show(ui, |ui| {
-                    for def in set.shown() {
-                        ui.label(i.tr(def.label));
-                        let mut v = set.get(def.key);
-                        let changed = match &mut v {
-                            dc::Setting::Color(c) => {
-                                ui.add(egui::DragValue::new(c).range(0..=255)).changed()
-                            }
-                            dc::Setting::Bool(b) => ui.checkbox(b, "").changed(),
-                            dc::Setting::Number(x) => {
-                                ui.add(egui::DragValue::new(x).speed(0.5)).changed()
-                            }
-                            dc::Setting::Text(t) => ui.text_edit_singleline(t).lost_focus(),
-                        };
-                        if changed {
-                            let mut edited = set.clone();
-                            let key = def.key;
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                edited.set(key, v)?;
-                                s.display_sets("Display configuration", |d| dc::put(d, edited))
-                            }));
-                        }
-                        ui.end_row();
-                    }
-                });
-            }
-            if let Some(set) = sets.iter().find(|s| s.name == chosen) {
-                decorations_editor(ui, i, set, asks);
-                numbering_editor(ui, i, set, asks);
-            }
-            ui.horizontal(|ui| {
-                for (label, on) in [
-                    ("Avoid display configuration", true),
-                    ("Follow display configuration", false),
-                ] {
-                    if ui
-                        .add_enabled(has_selection, egui::Button::new(i.tr(label)))
-                        .clicked()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| s.set_avoid_display(on)));
-                    }
-                }
-            });
-        });
-}
-
-/// HDOC-016: the set's connector decorations. A condition is a free property equal to a
-/// text; the value shown is a free property; both are formulas (ADR-0163).
-fn decorations_editor(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    set: &dc::DisplaySet,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::formula::{Formula, Step};
-    egui::CollapsingHeader::new(i.tr("Decorations"))
-        .id_salt(("harness_display_decorations", set.name.clone()))
-        .show(ui, |ui| {
-            let list = set
-                .decorations
-                .get("connector")
-                .cloned()
-                .unwrap_or_default();
-            for (k, d) in list.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} – {} {} ({})",
-                        d.name,
-                        d.text,
-                        d.value.as_ref().map(Formula::describe).unwrap_or_default(),
-                        i.tr(d.orientation.label())
-                    ));
-                    if ui.small_button(i.tr("Remove")).clicked() {
-                        let mut edited = set.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            if let Some(v) = edited.decorations.get_mut("connector") {
-                                v.remove(k);
-                            }
-                            s.display_sets("Decorations", |d| dc::put(d, edited))
-                        }));
-                    }
-                });
-            }
-            let id = egui::Id::unique(("harness_decoration_draft", set.name.clone()));
-            let (mut name, mut prop, mut equals, mut text, mut shown, mut orient, mut priority): (
-                String,
-                String,
-                String,
-                String,
-                String,
-                usize,
-                i64,
-            ) = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-            egui::Grid::new(("harness_decoration_grid", set.name.clone())).show(ui, |ui| {
-                for (label, v) in [
-                    ("Name", &mut name),
-                    ("Shown when free property", &mut prop),
-                    ("equals", &mut equals),
-                    ("Text", &mut text),
-                    ("Value of free property", &mut shown),
-                ] {
-                    ui.label(i.tr(label));
-                    ui.text_edit_singleline(v);
-                    ui.end_row();
-                }
-                ui.label(i.tr("Orientation"));
-                egui::ComboBox::from_id_salt(("harness_decoration_orient", set.name.clone()))
-                    .selected_text(i.tr(dc::Orientation::ALL[orient].label()))
-                    .show_ui(ui, |ui| {
-                        for (n, o) in dc::Orientation::ALL.iter().enumerate() {
-                            ui.selectable_value(&mut orient, n, i.tr(o.label()));
-                        }
-                    });
-                ui.end_row();
-                ui.label(i.tr("Priority"));
-                ui.add(egui::DragValue::new(&mut priority));
-                ui.end_row();
-            });
-            if ui.button(i.tr("Add decoration")).clicked() {
-                let condition = (!prop.trim().is_empty()).then(|| Formula {
-                    steps: vec![Step::Free(prop.trim().into()), Step::Equals(equals.clone())],
-                });
-                let value = (!shown.trim().is_empty()).then(|| Formula {
-                    steps: vec![Step::Free(shown.trim().into())],
-                });
-                let d = dc::Decoration {
-                    name: name.trim().to_string(),
-                    condition,
-                    text: text.clone(),
-                    value,
-                    orientation: dc::Orientation::ALL[orient],
-                    priority,
-                    margin: 6.0,
-                    color: 0,
-                };
-                let mut edited = set.clone();
-                asks.push(Box::new(move |s: &mut AppState| {
-                    if d.name.is_empty() {
-                        return Err("A decoration needs a name".into());
-                    }
-                    edited
-                        .decorations
-                        .entry("connector".into())
-                        .or_default()
-                        .push(d);
-                    s.display_sets("Decorations", |doc| dc::put(doc, edited))
-                }));
-            }
-            ui.data_mut(|d| d.insert_temp(id, (name, prop, equals, text, shown, orient, priority)));
-        });
-}
-
-/// HDOC-015: item numbering per part type: prefix, suffix and range delimiter.
-fn numbering_editor(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    set: &dc::DisplaySet,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::harness_library::ItemType;
-    egui::CollapsingHeader::new(i.tr("Item numbers"))
-        .id_salt(("harness_display_numbering", set.name.clone()))
-        .show(ui, |ui| {
-            egui::Grid::new(("harness_numbering_grid", set.name.clone())).show(ui, |ui| {
-                for h in ["Type", "Prefix", "Suffix", "Delimiter"] {
-                    ui.strong(i.tr(h));
-                }
-                ui.end_row();
-                for t in [
-                    ItemType::Connector,
-                    ItemType::Terminal,
-                    ItemType::Splice,
-                    ItemType::Label,
-                    ItemType::CableTie,
-                ] {
-                    let key = t.key().to_string();
-                    let mut n = set.numbering.get(&key).cloned().unwrap_or_default();
-                    ui.label(i.tr(t.label()));
-                    let mut changed = false;
-                    for v in [&mut n.prefix, &mut n.suffix, &mut n.delimiter] {
-                        changed |= ui
-                            .add(egui::TextEdit::singleline(v).desired_width(50.0))
-                            .lost_focus();
-                    }
-                    if changed && set.numbering.get(&key) != Some(&n) {
-                        let mut edited = set.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            if n == dc::Numbering::default() {
-                                edited.numbering.remove(&key);
-                            } else {
-                                edited.numbering.insert(key, n);
-                            }
-                            s.display_sets("Item numbers", |d| dc::put(d, edited))
-                        }));
-                    }
-                    ui.end_row();
-                }
-            });
-        });
 }
 
 /// HDOC-034: the raster, one per drawing.

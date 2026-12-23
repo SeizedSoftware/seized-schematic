@@ -381,6 +381,10 @@ pub fn entries(doc: &Document, c: &Completion, include: &Include) -> Vec<Entry> 
             if number.is_empty() {
                 continue;
             }
+            // CAB-070: the part of a harness's connection is a component part.
+            if !include.harness_components && crate::harness::membership(k.0).is_some() {
+                continue;
+            }
             let dt = crate::device_tag::shown(doc, k.0, c);
             out.push((
                 dt.clone(),

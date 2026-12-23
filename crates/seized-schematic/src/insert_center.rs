@@ -667,8 +667,19 @@ impl AppState {
         self.insert_center.path.retain(|f| *f != Folder::Search);
     }
 
+    /// The tile of `t`'s counterpart of the other representation type, shown beside it when
+    /// its variants are (FLU-001).
+    fn counterpart_tile(&self, t: &Tile, offer: &Offer) -> Option<Tile> {
+        let doc = &self.session()?.doc;
+        let (library, number) =
+            project_symbols::counterpart(doc, &t.entry.library, t.entry.number)?;
+        self.tile(&Entry { library, number }, None, offer)
+    }
+
     /// Starts placing `e` in `variant` from the insert center (DEV-009): it stays on the
-    /// cursor for repeated placing until cancelled.
+    /// cursor for repeated placing until cancelled. The page's type chooses between a
+    /// single-line symbol and its multi-line twin (FLU-001); chosen where both are shown
+    /// side by side, a symbol is placed as it is.
     pub fn insert_from_center(
         &mut self,
         e: &Entry,
@@ -677,10 +688,22 @@ impl AppState {
         if !self.insert_center_available() {
             return Err("Open a project page to insert into".into());
         }
+        let offer = self.offer();
         let tile = self
-            .tile(e, variant, &self.offer())
+            .tile(e, variant, &offer)
             .ok_or_else(|| format!("Symbol {} of {} cannot be placed", e.number, e.library))?;
-        self.start_placing(e.library.clone(), e.number, tile.variant, Vec::new())
+        let beside = self
+            .insert_center
+            .expanded
+            .as_ref()
+            .and_then(|x| self.counterpart_tile(&self.tile(x, None, &offer)?, &offer))
+            .is_some_and(|x| x.entry == *e);
+        let (library, number) = if beside {
+            (e.library.clone(), e.number)
+        } else {
+            self.symbol_for_open_page(&e.library, e.number)
+        };
+        self.start_placing(library, number, tile.variant, Vec::new())
     }
 }
 
@@ -1286,6 +1309,9 @@ fn tile_grid(state: &mut AppState, ui: &mut egui::Ui, tiles: &[Tile]) {
                         {
                             tile_ui(state, ui, &marks, t, Some(v));
                         }
+                        if let Some(twin) = state.counterpart_tile(t, &state.offer()) {
+                            tile_ui(state, ui, &marks, &twin, None);
+                        }
                     }
                 }
             });
@@ -1634,8 +1660,8 @@ mod tests {
         assert!(!iec.is_empty());
         assert_eq!(
             special.len(),
-            25,
-            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption points (CON-016, CON-038), the bundle connection points (FLU-007), the net definition point (CON-047), the piping definition point (PRE-046), and the junctions, arrows, gap and interruption of pipings (PRE-042, PRE-050, PRE-051)"
+            27,
+            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption points (CON-016, CON-038), the bundle connection points (FLU-007), the net definition point (CON-047), the piping definition point (PRE-046), the junctions, arrows, gap and interruption of pipings (PRE-042, PRE-050, PRE-051), and the partial routing paths (CAB-047)"
         );
         let single = s.insert_center_tiles(Some(&Folder::Library(
             seized_core::symbol_starter::SINGLE_LINE_NAME.into(),

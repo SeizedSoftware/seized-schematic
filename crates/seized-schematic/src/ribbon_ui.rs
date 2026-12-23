@@ -959,7 +959,8 @@ impl SeizedSchematicApp {
             self.state.ribbon.find.clear();
         }
         let found = self.find_commands(&self.state.ribbon.find);
-        if found.is_empty() {
+        let items = self.state.find_harness_items(&self.state.ribbon.find);
+        if found.is_empty() && items.is_empty() {
             return;
         }
         // Enter runs the best match that can run now.
@@ -995,6 +996,20 @@ impl SeizedSchematicApp {
                                     .on_disabled_hover_text(self.tooltip(c));
                                 if r.clicked() {
                                     self.pending_found = Some(c.clone());
+                                    self.state.ribbon.find.clear();
+                                }
+                            }
+                            // HLIB-037: the parts and placed items holding the text.
+                            if !items.is_empty() {
+                                ui.separator();
+                                ui.weak(i.tr("Harness parts and items"));
+                            }
+                            for (label, item) in &items {
+                                if ui
+                                    .add(egui::Button::new(label.as_str()).frame(false))
+                                    .clicked()
+                                {
+                                    self.state.show_harness_item(item);
                                     self.state.ribbon.find.clear();
                                 }
                             }
@@ -1145,7 +1160,7 @@ mod tests {
     #[test]
     fn all_ui_strings_are_in_the_bundled_fonts() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut texts = vec![include_str!("../i18n/de.toml").to_string()];
+        let mut texts: Vec<String> = crate::i18n::sources().map(str::to_string).collect();
         // Property names, categories and descriptions are shown verbatim and carry units
         // such as "m³/h" and "°C".
         let reg = seized_core::props::PropertyRegistry::shared();

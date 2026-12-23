@@ -2997,25 +2997,32 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         );
         r.enabled_when(id, |s| s.can_edit() && !s.open_pages().is_empty());
     }
-    // CON-050: potential and signal tracking.
-    for (id, label, description, signal) in [
+    // CON-050: potential, signal and net tracking.
+    use crate::potential_ui::Tracked;
+    for (id, label, description, tracked) in [
         (
             "view.potential_tracking",
             "Potential tracking",
             "Click a connection: its potential is highlighted on every page",
-            false,
+            Tracked::Potential,
         ),
         (
             "view.signal_tracking",
             "Signal tracking",
             "Click a connection: its signal is highlighted on every page",
-            true,
+            Tracked::Signal,
+        ),
+        (
+            "view.net_tracking",
+            "Net tracking",
+            "Click a connection line: its net is highlighted on every page",
+            Tracked::Net,
         ),
     ] {
         r.register(
             def(id, label, description, None),
             move |s: &mut AppState, _| {
-                s.start_tracking(signal);
+                s.start_tracking(tracked);
                 Ok(())
             },
         );
@@ -5495,7 +5502,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
-    crate::devices3d_ui::register(&mut r);
+    crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);
     crate::routing3d_ui::register(&mut r);
     crate::routing3d_ui::register_routing(&mut r);
@@ -5525,6 +5532,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_draw_ui::register(&mut r);
     crate::harness_cutting_ui::register(&mut r);
     crate::harness_translation_ui::register(&mut r);
+    crate::harness_display_ui::register(&mut r);
     crate::config_workbench_ui::register(&mut r);
     crate::config_tools_ui::register(&mut r);
     crate::config_exchange_ui::register(&mut r);
@@ -5783,6 +5791,20 @@ pub fn default_ribbon() -> Ribbon {
                         vec![
                             button("insert.insert_center"),
                             button("insert.symbol"),
+                            // FLU-007: the gallery of bundle connection point symbols.
+                            Item::Dropdown {
+                                label: "Bundle connection points".into(),
+                                items: crate::bundle_ui::GALLERY
+                                    .iter()
+                                    .map(|(n, label)| {
+                                        Entry::with(
+                                            crate::bundle_ui::GALLERY_ACTION,
+                                            &[("Symbol", n)],
+                                            label,
+                                        )
+                                    })
+                                    .collect(),
+                            },
                             button("insert.macro"),
                             button("edit.save_macro"),
                             button("edit.exchange_macro_variant"),
@@ -5825,7 +5847,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("edit.swap_representation"),
                             button("insert.routing_point"),
                             button("insert.structure_routing_point"),
-                            button("insert.routing_path"),
+                            Item::Split {
+                                main: Entry::new("insert.routing_path"),
+                                more: vec![
+                                    Entry::new("insert.partial_routing_path_up"),
+                                    Entry::new("insert.partial_routing_path_down"),
+                                ],
+                            },
                             button("insert.topology_function"),
                             button("topology.route"),
                             button("topology.change_route"),
@@ -5903,7 +5931,18 @@ pub fn default_ribbon() -> Ribbon {
                             // FLU-009: the cable's Edit drop-down.
                             Item::Split {
                                 main: Entry::new("insert.cable"),
-                                more: vec![Entry::new("edit.overwrite_bundle_points")],
+                                more: vec![
+                                    Entry::with(
+                                        "edit.overwrite_bundle_points",
+                                        &[("With", "Colours")],
+                                        "Overwrite bundle connection points with the colours",
+                                    ),
+                                    Entry::with(
+                                        "edit.overwrite_bundle_points",
+                                        &[("With", "Numbers")],
+                                        "Overwrite bundle connection points with the numbers",
+                                    ),
+                                ],
                             },
                             button("insert.shield"),
                             button("insert.phase_busbar"),
@@ -6123,7 +6162,11 @@ pub fn default_ribbon() -> Ribbon {
                             button("data.interruption_points"),
                             button("data.potentials"),
                             button("view.potential_tracking"),
-                            button("view.signal_tracking"),
+                            // One button, so the tab keeps its width.
+                            Item::Split {
+                                main: Entry::new("view.signal_tracking"),
+                                more: vec![Entry::new("view.net_tracking")],
+                            },
                             button("data.update_connections"),
                             button("edit.exchange_source_target"),
                             button("data.connection_tables"),

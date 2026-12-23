@@ -799,6 +799,7 @@ impl SeizedSchematicApp {
             Dialog::NewConnection(_) => "New connection",
             Dialog::PlaceDevice(_) => "Place device",
             Dialog::InterruptionPoint(_) => "Interruption point",
+            Dialog::BundlePoint(_) => "Bundle connection point",
             Dialog::PotentialPoint(_) => "Potential definition point",
             Dialog::PipingPoint(_) => "Piping definition point",
             Dialog::BlockEdit(_) => "Properties",
@@ -1752,6 +1753,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::InterruptionPoint(d) => {
                     keep = !crate::interruption_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::BundlePoint(d) => {
+                    keep = !crate::bundle_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -2787,9 +2791,14 @@ impl eframe::App for SeizedSchematicApp {
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
         // edit ran into shown.
         let now = ctx.input(|i| i.time);
+        let refresh = now - self.last_refresh >= crate::multi_user_ui::REFRESH_SECONDS;
+        if refresh {
+            self.last_refresh = now;
+            // HLIB-008: the harness library is shared too, or waited for.
+            self.state.refresh_harness_library();
+        }
         if self.state.project.is_some() {
-            if now - self.last_refresh >= crate::multi_user_ui::REFRESH_SECONDS {
-                self.last_refresh = now;
+            if refresh {
                 self.state.refresh_shared();
                 // ADR-0098: new and renamed pages join or leave the working section.
                 self.state.update_section_scope();
@@ -2814,10 +2823,14 @@ impl eframe::App for SeizedSchematicApp {
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);
         crate::hose_ui::window(&mut self.state, &ctx);
-        crate::hose_ui::settings_window(&mut self.state, &ctx);
+        crate::hose_settings_ui::window(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
+        crate::topology_tabs::filter_window(&mut self.state, &ctx);
+        crate::wiring_tools3d_ui::bundle_window(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
+        crate::harness_sync_ui::windows(&mut self.state, &ctx);
+        crate::nav_commands::marker_window(&mut self.state, &ctx);
         crate::segment_template_ui::window(&mut self.state, &ctx);
         crate::segment_nav_ui::windows(&mut self.state, &ctx);
         crate::preplanning_ui::planning_deletion_window(&mut self.state, &ctx);
@@ -2847,7 +2860,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
         crate::catalog_ui::window(&mut self.state, &ctx);
-        crate::harness_library_ui::window(&mut self.state, &ctx);
+        crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
         crate::harness_place_ui::window(&mut self.state, &ctx);
@@ -2861,6 +2874,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
+        crate::harness_display_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
@@ -2952,9 +2966,11 @@ mod ui_tests {
     }
 
     mod export3d;
+    mod harness_library;
     mod import3d;
     mod large_project;
     mod manual;
+    mod networks;
     mod panel_layout;
     mod pilot_cabinet;
     mod pipings;
@@ -2971,6 +2987,19 @@ mod ui_tests {
     mod routing3d;
     mod sequence;
     mod view3d_mouse;
+
+    /// Double-clicks `text`, apart from the clicks before: a third at once would make a
+    /// triple-click.
+    fn double_click(h: &mut Checked, text: &str) {
+        let t = h.ctx.input(|i| i.time) + 1.0;
+        h.input_mut().time = Some(t);
+        h.step();
+        for _ in 0..2 {
+            h.get_by_label(text).click();
+            h.step();
+        }
+        h.run_steps(3);
+    }
 
     #[test]
     fn the_production_client_covers_the_window_and_leaves() {
@@ -9158,6 +9187,11 @@ mod ui_tests {
     /// A double-click at page point (x, y) mm in the current page's editor.
     fn double_click_page_at(h: &mut Checked, x: f32, y: f32) {
         let at = h.state().state.canvas.screen_of(egui::pos2(x, y));
+        double_click_at(h, at);
+    }
+
+    /// Two quick clicks at `at` on the screen.
+    fn double_click_at(h: &mut Checked, at: egui::Pos2) {
         h.input_mut().events.push(egui::Event::PointerMoved(at));
         h.step();
         // Apart from the clicks before: the clock stands still between frames, and a third
@@ -9579,7 +9613,9 @@ mod ui_tests {
         let d = doc(&h);
         assert!(connection::connections(&d).all(|c| c.0.text(pt::NAME_KEY) == "L1"));
         // Tracking: a click on a line highlights L1.
-        h.state_mut().state.start_tracking(false);
+        h.state_mut()
+            .state
+            .start_tracking(crate::potential_ui::Tracked::Potential);
         h.run();
         click_page_at(&mut h, 100.0, 185.0);
         assert_eq!(

@@ -431,16 +431,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ] {
                     ui.selectable_value(&mut p.tab, t, i.tr(label));
                 }
-                if !plugin_items.is_empty() {
-                    ui.menu_button(i.tr("Plugins"), |ui| {
-                        for item in &plugin_items {
-                            if ui.button(&item.label).clicked() {
-                                plugin_run = Some(item.clone());
-                                ui.close();
-                            }
-                        }
-                    });
-                }
+                plugin_run = crate::plugins::items_menu(ui, &i, &plugin_items);
             });
             crate::harness_exchange_ui::document_exchange(
                 state,
@@ -471,7 +462,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_pattern_ui::section(state, ui, &i, document, &mut p.patterns, &mut asks);
             crate::harness_visibility_ui::section(state, ui, &i, &mut p.view, &mut asks);
             crate::harness_search_ui::section(state, ui, &i, &mut p.find, &mut asks);
-            crate::layout_copy_ui::views_section(state, ui, &i, document, &mut asks);
+            crate::saved_views_ui::section(state, ui, &i, document, &mut asks);
             crate::harness_instructions_ui::section(
                 state,
                 ui,
@@ -578,9 +569,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         ] {
                             ui.label(i.tr(label));
                             let mut text = o.text(key).to_string();
-                            if ui.text_edit_singleline(&mut text).lost_focus()
-                                && text != o.text(key)
-                            {
+                            if crate::widgets::kept(ui, (document, key), &mut text, |ui, t| {
+                                ui.text_edit_singleline(t)
+                            }) {
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     s.set_harness_document_info(document, key, &text)
                                 }));
@@ -793,9 +784,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                     egui::Grid::new("harness_obj_general").show(ui, |ui| {
                                         ui.label(i.tr("Name"));
                                         let mut text = o.text(hd::NAME_KEY).to_string();
-                                        if ui.text_edit_singleline(&mut text).lost_focus()
-                                            && text != o.text(hd::NAME_KEY)
-                                        {
+                                        if crate::widgets::kept(ui, id, &mut text, |ui, t| {
+                                            ui.text_edit_singleline(t)
+                                        }) {
                                             asks.push(Box::new(move |s: &mut AppState| {
                                                 s.set_harness_object_text(id, hd::NAME_KEY, &text)
                                             }));

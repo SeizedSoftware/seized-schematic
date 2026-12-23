@@ -588,6 +588,8 @@ pub fn place(
     // A function takes the representation type of the page it is placed on: graphical on
     // graphics pages (DEV-037), single-line and overview on theirs (EDT-018, EDT-009).
     let representation = match crate::page::PageRef(page_obj).page_type() {
+        // CAB-043: so is a topology symbol on any page.
+        _ if symbol.topology.is_some() => Some(function::Representation::Topology),
         crate::PageType::Graphics => Some(function::Representation::Graphical),
         crate::PageType::SchematicSingleLine => Some(function::Representation::SingleLine),
         crate::PageType::Overview => Some(function::Representation::Overview),
@@ -598,9 +600,16 @@ pub fn place(
     if let Some(r) = representation {
         o.props
             .insert_raw(function::REPRESENTATION_KEY, 0, Value::Int(r.code()));
+        // FLU-024: a solenoid on a fluid schematic refers to its electrical coil only while
+        // it is no main function; an overview function shows a device drawn elsewhere.
+        if crate::trade::is_fluid_page(crate::page::PageRef(page_obj).page_type()) {
+            o.props
+                .insert_raw(function::MAIN_KEY, 0, Value::Bool(false));
+        }
     }
     let f = Function(o);
-    if f.definition().and_then(|d| d.point_count()).is_none() {
+    // CAB-043: a topology symbol says nothing about its function's connection points.
+    if symbol.topology.is_none() && f.definition().and_then(|d| d.point_count()).is_none() {
         o.props.insert_raw(
             function::POINT_COUNT_KEY,
             0,
@@ -826,6 +835,7 @@ pub fn place_existing(
     let page_type = doc.get(page).map(|p| crate::page::PageRef(p).page_type());
     let current = Function(o).representation();
     let representation = match page_type {
+        _ if symbol.topology.is_some() => Some(function::Representation::Topology),
         Some(crate::PageType::SchematicSingleLine) => Some(function::Representation::SingleLine),
         // CAB-040: on a topology page, a topology function.
         Some(crate::PageType::Topology) => Some(function::Representation::Topology),
@@ -1076,6 +1086,10 @@ pub fn swap_symbol(
         ));
     }
     let f = Function(o);
+    // CAB-043: a function of a schematic would lose its connection points.
+    if s.topology.is_some() && f.representation() != function::Representation::Topology {
+        return Err(format!("{} is a topology symbol", s.name));
+    }
     let variable = f.definition().is_some_and(|d| d.point_count().is_none());
     if !component && !variable && s.point_count() > f.point_count() {
         return Err(format!(
@@ -1097,6 +1111,7 @@ pub fn swap_symbol(
     ];
     if component && let Some(key) = s.function.as_deref() {
         changes.extend(function::swap_definition(f, key, false)?);
+        changes.extend(crate::trade::on_new_definition(doc, f.0, key));
     }
     Ok(changes)
 }

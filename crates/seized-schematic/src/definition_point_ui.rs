@@ -28,6 +28,8 @@ pub enum Tab {
     Display,
     Graphic,
     SymbolData,
+    /// FLU-012: on a single-line connection, the multi-line connections it stands for.
+    Interconnect,
 }
 
 /// The dialog's state: the definition point's values as edited.
@@ -64,6 +66,8 @@ pub struct DefinitionPointDialog {
     pub connection: Option<ConnectionSubject>,
     /// The connections the point can take its data from, listed (CON-034).
     pub existing: Option<Vec<ObjectId>>,
+    /// The Interconnect devices tab (FLU-013), of a point on a single-line connection.
+    pub interconnect: Option<crate::interconnect_ui::Interconnect>,
 }
 
 /// A connection in the dialog (CON-040): its ends, which an unplaced one takes as entered
@@ -196,6 +200,7 @@ impl AppState {
             error: None,
             connection: None,
             existing: None,
+            interconnect: self.interconnect_at(id),
         }
     }
 
@@ -519,7 +524,7 @@ impl AppState {
         if ids.is_empty() {
             return Err("Select connection definition points, or pages with connections".into());
         }
-        let changes = dp::exchange(&s.doc, &ids, &options)?;
+        let changes = seized_core::unplaced::exchange(&s.doc, &ids, &options)?;
         self.commit_connections("Exchange source and target", changes)
     }
 
@@ -634,7 +639,7 @@ fn end_picker(
 }
 
 /// A choice from `C`, labelled by `label` for accessibility.
-fn unit_combo<C: Choice + PartialEq>(
+pub(crate) fn unit_combo<C: Choice + PartialEq>(
     ui: &mut egui::Ui,
     i: &I18n,
     id: &str,
@@ -951,9 +956,18 @@ pub fn dialog_ui(
         for (tab, name) in tabs {
             ui.selectable_value(&mut d.tab, *tab, i.tr(name));
         }
+        if d.interconnect.is_some() {
+            ui.selectable_value(&mut d.tab, Tab::Interconnect, i.tr("Interconnect devices"));
+        }
     });
     ui.separator();
     crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
+        // Its commands take effect at once; OK and Cancel are for the other tabs.
+        Tab::Interconnect => {
+            if let Some(x) = &mut d.interconnect {
+                crate::interconnect_ui::body(state, ui, i, x);
+            }
+        }
         Tab::Data => data_tab(state, ui, i, d),
         Tab::Display => {
             let lang = state.lang.clone();
