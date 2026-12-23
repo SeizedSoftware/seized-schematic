@@ -498,7 +498,7 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     let mut ask: Option<Ask> = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let nav = &mut state.topology_nav;
         ui.selectable_value(&mut nav.only, None, i.tr("All"));
         for k in [NavKind::Path, NavKind::Point, NavKind::Target] {

@@ -712,9 +712,9 @@ fn connection_lines(
 }
 
 /// CAB-041, CAB-045: the colours of drawn and generated routing paths and of routing
-/// connections along a track and without one.
-const PATH_COLOR: u8 = 14;
-const UNROUTED_COLOR: u8 = 30;
+/// connections along a track and without one: dark red, orange, pink.
+const PATH_COLOR: u8 = 1;
+const UNROUTED_COLOR: u8 = 54;
 const ROUTED_COLOR: u8 = 221;
 
 /// The routing connections of a topology page (CAB-045), beneath its paths and points:
@@ -2079,5 +2079,23 @@ fn placed_texts(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seized_core::color::{Background, rgb};
+
+    #[test]
+    fn topology_colours_are_dark_red_orange_and_pink() {
+        // CAB-041, CAB-045: the default graphic conventions, by palette index.
+        let on_white = |index| rgb(index, Background::White);
+        let [r, g, b] = on_white(PATH_COLOR);
+        assert!((100..=160).contains(&r) && g < 50 && b < 50, "dark red");
+        let [r, g, b] = on_white(UNROUTED_COLOR);
+        assert!(r > 200 && (80..=170).contains(&g) && b < 50, "orange");
+        let [r, g, b] = on_white(ROUTED_COLOR);
+        assert!(r > 180 && b > 100 && r > b && b > g, "pink");
     }
 }

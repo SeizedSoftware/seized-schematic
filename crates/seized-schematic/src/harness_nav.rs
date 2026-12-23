@@ -361,7 +361,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     let mut ask: Option<Ask> = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for k in Kind::ALL {
             if ui
                 .button(format!("{} {}…", i.tr("New"), i.tr(k.name())))
