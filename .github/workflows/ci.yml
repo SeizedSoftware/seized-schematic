@@ -1,0 +1,115 @@
+name: CI
+
+# Linux runs on every pull request and every push to main. Windows and macOS take much longer, so
+# they run every night main has changed (nightly.yml calls this workflow) and on demand:
+# `gh workflow run CI`.
+#
+# Every job runs on GitHub's hosted runners. Never add a self-hosted one: anyone can open a pull
+# request, and its code would run on that machine.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      os:
+        description: The systems to test, a JSON list. The formatting and plan checks are left out.
+        type: string
+        required: true
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Nothing here writes to the repository.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    if: ${{ !inputs.os }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The version and components come from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - run: cargo fmt --all --check
+      - name: Plugin SDK and template are formatted
+        run: |
+          (cd plugins/sdk && cargo fmt --check)
+          (cd plugins/template && cargo fmt --check)
+      - name: Property catalog is up to date with the spec
+        run: python3 tools/gen_props.py && git diff --exit-code crates/seized-core/props/catalog.toml
+      - name: Phase plans map every requirement
+        run: |
+          python3 tools/check_plan.py docs/plan/phase-0-1.md UI PRJ PAGE PDAT SYS
+          python3 tools/check_plan.py docs/plan/phase-2.md GED --inherit docs/plan/phase-0-1.md "Phase 2"
+          python3 tools/check_plan.py docs/plan/phase-3.md DEV EDT FUN FDEF MD --inherit docs/plan/phase-0-1.md "Phase 3" --inherit docs/plan/phase-2.md "Phase 3"
+          python3 tools/check_plan.py docs/plan/phase-4.md CON CAB NUM TRM PLC --inherit docs/plan/phase-0-1.md "Phase 4" --inherit docs/plan/phase-2.md "Phase 4" --inherit docs/plan/phase-3.md "Phase 4"
+          python3 tools/check_plan.py docs/plan/phase-5.md PART RPT --inherit docs/plan/phase-0-1.md "Phase 5" --inherit docs/plan/phase-2.md "Phase 5" --inherit docs/plan/phase-3.md "Phase 5" --inherit docs/plan/phase-4.md "Phase 5"
+          python3 tools/check_plan.py docs/plan/phase-6.md MAC TRN AUTO API --inherit docs/plan/phase-0-1.md "Phase 6" --inherit docs/plan/phase-2.md "Phase 6" --inherit docs/plan/phase-3.md "Phase 6" --inherit docs/plan/phase-4.md "Phase 6" --inherit docs/plan/phase-5.md "Phase 6"
+          python3 tools/check_plan.py docs/plan/phase-7.md FLU PRE NEWS --inherit docs/plan/phase-0-1.md "Phase 7" --inherit docs/plan/phase-2.md "Phase 7" --inherit docs/plan/phase-3.md "Phase 7" --inherit docs/plan/phase-4.md "Phase 7" --inherit docs/plan/phase-5.md "Phase 7" --inherit docs/plan/phase-6.md "Phase 7"
+          python3 tools/check_plan.py docs/plan/phase-8.md P3D RTE MFG --inherit docs/plan/phase-0-1.md "Phase 8" --inherit docs/plan/phase-2.md "Phase 8" --inherit docs/plan/phase-3.md "Phase 8" --inherit docs/plan/phase-4.md "Phase 8" --inherit docs/plan/phase-5.md "Phase 8" --inherit docs/plan/phase-6.md "Phase 8" --inherit docs/plan/phase-7.md "Phase 8"
+          python3 tools/check_plan.py docs/plan/phase-9.md CLD --inherit docs/plan/phase-3.md "Phase 9" --inherit docs/plan/phase-4.md "Phase 9" --inherit docs/plan/phase-5.md "Phase 9" --inherit docs/plan/phase-6.md "Phase 9" --inherit docs/plan/phase-7.md "Phase 9" --inherit docs/plan/phase-8.md "Phase 9"
+          python3 tools/check_plan.py docs/plan/phase-10.md HLIB HPRT HPRJ HWS HDOC --inherit docs/plan/phase-7.md "Phase 10"
+          python3 tools/check_plan.py docs/plan/phase-11.md ECC ECM ECT ECF ECU ECS ECA --inherit docs/plan/phase-6.md "Phase 11" --inherit docs/plan/phase-9.md "Phase 11"
+          python3 tools/check_plan.py docs/plan/phase-12.md BLD
+          python3 tools/check_plan.py docs/plan/phase-13.md MCP
+          python3 tools/check_plan.py docs/plan/phase-14.md PRPA PRPB PRPC --inherit docs/plan/phase-0-1.md "Phase 14" --inherit docs/plan/phase-3.md "Phase 14" --inherit docs/plan/phase-6.md "Phase 14" --inherit docs/plan/phase-7.md "Phase 14" --inherit docs/plan/phase-8.md "Phase 14" --inherit docs/plan/phase-9.md "Phase 14" --inherit docs/plan/phase-10.md "Phase 14" --inherit docs/plan/phase-11.md "Phase 14"
+      # The site's capability map must cover every spec area; see CAPABILITIES in tools/progress.py.
+      - name: Site progress export covers the spec
+        run: python3 tools/progress.py --site > /dev/null
+      # ADR-0312. Not the advisories: a new one is no fault of this pull request.
+      - name: Licences and sources of the dependencies
+        run: tools/audit.sh licenses bans sources
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || (github.event_name == 'workflow_dispatch' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]')) }}
+    env:
+      # Full debug information makes linking the test programs slow and takes more disk than the
+      # runners have. Line tables keep the backtraces readable.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # The version and components come from rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - run: cargo clippy --workspace --all-targets
+      # Every test binary runs: a failure in one must not hide those after it on a system that
+      # is not tested on every pull request.
+      - run: cargo test --workspace --no-fail-fast
+      # Ignored elsewhere, as not every machine allows loopback sockets (ADR-0194).
+      - name: Servers over loopback sockets
+        run: cargo test --workspace loopback -- --ignored
+      # T11.53 (ECT-003 to ECT-006): the plugin SDK and the template built from it, for the
+      # build machine (the harness tests) and for WebAssembly; the built template must pass
+      # the conformance checklist and run in the program as a drop-in native method.
+      - name: Plugin SDK and template
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          (cd plugins/sdk && cargo test && cargo clippy --all-targets && cargo clippy --target wasm32-unknown-unknown)
+          (cd plugins/template && cargo test && cargo clippy --all-targets && cargo build --release --target wasm32-unknown-unknown)
+          cp plugins/template/target/wasm32-unknown-unknown/release/acme_seizedplugin_template.wasm "$RUNNER_TEMP/Acme.SeizedPlugin.Template.wasm"
+          cargo run -q -p seized-schematic-cli --bin seized-schematic-cli -- plugin check "$RUNNER_TEMP/Acme.SeizedPlugin.Template.wasm"
+          cargo test -p seized-schematic --lib plugins::tests::the_template_plugin_built_by_the_compiler_runs -- --ignored

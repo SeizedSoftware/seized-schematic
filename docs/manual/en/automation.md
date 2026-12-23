@@ -1,0 +1,101 @@
+# Automation
+
+Everything the program does is a command with a name and parameters. You can chain commands, run them from the command line, write scripts, and have a server run them.
+
+## Basics
+
+<a id="commands"></a>
+### Commands and parameters
+
+Every button runs a command. {table:commands} lists them all. {cmd:help.last_action} shows the last one with its parameters, ready to copy.
+
+On the command line a command follows the project, and each parameter starts with a slash:
+
+```
+seized-schematic project.ssch export /TYPE:PDFPROJECTSCHEME /EXPORTFILE:out.pdf
+```
+
+`seized-schematic-cli` does the same without a window, for servers and scheduled tasks.
+
+<a id="which-tool"></a>
+### Which tool for which job
+
+| Tool | Use |
+|---|---|
+| [Automated processing](#processing) | the same commands one after the other, without programming |
+| [Scripts](#scripts) | conditions, loops, your own commands and menu items |
+| [Plug-ins](#plugins) | large extensions, compiled |
+| [Job server](#jobs) | work that others request, on another computer |
+| [AI agents](agents.md) | tasks in plain language |
+
+## Proceed as follows
+
+<a id="processing"></a>
+<!-- help: Settings: Automated processing; Run: Automated processing -->
+### Run several commands in one go
+
+1. Choose {cmd:tools.automation_settings} and enter a **Name**.
+2. Choose commands under **Available actions** and add them. **Settings…** sets their parameters. Put them in order.
+3. **Save** the [scheme](glossary.md#scheme).
+4. {cmd:tools.automation_run} runs it on the open project, or on several projects one after the other.
+
+An example for a release: update the reports, run the check, export the PDF, back up the project.
+
+<a id="scripts"></a>
+<!-- help: Scripts -->
+### Write and run scripts
+
+A script is a text file in the language Rhai with the ending `.rhai`. This one exports the project to a PDF:
+
+```
+/// @start
+fn main(file) {
+    execute("project.export_pdf", #{ file: file, entire: "1" });
+}
+```
+
+* {cmd:script.run} runs a script once.
+* {cmd:script.load} keeps it loaded, also after a restart. Its functions marked with `@action` become commands, those with `@menu` menu items, those with `@event` run at start or exit.
+* {cmd:script.scripts} lists the loaded scripts.
+
+The file `docs/scripting.md` in the program's source describes all functions.
+
+<a id="plugins"></a>
+<!-- help: Plug-ins -->
+### Use plug-ins
+
+{cmd:plugin.manage} loads and unloads plug-ins. A plug-in is a WebAssembly file (`.wasm`). It reaches the project only through the functions the program offers it.
+
+<a id="part-request"></a>
+<!-- help: #part_request -->
+### Choose parts for a script
+
+A script or another program can ask you to choose parts. The dialog shows the parts database: select one part, or several where the script allows it, and click **OK**. The script receives your choice. **Cancel** tells it that nothing was chosen.
+
+<a id="lists"></a>
+<!-- help: #list_import -->
+### Import device and wiring lists
+
+**Import device data** in {cmd:data.mounting_layout_3d_navigator} creates or changes devices from a table, for example a list from another department. Assign each column to a property. The preview shows which rows are new, changed or deleted before you click **OK**. **Import connection data** does the same for connections.
+
+<a id="jobs"></a>
+### Have a server do the work
+
+A job server takes jobs, for example "generate this project with these values", and hands them to workers. A worker is a computer with Seized Schematic.
+
+1. The server is set up by your administrator. Enter its address in the settings.
+2. {cmd:JobWorkerStart} makes this computer a worker. While it runs, its settings are locked. {cmd:JobWorkerStop} ends it.
+3. {cmd:JobServerOpen} opens the page of the server in the browser, with the queue and the results.
+
+## Reference
+
+<a id="script-tags"></a>
+### Marks in scripts
+
+| Mark | Meaning |
+|---|---|
+| `@start` | the function that {cmd:script.run} calls |
+| `@action Name` | the function becomes a command |
+| `@menu Text` | the function becomes a menu item |
+| `@event startup`, `@event shutdown` | runs when the program starts or closes |
+| `@register`, `@unregister` | runs when the script is loaded or unloaded |

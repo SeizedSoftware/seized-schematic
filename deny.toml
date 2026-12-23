@@ -1,0 +1,58 @@
+# The dependency audit (ADR-0312), run by `cargo deny check`. Pull requests check licences,
+# sources and bans; the nightly run also checks the advisories, because a new advisory is
+# no fault of the pull request that happens to be open.
+
+[graph]
+# The systems the program is built for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+]
+all-features = false
+
+[advisories]
+version = 2
+ignore = [
+    # chrono: unmaintained, without a known fault. dxf, trash and truck-stepio bring it in
+    # besides seized-core, so replacing it in seized-core alone
+    # would not remove it. Look again when one of them moves on.
+    "RUSTSEC-2026-0543",
+]
+
+[licenses]
+version = 2
+# Permissive licences, and three weak ones that ask nothing of a program using the crate
+# unchanged: MPL-2.0 (option-ext, smartstring), and OFL-1.1 and Ubuntu-font-1.0 for egui's
+# fonts. All may be combined with AGPL-3.0-or-later, the licence proposed in D1.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# The program's own crates have no licence yet (decision D1 of docs/plan/phase-14.md).
+private = { ignore = true }
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

@@ -1,0 +1,19 @@
+[package]
+name = "seized-cloud"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The client of the online services (ADR-0146), used by the desktop application and the CLI.
+[dependencies]
+seized-core.workspace = true
+ureq = { version = "3.5.2", features = ["json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Checksums of downloaded releases (ADR-0228).
+sha2 = "0.11.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

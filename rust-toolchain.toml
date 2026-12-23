@@ -1,0 +1,7 @@
+# The one Rust version for local builds and CI. A floating "stable" in CI picks up new
+# lints the day a release ships, failing pull requests that pass locally; raise this
+# deliberately, with the fixes the new version asks for.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

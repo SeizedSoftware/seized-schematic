@@ -1,0 +1,8 @@
+{
+  "name": "Seized Schematic viewer",
+  "short_name": "Viewer",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#1f2937"
+}

@@ -1,0 +1,471 @@
+//! The order service driven through the client, in-process (T12.11, ADR-0213; spec BLD-028,
+//! BLD-029).
+
+use std::sync::Arc;
+
+use seized_cloud::Client;
+use seized_core::cloud::{ItemKind, NewAccount, NewFolder, Transport};
+use seized_core::cloud_access::Role;
+use seized_core::prod_order::{
+    Bulk, BulkRequest, NewOrder, NewSeries, OrderSource, OrderStatus, template,
+};
+use seized_server::InProcess;
+
+struct Org {
+    _tmp: tempfile::TempDir,
+    work: std::path::PathBuf,
+    designer: Client,
+    user: Client,
+    guest: Client,
+}
+
+fn org() -> Org {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("server");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let admin_token = seized_server::init(&data, "Acme", "admin@example.com", "Admin")
+        .unwrap()
+        .secret;
+    let server: Arc<dyn Transport> = Arc::new(InProcess::new(&data).unwrap());
+    let admin = Client::with(server.clone(), &admin_token);
+    let member = |email: &str, role: Role| {
+        let a = admin
+            .add_account(&NewAccount {
+                email: email.into(),
+                name: email.into(),
+                role,
+            })
+            .unwrap();
+        Client::with(
+            server.clone(),
+            &admin.token_for(&a.id, None).unwrap().secret,
+        )
+    };
+    Org {
+        designer: member("d@example.com", Role::Designer),
+        user: member("u@example.com", Role::User),
+        guest: member("g@example.com", Role::Guest),
+        work,
+        _tmp: tmp,
+    }
+}
+
+fn rows() -> OrderSource {
+    OrderSource::Rows { rows: template() }
+}
+
+#[test]
+fn an_order_in_use_cannot_be_bulk_renamed() {
+    // BLD-028 AC: opened by a user it shows in use; a bulk rename is refused.
+    let o = org();
+    let a = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet 1".into(),
+            source: rows(),
+            workplaces: vec!["Bench 3".into()],
+        })
+        .unwrap();
+    assert_eq!(a.data.rails.len(), 2);
+    let b = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet 2".into(),
+            source: rows(),
+            workplaces: vec![],
+        })
+        .unwrap();
+    let list = o.user.orders().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0].status, OrderStatus::Created);
+    assert_eq!(list[0].workplaces, ["Bench 3"]);
+    o.user.open_order(&a.id).unwrap();
+    let list = o.designer.orders().unwrap();
+    assert!(list[0].in_use_by.is_some(), "the green dot");
+    // Someone else cannot open it meanwhile.
+    assert!(o.designer.open_order(&a.id).is_err());
+    let rename = BulkRequest {
+        ids: vec![a.id.clone(), b.id.clone()],
+        action: Bulk::Rename {
+            names: vec!["X".into(), "Y".into()],
+        },
+    };
+    let err = o.designer.bulk_orders(&rename).unwrap_err();
+    assert!(err.contains("in use"), "{err}");
+    assert_eq!(
+        o.designer.order(&b.id).unwrap().name,
+        "Cabinet 2",
+        "nothing changed"
+    );
+    // Closed, the bulk actions go through.
+    o.user.close_order(&a.id).unwrap();
+    o.designer.bulk_orders(&rename).unwrap();
+    o.designer
+        .bulk_orders(&BulkRequest {
+            ids: vec![a.id.clone()],
+            action: Bulk::AssignWorkplace {
+                workplace: "Bench 4".into(),
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        o.designer.order(&a.id).unwrap().workplaces,
+        ["Bench 3", "Bench 4"]
+    );
+    o.designer
+        .bulk_orders(&BulkRequest {
+            ids: vec![b.id.clone()],
+            action: Bulk::Delete,
+        })
+        .unwrap();
+    assert_eq!(o.designer.orders().unwrap().len(), 1);
+    // Users work on orders but do not manage them; guests do neither.
+    assert!(
+        o.user
+            .create_order(&NewOrder {
+                name: "Z".into(),
+                source: rows(),
+                workplaces: vec![],
+            })
+            .is_err()
+    );
+    assert!(o.guest.orders().is_err());
+}
+
+#[test]
+fn a_series_has_at_most_thirty_orders() {
+    // BLD-029 AC: 31 are refused; a spreadsheet off the template is refused.
+    let o = org();
+    let series = |count| NewSeries {
+        base: "Line".into(),
+        count,
+        source: rows(),
+        names: vec!["First".into()],
+        workplaces: vec!["Bench 1".into()],
+    };
+    let err = o.designer.create_order_series(&series(31)).unwrap_err();
+    assert!(err.contains("30"), "{err}");
+    assert!(o.designer.orders().unwrap().is_empty());
+    let made = o.designer.create_order_series(&series(3)).unwrap();
+    let names: Vec<&str> = made.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["First", "Line 02", "Line 03"]);
+    assert_eq!(made[0].workplaces, ["Bench 1"]);
+    assert!(made[1].workplaces.is_empty());
+    let mut bad = template();
+    bad[0].swap(0, 1);
+    assert!(
+        o.designer
+            .create_order(&NewOrder {
+                name: "Bad".into(),
+                source: OrderSource::Rows { rows: bad },
+                workplaces: vec![],
+            })
+            .is_err()
+    );
+}
+
+#[test]
+fn an_order_from_a_project_backup_in_data_management() {
+    // BLD-029: source A, a project archive stored in data management.
+    use seized_core::command::Change;
+    use seized_core::object::Object;
+    use seized_core::value::Value;
+    let o = org();
+    let env = seized_store::project_file::FixedEnv {
+        user: "ada".into(),
+        host: "pc".into(),
+    };
+    let dir = o.work.join("projects");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut p = seized_store::project_file::create_as(&dir, "Plant", "ada", &env).unwrap();
+    let mut f = Object::new(seized_core::function::CLASS);
+    f.parent = Some(p.root);
+    for (k, v) in [
+        (
+            seized_core::identifier::Block::Device.key(),
+            Value::Text("K1".into()),
+        ),
+        (seized_core::function::MAIN_KEY, Value::Bool(true)),
+    ] {
+        f.props.insert_raw(k, 0, v);
+    }
+    p.session
+        .commit_system("k1", vec![Change::Insert(f)])
+        .unwrap();
+    let path = p.path.clone();
+    drop(p);
+    let backup = o.work.join("Plant.sschbak");
+    seized_store::backup::back_up(
+        &path,
+        &backup,
+        &seized_store::backup::BackupOptions {
+            projects_dir: dir.clone(),
+            ..Default::default()
+        },
+        &env,
+    )
+    .unwrap();
+    let folder = o
+        .designer
+        .add_folder(&NewFolder {
+            name: "Projects".into(),
+            parent: None,
+        })
+        .unwrap()
+        .id;
+    let item = o
+        .designer
+        .upload(&folder, ItemKind::Project, "Plant.sschbak", &backup)
+        .unwrap();
+    let order = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Plant 1".into(),
+            source: OrderSource::Item { id: item.id },
+            workplaces: vec![],
+        })
+        .unwrap();
+    assert_eq!(order.data.project, "Plant");
+    let tags: Vec<&str> = order
+        .data
+        .components
+        .iter()
+        .map(|c| c.device_tag.as_str())
+        .collect();
+    assert_eq!(tags.len(), 1);
+    assert!(tags[0].ends_with("K1"), "{tags:?}");
+}
+
+#[test]
+fn updating_an_order_in_check_mode_is_refused() {
+    // BLD-030 AC; a moved device is listed as "must be moved" in the Modifications step.
+    use seized_core::prod_order::{
+        ModificationKind, OrderSettings, UpdateRequest, WorkStep, template,
+    };
+    let o = org();
+    // An order whose -K1 is installed already.
+    let mut data = seized_core::prod_order::from_rows(&template()).unwrap();
+    data.components[0].state = seized_core::prod_order::WorkState::Done;
+    // Check mode needs an installed connection (BLD-041).
+    data.connections[0].state = seized_core::prod_order::WorkState::Done;
+    let a = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet".into(),
+            source: OrderSource::Data { data },
+            workplaces: vec![],
+        })
+        .unwrap();
+    o.designer
+        .order_settings(
+            &a.id,
+            &OrderSettings {
+                check_mode: Some(true),
+                modification_mode: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut moved = template();
+    moved[3][4] = "+CAB2".into();
+    let update = UpdateRequest {
+        source: OrderSource::Rows { rows: moved },
+    };
+    let err = o.designer.update_order(&a.id, &update).unwrap_err();
+    assert!(err.contains("check mode"), "{err}");
+    o.designer
+        .order_settings(
+            &a.id,
+            &OrderSettings {
+                check_mode: Some(false),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let sum = o.designer.update_order(&a.id, &update).unwrap();
+    assert_eq!(sum.moved, 1);
+    let order = o.designer.order(&a.id).unwrap();
+    assert_eq!(order.modifications[0].kind, ModificationKind::Move);
+    assert_eq!(order.modifications[0].to, "+CAB2");
+    // The Modifications step and the others lock each other.
+    o.user
+        .enter_order_step(&a.id, WorkStep::Modifications)
+        .unwrap();
+    let err = o
+        .designer
+        .enter_order_step(&a.id, WorkStep::Components)
+        .unwrap_err();
+    assert!(err.contains("modifications"), "{err}");
+    o.user.leave_order_step(&a.id).unwrap();
+    o.designer
+        .enter_order_step(&a.id, WorkStep::Components)
+        .unwrap();
+    // Users work in steps but do not switch modes.
+    assert!(
+        o.user
+            .order_settings(&a.id, &OrderSettings::default())
+            .is_err()
+    );
+}
+
+#[test]
+fn work_needs_the_order_open() {
+    // BLD-035: the status is set by whoever has the order open; locks keep others out.
+    use seized_core::prod_order::{WorkState, WorkStep};
+    use seized_core::prod_work::{Filter, ItemRef, WorkAction};
+    let o = org();
+    let a = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet".into(),
+            source: rows(),
+            workplaces: vec![],
+        })
+        .unwrap();
+    let click = WorkAction::Click {
+        item: ItemRef {
+            step: WorkStep::RailsAndDucts,
+            index: 0,
+        },
+        filter: Filter::default(),
+    };
+    assert!(o.user.order_work(&a.id, &click).is_err(), "not open");
+    o.user.open_order(&a.id).unwrap();
+    let answer = o.user.order_work(&a.id, &click).unwrap();
+    assert_eq!(answer.order.data.rails[0].state, WorkState::Done);
+    assert_eq!(
+        answer.next,
+        Some(ItemRef {
+            step: WorkStep::RailsAndDucts,
+            index: 1
+        })
+    );
+    assert!(
+        o.designer.order_work(&a.id, &click).is_err(),
+        "someone else's"
+    );
+    assert_eq!(
+        o.designer.orders().unwrap()[0].status,
+        OrderStatus::InProgress
+    );
+}
+
+#[test]
+fn connection_edits_follow_the_rules() {
+    // BLD-037, BLD-038: ends installed one after the other; a locked property refused; the
+    // rules change only while nobody works on the order.
+    use seized_core::prod_order::{EditRules, OrderSettings, WorkState};
+    use seized_core::prod_work::{End, WorkAction};
+    let o = org();
+    let a = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet".into(),
+            source: rows(),
+            workplaces: vec![],
+        })
+        .unwrap();
+    let rules = EditRules {
+        enabled: true,
+        ranges: Default::default(),
+        locked: vec!["cross_section".into()],
+    };
+    o.designer
+        .order_settings(
+            &a.id,
+            &OrderSettings {
+                edit_rules: Some(rules.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    o.user.open_order(&a.id).unwrap();
+    assert!(
+        o.designer
+            .order_settings(
+                &a.id,
+                &OrderSettings {
+                    edit_rules: Some(rules),
+                    ..Default::default()
+                },
+            )
+            .is_err(),
+        "someone works on it"
+    );
+    let end = |e| WorkAction::End { index: 0, end: e };
+    let after = o.user.order_work(&a.id, &end(End::Source)).unwrap();
+    assert_eq!(after.order.data.connections[0].state, WorkState::Partial);
+    let after = o.user.order_work(&a.id, &end(End::Target)).unwrap();
+    assert_eq!(after.order.data.connections[0].state, WorkState::Done);
+    let edit = |property: &str| WorkAction::Edit {
+        indexes: vec![0],
+        property: property.into(),
+        value: "2.5".into(),
+        at: 1,
+    };
+    assert!(o.user.order_work(&a.id, &edit("cross_section")).is_err());
+    let after = o.user.order_work(&a.id, &edit("designation")).unwrap();
+    assert!(after.order.data.connections[0].edited);
+    assert_eq!(after.order.history.len(), 1);
+}
+
+#[test]
+fn checking_and_monitoring() {
+    // BLD-041 AC: two clicks mark a connection correction required; nothing else changes
+    // while checking. BLD-049: the work is in the monitoring.
+    use seized_core::prod_order::{OrderSettings, WorkState};
+    use seized_core::prod_work::{End, WorkAction};
+    let o = org();
+    let a = o
+        .designer
+        .create_order(&NewOrder {
+            name: "Cabinet".into(),
+            source: rows(),
+            workplaces: vec![],
+        })
+        .unwrap();
+    let check_on = OrderSettings {
+        check_mode: Some(true),
+        ..Default::default()
+    };
+    assert!(
+        o.designer.order_settings(&a.id, &check_on).is_err(),
+        "nothing installed"
+    );
+    o.user.open_order(&a.id).unwrap();
+    o.user
+        .order_work(&a.id, &WorkAction::Whole { index: 0 })
+        .unwrap();
+    o.designer.order_settings(&a.id, &check_on).unwrap();
+    let check = WorkAction::Check { index: 0 };
+    o.user.order_work(&a.id, &check).unwrap();
+    let after = o.user.order_work(&a.id, &check).unwrap();
+    assert_eq!(after.order.data.connections[0].state, WorkState::Faulty);
+    assert_eq!(
+        o.designer.orders().unwrap()[0].status,
+        OrderStatus::CheckMode
+    );
+    assert!(
+        o.user
+            .order_work(
+                &a.id,
+                &WorkAction::End {
+                    index: 0,
+                    end: End::Source
+                }
+            )
+            .is_err(),
+        "no regular work while checking"
+    );
+    let m = o.designer.monitoring(0, i64::MAX / 2).unwrap();
+    assert_eq!(m.counts.orders, 1);
+    assert_eq!(
+        m.counts.connections, 3,
+        "one installation and two check clicks"
+    );
+    assert_eq!(m.recent_orders[0].name, "Cabinet");
+    let csv = o.designer.order_report(&a.id).unwrap();
+    assert!(csv.contains("connections,-K1:A1 - -X1:1,,Faulty"), "{csv}");
+    assert!(o.user.monitoring(0, 1).is_err(), "administrators only");
+}

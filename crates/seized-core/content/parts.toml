@@ -1,0 +1,300 @@
+# The generic sample parts (T14.7, ADR-0234): typical ratings, no manufacturer's data. Read by
+# seized-core/src/sample_parts.rs.
+#
+#   group      generic product group / product group / subgroup
+#   size       width, height, depth in mm
+#   functions  the function templates: [definition key, connection point designations]
+#
+# A device of a sample project takes the first part whose first function is its main one.
+
+[[part]]
+number = "SAMPLE.K.9A-24V"
+description = "Contactor 9 A, 4 kW, coil 24 V, auxiliary contacts 2 NO + 1 NC"
+group = "electrical_engineering/relays_contactors/contactors"
+size = [45, 85, 90]
+functions = [
+  ["coil_for_power_contactor", "A1 A2"],
+  ["power_no_contact", "1 2"], ["power_no_contact", "3 4"], ["power_no_contact", "5 6"],
+  ["no_auxiliary_contact", "13 14"], ["nc_auxiliary_contact", "21 22"], ["no_auxiliary_contact", "33 34"],
+]
+
+[[part]]
+number = "SAMPLE.K.RELAY-24V"
+description = "Contactor relay, coil 24 V, 3 NO + 1 NC"
+group = "electrical_engineering/relays_contactors/contactors"
+size = [45, 70, 75]
+functions = [
+  ["coil_for_auxiliary_relay", "A1 A2"],
+  ["no_auxiliary_contact", "13 14"], ["no_auxiliary_contact", "23 24"], ["no_auxiliary_contact", "33 34"],
+  ["nc_auxiliary_contact", "41 42"],
+]
+
+[[part]]
+number = "SAMPLE.KT.ON-24V"
+description = "Time relay, delay on energization, 0.05 s to 100 h, 24 V"
+group = "electrical_engineering/relays_contactors/general"
+size = [22.5, 85, 90]
+functions = [["coil_with_pick_up_delay", "A1 A2"], ["change_over_auxiliary_contact", "18 15 16"]]
+
+[[part]]
+number = "SAMPLE.Q.MAIN-25A"
+description = "Main switch, 3-pole, 25 A, emergency stop version"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [60, 60, 80]
+functions = [["switch_triple_no_contact", "1 2 3 4 5 6"]]
+
+[[part]]
+number = "SAMPLE.Q.MPS-4A"
+description = "Motor protection switch 2.5 to 4 A, auxiliary contacts 1 NO + 1 NC"
+group = "electrical_engineering/protection_devices/motor_protection_circuit_breaker"
+size = [45, 95, 95]
+functions = [
+  ["motor_overload_switch_three_pole", "1 2 3 4 5 6"],
+  ["no_auxiliary_contact", "13 14"], ["nc_auxiliary_contact", "21 22"],
+]
+
+[[part]]
+number = "SAMPLE.F.B6"
+description = "Miniature circuit breaker, 1-pole, B 6 A"
+group = "electrical_engineering/protection_devices/circuit_breaker"
+size = [18, 85, 75]
+functions = [["circuit_breaker", "1 2"]]
+
+[[part]]
+number = "SAMPLE.F.C6-2P"
+description = "Miniature circuit breaker, 2-pole, C 6 A"
+group = "electrical_engineering/protection_devices/circuit_breaker"
+size = [36, 85, 75]
+functions = [["circuit_breaker", "1 2"], ["circuit_breaker", "3 4"]]
+
+[[part]]
+number = "SAMPLE.F.C16-3P"
+description = "Miniature circuit breaker, 3-pole, C 16 A"
+group = "electrical_engineering/protection_devices/circuit_breaker"
+size = [54, 85, 75]
+functions = [["triple_circuit_breaker", "1 2 3 4 5 6"]]
+
+[[part]]
+number = "SAMPLE.F.FUSE-2A"
+description = "Fuse terminal with fuse 2 A, 5 x 20 mm"
+group = "electrical_engineering/protection_devices/safety_fuse"
+size = [8, 60, 60]
+functions = [["safety_fuse", "1 2"]]
+
+[[part]]
+number = "SAMPLE.F.OL-4A"
+description = "Thermal overload relay 2.8 to 4 A"
+group = "electrical_engineering/protection_devices/overload"
+size = [45, 80, 85]
+functions = [
+  ["thermal_release_bimetal_relay", "1 2 3 4 5 6"],
+  ["nc_contact_thermal_release", "95 96"], ["no_contact_thermal_release", "97 98"],
+]
+
+[[part]]
+number = "SAMPLE.T.250VA"
+description = "Control transformer 400/24 V, 250 VA"
+group = "electrical_engineering/transformers/general"
+size = [100, 110, 110]
+functions = [["transformer_4_connection_points", "1 2 3 4"]]
+
+[[part]]
+number = "SAMPLE.M.1K5"
+description = "Three-phase motor 1.5 kW, 400 V, 3.4 A, 1450 rpm"
+group = "electrical_engineering/motors/general"
+size = [180, 200, 330]
+functions = [["three_phase_motor", "U1 V1 W1 PE"]]
+
+[[part]]
+number = "SAMPLE.M.DC24"
+description = "DC motor 24 V, 60 W"
+group = "electrical_engineering/motors/general"
+size = [60, 60, 120]
+functions = [["single_coil_motor_without_pe", "1 2"]]
+
+[[part]]
+number = "SAMPLE.S.NO"
+description = "Push-button, 1 NO"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [30, 40, 65]
+functions = [["pushbutton_no_contact", "13 14"]]
+
+[[part]]
+number = "SAMPLE.S.2NO"
+description = "Push-button, 2 NO"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [30, 40, 65]
+functions = [["pushbutton_no_contact", "13 14"], ["pushbutton_no_contact", "23 24"]]
+
+[[part]]
+number = "SAMPLE.S.NC"
+description = "Push-button, 1 NC"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [30, 40, 65]
+functions = [["pushbutton_nc_contact", "11 12"]]
+
+[[part]]
+number = "SAMPLE.S.ESTOP"
+description = "Emergency stop push-button, latching, 2 NC"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [40, 40, 90]
+functions = [["pushbutton_nc_contact", "11 12"], ["pushbutton_nc_contact", "21 22"]]
+
+[[part]]
+number = "SAMPLE.S.THERMOSTAT"
+description = "Cabinet thermostat 0 to 60 °C, 1 NO"
+group = "electrical_engineering/sensor_switch_and_pushbutton/switch_pushbutton"
+size = [35, 60, 45]
+functions = [["switch_no_contact", "1 2"]]
+
+[[part]]
+number = "SAMPLE.B.LIMIT-NO"
+description = "Limit switch, 1 NO"
+group = "electrical_engineering/sensor_switch_and_pushbutton/limit_switch"
+size = [31, 75, 33]
+functions = [["limit_switch_no_contact", "13 14"]]
+
+[[part]]
+number = "SAMPLE.B.LIMIT-NC"
+description = "Limit switch, 1 NC"
+group = "electrical_engineering/sensor_switch_and_pushbutton/limit_switch"
+size = [31, 75, 33]
+functions = [["limit_switch_nc_contact", "11 12"]]
+
+[[part]]
+number = "SAMPLE.B.PROX-NO"
+description = "Inductive proximity switch M12, 2-wire, NO"
+group = "electrical_engineering/sensor_switch_and_pushbutton/proximity_switches"
+size = [12, 12, 50]
+functions = [["proximity_switch_no_contact", "1 2"]]
+
+[[part]]
+number = "SAMPLE.H.LAMP-24V"
+description = "Signal lamp 24 V, LED"
+group = "electrical_engineering/signal_devices/signal_lamp"
+size = [30, 40, 55]
+functions = [["lamp_single", "X1 X2"]]
+
+[[part]]
+number = "SAMPLE.H.HORN-24V"
+description = "Horn 24 V, 90 dB"
+group = "electrical_engineering/signal_devices/signal_device_acoustic"
+size = [60, 60, 70]
+functions = [["signal_device_acoustic_single", "1 2"]]
+
+[[part]]
+number = "SAMPLE.E.CABINET-LAMP"
+description = "Cabinet lamp 230 V, 5 W, LED"
+group = "electrical_engineering/light/general"
+size = [345, 91, 40]
+functions = [["lamp_single", "1 2"]]
+
+[[part]]
+number = "SAMPLE.E.HEATER-100W"
+description = "Cabinet heater 230 V, 100 W"
+group = "electrical_engineering/heating/general"
+size = [70, 165, 50]
+functions = [["heater_2_connection_points", "1 2"]]
+
+[[part]]
+number = "SAMPLE.Y.24V"
+description = "Solenoid coil 24 V, 5 W"
+group = "electrical_engineering/electrically_operated_mechanical_devices/general"
+size = [30, 40, 50]
+functions = [["valve_single", "A1 A2"]]
+
+[[part]]
+number = "SAMPLE.G.24V-5A"
+description = "Voltage source 24 V DC, 5 A"
+group = "electrical_engineering/voltage_source_and_generator/voltage_source"
+size = [40, 125, 120]
+functions = [["voltage_source_2_connection_points", "+ -"]]
+
+[[part]]
+number = "SAMPLE.P.AMMETER"
+description = "Ammeter 0 to 10 A, panel mounting 72 x 72 mm"
+group = "electrical_engineering/measuring_instruments_test_devices/general"
+size = [72, 72, 60]
+functions = [["ammeter", "1 2"]]
+
+[[part]]
+number = "SAMPLE.A.DI4"
+description = "PLC input card, 4 digital inputs 24 V"
+group = "electrical_engineering/plc/plc_input_card_digital"
+size = [25, 125, 120]
+functions = [
+  ["plc_connection_point_di", "1"], ["plc_connection_point_di", "2"],
+  ["plc_connection_point_di", "3"], ["plc_connection_point_di", "4"],
+]
+
+[[part]]
+number = "SAMPLE.A.DO4"
+description = "PLC output card, 4 digital outputs 24 V, 0.5 A"
+group = "electrical_engineering/plc/plc_output_card_digital"
+size = [25, 125, 120]
+functions = [
+  ["plc_connection_point_do", "1"], ["plc_connection_point_do", "2"],
+  ["plc_connection_point_do", "3"], ["plc_connection_point_do", "4"],
+]
+
+[[part]]
+number = "SAMPLE.X.2.5"
+description = "Feed-through terminal 2.5 mm²"
+group = "electrical_engineering/terminals/terminal"
+size = [5, 48, 47]
+functions = [["terminal_2_connection_points", "1 2"]]
+
+[[part]]
+number = "SAMPLE.X.2.5-PE"
+description = "Protective conductor terminal 2.5 mm²"
+group = "electrical_engineering/terminals/terminal"
+size = [5, 48, 47]
+functions = [["pe_terminal_2_connection_points", "1 2"]]
+
+[[part]]
+number = "SAMPLE.W.4G1.5"
+description = "Control cable 4G1.5 mm², PVC, with protective conductor"
+group = "electrical_engineering/cables/general"
+functions = [["cable_definition", ""]]
+
+[[part]]
+number = "SAMPLE.QM.4-3-NG6"
+description = "Directional control valve 4/3, NG6, solenoid 24 V"
+group = "fluid_power/valves_fluid/directional_control_valves"
+size = [46, 86, 200]
+functions = [["4_3_way_directional_control_valve", ""]]
+
+[[part]]
+number = "SAMPLE.QM.5-2-G18"
+description = "Directional control valve 5/2, G1/8, solenoid 24 V, spring return"
+group = "fluid_power/valves_fluid/directional_control_valves"
+size = [18, 60, 120]
+functions = [["5_2_way_directional_control_valve", ""]]
+
+[[part]]
+number = "SAMPLE.MM.32-100"
+description = "Cylinder, double-acting, piston 32 mm, stroke 100 mm"
+group = "fluid_power/cylinders/general"
+size = [45, 45, 215]
+functions = [["cylinder_2_connection_points", ""]]
+
+[[part]]
+number = "SAMPLE.RP.G18"
+description = "One-way flow control valve G1/8"
+group = "fluid_power/valves_fluid/flow_control_valves"
+size = [15, 35, 40]
+functions = [["one_way_flow_control_valve_2_connection_points", ""]]
+
+[[part]]
+number = "SAMPLE.HQ.40UM"
+description = "Compressed-air filter 40 µm, G1/4"
+group = "fluid_power/filters_fluid/compressed_air_filters"
+size = [40, 160, 40]
+functions = [["filter_2_connection_points", ""]]
+
+[[part]]
+number = "SAMPLE.GP.8CC"
+description = "Fixed displacement pump 8 cm³"
+group = "fluid_power/pumps_fluid/fixed_displacement_pumps"
+size = [90, 90, 120]
+functions = [["pump_2_connection_points", ""]]

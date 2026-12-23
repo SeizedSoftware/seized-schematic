@@ -1,0 +1,41 @@
+[package]
+name = "seized-io"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+seized-core.workspace = true
+seized-geom.workspace = true
+# QR codes on pages (GED-047): the encoder, and Shift JIS for Japanese content.
+qrcodegen = "1.8.0"
+# PLC configuration files (PLC-043): reading AutomationML.
+roxmltree = "0.21.2"
+encoding_rs = "0.8.35"
+# Assignment lists as XLSX (PLC-030): reading deflated workbook entries.
+flate2 = "1.1.10"
+# PDF output (T2.23, ADR-0015): vector pages, embedded subset fonts, links, bookmarks,
+# PDF/A; skrifa (krilla's own version) measures texts so anchors match what is drawn.
+krilla = "0.8.2"
+skrifa = "0.42.1"
+# Image export (T2.24): pages rasterised (tiny-skia, the version eframe already builds) and
+# written in the formats PAGE-041 names.
+tiny-skia = "0.11.4"
+# DXF exchange (T2.26, ADR-0017).
+dxf = "0.6.2"
+# glTF export (T8.29, ADR-0143): the JSON document; the version seized-core already uses.
+serde_json = "1.0.154"
+# Reading reviewed PDFs back (PRJ-072): their annotations become comments. Viewers save
+# with object and cross-reference streams, which only a real parser reads.
+lopdf = { version = "0.47.0", default-features = false }
+# STEP import (T14.11, ADR-0244): the Delaunay triangulation of faces.
+spade = "2.15.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "tiff"] }
+
+[dev-dependencies]
+# egui's bundled font, already built for the app: a real font for export tests.
+epaint_default_fonts = "0.37.0"
+# Files written and read back by the 3D exchange tests (T10.22), as the other crates do.
+tempfile = "3.27.0"

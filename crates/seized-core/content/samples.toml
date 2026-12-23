@@ -1,0 +1,177 @@
+# The sample basic projects (T14.7, PRJ-004, ADR-0234), made of the circuits of circuits.toml.
+# Read by seized-core/src/delivered_circuits.rs.
+#
+#   circuits   [circuit, moved right, moved up, { name in the circuit = name here }]
+#   settings   the project settings that differ from a new project's
+#   letters    device letters shown under others, after the names
+
+forms = [
+  "Table of contents",
+  "Device tag list",
+  "Parts list",
+  "Connection list",
+  "Terminal diagram",
+  "Cable diagram",
+]
+
+[[sample]]
+name = "IEC structure"
+description = "Sample after IEC 81346"
+frame = "A3 landscape"
+[sample.settings]
+"project.structure.page_blocks" = "function_designation:identifying,location_designation:identifying"
+"project.structure.devices.interruption_points" = ""
+[[sample.pages]]
+name = "1"
+function = "E1"
+location = "C1"
+description = "Incoming supply"
+circuits = [["Incoming supply", 0, 0]]
+[[sample.pages]]
+name = "2"
+function = "E1"
+location = "C1"
+description = "Control voltage and cabinet"
+circuits = [["Control voltage 24 V", 0, 0], ["Cabinet light and heating", 80, 0]]
+[[sample.pages]]
+name = "1"
+function = "S1"
+location = "C1"
+description = "Emergency stop"
+circuits = [["Emergency stop, two channels", 0, 0]]
+[[sample.pages]]
+name = "1"
+function = "M1"
+location = "C1"
+description = "Conveyor: motor"
+circuits = [["Motor starter, direct on line", 0, 0]]
+[[sample.pages]]
+name = "2"
+function = "M1"
+location = "C1"
+description = "Conveyor: control"
+circuits = [["Start-stop control", 0, 0, { 24V = "24VS" }], ["Signal lamp", 0, 0]]
+[[sample.pages]]
+name = "1"
+function = "M2"
+location = "C1"
+description = "Lifting table: motor"
+circuits = [["Motor starter, reversing", 0, 0]]
+[[sample.pages]]
+name = "2"
+function = "M2"
+location = "C1"
+description = "Lifting table: control"
+circuits = [["Reversing control", 0, 0, { 24V = "24VS" }]]
+[[sample.pages]]
+name = "1"
+function = "K1"
+location = "C1"
+description = "PLC inputs"
+circuits = [["PLC digital inputs", 0, 0]]
+[[sample.pages]]
+name = "2"
+function = "K1"
+location = "C1"
+description = "PLC outputs"
+circuits = [["PLC digital outputs", 0, 0]]
+
+[[sample]]
+name = "Sequential numbering"
+description = "Sample, numbered through"
+frame = "A3 landscape"
+[sample.settings]
+"project.structure.page_blocks" = ""
+"project.structure.devices.general" = ""
+"project.structure.devices.terminal_strips" = ""
+"project.structure.devices.plugs" = ""
+"project.structure.devices.black_boxes" = ""
+"project.structure.devices.plc" = ""
+"project.structure.devices.cables" = ""
+"project.structure.devices.interruption_points" = ""
+"project.structure.devices.busbars" = ""
+"project.structure.devices.mechanical" = ""
+[[sample.pages]]
+name = "1"
+description = "Incoming supply"
+circuits = [["Incoming supply", 0, 0]]
+[[sample.pages]]
+name = "2"
+description = "Control voltage and cabinet"
+circuits = [["Control voltage 24 V", 0, 0], ["Cabinet light and heating", 80, 0]]
+[[sample.pages]]
+name = "3"
+description = "Emergency stop"
+circuits = [["Emergency stop, two channels", 0, 0]]
+[[sample.pages]]
+name = "4"
+description = "Conveyor: motor"
+circuits = [["Motor starter, direct on line", 0, 0]]
+[[sample.pages]]
+name = "5"
+description = "Conveyor: control"
+circuits = [["Start-stop control", 0, 0, { 24V = "24VS" }], ["Signal lamp", 0, 0]]
+[[sample.pages]]
+name = "6"
+description = "Lifting table: motor"
+circuits = [["Motor starter, reversing", 0, 0, { -Q1 = "-Q2", -K1 = "-K2", -K2 = "-K3", -X1 = "-X2", -M1 = "-M2", -W1 = "-W2" }]]
+[[sample.pages]]
+name = "7"
+description = "Lifting table: control"
+circuits = [["Reversing control", 0, 0, { 24V = "24VS", -Q1 = "-Q2", -K1 = "-K2", -K2 = "-K3", -S1 = "-S3", -S2 = "-S4", -S3 = "-S5" }]]
+
+[[sample]]
+name = "GOST"
+description = "Sample after GOST 2.710 and 2.104"
+frame = "GOST A3 landscape, form 1"
+library = "GOST_Symbol"
+[sample.settings]
+"project.structure.page_blocks" = ""
+"project.structure.devices.general" = ""
+"project.structure.devices.terminal_strips" = ""
+"project.structure.devices.plugs" = ""
+"project.structure.devices.black_boxes" = ""
+"project.structure.devices.plc" = ""
+"project.structure.devices.cables" = ""
+"project.structure.devices.interruption_points" = ""
+"project.structure.devices.busbars" = ""
+"project.structure.devices.mechanical" = ""
+"project.numbering.online.identifier_set" = "GOST 2.710"
+[sample.letters]
+Q = "QF"
+F = "SF"
+K = "KM"
+S = "SB"
+T = "TV"
+X = "XT"
+H = "HL"
+E = "EL"
+B = "SQ"
+[[sample.pages]]
+name = "1"
+description = "Incoming supply"
+circuits = [["Incoming supply", 0, 0, { -Q0 = "-QS1", -X0 = "-X1" }]]
+[[sample.pages]]
+name = "2"
+description = "Control voltage and cabinet"
+circuits = [["Control voltage 24 V", 0, 0], ["Cabinet light and heating", 80, 0, { -B2 = "-SK1", -E2 = "-EK1" }]]
+[[sample.pages]]
+name = "3"
+description = "Emergency stop"
+circuits = [["Emergency stop, two channels", 0, 0, { -S9 = "-S1", -S8 = "-S2", -K8 = "-K1", -K9 = "-K2" }]]
+[[sample.pages]]
+name = "4"
+description = "Conveyor: motor"
+circuits = [["Motor starter, direct on line", 0, 0, { -K1 = "-K3", -X1 = "-X2" }]]
+[[sample.pages]]
+name = "5"
+description = "Conveyor: control"
+circuits = [["Start-stop control", 0, 0, { 24V = "24VS", -K1 = "-K3", -S1 = "-S3", -S2 = "-S4" }], ["Signal lamp", 0, 0, { -K1 = "-K3" }]]
+[[sample.pages]]
+name = "6"
+description = "Lifting table: motor"
+circuits = [["Motor starter, reversing", 0, 0, { -Q1 = "-Q2", -K1 = "-K4", -K2 = "-K5", -X1 = "-X3", -M1 = "-M2", -W1 = "-W2" }]]
+[[sample.pages]]
+name = "7"
+description = "Lifting table: control"
+circuits = [["Reversing control", 0, 0, { 24V = "24VS", -Q1 = "-Q2", -K1 = "-K4", -K2 = "-K5", -S1 = "-S5", -S2 = "-S6", -S3 = "-S7" }]]

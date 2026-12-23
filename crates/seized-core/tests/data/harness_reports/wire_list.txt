@@ -1,0 +1,4 @@
+Name	Wire harness	Part number	From object	From pin	To object	To pin	Cross-section	Raw length	Global extra length	Extra length	Embedded length	Length	Stripping length from	Stripping length to	Coating from	Coating length from	Coating material from	Coating to	Coating length to	Coating material to
+W1	WH1	W-1	X1	1	X2	1		400.0	10.0	6.0	0.0	416.0								
+W2	WH1	W-1	X1	2	X2	2		509.0	10.0	6.0	0.0	525.0								
+Total								909.0				941.0								

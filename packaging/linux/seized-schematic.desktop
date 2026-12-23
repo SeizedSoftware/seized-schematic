@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Seized Schematic
+GenericName=Electrical CAD
+GenericName[de]=Elektro-CAD
+Comment=Schematics, panel layouts, wire harnesses and reports
+Comment[de]=Schaltpläne, Schaltschrankaufbauten, Kabelbäume und Auswertungen
+Exec=seized-schematic %f
+Icon=seized-schematic
+Terminal=false
+Categories=Graphics;Engineering;Electronics;
+MimeType=application/vnd.seized.schematic-project;
+StartupWMClass=seized-schematic
+Keywords=ECAD;schematic;electrical;panel;harness;

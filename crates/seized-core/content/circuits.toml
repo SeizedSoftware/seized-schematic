@@ -1,0 +1,598 @@
+# The delivered circuits (T14.7, ADR-0234): drawn by us, no vendor content. Read by
+# seized-core/src/delivered_circuits.rs; coordinates in mm on the page, Y upwards.
+#
+#   symbols    [definition key[@side of the first point], x, y, DT, designations, function text]
+#              (a PLC connection point takes the text of the device connected to it)
+#   junctions  [sides, x, y]            an angle, T-node or double junction
+#   links      [name, x, y, side, star] interruption points
+#   infeeds    [potential, x, y, side, type]
+#   cables     [x1, y1, x2, y2, DT]     and pipings, hoses likewise
+#   lines, circles, arcs, texts         graphics
+
+[[circuit]]
+name = "Incoming supply"
+folder = "Electrical/Supply"
+description = "Infeed terminals, main switch and distribution of L1, L2, L3, N and PE"
+symbols = [
+  ["terminal_general_2_connection_points", 40, 224, "-X0", "1"],
+  ["terminal_general_2_connection_points", 44, 224, "-X0", "2"],
+  ["terminal_general_2_connection_points", 48, 224, "-X0", "3"],
+  ["terminal_general_2_connection_points", 72, 224, "-X0", "4"],
+  ["pe_terminal_2_connection_points", 76, 224, "-X0", "5", "Supply 3/N/PE AC 400/230 V 50 Hz"],
+  ["switch_triple_no_contact", 40, 196, "-Q0", "1 2 3 4 5 6", "Main switch"],
+]
+junctions = [
+  ["ld", 40, 276], ["ld", 44, 268], ["ld", 48, 260], ["ld", 72, 252], ["ld", 76, 244],
+  ["ur", 40, 132], ["ur", 44, 140], ["ur", 48, 148], ["ur", 72, 156], ["ur", 76, 164],
+]
+infeeds = [
+  ["L1", 24, 276, "r", "L"],
+  ["L2", 24, 268, "r", "L"],
+  ["L3", 24, 260, "r", "L"],
+  ["N", 24, 252, "r", "N"],
+  ["PE", 24, 244, "r", "PE"],
+]
+links = [
+  ["L1", 100, 132, "l", true],
+  ["L2", 100, 140, "l", true],
+  ["L3", 100, 148, "l", true],
+  ["N", 100, 156, "l", true],
+  ["PE", 100, 164, "l", true],
+]
+
+[[circuit]]
+name = "Motor starter, direct on line"
+folder = "Electrical/Motors"
+description = "Motor protection switch, contactor, terminals, cable and three-phase motor"
+symbols = [
+  ["motor_overload_switch_three_pole", 40, 232, "-Q1", "1 2 3 4 5 6", "Motor protection"],
+  ["power_no_contact", 40, 196, "-K1", "1 2"],
+  ["power_no_contact", 44, 196, "-K1", "3 4"],
+  ["power_no_contact", 48, 196, "-K1", "5 6"],
+  ["terminal_general_2_connection_points", 40, 164, "-X1", "1"],
+  ["terminal_general_2_connection_points", 44, 164, "-X1", "2"],
+  ["terminal_general_2_connection_points", 48, 164, "-X1", "3"],
+  ["pe_terminal_2_connection_points", 52, 164, "-X1", "4", "Motor"],
+  ["three_phase_motor", 44, 116, "-M1", "U1 V1 W1 PE", "Drive"],
+]
+junctions = [["ld", 40, 276], ["ld", 44, 268], ["ld", 48, 260], ["ld", 52, 180]]
+links = [
+  ["L1", 24, 276, "r"],
+  ["L2", 24, 268, "r"],
+  ["L3", 24, 260, "r"],
+  ["PE", 24, 180, "r"],
+]
+cables = [[36, 136, 56, 136, "-W1"]]
+
+[[circuit]]
+name = "Motor starter, reversing"
+folder = "Electrical/Motors"
+description = "Two contactors exchanging the phases L1 and L3 for both directions of rotation"
+symbols = [
+  ["motor_overload_switch_three_pole", 40, 236, "-Q1", "1 2 3 4 5 6", "Motor protection"],
+  ["power_no_contact", 40, 192, "-K1", "1 2"],
+  ["power_no_contact", 44, 192, "-K1", "3 4"],
+  ["power_no_contact", 48, 192, "-K1", "5 6"],
+  ["power_no_contact", 80, 192, "-K2", "1 2"],
+  ["power_no_contact", 84, 192, "-K2", "3 4"],
+  ["power_no_contact", 88, 192, "-K2", "5 6"],
+  ["terminal_general_2_connection_points", 40, 144, "-X1", "1"],
+  ["terminal_general_2_connection_points", 44, 144, "-X1", "2"],
+  ["terminal_general_2_connection_points", 48, 144, "-X1", "3"],
+  ["pe_terminal_2_connection_points", 52, 144, "-X1", "4", "Motor"],
+  ["three_phase_motor", 44, 96, "-M1", "U1 V1 W1 PE", "Drive"],
+]
+junctions = [
+  ["ld", 40, 276], ["ld", 44, 268], ["ld", 48, 260], ["ld", 52, 156],
+  ["udr", 40, 216], ["ld", 88, 216],
+  ["udr", 44, 212], ["ld", 84, 212],
+  ["udr", 48, 208], ["ld", 80, 208],
+  ["udr", 40, 172], ["lu", 80, 172],
+  ["udr", 44, 168], ["lu", 84, 168],
+  ["udr", 48, 164], ["lu", 88, 164],
+]
+links = [
+  ["L1", 24, 276, "r"],
+  ["L2", 24, 268, "r"],
+  ["L3", 24, 260, "r"],
+  ["PE", 24, 156, "r"],
+]
+cables = [[36, 116, 56, 116, "-W1"]]
+
+[[circuit]]
+name = "Control voltage 24 V"
+folder = "Electrical/Supply"
+description = "Control transformer 400/24 V, protected on both sides, one side of the secondary earthed"
+symbols = [
+  ["circuit_breaker", 40, 248, "-F1", "1 2"],
+  ["circuit_breaker", 48, 248, "-F1", "3 4", "Transformer, primary side"],
+  ["transformer_4_connection_points", 44, 216, "-T1", "1 2 3 4", "Control voltage"],
+  ["circuit_breaker", 40, 180, "-F2", "1 2"],
+]
+junctions = [["ld", 40, 276], ["ld", 48, 268], ["udr", 48, 156], ["ur", 40, 132], ["ur", 48, 140]]
+links = [
+  ["L1", 24, 276, "r"],
+  ["L2", 24, 268, "r"],
+  ["24V", 80, 132, "l", true],
+  ["0V", 80, 140, "l", true],
+  ["PE", 80, 156, "l"],
+]
+
+[[circuit]]
+name = "Start-stop control"
+folder = "Electrical/Control"
+description = "Stop and start push-buttons with a latching contact, contactor coil"
+symbols = [
+  ["no_contact_general", 120, 252, "-Q1", "13 14"],
+  ["pushbutton_nc_contact", 120, 224, "-S1", "11 12", "Stop"],
+  ["pushbutton_no_contact", 120, 192, "-S2", "13 14", "Start"],
+  ["no_contact_general", 148, 192, "-K1", "13 14"],
+  ["coil_general", 120, 152, "-K1", "A1 A2", "Drive on"],
+]
+junctions = [["udr", 120, 204], ["ld", 148, 204], ["udr", 120, 172], ["lu", 148, 172]]
+links = [["24V", 120, 268, "d"], ["0V", 120, 124, "u"]]
+
+[[circuit]]
+name = "Reversing control"
+folder = "Electrical/Control"
+description = "Forward and reverse push-buttons with latching contacts and mutual interlock"
+symbols = [
+  ["no_contact_general", 120, 256, "-Q1", "13 14"],
+  ["pushbutton_nc_contact", 120, 236, "-S1", "11 12", "Stop"],
+  ["pushbutton_no_contact", 120, 196, "-S2", "13 14", "Forward"],
+  ["no_contact_general", 148, 196, "-K1", "13 14"],
+  ["nc_contact_general", 120, 168, "-K2", "21 22"],
+  ["coil_general", 120, 140, "-K1", "A1 A2", "Forward"],
+  ["pushbutton_no_contact", 192, 196, "-S3", "13 14", "Reverse"],
+  ["no_contact_general", 220, 196, "-K2", "13 14"],
+  ["nc_contact_general", 192, 168, "-K1", "21 22"],
+  ["coil_general", 192, 140, "-K2", "A1 A2", "Reverse"],
+]
+junctions = [
+  ["udr", 120, 216], ["ld", 192, 216],
+  ["udr", 120, 208], ["ld", 148, 208], ["udr", 120, 180], ["lu", 148, 180],
+  ["udr", 192, 208], ["ld", 220, 208], ["udr", 192, 180], ["lu", 220, 180],
+  ["udr", 120, 116], ["lu", 192, 116],
+]
+links = [["24V", 120, 272, "d"], ["0V", 120, 100, "u"]]
+
+[[circuit]]
+name = "Emergency stop, two channels"
+folder = "Electrical/Safety"
+description = "Both contacts of the emergency stop on a contactor relay each, reset and released voltage"
+symbols = [
+  ["pushbutton_nc_contact", 100, 236, "-S9", "11 12", "Emergency stop"],
+  ["pushbutton_nc_contact", 148, 236, "-S9", "21 22"],
+  ["pushbutton_no_contact", 100, 204, "-S8", "13 14", "Reset"],
+  ["no_contact_general", 124, 204, "-K8", "13 14"],
+  ["pushbutton_no_contact", 148, 204, "-S8", "23 24"],
+  ["no_contact_general", 172, 204, "-K9", "13 14"],
+  ["coil_general", 100, 156, "-K8", "A1 A2", "Channel 1"],
+  ["coil_general", 148, 156, "-K9", "A1 A2", "Channel 2"],
+  ["no_contact_general", 208, 236, "-K8", "23 24"],
+  ["no_contact_general", 208, 200, "-K9", "23 24"],
+]
+junctions = [
+  ["udr", 100, 256], ["ldr", 148, 256], ["ld", 208, 256],
+  ["udr", 100, 216], ["ld", 124, 216], ["udr", 100, 184], ["lu", 124, 184],
+  ["udr", 148, 216], ["ld", 172, 216], ["udr", 148, 184], ["lu", 172, 184],
+  ["udr", 100, 132], ["lu", 148, 132],
+]
+links = [
+  ["24V", 100, 272, "d"],
+  ["0V", 100, 116, "u"],
+  ["24VS", 208, 172, "u", true],
+]
+
+[[circuit]]
+name = "Signal lamp"
+folder = "Electrical/Control"
+description = "Signal lamp switched by an auxiliary contact"
+symbols = [
+  ["no_contact_general", 260, 236, "-K1", "33 34"],
+  ["lamp_single", 260, 188, "-H1", "X1 X2", "Running"],
+]
+links = [["24V", 260, 268, "d"], ["0V", 260, 152, "u"]]
+
+[[circuit]]
+name = "Solenoid valve with diode"
+folder = "Electrical/Control"
+description = "Solenoid over terminals with a suppression diode"
+symbols = [
+  ["no_contact_general", 260, 244, "-K1", "13 14"],
+  ["terminal_general_2_connection_points", 260, 212, "-X2", "1", "Valve"],
+  ["valve_single", 260, 176, "-Y1", "A1 A2", "Valve open"],
+  ["diode_general_2_connection_points@d", 284, 168, "-V1", "A K", "Suppression"],
+  ["terminal_general_2_connection_points", 260, 144, "-X2", "2"],
+]
+junctions = [["udr", 260, 192], ["ld", 284, 192], ["udr", 260, 156], ["lu", 284, 156]]
+links = [["24V", 260, 268, "d"], ["0V", 260, 120, "u"]]
+
+[[circuit]]
+name = "Cabinet light and heating"
+folder = "Electrical/Cabinet"
+description = "Lamp over a door contact and heater over a thermostat"
+symbols = [
+  ["circuit_breaker", 100, 248, "-F3", "1 2", "Cabinet light and heating"],
+  ["limit_switch_nc_contact", 100, 208, "-B1", "11 12", "Door contact"],
+  ["lamp_single", 100, 172, "-E1", "1 2", "Cabinet light"],
+  ["switch_no_contact", 148, 208, "-B2", "1 2", "Thermostat"],
+  ["heater_2_connection_points", 148, 172, "-E2", "1 2", "Cabinet heating"],
+]
+junctions = [["udr", 100, 224], ["ld", 148, 224], ["udr", 100, 144], ["lu", 148, 144]]
+links = [["L1", 100, 268, "d"], ["N", 100, 128, "u"]]
+
+[[circuit]]
+name = "PLC digital inputs"
+folder = "Electrical/PLC"
+description = "Push-button, limit switches and proximity switch on four digital inputs"
+symbols = [
+  ["pushbutton_no_contact", 100, 232, "-S1", "13 14", "Start"],
+  ["pushbutton_nc_contact", 148, 232, "-S2", "11 12", "Stop"],
+  ["limit_switch_no_contact", 196, 232, "-B1", "13 14", "Position reached"],
+  ["proximity_switch_no_contact", 244, 232, "-B2", "1 2", "Part present"],
+  ["plc_connection_point_di", 100, 180, "-A1", "1"],
+  ["plc_connection_point_di", 148, 180, "-A1", "2"],
+  ["plc_connection_point_di", 196, 180, "-A1", "3"],
+  ["plc_connection_point_di", 244, 180, "-A1", "4"],
+]
+junctions = [["udr", 100, 256], ["ldr", 148, 256], ["ldr", 196, 256], ["ld", 244, 256]]
+links = [["24V", 100, 272, "d"]]
+
+[[circuit]]
+name = "PLC digital outputs"
+folder = "Electrical/PLC"
+description = "Contactor coil, solenoid valve, lamp and horn on four digital outputs"
+symbols = [
+  ["plc_connection_point_do@d", 100, 244, "-A2", "1"],
+  ["plc_connection_point_do@d", 148, 244, "-A2", "2"],
+  ["plc_connection_point_do@d", 196, 244, "-A2", "3"],
+  ["plc_connection_point_do@d", 244, 244, "-A2", "4"],
+  ["coil_general", 100, 200, "-K1", "A1 A2", "Drive on"],
+  ["valve_single", 148, 200, "-Y1", "A1 A2", "Valve open"],
+  ["lamp_single", 196, 200, "-H1", "X1 X2", "Running"],
+  ["signal_device_acoustic_single", 244, 200, "-H2", "1 2", "Alarm"],
+]
+junctions = [["udr", 100, 168], ["ulr", 148, 168], ["ulr", 196, 168], ["lu", 244, 168]]
+links = [["0V", 100, 148, "u"]]
+
+[[circuit]]
+name = "Hydraulic power unit"
+folder = "Fluid power/Hydraulics"
+description = "Suction filter, pump, non-return valve and pressure relief valve"
+page = "fluid"
+library = "Fluid_Symbol"
+symbols = [
+  ["non_return_valve_2_connection_points", 100, 188, "-RM1"],
+  ["pump_2_connection_points", 100, 152, "-GP1", "", "Supply"],
+  ["filter_2_connection_points", 100, 120, "-HQ1", "", "Suction filter"],
+  ["pressure_valve_2_connection_points", 140, 152, "-QN1", "", "Pressure relief"],
+]
+junctions = [["udr", 100, 208], ["ld", 140, 208]]
+links = [
+  ["P", 100, 232, "d", true],
+  ["T", 100, 84, "u"],
+  ["T", 140, 116, "u"],
+]
+
+[[circuit]]
+name = "Cylinder with 4-3 way valve"
+folder = "Fluid power/Hydraulics"
+description = "Double-acting cylinder with one-way flow control in both lines"
+page = "fluid"
+library = "Fluid_Symbol"
+symbols = [
+  ["cylinder_2_connection_points", 100, 240, "-MM1", "", "Clamp"],
+  ["one_way_flow_control_valve_2_connection_points", 100, 216, "-RP1"],
+  ["one_way_flow_control_valve_2_connection_points", 116, 196, "-RP2"],
+  ["4_3_way_directional_control_valve", 100, 140, "-QM1", "", "Clamp, open and close"],
+]
+junctions = [["lu", 116, 172], ["rd", 104, 172], ["ur", 104, 124]]
+links = [["P", 100, 112, "u"], ["T", 128, 124, "l"]]
+
+[[circuit]]
+name = "Cylinder with 5-2 way valve"
+folder = "Fluid power/Pneumatics"
+description = "Double-acting cylinder, throttled exhaust air, silencers on the valve"
+page = "fluid"
+library = "Fluid_Symbol"
+symbols = [
+  ["cylinder_2_connection_points", 96, 240, "-MM1", "", "Eject"],
+  ["one_way_flow_control_valve_2_connection_points", 96, 216, "-RP1"],
+  ["one_way_flow_control_valve_2_connection_points", 112, 196, "-RP2"],
+  ["5_2_way_directional_control_valve", 100, 140, "-QM1", "", "Eject"],
+  ["silencer", 84, 116, "-RZ1"],
+  ["silencer", 116, 116, "-RZ2"],
+]
+junctions = [
+  ["lu", 112, 172], ["rd", 104, 172],
+  ["lu", 96, 128], ["rd", 84, 128],
+  ["ru", 104, 128], ["ld", 116, 128],
+]
+links = [["P", 100, 100, "u"]]
+
+[[circuit]]
+name = "Compressed-air preparation"
+folder = "Fluid power/Pneumatics"
+description = "Shut-off valve, filter, pressure control valve and pressure gauge"
+page = "fluid"
+library = "Fluid_Symbol"
+symbols = [
+  ["isolating_valve_2_connection_points", 100, 240, "-QM9", "", "Shut-off valve"],
+  ["filter_2_connection_points", 100, 212, "-HQ1", "", "Filter"],
+  ["pressure_valve_2_connection_points", 100, 184, "-QN1", "", "Pressure control"],
+  ["measuring_instrument_1_connection_point@l", 128, 152, "-PG1", "", "Working pressure"],
+]
+junctions = [["udr", 100, 152]]
+links = [["PIN", 100, 260, "d"], ["P", 100, 124, "u", true]]
+
+# FLU-032: five piping variants and the hose line, dropped on a connection: the definition
+# line crosses it, the graphics show the kind of line.
+[[circuit]]
+name = "Piping"
+folder = "Fluid power/Lines"
+description = "Piping"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+pipings = [[86, 200, 104, 200]]
+
+[[circuit]]
+name = "Piping"
+letter = "B"
+folder = "Fluid power/Lines"
+description = "Piping, insulated"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+pipings = [[86, 200, 104, 200]]
+lines = [[98, 194, 98, 206], [102, 194, 102, 206], [98, 194, 97, 195], [98, 198, 97, 199], [98, 202, 97, 203], [102, 196, 103, 197], [102, 200, 103, 201], [102, 204, 103, 205]]
+
+[[circuit]]
+name = "Piping"
+letter = "C"
+folder = "Fluid power/Lines"
+description = "Piping with jacket"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+pipings = [[86, 200, 104, 200]]
+lines = [[98, 194, 102, 194, 102, 206, 98, 206, 98, 194]]
+
+[[circuit]]
+name = "Piping"
+letter = "D"
+folder = "Fluid power/Lines"
+description = "Piping, heated"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+pipings = [[86, 200, 104, 200]]
+lines = [[102, 206, 102, 204, 104, 203, 102, 202, 104, 201, 102, 200, 104, 199, 102, 198, 104, 197, 102, 196, 102, 194]]
+
+[[circuit]]
+name = "Piping"
+letter = "E"
+folder = "Fluid power/Lines"
+description = "Piping with a fall in the direction of flow"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+pipings = [[86, 200, 104, 200]]
+lines = [[104, 206, 104, 194], [103, 197, 104, 194, 105, 197, 103, 197]]
+
+[[circuit]]
+name = "Hose line"
+folder = "Fluid power/Lines"
+description = "Hose line"
+kind = "symbol"
+page = "fluid"
+library = "Fluid_Symbol"
+handle = [100, 200]
+hoses = [[86, 200, 108, 200]]
+circles = [[100, 206, 0.75], [100, 194, 0.75]]
+arcs = [[100, 200, 6, 270, 180]]
+
+# GED-088, GED-089: what the GRAFCET commands do not draw. The columns of the variable table
+# are those functional placing fills (variable, device tag, function text).
+[[circuit]]
+name = "Variable table header"
+folder = "GRAFCET"
+description = "Heading and header row of a variable table; the rows below are placed functionally"
+page = "overview"
+handle = [30, 258]
+lines = [
+  [30, 270, 150, 270, 150, 258, 30, 258, 30, 270],
+  [30, 264, 150, 264],
+  [54, 264, 54, 258],
+  [78, 264, 78, 258],
+]
+texts = [
+  ["Variables", 31, 267, 3.5],
+  ["Variable", 31, 261, 2.5],
+  ["Device tag", 55, 261, 2.5],
+  ["Function text", 79, 261, 2.5],
+]
+
+[[circuit]]
+name = "Variable table header"
+letter = "B"
+folder = "GRAFCET"
+description = "One empty row of the variable table"
+page = "overview"
+handle = [30, 258]
+lines = [
+  [30, 258, 150, 258, 150, 252, 30, 252, 30, 258],
+  [54, 258, 54, 252],
+  [78, 258, 78, 252],
+]
+
+[[circuit]]
+name = "Arrow"
+folder = "GRAFCET"
+description = "Arrow up"
+page = "overview"
+handle = [100, 200]
+lines = [[100, 200, 100, 212], [99, 209, 100, 212, 101, 209]]
+
+[[circuit]]
+name = "Arrow"
+letter = "B"
+folder = "GRAFCET"
+description = "Arrow down"
+page = "overview"
+handle = [100, 200]
+lines = [[100, 200, 100, 188], [99, 191, 100, 188, 101, 191]]
+
+[[circuit]]
+name = "Arrow"
+letter = "C"
+folder = "GRAFCET"
+description = "Arrow right"
+page = "overview"
+handle = [100, 200]
+lines = [[100, 200, 112, 200], [109, 201, 112, 200, 109, 199]]
+
+[[circuit]]
+name = "Arrow"
+letter = "D"
+folder = "GRAFCET"
+description = "Arrow left"
+page = "overview"
+handle = [100, 200]
+lines = [[100, 200, 88, 200], [91, 201, 88, 200, 91, 199]]
+
+[[circuit]]
+name = "Return to step"
+folder = "GRAFCET"
+description = "Directed link back up to an earlier step"
+page = "overview"
+handle = [100, 200]
+lines = [[100, 200, 100, 194, 120, 194, 120, 254, 100, 254, 100, 248], [119, 221, 120, 224, 121, 221]]
+
+[[circuit]]
+name = "Slash"
+folder = "Functional diagram"
+description = "Slash through a line, rising"
+page = "overview"
+handle = [100, 200]
+lines = [[98.5, 198.5, 101.5, 201.5]]
+
+[[circuit]]
+name = "Slash"
+letter = "B"
+folder = "Functional diagram"
+description = "Slash through a line, falling"
+page = "overview"
+handle = [100, 200]
+lines = [[98.5, 201.5, 101.5, 198.5]]
+
+[[circuit]]
+name = "Slash"
+letter = "C"
+folder = "Functional diagram"
+description = "Double slash: the line is interrupted"
+page = "overview"
+handle = [100, 200]
+lines = [[97.5, 198.5, 100.5, 201.5], [99.5, 198.5, 102.5, 201.5]]
+
+[[circuit]]
+name = "Signal mark"
+folder = "Functional diagram"
+description = "Signal point"
+page = "overview"
+handle = [100, 200]
+circles = [[100, 200, 1]]
+
+[[circuit]]
+name = "Signal mark"
+letter = "B"
+folder = "Functional diagram"
+description = "Signal from outside: push-button"
+page = "overview"
+handle = [100, 200]
+circles = [[100, 200, 3]]
+lines = [[100, 197, 100, 191], [99, 194, 100, 191, 101, 194]]
+
+[[circuit]]
+name = "Signal mark"
+letter = "C"
+folder = "Functional diagram"
+description = "Signal from outside: emergency stop"
+page = "overview"
+handle = [100, 200]
+circles = [[100, 200, 3], [100, 200, 4]]
+lines = [[100, 196, 100, 190], [99, 193, 100, 190, 101, 193]]
+
+[[circuit]]
+name = "Signal mark"
+letter = "D"
+folder = "Functional diagram"
+description = "Limit switch"
+page = "overview"
+handle = [100, 200]
+lines = [[98.5, 200, 100, 202.6, 101.5, 200, 98.5, 200], [100, 200, 100, 194], [99, 197, 100, 194, 101, 197]]
+
+[[circuit]]
+name = "Signal mark"
+letter = "E"
+folder = "Functional diagram"
+description = "Time delay"
+page = "overview"
+handle = [100, 200]
+lines = [[96, 198, 104, 198, 104, 202, 96, 202, 96, 198]]
+texts = [["t", 100, 200, 2.5, true]]
+
+[[circuit]]
+name = "Condition"
+folder = "Functional diagram"
+description = "AND: all signals together"
+page = "overview"
+handle = [100, 200]
+lines = [[95, 200, 105, 200], [97, 200, 97, 206], [103, 200, 103, 206], [100, 200, 100, 194], [99, 197, 100, 194, 101, 197]]
+
+[[circuit]]
+name = "Condition"
+letter = "B"
+folder = "Functional diagram"
+description = "OR: any of the signals"
+page = "overview"
+handle = [100, 200]
+circles = [[100, 200, 0.75]]
+lines = [[100, 200, 97, 206], [100, 200, 103, 206], [100, 200, 100, 194], [99, 197, 100, 194, 101, 197]]
+
+# Markings of safety functions on drawings, after the general shapes of ISO 3864.
+[[circuit]]
+name = "Warning, electrical voltage"
+folder = "Safety"
+description = "Warning triangle with lightning arrow"
+page = "graphics"
+handle = [100, 200]
+lines = [
+  [92, 200, 108, 200, 100, 213.86, 92, 200],
+  [101, 210, 98.5, 205.5, 101.2, 205.8, 99.5, 201.8],
+  [98.9, 203.4, 99.5, 201.8, 101, 202.8],
+]
+
+[[circuit]]
+name = "Emergency stop"
+folder = "Safety"
+description = "Emergency stop device, for overviews and panel drawings"
+page = "graphics"
+handle = [100, 200]
+circles = [[100, 200, 8], [100, 200, 5]]
+texts = [["STOP", 100, 200, 2, true]]
+
+[[circuit]]
+name = "Protective conductor connection"
+folder = "Safety"
+description = "Protective earth in a circle"
+page = "graphics"
+handle = [100, 200]
+circles = [[100, 200, 5]]
+lines = [[100, 203.5, 100, 200], [97, 200, 103, 200], [98, 198.5, 102, 198.5], [99, 197, 101, 197]]

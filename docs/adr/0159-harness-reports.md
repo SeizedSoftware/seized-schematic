@@ -1,0 +1,56 @@
+# ADR-0159: Harness reports
+
+* Status: accepted
+* Date: 2026-11-23
+* Task: T10.13 (spec HDOC-053, HDOC-055, HDOC-057, HDOC-058); later HDOC-054, HDOC-056, HDOC-059 … HDOC-069
+* Builds on: ADR-0061 (the list file writers, xlsx among them), ADR-0067 (report pages of schematic projects),
+  ADR-0155 (harness projects and their documents), ADR-0156 (lengths)
+
+## Context
+
+A harness project reports its wires, cables, parts, connectors and harnesses: a wire list for the cutting machine, a
+bill of materials for purchasing, a cable report for the assembly line. The reports are tables the user reads,
+sorts and exports to text, CSV, XML (opened formatted in a browser through a style sheet) and spreadsheets, and they
+change with the 3D documents they come from. The same columns appear in tables placed on nailboards and in the
+keyword sets of external processing (later tasks).
+
+Schematic projects already have report pages (ADR-0067): reports laid out as pages of a page template. Harness
+reports are not pages in the harness tool; they are tables of their own.
+
+## Decision
+
+* A **report** is a `harness_document` of kind Report (ADR-0155) recording its **type**, its **sources** (harnesses
+  of 3D documents, as nailboards record theirs, ADR-0158) and its column settings. Its content is not stored: a
+  report type is a **function from the harness model to rows**, evaluated when the report is shown or exported, so a
+  report is never out of date.
+* A row is either a **main** row (a cable, a harness), a **sub-entity** row (the cable's wires) or a **totals** row,
+  so the table can colour them (HDOC-053) and the exports can keep their order.
+* Each report type has **one column registry**: the columns it offers, each a key, a caption and a function from the
+  row's object to its text. The report's own columns are an ordered subset of the registry; tables in drawings,
+  exports and external processing take their columns from the same registry.
+* **Lengths** in columns come from ADR-0156's functions, never stored: Length = raw length + the document's global
+  extra length + the pins' fixed extra lengths + embedded lengths; the per-end length types (stripping, residual, …)
+  are reported as *from* (the end at a connectable object or special component) and *to*.
+* **Exports** write the rows in their order and the columns in the report's order:
+  * txt: tab-separated with an optional header row;
+  * csv: RFC 4180 with an optional header row;
+  * xml: one element per row with one child per column, the column key as its name and free properties prefixed
+    `userdef_`; the type's **XSLT style sheet** is written beside the file and named by an `xml-stylesheet`
+    processing instruction, so a browser opens it formatted;
+  * xlsx: through ADR-0061's workbook writer.
+  Exports are deterministic (no dates or ids), so they are compared with golden files.
+* **Report templates** are the report's type, columns and settings stored as a settings object and applied when a
+  report is created from them (later task).
+
+## Alternatives considered
+
+* **Report pages (ADR-0067) for harness reports**: they lay reports out on paper, which harness reports do not need
+  until they are placed in drawings; tables are what the spec's report environment shows.
+* **Storing report rows**: they would need the same staleness machinery as nailboards for no benefit; evaluating a
+  wire list is a pass over the harness's wires.
+
+## Consequences
+
+* A new report type is a row function and a column registry; the table, the exports and the command line need
+  nothing new.
+* Golden-file tests pin the export formats.

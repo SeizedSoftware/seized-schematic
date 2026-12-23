@@ -1,0 +1,409 @@
+name: Release
+
+# Builds the packages of every system, installs each on clean machines, runs it and removes it
+# (ADR-0226, docs/release.md). A tag, or a label put on a pull request, starts it:
+#
+#   v1.2.3            the release: a *draft* on GitHub at the end, for a person to publish
+#   dry-run/all-1     the same without the draft; dry-run/windows-1 (linux, macos) one system only
+#
+# The labels are dry-run/all, dry-run/linux, dry-run/windows and dry-run/macos: put one on again
+# to run again.
+#
+# Hosted runners throughout: a package is built and installed on a clean machine.
+on:
+  push:
+    tags: ["v*", "dry-run/*"]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Another label on the pull request must not queue behind, or cancel, a dry run.
+  group: release-${{ github.ref }}-${{ github.event.label.name }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    if: github.event_name == 'push' || startsWith(github.event.label.name, 'dry-run/')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      systems: ${{ steps.plan.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        name: Read the tag or label, the version and the changelog
+        env:
+          NAME: ${{ github.event.label.name || github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          grep -q "^## ${version%%-*}\b" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          case "$NAME" in
+            v*)
+              [ "$NAME" = "v$version" ] || { echo "::error::The tag is not v$version, the version in Cargo.toml"; exit 1; }
+              [ -f LICENSE ] || { echo "::error::There is no LICENSE file: nothing is released before the licence is chosen"; exit 1; }
+              systems='["linux","windows","macos"]' ;;
+            dry-run/linux|dry-run/linux-*) systems='["linux"]' ;;
+            dry-run/windows|dry-run/windows-*) systems='["windows"]' ;;
+            dry-run/macos|dry-run/macos-*) systems='["macos"]' ;;
+            dry-run/all|dry-run/all-*) systems='["linux","windows","macos"]' ;;
+            *) echo "::error::Expected v$version or dry-run/<all, linux, windows or macos>[-<n>]"; exit 1 ;;
+          esac
+          {
+            echo "version=$version"
+            echo "systems=$systems"
+          } >>"$GITHUB_OUTPUT"
+
+  notices:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      # Dry runs of one pull request follow each other; a release is built from nothing.
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - run: command -v cargo-about || cargo install --locked cargo-about@0.9.3 --features cli
+      - name: Collect the licences of everything built in
+        run: |
+          mkdir -p target/packaging
+          cargo about generate --locked --fail --workspace -c packaging/about.toml packaging/about.hbs \
+            -o target/packaging/THIRD-PARTY-LICENSES.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notices
+          path: target/packaging/THIRD-PARTY-LICENSES.html
+
+  linux:
+    needs: [plan, notices]
+    if: contains(fromJSON(needs.plan.outputs.systems), 'linux')
+    runs-on: ubuntu-latest
+    # The oldest system served sets the C library the programs need; a container, since the
+    # runner images of old releases are withdrawn long before the releases are.
+    container: ubuntu:22.04
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git file \
+            pkg-config dpkg-dev rpm xz-utils libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+          curl -fsS https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >>"$GITHUB_PATH"
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: notices
+          path: target/packaging
+      - run: cargo build --release --locked -p seized-schematic -p seized-schematic-cli -p seized-server --bins
+      - run: packaging/linux/build.sh "${{ needs.plan.outputs.version }}" target/release dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-linux
+          path: dist
+          if-no-files-found: error
+
+  windows:
+    needs: [plan, notices]
+    if: contains(fromJSON(needs.plan.outputs.systems), 'windows')
+    runs-on: windows-2025
+    env:
+      # The C runtime is linked in: nothing has to be installed beside the program (SYS-014).
+      RUSTFLAGS: -C target-feature=+crt-static
+      SIGN: ${{ secrets.AZURE_CLIENT_ID != '' }}
+    permissions:
+      contents: read
+      # Signing in to Azure without a stored password.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: notices
+          path: target/packaging
+      - run: cargo build --release --locked -p seized-schematic -p seized-schematic-cli -p seized-server --bins
+      - name: Stage the package's files
+        shell: bash
+        run: packaging/stage.sh target/release target/packaging/payload .exe
+      - name: Signing is SKIPPED (no certificate)
+        if: env.SIGN != 'true'
+        shell: bash
+        run: echo "::warning title=Not signed::The Windows programs and the setup are not signed; the secrets of docs/release.md are missing."
+      - name: Sign in to Azure
+        if: env.SIGN == 'true'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the programs
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files-folder: target/packaging/payload
+          files-folder-filter: exe
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Build the setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --version 6.7.0 -y --no-progress }
+          & $iscc /Qp "/DVersion=${{ needs.plan.outputs.version }}" "/DPayload=$pwd\target\packaging\payload" "/O$pwd\dist" packaging\windows\seized-schematic.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Sign the setup
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files-folder: dist
+          files-folder-filter: exe
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-windows
+          path: dist
+          if-no-files-found: error
+
+  macos:
+    needs: [plan, notices]
+    if: contains(fromJSON(needs.plan.outputs.systems), 'macos')
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      SIGN: ${{ secrets.APPLE_CERTIFICATE != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'pull_request'
+        with:
+          cache-on-failure: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: notices
+          path: target/packaging
+      - run: cargo build --release --locked -p seized-schematic -p seized-schematic-cli -p seized-server --bins
+      - name: Signing and notarizing are SKIPPED (no certificate)
+        if: env.SIGN != 'true'
+        run: echo "::warning title=Not signed::The macOS bundle has an ad-hoc signature and is not notarized; the secrets of docs/release.md are missing."
+      - name: Load the certificate
+        if: env.SIGN == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          echo "$CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$API_KEY" >"$RUNNER_TEMP/notary.p8"
+          {
+            echo "APPLE_SIGNING_IDENTITY=${{ secrets.APPLE_SIGNING_IDENTITY }}"
+            echo "APPLE_API_KEY=$RUNNER_TEMP/notary.p8"
+            echo "APPLE_API_KEY_ID=${{ secrets.APPLE_API_KEY_ID }}"
+            echo "APPLE_API_ISSUER=${{ secrets.APPLE_API_ISSUER }}"
+          } >>"$GITHUB_ENV"
+      - run: packaging/macos/build.sh "${{ needs.plan.outputs.version }}" target/release dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-macos
+          path: dist
+          if-no-files-found: error
+
+  install-ubuntu:
+    needs: linux
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/test
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-linux
+          path: dist
+      # The display is the test's, not the package's.
+      - run: sudo apt-get update && sudo apt-get install -y xvfb imagemagick
+      - name: Install the .deb
+        run: sudo apt-get install -y ./dist/*.deb
+      - name: The installed programs work
+        env:
+          SCREENSHOT: ${{ runner.temp }}/window.png
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" packaging/test/programs.sh /usr/bin
+      - name: Remove it
+        run: |
+          sudo apt-get remove -y seized-schematic
+          test ! -e /opt/seized-schematic
+          test ! -e /usr/bin/seized-schematic
+      - name: The archive runs from its folder
+        run: |
+          mkdir archive && tar -xzf dist/*.tar.gz -C archive
+          xvfb-run -a -s "-screen 0 1600x1000x24" packaging/test/programs.sh "$(echo "$PWD"/archive/*)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.os }}
+          path: ${{ runner.temp }}/window.png
+
+  install-fedora:
+    needs: linux
+    name: install (fedora)
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-linux
+          path: dist
+      - run: dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth
+      - name: Install the .rpm
+        # The package is not signed: its checksum is the release's.
+        run: dnf install -y --nogpgcheck ./dist/*.rpm
+      - name: The installed programs work
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" packaging/test/programs.sh /usr/bin
+      - name: Remove it
+        run: |
+          dnf remove -y seized-schematic
+          test ! -e /opt/seized-schematic
+          test ! -e /usr/bin/seized-schematic
+
+  install-windows:
+    needs: windows
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/test
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-windows
+          path: dist
+      - name: Install unattended, run, remove
+        shell: pwsh
+        run: packaging\test\windows.ps1 -Setup (Get-Item dist\*-setup.exe).FullName
+
+  install-macos:
+    needs: macos
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/test
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-macos
+          path: dist
+      - name: Install from the disk image
+        run: |
+          hdiutil verify dist/*.dmg
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/image" dist/*.dmg
+          cp -R "$RUNNER_TEMP/image/Seized Schematic.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/image"
+          codesign --verify --deep --strict "/Applications/Seized Schematic.app"
+      - name: The installed programs work
+        env:
+          SCREENSHOT: ${{ runner.temp }}/window.png
+        run: packaging/test/programs.sh "/Applications/Seized Schematic.app/Contents/MacOS"
+      - name: Remove it
+        run: rm -r "/Applications/Seized Schematic.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.os }}
+          path: ${{ runner.temp }}/window.png
+
+  # Checksums and the release list, once every package has been installed.
+  release-files:
+    needs: [plan, install-ubuntu, install-fedora, install-windows, install-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Write the checksums and the release list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The latest published release has the list to continue; before the first there is none.
+          previous=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          if [ -n "$previous" ]; then
+            gh release download "$previous" --pattern releases.json --dir previous
+          fi
+          python3 packaging/release_manifest.py "${{ needs.plan.outputs.version }}" dist \
+            ${previous:+--previous previous/releases.json}
+          (cd dist && sha256sum --check SHA256SUMS)
+          cp crates/seized-core/defs/compatibility.toml dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+
+  # Only a draft: publishing is a person's decision.
+  draft:
+    needs: [plan, release-files]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 -c 'import json; print(json.load(open("dist/releases.json"))["releases"][0]["notes"])' >notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Seized Schematic ${{ needs.plan.outputs.version }}" --notes-file notes.md dist/*

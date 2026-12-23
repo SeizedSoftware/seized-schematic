@@ -1,0 +1,1026 @@
+//! Drawing wires and bundles in harness 3D documents (T10.8, ADR-0156; spec HWS-001,
+//! HWS-002, HWS-022 … HWS-024, HPRJ-035, HPRJ-036, HPRJ-093): the drawing window with its
+//! start and end pins (members of grouped pins chosen from the list are virtual pins),
+//! points by click or typed coordinates, Backspace, Finish (Enter or right-click), Escape,
+//! the space bar repeating the last command with its interpolation, and the path
+//! properties: interpolation, bending radii, a bundle's diameters and colour, a wire's
+//! per-end data with its user-defined flag.
+
+use eframe::egui;
+use seized_core::harness_doc as hd;
+use seized_core::harness_library::ItemType;
+use seized_core::harness_navigator::At;
+use seized_core::harness_paths::{self as hpa, Draft, End, EndField, EndSide, PathKind};
+use seized_core::harness_trays as ct;
+use seized_core::object::{Document, ObjectId};
+use seized_core::value::Value;
+use seized_geom::harness_path::Interpolation;
+
+use crate::state::AppState;
+
+/// The drawing in progress.
+#[derive(Debug, Clone)]
+pub struct Drawing {
+    pub draft: Draft,
+    /// A wire's or cable's part number and variant in the library.
+    pub part: (String, String),
+    /// Place an empty cable: its wires latent (HWS-006).
+    pub empty: bool,
+    /// The pin picker: the placement and its pin.
+    pub placement: Option<ObjectId>,
+    pub pin: Option<ObjectId>,
+    /// Typed coordinates, read as Cartesian or polar, absolute or relative (HPRJ-038).
+    pub typed: [String; 3],
+    pub coords: seized_core::harness_workdesk::Coords,
+    pub measure: seized_core::harness_workdesk::Measure,
+    pub message: Option<String>,
+    /// A cable tray's dimensions and placement mode (HWS-026).
+    pub tray: ct::Tray,
+    pub mode: ct::Mode,
+}
+
+fn length(t: &str) -> Option<f64> {
+    t.trim().replace(',', ".").parse().ok()
+}
+
+impl AppState {
+    /// Starts drawing a path of `kind` in the open 3D document, with the interpolation the
+    /// kind used last (HWS-022).
+    pub fn start_harness_path(&mut self, kind: PathKind) -> Result<(), String> {
+        self.required_harness_document()?;
+        self.harness_drawing = Some(Drawing {
+            draft: self.harness_remembered.start(kind),
+            part: Default::default(),
+            empty: false,
+            placement: None,
+            pin: None,
+            typed: ["0".into(), "0".into(), "0".into()],
+            coords: Default::default(),
+            measure: Default::default(),
+            message: None,
+            tray: Default::default(),
+            mode: Default::default(),
+        });
+        Ok(())
+    }
+
+    /// Typed values `v` as the next point (HPRJ-038): Cartesian or polar, absolute or from
+    /// the previous point; polar points in a workdesk land on its radial grid around their
+    /// centre (the previous point, or the origin when absolute).
+    pub fn harness_path_typed(&mut self, v: [f64; 3]) -> Result<(), String> {
+        use seized_core::harness_workdesk::{self as wd, Coords, Measure};
+        let document = self.required_harness_document()?;
+        let doc = self.project_doc()?;
+        let d = self
+            .harness_drawing
+            .as_ref()
+            .ok_or("Nothing is being drawn")?;
+        let start = d.draft.start.and_then(|e| hpa::end_position(doc, e));
+        let previous = d.draft.points.last().copied().or(start);
+        let mut v = v;
+        if d.coords == Coords::Polar && wd::is_workdesk(doc, document) {
+            let grid = wd::radial(doc, document);
+            let spacing = grid.spacing(start.unwrap_or([0.0; 3]), previous.unwrap_or([0.0; 3]));
+            (v[0], v[1]) = grid.snap(v[0], v[1], spacing);
+        }
+        let measure = if previous.is_some() {
+            d.measure
+        } else {
+            Measure::Absolute
+        };
+        let at = wd::typed_point(previous, d.coords, measure, v);
+        self.harness_path_point(at)
+    }
+
+    /// A point clicked or typed: the start of a bundle, else the next control point; a
+    /// cable tray's held to its placement mode (HWS-026).
+    pub fn harness_path_point(&mut self, at: [f64; 3]) -> Result<(), String> {
+        let at = match &self.harness_drawing {
+            Some(d) if d.draft.kind == PathKind::Tray => {
+                let mut placed: Vec<[f64; 3]> = d
+                    .draft
+                    .start
+                    .and_then(|e| match e {
+                        End::Free(p) => Some(p),
+                        _ => None,
+                    })
+                    .into_iter()
+                    .collect();
+                placed.extend(&d.draft.points);
+                ct::constrain(d.mode, d.tray.up, &placed, at)
+            }
+            _ => at,
+        };
+        let d = self
+            .harness_drawing
+            .as_mut()
+            .ok_or("Nothing is being drawn")?;
+        match d.draft.start {
+            None if d.draft.kind == PathKind::Wire => {
+                return Err("A wire starts at a pin or an auxiliary pin".into());
+            }
+            None => d.draft.start = Some(End::Free(at)),
+            Some(_) => d.draft.points.push(at),
+        }
+        Ok(())
+    }
+
+    /// A pin or auxiliary pin chosen: the start, else the end, which finishes the path.
+    pub fn harness_path_end(&mut self, e: End) -> Result<Option<ObjectId>, String> {
+        let d = self
+            .harness_drawing
+            .as_mut()
+            .ok_or("Nothing is being drawn")?;
+        if d.draft.start.is_none() {
+            d.draft.start = Some(e);
+            return Ok(None);
+        }
+        self.finish_harness_path(Some(e)).map(Some)
+    }
+
+    /// Finish (HWS-022): the path ends at `end`, or for a bundle at its last point.
+    pub fn finish_harness_path(&mut self, end: Option<End>) -> Result<ObjectId, String> {
+        let document = self.required_harness_document()?;
+        let mut d = self
+            .harness_drawing
+            .clone()
+            .ok_or("Nothing is being drawn")?;
+        if d.draft.kind == PathKind::Duct {
+            return self.finish_harness_duct(document, &d);
+        }
+        let end = match end {
+            Some(e) => e,
+            None => End::Free(d.draft.points.pop().ok_or("Choose where the path ends")?),
+        };
+        let mut changes = Vec::new();
+        let part = (!d.part.0.trim().is_empty()).then(|| (d.part.0.trim(), d.part.1.trim()));
+        if d.draft.kind == PathKind::Cable && part.is_none() {
+            return Err("Choose the cable part".into());
+        }
+        if let Some((n, v)) = part {
+            // The wire or cable part comes into the project's parts copy (ADR-0155), a cable
+            // with the objects it carries (HPRT-022).
+            let lib = self
+                .harness_library
+                .as_ref()
+                .ok_or("Open the harness library first")?;
+            let project = &self.session().ok_or("No project is open")?.doc;
+            let mut wanted = vec![(n.to_string(), v.to_string())];
+            if let Some(c) = seized_core::parts::find(&lib.db.session.doc, n, v) {
+                for side in [EndSide::A, EndSide::B] {
+                    wanted.extend(seized_core::harness_cable_map::end_object(c, side));
+                }
+            }
+            changes =
+                seized_core::part_reference::store_parts(project, &lib.db.session.doc, &wanted)?;
+        }
+        let id = if d.draft.kind == PathKind::Tray {
+            // HWS-026: through its points, joining trays its ends lie on.
+            let doc = &self.session().ok_or("No project is open")?.doc;
+            let mut points: Vec<[f64; 3]> = match d.draft.start {
+                Some(End::Free(p)) => vec![p],
+                _ => return Err("Choose where the cable tray starts".into()),
+            };
+            points.extend(&d.draft.points);
+            points.extend(hpa::end_position(doc, end));
+            let (id, made) = ct::place(doc, document, d.tray, &points)?;
+            self.harness_project_commit("Place cable tray", made)?;
+            id
+        } else if d.draft.kind == PathKind::Cable {
+            // HWS-003: the cable with its content, made from the stored part's tree.
+            if !changes.is_empty() {
+                self.harness_project_commit("Store part", changes)?;
+            }
+            let (n, v) = part.expect("checked above");
+            let doc = &self.session().ok_or("No project is open")?.doc;
+            let start = d.draft.start.ok_or("Choose where the path starts")?;
+            let carries = seized_core::part_reference::stored(doc, n, v).is_some_and(|c| {
+                [EndSide::A, EndSide::B]
+                    .iter()
+                    .any(|s| seized_core::harness_cable_map::end_object(c, *s).is_some())
+            });
+            let (id, made) = if carries && !d.empty {
+                // HPRT-022, HWS-004: with its mapped objects at its two ends.
+                let at = |e: End| hpa::end_position(doc, e).ok_or("The end has no place");
+                let (id, _, made) = seized_core::harness_cable_map::place_mapped(
+                    doc,
+                    document,
+                    n,
+                    v,
+                    at(start)?,
+                    &d.draft.points,
+                    at(end)?,
+                )?;
+                (id, made)
+            } else {
+                seized_core::harness_cable_place::place(
+                    doc,
+                    document,
+                    n,
+                    v,
+                    start,
+                    &d.draft.points,
+                    end,
+                    d.empty,
+                )?
+            };
+            self.harness_project_commit("Place cable", made)?;
+            id
+        } else {
+            let doc = &self.session().ok_or("No project is open")?.doc;
+            let (id, made) = hpa::finish(doc, document, &d.draft, end, part)?;
+            changes.extend(made);
+            self.harness_project_commit("Draw path", changes)?;
+            id
+        };
+        self.harness_remembered.finished(&d.draft);
+        self.harness_drawing = None;
+        self.selection3d = vec![id];
+        Ok(id)
+    }
+
+    /// A cable duct (HWS-027) of the drawing's library part from its first point to its
+    /// second, or by the part's delivery length along X with one point.
+    fn finish_harness_duct(&mut self, document: ObjectId, d: &Drawing) -> Result<ObjectId, String> {
+        let (n, v) = (d.part.0.trim(), d.part.1.trim());
+        if n.is_empty() {
+            return Err("Choose the duct part".into());
+        }
+        let Some(End::Free(a)) = d.draft.start else {
+            return Err("Choose where the cable duct starts".into());
+        };
+        let lib = self
+            .harness_library
+            .as_ref()
+            .ok_or("Open the harness library first")?;
+        let project = &self.session().ok_or("No project is open")?.doc;
+        let stored = seized_core::part_reference::store_parts(
+            project,
+            &lib.db.session.doc,
+            &[(n.to_string(), v.to_string())],
+        )?;
+        if !stored.is_empty() {
+            self.harness_project_commit("Store part", stored)?;
+        }
+        let doc = &self.session().ok_or("No project is open")?.doc;
+        let part = seized_core::part_reference::stored(doc, n, v)
+            .ok_or("The part is not in the project")?;
+        let (id, made) = seized_core::harness_ducts::place(
+            doc,
+            document,
+            part,
+            a,
+            d.draft.points.first().copied(),
+        )?;
+        self.harness_project_commit("Place cable duct", made)?;
+        self.harness_remembered.finished(&d.draft);
+        self.harness_drawing = None;
+        self.selection3d = vec![id];
+        Ok(id)
+    }
+
+    /// The space bar (HWS-022): the last drawing command again.
+    pub fn repeat_harness_path(&mut self) -> Result<(), String> {
+        let kind = self
+            .harness_remembered
+            .last
+            .ok_or("No path was drawn yet")?;
+        self.start_harness_path(kind)
+    }
+
+    /// Adds an auxiliary pin at `at` (HWS-002).
+    pub fn add_harness_aux_pin(&mut self, at: [f64; 3]) -> Result<ObjectId, String> {
+        let document = self.required_harness_document()?;
+        let doc = &self.session().ok_or("No project is open")?.doc;
+        let (id, c) = hpa::add_aux_pin(doc, document, at);
+        self.harness_project_commit("Auxiliary pin", vec![c])?;
+        Ok(id)
+    }
+
+    fn harness_path_commit(
+        &mut self,
+        what: &str,
+        f: impl FnOnce(&Document) -> Result<Vec<seized_core::command::Change>, String>,
+    ) -> Result<(), String> {
+        let changes = f(&self.session().ok_or("No project is open")?.doc)?;
+        self.harness_project_commit(what, changes)
+    }
+
+    /// Sets wire `id`'s `field` at end `side` (HWS-001: only with the user-defined flag).
+    pub fn set_harness_end_value(
+        &mut self,
+        id: ObjectId,
+        side: EndSide,
+        field: EndField,
+        text: &str,
+    ) -> Result<(), String> {
+        let v = length(text).ok_or_else(|| format!("{}: not a number", field.label()))?;
+        self.harness_path_commit(field.label(), |doc| {
+            let o = doc.get(id).ok_or("No such wire")?;
+            hpa::set_end_value(o, side, field, v).map(|c| vec![c])
+        })
+    }
+
+    /// Sets bundle `id`'s diameter, which the document remembers (HPRJ-035).
+    pub fn set_harness_bundle_diameter(&mut self, id: ObjectId, text: &str) -> Result<(), String> {
+        let v = length(text).ok_or("Diameter: not a number")?;
+        self.harness_path_commit("Diameter", |doc| {
+            hpa::set_bundle_diameter(doc.get(id).ok_or("No such bundle")?, v)
+        })
+    }
+
+    /// Adds a control point to path `id` at `at` (HWS-024).
+    pub fn add_harness_control_point(&mut self, id: ObjectId, at: [f64; 3]) -> Result<(), String> {
+        self.harness_path_commit("Add control point", |doc| {
+            Ok(hpa::add_control_point(
+                doc,
+                doc.get(id).ok_or("No such path")?,
+                at,
+            ))
+        })
+    }
+
+    /// Takes the 3D view's click while drawing: the point where it lands (a mounting point,
+    /// a part's face, or the ground). `true` when the click was taken.
+    pub fn take_harness_draw_click(&mut self) -> bool {
+        let Some(document) = self.open_harness_document_id() else {
+            return false;
+        };
+        if self.harness_drawing.is_none() && self.harness_add_point.is_none() {
+            return false;
+        }
+        let Some(c) = self.view3d.clicked.take() else {
+            return false;
+        };
+        let Some(s) = self.session() else {
+            return true;
+        };
+        let at = match crate::harness_place_ui::click_target(
+            &s.doc,
+            document,
+            c.origin,
+            c.dir,
+            0.0,
+            &|h| self.model_by_hash(h),
+        ) {
+            Some(At::Free(p)) => Some(p),
+            Some(At::Surface { point, .. }) => Some(point),
+            Some(At::MountingPoint { target, index }) => s.doc.get(target).and_then(|o| {
+                seized_core::harness_part_logic::placed_mounting_points(&s.doc, o)
+                    .get(index)
+                    .map(|m| m.1)
+            }),
+            None => None,
+        };
+        // HWS-024: Add control point takes the next click on its path.
+        if let Some(path) = self.harness_add_point.take() {
+            let r = match at {
+                Some(p) => self.add_harness_control_point(path, p),
+                None => Err("Click on a part or the ground".into()),
+            };
+            if let (Err(e), Some(panel)) = (r, &mut self.harness_panel) {
+                panel.message = Some(e);
+            }
+            return true;
+        }
+        let r = match at {
+            Some(p) => self.harness_path_point(p),
+            None => Err("Click on a part or the ground".into()),
+        };
+        if let Some(d) = &mut self.harness_drawing {
+            d.message = r.err();
+        }
+        true
+    }
+}
+
+/// The pins of placement `o` a wire can attach to, with their full names (members of
+/// grouped pins too: HWS-002's virtual pins).
+fn placement_pins(doc: &Document, o: &seized_core::object::Object) -> Vec<(ObjectId, String)> {
+    let t = hd::item_type(o).unwrap_or(ItemType::Connector);
+    seized_core::harness_navigator::electrical_pins(doc, o)
+        .into_iter()
+        .map(|p| {
+            (
+                p.id,
+                seized_core::harness_navigator::placed_pin_name(t, o, p),
+            )
+        })
+        .collect()
+}
+
+/// The drawing window and its keys (HWS-022).
+pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(document) = state.open_harness_document_id() else {
+        state.harness_drawing = None;
+        return;
+    };
+    let typing = ctx.egui_wants_keyboard_input();
+    // The space bar repeats the last command when nothing is being drawn.
+    if state.harness_drawing.is_none() {
+        if !typing && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+            let _ = state.repeat_harness_path();
+        }
+        if state.harness_drawing.is_none() {
+            return;
+        }
+    }
+    if !typing {
+        let (back, enter, escape) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if escape {
+            state.harness_drawing = None;
+            return;
+        }
+        if back && let Some(d) = &mut state.harness_drawing {
+            d.draft.backspace();
+        }
+        if enter {
+            let r = state.finish_harness_path(None);
+            if let (Err(e), Some(d)) = (r, &mut state.harness_drawing) {
+                d.message = Some(e);
+            }
+        }
+    }
+    let Some(mut d) = state.harness_drawing.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    let mut ask: Option<crate::harness_library_ui::Ask> = None;
+    let title = match d.draft.kind {
+        PathKind::Wire => i.tr("Draw wire"),
+        PathKind::Bundle => i.tr("Draw bundle"),
+        PathKind::Twist => i.tr("Draw twist"),
+        PathKind::Cable => i.tr("Place cable"),
+        PathKind::Tray => i.tr("Place cable tray"),
+        PathKind::Duct => i.tr("Place cable duct"),
+    };
+    egui::Window::new(title)
+        .id(egui::Id::unique("harness_draw_path"))
+        .open(&mut open)
+        .default_width(320.0)
+        .show(ctx, |ui| {
+            let Some(s) = state.session() else { return };
+            let doc = &s.doc;
+            ui.horizontal(|ui| {
+                ui.label(i.tr("Interpolation"));
+                ui.radio_value(
+                    &mut d.draft.interpolation,
+                    Interpolation::Spline,
+                    i.tr("Spline"),
+                );
+                ui.radio_value(
+                    &mut d.draft.interpolation,
+                    Interpolation::RoundedCorners,
+                    i.tr("Rounded corners"),
+                );
+            });
+            if d.draft.kind == PathKind::Tray {
+                crate::harness_trays_ui::draw_bar(
+                    ui,
+                    &i,
+                    &mut d.tray,
+                    &mut d.mode,
+                    d.draft.start.is_some(),
+                );
+            }
+            if matches!(
+                d.draft.kind,
+                PathKind::Wire | PathKind::Cable | PathKind::Duct
+            ) {
+                ui.horizontal(|ui| {
+                    ui.label(i.tr(match d.draft.kind {
+                        PathKind::Wire => "Wire part",
+                        PathKind::Duct => "Duct part",
+                        _ => "Cable part",
+                    }));
+                    ui.add(egui::TextEdit::singleline(&mut d.part.0).desired_width(120.0));
+                    ui.add(egui::TextEdit::singleline(&mut d.part.1).desired_width(30.0));
+                    if d.draft.kind == PathKind::Cable {
+                        ui.checkbox(&mut d.empty, i.tr("Empty cable"));
+                    }
+                });
+            }
+            // The pin picker: a placed part and one of its pins.
+            let placements: Vec<(ObjectId, String)> = doc
+                .children(document)
+                .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hpa::AUX_PIN_CLASS)
+                .map(|o| (o.id, o.text(hd::NAME_KEY).to_string()))
+                .collect();
+            let shown = d
+                .placement
+                .and_then(|p| placements.iter().find(|x| x.0 == p))
+                .map_or(String::new(), |x| x.1.clone());
+            egui::ComboBox::from_label(i.tr("Part or auxiliary pin"))
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (id, name) in &placements {
+                        if ui
+                            .selectable_label(d.placement == Some(*id), name)
+                            .clicked()
+                        {
+                            d.placement = Some(*id);
+                            d.pin = None;
+                        }
+                    }
+                });
+            let owner = d.placement.and_then(|p| doc.get(p));
+            if let Some(o) = owner.filter(|o| o.class == hd::PLACEMENT_CLASS) {
+                let pins = placement_pins(doc, o);
+                let shown = d
+                    .pin
+                    .and_then(|p| pins.iter().find(|x| x.0 == p))
+                    .map_or(String::new(), |x| x.1.clone());
+                egui::ComboBox::from_label(i.tr("Pin"))
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (id, name) in &pins {
+                            ui.selectable_value(&mut d.pin, Some(*id), name);
+                        }
+                    });
+            }
+            let chosen = match owner {
+                Some(o) if o.class == hpa::AUX_PIN_CLASS => Some(End::Aux(o.id)),
+                Some(o) => d.pin.map(|pin| End::Pin {
+                    placement: o.id,
+                    pin,
+                }),
+                None => None,
+            };
+            let label = if d.draft.start.is_none() {
+                i.tr("Start here")
+            } else {
+                i.tr("End here")
+            };
+            if ui
+                .add_enabled(chosen.is_some(), egui::Button::new(label))
+                .clicked()
+                && let Some(e) = chosen
+            {
+                ask = Some(Box::new(move |s: &mut AppState| {
+                    s.harness_path_end(e).map(drop)
+                }));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                    ui.label(*axis);
+                    ui.add(egui::TextEdit::singleline(&mut d.typed[k]).desired_width(50.0));
+                }
+                if ui.button(i.tr("Add point")).clicked() {
+                    let v = d.typed.clone().map(|t| length(&t).unwrap_or(0.0));
+                    ask = Some(Box::new(move |s: &mut AppState| s.harness_path_typed(v)));
+                }
+            });
+            // HPRJ-038: how the typed values are read.
+            ui.horizontal(|ui| {
+                use seized_core::harness_workdesk::{Coords, Measure};
+                ui.radio_value(&mut d.coords, Coords::Cartesian, i.tr("Cartesian"));
+                ui.radio_value(
+                    &mut d.coords,
+                    Coords::Polar,
+                    i.tr("Polar (radius, angle, Z)"),
+                );
+                ui.separator();
+                ui.radio_value(&mut d.measure, Measure::Absolute, i.tr("Absolute"));
+                ui.radio_value(&mut d.measure, Measure::Relative, i.tr("Relative"));
+            });
+            ui.label(format!(
+                "{}: {}",
+                i.tr("Control points"),
+                d.draft.points.len()
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Backspace")).clicked() {
+                    d.draft.backspace();
+                }
+                if ui.button(i.tr("Add auxiliary pin")).clicked() {
+                    let at = d.typed.clone().map(|t| length(&t).unwrap_or(0.0));
+                    ask = Some(Box::new(move |s: &mut AppState| {
+                        s.add_harness_aux_pin(at).map(drop)
+                    }));
+                }
+                if ui.button(i.tr("Finish")).clicked() {
+                    ask = Some(Box::new(|s: &mut AppState| {
+                        s.finish_harness_path(None).map(drop)
+                    }));
+                }
+            });
+            if let Some(m) = &d.message {
+                ui.colored_label(ui.visuals().warn_fg_color, m);
+            }
+        });
+    if !open {
+        return;
+    }
+    state.harness_drawing = Some(d);
+    if let Some(a) = ask {
+        let r = a(state);
+        if let (Err(e), Some(d)) = (r, &mut state.harness_drawing) {
+            d.message = Some(e);
+        }
+    }
+}
+
+/// The Path section of a path's properties (HPRJ-035, HPRJ-036, HPRJ-093, HWS-001).
+pub fn path_section(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    o: &seized_core::object::Object,
+    asks: &mut Vec<crate::harness_library_ui::Ask>,
+) {
+    let id = o.id;
+    let dec = |key: &str| o.get(key).and_then(Value::as_dec);
+    let text_field = |ui: &mut egui::Ui,
+                      asks: &mut Vec<crate::harness_library_ui::Ask>,
+                      key: &'static str,
+                      current: String,
+                      enabled: bool| {
+        let mut t = current.clone();
+        let r = ui.add_enabled(
+            enabled,
+            egui::TextEdit::singleline(&mut t).desired_width(70.0),
+        );
+        if r.lost_focus() && t != current {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.set_harness_object_text(id, key, &t)
+            }));
+        }
+    };
+    egui::Grid::new("harness_path_props").show(ui, |ui| {
+        ui.label(i.tr("Interpolation"));
+        let mut v = hpa::interpolation(o);
+        let before = v;
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut v, Interpolation::Spline, i.tr("Spline"));
+            ui.radio_value(
+                &mut v,
+                Interpolation::RoundedCorners,
+                i.tr("Rounded corners"),
+            );
+        });
+        if v != before {
+            let t = hpa::interpolation_key(v).to_string();
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.set_harness_object_text(id, hpa::INTERPOLATION_KEY, &t)
+            }));
+        }
+        ui.end_row();
+        ui.label(i.tr("Bending radius"));
+        text_field(
+            ui,
+            asks,
+            hpa::RADIUS_KEY,
+            dec(hpa::RADIUS_KEY).map_or(String::new(), |v| v.to_string()),
+            true,
+        );
+        ui.end_row();
+        let kind = o.text(hd::PATH_KIND_KEY);
+        if kind == PathKind::Twist.key() {
+            // HWS-025: the wire length a unit of twist holds.
+            ui.label(i.tr("Twist factor"));
+            text_field(
+                ui,
+                asks,
+                hpa::TWIST_FACTOR_KEY,
+                format!("{}", hpa::twist_factor(o)),
+                true,
+            );
+            ui.end_row();
+        }
+        if kind == PathKind::Bundle.key() || kind == PathKind::Twist.key() {
+            ui.label(i.tr("Diameter"));
+            let current = dec(hpa::DIAMETER_KEY).map_or(String::new(), |v| v.to_string());
+            let mut t = current.clone();
+            if ui
+                .add(egui::TextEdit::singleline(&mut t).desired_width(70.0))
+                .lost_focus()
+                && t != current
+            {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.set_harness_bundle_diameter(id, &t)
+                }));
+            }
+            ui.end_row();
+            ui.label(i.tr("Empty diameter"));
+            text_field(
+                ui,
+                asks,
+                hpa::EMPTY_DIAMETER_KEY,
+                dec(hpa::EMPTY_DIAMETER_KEY).map_or(String::new(), |v| v.to_string()),
+                true,
+            );
+            ui.end_row();
+            ui.label(i.tr("Colour"));
+            text_field(
+                ui,
+                asks,
+                hpa::COLOR_KEY,
+                o.text(hpa::COLOR_KEY).into(),
+                true,
+            );
+            ui.end_row();
+        } else {
+            ui.label(i.tr("Part number"));
+            ui.label(o.text(hpa::PART_KEY));
+            ui.end_row();
+            ui.label(i.tr("Connected pins"));
+            ui.label(hpa::connected_pins(doc, o).join(", "));
+            ui.end_row();
+        }
+        // HPRJ-094: Length with the extra lengths, and the raw length of the routed path.
+        ui.label(i.tr("Length"));
+        ui.label(format!(
+            "{:.1} mm",
+            seized_core::harness_routing::length(doc, o)
+        ));
+        ui.end_row();
+        ui.label(i.tr("Raw length"));
+        ui.label(format!(
+            "{:.1} mm",
+            seized_core::harness_routing::raw_length(doc, o)
+        ));
+        ui.end_row();
+    });
+    if o.text(hd::PATH_KIND_KEY) == PathKind::Wire.key() {
+        // HWS-001: per-end data, read-only until the end's user-defined flag is set.
+        egui::Grid::new("harness_wire_ends").show(ui, |ui| {
+            ui.label("");
+            ui.strong(i.tr("End A"));
+            ui.strong(i.tr("End B"));
+            ui.end_row();
+            ui.label(i.tr("User-defined"));
+            for side in [EndSide::A, EndSide::B] {
+                let mut on = hpa::user_defined(o, side);
+                if ui.checkbox(&mut on, "").changed() {
+                    let key = hpa::USER_DEFINED_KEYS[side.index()];
+                    let t = on.to_string();
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.set_harness_object_text(id, key, &t)
+                    }));
+                }
+            }
+            ui.end_row();
+            for f in EndField::ALL {
+                ui.label(i.tr(f.label()));
+                for side in [EndSide::A, EndSide::B] {
+                    let current =
+                        hpa::end_value(doc, o, side, f).map_or(String::new(), |v| v.to_string());
+                    let mut t = current.clone();
+                    let r = ui.add_enabled(
+                        hpa::user_defined(o, side),
+                        egui::TextEdit::singleline(&mut t).desired_width(60.0),
+                    );
+                    if r.lost_focus() && t != current {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_harness_end_value(id, side, f, &t)
+                        }));
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    }
+    // HWS-024: the next click in the 3D view adds a control point to this path.
+    if ui
+        .button(i.tr("Add control point"))
+        .on_hover_text(i.tr("Click in the 3D view where the point goes"))
+        .clicked()
+    {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.harness_add_point = Some(id);
+            Ok(())
+        }));
+    }
+    // HPRJ-093: each control point's own radius and the actual radius used.
+    let e = hpa::evaluate(doc, o);
+    let cps = hpa::control_points(doc, id);
+    if !cps.is_empty() {
+        egui::Grid::new("harness_path_points")
+            .striped(true)
+            .show(ui, |ui| {
+                for h in ["Point", "Bending radius", "Actual bending radius"] {
+                    ui.strong(i.tr(h));
+                }
+                ui.end_row();
+                for (k, c) in cps.iter().enumerate() {
+                    ui.label((k + 1).to_string());
+                    let cid = c.id;
+                    let current = c
+                        .get(hpa::CP_RADIUS_KEY)
+                        .and_then(Value::as_dec)
+                        .map_or(String::new(), |v| v.to_string());
+                    let mut t = current.clone();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut t).desired_width(60.0))
+                        .lost_focus()
+                        && t != current
+                    {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_harness_object_text(cid, hpa::CP_RADIUS_KEY, &t)
+                        }));
+                    }
+                    // Point k + 1 of the evaluated path: the start is point 0.
+                    let actual = e.actual_radius.get(k + 1).copied().unwrap_or(0.0);
+                    ui.label(if actual > 0.0 {
+                        format!("{actual:.1} mm")
+                    } else {
+                        String::new()
+                    });
+                    ui.end_row();
+                }
+            });
+    }
+}
+
+/// The meshes of the document's paths (HWS-023): tubes of their diameters.
+pub fn path_meshes(
+    doc: &Document,
+    document: ObjectId,
+    looks: &crate::harness_visibility_ui::Looks,
+) -> Vec<([u64; 7], seized_geom::view3d::Mesh)> {
+    use std::hash::{Hash, Hasher};
+    doc.children(document)
+        .filter(|o| o.class == hd::PATH_CLASS)
+        // HPRJ-023: the document's electrical configuration.
+        .filter(|o| !seized_core::harness_options::filtered_out(doc, document, o))
+        .filter_map(|o| {
+            let e = hpa::evaluate(doc, o);
+            let kind = o.text(hd::PATH_KIND_KEY);
+            if kind == PathKind::Tray.key() {
+                return crate::harness_trays_ui::tray_mesh(o, &e.polyline, looks);
+            }
+            if kind == PathKind::Duct.key() {
+                return crate::harness_trays_ui::duct_mesh(doc, o, &e.polyline, looks);
+            }
+            let organizer = kind == PathKind::Bundle.key() || kind == PathKind::Twist.key();
+            let radius = if organizer {
+                o.get(hpa::DIAMETER_KEY)
+                    .and_then(Value::as_dec)
+                    .unwrap_or(hpa::DEFAULT_BUNDLE_DIAMETER)
+                    / 2.0
+            } else {
+                hpa::end_value(doc, o, EndSide::A, EndField::OutsideDiameter).unwrap_or(1.5) / 2.0
+            };
+            let base = if kind == PathKind::Twist.key() {
+                [0.35, 0.3, 0.15, 1.0]
+            } else if organizer {
+                [0.25, 0.25, 0.28, 1.0]
+            } else {
+                [0.8, 0.2, 0.2, 1.0]
+            };
+            // HPRJ-065, HPRJ-079: drawn as its look says.
+            let color = looks.of(o).color(base)?;
+            // The scene's key: a digest of the geometry, so any moved point redraws.
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for p in &e.polyline {
+                [p.x, p.y, p.z].map(f64::to_bits).hash(&mut h);
+            }
+            let key = [
+                e.polyline.len() as u64,
+                h.finish(),
+                radius.to_bits(),
+                f64::from(color[0]).to_bits(),
+                0,
+                0,
+                0,
+            ];
+            Some((
+                key,
+                seized_geom::view3d::Mesh::tube(&e.polyline, radius, 10, color),
+            ))
+        })
+        .collect()
+}
+
+/// Registers the drawing actions.
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::{ActionDef, ActionError, KeyScope};
+    // HPRJ-005: the 3D view's own letters (ADR-0169).
+    for (id, name, desc, kind, key) in [
+        (
+            "harness.draw_wire",
+            "Wire",
+            "Draw a wire between two pins of the open 3D document",
+            PathKind::Wire,
+            Some("W"),
+        ),
+        (
+            "harness.draw_bundle",
+            "Bundle",
+            "Draw a bundle through points of the open 3D document",
+            PathKind::Bundle,
+            Some("B"),
+        ),
+        (
+            "harness.draw_twist",
+            "Twist",
+            "Draw a twist through points of the open 3D document",
+            PathKind::Twist,
+            None,
+        ),
+        (
+            "harness.place_cable_tray",
+            "Cable tray",
+            "Place a cable tray through points of the open 3D document",
+            PathKind::Tray,
+            None,
+        ),
+        (
+            "harness.place_cable_duct",
+            "Cable duct",
+            "Place a cable duct of a library part in the open 3D document",
+            PathKind::Duct,
+            None,
+        ),
+        (
+            "harness.place_cable",
+            "Cable",
+            "Place a cable with its content through points of the open 3D document",
+            PathKind::Cable,
+            None,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, name, desc)
+                .shortcut(key)
+                .scope(KeyScope::View3d),
+            move |s: &mut AppState, _| s.start_harness_path(kind).map_err(ActionError::Failed),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::tests::test_state;
+    use seized_core::harness_project as hpj;
+
+    #[test]
+    fn drawing_a_bundle_then_the_space_bar() {
+        // T10.8 AC: three points, Backspace, Rounded corners; the space bar preselects it;
+        // a second bundle presets the diameter of the first.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let lib = s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+        s.create_harness_project(
+            &tmp.path().join("work"),
+            "Car",
+            &["A".to_string()],
+            Some(&lib.display().to_string()),
+            hpj::Flavour::Harness,
+        )
+        .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let v = hpj::variants(doc)[0].id;
+        let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
+        s.open_harness_document(ws).unwrap();
+        s.start_harness_path(PathKind::Bundle).unwrap();
+        for p in [
+            [0.0; 3],
+            [100.0, 0.0, 0.0],
+            [100.0, 100.0, 0.0],
+            [200.0, 0.0, 0.0],
+        ] {
+            s.harness_path_point(p).unwrap();
+        }
+        s.harness_drawing.as_mut().unwrap().draft.backspace();
+        s.harness_drawing.as_mut().unwrap().draft.interpolation = Interpolation::RoundedCorners;
+        let b = s.finish_harness_path(None).unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert_eq!(hpa::control_points(doc, b).len(), 1);
+        s.set_harness_bundle_diameter(b, "8").unwrap();
+        s.repeat_harness_path().unwrap();
+        let d = &s.harness_drawing.as_ref().unwrap().draft;
+        assert_eq!(d.interpolation, Interpolation::RoundedCorners);
+        assert_eq!(d.kind, PathKind::Bundle);
+        s.harness_path_point([0.0, 0.0, 50.0]).unwrap();
+        s.harness_path_point([50.0, 0.0, 50.0]).unwrap();
+        let b2 = s.finish_harness_path(None).unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert_eq!(
+            doc.get(b2)
+                .unwrap()
+                .get(hpa::DIAMETER_KEY)
+                .and_then(Value::as_dec),
+            Some(8.0)
+        );
+        // A wire cannot start at a free point.
+        s.start_harness_path(PathKind::Wire).unwrap();
+        assert!(s.harness_path_point([0.0; 3]).is_err());
+        // The scene shows both bundles as tubes.
+        let doc = &s.session().unwrap().doc;
+        assert_eq!(path_meshes(doc, ws, &Default::default()).len(), 2);
+        // A control point added on the first bundle.
+        s.add_harness_control_point(b, [50.0, 1.0, 0.0]).unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert_eq!(hpa::control_points(doc, b).len(), 2);
+    }
+}

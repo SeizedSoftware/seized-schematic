@@ -1,0 +1,33 @@
+[package]
+name = "seized-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Comparing release versions, pre-releases included (UI-002).
+semver = "1.0.28"
+# Internalized discipline resources (T11.31, ECM-010) are stored as base64 text.
+base64 = "0.22.1"
+# Password hashing for configurator users (ECM-034).
+argon2 = "0.6.0"
+# date() in formulas (ECF-040).
+chrono = "0.4.45"
+# Java-compatible regular expressions in formulas (ECF-042).
+fancy-regex = "0.20.2"
+indexmap = "2.14.2"
+# hash() in formulas (ECF-013).
+md5 = "0.6.1"
+# Formulas nest as deep as the startup file allows, on a stack grown on the heap (ADR-0182).
+stacker = "0.1.25"
+regex = "1.13.2"
+seized-geom.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+# Numbers read back exactly as they were written: without `float_roundtrip` a coordinate can
+# change in its last digit on every save and load. Features unify across the workspace.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+sha2 = "0.11.1"
+toml = "1.2.0"
+uuid = { version = "1.29.0", features = ["v4", "serde", "v7"] }

@@ -1,0 +1,589 @@
+//! SQL Server databases for parts and dictionaries (ADR-0105; spec PART-001, PART-002,
+//! PART-003, TRN-001): the connection settings, the connection test, creating an empty
+//! database of either kind, and a parts database session over the server.
+
+use std::time::Duration;
+
+use futures_util::TryStreamExt as _;
+use seized_core::command::{Change, ChangeSink, Session, SinkError, Unit};
+use seized_core::object::{Document, Object, ObjectId, PropertyBag};
+use seized_core::parts;
+use seized_core::props::PropertyRegistry;
+use seized_core::value::Value;
+use tiberius::{AuthMethod, Client, Config};
+use tokio::net::TcpStream;
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+
+/// How long connecting may take before the test fails.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How the connection logs in (AUTO-053 `SqlLogin`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Login {
+    /// The operating system's login (Windows only).
+    #[default]
+    Integrated,
+    /// A login of the server, with user and password.
+    Server,
+}
+
+/// Where a database lies and how to log in (PART-001, AUTO-053). A connection string, when
+/// given, stands for everything else.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct Server {
+    /// `host`, `host,port` or `host\instance,port`.
+    pub server: String,
+    /// The database (catalog).
+    pub catalog: String,
+    pub login: Login,
+    pub user: String,
+    /// Never stored (ADR-0105): held for the session only.
+    pub password: String,
+    /// An ADO connection string (`SqlFullName`), server login only.
+    pub connection_string: String,
+}
+
+impl std::fmt::Debug for Server {
+    // The password stays out of logs and test output.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server")
+            .field("server", &self.server)
+            .field("catalog", &self.catalog)
+            .field("login", &self.login)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The kind of database `create` makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Parts,
+    Dictionary,
+}
+
+/// The schema of a parts database (the file format's tables, ADR-0003).
+const PARTS_SCHEMA: &str = "
+CREATE TABLE meta ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
+CREATE TABLE objects (id BINARY(16) PRIMARY KEY, class NVARCHAR(200) NOT NULL, parent BINARY(16) NULL);
+CREATE INDEX objects_class ON objects(class);
+CREATE INDEX objects_parent ON objects(parent);
+CREATE TABLE props (
+    object_id BINARY(16) NOT NULL REFERENCES objects(id) ON DELETE CASCADE,
+    [key] NVARCHAR(200) NOT NULL,
+    slot INT NOT NULL,
+    value NVARCHAR(MAX) NOT NULL,
+    PRIMARY KEY (object_id, [key], slot)
+);
+CREATE INDEX props_key ON props([key]);
+CREATE TABLE settings ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
+";
+
+/// The schema of a dictionary (the dictionary file's tables, ADR-0091).
+const DICTIONARY_SCHEMA: &str = "
+CREATE TABLE meta ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
+CREATE TABLE language (code NVARCHAR(20) PRIMARY KEY, position INT NOT NULL);
+CREATE TABLE keyword (id BIGINT IDENTITY(1,1) PRIMARY KEY, comment NVARCHAR(MAX) NOT NULL DEFAULT '');
+CREATE TABLE text (
+    keyword BIGINT NOT NULL REFERENCES keyword(id) ON DELETE CASCADE,
+    language NVARCHAR(20) NOT NULL,
+    text NVARCHAR(MAX) NOT NULL,
+    PRIMARY KEY (keyword, language)
+);
+CREATE TABLE do_not_translate (word NVARCHAR(450) PRIMARY KEY);
+CREATE TABLE autocorrect (word NVARCHAR(450) PRIMARY KEY, replacement NVARCHAR(MAX) NOT NULL);
+";
+
+impl Server {
+    /// The client configuration for database `catalog` (empty: the server's default).
+    fn config(&self, catalog: &str) -> Result<Config, String> {
+        if !self.connection_string.trim().is_empty() {
+            if self.login != Login::Server {
+                return Err("A connection string needs the server login".into());
+            }
+            let mut c = Config::from_ado_string(self.connection_string.trim())
+                .map_err(|e| format!("The connection string: {e}"))?;
+            if !catalog.is_empty() {
+                c.database(catalog);
+            }
+            return Ok(c);
+        }
+        let mut c = Config::new();
+        let (host, port) = split_server(&self.server)?;
+        c.host(host);
+        c.port(port);
+        if !catalog.is_empty() {
+            c.database(catalog);
+        }
+        match self.login {
+            Login::Server => {
+                if self.user.trim().is_empty() {
+                    return Err("The server login needs a user name".into());
+                }
+                c.authentication(AuthMethod::sql_server(self.user.trim(), &self.password));
+            }
+            Login::Integrated => c.authentication(integrated()?),
+        }
+        // A company server's certificate is usually its own: trusted as the connection's.
+        c.trust_cert();
+        Ok(c)
+    }
+
+    /// Whether the settings reach the database: connected and `SELECT 1` answered
+    /// (PART-003 connection test).
+    pub fn test(&self) -> Result<(), String> {
+        let catalog = self.catalog.trim().to_string();
+        run(async move {
+            let mut client = self.connect(&catalog).await?;
+            client
+                .simple_query("SELECT 1")
+                .await
+                .map_err(sql)?
+                .into_results()
+                .await
+                .map_err(sql)?;
+            Ok(())
+        })
+    }
+
+    /// Creates the database (catalog) empty, as `kind` (PART-002, TRN-001); a parts database
+    /// gets its root named `name`. Refused when the catalog exists.
+    pub fn create(&self, kind: Kind, name: &str) -> Result<(), String> {
+        let catalog = self.catalog.trim().to_string();
+        if catalog.is_empty() {
+            return Err("Name the database to create".into());
+        }
+        if !valid_identifier(&catalog) {
+            return Err(format!("{catalog} cannot name a database"));
+        }
+        let name = name.to_string();
+        run(async move {
+            let mut master = self.connect("master").await?;
+            let exists = master
+                .query("SELECT 1 FROM sys.databases WHERE name = @P1", &[&catalog])
+                .await
+                .map_err(sql)?
+                .into_first_result()
+                .await
+                .map_err(sql)?;
+            if !exists.is_empty() {
+                return Err(format!("The database {catalog} exists"));
+            }
+            master
+                .simple_query(format!("CREATE DATABASE [{catalog}]"))
+                .await
+                .map_err(sql)?
+                .into_results()
+                .await
+                .map_err(sql)?;
+            drop(master);
+            let mut client = self.connect(&catalog).await?;
+            let schema = match kind {
+                Kind::Parts => PARTS_SCHEMA,
+                Kind::Dictionary => DICTIONARY_SCHEMA,
+            };
+            client
+                .simple_query(schema)
+                .await
+                .map_err(sql)?
+                .into_results()
+                .await
+                .map_err(sql)?;
+            let kind_name = match kind {
+                Kind::Parts => "parts",
+                Kind::Dictionary => "dictionary",
+            };
+            client
+                .execute(
+                    "INSERT INTO meta([key], value) VALUES ('kind', @P1), ('schema_version', @P2)",
+                    &[&kind_name, &crate::SCHEMA_VERSION.to_string()],
+                )
+                .await
+                .map_err(sql)?;
+            if kind == Kind::Parts {
+                write_changes(&mut client, &[Change::Insert(parts::new_database(&name))]).await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Runs query `sql` (ADR-0183: a configurator data source) and returns its first result
+    /// set: the column names and the values as text, none for NULL.
+    pub fn query(&self, sql_text: &str) -> Result<seized_core::config_source::Table, String> {
+        let catalog = self.catalog.trim().to_string();
+        run(async move {
+            let mut client = self.connect(&catalog).await?;
+            let stream = client.simple_query(sql_text).await.map_err(sql)?;
+            let rows = stream.into_first_result().await.map_err(sql)?;
+            let columns: Vec<String> = rows
+                .first()
+                .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
+                .unwrap_or_default();
+            let rows = rows
+                .into_iter()
+                .map(|r| r.into_iter().map(column_text).collect())
+                .collect();
+            Ok(seized_core::config_source::Table { columns, rows })
+        })
+    }
+
+    async fn connect(&self, catalog: &str) -> Result<Client<Compat<TcpStream>>, String> {
+        let config = self.config(catalog)?;
+        let addr = config.get_addr();
+        let connect = async {
+            let tcp = TcpStream::connect(&addr)
+                .await
+                .map_err(|e| format!("{addr}: {e}"))?;
+            tcp.set_nodelay(true).map_err(|e| e.to_string())?;
+            Client::connect(config, tcp.compat_write())
+                .await
+                .map_err(sql)
+        };
+        tokio::time::timeout(CONNECT_TIMEOUT, connect)
+            .await
+            .map_err(|_| format!("{addr}: no answer within {} s", CONNECT_TIMEOUT.as_secs()))?
+    }
+}
+
+/// `host`, `host,port`, `host\instance,port`: the host and the port (1433 by default). A
+/// named instance needs its port, since instances are not looked up.
+fn split_server(server: &str) -> Result<(String, u16), String> {
+    let server = server.trim().trim_start_matches("tcp:");
+    if server.is_empty() {
+        return Err("Name the server".into());
+    }
+    let (host, port) = match server.split_once(',') {
+        Some((h, p)) => (
+            h.trim(),
+            p.trim()
+                .parse::<u16>()
+                .map_err(|_| format!("{p} is no port"))?,
+        ),
+        None => (server, 1433),
+    };
+    let host = match host.split_once('\\') {
+        Some((h, instance)) => {
+            if !server.contains(',') {
+                return Err(format!(
+                    "The instance {instance} needs its port: write {h}\\{instance},<port>"
+                ));
+            }
+            h
+        }
+        None => host,
+    };
+    Ok((host.to_string(), port))
+}
+
+/// A database name used in a statement: letters, digits, `_`, `-`, `.` and spaces only.
+fn valid_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ' '))
+}
+
+#[cfg(windows)]
+fn integrated() -> Result<AuthMethod, String> {
+    Ok(AuthMethod::Integrated)
+}
+
+#[cfg(not(windows))]
+fn integrated() -> Result<AuthMethod, String> {
+    Err("The operating system's login is available on Windows only: use the server login".into())
+}
+
+/// A SQL Server value as text, none for NULL.
+fn column_text(c: tiberius::ColumnData<'static>) -> Option<String> {
+    use tiberius::ColumnData as C;
+    match c {
+        C::U8(v) => v.map(|x| x.to_string()),
+        C::I16(v) => v.map(|x| x.to_string()),
+        C::I32(v) => v.map(|x| x.to_string()),
+        C::I64(v) => v.map(|x| x.to_string()),
+        C::F32(v) => v.map(|x| x.to_string()),
+        C::F64(v) => v.map(|x| x.to_string()),
+        C::Bit(v) => v.map(|x| x.to_string()),
+        C::String(v) => v.map(|x| x.into_owned()),
+        C::Guid(v) => v.map(|x| x.to_string()),
+        C::Numeric(v) => v.map(|x| x.to_string()),
+        other => Some(format!("{other:?}")),
+    }
+}
+
+fn sql(e: tiberius::error::Error) -> String {
+    e.to_string()
+}
+
+/// Runs `f` to completion on a runtime of its own: the application is synchronous.
+fn run<T>(f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(f)
+}
+
+async fn write_changes(
+    client: &mut Client<Compat<TcpStream>>,
+    changes: &[Change],
+) -> Result<(), String> {
+    client
+        .simple_query("BEGIN TRANSACTION")
+        .await
+        .map_err(sql)?
+        .into_results()
+        .await
+        .map_err(sql)?;
+    let result = async {
+        for c in changes {
+            write_change(client, c).await?;
+        }
+        Ok::<(), String>(())
+    }
+    .await;
+    let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
+    client
+        .simple_query(end)
+        .await
+        .map_err(sql)?
+        .into_results()
+        .await
+        .map_err(sql)?;
+    result
+}
+
+fn json(v: &Value) -> Result<String, String> {
+    serde_json::to_string(v).map_err(|e| e.to_string())
+}
+
+/// One change, as the file format writes it (ADR-0003).
+async fn write_change(client: &mut Client<Compat<TcpStream>>, c: &Change) -> Result<(), String> {
+    let idb = |id: ObjectId| id.0.as_bytes().to_vec();
+    match c {
+        Change::Insert(o) => {
+            let parent = o.parent.map(idb);
+            client
+                .execute(
+                    "INSERT INTO objects(id, class, parent) VALUES (@P1, @P2, @P3)",
+                    &[&idb(o.id), &o.class, &parent],
+                )
+                .await
+                .map_err(sql)?;
+            for (key, slot, value) in o.props.iter() {
+                client
+                    .execute(
+                        "INSERT INTO props(object_id, [key], slot, value) VALUES (@P1, @P2, @P3, @P4)",
+                        &[&idb(o.id), &key, &i32::from(slot), &json(value)?],
+                    )
+                    .await
+                    .map_err(sql)?;
+            }
+        }
+        Change::Remove(id) => {
+            client
+                .execute("DELETE FROM objects WHERE id = @P1", &[&idb(*id)])
+                .await
+                .map_err(sql)?;
+        }
+        Change::SetProp {
+            id,
+            key,
+            slot,
+            value,
+        } => {
+            client
+                .execute(
+                    "DELETE FROM props WHERE object_id = @P1 AND [key] = @P2 AND slot = @P3",
+                    &[&idb(*id), &key.as_str(), &i32::from(*slot)],
+                )
+                .await
+                .map_err(sql)?;
+            if let Some(v) = value {
+                client
+                    .execute(
+                        "INSERT INTO props(object_id, [key], slot, value) VALUES (@P1, @P2, @P3, @P4)",
+                        &[&idb(*id), &key.as_str(), &i32::from(*slot), &json(v)?],
+                    )
+                    .await
+                    .map_err(sql)?;
+            }
+        }
+        Change::SetParent { id, parent } => {
+            let parent = parent.map(idb);
+            client
+                .execute(
+                    "UPDATE objects SET parent = @P2 WHERE id = @P1",
+                    &[&idb(*id), &parent],
+                )
+                .await
+                .map_err(sql)?;
+        }
+    }
+    Ok(())
+}
+
+fn id_from(bytes: &[u8]) -> Result<ObjectId, String> {
+    let arr: [u8; 16] = bytes
+        .try_into()
+        .map_err(|_| "an object id is not 16 bytes".to_string())?;
+    Ok(ObjectId(seized_core::uuid::Uuid::from_bytes(arr)))
+}
+
+/// A parts database on a server (ADR-0105): loads the document and writes committed units.
+pub struct ServerDb {
+    server: Server,
+}
+
+impl ServerDb {
+    pub fn new(server: Server) -> ServerDb {
+        ServerDb { server }
+    }
+
+    /// Every object of the database, as the file format loads it.
+    pub fn load(&self) -> Result<Document, String> {
+        let catalog = self.server.catalog.trim().to_string();
+        run(async move {
+            let mut client = self.server.connect(&catalog).await?;
+            let mut doc = Document::new();
+            let mut rows = client
+                .simple_query("SELECT id, class, parent FROM objects")
+                .await
+                .map_err(sql)?
+                .into_row_stream();
+            while let Some(r) = rows.try_next().await.map_err(sql)? {
+                let id = id_from(r.get::<&[u8], _>(0).ok_or("an object without id")?)?;
+                let class = r.get::<&str, _>(1).unwrap_or_default().to_string();
+                let parent = r.get::<&[u8], _>(2).map(id_from).transpose()?;
+                doc.insert(Object {
+                    id,
+                    class,
+                    parent,
+                    props: PropertyBag::default(),
+                });
+            }
+            drop(rows);
+            let mut rows = client
+                .simple_query("SELECT object_id, [key], slot, value FROM props")
+                .await
+                .map_err(sql)?
+                .into_row_stream();
+            while let Some(r) = rows.try_next().await.map_err(sql)? {
+                let id = id_from(r.get::<&[u8], _>(0).ok_or("a property without object")?)?;
+                let key = r.get::<&str, _>(1).unwrap_or_default().to_string();
+                let slot = u16::try_from(r.get::<i32, _>(2).unwrap_or_default())
+                    .map_err(|_| format!("a bad slot of {key}"))?;
+                let value: Value = serde_json::from_str(r.get::<&str, _>(3).unwrap_or_default())
+                    .map_err(|e| format!("property {key} of {id}: {e}"))?;
+                doc.get_mut(id)
+                    .ok_or_else(|| format!("a property of the missing object {id}"))?
+                    .props
+                    .insert_raw(&key, slot, value);
+            }
+            Ok(doc)
+        })
+    }
+}
+
+impl ChangeSink for ServerDb {
+    fn persist(&mut self, unit: &Unit<'_>) -> Result<(), SinkError> {
+        let catalog = self.server.catalog.trim().to_string();
+        let changes = unit.applied;
+        run(async move {
+            let mut client = self.server.connect(&catalog).await?;
+            write_changes(&mut client, changes).await
+        })
+        .map_err(SinkError::Storage)
+    }
+}
+
+/// A parts database session over `server` (ADR-0105), as `PartsDb::open` gives one over a
+/// file.
+pub fn open_parts(server: &Server) -> Result<crate::parts_store::PartsDb, String> {
+    let db = ServerDb::new(server.clone());
+    let doc = db.load()?;
+    let root = doc
+        .of_class(parts::DATABASE_CLASS)
+        .find(|o| o.parent.is_none())
+        .map(|o| o.id)
+        .ok_or_else(|| format!("{} is not a parts database", server.catalog))?;
+    Ok(crate::parts_store::PartsDb {
+        session: Session::new(doc, PropertyRegistry::standard())
+            .with_sink(Box::new(db))
+            .with_rules(Box::new(parts::Stamped::system())),
+        root,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_names_split_into_host_and_port() {
+        assert_eq!(split_server("db01").unwrap(), ("db01".into(), 1433));
+        assert_eq!(
+            split_server("tcp:db01,1450").unwrap(),
+            ("db01".into(), 1450)
+        );
+        assert_eq!(
+            split_server(r"db01\PARTS,1450").unwrap(),
+            ("db01".into(), 1450)
+        );
+        assert!(
+            split_server(r"db01\PARTS").is_err(),
+            "an instance needs its port"
+        );
+        assert!(split_server("db01,x").is_err());
+        assert!(split_server(" ").is_err());
+        assert!(valid_identifier("Parts 2026"));
+        assert!(!valid_identifier("x]; DROP DATABASE y; --"));
+    }
+
+    #[test]
+    fn logins_are_checked_before_connecting_and_the_password_is_not_shown() {
+        let s = Server {
+            server: "db01".into(),
+            login: Login::Server,
+            password: "secret".into(),
+            ..Server::default()
+        };
+        assert!(s.config("").unwrap_err().contains("user name"));
+        let with_string = Server {
+            connection_string: "server=tcp:db01,1433;user=sa;password=x".into(),
+            login: Login::Integrated,
+            ..Server::default()
+        };
+        assert!(
+            with_string.config("").is_err(),
+            "a connection string is server login only"
+        );
+        assert!(!format!("{s:?}").contains("secret"));
+        #[cfg(not(windows))]
+        assert!(
+            Server {
+                server: "db01".into(),
+                ..Server::default()
+            }
+            .config("")
+            .unwrap_err()
+            .contains("Windows")
+        );
+    }
+
+    #[test]
+    fn an_unreachable_server_fails_the_connection_test() {
+        // Port 1 on this machine: nothing answers, so the test fails with the address.
+        let s = Server {
+            server: "127.0.0.1,1".into(),
+            catalog: "Parts".into(),
+            login: Login::Server,
+            user: "sa".into(),
+            password: "wrong".into(),
+            connection_string: String::new(),
+        };
+        let e = s.test().unwrap_err();
+        assert!(e.contains("127.0.0.1"), "{e}");
+    }
+}

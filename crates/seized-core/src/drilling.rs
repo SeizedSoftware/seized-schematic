@@ -1,0 +1,719 @@
+//! Drilling patterns and cut-outs (T8.23, ADR-0138; spec FDEF-079, FDEF-093, FDEF-094,
+//! PART-027, P3D-011, P3D-019, P3D-021): named patterns of cut-outs in the parts database,
+//! the part variants' references to them, the holes a pattern gives an item, cut-outs
+//! placed by hand on mounting surfaces, restricted cut-out areas, and the holes of a
+//! mounting surface the drilling view shows.
+
+use crate::command::Change;
+use crate::logic3d::{self as lg, Kind};
+use crate::object::{Document, Object, ObjectId};
+use crate::part_structure::Rows;
+use crate::placement3d as p3;
+use crate::value::Value;
+use seized_geom::view3d::v3;
+
+/// A drilling pattern (FDEF-093): its keys under `drill_pat.`.
+pub const PATTERN_CLASS: &str = "drilling_pattern";
+pub const PATTERN_PREFIX: &str = "drill_pat.";
+pub const NAME_KEY: &str = "drill_pat.name";
+pub const DESCRIPTION_KEY: &str = "drill_pat.description_drilling_pattern";
+pub const VARIANT_KEY: &str = "drill_pat.drilling_pattern_variant";
+/// The computed record keys (FDEF-093): text, then dates.
+pub const RECORD_TEXT_KEYS: [&str; 4] = [
+    "drill_pat.creator_creation_date_drilling_pattern",
+    "drill_pat.last_editor_modification_date_drilling_pattern",
+    "drill_pat.last_editor",
+    "drill_pat.creator",
+];
+pub const RECORD_DATE_KEYS: [&str; 2] = [
+    "drill_pat.creation_date_utc",
+    "drill_pat.modification_date_utc",
+];
+
+/// A pattern's cut-out (FDEF-094): the catalogue's `cutout.*` keys.
+pub const ITEM_CLASS: &str = "drilling_pattern_cut_out";
+pub const ITEM_PREFIX: &str = "cutout.";
+pub const DRILL_TYPE_KEY: &str = "cutout.drill_type";
+pub const SUBTYPE_KEY: &str = "cutout.subtype";
+pub const OUTLINE_KEY: &str = "cutout.outline_name";
+pub const X_KEY: &str = "cutout.x_position";
+pub const Y_KEY: &str = "cutout.y_position";
+pub const ANGLE_KEY: &str = "cutout.angle";
+pub const DIMENSION_KEYS: [&str; 3] = [
+    "cutout.1st_dimension",
+    "cutout.2nd_dimension",
+    "cutout.3rd_dimension",
+];
+pub const SPACING_KEY: &str = "cutout.repetitive_spacing";
+pub const END_SPACING_KEY: &str = "cutout.end_spacing";
+pub const EVERY_KEY: &str = "cutout.drill_every_n_th_hole";
+pub const ALWAYS_KEY: &str = "cutout.always_make";
+pub const ITEM_POSITION_KEY: &str = "cutout.internal_position_in_drilling_pattern";
+pub const ITEMS: Rows = Rows {
+    class: ITEM_CLASS,
+    position: ITEM_POSITION_KEY,
+};
+
+/// A part variant's reference to a pattern (FDEF-079, PART-027 Manufacturing tab).
+pub const REF_CLASS: &str = "part_drilling_pattern_ref";
+pub const REF_PREFIX: &str = "drill_ref.";
+pub const REF_NAME_KEY: &str = "drill_ref.name_drilling_pattern";
+pub const REF_X_KEY: &str = "drill_ref.offset_x_direction_drilling_pattern";
+pub const REF_Y_KEY: &str = "drill_ref.offset_y_direction_drilling_pattern";
+pub const REF_POSITION_KEY: &str = "drill_ref.position";
+pub const REFS: Rows = Rows {
+    class: REF_CLASS,
+    position: REF_POSITION_KEY,
+};
+
+crate::format::choice_enum!(
+    /// A cut-out's drill type (PART-027, P3D-019).
+    DrillType {
+        Drill = 0 => "Drill hole",
+        Thread = 1 => "Threaded hole",
+        Rectangle = 2 => "Rectangle",
+        Slot = 3 => "Slotted hole",
+        Hexagon = 4 => "Hexagon",
+        Octagon = 5 => "Octagon",
+        Outline = 6 => "User-defined outline",
+    }
+);
+
+crate::format::choice_enum!(
+    /// A rectangle's subtype (PART-027).
+    Subtype {
+        Square = 0 => "Square",
+        Chamfered = 1 => "Chamfered",
+        Rounded = 2 => "Rounded",
+    }
+);
+
+use crate::format::Choice;
+
+impl DrillType {
+    /// What its dimensions mean, in order (ADR-0138).
+    pub fn dimensions(self) -> &'static [&'static str] {
+        match self {
+            DrillType::Drill | DrillType::Thread => &["Diameter"],
+            DrillType::Rectangle => &["Width", "Height", "Radius / chamfer"],
+            DrillType::Slot => &["Length", "Height"],
+            DrillType::Hexagon | DrillType::Octagon => &["Edge length"],
+            DrillType::Outline => &[],
+        }
+    }
+
+    /// Whether it may be turned (P3D-019: not drill and thread holes).
+    pub fn turns(self) -> bool {
+        !matches!(self, DrillType::Drill | DrillType::Thread)
+    }
+}
+
+/// One cut-out with its geometry (ADR-0138).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cutout {
+    pub kind: DrillType,
+    pub subtype: Subtype,
+    /// Centre (or a user outline's origin), mm.
+    pub at: (f64, f64),
+    pub angle: f64,
+    pub dimensions: [f64; 3],
+    pub outline: String,
+    pub always: bool,
+}
+
+impl Cutout {
+    /// The checks P3D-019 asks of a cut-out's dimensions.
+    pub fn check(&self) -> Result<(), String> {
+        let n = self.kind.dimensions().len();
+        if self.dimensions[..n.min(2)].iter().any(|d| *d <= 0.0) {
+            return Err(format!(
+                "Enter the {} of the {}",
+                self.kind.dimensions().join(" and ").to_lowercase(),
+                self.kind.name().to_lowercase()
+            ));
+        }
+        if self.kind == DrillType::Slot && self.dimensions[0] <= self.dimensions[1] {
+            return Err("A slotted hole's length must exceed its height".into());
+        }
+        if self.kind == DrillType::Outline && self.outline.trim().is_empty() {
+            return Err("Choose the outline file".into());
+        }
+        if !self.kind.turns() && self.angle != 0.0 {
+            return Err("Drill and threaded holes are not turned".into());
+        }
+        Ok(())
+    }
+}
+
+fn dec(o: &Object, k: &str) -> f64 {
+    match o.get(k) {
+        Some(Value::Dec(x) | Value::Coord(x)) => *x,
+        Some(Value::Int(i)) => *i as f64,
+        _ => 0.0,
+    }
+}
+
+fn int(o: &Object, k: &str) -> i64 {
+    o.get(k).and_then(Value::as_int).unwrap_or(0)
+}
+
+fn flag(o: &Object, k: &str) -> bool {
+    matches!(o.get(k), Some(Value::Bool(true)))
+}
+
+/// The pattern named `name` (as projects find connection point patterns).
+pub fn pattern<'a>(doc: &'a Document, name: &str) -> Option<&'a Object> {
+    doc.of_class(PATTERN_CLASS)
+        .find(|o| !name.is_empty() && o.text(NAME_KEY).eq_ignore_ascii_case(name.trim()))
+}
+
+/// A new pattern named New(n) under `root` (PART-027: the parts database's records).
+pub fn new_pattern(doc: &Document, root: ObjectId) -> (ObjectId, Change) {
+    let name = (1..)
+        .map(|n| format!("New({n})"))
+        .find(|n| pattern(doc, n).is_none())
+        .expect("a free name");
+    let mut o = Object::new(PATTERN_CLASS);
+    o.parent = Some(root);
+    o.props.insert_raw(NAME_KEY, 0, Value::Text(name));
+    (o.id, Change::Insert(o))
+}
+
+/// A pattern item row's cut-out and repetition: spacing, end spacing and every n-th.
+fn item_of(o: &Object) -> (Cutout, f64, f64, i64) {
+    (
+        Cutout {
+            kind: DrillType::from_code(int(o, DRILL_TYPE_KEY)),
+            subtype: Subtype::from_code(int(o, SUBTYPE_KEY)),
+            at: (dec(o, X_KEY), dec(o, Y_KEY)),
+            angle: dec(o, ANGLE_KEY),
+            dimensions: DIMENSION_KEYS.map(|k| dec(o, k)),
+            outline: o.text(OUTLINE_KEY).to_string(),
+            always: flag(o, ALWAYS_KEY),
+        },
+        dec(o, SPACING_KEY),
+        dec(o, END_SPACING_KEY),
+        int(o, EVERY_KEY),
+    )
+}
+
+/// The cut-outs pattern `pattern` gives an item at `offset` (PART-027): each item's first
+/// position and, on a length-variable item `length` long, its repetitions every spacing
+/// while at least the end spacing before the end, of which every n-th is kept.
+pub fn holes(
+    doc: &Document,
+    pattern: &Object,
+    offset: (f64, f64),
+    length: Option<f64>,
+) -> Vec<Cutout> {
+    let mut out = Vec::new();
+    for row in ITEMS.of(doc, pattern.id) {
+        let (c, spacing, end, every) = item_of(row);
+        let first = Cutout {
+            at: (c.at.0 + offset.0, c.at.1 + offset.1),
+            ..c
+        };
+        let Some(length) = length.filter(|_| spacing > 0.0) else {
+            out.push(first);
+            continue;
+        };
+        let every = every.max(1) as usize;
+        let mut k = 0usize;
+        loop {
+            let x = first.at.0 + spacing * k as f64;
+            if x > length - end + 1e-9 {
+                break;
+            }
+            if k.is_multiple_of(every) {
+                out.push(Cutout {
+                    at: (x, first.at.1),
+                    ..first.clone()
+                });
+            }
+            k += 1;
+        }
+    }
+    out
+}
+
+/// The cut-outs of part variant `part` on an item of `length` (length-variable items):
+/// every Manufacturing tab row's pattern at its offset (PART-027).
+pub fn part_holes(doc: &Document, part: &Object, length: Option<f64>) -> Vec<Cutout> {
+    REFS.of(doc, part.id)
+        .into_iter()
+        .filter_map(|r| {
+            let p = pattern(doc, r.text(REF_NAME_KEY))?;
+            Some(holes(
+                doc,
+                p,
+                (dec(r, REF_X_KEY), dec(r, REF_Y_KEY)),
+                length,
+            ))
+        })
+        .flatten()
+        .collect()
+}
+
+// --- Cut-outs in layout spaces (P3D-019) -------------------------------------------------
+
+/// A cut-out placed on a mounting surface (P3D-019).
+pub const CUTOUT_CLASS: &str = "cutout3d";
+/// Its data, as `type,subtype,x,y,angle,d1,d2,d3,thickness`, and a user outline's name.
+pub const CUTOUT_KEY: &str = "cutout3d_data";
+pub const CUTOUT_OUTLINE_KEY: &str = "cutout3d_outline";
+/// On a locked area: a restricted cut-out area (P3D-021).
+pub const RESTRICTED_KEY: &str = "locked_area3d_cutout";
+
+/// The thickness of the item `surface` belongs to, for NC use: its panel size's depth.
+fn thickness(doc: &Document, surface: &Object) -> f64 {
+    surface
+        .parent
+        .and_then(|i| doc.get(i))
+        .and_then(crate::mechanics3d::panel_size)
+        .map_or(0.0, |(_, _, t)| t)
+}
+
+/// A cut-out `c` on mounting surface `surface` (P3D-019): refused off a mounting surface,
+/// with invalid dimensions, or inside a restricted cut-out area.
+pub fn insert(doc: &Document, surface: &Object, c: &Cutout) -> Result<Object, String> {
+    if lg::kind(surface) != Some(Kind::MountingSurface) {
+        return Err("Insert cut-outs on a mounting surface".into());
+    }
+    c.check()?;
+    if restricted(doc, surface.id, c.at) {
+        return Err("Cut-outs cannot be placed in a restricted cut-out area".into());
+    }
+    let mut o = Object::new(CUTOUT_CLASS);
+    o.parent = Some(surface.id);
+    let [d1, d2, d3] = c.dimensions;
+    o.props.insert_raw(
+        CUTOUT_KEY,
+        0,
+        Value::Text(format!(
+            "{},{},{},{},{},{d1},{d2},{d3},{}",
+            c.kind.code(),
+            c.subtype.code(),
+            c.at.0,
+            c.at.1,
+            c.angle,
+            thickness(doc, surface)
+        )),
+    );
+    if c.kind == DrillType::Outline {
+        o.props
+            .insert_raw(CUTOUT_OUTLINE_KEY, 0, Value::Text(c.outline.trim().into()));
+    }
+    Ok(o)
+}
+
+/// The cut-out object `o` holds, with the item thickness.
+pub fn cutout_of(o: &Object) -> Option<(Cutout, f64)> {
+    let v: Vec<f64> = o
+        .text(CUTOUT_KEY)
+        .split(',')
+        .filter_map(|x| x.trim().parse().ok())
+        .collect();
+    let [kind, sub, x, y, angle, d1, d2, d3, t] = <[f64; 9]>::try_from(v).ok()?;
+    Some((
+        Cutout {
+            kind: DrillType::from_code(kind as i64),
+            subtype: Subtype::from_code(sub as i64),
+            at: (x, y),
+            angle,
+            dimensions: [d1, d2, d3],
+            outline: o.text(CUTOUT_OUTLINE_KEY).to_string(),
+            always: false,
+        },
+        t,
+    ))
+}
+
+/// From drilling pattern (P3D-019): one cut-out per hole of pattern `pattern` with its
+/// origin at `at` on `surface`, each an object of its own.
+pub fn insert_pattern(
+    doc: &Document,
+    surface: &Object,
+    pattern: &Object,
+    at: (f64, f64),
+) -> Result<Vec<Change>, String> {
+    let holes = holes(doc, pattern, at, None);
+    if holes.is_empty() {
+        return Err("The drilling pattern has no cut-outs".into());
+    }
+    holes
+        .iter()
+        .map(|h| insert(doc, surface, h).map(Change::Insert))
+        .collect()
+}
+
+/// A restricted cut-out area of `w` × `h` at `(x, y)` on `surface` (P3D-021).
+pub fn restricted_area(surface: &Object, x: f64, y: f64, w: f64, h: f64) -> Result<Object, String> {
+    let mut o = crate::collision3d::locked_area(surface, x, y, w, h)?;
+    o.props.insert_raw(RESTRICTED_KEY, 0, Value::Bool(true));
+    Ok(o)
+}
+
+/// The rectangle of locked area `o` on its surface: position and size.
+pub(crate) fn rect(o: &Object) -> Option<[f64; 4]> {
+    let v: Vec<f64> = o
+        .text(crate::collision3d::LOCKED_KEY)
+        .split(',')
+        .filter_map(|p| p.trim().parse().ok())
+        .collect();
+    <[f64; 4]>::try_from(v).ok()
+}
+
+/// The restricted cut-out areas acting on `surface`, in its coordinates: its own and those
+/// of the other mounting surfaces of the same item, mirrored through it (P3D-021: they pass
+/// through the whole item).
+fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
+    let Some(s) = doc.get(surface) else {
+        return Vec::new();
+    };
+    let to_local = p3::placement(s).inverse();
+    let siblings: Vec<&Object> = match s.parent {
+        Some(item) => lg::of_item(doc, item)
+            .into_iter()
+            .filter(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .collect(),
+        None => vec![s],
+    };
+    let mut out = Vec::new();
+    for other in siblings {
+        let from = p3::placement(other);
+        for a in doc
+            .children(other.id)
+            .filter(|o| o.class == crate::collision3d::LOCKED_CLASS && flag(o, RESTRICTED_KEY))
+            .filter_map(rect)
+        {
+            let [x, y, w, h] = a;
+            // The rectangle's corners in this surface's plane.
+            let corners: Vec<(f64, f64)> = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)]
+                .iter()
+                .map(|(u, v)| {
+                    let p = to_local.apply(from.apply(v3(*u, *v, 0.0)));
+                    (p.x, p.y)
+                })
+                .collect();
+            let (x0, x1) = corners
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.0), b.max(c.0)));
+            let (y0, y1) = corners
+                .iter()
+                .fold((f64::MAX, f64::MIN), |(a, b), c| (a.min(c.1), b.max(c.1)));
+            out.push([x0, y0, x1 - x0, y1 - y0]);
+        }
+    }
+    out
+}
+
+/// Whether `at` on `surface` lies in a restricted cut-out area (P3D-021).
+pub fn restricted(doc: &Document, surface: ObjectId, at: (f64, f64)) -> bool {
+    restricted_rects(doc, surface)
+        .iter()
+        .any(|[x, y, w, h]| at.0 >= *x && at.0 <= x + w && at.1 >= *y && at.1 <= y + h)
+}
+
+// --- Holes of a surface (P3D-011) --------------------------------------------------------
+
+/// One hole of a mounting surface: the cut-out in surface coordinates and the item it
+/// comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SurfaceHole {
+    pub item: ObjectId,
+    pub cutout: Cutout,
+}
+
+/// The part variant of item `o`: its first part reference's stored part.
+pub fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
+    let r = crate::part_reference::references(doc, o.id)
+        .into_iter()
+        .next()?;
+    crate::part_reference::stored(
+        doc,
+        r.text(crate::part_reference::NUMBER_KEY),
+        r.text(crate::part_reference::VARIANT_KEY),
+    )
+}
+
+/// The pattern holes of mounting surface `surface` (P3D-011, ADR-0138): every hole of the
+/// items mounted on it, and the *always make* holes of items mounted on those, in surface
+/// coordinates, without those in restricted cut-out areas.
+pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
+    let to_local = p3::world(doc, surface).inverse();
+    let mut out = Vec::new();
+    let mut stack: Vec<(ObjectId, bool)> = crate::collision3d::items_on(doc, surface)
+        .into_iter()
+        .map(|i| (i, true))
+        .collect();
+    while let Some((id, direct)) = stack.pop() {
+        let Some(item) = doc.get(id) else { continue };
+        let length = crate::mechanics3d::length_kind(item)
+            .map(|_| dec(item, crate::mechanics3d::LENGTH_KEY));
+        if let Some(part) = part_of(doc, item) {
+            let w = p3::world(doc, item);
+            for c in part_holes(doc, part, length) {
+                if !direct && !c.always {
+                    continue;
+                }
+                let p = to_local.apply(w.apply(v3(c.at.0, c.at.1, 0.0)));
+                let at = (p.x, p.y);
+                if restricted(doc, surface.id, at) {
+                    continue;
+                }
+                out.push(SurfaceHole {
+                    item: id,
+                    cutout: Cutout { at, ..c },
+                });
+            }
+        }
+        stack.extend(
+            doc.children(id)
+                .filter(|c| p3::is_item(c))
+                .map(|c| (c.id, false)),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Session;
+    use crate::props::{PropertyRegistry, class};
+
+    fn pattern_doc(rows: &[&[(&str, Value)]]) -> (Document, ObjectId) {
+        let mut doc = Document::new();
+        let mut p = Object::new(PATTERN_CLASS);
+        p.props.insert_raw(NAME_KEY, 0, Value::Text("DUCT".into()));
+        let pid = p.id;
+        doc.insert(p);
+        for values in rows {
+            let (_, c) = ITEMS.add(&doc, pid, values);
+            if let Change::Insert(o) = c {
+                doc.insert(o);
+            }
+        }
+        (doc, pid)
+    }
+
+    #[test]
+    fn every_fourth_hole_of_a_duct_pattern() {
+        // PART-027 AC: n = 4 on a duct gives every fourth hole.
+        let (doc, p) = pattern_doc(&[&[
+            (DRILL_TYPE_KEY, Value::Int(DrillType::Drill.code())),
+            (X_KEY, Value::Dec(25.0)),
+            (Y_KEY, Value::Dec(20.0)),
+            (DIMENSION_KEYS[0], Value::Dec(5.0)),
+            (SPACING_KEY, Value::Dec(50.0)),
+            (END_SPACING_KEY, Value::Dec(25.0)),
+            (EVERY_KEY, Value::Int(4)),
+        ]]);
+        let pattern = doc.get(p).unwrap();
+        // 1000 mm: holes at 25, 75 … 975 (20 positions); every fourth: 25, 225, 425, 625, 825.
+        let xs: Vec<f64> = holes(&doc, pattern, (0.0, 0.0), Some(1000.0))
+            .iter()
+            .map(|h| h.at.0)
+            .collect();
+        assert_eq!(xs, [25.0, 225.0, 425.0, 625.0, 825.0]);
+        // A fixed item: the first position only, offset.
+        let fixed = holes(&doc, pattern, (10.0, 5.0), None);
+        assert_eq!(fixed.len(), 1);
+        assert_eq!(fixed[0].at, (35.0, 25.0));
+    }
+
+    #[test]
+    fn cut_out_dimensions_are_checked() {
+        // P3D-019: a slot longer than high; no angle for drill holes; an outline needs a file.
+        let c = |kind, dims: [f64; 3]| Cutout {
+            kind,
+            subtype: Subtype::Square,
+            at: (0.0, 0.0),
+            angle: 0.0,
+            dimensions: dims,
+            outline: String::new(),
+            always: false,
+        };
+        assert!(c(DrillType::Rectangle, [40.0, 20.0, 3.0]).check().is_ok());
+        assert!(c(DrillType::Slot, [10.0, 20.0, 0.0]).check().is_err());
+        assert!(c(DrillType::Drill, [0.0, 0.0, 0.0]).check().is_err());
+        assert!(c(DrillType::Outline, [0.0; 3]).check().is_err());
+        let mut turned = c(DrillType::Drill, [5.0, 0.0, 0.0]);
+        turned.angle = 45.0;
+        assert!(turned.check().is_err());
+    }
+
+    /// A panel with a 400 × 200 device that has a part with a 4-hole pattern.
+    fn panel_with_device() -> (Session, ObjectId, ObjectId, ObjectId) {
+        use crate::mechanics3d as m3;
+        use seized_geom::model3d::{Model, Rigid};
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root)]).unwrap();
+        let (space, c) = crate::layout_space::create(&s.doc, root_id, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        let mut n = 0u32;
+        let mut st = move |_m: &Model| {
+            n += 1;
+            Ok(format!("{n:064x}"))
+        };
+        let (panel, c) = m3::mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &Rigid::IDENTITY,
+            (1000.0, 1000.0, 3.0),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        let surface = lg::of_item(&s.doc, panel)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .unwrap()
+            .id;
+        // The part with its Manufacturing row and the pattern in the project's store.
+        let mut part = Object::new(crate::parts::CLASS);
+        part.props
+            .insert_raw(crate::parts::NUMBER_KEY, 0, Value::Text("DEV-1".into()));
+        let mut store_changes = Vec::new();
+        let store = match crate::part_reference::store(&s.doc) {
+            Some(st) => st.id,
+            None => {
+                let mut st = Object::new(crate::parts::DATABASE_CLASS);
+                st.parent = Some(root_id);
+                let id = st.id;
+                store_changes.push(Change::Insert(st));
+                id
+            }
+        };
+        part.parent = Some(store);
+        let part_id = part.id;
+        store_changes.push(Change::Insert(part));
+        let mut pat = Object::new(PATTERN_CLASS);
+        pat.parent = Some(store);
+        pat.props
+            .insert_raw(NAME_KEY, 0, Value::Text("FOUR".into()));
+        let pat_id = pat.id;
+        store_changes.push(Change::Insert(pat));
+        s.commit_system("store", store_changes).unwrap();
+        let mut ch = Vec::new();
+        let mut scratch = s.doc.clone();
+        for (x, y, always) in [
+            (10.0, 10.0, false),
+            (390.0, 10.0, false),
+            (10.0, 190.0, true),
+            (390.0, 190.0, false),
+        ] {
+            let (_, c) = ITEMS.add(
+                &scratch,
+                pat_id,
+                &[
+                    (DRILL_TYPE_KEY, Value::Int(DrillType::Drill.code())),
+                    (X_KEY, Value::Dec(x)),
+                    (Y_KEY, Value::Dec(y)),
+                    (DIMENSION_KEYS[0], Value::Dec(4.5)),
+                    (ALWAYS_KEY, Value::Bool(always)),
+                ],
+            );
+            crate::compress::apply_to(&mut scratch, &c);
+            ch.push(c);
+        }
+        let (_, r) = REFS.add(
+            &scratch,
+            part_id,
+            &[(REF_NAME_KEY, Value::Text("four".into()))],
+        );
+        ch.push(r);
+        s.commit_system("pattern", ch).unwrap();
+        // The device placed on the panel with the part.
+        let mut f = Object::new(crate::function::CLASS);
+        f.parent = Some(root_id);
+        f.props.insert_raw(
+            crate::identifier::Block::Device.key(),
+            0,
+            Value::Text("K1".into()),
+        );
+        let fid = f.id;
+        s.commit_system("f", vec![Change::Insert(f)]).unwrap();
+        let (_, c) = crate::devices3d::place_devices(
+            &s.doc,
+            s.doc.get(surface).unwrap(),
+            (100.0, 100.0),
+            &[crate::devices3d::ToPlace {
+                function: fid,
+                size: (400.0, 200.0, 60.0),
+            }],
+            (0.0, m3::DistanceReference::Edges),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("place", c).unwrap();
+        let item = crate::collision3d::items_on(&s.doc, s.doc.get(surface).unwrap())
+            .into_iter()
+            .find(|i| *i != fid)
+            .unwrap();
+        let refs = crate::part_reference::new_references(
+            item,
+            &[crate::part_reference::Row::new("DEV-1", "")],
+        )
+        .unwrap();
+        s.commit_system("part", refs).unwrap();
+        (s, surface, item, pat_id)
+    }
+
+    #[test]
+    fn a_restricted_area_removes_a_device_s_holes_from_the_drilling_view() {
+        // P3D-011: the surface's holes; P3D-021 AC: a restricted cut-out area over the device
+        // hides its holes inside, and refuses cut-outs.
+        let (mut s, surface, _, pat) = panel_with_device();
+        let sf = |s: &Session| s.doc.get(surface).unwrap().clone();
+        let holes = surface_holes(&s.doc, &sf(&s));
+        assert_eq!(holes.len(), 4, "{holes:?}");
+        let xs: Vec<(f64, f64)> = holes
+            .iter()
+            .map(|h| ((h.cutout.at.0).round(), (h.cutout.at.1).round()))
+            .collect();
+        assert!(xs.contains(&(110.0, 110.0)), "{xs:?}");
+        // The left half of the device restricted.
+        let area = restricted_area(&sf(&s), 100.0, 100.0, 150.0, 200.0).unwrap();
+        s.commit("area", vec![Change::Insert(area)]).unwrap();
+        let holes = surface_holes(&s.doc, &sf(&s));
+        assert_eq!(holes.len(), 2, "{holes:?}");
+        // Cut-outs: not into the area; elsewhere a rounded rectangle 40 × 20, radius 3, under
+        // its surface.
+        let rounded = Cutout {
+            kind: DrillType::Rectangle,
+            subtype: Subtype::Rounded,
+            at: (600.0, 600.0),
+            angle: 0.0,
+            dimensions: [40.0, 20.0, 3.0],
+            outline: String::new(),
+            always: false,
+        };
+        let refused = insert(
+            &s.doc,
+            &sf(&s),
+            &Cutout {
+                at: (120.0, 120.0),
+                ..rounded.clone()
+            },
+        );
+        assert!(refused.unwrap_err().contains("restricted"));
+        let o = insert(&s.doc, &sf(&s), &rounded).unwrap();
+        let id = o.id;
+        s.commit("cutout", vec![Change::Insert(o)]).unwrap();
+        let placed = s.doc.get(id).unwrap();
+        assert_eq!(placed.parent, Some(surface));
+        let (c, t) = cutout_of(placed).unwrap();
+        assert_eq!(
+            (c.kind, c.subtype, c.dimensions),
+            (DrillType::Rectangle, Subtype::Rounded, [40.0, 20.0, 3.0])
+        );
+        assert_eq!(t, 3.0);
+        // From drilling pattern: four separate cut-outs.
+        let ch = insert_pattern(&s.doc, &sf(&s), s.doc.get(pat).unwrap(), (500.0, 300.0)).unwrap();
+        assert_eq!(ch.len(), 4);
+    }
+}

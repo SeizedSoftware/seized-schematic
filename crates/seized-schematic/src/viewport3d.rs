@@ -1,0 +1,907 @@
+//! The 3D viewport widget (T8.1, ADR-0118; spec P3D-008, P3D-009, GED-050, UI-051, UI-013):
+//! navigation by mouse, the navigation cube, viewpoints with and without animation, and the
+//! viewport's status bar. The GPU side is [`crate::render3d`].
+
+use std::sync::Arc;
+
+use eframe::egui;
+use seized_core::settings::Settings;
+use seized_core::view3d_settings as vs;
+use seized_geom::drawn::Placed;
+use seized_geom::view3d::{
+    Animation, Camera, Mesh, View, Viewpoint, basis, cube_region, cube_view, quarter_turn, v3,
+};
+
+use crate::i18n::I18n;
+use crate::render3d::{Frame3d, Scene};
+
+/// The mouse buttons the viewport navigates with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Middle,
+}
+
+/// A navigation input, as the widget reads it from egui (so it is tested without one).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gesture {
+    Drag {
+        button: Button,
+        shift: bool,
+        dx: f64,
+        dy: f64,
+    },
+    /// Wheel notches (positive in) at a cursor, pixels from the viewport's centre.
+    Scroll { cursor: (f64, f64), steps: f64 },
+}
+
+/// A viewport's state.
+#[derive(Debug)]
+pub struct Viewport3d {
+    pub camera: Camera,
+    pub animation: Option<Animation>,
+    /// The status bar's "rotate viewing angle" mode: a left drag orbits (P3D-008).
+    pub rotate_mode: bool,
+    pub scene: Arc<Scene>,
+    /// The layout space shown (ADR-0119); none: the view is empty.
+    pub layout_space: Option<seized_core::object::ObjectId>,
+    /// The camera was fitted to the scene once it had a size.
+    fitted: bool,
+    /// The view's size in pixels in the last frame (HPRJ-050: an image shows what it showed).
+    pub size_px: (u32, u32),
+    /// Whether the mouse was over the view in the last frame (HPRJ-066: F2 to F9 apply a
+    /// harness document's views only then, so the page editor keeps F2).
+    pub hovered: bool,
+    /// A box to zoom to at the next frame (HPRJ-067: Zoom to).
+    zoom_request: Option<(seized_geom::view3d::Vec3, seized_geom::view3d::Vec3)>,
+    /// What the scene's items were built from: each item's model hash and world transform
+    /// (ADR-0120), so the scene is rebuilt only when they change.
+    items_key: Vec<ItemKey>,
+    /// The mounting aids are shown (P3D-033).
+    pub show_aids: bool,
+    /// Connection point designations and directions shown (RTE-012).
+    pub show_points: bool,
+    /// The routing path network shown (RTE-013).
+    pub show_network: bool,
+    /// The open layout space's routing network is outdated (UI-012~, ADR-0121).
+    pub network_outdated: bool,
+    /// Routing path network tracking from this duct or path (RTE-020).
+    pub tracking: Option<seized_core::object::ObjectId>,
+    /// The items the last refused command would have made collide (P3D-037).
+    pub collisions: Vec<seized_core::object::ObjectId>,
+    /// Ducts coloured by their fill capacity (RTE-026).
+    pub show_fill: bool,
+    /// Mounting clearances count as part of their items in the collision check (P3D-038).
+    pub clearances: bool,
+    /// The drilling view (P3D-011): placements at 50 % transparency, holes shown.
+    pub drilling_view: bool,
+    /// The power dissipation density view (MFG-041).
+    pub power_density: bool,
+    /// The navigation cube turns to the nearest orientation, Shift to the exact one
+    /// (HPRJ-024: harness documents).
+    pub nearest_cube: bool,
+    /// The last click on the scene, until a document's selection takes it (HPRJ-080).
+    pub clicked: Option<Click>,
+}
+
+/// A click on the 3D scene: the ray under the pointer and the modifiers held.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Click {
+    pub origin: seized_geom::view3d::Vec3,
+    pub dir: seized_geom::view3d::Vec3,
+    pub ctrl: bool,
+    pub alt: bool,
+    /// Where on the screen, for a list popup.
+    pub screen: egui::Pos2,
+}
+
+/// How an item is drawn: plain, selected, or colliding (P3D-037).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Highlight {
+    None,
+    Selected,
+    Colliding,
+    /// Fill capacity (RTE-026): a duct's state while fill capacity is shown.
+    Fill(seized_core::route_control3d::FillState),
+}
+
+/// An item as the scene draws it: model hash, world transform and highlight.
+pub type ItemKey = (String, [u64; 7], Highlight);
+
+/// The key of mesh `m` drawn as-is (no stored model behind it): its positions' hash, its
+/// triangle count and its colour, so the scene is rebuilt when any of them changes.
+pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in &m.positions {
+        [p.x, p.y, p.z].map(f64::to_bits).hash(&mut h);
+    }
+    m.color.map(f32::to_bits).hash(&mut h);
+    for c in &m.vertex_colors {
+        c.map(f32::to_bits).hash(&mut h);
+    }
+    (
+        tag.to_string(),
+        [h.finish(), m.triangles.len() as u64, 0, 0, 0, 0, 0],
+        Highlight::None,
+    )
+}
+
+/// The key of an item drawn with model `hash` at `t`.
+pub fn item_key(hash: &str, t: &seized_geom::model3d::Rigid, selected: Highlight) -> ItemKey {
+    let q = t.rotation;
+    let v = t.translation;
+    (
+        hash.to_string(),
+        [v.x, v.y, v.z, q.w, q.x, q.y, q.z].map(f64::to_bits),
+        selected,
+    )
+}
+
+impl Default for Viewport3d {
+    fn default() -> Self {
+        Viewport3d {
+            camera: Camera::default(),
+            animation: None,
+            rotate_mode: false,
+            scene: Arc::new(Scene::default()),
+            layout_space: None,
+            fitted: false,
+            size_px: (1280, 800),
+            zoom_request: None,
+            hovered: false,
+            items_key: Vec::new(),
+            show_aids: false,
+            show_points: false,
+            show_network: false,
+            network_outdated: false,
+            tracking: None,
+            collisions: Vec::new(),
+            show_fill: false,
+            clearances: false,
+            drilling_view: false,
+            power_density: false,
+            nearest_cube: false,
+            clicked: None,
+        }
+    }
+}
+
+/// How long the drawn axes are, and how thick (mm).
+const AXIS_LENGTH: f64 = 500.0;
+const AXIS_THICKNESS: f64 = 4.0;
+
+/// The coordinate axes from the origin (P3D-001, GED-003): X red, Y green, Z blue.
+pub fn axes() -> Vec<Mesh> {
+    let t = AXIS_THICKNESS / 2.0;
+    vec![
+        Mesh::cuboid(
+            v3(0.0, -t, -t),
+            v3(AXIS_LENGTH, t, t),
+            [0.86, 0.2, 0.18, 1.0],
+        ),
+        Mesh::cuboid(
+            v3(-t, 0.0, -t),
+            v3(t, AXIS_LENGTH, t),
+            [0.2, 0.68, 0.25, 1.0],
+        ),
+        Mesh::cuboid(
+            v3(-t, -t, 0.0),
+            v3(t, t, AXIS_LENGTH),
+            [0.2, 0.4, 0.88, 1.0],
+        ),
+    ]
+}
+
+/// Wheel scroll points per zoom step.
+const SCROLL_PER_STEP: f64 = 50.0;
+
+impl Viewport3d {
+    /// Applies a navigation input (P3D-008, GED-050): the middle button pans and Shift
+    /// rotates, or the other way round when `middle_rotates`; a left drag orbits in the
+    /// rotate viewing angle mode; the wheel zooms about the cursor.
+    pub fn gesture(&mut self, g: Gesture, middle_rotates: bool) {
+        match g {
+            Gesture::Drag {
+                button,
+                shift,
+                dx,
+                dy,
+            } => {
+                let orbit = match button {
+                    Button::Middle => middle_rotates != shift,
+                    Button::Left if self.rotate_mode => true,
+                    Button::Left => return,
+                };
+                // Navigating by hand ends a running viewpoint change.
+                self.animation = None;
+                if orbit {
+                    self.camera.orbit(dx, dy);
+                } else {
+                    self.camera.pan(dx, dy);
+                }
+            }
+            Gesture::Scroll { cursor, steps } => self.camera.zoom_at(cursor, steps),
+        }
+    }
+
+    /// Changes the view (P3D-008): animated when the user wants it, else at once.
+    pub fn go_to(&mut self, view: View, animate: bool) {
+        if animate && view != self.camera.view {
+            self.animation = Some(Animation::new(self.camera.view, view));
+        } else {
+            self.animation = None;
+            self.camera.view = view;
+        }
+    }
+
+    /// Shows layout space `id` (P3D-001): its axes, from the isometric default view; the
+    /// camera is fitted anew.
+    pub fn open(&mut self, id: seized_core::object::ObjectId) {
+        let revision = self.scene.revision + 1;
+        self.scene = Arc::new(Scene::new(axes(), Vec::new(), revision));
+        self.layout_space = Some(id);
+        self.items_key.clear();
+        self.camera.view = Viewpoint::SouthWest.view();
+        self.animation = None;
+        self.fitted = false;
+    }
+
+    /// Fit (HPRJ-067): the camera takes in the whole scene at the next frame.
+    pub fn fit_all(&mut self) {
+        self.fitted = false;
+    }
+
+    /// Zoom to (HPRJ-067): the camera takes in box `lo..hi` at the next frame.
+    pub fn zoom_to(&mut self, lo: seized_geom::view3d::Vec3, hi: seized_geom::view3d::Vec3) {
+        self.zoom_request = Some((lo, hi));
+    }
+
+    /// Whether the scene was built from items `key`.
+    pub fn shows(&self, key: &[ItemKey]) -> bool {
+        self.items_key == key
+    }
+
+    /// The open layout space's part models and other meshes, built from `key` (ADR-0120),
+    /// drawn with the axes. The camera keeps its view.
+    pub fn set_items(&mut self, key: Vec<ItemKey>, meshes: Vec<Mesh>, models: Vec<Placed>) {
+        let revision = self.scene.revision + 1;
+        let mut all = axes();
+        all.extend(meshes);
+        self.scene = Arc::new(Scene::new(all, models, revision));
+        self.items_key = key;
+    }
+
+    /// Shows nothing (the layout space is gone or the project closed).
+    pub fn close(&mut self) {
+        let revision = self.scene.revision + 1;
+        self.scene = Arc::new(Scene::new(Vec::new(), Vec::new(), revision));
+        self.layout_space = None;
+        self.items_key.clear();
+    }
+
+    /// Advances a running animation by `dt` seconds; whether it still runs.
+    pub fn tick(&mut self, dt: f64) -> bool {
+        let Some(a) = self.animation.as_mut() else {
+            return false;
+        };
+        let (view, done) = a.step(dt);
+        self.camera.view = view;
+        if done {
+            self.animation = None;
+        }
+        !done
+    }
+
+    /// What the renderer draws of the view as it stands.
+    pub fn frame(
+        &self,
+        key: egui::Id,
+        size_px: [u32; 2],
+        samples: u32,
+        background: [[f32; 4]; 2],
+    ) -> Frame3d {
+        Frame3d {
+            key,
+            size_px,
+            samples,
+            camera: self.camera,
+            depth: self.depth(),
+            background,
+            scene: self.scene.clone(),
+        }
+    }
+
+    /// Half the depth range the renderer maps: the scene's extent about the target, with room.
+    fn depth(&self) -> f64 {
+        self.scene.bounds.map_or(1000.0, |(lo, hi)| {
+            let centre = (lo + hi) * 0.5;
+            ((hi - lo).length() + (centre - self.camera.target).length()) * 1.5 + 1.0
+        })
+    }
+}
+
+/// `#rrggbb` as RGBA 0..1; grey when it does not read.
+pub fn parse_color(text: &str) -> [f32; 4] {
+    let t = text.trim().trim_start_matches('#');
+    let byte = |i: usize| {
+        t.get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .map_or(0.5, |b| f32::from(b) / 255.0)
+    };
+    if t.len() == 6 {
+        [byte(0), byte(2), byte(4), 1.0]
+    } else {
+        [0.5, 0.5, 0.5, 1.0]
+    }
+}
+
+/// The background's top and bottom colour (P3D-008): a gradient when they differ.
+pub fn background(s: &Settings) -> [[f32; 4]; 2] {
+    [
+        parse_color(&s.text(vs::BACKGROUND_1_SETTING)),
+        parse_color(&s.text(vs::BACKGROUND_2_SETTING)),
+    ]
+}
+
+/// The home view (P3D-009).
+pub fn home_view(s: &Settings) -> View {
+    Viewpoint::from_code(&s.text(vs::HOME_VIEW_SETTING))
+        .unwrap_or_default()
+        .view()
+}
+
+/// The axis colour of a cube face (P3D-009: red X, green Y, blue Z), shaded.
+fn face_color(axis: usize, light: f32) -> egui::Color32 {
+    let base = [
+        [200.0, 70.0, 60.0],
+        [70.0, 170.0, 80.0],
+        [70.0, 110.0, 210.0],
+    ][axis];
+    let k = 0.55 + 0.45 * light;
+    egui::Color32::from_rgb(
+        (base[0] * k) as u8,
+        (base[1] * k) as u8,
+        (base[2] * k) as u8,
+    )
+}
+
+/// Draws the navigation cube into `rect` and returns the region clicked, if any (P3D-009).
+fn cube(ui: &mut egui::Ui, rect: egui::Rect, view: View) -> Option<[i8; 3]> {
+    let resp = ui.interact(
+        rect,
+        ui.scope_id().with("view3d_cube"),
+        egui::Sense::click(),
+    );
+    let (right, up, forward) = basis(view);
+    let half = f64::from(rect.width()) * 0.3;
+    let centre = rect.center();
+    let to_screen = |p: seized_geom::view3d::Vec3| {
+        egui::pos2(
+            centre.x + (p.dot(right) * half) as f32,
+            centre.y - (p.dot(up) * half) as f32,
+        )
+    };
+    let painter = ui.painter_at(rect);
+    for axis in 0..3 {
+        for sign in [-1.0, 1.0] {
+            let mut n = [0.0; 3];
+            n[axis] = sign;
+            let normal = v3(n[0], n[1], n[2]);
+            let facing = -normal.dot(forward);
+            if facing <= 1e-6 {
+                continue;
+            }
+            // The face's corners, in order around it.
+            let (a, b) = ((axis + 1) % 3, (axis + 2) % 3);
+            let corners: Vec<egui::Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                .into_iter()
+                .map(|(u, w)| {
+                    let mut p = n;
+                    p[a] = u;
+                    p[b] = w;
+                    to_screen(v3(p[0], p[1], p[2]))
+                })
+                .collect();
+            painter.add(egui::Shape::convex_polygon(
+                corners,
+                face_color(axis, facing as f32),
+                egui::Stroke::new(1.0, egui::Color32::from_gray(40)),
+            ));
+        }
+    }
+    let p = resp.interact_pointer_pos().filter(|_| resp.clicked())?;
+    cube_region(
+        view,
+        (
+            f64::from(p.x - centre.x) / half,
+            f64::from(p.y - centre.y) / half,
+        ),
+    )
+}
+
+impl Viewport3d {
+    /// The viewport with its cube and status bar, filling `ui`.
+    pub fn ui(&mut self, ui: &mut egui::Ui, settings: &Settings, i: &I18n) {
+        let animate = settings.bool(vs::ANIMATE_SETTING);
+        let bar_height = ui.spacing().interact_size.y + 6.0;
+        let avail = ui.available_size();
+        let (rect, resp) = ui.allocate_exact_size(
+            egui::vec2(avail.x, (avail.y - bar_height).max(40.0)),
+            egui::Sense::click_and_drag(),
+        );
+        let ppp = f64::from(ui.ctx().pixels_per_point());
+        let size = (
+            f64::from(rect.width()) * ppp,
+            f64::from(rect.height()) * ppp,
+        );
+        self.size_px = (
+            size.0.round().max(1.0) as u32,
+            size.1.round().max(1.0) as u32,
+        );
+        if !self.fitted
+            && let Some((lo, hi)) = self.scene.bounds
+        {
+            self.camera.fit(lo, hi, size);
+            self.fitted = true;
+        }
+        if let Some((lo, hi)) = self.zoom_request.take() {
+            self.camera.fit(lo, hi, size);
+        }
+        // HPRJ-067: the predefined views on the number keys while the mouse is over the
+        // view: 7 top, 1 front, 3 right, with Ctrl the opposite side, 5 or 0 isometric.
+        self.hovered = resp.hovered();
+        if resp.hovered() && !ui.ctx().egui_wants_keyboard_input() {
+            let key = ui.input(|inp| {
+                let ctrl = inp.modifiers.command;
+                [
+                    (egui::Key::Num7, Viewpoint::Top, Viewpoint::Bottom),
+                    (egui::Key::Num1, Viewpoint::Front, Viewpoint::Rear),
+                    (egui::Key::Num3, Viewpoint::Right, Viewpoint::Left),
+                    (egui::Key::Num5, Viewpoint::SouthWest, Viewpoint::SouthWest),
+                    (egui::Key::Num0, Viewpoint::SouthWest, Viewpoint::SouthWest),
+                ]
+                .into_iter()
+                .find(|(k, _, _)| inp.key_pressed(*k))
+                .map(|(_, plain, with_ctrl)| if ctrl { with_ctrl } else { plain })
+            });
+            if let Some(p) = key {
+                self.go_to(p.view(), animate);
+            }
+        }
+        // Navigation (P3D-008, GED-050): pixels, as the camera counts them.
+        let (delta, shift, scroll, hover) = ui.input(|inp| {
+            (
+                inp.pointer.delta(),
+                inp.modifiers.shift,
+                inp.smooth_scroll_delta.y,
+                inp.pointer.hover_pos(),
+            )
+        });
+        for (button, b) in [
+            (egui::PointerButton::Middle, Button::Middle),
+            (egui::PointerButton::Primary, Button::Left),
+        ] {
+            if resp.dragged_by(button) {
+                self.gesture(
+                    Gesture::Drag {
+                        button: b,
+                        shift,
+                        dx: f64::from(delta.x) * ppp,
+                        dy: f64::from(delta.y) * ppp,
+                    },
+                    vs::middle_rotates(settings),
+                );
+            }
+        }
+        if resp.hovered()
+            && scroll != 0.0
+            && let Some(p) = hover
+        {
+            let c = rect.center();
+            self.gesture(
+                Gesture::Scroll {
+                    cursor: (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp),
+                    steps: f64::from(scroll) / SCROLL_PER_STEP,
+                },
+                false,
+            );
+        }
+        // A click on the scene (HPRJ-080): its ray and modifiers, for the open document's
+        // selection to take.
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            let c = rect.center();
+            let at = (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp);
+            let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+            let (origin, dir) = self.camera.ray(at, self.depth());
+            self.clicked = Some(Click {
+                origin,
+                dir,
+                ctrl,
+                alt,
+                screen: p,
+            });
+        }
+        if self.tick(f64::from(ui.input(|inp| inp.stable_dt))) {
+            ui.ctx().request_repaint();
+        }
+        let frame = self.frame(
+            resp.id,
+            [size.0.round() as u32, size.1.round() as u32],
+            vs::samples(settings),
+            background(settings),
+        );
+        ui.painter()
+            .add(eframe::egui_wgpu::Callback::new_paint_callback(rect, frame));
+        // The status bar below the view first: the overlays placed after it do not move it.
+        if self.layout_space.is_none() {
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                i.tr("Open a layout space in the layout space navigator"),
+                egui::FontId::proportional(16.0),
+                egui::Color32::from_gray(40),
+            );
+        }
+        self.status_bar(ui, i, animate);
+        // The navigation cube with its buttons, top right (P3D-009).
+        if settings.bool(vs::CUBE_VISIBLE_SETTING) {
+            self.cube_ui(ui, rect, settings, i, animate);
+        }
+    }
+
+    fn cube_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        settings: &Settings,
+        i: &I18n,
+        animate: bool,
+    ) {
+        let size = vs::cube_size(settings);
+        let cube_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.right() - size - 8.0, rect.top() + 8.0 + size * 0.25),
+            egui::vec2(size, size),
+        );
+        if let Some(region) = cube(ui, cube_rect, self.camera.view) {
+            // HPRJ-024: in harness documents a click turns to the nearest orientation and
+            // Shift+click to the exact standard one; elsewhere the exact one (P3D-009).
+            let exact = ui.input(|i| i.modifiers.shift) || !self.nearest_cube;
+            let view = if exact {
+                cube_view(region)
+            } else {
+                seized_geom::view3d::nearest_cube_view(self.camera.view, region)
+            };
+            if let Some(view) = view {
+                self.go_to(view, animate);
+            }
+        }
+        // Buttons scale with the cube (P3D-009).
+        let font = egui::FontId::proportional((size / 6.0).max(9.0));
+        let button = |ui: &mut egui::Ui, at: egui::Pos2, text: &str, tip: &str| {
+            let width = font.size * 0.7 * text.len().max(1) as f32 + 10.0;
+            let r = egui::Rect::from_center_size(at, egui::vec2(width, font.size + 6.0));
+            ui.put(
+                r,
+                egui::Button::new(egui::RichText::new(text).font(font.clone()))
+                    .small()
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            )
+            .on_hover_text(i.tr(tip))
+            .clicked()
+        };
+        let c = cube_rect.center();
+        let h = size * 0.5;
+        let mut turn = None;
+        if button(
+            ui,
+            egui::pos2(c.x - h * 0.45, cube_rect.top() - size * 0.12),
+            "CCW",
+            "Rotate 90° counter-clockwise",
+        ) {
+            turn = Some((-1, 0, 0));
+        }
+        if button(
+            ui,
+            egui::pos2(c.x + h * 0.45, cube_rect.top() - size * 0.12),
+            "CW",
+            "Rotate 90° clockwise",
+        ) {
+            turn = Some((1, 0, 0));
+        }
+        let orthogonal = Viewpoint::ALL
+            .iter()
+            .any(|v| v.is_orthogonal() && v.view() == self.camera.view);
+        if orthogonal {
+            for (at, text, t) in [
+                (
+                    egui::pos2(c.x, cube_rect.top() + size * 0.04),
+                    "^",
+                    (0, 1, 0),
+                ),
+                (
+                    egui::pos2(c.x, cube_rect.bottom() - size * 0.04),
+                    "v",
+                    (0, -1, 0),
+                ),
+                (
+                    egui::pos2(cube_rect.left() + size * 0.04, c.y),
+                    "<",
+                    (0, 0, 1),
+                ),
+                (
+                    egui::pos2(cube_rect.right() - size * 0.04, c.y),
+                    ">",
+                    (0, 0, -1),
+                ),
+            ] {
+                if button(ui, at, text, "Turn the view by 90°") {
+                    turn = Some(t);
+                }
+            }
+        }
+        if let Some((roll, tilt, around)) = turn {
+            self.go_to(quarter_turn(self.camera.view, roll, tilt, around), animate);
+        }
+        if button(
+            ui,
+            egui::pos2(c.x, cube_rect.bottom() + size * 0.16),
+            "Home",
+            "Home view",
+        ) {
+            self.go_to(home_view(settings), animate);
+        }
+    }
+
+    /// The viewport's status bar (UI-013, P3D-008): the viewing angle, the viewpoints and the
+    /// rotate viewing angle mode.
+    fn status_bar(&mut self, ui: &mut egui::Ui, i: &I18n, animate: bool) {
+        ui.horizontal(|ui| {
+            let v = self.camera.view;
+            ui.label(format!(
+                "{} {:.0}°, {} {:.0}°",
+                i.tr("Azimuth"),
+                v.azimuth,
+                i.tr("Elevation"),
+                v.elevation
+            ));
+            let current = Viewpoint::ALL.into_iter().find(|p| p.view() == v);
+            let mut chosen = None;
+            let l = ui.label(i.tr("Viewpoint"));
+            egui::ComboBox::from_id_salt("view3d_viewpoint")
+                .selected_text(current.map_or_else(
+                    || i.tr("Free view").to_string(),
+                    |p| i.tr(p.label()).to_string(),
+                ))
+                .show_ui(ui, |ui| {
+                    for p in Viewpoint::ALL {
+                        if ui
+                            .selectable_label(current == Some(p), i.tr(p.label()))
+                            .clicked()
+                        {
+                            chosen = Some(p);
+                        }
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            if let Some(p) = chosen {
+                self.go_to(p.view(), animate);
+            }
+            ui.toggle_value(&mut self.rotate_mode, i.tr("Rotate viewing angle"));
+            // UI-012~: the routing network marker.
+            if self.network_outdated {
+                ui.colored_label(
+                    egui::Color32::from_rgb(200, 120, 0),
+                    i.tr("Routing network outdated"),
+                );
+            }
+        });
+    }
+}
+
+/// The viewpoint actions (P3D-008, P3D-009: assignable to shortcuts and the ribbon).
+const VIEWPOINT_ACTIONS: [(&str, Viewpoint); 10] = [
+    ("view3d.top", Viewpoint::Top),
+    ("view3d.bottom", Viewpoint::Bottom),
+    ("view3d.left", Viewpoint::Left),
+    ("view3d.right", Viewpoint::Right),
+    ("view3d.front", Viewpoint::Front),
+    ("view3d.rear", Viewpoint::Rear),
+    ("view3d.sw", Viewpoint::SouthWest),
+    ("view3d.se", Viewpoint::SouthEast),
+    ("view3d.ne", Viewpoint::NorthEast),
+    ("view3d.nw", Viewpoint::NorthWest),
+];
+
+impl crate::state::AppState {
+    /// Changes the 3D view's viewpoint, animated as the user wants (P3D-008).
+    pub fn view3d_go_to(&mut self, view: View) {
+        let animate = self.settings.bool(vs::ANIMATE_SETTING);
+        self.view3d.go_to(view, animate);
+    }
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppState>) {
+    use seized_core::action::ActionDef;
+    use seized_core::value::Value;
+    r.register(
+        ActionDef::new("view.view3d", "3D view", "Show or hide the 3D view"),
+        |s, _| {
+            crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::View3d);
+            Ok(())
+        },
+    );
+    for (id, v) in VIEWPOINT_ACTIONS {
+        r.register(
+            ActionDef::new(id, v.label(), "Look at the 3D view from this viewpoint")
+                .channels(crate::actions::NOT_ON_RIBBON),
+            move |s, _| {
+                s.view3d_go_to(v.view());
+                Ok(())
+            },
+        );
+    }
+    r.register(
+        ActionDef::new(
+            "view3d.home",
+            "Home view",
+            "Go to the home view of the 3D view",
+        )
+        .channels(crate::actions::NOT_ON_RIBBON),
+        |s, _| {
+            let home = home_view(&s.settings);
+            s.view3d_go_to(home);
+            Ok(())
+        },
+    );
+    r.register(
+        ActionDef::new(
+            "view3d.set_home",
+            "Set as home view",
+            "Make the current viewpoint of the 3D view the home view",
+        )
+        .channels(crate::actions::NOT_ON_RIBBON),
+        |s, _| {
+            let v = s.view3d.camera.view;
+            let p = Viewpoint::ALL
+                .into_iter()
+                .find(|p| p.view() == v)
+                .ok_or_else(|| {
+                    crate::actions::fail(
+                        "Only an orthogonal or isometric viewpoint can be the home view".into(),
+                    )
+                })?;
+            s.set_setting(vs::HOME_VIEW_SETTING, Value::Text(p.code().into()))
+                .map_err(crate::actions::fail)
+        },
+    );
+    for (id, label, steps) in [
+        ("view3d.zoom_in", "Zoom in", 1.0),
+        ("view3d.zoom_out", "Zoom out", -1.0),
+    ] {
+        r.register(
+            ActionDef::new(id, label, "Zoom the 3D view about the coordinate origin")
+                .channels(crate::actions::NOT_ON_RIBBON),
+            move |s, _| {
+                s.view3d.camera.zoom_origin(steps);
+                Ok(())
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seized_core::settings::SettingsRegistry;
+    use seized_core::value::Value;
+
+    #[test]
+    fn the_middle_button_pans_and_shift_rotates_unless_set_otherwise() {
+        // GED-050 AC: with "pan, Shift rotates" middle-drag pans and Shift+middle-drag
+        // rotates; the other setting swaps them.
+        let mut s = Settings::new(SettingsRegistry::standard());
+        let mut v = Viewport3d::default();
+        let start = v.camera;
+        let drag = |shift| Gesture::Drag {
+            button: Button::Middle,
+            shift,
+            dx: 20.0,
+            dy: 0.0,
+        };
+        v.gesture(drag(false), vs::middle_rotates(&s));
+        assert_eq!(v.camera.view, start.view, "panned");
+        assert_ne!(v.camera.target, start.target);
+        let target = v.camera.target;
+        v.gesture(drag(true), vs::middle_rotates(&s));
+        assert_ne!(v.camera.view, start.view, "rotated");
+        assert_eq!(v.camera.target, target);
+        s.set(vs::MIDDLE_BUTTON_SETTING, Value::Text("rotate".into()))
+            .unwrap();
+        let view = v.camera.view;
+        v.gesture(drag(false), vs::middle_rotates(&s));
+        assert_ne!(v.camera.view, view, "now the middle button rotates");
+        // A left drag orbits only in the rotate viewing angle mode.
+        let view = v.camera.view;
+        let left = Gesture::Drag {
+            button: Button::Left,
+            shift: false,
+            dx: 20.0,
+            dy: 0.0,
+        };
+        v.gesture(left, false);
+        assert_eq!(v.camera.view, view);
+        v.rotate_mode = true;
+        v.gesture(left, false);
+        assert_ne!(v.camera.view, view);
+        // The wheel zooms.
+        let scale = v.camera.scale;
+        v.gesture(
+            Gesture::Scroll {
+                cursor: (0.0, 0.0),
+                steps: 1.0,
+            },
+            false,
+        );
+        assert!(v.camera.scale < scale);
+    }
+
+    #[test]
+    fn viewpoints_animate_or_jump_to_the_same_camera() {
+        // P3D-008 AC: NW isometric with and without animation.
+        let mut jump = Viewport3d::default();
+        jump.go_to(Viewpoint::NorthWest.view(), false);
+        assert_eq!(jump.camera.view, Viewpoint::NorthWest.view());
+        let mut anim = Viewport3d::default();
+        anim.go_to(Viewpoint::NorthWest.view(), true);
+        assert_ne!(
+            anim.camera.view,
+            Viewpoint::NorthWest.view(),
+            "not there yet"
+        );
+        while anim.tick(1.0 / 60.0) {}
+        assert_eq!(anim.camera, jump.camera);
+    }
+
+    #[test]
+    fn two_colours_make_a_gradient_and_the_home_view_is_a_setting() {
+        // P3D-008 AC: two background colours give a gradient; P3D-009: the home view.
+        let mut s = Settings::new(SettingsRegistry::standard());
+        let [top, bottom] = background(&s);
+        assert_ne!(top, bottom, "the default is a gradient");
+        s.set(vs::BACKGROUND_2_SETTING, Value::Text("#dce3ec".into()))
+            .unwrap();
+        let [top, bottom] = background(&s);
+        assert_eq!(top, bottom, "identical colours are a flat background");
+        assert_eq!(parse_color("#ff0000"), [1.0, 0.0, 0.0, 1.0]);
+        s.set(vs::HOME_VIEW_SETTING, Value::Text("front".into()))
+            .unwrap();
+        assert_eq!(home_view(&s), Viewpoint::Front.view());
+    }
+
+    #[test]
+    fn viewpoint_actions_and_the_home_view() {
+        // P3D-009: the viewpoints and the home view by command; set as home view.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.settings
+            .set(vs::ANIMATE_SETTING, Value::Bool(false))
+            .unwrap();
+        let reg = crate::actions::build_registry();
+        let mut c = seized_core::action::ActionContext::new();
+        reg.execute(&mut s, "view3d.front", &mut c).unwrap();
+        assert_eq!(s.view3d.camera.view, Viewpoint::Front.view());
+        reg.execute(&mut s, "view3d.set_home", &mut c).unwrap();
+        reg.execute(&mut s, "view3d.nw", &mut c).unwrap();
+        reg.execute(&mut s, "view3d.home", &mut c).unwrap();
+        assert_eq!(s.view3d.camera.view, Viewpoint::Front.view());
+        let scale = s.view3d.camera.scale;
+        reg.execute(&mut s, "view3d.zoom_in", &mut c).unwrap();
+        assert!(s.view3d.camera.scale < scale);
+        reg.execute(&mut s, "view.view3d", &mut c).unwrap();
+        assert!(s.dock.find_tab(&crate::dock::Tab::View3d).is_some());
+    }
+}

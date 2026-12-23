@@ -1,0 +1,306 @@
+//! Cable ties and labels (T10.46; spec HWS-012, HWS-013, HPRJ-083, HPRJ-089): parts sitting
+//! on a path at a length along it (ties on bundles, labels on bundles, cables and wires),
+//! of the path's wire harness; placed at a length or offset from a control point; Repeat
+//! cable tie spreads ties evenly by a count or a spacing, the other derived.
+
+use seized_geom::view3d::Vec3;
+
+use crate::command::Change;
+use crate::harness_doc as hd;
+use crate::harness_groups as hg;
+use crate::harness_library::{self as hl, ItemType};
+use crate::harness_navigator as hn;
+use crate::harness_paths as hpa;
+use crate::object::{Document, Object, ObjectId};
+use crate::parts::Part;
+use crate::value::Value;
+
+/// On a tie or label: the path it sits on, and how far along it, mm.
+pub const ON_PATH_KEY: &str = "harness_placement.on_path";
+pub const AT_LENGTH_KEY: &str = "harness_placement.at_length";
+
+/// The point `length` mm along path `o` (its evaluated shape).
+pub fn point_at(doc: &Document, o: &Object, length: f64) -> Option<[f64; 3]> {
+    let e = hpa::evaluate(doc, o);
+    let mut left = length;
+    for w in e.polyline.windows(2) {
+        let d = (w[1] - w[0]).length();
+        if left <= d && d > 0.0 {
+            let p = w[0] + (w[1] - w[0]) * (left / d);
+            return Some([p.x, p.y, p.z]);
+        }
+        left -= d;
+    }
+    None
+}
+
+/// How far along path `o` its point nearest `at` lies, mm.
+pub fn length_at(doc: &Document, o: &Object, at: Vec3) -> f64 {
+    let e = hpa::evaluate(doc, o);
+    let mut best = (f64::MAX, 0.0);
+    let mut walked = 0.0;
+    for w in e.polyline.windows(2) {
+        let ab = w[1] - w[0];
+        let d = ab.length();
+        let t = if d > 0.0 {
+            ((at - w[0]).dot(ab) / (d * d)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let gap = (w[0] + ab * t - at).length();
+        if gap < best.0 {
+            best = (gap, walked + d * t);
+        }
+        walked += d;
+    }
+    best.1
+}
+
+/// Whether a part of type `t` may sit on a path of kind `kind` (HWS-012, HWS-013): ties on
+/// bundles, labels on bundles, cables and wires.
+fn may_sit(t: ItemType, kind: &str) -> bool {
+    match t {
+        ItemType::CableTie => kind == "bundle",
+        ItemType::Label => matches!(kind, "bundle" | "cable" | "wire"),
+        _ => false,
+    }
+}
+
+/// Place a cable tie or label (HWS-012, HWS-013): part `part` (the project's copy) on path
+/// `path` at `length` mm along it, of the path's wire harness.
+pub fn place(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    path: ObjectId,
+    length: f64,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let t = hl::item_type(part).ok_or("The part has no harness type")?;
+    let p = doc.get(path).ok_or("No such path")?;
+    if !may_sit(t, p.text(hd::PATH_KIND_KEY)) {
+        return Err(format!(
+            "A {} does not go on a {}",
+            t.label().to_lowercase(),
+            p.text(hd::PATH_KIND_KEY)
+        ));
+    }
+    let at = point_at(doc, p, length).ok_or("The length is beyond the path")?;
+    let (name, counter) = hn::next_designation(doc, document, t);
+    let (id, c) = hd::new_placement(
+        document,
+        Part(part).number(),
+        Part(part).variant(),
+        t,
+        &name,
+        at,
+    );
+    let mut out = vec![c];
+    out.extend(counter);
+    out.push(Change::set(
+        id,
+        ON_PATH_KEY,
+        Value::Text(path.0.to_string()),
+    ));
+    out.push(Change::set(id, AT_LENGTH_KEY, Value::Dec(length)));
+    if let Some(h) = p.get(hg::MEMBER_KEY) {
+        out.push(Change::set(id, hg::MEMBER_KEY, h.clone()));
+    }
+    Ok((id, out))
+}
+
+/// Place offset from control point `cp` (HWS-012, HWS-013): `distance` mm towards the
+/// path's end (`forward`) or its start, within the control point's segment.
+pub fn place_from_point(
+    doc: &Document,
+    document: ObjectId,
+    part: &Object,
+    cp: ObjectId,
+    forward: bool,
+    distance: f64,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let c = doc
+        .get(cp)
+        .filter(|c| c.class == hpa::CONTROL_POINT_CLASS)
+        .ok_or("Choose a control point")?;
+    let path = c.parent.and_then(|p| doc.get(p)).ok_or("No such path")?;
+    let cps = hpa::control_points(doc, path.id);
+    let k = cps.iter().position(|x| x.id == cp).ok_or("No such point")?;
+    let pts = hpa::points(doc, path);
+    let (here, there) = (
+        pts[k + 1].at,
+        if forward { pts[k + 2].at } else { pts[k].at },
+    );
+    let base = length_at(doc, path, here);
+    let other = length_at(doc, path, there);
+    let length = if forward {
+        base + distance
+    } else {
+        base - distance
+    };
+    if distance <= 0.0 || (forward && length >= other) || (!forward && length <= other) {
+        return Err("The offset must lie within the control point's segment".into());
+    }
+    place(doc, document, part, path.id, length)
+}
+
+/// How Repeat cable tie spreads its ties (HPRJ-083, HPRJ-089).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Repeat {
+    Count(usize),
+    Spacing(f64),
+}
+
+/// The count and spacing over a path of `length` (HPRJ-089): from a count, the spacing
+/// that spreads them evenly; from a spacing, the count it fits and that even spacing.
+pub fn resolve(r: Repeat, length: f64) -> Result<(usize, f64), String> {
+    let count = match r {
+        Repeat::Count(n) => n,
+        Repeat::Spacing(s) if s > 0.0 => ((length / s).round() as usize).saturating_sub(1),
+        Repeat::Spacing(_) => 0,
+    };
+    if count == 0 {
+        return Err("The ties need a count or a spacing that fits the path".into());
+    }
+    Ok((count, length / (count + 1) as f64))
+}
+
+/// Repeat cable tie (HPRJ-083): tie `tie` and as many copies as `r` asks spread evenly
+/// along its path; the tie itself takes the first place.
+pub fn repeat(
+    doc: &Document,
+    document: ObjectId,
+    tie: ObjectId,
+    r: Repeat,
+) -> Result<Vec<Change>, String> {
+    let t = doc.get(tie).ok_or("No such tie")?;
+    let path = ObjectId::parse(t.text(ON_PATH_KEY))
+        .and_then(|p| doc.get(p))
+        .ok_or("The tie sits on no path")?;
+    if hd::item_type(t) != Some(ItemType::CableTie) {
+        return Err("Repeat takes a cable tie".into());
+    }
+    let total = hpa::evaluate(doc, path).length();
+    let (count, spacing) = resolve(r, total)?;
+    let part = crate::part_reference::stored(doc, t.text(hd::PART_KEY), t.text(hd::VARIANT_KEY))
+        .ok_or("The tie's part is not in the project")?;
+    let mut work = doc.clone();
+    let mut out = Vec::new();
+    for k in 1..=count {
+        let length = spacing * k as f64;
+        let cs = if k == 1 {
+            let at = point_at(doc, path, length).ok_or("Beyond the path")?;
+            let mut cs: Vec<Change> = hd::TRANSFORM_KEYS[..3]
+                .iter()
+                .zip(at)
+                .map(|(key, v)| Change::set(tie, key, Value::Dec(v)))
+                .collect();
+            cs.push(Change::set(tie, AT_LENGTH_KEY, Value::Dec(length)));
+            cs
+        } else {
+            place(&work, document, part, path.id, length)?.1
+        };
+        crate::command::apply_raw(&mut work, cs.clone());
+        out.extend(cs);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::apply_raw;
+    use crate::harness_paths::{Draft, End, PathKind};
+    use seized_geom::harness_path::Interpolation;
+
+    /// A project document with tie T and label L parts and a bundle of `length` along X
+    /// (a control point at the middle), of wire harness WH.
+    fn fixture(length: f64) -> (Document, ObjectId, ObjectId) {
+        let mut doc = Document::new();
+        let root = Object::new(crate::props::class::PROJECT);
+        let mut store = Object::new(crate::parts::DATABASE_CLASS);
+        store.parent = Some(root.id);
+        let sid = store.id;
+        doc.insert(root);
+        doc.insert(store);
+        for (n, t) in [("T", ItemType::CableTie), ("L", ItemType::Label)] {
+            let mut p = Object::new(crate::parts::CLASS);
+            p.parent = Some(sid);
+            p.props
+                .insert_raw(crate::parts::NUMBER_KEY, 0, Value::Text(n.into()));
+            p.props
+                .insert_raw(hl::TYPE_KEY, 0, Value::Text(t.key().into()));
+            doc.insert(p);
+        }
+        let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        let document = d.id;
+        doc.insert(d);
+        let mut dr = Draft::new(PathKind::Bundle, Interpolation::RoundedCorners);
+        dr.start = Some(End::Free([0.0; 3]));
+        dr.points = vec![[length / 2.0, 0.0, 0.0]];
+        let (b, cs) =
+            hpa::finish(&doc, document, &dr, End::Free([length, 0.0, 0.0]), None).unwrap();
+        apply_raw(&mut doc, cs);
+        apply_raw(
+            &mut doc,
+            vec![Change::set(b, hg::MEMBER_KEY, Value::Text("WH".into()))],
+        );
+        (doc, document, b)
+    }
+
+    fn part<'a>(doc: &'a Document, n: &str) -> &'a Object {
+        crate::part_reference::stored(doc, n, "").unwrap()
+    }
+
+    fn ties_at(doc: &Document, document: ObjectId) -> Vec<f64> {
+        let mut v: Vec<f64> = doc
+            .children(document)
+            .filter(|o| hd::item_type(o) == Some(ItemType::CableTie))
+            .map(|o| o.get(AT_LENGTH_KEY).and_then(Value::as_dec).unwrap())
+            .collect();
+        v.sort_by(f64::total_cmp);
+        v
+    }
+
+    #[test]
+    fn four_ties_spread_evenly_and_a_spacing_derives_the_count() {
+        let (mut doc, document, b) = fixture(300.0);
+        let (tie, cs) = place(&doc, document, part(&doc, "T"), b, 10.0).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(doc.get(tie).unwrap().text(hg::MEMBER_KEY), "WH");
+        // HWS-012 AC: count 4 on 300 mm: spacing 60, ties at 60 … 240.
+        assert_eq!(resolve(Repeat::Count(4), 300.0).unwrap(), (4, 60.0));
+        let cs = repeat(&doc, document, tie, Repeat::Count(4)).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(ties_at(&doc, document), vec![60.0, 120.0, 180.0, 240.0]);
+        assert_eq!(hd::position(doc.get(tie).unwrap()), [60.0, 0.0, 0.0]);
+        // HPRJ-089 AC: a spacing typed after recomputes the count.
+        assert_eq!(resolve(Repeat::Spacing(100.0), 300.0).unwrap(), (2, 100.0));
+        assert!(resolve(Repeat::Spacing(400.0), 300.0).is_err());
+    }
+
+    #[test]
+    fn a_tie_repeated_at_50_on_a_200_mm_bundle() {
+        let (mut doc, document, b) = fixture(200.0);
+        let (tie, cs) = place(&doc, document, part(&doc, "T"), b, 10.0).unwrap();
+        apply_raw(&mut doc, cs);
+        // HPRJ-083 AC: evenly spaced at 50.
+        let cs = repeat(&doc, document, tie, Repeat::Spacing(50.0)).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(ties_at(&doc, document), vec![50.0, 100.0, 150.0]);
+    }
+
+    #[test]
+    fn a_label_20_mm_from_a_point_has_its_hosts_harness() {
+        let (mut doc, document, b) = fixture(200.0);
+        let cp = hpa::control_points(&doc, b)[0].id;
+        // HWS-013 AC.
+        let (l, cs) = place_from_point(&doc, document, part(&doc, "L"), cp, true, 20.0).unwrap();
+        apply_raw(&mut doc, cs);
+        let o = doc.get(l).unwrap();
+        assert_eq!(o.text(hg::MEMBER_KEY), "WH");
+        assert!((hd::position(o)[0] - 120.0).abs() < 1e-6);
+        // Within the segment only; a tie never on a wire.
+        assert!(place_from_point(&doc, document, part(&doc, "L"), cp, false, 150.0).is_err());
+        assert!(place(&doc, document, part(&doc, "T"), b, 500.0).is_err());
+    }
+}

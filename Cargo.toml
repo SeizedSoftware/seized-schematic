@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/seized-core",
+    "crates/seized-geom",
+    "crates/seized-schematic",
+    "crates/seized-store",
+    "crates/seized-io",
+    "crates/seized-schematic-cli",
+    "crates/seized-server",
+    "crates/seized-cloud",
+]
+
+[workspace.package]
+# The one version of the product: the release workflow checks the tag against it (ADR-0226).
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/SeizedSoftware/seized-schematic"
+# The product is released as packages (ADR-0226), not to a crate registry.
+publish = false
+
+[workspace.dependencies]
+seized-cloud = { path = "crates/seized-cloud" }
+seized-core = { path = "crates/seized-core" }
+seized-geom = { path = "crates/seized-geom" }
+seized-io = { path = "crates/seized-io" }
+seized-schematic = { path = "crates/seized-schematic" }
+seized-server = { path = "crates/seized-server" }
+seized-store = { path = "crates/seized-store" }

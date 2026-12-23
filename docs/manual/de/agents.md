@@ -1,0 +1,60 @@
+# KI-Agenten
+
+Ein KI-Agent ist ein Programm außerhalb von Seized Schematic, zum Beispiel ein Programmierassistent oder eine Chat-Anwendung, das über eine Schnittstelle namens MCP an Ihrem offenen Projekt arbeitet. Die Schnittstelle ist aus, bis Sie sie einschalten. Sie bestimmen, was ein Agent darf, und können seine Änderungen prüfen und zurücknehmen.
+
+## Grundlagen
+
+<a id="agent-idea"></a>
+### Wie Agenten im Programm arbeiten
+
+Der Agent sieht das Projekt wie Sie: Seiten, Betriebsmittel, Verbindungen und Meldungen. Was er ändert, erscheint sofort auf Ihrem Bildschirm. Jeder Aufruf ist ein Schritt zum Rückgängigmachen und trägt den Namen des Agenten.
+
+Das Programm selbst enthält keine KI und sendet nichts. Was der Agent liest, geht aber an den Dienst, den der Agent benutzt. Klären Sie, ob Ihr Projekt dorthin darf, bevor Sie einen verbinden.
+
+<a id="agent-rights"></a>
+### Was ein Agent darf
+
+| Profil | Der Agent darf |
+|---|---|
+| `read` | das Projekt lesen |
+| `edit` | auch das offene Projekt ändern |
+| `files` | auch Dateien im Ordner des Projekts schreiben |
+| `external` | auch über das Projekt hinaus wirken: andere Dateien, E-Mail, Programme, Netzwerk |
+
+Ein neuer Client erhält `edit`. Ein Agent kann weder seine Rechte noch die Einstellungen ändern.
+
+## Vorgehensweise
+
+<a id="agent-connect"></a>
+### Einen Agenten verbinden
+
+1. Öffnen Sie in den Einstellungen die Seite **KI-Agenten (MCP)** und schalten Sie **MCP-Server betreiben** ein.
+2. Geben Sie einen Namen für den Client ein und klicken Sie auf **Token erzeugen**. Das Token wird einmal angezeigt. Kopieren Sie es.
+3. Geben Sie im Agenten die Adresse aus der Statusleiste ein, zum Beispiel `http://127.0.0.1:50123/mcp`, und das Token.
+
+Viele Agenten können das Programm selbst starten. Der Befehl dafür ist `seized-schematic --mcp project.ssch`.
+
+Um einem Client den Zugang zu entziehen, löschen Sie seine Zeile in der Liste der Token.
+
+<a id="agent-request"></a>
+### Eine Anfrage beantworten
+
+Will ein Agent viele Objekte löschen oder etwas tun, das sich nicht rückgängig machen lässt, fragt ein Fenster Sie zuerst. **Zulassen** führt es aus, **Ablehnen** antwortet dem Agenten mit einem Fehler. Ein Fenster mit Fortschrittsbalken zeigt längere Arbeiten, die Sie abbrechen können.
+
+**Agenten stoppen** in der Statusleiste beendet alle Sitzungen sofort.
+
+<a id="agent-review"></a>
+### Die Änderungen eines Agenten prüfen
+
+1. Klicken Sie in der Statusleiste auf **Änderungen der Agenten prüfen**.
+2. Die Liste nennt jeden Schritt seit dem letzten Prüfpunkt und wie viele Objekte er geändert hat.
+3. **Übernehmen** behält einen Schritt, **Verwerfen** nimmt ihn zurück.
+
+Ein Schritt, auf dem ein späterer aufbaut, lässt sich erst nach dem späteren verwerfen.
+
+## Referenz
+
+<a id="agent-log"></a>
+### Das Protokoll
+
+Jeder Aufruf wird in `agent-audit.jsonl` im Ordner des Projekts geschrieben: Zeit, Client, Werkzeug, Argumente und Ergebnis. Der Befehl `mcp.export_audit` schreibt es als CSV-Datei, aus einem Skript oder auf der Befehlszeile.

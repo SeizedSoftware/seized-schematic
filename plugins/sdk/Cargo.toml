@@ -1,0 +1,14 @@
+# The Seized Schematic plugin SDK (ADR-0096, docs/plugins.md): the ABI, an export macro and,
+# on the build machine, a test harness standing in for the program. Not part of the program's
+# workspace: plugins build it for WebAssembly and their tests build it for the host.
+[package]
+name = "seized-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[workspace]

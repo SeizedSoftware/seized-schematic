@@ -1,0 +1,933 @@
+//! Enclosures, mounting panels, rails and ducts in layout spaces (T8.5; spec P3D-013…016):
+//! cuboid-based items built from their dimensions with their device logic, the S and MP
+//! grouping signs, length-variable items placed by two points or by adopting a length, and
+//! multiple placement.
+//!
+//! Models are handed to a `store` callback that returns their hash (ADR-0120), so this module
+//! builds the geometry while the application decides where it is kept.
+
+use crate::command::Change;
+use crate::logic3d::{self as lg, Kind};
+use crate::object::{Document, Object, ObjectId};
+use crate::placement3d::{self as p3};
+use crate::value::Value;
+use seized_geom::model3d::{Model, Quat, Rigid};
+use seized_geom::view3d::{Vec3, v3};
+
+/// The grouping sign of an enclosure (S<n>) or mounting panel (MP<n>) (ADR-0119).
+pub const GROUPING_KEY: &str = "grouping_sign";
+/// A length-variable item's length (mm) and kind.
+pub const LENGTH_KEY: &str = "length3d";
+pub const LENGTH_KIND_KEY: &str = "length3d_kind";
+/// Its profile across the length and its height off the surface (mm).
+pub const PROFILE_WIDTH_KEY: &str = "length3d_profile_width";
+pub const PROFILE_HEIGHT_KEY: &str = "length3d_profile_height";
+
+/// An item's transparency in percent (DEV-058): 100 is invisible.
+pub const TRANSPARENCY_KEY: &str = "format3d_transparency";
+/// A mounting panel's width, height and depth (mm) (DEV-058).
+pub const PANEL_SIZE_KEYS: [&str; 3] = ["panel3d_width", "panel3d_height", "panel3d_depth"];
+
+/// The transparency of item `o` in percent (DEV-058).
+pub fn transparency(o: &Object) -> u8 {
+    match o.get(TRANSPARENCY_KEY) {
+        Some(Value::Int(t)) => (*t).clamp(0, 100) as u8,
+        _ => 0,
+    }
+}
+
+/// Whether item `o` is drawn: not at 100 % transparency (DEV-058).
+pub fn visible(o: &Object) -> bool {
+    transparency(o) < 100
+}
+
+/// The size of mounting panel `o`, when it is one.
+pub fn panel_size(o: &Object) -> Option<(f64, f64, f64)> {
+    let [w, h, d] = PANEL_SIZE_KEYS.map(|k| match o.get(k) {
+        Some(Value::Dec(x)) => Some(*x),
+        _ => None,
+    });
+    Some((w?, h?, d?))
+}
+
+/// Whether the size of mounting panel `id` may be edited (DEV-058): only a free panel's; a
+/// panel with a catalogue part takes its size from the part.
+pub fn panel_size_editable(doc: &Document, id: ObjectId) -> bool {
+    doc.get(id).and_then(panel_size).is_some()
+        && crate::part_reference::references(doc, id).is_empty()
+}
+
+/// Resizes free mounting panel `id` (DEV-058): a new model, its placement area and front
+/// surface sized with it. The size properties are read-only to editing, so the caller
+/// commits these as a system change.
+pub fn resize_panel(
+    doc: &Document,
+    id: ObjectId,
+    (w, h, d): (f64, f64, f64),
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    if !panel_size_editable(doc, id) {
+        return Err("The size of a mounting panel with a part comes from the part".into());
+    }
+    if w <= 0.0 || h <= 0.0 || d <= 0.0 {
+        return Err("A mounting panel needs a width, height and depth".into());
+    }
+    let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, d)))?;
+    let mut changes = vec![Change::set(id, p3::MODEL_KEY, Value::Text(hash))];
+    for (k, v) in PANEL_SIZE_KEYS.iter().zip([w, h, d]) {
+        changes.push(Change::set(id, k, Value::Dec(v)));
+    }
+    for o in lg::of_item(doc, id) {
+        if matches!(
+            lg::kind(o),
+            Some(Kind::PlacementArea | Kind::MountingSurface)
+        ) {
+            changes.push(Change::Remove(o.id));
+        }
+    }
+    changes.extend(panel_logic(id, w, h, d).into_iter().map(Change::Insert));
+    Ok(changes)
+}
+
+/// The wall thickness of generated enclosures (mm).
+const WALL: f64 = 2.0;
+/// How far a generated enclosure's mounting panel stays off its walls (mm).
+const PANEL_MARGIN: f64 = 25.0;
+/// A generated mounting panel's thickness (mm).
+const PANEL_THICKNESS: f64 = 3.0;
+
+/// The mechanics function definitions (FDEF-043, FDEF-044) of the items generated here.
+pub const ENCLOSURE_DEFINITION: &str = "mechanics/enclosure_system/enclosure/enclosure/enclosure";
+/// An enclosure's outer size `w,d,h` in its coordinates (X width, Y depth, Z up): its box for
+/// collisions and for what lies inside it (MFG-045).
+pub const ENCLOSURE_SIZE_KEY: &str = "enclosure3d_size";
+pub const BODY_DEFINITION: &str = "mechanics/enclosure_system/enclosure/body/body";
+pub const DOOR_DEFINITION: &str = "mechanics/system_accessories/housings/door/door";
+pub const MOUNTING_PANEL_DEFINITION: &str =
+    "mechanics/system_accessories/housings/mounting_panel/mounting_panel";
+const RAILS: &str = "mechanics/system_accessories/housing_accessories_for_internal_extension/rail";
+pub const WIRE_DUCT_DEFINITION: &str =
+    "mechanics/system_accessories/routing_path/wire_duct/wire_duct";
+
+/// Stores a model and returns its hash.
+pub type Store<'a> = dyn FnMut(&Model) -> Result<String, String> + 'a;
+
+/// The grouping signs of `o`: its own and those of the items it is mounted on, nearest first
+/// (P3D-014: an enclosure's S<n> is inherited by its components and everything placed in it).
+pub fn groupings(doc: &Document, o: &Object) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut at = Some(o);
+    let mut depth = 0;
+    while let Some(x) = at.filter(|_| depth < 256) {
+        let s = x.text(GROUPING_KEY);
+        if !s.is_empty() {
+            out.push(s.to_string());
+        }
+        at = x.parent.and_then(|p| doc.get(p)).filter(|p| p3::is_item(p));
+        depth += 1;
+    }
+    out
+}
+
+/// The next free grouping sign with `prefix` ("S" or "MP"): the number after the highest in
+/// the project and in `pending`, changes not yet committed.
+pub fn next_sign(doc: &Document, pending: &[Change], prefix: &str) -> String {
+    let sign = |o: &Object| {
+        o.text(GROUPING_KEY)
+            .strip_prefix(prefix)?
+            .parse::<u32>()
+            .ok()
+    };
+    let pending = pending.iter().filter_map(|c| match c {
+        Change::Insert(o) => sign(o),
+        _ => None,
+    });
+    let n = doc
+        .iter()
+        .filter_map(sign)
+        .chain(pending)
+        .max()
+        .unwrap_or(0);
+    format!("{prefix}{}", n + 1)
+}
+
+fn item(
+    parent: ObjectId,
+    name: &str,
+    model: &Model,
+    t: &Rigid,
+    definition: &str,
+    store: &mut Store<'_>,
+) -> Result<Object, String> {
+    let hash = store(model)?;
+    Ok(p3::new_item(parent, name, &hash, t, definition))
+}
+
+fn at(x: f64, y: f64, z: f64) -> Rigid {
+    Rigid {
+        translation: v3(x, y, z),
+        rotation: Quat::IDENTITY,
+    }
+}
+
+/// The frame of a face of a box whose local Z leaves the face: `origin` with axes `x`, `y`.
+fn face(origin: Vec3, x: Vec3, y: Vec3) -> Rigid {
+    Rigid::from_frame(origin, x, y, x.cross(y))
+}
+
+/// A panel's logic in its coordinates (X width, Y height, Z thickness): the placement area on
+/// its back, the mounting surface on its front.
+fn panel_logic(id: ObjectId, w: f64, h: f64, d: f64) -> Vec<Object> {
+    let back = face(v3(0.0, h, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, -1.0, 0.0));
+    let front = at(0.0, 0.0, d);
+    vec![
+        lg::placement_area(id, &back, w, h),
+        lg::mounting_surface(
+            id,
+            "Front",
+            &front,
+            &[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
+        ),
+    ]
+}
+
+/// A mounting panel of `w` × `h` × `d` (P3D-015) under `parent` at `t` (its back's bottom
+/// left), signed MP<n>. A free panel has no part; a part can be assigned later.
+pub fn mounting_panel(
+    doc: &Document,
+    pending: &[Change],
+    parent: ObjectId,
+    t: &Rigid,
+    (w, h, d): (f64, f64, f64),
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    if w <= 0.0 || h <= 0.0 || d <= 0.0 {
+        return Err("A mounting panel needs a width, height and depth".into());
+    }
+    let model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, d));
+    let mut o = item(
+        parent,
+        "Mounting panel",
+        &model,
+        t,
+        MOUNTING_PANEL_DEFINITION,
+        store,
+    )?;
+    o.props
+        .insert_raw(GROUPING_KEY, 0, Value::Text(next_sign(doc, pending, "MP")));
+    for (k, v) in PANEL_SIZE_KEYS.iter().zip([w, h, d]) {
+        o.props.insert_raw(k, 0, Value::Dec(v));
+    }
+    // GED-080: a mounting panel is its device's main function, so it carries its part.
+    o.props
+        .insert_raw(crate::function::MAIN_KEY, 0, Value::Bool(true));
+    let id = o.id;
+    let mut changes = vec![Change::Insert(o)];
+    changes.extend(panel_logic(id, w, h, d).into_iter().map(Change::Insert));
+    Ok((id, changes))
+}
+
+/// How an enclosure is built (P3D-014, the data model's two types).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnclosureType {
+    /// One item: walls and door together.
+    Body,
+    /// An enclosure item holding its body, door and mounting panel as items of their own.
+    Component,
+}
+
+/// An enclosure `w` wide, `d` deep and `h` high (P3D-014) in layout space `space` at `t`
+/// (its base's front left; X right, Y to the rear, Z up), signed S<n>, with a mounting panel
+/// on its rear wall. Returns the enclosure item and the mounting panel.
+pub fn enclosure(
+    doc: &Document,
+    space: ObjectId,
+    t: &Rigid,
+    (w, d, h): (f64, f64, f64),
+    kind: EnclosureType,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, ObjectId, Vec<Change>), String> {
+    if w <= 2.0 * PANEL_MARGIN || h <= 2.0 * PANEL_MARGIN || d <= 2.0 * WALL + PANEL_THICKNESS {
+        return Err("The enclosure is too small for a mounting panel".into());
+    }
+    // Walls: rear, left, right, bottom, top; the door closes the front.
+    let walls = [
+        (v3(0.0, d - WALL, 0.0), v3(w, d, h)),
+        (v3(0.0, 0.0, 0.0), v3(WALL, d, h)),
+        (v3(w - WALL, 0.0, 0.0), v3(w, d, h)),
+        (v3(0.0, 0.0, 0.0), v3(w, d, WALL)),
+        (v3(0.0, 0.0, h - WALL), v3(w, d, h)),
+    ];
+    let mut body = Model::default();
+    for (lo, hi) in walls {
+        body.append(&Model::cuboid(lo, hi));
+    }
+    let door = Model::cuboid(v3(0.0, -WALL, 0.0), v3(w, 0.0, h));
+    let sign = next_sign(doc, &[], "S");
+    let mut changes = Vec::new();
+    let base_area = |id: ObjectId| {
+        // The placement area under the base, Z down.
+        lg::placement_area(
+            id,
+            &face(v3(0.0, d, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, -1.0, 0.0)),
+            w,
+            d,
+        )
+    };
+    let enclosure_id = match kind {
+        EnclosureType::Body => {
+            let mut whole = body.clone();
+            whole.append(&door);
+            let mut o = item(space, "Enclosure", &whole, t, ENCLOSURE_DEFINITION, store)?;
+            o.props.insert_raw(GROUPING_KEY, 0, Value::Text(sign));
+            o.props
+                .insert_raw(ENCLOSURE_SIZE_KEY, 0, Value::Text(format!("{w},{d},{h}")));
+            let id = o.id;
+            changes.push(Change::Insert(o));
+            changes.push(Change::Insert(base_area(id)));
+            id
+        }
+        EnclosureType::Component => {
+            let mut o = p3::new_item(space, "Enclosure", "", t, ENCLOSURE_DEFINITION);
+            o.props.insert_raw(GROUPING_KEY, 0, Value::Text(sign));
+            o.props
+                .insert_raw(ENCLOSURE_SIZE_KEY, 0, Value::Text(format!("{w},{d},{h}")));
+            let id = o.id;
+            changes.push(Change::Insert(o));
+            changes.push(Change::Insert(base_area(id)));
+            for (name, m, definition) in [
+                ("Body", &body, BODY_DEFINITION),
+                ("Door", &door, DOOR_DEFINITION),
+            ] {
+                let c = item(id, name, m, &Rigid::IDENTITY, definition, store)?;
+                changes.push(Change::Insert(c));
+            }
+            id
+        }
+    };
+    // The mounting panel stands on the rear wall's inside, its front facing the door.
+    let panel_frame = Rigid::from_frame(
+        v3(PANEL_MARGIN, d - WALL, PANEL_MARGIN),
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 0.0, 1.0),
+        v3(0.0, -1.0, 0.0),
+    );
+    let (panel, panel_changes) = mounting_panel(
+        doc,
+        &changes,
+        enclosure_id,
+        &panel_frame,
+        (
+            w - 2.0 * PANEL_MARGIN,
+            h - 2.0 * PANEL_MARGIN,
+            PANEL_THICKNESS,
+        ),
+        store,
+    )?;
+    changes.extend(panel_changes);
+    Ok((enclosure_id, panel, changes))
+}
+
+/// The kinds of length-variable items (P3D-016).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthKind {
+    MountingRail,
+    WireDuct,
+    CRail,
+    UserRail,
+    /// A wiring comb (RTE-011): a user-defined rail bringing a wiring cut-out with it.
+    WiringComb,
+}
+
+impl LengthKind {
+    pub const ALL: [LengthKind; 5] = [
+        LengthKind::MountingRail,
+        LengthKind::WireDuct,
+        LengthKind::CRail,
+        LengthKind::UserRail,
+        LengthKind::WiringComb,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            LengthKind::MountingRail => "mounting_rail",
+            LengthKind::WireDuct => "wire_duct",
+            LengthKind::CRail => "c_rail",
+            LengthKind::UserRail => "user_rail",
+            LengthKind::WiringComb => "wiring_comb",
+        }
+    }
+
+    /// Its function definition (FDEF-044).
+    pub fn definition(self) -> String {
+        match self {
+            LengthKind::MountingRail => format!("{RAILS}/mounting_rail"),
+            LengthKind::WireDuct => WIRE_DUCT_DEFINITION.into(),
+            LengthKind::CRail => format!("{RAILS}/profile_rail"),
+            LengthKind::UserRail | LengthKind::WiringComb => format!("{RAILS}/rail"),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LengthKind::MountingRail => "Mounting rail",
+            LengthKind::WireDuct => "Wire duct",
+            LengthKind::CRail => "C rail",
+            LengthKind::UserRail => "User-defined rail",
+            LengthKind::WiringComb => "Wiring comb",
+        }
+    }
+}
+
+/// Where a length-variable item hangs on its start and end points across its profile
+/// (P3D-016: [A] cycles centre, top, bottom).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthHandle {
+    Center,
+    Top,
+    Bottom,
+}
+
+/// A length-variable item of `kind` with profile `width` × `height` from `start` to `end`
+/// (P3D-016, method 1), on mounting surface `surface` of the item it is mounted on; points
+/// in the surface's coordinates.
+pub fn length_item(
+    surface: &Object,
+    kind: LengthKind,
+    (width, height): (f64, f64),
+    (start, end): ((f64, f64), (f64, f64)),
+    handle: LengthHandle,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    if lg::kind(surface) != Some(Kind::MountingSurface) {
+        return Err("Place length-variable items on a mounting surface".into());
+    }
+    let parent = surface
+        .parent
+        .ok_or("The mounting surface is not on an item")?;
+    let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+    let length = dx.hypot(dy);
+    if length <= 0.0 {
+        return Err("Enter an end point apart from the start point".into());
+    }
+    let across = match handle {
+        LengthHandle::Center => -width / 2.0,
+        LengthHandle::Top => -width,
+        LengthHandle::Bottom => 0.0,
+    };
+    let dir = v3(dx / length, dy / length, 0.0);
+    let frame = p3::placement(surface)
+        .then_inner(&at(start.0, start.1, 0.0))
+        .then_inner(&Rigid::from_frame(
+            v3(0.0, 0.0, 0.0),
+            dir,
+            v3(-dir.y, dir.x, 0.0),
+            v3(0.0, 0.0, 1.0),
+        ))
+        .then_inner(&at(0.0, across, 0.0));
+    build_length_item(parent, kind, (width, height), length, &frame, store)
+}
+
+fn build_length_item(
+    parent: ObjectId,
+    kind: LengthKind,
+    (width, height): (f64, f64),
+    length: f64,
+    frame: &Rigid,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, width, height));
+    let mut o = item(
+        parent,
+        kind.label(),
+        &model,
+        frame,
+        &kind.definition(),
+        store,
+    )?;
+    for (k, v) in [
+        (LENGTH_KEY, Value::Dec(length)),
+        (PROFILE_WIDTH_KEY, Value::Dec(width)),
+        (PROFILE_HEIGHT_KEY, Value::Dec(height)),
+        (LENGTH_KIND_KEY, Value::Text(kind.key().into())),
+    ] {
+        o.props.insert_raw(k, 0, v);
+    }
+    let id = o.id;
+    let mut changes = vec![Change::Insert(o)];
+    changes.extend(
+        length_logic(id, kind, (width, height), length)
+            .into_iter()
+            .map(Change::Insert),
+    );
+    Ok((id, changes))
+}
+
+/// A length-variable item's logic: its back sits on the surface; its top takes devices
+/// (and a C rail's centre line, clamps).
+fn length_logic(
+    id: ObjectId,
+    kind: LengthKind,
+    (width, height): (f64, f64),
+    length: f64,
+) -> Vec<Object> {
+    let back = face(v3(0.0, width, 0.0), v3(1.0, 0.0, 0.0), v3(0.0, -1.0, 0.0));
+    let mut out = vec![
+        lg::placement_area(id, &back, length, width),
+        lg::mounting_surface(
+            id,
+            "Top",
+            &at(0.0, 0.0, height),
+            &[(0.0, 0.0), (length, 0.0), (length, width), (0.0, width)],
+        ),
+    ];
+    if kind == LengthKind::CRail {
+        out.push(lg::mounting_line(
+            id,
+            "Centre line",
+            v3(0.0, width / 2.0, height),
+            v3(length, width / 2.0, height),
+            v3(0.0, 0.0, 1.0),
+        ));
+    }
+    out
+}
+
+/// The kind of length-variable item `o`, if it is one.
+pub fn length_kind(o: &Object) -> Option<LengthKind> {
+    LengthKind::ALL
+        .into_iter()
+        .find(|k| o.text(LENGTH_KIND_KEY) == k.key())
+}
+
+/// Change length (P3D-024): length-variable item `id` made `length` long from its start, its
+/// model, area, surface (and line) with it. Items mounted on it stay where they are. The
+/// length is read-only to editing, so the caller commits these as a system change.
+pub fn set_length(
+    doc: &Document,
+    id: ObjectId,
+    length: f64,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let o = doc.get(id).ok_or("the item no longer exists")?;
+    let kind = length_kind(o).ok_or("Select a length-variable item")?;
+    if length <= 0.0 {
+        return Err("A length must be greater than 0".into());
+    }
+    let (w, h) = (dec(o, PROFILE_WIDTH_KEY), dec(o, PROFILE_HEIGHT_KEY));
+    let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, w, h)))?;
+    let mut changes = vec![
+        Change::set(id, p3::MODEL_KEY, Value::Text(hash)),
+        Change::set(id, LENGTH_KEY, Value::Dec(length)),
+    ];
+    // Each element with everything under it, once: of_item lists a surface's grids too.
+    let mut gone: Vec<ObjectId> = Vec::new();
+    for l in lg::of_item(doc, id) {
+        if !matches!(
+            lg::kind(l),
+            Some(Kind::MountingPoint | Kind::BasePoint | Kind::Handle)
+        ) {
+            for x in doc.subtree(l.id) {
+                if !gone.contains(&x) {
+                    gone.push(x);
+                }
+            }
+        }
+    }
+    changes.extend(gone.into_iter().rev().map(Change::Remove));
+    changes.extend(
+        length_logic(id, kind, (w, h), length)
+            .into_iter()
+            .map(Change::Insert),
+    );
+    // MD-057: a comb's cut-out keeps its length.
+    if kind == LengthKind::WiringComb {
+        changes.extend(crate::routing_aids3d::comb_length(doc, id, length));
+    }
+    Ok(changes)
+}
+
+fn dec(o: &Object, key: &str) -> f64 {
+    match o.get(key) {
+        Some(Value::Dec(x)) => *x,
+        _ => 0.0,
+    }
+}
+
+/// Adopt length (P3D-016, method 2): a new item like `existing`, as long, moved `offset`
+/// across it (parallel only).
+pub fn adopt_length(
+    existing: &Object,
+    offset: f64,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let kind = match existing.text(LENGTH_KIND_KEY) {
+        "mounting_rail" => LengthKind::MountingRail,
+        "wire_duct" => LengthKind::WireDuct,
+        "c_rail" => LengthKind::CRail,
+        "user_rail" => LengthKind::UserRail,
+        _ => return Err("Pick a placed length-variable item".into()),
+    };
+    let parent = existing.parent.ok_or("The item is not placed")?;
+    let frame = p3::placement(existing).then_inner(&at(0.0, offset, 0.0));
+    build_length_item(
+        parent,
+        kind,
+        (
+            dec(existing, PROFILE_WIDTH_KEY),
+            dec(existing, PROFILE_HEIGHT_KEY),
+        ),
+        dec(existing, LENGTH_KEY),
+        &frame,
+        store,
+    )
+}
+
+/// What a multiple placement's distance is measured between (P3D-013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DistanceReference {
+    /// The gap between neighbouring edges (default).
+    Edges,
+    /// From centre to centre.
+    Centers,
+}
+
+/// The left edges of items `widths` placed left to right from 0 (P3D-013): before each item
+/// after the first, the distance and reference in force then (they may change during the
+/// placement and apply to the rest).
+pub fn multiple_offsets(widths: &[f64], gaps: &[(f64, DistanceReference)]) -> Vec<f64> {
+    let mut out = Vec::with_capacity(widths.len());
+    let mut x = 0.0;
+    for (k, w) in widths.iter().enumerate() {
+        if k > 0 {
+            let prev = widths[k - 1];
+            let (dist, reference) = gaps
+                .get(k - 1)
+                .or(gaps.last())
+                .copied()
+                .unwrap_or((0.0, DistanceReference::Edges));
+            x += match reference {
+                DistanceReference::Edges => prev + dist,
+                DistanceReference::Centers => prev / 2.0 + dist - w / 2.0,
+            };
+        }
+        out.push(x);
+    }
+    out
+}
+
+/// The placement options' effect on a target frame (P3D-013): moved by `offset` in its own
+/// axes before the item is turned by the angle about its Z.
+pub fn with_offset(target: &Rigid, offset: Vec3) -> Rigid {
+    target.then_inner(&Rigid {
+        translation: offset,
+        rotation: Quat::IDENTITY,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Session;
+    use crate::layout_space;
+    use crate::props::{PropertyRegistry, class};
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    fn project() -> (Session, ObjectId) {
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root)]).unwrap();
+        let (space, c) = layout_space::create(&s.doc, root_id, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        (s, space)
+    }
+
+    /// A store that keeps nothing: hashes count up.
+    fn store() -> impl FnMut(&Model) -> Result<String, String> {
+        let mut n = 0;
+        move |_m: &Model| {
+            n += 1;
+            Ok(format!("{n:064x}"))
+        }
+    }
+
+    fn surface_of<'d>(doc: &'d Document, item: ObjectId, name: &str) -> &'d Object {
+        lg::of_item(doc, item)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface) && o.text(lg::NAME_KEY) == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_rail_on_a_panel_snaps_to_its_surface() {
+        // P3D-016 AC (method 1, then method 2), T8.5 AC: the rail sits on the panel.
+        let (mut s, space) = project();
+        let mut st = store();
+        let (panel, c) = mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &at(0.0, 0.0, 0.0),
+            (600.0, 800.0, 3.0),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        let surface = surface_of(&s.doc, panel, "Front");
+        let (rail, c) = length_item(
+            surface,
+            LengthKind::MountingRail,
+            (35.0, 7.5),
+            ((50.0, 700.0), (550.0, 700.0)),
+            LengthHandle::Center,
+            &mut st,
+        )
+        .unwrap();
+        s.commit("rail", c).unwrap();
+        let r = s.doc.get(rail).unwrap();
+        assert_eq!(r.parent, Some(panel));
+        assert!((dec(r, LENGTH_KEY) - 500.0).abs() < 1e-9);
+        let w = p3::world(&s.doc, r);
+        // Its back on the panel's front (z = 3), centred on the line y = 700.
+        assert!(close(
+            w.apply(v3(0.0, 0.0, 0.0)),
+            v3(50.0, 700.0 - 17.5, 3.0)
+        ));
+        assert!(close(
+            w.apply(v3(500.0, 35.0, 7.5)),
+            v3(550.0, 700.0 + 17.5, 10.5)
+        ));
+        // A second rail adopting its length, 100 mm lower and parallel.
+        let (second, c) = adopt_length(r, -100.0, &mut st).unwrap();
+        s.commit("adopt", c).unwrap();
+        let r2 = s.doc.get(second).unwrap();
+        assert!((dec(r2, LENGTH_KEY) - 500.0).abs() < 1e-9);
+        let w2 = p3::world(&s.doc, r2);
+        assert!(close(
+            w2.apply(v3(0.0, 0.0, 0.0)),
+            v3(50.0, 600.0 - 17.5, 3.0)
+        ));
+        assert_eq!(w2.rotation, w.rotation);
+        assert!(
+            length_item(
+                surface_of(&s.doc, panel, "Front"),
+                LengthKind::WireDuct,
+                (40.0, 60.0),
+                ((0.0, 0.0), (0.0, 0.0)),
+                LengthHandle::Center,
+                &mut st
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_component_enclosure_groups_its_children_and_carries_a_rail() {
+        // P3D-014 AC: S grouping on every child; moving the enclosure moves a pre-placed rail.
+        let (mut s, space) = project();
+        let mut st = store();
+        let (enc, panel, c) = enclosure(
+            &s.doc,
+            space,
+            &at(0.0, 0.0, 0.0),
+            (800.0, 300.0, 1000.0),
+            EnclosureType::Component,
+            &mut st,
+        )
+        .unwrap();
+        s.commit("enc", c).unwrap();
+        assert_eq!(s.doc.get(enc).unwrap().text(GROUPING_KEY), "S1");
+        let surface = surface_of(&s.doc, panel, "Front");
+        let (rail, c) = length_item(
+            surface,
+            LengthKind::MountingRail,
+            (35.0, 7.5),
+            ((0.0, 100.0), (400.0, 100.0)),
+            LengthHandle::Bottom,
+            &mut st,
+        )
+        .unwrap();
+        s.commit("rail", c).unwrap();
+        for o in p3::items_in(&s.doc, space) {
+            let g = groupings(&s.doc, o);
+            assert_eq!(
+                g.last().map(String::as_str),
+                Some("S1"),
+                "{}",
+                o.text(p3::NAME_KEY)
+            );
+        }
+        assert_eq!(groupings(&s.doc, s.doc.get(rail).unwrap()), ["MP1", "S1"]);
+        let names: Vec<&str> = p3::items_in(&s.doc, space)
+            .iter()
+            .map(|o| o.text(p3::NAME_KEY))
+            .collect();
+        assert!(
+            names.contains(&"Body") && names.contains(&"Door"),
+            "{names:?}"
+        );
+        // The panel faces the door: its front surface's Z points to -Y.
+        let f = lg::world(&s.doc, surface_of(&s.doc, panel, "Front"));
+        assert!(close(
+            f.apply_direction(v3(0.0, 0.0, 1.0)),
+            v3(0.0, -1.0, 0.0)
+        ));
+        let before = p3::world(&s.doc, s.doc.get(rail).unwrap()).translation;
+        s.commit("move", p3::set_placement(enc, &at(1000.0, 0.0, 0.0)))
+            .unwrap();
+        let after = p3::world(&s.doc, s.doc.get(rail).unwrap()).translation;
+        assert!(close(after - before, v3(1000.0, 0.0, 0.0)));
+        // A second enclosure takes the next sign; a body-type one is a single item.
+        let (enc2, _, c) = enclosure(
+            &s.doc,
+            space,
+            &at(0.0, 2000.0, 0.0),
+            (600.0, 250.0, 600.0),
+            EnclosureType::Body,
+            &mut st,
+        )
+        .unwrap();
+        s.commit("enc2", c).unwrap();
+        assert_eq!(s.doc.get(enc2).unwrap().text(GROUPING_KEY), "S2");
+        assert_eq!(
+            s.doc.children(enc2).filter(|c| p3::is_item(c)).count(),
+            1,
+            "only its mounting panel"
+        );
+    }
+
+    #[test]
+    fn a_free_panel_later_gets_a_catalogue_part() {
+        // P3D-015 AC.
+        let (mut s, space) = project();
+        let mut st = store();
+        assert!(
+            mounting_panel(
+                &s.doc,
+                &[],
+                space,
+                &at(0.0, 0.0, 0.0),
+                (600.0, 0.0, 3.0),
+                &mut st
+            )
+            .is_err()
+        );
+        let (panel, c) = mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &at(0.0, 0.0, 0.0),
+            (600.0, 800.0, 3.0),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        let rows = [crate::part_reference::Row::new("RIT.8614.000", "")];
+        let c = crate::part_reference::set_rows(&s.doc, panel, &rows).unwrap();
+        s.commit("part", c).unwrap();
+        assert_eq!(
+            crate::part_reference::rows(&s.doc, panel)[0].number,
+            "RIT.8614.000"
+        );
+    }
+
+    #[test]
+    fn generated_items_use_the_mechanics_definitions() {
+        // FDEF-043, FDEF-044: every definition used here exists; panels and doors take
+        // generated mounting surfaces (P3D-027).
+        let lib = crate::function_definitions::library();
+        let mut keys = vec![
+            ENCLOSURE_DEFINITION.to_string(),
+            BODY_DEFINITION.into(),
+            DOOR_DEFINITION.into(),
+            MOUNTING_PANEL_DEFINITION.into(),
+        ];
+        keys.extend(
+            [
+                LengthKind::MountingRail,
+                LengthKind::WireDuct,
+                LengthKind::CRail,
+                LengthKind::UserRail,
+            ]
+            .map(LengthKind::definition),
+        );
+        for k in &keys {
+            assert!(lib.get(k).is_some(), "{k}");
+        }
+        assert!(lg::generates_surfaces(DOOR_DEFINITION));
+        assert!(lg::generates_surfaces(MOUNTING_PANEL_DEFINITION));
+        assert!(!lg::generates_surfaces(&LengthKind::WireDuct.definition()));
+    }
+
+    #[test]
+    fn a_standard_panel_keeps_its_size_and_full_transparency_hides() {
+        // DEV-058 AC.
+        let (mut s, space) = project();
+        let mut st = store();
+        let (panel, c) = mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &at(0.0, 0.0, 0.0),
+            (600.0, 800.0, 3.0),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        assert!(panel_size_editable(&s.doc, panel));
+        let c = resize_panel(&s.doc, panel, (400.0, 500.0, 2.0), &mut st).unwrap();
+        s.commit_system("resize", c).unwrap();
+        let o = s.doc.get(panel).unwrap();
+        assert_eq!(panel_size(o), Some((400.0, 500.0, 2.0)));
+        let front = surface_of(&s.doc, panel, "Front");
+        assert!((dec(front, lg::WIDTH_KEY) - 400.0).abs() < 1e-9);
+        assert_eq!(
+            lg::of_item(&s.doc, panel)
+                .iter()
+                .filter(|o| lg::kind(o) == Some(Kind::PlacementArea))
+                .count(),
+            1
+        );
+        let rows = [crate::part_reference::Row::new("RIT.8614.000", "")];
+        s.commit(
+            "part",
+            crate::part_reference::set_rows(&s.doc, panel, &rows).unwrap(),
+        )
+        .unwrap();
+        assert!(!panel_size_editable(&s.doc, panel));
+        assert!(resize_panel(&s.doc, panel, (1.0, 1.0, 1.0), &mut st).is_err());
+        // Transparency.
+        assert!(visible(s.doc.get(panel).unwrap()));
+        s.commit(
+            "t",
+            vec![Change::set(panel, TRANSPARENCY_KEY, Value::Int(100))],
+        )
+        .unwrap();
+        assert!(!visible(s.doc.get(panel).unwrap()));
+    }
+
+    #[test]
+    fn four_devices_with_edge_gaps_then_centre_distance() {
+        // P3D-013 AC: 45 mm wide devices, 10 mm between edges; after the second the
+        // reference switches to 60 mm centre to centre for the rest.
+        let widths = [45.0, 45.0, 45.0, 22.5];
+        let edges = multiple_offsets(&widths, &[(10.0, DistanceReference::Edges)]);
+        assert_eq!(edges, [0.0, 55.0, 110.0, 165.0]);
+        let switched = multiple_offsets(
+            &widths,
+            &[
+                (10.0, DistanceReference::Edges),
+                (60.0, DistanceReference::Centers),
+                (60.0, DistanceReference::Centers),
+            ],
+        );
+        // Centres 22.5, 77.5, 137.5, 197.5: the narrow last one's left edge at 186.25.
+        assert_eq!(switched, [0.0, 55.0, 115.0, 186.25]);
+        let o = with_offset(&at(10.0, 0.0, 0.0), v3(0.0, 5.0, 0.0));
+        assert!(close(o.translation, v3(10.0, 5.0, 0.0)));
+    }
+}

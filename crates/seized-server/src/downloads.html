@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seized Schematic downloads</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 0 16px 24px; color: #111; background: #fff; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #ddd; vertical-align: top; }
+  /* Release notes are plain text, a line per point. */
+  section p { white-space: pre-line; }
+  form { margin-bottom: 14px; }
+  code { font-size: 12px; overflow-wrap: anywhere; }
+  .error { color: #c62828; }
+  .hidden { display: none; }
+  nav button[aria-pressed="true"] { font-weight: 600; }
+  #token { width: 28em; max-width: 100%; }
+</style>
+</head>
+<body>
+<h1>Downloads</h1>
+<form id="use"><label>Token: <input id="token" type="password" autocomplete="off"></label>
+  <button>Use</button> <span id="error" class="error" role="alert"></span></form>
+<nav>
+  <button data-show="latest" aria-pressed="true">Latest release</button>
+  <button data-show="tools" aria-pressed="false">Tools</button>
+  <button data-show="addons" aria-pressed="false">Add-ons</button>
+  <button data-show="archive" aria-pressed="false">Archive</button>
+</nav>
+<section id="latest"></section>
+<section id="tools" class="hidden"></section>
+<section id="addons" class="hidden"></section>
+<section id="archive" class="hidden"></section>
+
+<script>
+"use strict";
+const API = "/api/v1/downloads/";
+const ARCHIVE = 3;
+let token = "";
+try { token = sessionStorage.getItem("seized-job-token") || ""; } catch (e) {}
+
+function el(tag, text) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function fail(e) { document.getElementById("error").textContent = e ? e.message : ""; }
+
+async function api(path) {
+  const r = await fetch(API + path, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) {
+    const b = await r.json().catch(() => ({ error: r.statusText }));
+    throw new Error(b.error || r.statusText);
+  }
+  return r;
+}
+
+// The token goes in a header, which a plain link cannot send.
+async function download(file, button) {
+  button.disabled = true;
+  try {
+    const url = URL.createObjectURL(await (await api("files/" + encodeURIComponent(file.name))).blob());
+    const a = el("a");
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    fail();
+  } catch (e) { fail(e); }
+  button.disabled = false;
+}
+
+function files(list) {
+  const t = el("table"), head = el("tr"), body = el("tbody");
+  for (const h of ["System", "File", "Size", "SHA-256", ""]) head.append(el("th", h));
+  for (const f of list) {
+    const tr = el("tr"), sum = el("td"), last = el("td"), b = el("button", "Download");
+    sum.append(el("code", f.sha256));
+    b.addEventListener("click", () => download(f, b));
+    last.append(b);
+    tr.append(el("td", [f.system, f.arch].filter(Boolean).join(" ") || "any"), el("td", f.name),
+      el("td", (f.size / 1048576).toFixed(1) + " MB"), sum, last);
+    body.append(tr);
+  }
+  const thead = el("thead");
+  thead.append(head);
+  t.append(thead, body);
+  return t;
+}
+
+function fill(id, entries, none) {
+  const s = document.getElementById(id);
+  s.replaceChildren();
+  if (!entries.length) s.append(el("p", none));
+  for (const e of entries) {
+    s.append(el("h2", e.title));
+    if (e.text) s.append(el("p", e.text));
+    s.append(files(e.files));
+  }
+}
+
+async function load() {
+  if (!token) return;
+  try {
+    const list = await (await api("releases.json")).json();
+    // Newest first, as the server sends them; a pre-release says so in its number.
+    const releases = list.releases.map((r) =>
+      ({ title: r.version + " (" + r.date + ")", text: r.notes, files: r.files }));
+    fill("latest", releases.slice(0, 1), "No release has been loaded.");
+    fill("archive", releases.slice(1, 1 + ARCHIVE), "There is no earlier release.");
+    fill("tools", list.tools.map((t) =>
+      ({ title: t.name + " " + t.version, text: t.description, files: t.files })), "There are no tools.");
+    fill("addons", list.addons.map((a) =>
+      ({ title: a.name + " " + a.version, text: a.description, files: [a.file] })), "There are no add-ons.");
+    fail();
+  } catch (e) { fail(e); }
+}
+
+for (const b of document.querySelectorAll("nav button")) {
+  b.addEventListener("click", () => {
+    for (const o of document.querySelectorAll("nav button")) {
+      o.setAttribute("aria-pressed", String(o === b));
+      document.getElementById(o.dataset.show).classList.toggle("hidden", o !== b);
+    }
+  });
+}
+document.getElementById("use").addEventListener("submit", (e) => {
+  e.preventDefault();
+  token = document.getElementById("token").value.trim();
+  try { sessionStorage.setItem("seized-job-token", token); } catch (e) {}
+  load();
+});
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,699 @@
+//! Placing devices in layout spaces (T8.6; spec P3D-003, P3D-004, P3D-006, P3D-017,
+//! P3D-018, FUN-015): devices as cuboids from their part's dimensions or typed ones, placed
+//! one after another, the navigator's labels, hiding and showing, deleting with everything
+//! beneath, busbar systems and mechanical devices as device groups.
+
+use crate::command::Change;
+use crate::function::{self, Function};
+use crate::identifier::DEVICE_BLOCKS;
+use crate::logic3d::{self as lg, Kind};
+use crate::mechanics3d::{self as m3, DistanceReference, Store};
+use crate::object::{Document, Object, ObjectId};
+use crate::placement3d::{self as p3};
+use crate::value::Value;
+use seized_geom::model3d::{Model, Quat, Rigid};
+use seized_geom::view3d::v3;
+
+/// An item hidden in the layout space (P3D-004: Hide; Show > Selection reverts it).
+pub const HIDDEN_KEY: &str = "hidden3d";
+/// A busbar system's part: "pole" or "support" (P3D-017).
+pub const BUSBAR_ROLE_KEY: &str = "busbar3d_role";
+/// The busbar systems' function definition (FDEF-045).
+pub const BUSBAR_SYSTEM_DEFINITION: &str =
+    "mechanics/current_distribution/busbar_system/busbar_system/busbar_system";
+const BUSBAR_DEFINITION: &str = "mechanics/current_distribution/busbar/rail/busbar";
+const SUPPORT_DEFINITION: &str = "mechanics/current_distribution/busbar/support/support";
+
+const PART_DEPTH_KEY: &str = "part.depth";
+/// A busbar system's geometry, kept on it so its supports can be changed later (P3D-017):
+/// poles, length, spacing, profile width and thickness, support height.
+pub const BUSBAR_KEYS: [&str; 6] = [
+    "busbar3d_poles",
+    "busbar3d_length",
+    "busbar3d_spacing",
+    "busbar3d_profile_width",
+    "busbar3d_profile_thickness",
+    "busbar3d_support_height",
+];
+
+fn number(o: &Object, key: &str) -> Option<f64> {
+    match o.get(key)? {
+        Value::Dec(x) => Some(*x),
+        Value::Int(i) => Some(*i as f64),
+        Value::Text(t) => t.replace(',', ".").trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// The width, height and depth of function `f`'s first part, from the project's stored
+/// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
+/// asks for them.
+pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
+    let r = crate::part_reference::references(doc, f)
+        .into_iter()
+        .next()?;
+    let part = crate::part_reference::stored(
+        doc,
+        r.text(crate::part_reference::NUMBER_KEY),
+        r.text(crate::part_reference::VARIANT_KEY),
+    )?;
+    let dims = (
+        number(part, crate::part_data::WIDTH_KEY)?,
+        number(part, crate::part_data::HEIGHT_KEY)?,
+        number(part, PART_DEPTH_KEY)?,
+    );
+    (dims.0 > 0.0 && dims.1 > 0.0 && dims.2 > 0.0).then_some(dims)
+}
+
+/// The cuboid of a device `w` × `h` × `d` (X width, Y height, Z depth off its surface) with
+/// its placement area on its back and a mounting surface on its front.
+pub(crate) fn device_logic(id: ObjectId, (w, h, d): (f64, f64, f64)) -> Vec<Object> {
+    let back = Rigid::from_frame(
+        v3(0.0, h, 0.0),
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, -1.0, 0.0),
+        v3(0.0, 0.0, -1.0),
+    );
+    vec![
+        lg::placement_area(id, &back, w, h),
+        lg::mounting_surface(
+            id,
+            "Front",
+            &Rigid {
+                translation: v3(0.0, 0.0, d),
+                rotation: Quat::IDENTITY,
+            },
+            &[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)],
+        ),
+    ]
+}
+
+/// One device to place: the function it is a placement of (its device tag and definition
+/// are copied, so it is the same device, ADR-0119) and its size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToPlace {
+    pub function: ObjectId,
+    pub size: (f64, f64, f64),
+}
+
+/// Places devices `devices` on mounting surface `surface` one after another from `start`
+/// (surface coordinates, the first device's bottom left) to the right, `gap` apart
+/// (P3D-006, P3D-013), each a cuboid of its size (P3D-018).
+pub fn place_devices(
+    doc: &Document,
+    surface: &Object,
+    start: (f64, f64),
+    devices: &[ToPlace],
+    (gap, reference): (f64, DistanceReference),
+    store: &mut Store<'_>,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    if lg::kind(surface) != Some(Kind::MountingSurface) {
+        return Err("Select a mounting surface to place on".into());
+    }
+    if devices.is_empty() {
+        return Err("Select the devices to place".into());
+    }
+    let parent = surface
+        .parent
+        .ok_or("The mounting surface is not on an item")?;
+    let widths: Vec<f64> = devices.iter().map(|d| d.size.0).collect();
+    let offsets = m3::multiple_offsets(&widths, &[(gap, reference)]);
+    let mut ids = Vec::new();
+    let mut changes = Vec::new();
+    for (d, x) in devices.iter().zip(offsets) {
+        let (w, h, depth) = d.size;
+        if w <= 0.0 || h <= 0.0 || depth <= 0.0 {
+            return Err("Enter a width, height and depth for the device".into());
+        }
+        // P3D-020: nothing is placed in a locked area.
+        if crate::collision3d::in_locked_area(doc, surface.id, (start.0 + x, start.1), (w, h)) {
+            return Err("The device would lie in a locked area of the mounting surface".into());
+        }
+        let f = doc.get(d.function).ok_or("the device no longer exists")?;
+        let frame = p3::placement(surface).then_inner(&Rigid {
+            translation: v3(start.0 + x, start.1, 0.0),
+            rotation: Quat::IDENTITY,
+        });
+        let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
+        let name = f.text(crate::identifier::Block::Device.key());
+        let mut o = p3::new_item(
+            parent,
+            name,
+            &hash,
+            &frame,
+            f.text(function::DEFINITION_KEY),
+        );
+        for b in DEVICE_BLOCKS {
+            if let Some(v) = f.get(b.key()) {
+                o.props.insert_raw(b.key(), 0, v.clone());
+            }
+        }
+        let id = o.id;
+        changes.push(Change::Insert(o));
+        changes.extend(device_logic(id, d.size).into_iter().map(Change::Insert));
+        ids.push(id);
+    }
+    Ok((ids, changes))
+}
+
+/// The navigator's label of item `o` (P3D-003): its designation after the nearest grouping
+/// sign, so a mounting panel's "MP<n>" prefixes everything beneath it.
+pub fn label(doc: &Document, o: &Object) -> String {
+    let name = o.text(p3::NAME_KEY);
+    match m3::groupings(doc, o).into_iter().next() {
+        Some(sign) if name.is_empty() => sign,
+        Some(sign) => format!("{sign} {name}"),
+        None => name.to_string(),
+    }
+}
+
+/// Whether item `o` is hidden, itself or through an item it is mounted on (P3D-004).
+pub fn hidden(doc: &Document, o: &Object) -> bool {
+    let mut at = Some(o);
+    let mut depth = 0;
+    while let Some(x) = at.filter(|_| depth < 256) {
+        if matches!(x.get(HIDDEN_KEY), Some(Value::Bool(true))) {
+            return true;
+        }
+        at = x.parent.and_then(|p| doc.get(p)).filter(|p| p3::is_item(p));
+        depth += 1;
+    }
+    false
+}
+
+/// Hide (P3D-004): items `ids`, or with a layout space every item in it.
+pub fn hide(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
+    let mut targets = Vec::new();
+    for id in ids {
+        match doc.get(*id) {
+            Some(o) if o.class == crate::layout_space::CLASS => {
+                targets.extend(p3::items_in(doc, *id).iter().map(|i| i.id));
+            }
+            Some(o) if p3::is_item(o) => targets.push(*id),
+            _ => {}
+        }
+    }
+    targets
+        .into_iter()
+        .map(|id| Change::set(id, HIDDEN_KEY, Value::Bool(true)))
+        .collect()
+}
+
+/// Show > Selection (P3D-004): node `id` and everything below it shown again.
+pub fn show_selection(doc: &Document, id: ObjectId) -> Vec<Change> {
+    let mut ids = vec![id];
+    let mut k = 0;
+    while k < ids.len() {
+        ids.extend(
+            doc.children(ids[k])
+                .filter(|c| p3::is_item(c))
+                .map(|c| c.id),
+        );
+        k += 1;
+    }
+    ids.into_iter()
+        .filter(|i| doc.get(*i).is_some_and(|o| o.get(HIDDEN_KEY).is_some()))
+        .map(|i| Change::SetProp {
+            id: i,
+            key: HIDDEN_KEY.into(),
+            slot: 0,
+            value: None,
+        })
+        .collect()
+}
+
+/// Delete (P3D-004): item `id` with everything beneath it, children first.
+pub fn delete_with_subordinates(doc: &Document, id: ObjectId) -> Vec<Change> {
+    crate::command::remove_subtree(doc, id)
+}
+
+// --- Busbar systems (P3D-017) ---------------------------------------------------------
+
+/// A busbar system's geometry: poles, their spacing and profile, the supports' depth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Busbars {
+    pub poles: u32,
+    pub length: f64,
+    /// From pole centre to pole centre (mm).
+    pub spacing: f64,
+    /// A pole's width and thickness (mm).
+    pub profile: (f64, f64),
+    /// How far the supports hold the poles off the surface (mm).
+    pub support_height: f64,
+}
+
+/// A busbar support's (holder's) width along the bars (mm).
+pub const SUPPORT_WIDTH: f64 = 20.0;
+
+fn support_model(b: &Busbars) -> Model {
+    let across = b.spacing * f64::from(b.poles.saturating_sub(1)) + b.profile.0 + 20.0;
+    Model::cuboid(
+        v3(0.0, 0.0, 0.0),
+        v3(SUPPORT_WIDTH, across, b.support_height),
+    )
+}
+
+/// `count` supports evenly along the length, the first and last at the ends: their starts.
+pub fn even_supports(b: &Busbars, count: u32) -> Vec<f64> {
+    (0..count)
+        .map(|k| {
+            if count <= 1 {
+                (b.length - SUPPORT_WIDTH) / 2.0
+            } else {
+                (b.length - SUPPORT_WIDTH) * f64::from(k) / f64::from(count - 1)
+            }
+        })
+        .collect()
+}
+
+fn support_frames(b: &Busbars, starts: &[f64]) -> Vec<Rigid> {
+    starts
+        .iter()
+        .map(|x| Rigid {
+            translation: v3(*x, -10.0 - b.profile.0 / 2.0, 0.0),
+            rotation: Quat::IDENTITY,
+        })
+        .collect()
+}
+
+fn support(system: ObjectId, frame: &Rigid, hash: &str) -> Object {
+    let mut o = p3::new_item(system, "Support", hash, frame, SUPPORT_DEFINITION);
+    o.props
+        .insert_raw(BUSBAR_ROLE_KEY, 0, Value::Text("support".into()));
+    o
+}
+
+/// A busbar system (P3D-017) on mounting surface `surface` at `start` (surface coordinates,
+/// the first pole's start): its poles and `supports` supports in one step, each pole a
+/// mounting surface of its own for devices.
+pub fn busbar_system(
+    surface: &Object,
+    start: (f64, f64),
+    b: &Busbars,
+    supports: u32,
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    busbar_system_with(surface, start, b, &even_supports(b, supports), store)
+}
+
+/// [`busbar_system`] with its supports starting at `supports` along the bars (ECM-062: holders
+/// at offsets from the ends, the rest evenly between).
+pub fn busbar_system_with(
+    surface: &Object,
+    start: (f64, f64),
+    b: &Busbars,
+    supports: &[f64],
+    store: &mut Store<'_>,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    if lg::kind(surface) != Some(Kind::MountingSurface) {
+        return Err("Place busbar systems on a mounting surface".into());
+    }
+    if b.poles == 0 || b.length <= 0.0 || b.profile.0 <= 0.0 || b.profile.1 <= 0.0 {
+        return Err(
+            "The busbar system cannot be computed: poles, length and profile are missing".into(),
+        );
+    }
+    let parent = surface
+        .parent
+        .ok_or("The mounting surface is not on an item")?;
+    let frame = p3::placement(surface).then_inner(&Rigid {
+        translation: v3(start.0, start.1, 0.0),
+        rotation: Quat::IDENTITY,
+    });
+    let mut system = p3::new_item(
+        parent,
+        "Busbar system",
+        "",
+        &frame,
+        BUSBAR_SYSTEM_DEFINITION,
+    );
+    for (k, v) in BUSBAR_KEYS.iter().zip([
+        f64::from(b.poles),
+        b.length,
+        b.spacing,
+        b.profile.0,
+        b.profile.1,
+        b.support_height,
+    ]) {
+        system.props.insert_raw(k, 0, Value::Dec(v));
+    }
+    let sid = system.id;
+    let mut changes = vec![Change::Insert(system)];
+    let pole_model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(b.length, b.profile.0, b.profile.1));
+    let pole_hash = store(&pole_model)?;
+    for k in 0..b.poles {
+        let y = b.spacing * f64::from(k) - b.profile.0 / 2.0;
+        let t = Rigid {
+            translation: v3(0.0, y, b.support_height),
+            rotation: Quat::IDENTITY,
+        };
+        let mut pole = p3::new_item(
+            sid,
+            &format!("L{}", k + 1),
+            &pole_hash,
+            &t,
+            BUSBAR_DEFINITION,
+        );
+        pole.props
+            .insert_raw(BUSBAR_ROLE_KEY, 0, Value::Text("pole".into()));
+        pole.props
+            .insert_raw(m3::LENGTH_KEY, 0, Value::Dec(b.length));
+        let pid = pole.id;
+        changes.push(Change::Insert(pole));
+        // Devices go onto the poles (P3D-017).
+        changes.push(Change::Insert(lg::mounting_surface(
+            pid,
+            "Top",
+            &Rigid {
+                translation: v3(0.0, 0.0, b.profile.1),
+                rotation: Quat::IDENTITY,
+            },
+            &[
+                (0.0, 0.0),
+                (b.length, 0.0),
+                (b.length, b.profile.0),
+                (0.0, b.profile.0),
+            ],
+        )));
+    }
+    let support_hash = store(&support_model(b))?;
+    for f in support_frames(b, supports) {
+        changes.push(Change::Insert(support(sid, &f, &support_hash)));
+    }
+    Ok((sid, changes))
+}
+
+/// The geometry busbar system `o` was placed with.
+pub fn busbars_of(o: &Object) -> Option<Busbars> {
+    let [poles, length, spacing, w, t, h] = BUSBAR_KEYS.map(|k| number(o, k));
+    Some(Busbars {
+        poles: poles? as u32,
+        length: length?,
+        spacing: spacing?,
+        profile: (w?, t?),
+        support_height: h?,
+    })
+}
+
+/// The supports of busbar system `system`.
+pub fn supports(doc: &Document, system: ObjectId) -> Vec<&Object> {
+    doc.children(system)
+        .filter(|o| o.text(BUSBAR_ROLE_KEY) == "support")
+        .collect()
+}
+
+/// Changes busbar system `system` to `count` supports (P3D-017: also none), the poles and
+/// everything on them kept.
+pub fn set_supports(
+    doc: &Document,
+    system: ObjectId,
+    count: u32,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let b = &doc
+        .get(system)
+        .filter(|o| o.text(function::DEFINITION_KEY) == BUSBAR_SYSTEM_DEFINITION)
+        .and_then(busbars_of)
+        .ok_or("Select a busbar system")?;
+    let mut changes: Vec<Change> = supports(doc, system)
+        .iter()
+        .flat_map(|o| delete_with_subordinates(doc, o.id))
+        .collect();
+    let hash = store(&support_model(b))?;
+    for f in support_frames(b, &even_supports(b, count)) {
+        changes.push(Change::Insert(support(system, &f, &hash)));
+    }
+    Ok(changes)
+}
+
+// --- Mechanical devices (FUN-015) -----------------------------------------------------
+
+/// Whether function `o` is of the mechanics discipline.
+pub fn is_mechanical(o: &Object) -> bool {
+    o.class == function::CLASS && o.text(function::DEFINITION_KEY).starts_with("mechanics/")
+}
+
+/// Deleting function `id` (FUN-015): an unplaced mechanical function takes its whole device
+/// with it, the device acting as a group; any other function goes alone.
+pub fn delete_function(
+    doc: &Document,
+    id: ObjectId,
+    c: &crate::device_tag::Completion,
+) -> Vec<Change> {
+    let Some(o) = doc.get(id) else {
+        return Vec::new();
+    };
+    if !is_mechanical(o) || Function(o).is_placed(doc) {
+        return vec![Change::Remove(id)];
+    }
+    let key = Function(o).device_key(c);
+    let mut ids: Vec<ObjectId> = if key.is_empty() {
+        vec![id]
+    } else {
+        doc.of_class(function::CLASS)
+            .filter(|f| is_mechanical(f) && Function(f).device_key(c) == key)
+            .map(|f| f.id)
+            .collect()
+    };
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .flat_map(|i| delete_with_subordinates(doc, i))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Session;
+    use crate::identifier::Block;
+    use crate::layout_space;
+    use crate::props::{PropertyRegistry, class};
+
+    fn project() -> (Session, ObjectId, ObjectId) {
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root)]).unwrap();
+        let (space, c) = layout_space::create(&s.doc, root_id, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        (s, root_id, space)
+    }
+
+    fn store() -> impl FnMut(&Model) -> Result<String, String> {
+        let mut n = 0;
+        move |_m: &Model| {
+            n += 1;
+            Ok(format!("{n:064x}"))
+        }
+    }
+
+    fn panel(s: &mut Session, space: ObjectId, st: &mut Store<'_>) -> (ObjectId, ObjectId) {
+        let (p, c) = m3::mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &Rigid::IDENTITY,
+            (600.0, 800.0, 3.0),
+            st,
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        let surface = lg::of_item(&s.doc, p)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .unwrap()
+            .id;
+        (p, surface)
+    }
+
+    /// An unplaced function with device tag `dt` and definition `def` under the project.
+    fn function(s: &mut Session, root: ObjectId, dt: &str, def: &str) -> ObjectId {
+        let mut f = Object::new(function::CLASS);
+        f.parent = Some(root);
+        f.props
+            .insert_raw(Block::Device.key(), 0, Value::Text(dt.into()));
+        f.props
+            .insert_raw(function::DEFINITION_KEY, 0, Value::Text(def.into()));
+        let id = f.id;
+        s.commit_system("f", vec![Change::Insert(f)]).unwrap();
+        id
+    }
+
+    #[test]
+    fn three_devices_are_placed_one_after_another() {
+        // P3D-006 AC; P3D-018 AC: a device without dimensions is a cuboid of typed values.
+        let (mut s, root, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let fs: Vec<ObjectId> = ["-K1", "-K2", "-K3"]
+            .iter()
+            .map(|dt| function(&mut s, root, dt, crate::panel_layout::PLACEMENT))
+            .collect();
+        assert_eq!(
+            part_dimensions(&s.doc, fs[0]),
+            None,
+            "the Dimensions dialog asks"
+        );
+        let devices: Vec<ToPlace> = fs
+            .iter()
+            .map(|f| ToPlace {
+                function: *f,
+                size: (45.0, 90.0, 70.0),
+            })
+            .collect();
+        let (ids, c) = place_devices(
+            &s.doc,
+            s.doc.get(surface).unwrap(),
+            (100.0, 400.0),
+            &devices,
+            (10.0, DistanceReference::Edges),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("place", c).unwrap();
+        let xs: Vec<f64> = ids
+            .iter()
+            .map(|i| p3::world(&s.doc, s.doc.get(*i).unwrap()).translation.x)
+            .collect();
+        assert_eq!(xs, [100.0, 155.0, 210.0]);
+        let o = s.doc.get(ids[1]).unwrap();
+        assert_eq!(o.text(Block::Device.key()), "-K2", "the same device");
+        // Back on the panel's front (z = 3).
+        assert!((p3::world(&s.doc, o).translation.z - 3.0).abs() < 1e-9);
+        assert_eq!(label(&s.doc, o), "MP1 -K2");
+    }
+
+    #[test]
+    fn a_panel_with_two_rails_hides_shows_and_deletes_with_its_devices() {
+        // P3D-003 AC: layout space > panel > rails with "MP1". P3D-004 AC: deleting the
+        // panel removes everything beneath; Show > Selection restores hidden items.
+        let (mut s, _, space) = project();
+        let mut st = store();
+        let (p, surface) = panel(&mut s, space, &mut st);
+        let mut rails = Vec::new();
+        for y in [200.0, 500.0] {
+            let (r, c) = m3::length_item(
+                s.doc.get(surface).unwrap(),
+                m3::LengthKind::MountingRail,
+                (35.0, 7.5),
+                ((0.0, y), (500.0, y)),
+                m3::LengthHandle::Center,
+                &mut st,
+            )
+            .unwrap();
+            s.commit("rail", c).unwrap();
+            rails.push(r);
+        }
+        let labels: Vec<String> = p3::items_in(&s.doc, space)
+            .iter()
+            .map(|o| label(&s.doc, o))
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "MP1 Mounting panel",
+                "MP1 Mounting rail",
+                "MP1 Mounting rail"
+            ]
+        );
+        assert!(
+            rails
+                .iter()
+                .all(|r| s.doc.get(*r).unwrap().parent == Some(p))
+        );
+        s.commit("hide", hide(&s.doc, &[space])).unwrap();
+        assert!(hidden(&s.doc, s.doc.get(rails[0]).unwrap()));
+        s.commit("show", show_selection(&s.doc, p)).unwrap();
+        assert!(!hidden(&s.doc, s.doc.get(rails[0]).unwrap()));
+        s.commit("delete", delete_with_subordinates(&s.doc, p))
+            .unwrap();
+        assert!(p3::items_in(&s.doc, space).is_empty());
+        assert!(lg::of_item(&s.doc, rails[0]).is_empty());
+    }
+
+    #[test]
+    fn a_fourth_support_keeps_the_devices_on_the_poles() {
+        // P3D-017 AC: a four-pole system with three supports takes a fourth.
+        let (mut s, root, space) = project();
+        let mut st = store();
+        let (_, surface) = panel(&mut s, space, &mut st);
+        let b = Busbars {
+            poles: 4,
+            length: 500.0,
+            spacing: 60.0,
+            profile: (30.0, 10.0),
+            support_height: 40.0,
+        };
+        let (system, c) =
+            busbar_system(s.doc.get(surface).unwrap(), (50.0, 300.0), &b, 3, &mut st).unwrap();
+        s.commit("busbars", c).unwrap();
+        assert_eq!(supports(&s.doc, system).len(), 3);
+        let poles: Vec<ObjectId> = s
+            .doc
+            .children(system)
+            .filter(|o| o.text(BUSBAR_ROLE_KEY) == "pole")
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(poles.len(), 4);
+        // A device on the first pole.
+        let pole_top = lg::of_item(&s.doc, poles[0])[0].id;
+        let f = function(&mut s, root, "-F1", crate::panel_layout::PLACEMENT);
+        let (dev, c) = place_devices(
+            &s.doc,
+            s.doc.get(pole_top).unwrap(),
+            (100.0, 0.0),
+            &[ToPlace {
+                function: f,
+                size: (18.0, 30.0, 60.0),
+            }],
+            (0.0, DistanceReference::Edges),
+            &mut st,
+        )
+        .unwrap();
+        s.commit("device", c).unwrap();
+        s.commit(
+            "supports",
+            set_supports(&s.doc, system, 4, &mut st).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(supports(&s.doc, system).len(), 4);
+        assert!(s.doc.get(dev[0]).is_some(), "the device stays");
+        assert!(s.doc.get(poles[3]).is_some());
+        // The poles sit on the supports.
+        let z = p3::world(&s.doc, s.doc.get(poles[0]).unwrap())
+            .translation
+            .z;
+        assert!((z - 43.0).abs() < 1e-9, "{z}");
+        assert!(
+            busbar_system(
+                s.doc.get(surface).unwrap(),
+                (0.0, 0.0),
+                &Busbars { poles: 0, ..b },
+                2,
+                &mut st
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn deleting_one_unplaced_mechanical_function_removes_the_device() {
+        // FUN-015 AC.
+        let (mut s, root, _) = project();
+        let a = function(&mut s, root, "=A1-W1", m3::WIRE_DUCT_DEFINITION);
+        let b = function(&mut s, root, "=A1-W1", m3::WIRE_DUCT_DEFINITION);
+        let other = function(&mut s, root, "=A1-K1", crate::panel_layout::PLACEMENT);
+        let c = crate::device_tag::Completion::default();
+        s.commit("delete", delete_function(&s.doc, a, &c)).unwrap();
+        assert!(s.doc.get(a).is_none() && s.doc.get(b).is_none());
+        assert!(s.doc.get(other).is_some());
+        let k2 = function(&mut s, root, "=A1-K1", crate::panel_layout::PLACEMENT);
+        s.commit("delete", delete_function(&s.doc, other, &c))
+            .unwrap();
+        assert!(
+            s.doc.get(k2).is_some(),
+            "a non-mechanical function goes alone"
+        );
+    }
+}

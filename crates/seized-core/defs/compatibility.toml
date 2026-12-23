@@ -1,0 +1,168 @@
+# The compatibility table of Seized Schematic (ADR-0228; SYS-002, SYS-011, SYS-012), shipped with
+# every release beside the programs, built into them, and published with the release.
+# How to keep it: docs/release.md. Nothing is listed as tested that was not.
+
+# The releases (series: major.minor), oldest first.
+releases = ["0.1"]
+
+# Operating system builds. `tested` names the releases installed and run on the build; `state` is
+# "approved", "not-approved" (newer than what was tested) or "ended" (its vendor no longer
+# supports it). A build matches when its numbers start with the row's. `issue` names an entry of
+# [issues]. Tested means: installed, started, a project opened, uninstalled, by the release
+# workflow (`.github/workflows/release.yml`).
+
+# Known issues: what is wrong and what to do.
+[issues.gatekeeper]
+text = "Test builds are not notarized: macOS refuses to open them the first time."
+fix = "Open System Settings > Privacy & Security and choose Open Anyway."
+
+[[os]]
+system = "windows"
+name = "Windows Server 2025"
+build = "10.0.26100"
+tested = ["0.1"]
+state = "approved"
+
+[[os]]
+system = "windows"
+name = "Windows Server 2022"
+build = "10.0.20348"
+tested = ["0.1"]
+state = "approved"
+
+[[os]]
+system = "macos"
+name = "macOS 26"
+build = "26"
+tested = ["0.1"]
+state = "approved"
+issue = "gatekeeper"
+
+[[os]]
+system = "macos"
+name = "macOS 15"
+build = "15"
+tested = ["0.1"]
+state = "approved"
+issue = "gatekeeper"
+
+[[os]]
+system = "ubuntu"
+name = "Ubuntu 24.04"
+build = "24.04"
+tested = ["0.1"]
+state = "approved"
+
+[[os]]
+system = "ubuntu"
+name = "Ubuntu 26.04"
+build = "26.04"
+tested = ["0.1"]
+state = "approved"
+
+[[os]]
+system = "fedora"
+name = "Fedora 45"
+build = "45"
+tested = ["0.1"]
+state = "approved"
+
+# Companion tools and other companies' systems. `state`: "included" (part of the program, always
+# its own version), "format" (exchanged through a standard file format; no release of the system
+# itself has been tested), "tested" or "not-applicable" (no connector exists).
+[[partner]]
+family = "Wire harness and cable design"
+name = "Harness design module"
+versions = ["same release"]
+releases = ["0.1"]
+state = "included"
+
+[[partner]]
+family = "Production guidance"
+name = "seized-server"
+versions = ["same release"]
+releases = ["0.1"]
+state = "included"
+remark = "Orders are created from project data, a project backup or a spreadsheet."
+
+[[partner]]
+family = "Online services"
+name = "seized-server"
+versions = ["same release"]
+releases = ["0.1"]
+state = "included"
+
+[[partner]]
+family = "Terminal marking"
+name = "Marking systems reading the label export"
+versions = ["any"]
+releases = ["0.1"]
+state = "format"
+remark = "Text, CSV or XLSX lists; no manufacturer's tool is driven directly."
+
+[[partner]]
+family = "Configuration engine"
+name = "Configurator"
+versions = ["same release"]
+releases = ["0.1"]
+state = "included"
+remark = "Plug-ins are WebAssembly modules built with the SDK of the same release; no IDE or Java runtime is needed."
+
+[[partner]]
+family = "Configuration engine, web server"
+name = "Web configurator"
+versions = ["same release"]
+releases = ["0.1"]
+state = "included"
+remark = "The program itself serves the browser; no servlet container is needed."
+
+[[partner]]
+family = "PLC engineering"
+name = "Systems reading AutomationML (AR APC)"
+versions = ["AR APC 1.0", "1.1", "1.2", "1.3", "1.4"]
+releases = ["0.1"]
+state = "format"
+
+[[partner]]
+family = "Office"
+name = "Programs reading XLSX and CSV"
+versions = ["any"]
+releases = ["0.1"]
+state = "format"
+remark = "No office program has to be installed."
+
+[[partner]]
+family = "ERP, PDM and PLM"
+name = "Siemens Teamcenter"
+versions = []
+releases = ["0.1"]
+state = "not-applicable"
+
+[[partner]]
+family = "ERP, PDM and PLM"
+name = "PTC Windchill"
+versions = []
+releases = ["0.1"]
+state = "not-applicable"
+
+[[partner]]
+family = "ERP, PDM and PLM"
+name = "PRO.FILE"
+versions = []
+releases = ["0.1"]
+state = "not-applicable"
+
+[[partner]]
+family = "ERP, PDM and PLM"
+name = "Dassault Systèmes 3DEXPERIENCE"
+versions = []
+releases = ["0.1"]
+state = "not-applicable"
+
+[[partner]]
+family = "Browsers"
+name = "Chromium-based browsers (Chrome, Edge)"
+versions = ["current"]
+releases = ["0.1"]
+state = "tested"
+remark = "Tested with the project viewer and the downloads area; the job server's page and the web configurator use the same means. Other browsers may work."

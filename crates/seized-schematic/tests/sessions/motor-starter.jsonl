@@ -1,0 +1,19 @@
+// A recorded agent session (MCP-014): an agent drawing a direct-on-line motor starter. Each line
+// sends one request; `bind` keeps values from its answer for later lines as $name.
+{"send": {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "recorded-agent", "version": "1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 2, "method": "prompts/get", "params": {"name": "motor_starter", "arguments": {"motor": "M1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "checkpoint.set", "arguments": {"name": "before-motor"}}}}
+{"send": {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "page.create", "arguments": {"name": "2", "description": "Motor starter"}}}, "bind": {"page": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 80, "y": 240, "device_identifier": "X1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 84, "y": 240, "device_identifier": "X1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 88, "y": 240, "device_identifier": "X1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 36, "x": 80, "y": 216, "device_identifier": "Q1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 17, "x": 80, "y": 184, "device_identifier": "Q2"}}}}
+{"send": {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 7, "x": 80, "y": 152, "device_identifier": "K1"}}}}
+{"send": {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 80, "y": 120, "device_identifier": "X2"}}}}
+{"send": {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 84, "y": 120, "device_identifier": "X2"}}}}
+{"send": {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 23, "x": 88, "y": 120, "device_identifier": "X2"}}}}
+{"send": {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "symbol.place", "arguments": {"page": "$page", "library": "IEC_Symbol", "number": 19, "x": 84, "y": 88, "device_identifier": "M1"}}}, "bind": {"motor": "/result/structuredContent/id"}}
+{"send": {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "objects.move", "arguments": {"ids": ["$motor"], "dx": 0, "dy": -4}}}}
+{"send": {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "page.add_text", "arguments": {"page": "$page", "text": "Motor starter M1", "x": 20, "y": 270}}}}
+{"send": {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "checks.run", "arguments": {"scope": "since_checkpoint", "checkpoint": "before-motor"}}}}

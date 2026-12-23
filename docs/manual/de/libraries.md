@@ -1,0 +1,138 @@
+# Symbolbibliotheken, Formulare und Normblätter
+
+Symbole, [Normblätter](glossary.md#plot-frame), Formulare für Auswertungen und [Makros](glossary.md#macro) sind [Stammdaten](glossary.md#master-data). Sie liegen in Ordnern, die alle Projekte gemeinsam nutzen, und jedes Projekt behält eine Kopie dessen, was es verwendet. Dieses Kapitel zeigt, wie Sie sie bearbeiten und beide Seiten gleich halten.
+
+## Grundlagen
+
+<a id="master-data"></a>
+### Gemeinsame Ordner und Kopien im Projekt
+
+Ein Projekt speichert die Bibliotheken, Normblätter und Formulare, die es verwendet. Deshalb sieht es auf jedem Rechner gleich aus und ändert sich nicht, wenn jemand den gemeinsamen Ordner bearbeitet. Um Änderungen zu übernehmen, gleichen Sie das Projekt ab.
+
+Die Einstellungen nennen die Ordner, unter den Verzeichnissen der Station oder der Firma. Ein benannter Satz von Ordnern ist ein Verzeichnisschema.
+
+<a id="editors"></a>
+### Die drei Editoren
+
+Der Symboleditor, der Formulareditor und der Normblatteditor arbeiten gleich:
+
+* Ein geöffnetes Symbol, Formular oder Normblatt erscheint als Seite. Ihr Projekt wartet im Hintergrund.
+* Sie zeichnen mit den üblichen [Zeichenbefehlen](drawing.md). Das Register **Stammdaten** enthält die besonderen Elemente.
+* Speichern schreibt die Dateien in den gemeinsamen Ordner. Das Schließen des Editors führt zurück zu Ihrem Projekt.
+
+<a id="form-structure"></a>
+### Wie ein Formular arbeitet
+
+Ein Formular ist die Vorlage einer [Auswertungsseite](reports.md). Dynamische Bereiche sagen, was mit ihrem Inhalt geschieht:
+
+| Bereich | Wird ausgegeben |
+|---|---|
+| **Kopfzeile**, **Fußzeile** | einmal je Auswertung oder Seite |
+| **Datenkopfbereich** | über jeder Gruppe von Daten |
+| **Datenbereich** | einmal je Eintrag, zum Beispiel je Klemme |
+| **Bedingter Bereich** | nur wenn die Bedingung erfüllt ist |
+
+Platzhaltertexte in einem Bereich werden mit den Eigenschaften des Eintrags gefüllt. Sondertexte zeigen Daten der Seite oder des Projekts.
+
+## Vorgehensweise
+
+<a id="project-libraries"></a>
+### Die Symbolbibliotheken eines Projekts wählen
+
+1. Wählen Sie {cmd:master.symbol_libraries}.
+2. Fügen Sie eine Bibliothek mit **Symbolbibliothek hinzufügen…** hinzu. Das Vorzeichen bestimmt die Reihenfolge in der Symbolauswahl.
+3. {cmd:master.update_symbol_libraries} übernimmt geänderte Grafik aus den Dateien. Die Funktionen platzierter Symbole bleiben, wie sie sind.
+
+<a id="synchronise"></a>
+### Stammdaten abgleichen
+
+* {cmd:master.synchronize_project} zeigt die Stammdaten des Projekts und die gemeinsamen Ordner nebeneinander. Übertragen Sie Einträge in beide Richtungen.
+* {cmd:master.update_project} ersetzt ältere Einträge des Projekts. {cmd:master.complete_project} holt, was das Projekt verwendet, aber nicht enthält.
+* {cmd:master.synchronize_system} vergleicht die gemeinsamen Ordner mit dem, was mit dem Programm kam. Nach einem Update des Programms fragt es beim Start, ob neue Einträge übernommen werden.
+
+<a id="backup-master-data"></a>
+### Stammdaten sichern
+
+{cmd:master.backup_master_data} schreibt Stammdaten einer Art in eine Sicherungsdatei. {cmd:master.restore_master_data} holt sie zurück, in ihren Ordner oder in einen Unterordner.
+
+<a id="cloud-master-data"></a>
+### Stammdaten über den Server teilen
+
+{cmd:data.cloud_master_data} vergleicht Ihre Ordner mit dem [Schema](glossary.md#scheme) auf dem [Datenverwaltungsserver](collaboration.md) und überträgt Einträge. Hat der Server neuere Stammdaten, bietet das Programm beim Start an, sie herunterzuladen.
+
+<a id="symbols"></a>
+### Ein Symbol anlegen und bearbeiten
+
+1. Wählen Sie {cmd:master.new_symbol}. Wählen Sie Bibliothek, Nummer und Name. Oder öffnen Sie ein vorhandenes mit {cmd:master.symbols}, oder kopieren Sie eines mit {cmd:master.copy_symbols}.
+2. Zeichnen Sie die Grafik.
+3. Platzieren Sie die Anschlüsse mit {cmd:insert.symbol_point}.
+4. Platzieren Sie die Eigenschaften, die das Symbol zeigt, mit {cmd:insert.symbol_property}.
+5. {cmd:master.check_symbols} findet fehlende oder doppelte Anschlüsse.
+6. {cmd:master.save_symbols}, dann {cmd:master.close_symbol_editor}.
+
+{cmd:master.symbol_properties} legt den Namen und die [Funktionsdefinition](glossary.md#function-definition) fest: was das Symbol für das Programm ist.
+
+<a id="symbol-details"></a>
+### Varianten, Anschlüsse und Lage der Eigenschaften
+
+* {cmd:master.new_variant} macht aus einer vorhandenen eine gedrehte oder gespiegelte Variante. Üblich sind bis zu acht Varianten.
+* Ein Anschluss hat eine Richtung: Nur von dort kann ihn eine Linie treffen. Tab dreht ihn vor dem Platzieren.
+* {cmd:master.number_symbol_points} nummeriert die Anschlüsse einer Variante nach ihrer Lage.
+* {cmd:master.symbol_arrangements} speichert mehrere Anordnungen der Eigenschaftstexte unter Namen.
+* {cmd:master.symbol_contact_image} entscheidet, wohin der Kontaktspiegel kommt.
+
+<a id="library-files"></a>
+### Bibliotheksdateien verwalten
+
+* {cmd:master.new_symbol_library} legt eine Bibliothek an, {cmd:master.symbol_library_properties} beschreibt und exportiert sie.
+* {cmd:master.import_symbol_library} liest eine Bibliothek aus einer Austauschdatei. {cmd:master.export_symbols} und {cmd:master.import_symbol} tauschen einzelne Symbole aus.
+* {cmd:master.scale_symbol_library} kopiert eine Bibliothek auf ein anderes Raster, zum Beispiel von 4 mm auf 5 mm.
+* {cmd:master.print_symbol_library} druckt alle Symbole auf Übersichtsseiten.
+
+<a id="forms"></a>
+### Ein Formular für eine Auswertung anlegen
+
+1. Kopieren Sie ein ausgeliefertes Formular mit {cmd:master.copy_form}, oder beginnen Sie mit {cmd:master.new_form}.
+2. {cmd:master.form_properties} legt fest, wie es sich füllt: Zeilen, Spalten, ihre Größe und die Richtung.
+3. Zeichnen Sie die Bereiche, zum Beispiel {cmd:insert.form_area_data}.
+4. Platzieren Sie die [Platzhaltertexte](#form-elements).
+5. {cmd:master.check_form} listet Fehler auf.
+6. {cmd:master.save_forms}. Wählen Sie das Formular in den Auswertungseinstellungen des Projekts.
+
+{cmd:view.form_paths} zeigt die Zeilen und Spalten, die die Auswertung verwenden wird.
+
+<a id="form-elements"></a>
+### Platzhaltertexte in Formularen
+
+* {cmd:insert.form_placeholder}: Wählen Sie die Eigenschaft, die der Text zeigt. Die Liste bietet die Daten der Auswertungsart an.
+* {cmd:insert.form_special_text}: eine Eigenschaft der Seite oder des Projekts.
+* {cmd:insert.form_next_form}: wo ein anderes Formular auf derselben Seite weitergeht.
+* {cmd:edit.assign_to_form_area} verschiebt Texte in einen anderen Bereich.
+
+<a id="plot-frames"></a>
+### Ein Normblatt anlegen
+
+1. Kopieren Sie eines mit {cmd:master.copy_plot_frame}, oder beginnen Sie mit {cmd:master.new_plot_frame}.
+2. {cmd:master.plot_frame_properties} legt die Blattgröße und die Spalten und Zeilen fest. Das sind die Pfade, die [Querverweise](glossary.md#cross-reference) nennen.
+3. Zeichnen Sie das Schriftfeld und platzieren Sie seine Felder mit {cmd:insert.frame_field}, zum Beispiel den Projektnamen oder die Seitenbeschreibung.
+4. {cmd:edit.replace_path_texts} setzt die Spalten- und Zeilentexte nach einer Änderung neu an die Ränder.
+5. {cmd:master.save_plot_frames}.
+
+Die Projekteinstellungen wählen das Normblatt für neue Seiten. Eine Seite kann ihr eigenes haben.
+
+<a id="outlines"></a>
+### Konturen für die Bearbeitung anlegen
+
+{cmd:master.outlines} zeichnet die Kontur eines Ausbruchs oder eines Profils in Millimetern. Artikel verwenden Konturen in ihren [Bohrbildern](parts.md#technical) und als Profile für Schienen und Kanäle. **Prüfen** findet Lücken, **Bereinigen** entfernt doppelte Elemente. Konturen lassen sich auch aus NC-Dateien lesen.
+
+<a id="function-definitions"></a>
+### Funktionsdefinitionen nachschlagen
+
+{cmd:master.function_definitions} ist die Liste von allem, was ein Symbol sein kann, nach Kategorie und Gruppe. Zu jeder Definition zeigt sie die Anschlüsse und die Merkmale, zum Beispiel ob sie eine [Hauptfunktion](glossary.md#main-function) sein kann.
+
+## Referenz
+
+<a id="editor-navigation"></a>
+### Zwischen Symbolen und Varianten wechseln
+
+{cmd:master.next_symbol} und {cmd:master.previous_symbol} gehen durch die geöffneten Symbole und bleiben auf derselben Variante. {cmd:master.delete_variant} entfernt die gezeigte Variante.

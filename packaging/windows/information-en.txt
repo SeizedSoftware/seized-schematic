@@ -1,0 +1,11 @@
+﻿Seized Schematic
+
+This setup installs the program, its command-line tool (seized-schematic-cli) and its server (seized-server) into one folder.
+
+- It works offline. There is no activation, no licence key and no account.
+- Nothing else has to be installed first: the C/C++ runtime is part of the programs.
+- The window needs a graphics driver with Direct3D 12, Vulkan or OpenGL. For 3D panel layouts and wire harnesses a graphics card with 4 GB of memory and 16 GB of RAM are recommended.
+- Versions with the same first two numbers replace each other; other versions are installed side by side.
+- Settings and projects stay when the program is uninstalled.
+
+Do not move or rename the installed folder: uninstall and install again instead.

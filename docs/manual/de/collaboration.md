@@ -1,0 +1,76 @@
+# Zusammenarbeit: Server, Cloud und Web-Viewer
+
+Ein Server für Ihre Organisation speichert Projekte, Artikel und [Stammdaten](glossary.md#master-data) und zeigt Projekte im Webbrowser auch denen, die das Programm nicht haben. Ohne Server teilen Sie Projekte in einem Netzwerkordner. Dieses Kapitel behandelt beides.
+
+## Grundlagen
+
+<a id="ways"></a>
+### Drei Wege zu teilen
+
+| Weg | Zweck |
+|---|---|
+| Projekt in einem Netzwerkordner | mehrere bearbeiten dasselbe Projekt gleichzeitig, siehe [Mehrbenutzerbetrieb](projects.md) |
+| Datenverwaltung | Projekte werden hochgeladen und als Kopie geöffnet; Artikel, Bibliotheken und Stammdaten werden geteilt |
+| Web-Viewer | andere sehen Seiten im Browser an und kommentieren sie |
+
+<a id="roles"></a>
+### Rechte
+
+Ihr Administrator installiert den Server und gibt jedem Mitglied eine Rolle. Was Sie sehen und tun dürfen, hängt von dieser Rolle ab und davon, was mit Ihnen geteilt wurde. Ein Gast kann Projekte im Web-Viewer öffnen. Ein Benutzer kann auch Dokumente und Bilder ansehen. Ein Konstrukteur kann auch hochladen, herunterladen, teilen und löschen.
+
+## Vorgehensweise
+
+<a id="connect"></a>
+### Mit dem Server verbinden
+
+1. Wählen Sie {cmd:data.cloud}.
+2. Geben Sie die Adresse des Servers und Ihr persönliches Zugriffstoken ein. Beides nennt Ihnen Ihr Administrator.
+3. Klicken Sie auf **Verbinden**. Die Ordner Ihrer Organisation erscheinen.
+
+Verwenden Sie eine Adresse, die mit `https://` beginnt. Bei einer anderen läuft das Token lesbar durch das Netz, und das Programm warnt Sie.
+
+<a id="store-projects"></a>
+### Projekte speichern und öffnen
+
+* **Projekt hochladen** speichert eine Kopie des offenen Projekts im gewählten Ordner und ersetzt eine ältere Kopie gleichen Namens. **Dokumente und Bilder entpacken** legt seine Dateien außerdem in eigene Ordner.
+* **Projekt öffnen** bei einem gespeicherten Projekt lädt es herunter und öffnet die Kopie. Haben Sie ein Projekt dieses Namens, fragt das Programm, bevor es dieses ersetzt.
+* Ein gespeichertes Projekt lässt sich auch für eine ältere Programmversion aufbereiten. Objekte, die die ältere Version nicht kennt, können verloren gehen.
+
+Gespeicherte Projekte werden nicht gemeinsam bearbeitet. Wer zuletzt hochlädt, ersetzt die Kopie auf dem Server.
+
+<a id="share"></a>
+### Mit anderen teilen
+
+1. Klicken Sie bei einem Ordner oder Projekt auf **Teilen…**.
+2. Fügen Sie Benutzer oder Teams hinzu und wählen Sie **Ansicht**, **Begrenzt** oder **Bearbeiten**.
+3. Für Personen außerhalb der Organisation geben Sie die E-Mail-Adresse ein und wählen Sie, ob sie nur ansehen oder auch herunterladen dürfen.
+4. Ein Datum unter **Geteilt bis** beendet die Freigabe. Klicken Sie auf **Anwenden**.
+
+<a id="publish"></a>
+### Ein Projekt im Webbrowser zeigen
+
+{cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
+
+<a id="cloud-parts"></a>
+### Artikel und Stammdaten teilen
+
+* **Als Artikeldatenbank verwenden** macht eine Datenbank auf dem Server zu Ihrer [Artikeldatenbank](parts.md). Eine Kopie liegt auf Ihrem Rechner, sodass Sie ohne Netz arbeiten können. Das Programm meldet, wenn der Server neuere Daten hat oder Ihre Kopie Änderungen zum Hochladen.
+* {cmd:data.cloud_master_data} vergleicht Symbolbibliotheken, Formulare, [Schemata](glossary.md#scheme) und andere Stammdaten mit dem Server. Wählen Sie je Eintrag, ob herunter- oder hochgeladen wird.
+* **Bibliotheks-Sammlungen** enthalten die Artikel, die Konstrukteure Ihrer Organisation freigegeben haben. Als Artikeldatenbank verwendet ist eine Sammlung schreibgeschützt. Sie wird nur aktualisiert, wenn Sie es verlangen.
+
+<a id="migrate"></a>
+### Eine Bibliothekssammlung in eine Artikeldatenbank übernehmen
+
+**Migrieren…** neben einer Sammlung kopiert ihre Artikel in eine Artikeldatenbank auf dem Server, damit Sie sie dort bearbeiten können. Dafür brauchen Sie die Rolle eines Konstrukteurs.
+
+1. Prüfen Sie die Sammlung und klicken Sie auf **Nächste**.
+2. Wählen Sie eine vorhandene Artikeldatenbank oder benennen Sie eine neue.
+3. Wählen Sie ein Stammdatenschema, das die Dokumente aufnimmt, oder lassen Sie sie in der Bibliothek.
+4. Prüfen Sie die Übersicht und klicken Sie auf **Migrieren**. Von jedem Artikel wird der neueste Stand übernommen, auch von Entwürfen.
+
+## Referenz
+
+<a id="server"></a>
+### Für Administratoren
+
+Der Server ist ein eigenes Programm, `seized-server`. Wie man ihn installiert, Benutzer und Token anlegt und Sicherungen macht, steht in `docs/deployment.md` im Quelltext des Programms.

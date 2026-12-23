@@ -1,0 +1,559 @@
+# Where each command icon comes from (ADR-0041).
+# tabler: Tabler Icons outline, verbatim (MIT, see LICENSE-tabler.txt).
+# tabler-derived: a Tabler icon, reduced, with one of our badges.
+# own: drawn for Seized Schematic in Tabler's style (24 grid, stroke 2).
+
+"app.backstage" = { kind = "tabler", from = "layout-sidebar" }
+"app.exit" = { kind = "tabler", from = "logout" }
+"StartInteraction" = { kind = "own", from = "cursor + start triangle" }
+"data.align_connection_designations" = { kind = "own", from = "align-connection-designations" }
+"data.cables" = { kind = "own", from = "cable + badge list" }
+"data.connection_tables" = { kind = "own", from = "connection-tables" }
+"data.connections_navigator" = { kind = "own", from = "connections-navigator" }
+"data.delete_connection_designations" = { kind = "own", from = "delete-connection-designations" }
+"data.designate_connections" = { kind = "own", from = "designate-connections" }
+"data.correct_main_functions" = { kind = "own", from = "device + badge sync" }
+"data.device_selection" = { kind = "own", from = "device-selection" }
+"data.devices" = { kind = "own", from = "device + badge list" }
+"data.exchange_devices" = { kind = "tabler", from = "arrows-exchange-2" }
+"data.external_edit" = { kind = "own", from = "table + pencil" }
+"data.external_import" = { kind = "own", from = "table + arrow-down" }
+"data.interconnect_devices" = { kind = "own", from = "two devices + connecting lines" }
+"data.interruption_points" = { kind = "own", from = "interruption-points" }
+"data.parts" = { kind = "tabler", from = "package" }
+"data.parts_sync" = { kind = "own", from = "packages + badge sync" }
+"data.place_definition_points" = { kind = "own", from = "place-definition-points" }
+"data.plc" = { kind = "tabler", from = "cpu" }
+"data.plc_assignment_list" = { kind = "tabler", from = "file-digit" }
+"data.plc_address" = { kind = "own", from = "plc-address" }
+"data.plc_use_addresses" = { kind = "own", from = "plc-address" }
+"data.plc_generate_schematic" = { kind = "own", from = "files + cpu" }
+"data.project_options" = { kind = "own", from = "toggle-right + layers" }
+"data.revision_generate" = { kind = "own", from = "git-branch + file" }
+"data.revision_complete_pages" = { kind = "own", from = "file-check" }
+"data.revision_complete_project" = { kind = "own", from = "files + lock" }
+"data.revision_remove_protection" = { kind = "own", from = "lock-open" }
+"data.revision_edit" = { kind = "own", from = "table + pencil" }
+"data.reference_generate" = { kind = "own", from = "copy + lock" }
+"data.compare_projects" = { kind = "own", from = "git-compare" }
+"data.comparison_results" = { kind = "own", from = "list + git-compare" }
+"data.revision_add_markers" = { kind = "own", from = "cloud + plus" }
+"data.revision_delete_markers" = { kind = "own", from = "cloud + x" }
+"data.revision_deleted_pages" = { kind = "own", from = "file + x" }
+"data.project_options_navigator" = { kind = "own", from = "list-tree + toggle-right" }
+"data.project_option_section" = { kind = "own", from = "layers + plus" }
+"data.plc_reuse" = { kind = "own", from = "plc-reuse" }
+"data.plc_copy_network_names" = { kind = "own", from = "two network nodes with a copy arrow" }
+"data.plc_fill_data_types" = { kind = "own", from = "a type tag with a fill mark" }
+"data.plc_export" = { kind = "own", from = "a PLC rack with an export arrow" }
+"data.plc_import" = { kind = "own", from = "a PLC rack with an import arrow" }
+"data.cloud" = { kind = "own", from = "a cloud with a folder" }
+"data.cloud_master_data" = { kind = "own", from = "a cloud with arrows up and down" }
+"parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
+"parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
+"parts.upload_to_library" = { kind = "own", from = "library books with an arrow up" }
+"parts.catalog" = { kind = "own", from = "a catalog with a magnifier" }
+"file.publish_viewer" = { kind = "own", from = "a screen with an arrow up" }
+"harness.library_new" = { kind = "own", from = "a library page with a plus" }
+"harness.library_open" = { kind = "own", from = "a library page with an arrow" }
+"harness.library_window" = { kind = "own", from = "a library page with a grid" }
+"harness.project_new" = { kind = "own", from = "a folder with a plus" }
+"harness.project_wizard" = { kind = "own", from = "a folder with steps" }
+"harness.project_structure" = { kind = "own", from = "a tree of nodes" }
+"harness.part_navigator" = { kind = "own", from = "a magnifier over a connector" }
+"harness.add_bookmark" = { kind = "own", from = "a bookmark with a plus" }
+"harness.draw_wire" = { kind = "own", from = "a curve between two connectors" }
+"harness.draw_bundle" = { kind = "own", from = "a thick curve with a thinner one beside it" }
+"harness.draw_twist" = { kind = "own", from = "two curves twisting round each other" }
+"harness.place_cable" = { kind = "own", from = "a sheathed cable with two cores leaving its end" }
+"harness.place_cable_tray" = { kind = "own", from = "an open tray seen end-on with two runs in it" }
+"harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
+"harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }
+"harness.project_from_schematic" = { kind = "own", from = "a schematic sheet, a wire and a plus" }
+"harness.wire_harness_create" = { kind = "own", from = "a branching harness with a plus" }
+"harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
+"harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }
+"harness.nailboard_create" = { kind = "own", from = "a board with a flattened harness" }
+"harness.toggle_cutting" = { kind = "own", from = "a box with a dashed cutting line through it" }
+"harness.translation_editor" = { kind = "own", from = "a two-column table with a letter in each column" }
+"configurator.workbench" = { kind = "own", from = "three model blocks and a plus for building from them" }
+"config.generate" = { kind = "own", from = "a model block with an arrow into a page with lines" }
+"config.set_value" = { kind = "own", from = "a model block and a pencil" }
+"config.save" = { kind = "own", from = "a floppy disk" }
+"config.model_variables" = { kind = "tabler", from = "variable" }
+"config.abort_on_error" = { kind = "own", from = "a warning triangle" }
+"config.create_instance" = { kind = "own", from = "a class block giving a placed component, with a plus" }
+"config.new_project" = { kind = "own", from = "a folder with a plus" }
+"config.clear_values" = { kind = "own", from = "lines of values with a cross" }
+"config.update_variants" = { kind = "own", from = "two blocks with refresh arrows" }
+"harness.report_create" = { kind = "own", from = "a table" }
+"harness.report_new" = { kind = "own", from = "a table with a plus" }
+"data.plc_schemes" = { kind = "tabler", from = "settings" }
+"data.plc_start_addresses" = { kind = "own", from = "plc-start-addresses" }
+"data.plugs" = { kind = "own", from = "plugs-navigator" }
+"data.potentials" = { kind = "own", from = "potentials" }
+"data.structure_identifiers" = { kind = "tabler", from = "binary-tree-2" }
+"data.sync_representations" = { kind = "own", from = "device + badge sync" }
+"data.sync_device" = { kind = "own", from = "device + badge sync" }
+"data.sync_function_texts" = { kind = "tabler-derived", from = "typography + badge sync" }
+"data.terminal_strips" = { kind = "own", from = "terminal-strip" }
+"data.update_connections" = { kind = "own", from = "connection + badge sync" }
+"data.user_properties" = { kind = "tabler", from = "tag" }
+"draw.arc" = { kind = "own", from = "arc" }
+"draw.arc3" = { kind = "own", from = "arc3" }
+"draw.cancel" = { kind = "tabler", from = "x" }
+"draw.circle" = { kind = "tabler", from = "circle" }
+"draw.circle3" = { kind = "own", from = "circle3" }
+"draw.complete" = { kind = "tabler", from = "check" }
+"draw.dim_aligned" = { kind = "own", from = "dim-aligned" }
+"draw.dim_angular" = { kind = "own", from = "dim-angular" }
+"draw.dim_baseline" = { kind = "own", from = "dim-baseline" }
+"draw.dim_continued" = { kind = "own", from = "dim-continued" }
+"draw.dim_incremental" = { kind = "own", from = "dim-incremental" }
+"draw.dim_linear" = { kind = "own", from = "dim-linear" }
+"draw.dim_radius" = { kind = "own", from = "dim-radius" }
+"draw.dxf" = { kind = "tabler", from = "file-vector" }
+"draw.ellipse" = { kind = "tabler", from = "oval" }
+"draw.ellipse3" = { kind = "own", from = "ellipse3" }
+"draw.hyperlink" = { kind = "tabler", from = "link" }
+"draw.image" = { kind = "tabler", from = "photo" }
+"draw.line" = { kind = "tabler", from = "line" }
+"draw.path_function_text" = { kind = "own", from = "path-function-text" }
+"draw.polygon" = { kind = "tabler", from = "polygon" }
+"draw.polyline" = { kind = "tabler", from = "chart-line" }
+"draw.qr" = { kind = "tabler", from = "qrcode" }
+"draw.rectangle" = { kind = "tabler", from = "rectangle" }
+"draw.rectangle_center" = { kind = "tabler-derived", from = "rectangle + badge dot" }
+"draw.sector" = { kind = "tabler", from = "chart-pie" }
+"draw.special_text" = { kind = "own", from = "special-text" }
+"draw.spline" = { kind = "tabler", from = "vector-spline" }
+"draw.text" = { kind = "tabler", from = "typography" }
+"edit.align_grid" = { kind = "tabler", from = "grid-pattern" }
+"edit.align_horizontally" = { kind = "tabler", from = "layout-align-middle" }
+"edit.align_vertically" = { kind = "tabler", from = "layout-align-center" }
+"edit.assign_format" = { kind = "tabler", from = "paint" }
+"edit.background" = { kind = "tabler", from = "stack-back" }
+"edit.block" = { kind = "tabler", from = "box" }
+"edit.block_properties" = { kind = "tabler-derived", from = "box + badge gear" }
+"edit.break_up" = { kind = "tabler", from = "box-multiple" }
+"edit.cable" = { kind = "own", from = "cable + pencil" }
+"edit.chamfer" = { kind = "own", from = "chamfer" }
+"edit.change_length" = { kind = "own", from = "change-length" }
+"edit.convert_to_graphic" = { kind = "own", from = "to-graphic" }
+"edit.assign_main_function" = { kind = "own", from = "device + badge sync" }
+"edit.copy" = { kind = "tabler", from = "copy" }
+"edit.copy_format" = { kind = "tabler", from = "brush" }
+"edit.cut" = { kind = "tabler", from = "scissors" }
+"edit.cut_off" = { kind = "own", from = "cut-off" }
+"edit.delete" = { kind = "tabler", from = "trash" }
+"edit.delete_placement" = { kind = "own", from = "coil + badge minus" }
+"edit.device_protection_off" = { kind = "own", from = "device + badge shield-off" }
+"edit.device_protection_on" = { kind = "own", from = "device + badge shield" }
+"edit.direct_editing" = { kind = "tabler", from = "cursor-text" }
+"edit.disconnect_multi_level" = { kind = "own", from = "disconnect-multi-level" }
+"edit.dock_text" = { kind = "own", from = "dock-text" }
+"edit.duplicate" = { kind = "tabler", from = "copy-plus" }
+"edit.edit_in_table" = { kind = "tabler", from = "table-options" }
+"edit.exchange_macro_variant" = { kind = "own", from = "macro" }
+"edit.exchange_source_target" = { kind = "own", from = "exchange-source-target" }
+"edit.fillet" = { kind = "own", from = "fillet" }
+"edit.find" = { kind = "tabler", from = "search" }
+"edit.fit_texts" = { kind = "own", from = "fit-texts" }
+"edit.foreground" = { kind = "tabler", from = "stack-front" }
+"edit.global_editing" = { kind = "tabler", from = "world" }
+"edit.flip_horizontal" = { kind = "tabler", from = "flip-horizontal" }
+"edit.flip_vertical" = { kind = "tabler", from = "flip-vertical" }
+"edit.grid" = { kind = "own", from = "grid of lines" }
+"edit.go_to_all_representations" = { kind = "tabler", from = "components" }
+"edit.go_to_part_assemblies" = { kind = "own", from = "go-to-part-assemblies" }
+"edit.go_to_counterpiece" = { kind = "own", from = "counterpiece" }
+"edit.go_to_cross_referenced" = { kind = "tabler", from = "arrows-exchange" }
+"edit.group" = { kind = "tabler", from = "box-model-2" }
+"edit.group_device" = { kind = "tabler-derived", from = "box-model-2 with two inner boxes" }
+"edit.grouping" = { kind = "own", from = "grouping" }
+"edit.history" = { kind = "tabler", from = "history" }
+"edit.insert_into_results" = { kind = "tabler", from = "list-check" }
+"edit.mirror" = { kind = "tabler", from = "flip-vertical" }
+"edit.move" = { kind = "tabler", from = "arrows-move" }
+"edit.multi_level_terminal" = { kind = "own", from = "multi-level-terminal" }
+"edit.multi_level_terminals" = { kind = "own", from = "multi-level-terminals" }
+"edit.next_result" = { kind = "tabler-derived", from = "search + badge next" }
+"edit.number_pins" = { kind = "own", from = "plug + digits" }
+"edit.number_terminals" = { kind = "own", from = "terminal-strip + digits" }
+"edit.open_hyperlink" = { kind = "tabler", from = "external-link" }
+"edit.optimize_distributed" = { kind = "own", from = "optimize-distributed" }
+"edit.paste" = { kind = "tabler", from = "clipboard" }
+"edit.plug" = { kind = "own", from = "plug + pencil" }
+"edit.previous_result" = { kind = "tabler-derived", from = "search + badge prev" }
+"edit.properties_global" = { kind = "own", from = "global-properties" }
+"edit.protection" = { kind = "tabler", from = "lock" }
+"edit.redo" = { kind = "tabler", from = "arrow-forward-up" }
+"edit.reset_property_arrangement" = { kind = "own", from = "coil + badge sync" }
+"edit.rotate" = { kind = "tabler", from = "rotate-clockwise" }
+"edit.save_macro" = { kind = "own", from = "macro + badge save" }
+"edit.scale" = { kind = "tabler", from = "resize" }
+"edit.select_area" = { kind = "tabler", from = "marquee-2" }
+"edit.select_same_type" = { kind = "tabler", from = "select-all" }
+"edit.show_results" = { kind = "tabler", from = "list-search" }
+"edit.space_horizontally" = { kind = "own", from = "space-horizontally" }
+"edit.space_vertically" = { kind = "own", from = "space-vertically" }
+"edit.stretch" = { kind = "tabler", from = "arrows-horizontal" }
+"edit.terminal_strip" = { kind = "own", from = "terminal-strip + pencil" }
+"edit.undo" = { kind = "tabler", from = "arrow-back-up" }
+"edit.undock_text" = { kind = "own", from = "undock-text" }
+"edit.ungroup" = { kind = "tabler", from = "box-model-2-off" }
+"edit.update_macro" = { kind = "own", from = "macro + badge sync" }
+"help.context" = { kind = "tabler", from = "help" }
+"help.manual" = { kind = "tabler", from = "book" }
+"help.about" = { kind = "tabler", from = "info-circle" }
+"help.last_action" = { kind = "tabler", from = "history" }
+"insert.cable" = { kind = "own", from = "cable" }
+"insert.comment_text" = { kind = "tabler", from = "message" }
+"insert.comment_rectangle" = { kind = "own", from = "rectangle + message lines" }
+"insert.comment_polygon" = { kind = "own", from = "polygon + message lines" }
+"insert.angle" = { kind = "own", from = "angle" }
+"insert.break_point" = { kind = "own", from = "break-point" }
+"insert.connection_definition_point" = { kind = "own", from = "connection-definition-point" }
+"insert.diagonal_connection" = { kind = "own", from = "diagonal-connection" }
+"insert.distributed_terminal" = { kind = "own", from = "distributed-terminal" }
+"insert.double_junction" = { kind = "own", from = "double-junction" }
+"insert.interruption_point" = { kind = "own", from = "interruption-point" }
+"insert.jumper" = { kind = "own", from = "jumper" }
+"insert.pin" = { kind = "own", from = "pin" }
+"insert.plug_definition" = { kind = "own", from = "plug-definition" }
+"insert.plc_box" = { kind = "own", from = "plc-box" }
+"insert.plc_box_polygon" = { kind = "own", from = "plc-box-polygon" }
+"insert.plc_point_di" = { kind = "own", from = "plc-point-digital-input" }
+"insert.plc_point_do" = { kind = "own", from = "plc-point-digital-output" }
+"insert.plc_point_ai" = { kind = "own", from = "plc-point-analog-input" }
+"insert.plc_point_ao" = { kind = "own", from = "plc-point-analog-output" }
+"insert.plc_point_ps" = { kind = "own", from = "plc-point-power-supply" }
+"insert.plc_point_cps" = { kind = "own", from = "plc-point-card-power-supply" }
+"insert.plc_bus_port" = { kind = "own", from = "plc-bus-port" }
+"insert.potential_connection_point" = { kind = "own", from = "potential-connection-point" }
+"insert.potential_definition_point" = { kind = "own", from = "potential-definition-point" }
+"insert.shield" = { kind = "own", from = "shield" }
+"insert.phase_busbar" = { kind = "own", from = "three bars joined by a busbar" }
+"insert.t_node" = { kind = "own", from = "t-node" }
+"insert.device_box" = { kind = "own", from = "device-box" }
+"insert.device_box_polygon" = { kind = "own", from = "device-box-polygon" }
+"insert.insert_center" = { kind = "tabler", from = "layout-grid-add" }
+"insert.macro" = { kind = "own", from = "macro" }
+"insert.structure_box" = { kind = "own", from = "structure-box" }
+"insert.structure_box_polygon" = { kind = "own", from = "structure-box-polygon" }
+"insert.symbol" = { kind = "own", from = "coil" }
+"insert.symbol_point" = { kind = "own", from = "symbol-point" }
+"insert.symbol_property" = { kind = "own", from = "symbol-property" }
+"insert.terminal" = { kind = "own", from = "terminal" }
+"insert.terminal_strip_definition" = { kind = "own", from = "terminal-strip-definition" }
+"master.backup_master_data" = { kind = "tabler-derived", from = "files + badge save" }
+"master.check_symbols" = { kind = "own", from = "coil + badge check" }
+"master.close_symbol_editor" = { kind = "own", from = "coil + badge x" }
+"master.complete_project" = { kind = "tabler-derived", from = "files + badge plus" }
+"master.copy_symbols" = { kind = "own", from = "coil + badge copy" }
+"master.delete_variant" = { kind = "tabler-derived", from = "rotate-2 + badge x" }
+"master.export_symbols" = { kind = "own", from = "coil + badge out" }
+"master.forms" = { kind = "tabler", from = "forms" }
+"master.function_definitions" = { kind = "own", from = "function-definitions" }
+"master.install_examples" = { kind = "own", from = "three squares + arrow-down" }
+"master.import_symbol" = { kind = "own", from = "coil + badge in" }
+"master.import_symbol_library" = { kind = "own", from = "symbol-library + badge in" }
+"master.new_symbol" = { kind = "own", from = "coil + badge plus" }
+"master.new_symbol_library" = { kind = "own", from = "symbol-library + badge plus" }
+"master.new_variant" = { kind = "tabler-derived", from = "rotate-2 + badge plus" }
+"master.next_symbol" = { kind = "tabler", from = "player-track-next" }
+"master.number_symbol_points" = { kind = "own", from = "coil + badge number" }
+"master.parts" = { kind = "tabler", from = "packages" }
+"master.plot_frames" = { kind = "tabler", from = "frame" }
+"master.previous_symbol" = { kind = "tabler", from = "player-track-prev" }
+"master.print_symbol_library" = { kind = "own", from = "symbol-library + badge print" }
+"master.restore_master_data" = { kind = "tabler-derived", from = "files + badge restore" }
+"master.save_symbols" = { kind = "own", from = "coil + badge save" }
+"master.scale_symbol_library" = { kind = "own", from = "symbol-library + badge scale" }
+"master.symbol_arrangements" = { kind = "own", from = "coil + badge arrangement" }
+"master.symbol_contact_image" = { kind = "own", from = "contact-image" }
+"master.symbol_libraries" = { kind = "own", from = "symbol-library" }
+"master.symbol_library_properties" = { kind = "own", from = "symbol-library + badge gear" }
+"master.symbol_properties" = { kind = "own", from = "coil + badge gear" }
+"master.symbols" = { kind = "own", from = "coil + badge next" }
+"master.synchronize_project" = { kind = "tabler", from = "arrows-exchange-2" }
+"master.synchronize_system" = { kind = "tabler-derived", from = "files + badge down" }
+"master.tags" = { kind = "tabler", from = "tags" }
+"master.update_macro_collection" = { kind = "own", from = "macro + badge sync" }
+"master.update_project" = { kind = "tabler-derived", from = "files + badge sync" }
+"master.update_symbol_libraries" = { kind = "own", from = "symbol-library + badge sync" }
+"page.copy_from_project" = { kind = "tabler-derived", from = "files + badge in" }
+"page.delete" = { kind = "tabler", from = "file-x" }
+"page.insert_macro" = { kind = "own", from = "macro" }
+"page.new" = { kind = "tabler", from = "file-plus" }
+"page.next" = { kind = "tabler", from = "chevron-right" }
+"page.number" = { kind = "tabler", from = "file-digit" }
+"page.open" = { kind = "tabler", from = "file-arrow-right" }
+"page.open_in_window" = { kind = "tabler", from = "app-window" }
+"page.previous" = { kind = "tabler", from = "chevron-left" }
+"page.count_per_property" = { kind = "own", from = "page-count" }
+"page.properties" = { kind = "tabler", from = "file-settings" }
+"page.rename" = { kind = "tabler", from = "file-pencil" }
+"page.save_macro" = { kind = "own", from = "macro + badge save" }
+"page.update_paths" = { kind = "own", from = "page-paths" }
+"project.backup" = { kind = "tabler", from = "database-export" }
+"project.close" = { kind = "tabler", from = "folder-x" }
+"project.close_all" = { kind = "tabler-derived", from = "folders + badge x" }
+"project.copy" = { kind = "tabler-derived", from = "folder + badge copy" }
+"project.delete" = { kind = "tabler-derived", from = "folder + badge minus" }
+"project.export_dxf" = { kind = "tabler-derived", from = "file-vector + badge out" }
+"project.export_images" = { kind = "tabler", from = "photo-down" }
+"project.export_pdf" = { kind = "tabler", from = "file-type-pdf" }
+"project.import_dxf" = { kind = "tabler-derived", from = "file-vector + badge in" }
+"project.management" = { kind = "tabler-derived", from = "folders + badge list" }
+"project.new" = { kind = "tabler", from = "folder-plus" }
+"project.open" = { kind = "tabler", from = "folder-open" }
+"project.print" = { kind = "tabler", from = "printer" }
+"project.reorganize" = { kind = "tabler", from = "database-cog" }
+"project.restore" = { kind = "tabler", from = "database-import" }
+"project.save_basic" = { kind = "tabler-derived", from = "folder + badge save" }
+"project.show_users" = { kind = "tabler", from = "users" }
+"project.store_files" = { kind = "tabler", from = "folder-down" }
+"project.sync_data" = { kind = "tabler-derived", from = "folders + badge sync" }
+"settings.keys" = { kind = "tabler", from = "keyboard" }
+"settings.open" = { kind = "tabler", from = "settings" }
+"tools.cables_to_manual" = { kind = "own", from = "cable + hand" }
+"tools.check" = { kind = "tabler", from = "checklist" }
+"tools.comments_navigator" = { kind = "own", from = "message + list" }
+"tools.comments_import" = { kind = "own", from = "file + arrow-right" }
+"tools.automation_run" = { kind = "own", from = "list + play" }
+"tools.automation_settings" = { kind = "own", from = "list + adjustment dial" }
+"tools.compress" = { kind = "own", from = "arrows to a line" }
+"tools.clean_up" = { kind = "own", from = "eraser" }
+"tools.dictionary" = { kind = "own", from = "book + letter A" }
+"tools.connection_numbering" = { kind = "own", from = "connection-numbering" }
+"tools.delete_automatic_cables" = { kind = "own", from = "cable + x" }
+"tools.designation_sets" = { kind = "own", from = "designation-sets" }
+"tools.generate_cables" = { kind = "own", from = "cable + sparkle" }
+"tools.identifier_subclasses" = { kind = "own", from = "identifiers + subclass rows" }
+"tools.identifiers" = { kind = "own", from = "identifiers" }
+"tools.number_cables" = { kind = "own", from = "cable + digits" }
+"tools.number_plc" = { kind = "own", from = "plc + numbering" }
+"tools.numbering" = { kind = "tabler", from = "list-numbers" }
+"tools.numbering_formats" = { kind = "own", from = "numbering-formats" }
+"tools.property_arrangements" = { kind = "tabler", from = "layout-board" }
+"tools.parts_database" = { kind = "tabler", from = "database" }
+"tools.sql_server" = { kind = "tabler-derived", from = "database + own server badge" }
+"tools.project_reports" = { kind = "own", from = "clipboard-list + badge sync" }
+"tools.labeling" = { kind = "tabler-derived", from = "tag + badge arrow-right" }
+"tools.messages" = { kind = "own", from = "list with exclamation markers" }
+"tools.model_views" = { kind = "own", from = "frame with an isometric cube" }
+"tools.production_client" = { kind = "own", from = "a cabinet with rails and a tick" }
+"tools.project_generator" = { kind = "own", from = "a template box branching into three pages" }
+"tools.reports" = { kind = "tabler", from = "report" }
+"tools.translate" = { kind = "tabler", from = "language" }
+"tools.remove_translation" = { kind = "own", from = "language + x" }
+"tools.translation_settings" = { kind = "own", from = "language + cog" }
+"tools.translation_test" = { kind = "own", from = "language + check" }
+"view.back" = { kind = "tabler", from = "arrow-left" }
+"view.base_point" = { kind = "own", from = "base-point" }
+"view.cable_connection_points" = { kind = "own", from = "cable-connection-points" }
+"view.coordinate_input" = { kind = "tabler", from = "crosshair" }
+"view.customize_ribbon" = { kind = "own", from = "ribbon + badge pencil" }
+"view.edit_background" = { kind = "tabler-derived", from = "stack-back + badge pencil" }
+"view.empty_texts" = { kind = "own", from = "empty-texts" }
+"view.external_targets" = { kind = "own", from = "external-targets" }
+"view.forward" = { kind = "tabler", from = "arrow-right" }
+"view.further_navigators" = { kind = "tabler", from = "layout-list" }
+"view.grid" = { kind = "tabler", from = "grid-dots" }
+"view.increment" = { kind = "own", from = "increment" }
+"view.insertion_points" = { kind = "tabler", from = "focus-2" }
+"view.invisible" = { kind = "tabler", from = "eye-off" }
+"view.layers" = { kind = "tabler", from = "stack-2" }
+"view.minimize_ribbon" = { kind = "tabler", from = "layout-navbar-collapse" }
+"view.navigator" = { kind = "tabler", from = "layout-sidebar" }
+"view.next_panel" = { kind = "tabler", from = "layout-sidebar-right-expand" }
+"view.potential_tracking" = { kind = "own", from = "potential-tracking" }
+"view.preview" = { kind = "tabler", from = "eye" }
+"view.properties" = { kind = "tabler", from = "layout-sidebar-right" }
+"view.properties_as_numbers" = { kind = "own", from = "properties-as-numbers" }
+"view.relative_input" = { kind = "own", from = "relative-input" }
+"view.reset_layout" = { kind = "tabler", from = "layout-off" }
+"view.rotated_placements" = { kind = "own", from = "rotated-placements" }
+"view.signal_tracking" = { kind = "own", from = "signal-tracking" }
+"view.synchronize_selection" = { kind = "own", from = "synchronize-selection" }
+"view.system_messages" = { kind = "tabler", from = "alert-triangle" }
+"view.workspaces" = { kind = "tabler", from = "layout-grid" }
+"view.zoom_in" = { kind = "tabler", from = "zoom-in" }
+"view.zoom_out" = { kind = "tabler", from = "zoom-out" }
+"view.zoom_page" = { kind = "tabler", from = "arrows-maximize" }
+"view.zoom_window" = { kind = "tabler", from = "zoom-scan" }
+"view.view3d" = { kind = "tabler", from = "box" }
+"ui/block-document-type" = { kind = "own", from = "block-document-type" }
+"ui/block-function-designation" = { kind = "own", from = "block-function-designation" }
+"ui/block-functional-assignment" = { kind = "own", from = "block-functional-assignment" }
+"ui/block-installation-site" = { kind = "own", from = "block-installation-site" }
+"ui/block-location" = { kind = "own", from = "block-location" }
+"ui/block-user-defined" = { kind = "own", from = "block-user-defined" }
+"ui/change-protection" = { kind = "tabler", from = "lock" }
+"ui/device" = { kind = "own", from = "device" }
+"ui/device-protection" = { kind = "tabler", from = "shield-lock" }
+"ui/direct-editing" = { kind = "tabler", from = "pencil" }
+"ui/error" = { kind = "tabler", from = "alert-circle" }
+"ui/fault" = { kind = "tabler", from = "alert-triangle" }
+"ui/revision" = { kind = "tabler", from = "cloud" }
+"ui/filed-off" = { kind = "own", from = "file + lock" }
+"ui/archived" = { kind = "tabler", from = "archive" }
+"ui/favorite" = { kind = "tabler", from = "filled/star" }
+"ui/favorite-off" = { kind = "tabler", from = "star" }
+"ui/file" = { kind = "tabler", from = "file" }
+"ui/file-archive" = { kind = "tabler", from = "file-zip" }
+"ui/file-cad" = { kind = "tabler", from = "file-vector" }
+"ui/file-image" = { kind = "tabler", from = "photo" }
+"ui/file-pdf" = { kind = "tabler", from = "file-type-pdf" }
+"ui/file-sheet" = { kind = "tabler", from = "file-spreadsheet" }
+"ui/file-slides" = { kind = "tabler", from = "presentation" }
+"ui/file-text" = { kind = "tabler", from = "file-text" }
+"ui/file-video" = { kind = "tabler", from = "movie" }
+"ui/file-web" = { kind = "tabler", from = "world-www" }
+"ui/folder" = { kind = "tabler", from = "folder" }
+"ui/function-external" = { kind = "tabler", from = "external-link" }
+"ui/function-fluid" = { kind = "tabler", from = "droplet" }
+"ui/function-functional" = { kind = "tabler", from = "function" }
+"ui/function-panel-layout" = { kind = "own", from = "plate + part" }
+"ui/function-detailed-panel-layout" = { kind = "own", from = "plate + part + zoom" }
+"ui/function-graphical" = { kind = "tabler", from = "vector" }
+"ui/function-multi-line" = { kind = "own", from = "coil" }
+"ui/function-overview" = { kind = "tabler", from = "layout-dashboard" }
+"ui/function-pair-cross-reference" = { kind = "tabler", from = "arrows-exchange" }
+"ui/function-pid" = { kind = "tabler", from = "pipeline" }
+"ui/function-single-line" = { kind = "own", from = "coil-single-line" }
+"ui/function-topology" = { kind = "tabler", from = "route" }
+"ui/main-function" = { kind = "tabler", from = "crown" }
+"ui/page-external" = { kind = "tabler", from = "file-symlink" }
+"ui/page-fluid" = { kind = "tabler", from = "droplet" }
+"ui/page-graphics" = { kind = "tabler", from = "palette" }
+"ui/page-multi-line" = { kind = "own", from = "page-multi-line" }
+"ui/page-overview" = { kind = "tabler", from = "file-description" }
+"ui/page-panel-layout" = { kind = "tabler", from = "layout-board" }
+"ui/page-pid" = { kind = "tabler", from = "pipeline" }
+"ui/page-title" = { kind = "own", from = "page-title" }
+"ui/page-report" = { kind = "tabler", from = "file-report" }
+"ui/page-single-line" = { kind = "own", from = "page-single-line" }
+"ui/project" = { kind = "tabler", from = "briefcase" }
+"ui/remove" = { kind = "tabler", from = "x" }
+"ui/safety" = { kind = "tabler", from = "shield-check" }
+"ui/unplaced" = { kind = "tabler", from = "circle-dashed" }
+"ui/warning" = { kind = "tabler", from = "alert-triangle" }
+"edit.assign_to_form_area" = { kind = "own", from = "assign-to-area" }
+"edit.mark_form_conditional" = { kind = "own", from = "form-area-data + badge select" }
+"edit.mark_form_data" = { kind = "own", from = "form-area-data + badge select" }
+"edit.mark_form_data_footer" = { kind = "own", from = "form-area-data-footer + badge select" }
+"edit.mark_form_data_header" = { kind = "own", from = "form-area-data-header + badge select" }
+"edit.mark_form_footer" = { kind = "own", from = "form-area-footer + badge select" }
+"edit.mark_form_header" = { kind = "own", from = "form-area-header + badge select" }
+"edit.select_form_area_objects" = { kind = "own", from = "area + badge select" }
+"insert.form_area_conditional" = { kind = "own", from = "form-area-data" }
+"insert.form_area_data" = { kind = "own", from = "form-area-data" }
+"insert.form_area_data_footer" = { kind = "own", from = "form-area-data-footer" }
+"insert.form_area_data_header" = { kind = "own", from = "form-area-data-header" }
+"insert.form_area_footer" = { kind = "own", from = "form-area-footer" }
+"insert.form_area_header" = { kind = "own", from = "form-area-header" }
+"insert.form_next_form" = { kind = "own", from = "form + badge next" }
+"insert.form_placeholder" = { kind = "own", from = "placeholder-text" }
+"insert.form_special_text" = { kind = "own", from = "special-text" }
+"master.check_form" = { kind = "own", from = "form + badge check" }
+"master.close_form_editor" = { kind = "own", from = "form + badge x" }
+"master.copy_form" = { kind = "own", from = "form + badge copy" }
+"master.form_properties" = { kind = "own", from = "form + badge gear" }
+"master.new_form" = { kind = "own", from = "form + badge plus" }
+"master.save_forms" = { kind = "own", from = "form + badge save" }
+"view.form_paths" = { kind = "own", from = "form-rows-columns" }
+"view.hide_placeholders" = { kind = "own", from = "placeholder-text-off" }
+"master.print_forms" = { kind = "own", from = "form + badge printer" }
+"master.new_plot_frame" = { kind = "own", from = "plot-frame + badge plus" }
+"master.copy_plot_frame" = { kind = "own", from = "plot-frame + badge copy" }
+"master.plot_frame_properties" = { kind = "own", from = "plot-frame + badge gear" }
+"master.save_plot_frames" = { kind = "own", from = "plot-frame + badge save" }
+"master.close_plot_frame_editor" = { kind = "own", from = "plot-frame + badge x" }
+"insert.frame_field" = { kind = "own", from = "title-block-field" }
+"insert.frame_column_text" = { kind = "own", from = "column-text" }
+"insert.frame_row_text" = { kind = "own", from = "row-text" }
+"edit.replace_path_texts" = { kind = "own", from = "path-texts + refresh" }
+"master.print_plot_frames" = { kind = "own", from = "plot-frame + badge printer" }
+"master.outlines" = { kind = "own", from = "a profile outline with its origin" }
+"edit.macro_box_assign" = { kind = "own", from = "structure-box + plus" }
+"edit.macro_box_discard" = { kind = "own", from = "structure-box + x" }
+"edit.macro_box_select" = { kind = "own", from = "structure-box + pointer" }
+"insert.drilling_pattern_frame" = { kind = "own", from = "a dashed frame around two holes" }
+"insert.drilling_pattern_frame_polygon" = { kind = "own", from = "a dashed polygon frame around two holes" }
+"edit.generate_drilling_patterns" = { kind = "own", from = "a pattern of holes with an arrow out" }
+"tools.machining_export" = { kind = "own", from = "a panel with drilled holes and a download arrow" }
+"insert.copper_busbar" = { kind = "own", from = "a bent bar of two parallel lines with a bend" }
+"edit.copper_rail" = { kind = "own", from = "a bent bar with an edit pencil" }
+"settings.bending_tables" = { kind = "own", from = "a grid table" }
+"edit.update_copper_lengths" = { kind = "own", from = "a bent bar with a refresh arrow" }
+"tools.power_dissipation" = { kind = "own", from = "a cabinet with two heat waves" }
+"tools.power_distribution_check" = { kind = "own", from = "a cabinet split in halves with a check mark" }
+"tools.enclosure_weight" = { kind = "own", from = "a weight" }
+"view.power_density_3d" = { kind = "own", from = "a cube with a flame" }
+"file.export_3d" = { kind = "own", from = "a cube with a download arrow" }
+"file.export_design_space" = { kind = "own", from = "a cube in a frame with a download arrow" }
+"file.export_production_planning" = { kind = "own", from = "a cabinet outline with a download arrow" }
+"insert.macro_box" = { kind = "own", from = "structure-box + macro" }
+"insert.macro_box_polygon" = { kind = "own", from = "structure-box-polygon + macro" }
+"insert.mounting_panel" = { kind = "own", from = "plate + mounting holes" }
+"insert.locked_area" = { kind = "own", from = "hatched rectangle" }
+"data.panel_layout_navigator" = { kind = "tabler", from = "layout-board" }
+"edit.swap_representation" = { kind = "own", from = "single line + arrow + multi line" }
+"insert.routing_point" = { kind = "own", from = "circle on a crossing" }
+"insert.structure_routing_point" = { kind = "own", from = "circle on a crossing + box" }
+"insert.routing_path" = { kind = "own", from = "two points joined by a polyline" }
+"insert.topology_function" = { kind = "own", from = "square on a crossing" }
+"topology.route" = { kind = "own", from = "two points + route + arrow" }
+"topology.change_route" = { kind = "own", from = "two points + route + dashed alternative" }
+"data.preplanning_navigator" = { kind = "own", from = "segment tree" }
+"data.topology_navigator" = { kind = "own", from = "two routing points + path + tree" }
+"data.harness_navigator" = { kind = "own", from = "bundled wires + tree" }
+"insert.net_definition_point" = { kind = "own", from = "line + small square + net dots" }
+"data.segment_definitions" = { kind = "own", from = "segment + settings" }
+"insert.structure_segment_box" = { kind = "own", from = "nested boxes" }
+"insert.planning_object_box" = { kind = "own", from = "box + device square" }
+"insert.connected_functions" = { kind = "own", from = "device + connected devices" }
+"data.segment_template_navigator" = { kind = "own", from = "segment + dashed template box" }
+"data.pipings_navigator" = { kind = "own", from = "bent pipe + flange" }
+"data.layout_spaces_navigator" = { kind = "own", from = "box over floor plane" }
+"layout_space.import_design_space" = { kind = "own", from = "a cube in a frame with an incoming arrow" }
+"layout_space.import_step" = { kind = "own", from = "box with incoming arrow" }
+"edit.macro_box_save" = { kind = "own", from = "structure-box + device-floppy" }
+"edit.update_all_macros" = { kind = "own", from = "macro + badge sync + plus" }
+"settings.macro_update" = { kind = "own", from = "macro + settings" }
+"macros.from_dxf" = { kind = "tabler-derived", from = "file-vector + own dashed window badge" }
+"macros.generate" = { kind = "own", from = "structure-box + arrow" }
+"macros.prepare" = { kind = "own", from = "structure-box + handle" }
+"data.macro_navigator" = { kind = "own", from = "list-tree + structure-box" }
+"edit.placeholder_assign_macro" = { kind = "own", from = "anchor + structure-box" }
+"edit.placeholder_assign_objects" = { kind = "own", from = "anchor + plus" }
+"edit.placeholder_assign_set" = { kind = "own", from = "anchor + list" }
+"edit.placeholder_select" = { kind = "own", from = "anchor + pointer" }
+"edit.overwrite_bundle_points" = { kind = "own", from = "bundle + pencil" }
+"insert.placeholder" = { kind = "own", from = "anchor" }
+"data.placeholder_navigator" = { kind = "own", from = "list-tree + anchor" }
+"SetPageProperty" = { kind = "own", from = "set-page-property" }
+"SetProjectProperty" = { kind = "own", from = "set-project-property" }
+"SetProjectSetting" = { kind = "own", from = "set-project-setting" }
+"SetProperty" = { kind = "own", from = "set-property" }
+"SetSetting" = { kind = "own", from = "set-setting" }
+"ImportSettings" = { kind = "tabler", from = "file-download" }
+"RegisterScript" = { kind = "tabler", from = "file-plus" }
+"UnregisterScript" = { kind = "tabler", from = "file-minus" }
+"script.run" = { kind = "tabler", from = "player-play" }
+"script.load" = { kind = "tabler", from = "file-plus" }
+"script.scripts" = { kind = "tabler", from = "list" }
+"plugin.manage" = { kind = "own", from = "puzzle piece" }
+"search" = { kind = "tabler", from = "search" }
+"InsertSymbol" = { kind = "tabler", from = "category" }
+"JobWorkerStart" = { kind = "tabler", from = "player-play" }
+"JobWorkerStop" = { kind = "tabler", from = "player-stop" }
+"JobServerOpen" = { kind = "tabler", from = "world" }
+"InformationPortal" = { kind = "tabler", from = "info-circle" }
+"FormatConnections" = { kind = "own", from = "connection + badge paint" }
+"FormatGraphics" = { kind = "own", from = "rectangle + circle + badge paint" }
+"FormatText" = { kind = "tabler-derived", from = "typography + badge paint" }
+"FormatComponentTexts" = { kind = "own", from = "device + text lines + badge paint" }
+"UpdatesOpen" = { kind = "own", from = "circling arrow + arrow down" }

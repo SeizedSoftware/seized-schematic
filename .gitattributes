@@ -1,0 +1,7 @@
+# Text files are LF on every platform. Git for Windows otherwise checks them out with CRLF
+# (core.autocrlf), and the golden files and generated documents no longer match, byte for
+# byte, what the program writes.
+* text=auto eol=lf
+
+# RFC 4180: the harness CSV reports are written with CRLF, and so is their golden file.
+crates/seized-core/tests/data/harness_reports/*.csv -text

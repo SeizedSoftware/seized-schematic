@@ -1,0 +1,452 @@
+//! Layout spaces (T8.2, ADR-0119; spec P3D-001, P3D-002): page-independent 3D containers
+//! under the project, holding their placements as their subtree.
+
+use crate::command::Change;
+use crate::identifier::{Block, DEVICE_BLOCKS};
+use crate::object::{Document, Object, ObjectId};
+use crate::value::Value;
+
+pub const CLASS: &str = "layout_space";
+pub const NAME_KEY: &str = "layout_space_name";
+/// Free text, shown in the navigator tree too (P3D-002).
+pub const DESCRIPTION_KEY: &str = "layout_space_description";
+/// The item labeling of the layout space (P3D-057): property keys, one per line, used by
+/// model views labelled "from layout space".
+pub const LABELS_KEY: &str = "layout_space_labels";
+
+/// The structure identifier blocks a layout space carries (P3D-002: the device tags' set,
+/// without the device identifier itself).
+pub fn structure_blocks() -> impl Iterator<Item = Block> {
+    DEVICE_BLOCKS.into_iter().filter(|b| *b != Block::Device)
+}
+
+/// The project's layout spaces, by name (numbers in numeric order).
+pub fn layout_spaces(doc: &Document) -> Vec<&Object> {
+    let mut v: Vec<&Object> = doc.of_class(CLASS).collect();
+    v.sort_by(|a, b| {
+        let key = |o: &Object| {
+            let n = o.text(NAME_KEY);
+            (n.parse::<u64>().ok(), n.to_string())
+        };
+        match (key(a), key(b)) {
+            ((Some(x), _), (Some(y), _)) => x.cmp(&y),
+            ((Some(_), _), _) => std::cmp::Ordering::Less,
+            (_, (Some(_), _)) => std::cmp::Ordering::Greater,
+            ((_, x), (_, y)) => x.cmp(&y),
+        }
+    });
+    v
+}
+
+/// The name proposed for a new layout space (P3D-002): the number after the highest
+/// numeric name.
+pub fn next_name(doc: &Document) -> String {
+    let highest = doc
+        .of_class(CLASS)
+        .filter_map(|o| o.text(NAME_KEY).trim().parse::<u64>().ok())
+        .max()
+        .unwrap_or(0);
+    (highest + 1).to_string()
+}
+
+/// A new layout space named `name` under the project `root` (P3D-001).
+pub fn create(
+    doc: &Document,
+    root: ObjectId,
+    name: &str,
+    description: &str,
+) -> Result<(ObjectId, Change), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("A layout space needs a name".into());
+    }
+    if doc.of_class(CLASS).any(|o| o.text(NAME_KEY) == name) {
+        return Err(format!("A layout space {name} exists"));
+    }
+    let mut o = Object::new(CLASS);
+    o.parent = Some(root);
+    o.props.insert_raw(NAME_KEY, 0, Value::Text(name.into()));
+    if !description.trim().is_empty() {
+        o.props
+            .insert_raw(DESCRIPTION_KEY, 0, Value::Text(description.trim().into()));
+    }
+    Ok((o.id, Change::Insert(o)))
+}
+
+/// Deleting layout space `id` (P3D-001): it and everything in it. A device with a function
+/// elsewhere (a schematic, the 2D panel layout) keeps it; an item only in the layout space
+/// goes (ADR-0119).
+pub fn delete(doc: &Document, id: ObjectId) -> Vec<Change> {
+    crate::command::remove_subtree(doc, id)
+}
+
+/// How many layout spaces the project has (PRJ-025).
+pub fn count(doc: &Document) -> usize {
+    doc.of_class(CLASS).count()
+}
+
+/// The text the navigator shows for layout space `o` (P3D-002): its name and description.
+pub fn label(o: &Object) -> String {
+    let d = o.text(DESCRIPTION_KEY);
+    if d.is_empty() {
+        o.text(NAME_KEY).to_string()
+    } else {
+        format!("{} - {d}", o.text(NAME_KEY))
+    }
+}
+
+// --- Copying (P3D-007, ADR-0129) -----------------------------------------------------------
+
+/// A copied layout space: the layout space object first, then its subtree, parents before
+/// children, without its saved views (P3D-010).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutSpaceCopy {
+    pub objects: Vec<Object>,
+}
+
+impl LayoutSpaceCopy {
+    pub fn name(&self) -> &str {
+        self.objects[0].text(NAME_KEY)
+    }
+
+    /// The model hashes the copy's items draw (ADR-0120): stored in a target project
+    /// before pasting there.
+    pub fn models(&self) -> std::collections::BTreeSet<String> {
+        crate::placement3d::models(&self.objects)
+    }
+}
+
+/// Copies layout space `id` with everything in it (P3D-007), saved views excepted.
+pub fn copy(doc: &Document, id: ObjectId) -> Option<LayoutSpaceCopy> {
+    let space = doc.get(id).filter(|o| o.class == CLASS)?;
+    let mut objects = vec![space.clone()];
+    let mut k = 0;
+    while k < objects.len() {
+        let at = objects[k].id;
+        objects.extend(
+            doc.children(at)
+                .filter(|c| c.class != crate::saved_views3d::CLASS)
+                .cloned(),
+        );
+        k += 1;
+    }
+    Some(LayoutSpaceCopy { objects })
+}
+
+/// How a copy is pasted (P3D-007): its target name, whether a namesake is replaced and
+/// whether device tags and grouping signs are renumbered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paste {
+    /// None: automatic, the number after the highest.
+    pub name: Option<String>,
+    pub overwrite: bool,
+    pub number: bool,
+}
+
+/// The number at the end of `tag` and the text before it.
+fn split_number(tag: &str) -> (&str, Option<u64>) {
+    let digits = tag.chars().rev().take_while(char::is_ascii_digit).count();
+    let (stem, n) = tag.split_at(tag.len() - digits);
+    (stem, n.parse().ok())
+}
+
+/// Clones of `objects` (parents before children) with fresh ids (ADR-0129): parents inside
+/// the set remapped, the others replaced by `top_parent`; text properties naming a cloned
+/// object follow it, and other UUID tags (element groups) become the clones' own.
+pub fn clone_objects(doc: &Document, objects: &[Object], top_parent: ObjectId) -> Vec<Object> {
+    let ids: std::collections::HashMap<String, ObjectId> = objects
+        .iter()
+        .map(|o| (o.id.to_string(), ObjectId::new()))
+        .collect();
+    let remap = |id: ObjectId| ids.get(&id.to_string()).copied();
+    let mut fresh: std::collections::HashMap<String, String> = Default::default();
+    let mut out = Vec::with_capacity(objects.len());
+    for src in objects {
+        let mut o = src.clone();
+        o.id = remap(src.id).expect("every copied object has a new id");
+        o.parent = Some(src.parent.and_then(remap).unwrap_or(top_parent));
+        let texts: Vec<(String, u16, String)> = o
+            .props
+            .iter()
+            .filter_map(|(key, slot, v)| match v {
+                Value::Text(t) => Some((key.to_string(), slot, t.clone())),
+                _ => None,
+            })
+            .collect();
+        for (key, slot, t) in texts {
+            let new = match ids.get(&t) {
+                Some(id) => Some(id.to_string()),
+                None => fresh_tag(doc, &t, &mut fresh),
+            };
+            if let Some(new) = new {
+                o.props.insert_raw(&key, slot, Value::Text(new));
+            }
+        }
+        out.push(o);
+    }
+    out
+}
+
+/// A UUID tag that is no object's id, such as an element group (P3D-023), replaced by a
+/// fresh one, the same for every use within one paste, so the copy forms its own groups.
+fn fresh_tag(
+    doc: &Document,
+    t: &str,
+    fresh: &mut std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let u = ObjectId::parse(t)?;
+    if doc.get(u).is_some() {
+        return None;
+    }
+    Some(
+        fresh
+            .entry(t.to_string())
+            .or_insert_with(|| ObjectId::new().to_string())
+            .clone(),
+    )
+}
+
+/// Pastes `copy` under project `root` as `how` says (P3D-007, ADR-0129): fresh ids, the
+/// references inside it remapped, a namesake replaced only with `overwrite`.
+pub fn paste(
+    doc: &Document,
+    root: ObjectId,
+    copy: &LayoutSpaceCopy,
+    how: &Paste,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let name = match &how.name {
+        Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+        _ => next_name(doc),
+    };
+    let mut changes = Vec::new();
+    if let Some(old) = doc
+        .of_class(CLASS)
+        .find(|o| o.text(NAME_KEY) == name)
+        .map(|o| o.id)
+    {
+        if !how.overwrite {
+            return Err(format!("A layout space {name} exists"));
+        }
+        changes.extend(delete(doc, old));
+    }
+    let mut out = clone_objects(doc, &copy.objects, root);
+    // Renumbered device tags, one per distinct source tag (ADR-0129).
+    if how.number {
+        let device = Block::Device.key();
+        let mut taken: Vec<String> = doc
+            .iter()
+            .map(|o| o.text(device).to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let mut tags: std::collections::HashMap<String, String> = Default::default();
+        for o in &mut out {
+            let t = o.text(device).to_string();
+            if t.is_empty() {
+                continue;
+            }
+            let new = match tags.get(&t) {
+                Some(n) => n.clone(),
+                None => {
+                    let (stem, _) = split_number(&t);
+                    let highest = taken
+                        .iter()
+                        .filter_map(|x| match split_number(x) {
+                            (s, n) if s == stem => n,
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    let n = format!("{stem}{}", highest + 1);
+                    taken.push(n.clone());
+                    tags.insert(t.clone(), n.clone());
+                    n
+                }
+            };
+            o.props.insert_raw(device, 0, Value::Text(new));
+        }
+        for k in 0..out.len() {
+            let sign = out[k].text(crate::mechanics3d::GROUPING_KEY).to_string();
+            if sign.is_empty() {
+                continue;
+            }
+            let (prefix, _) = split_number(&sign);
+            let pending: Vec<Change> = out[..k].iter().cloned().map(Change::Insert).collect();
+            let new = crate::mechanics3d::next_sign(doc, &pending, prefix);
+            out[k]
+                .props
+                .insert_raw(crate::mechanics3d::GROUPING_KEY, 0, Value::Text(new));
+        }
+    }
+    out[0]
+        .props
+        .insert_raw(NAME_KEY, 0, Value::Text(name.clone()));
+    let id = out[0].id;
+    changes.extend(out.into_iter().map(Change::Insert));
+    Ok((id, changes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Session;
+    use crate::function::{self, Representation};
+    use crate::props::{PropertyRegistry, class};
+
+    const COIL: &str = "electrical_engineering/coils_contacts_and_protective_circuits/coil/coil_2_connection_points/coil_general";
+
+    fn project() -> (Session, ObjectId, ObjectId) {
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut page = Object::new(class::PAGE);
+        page.parent = Some(root_id);
+        let page_id = page.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root), Change::Insert(page)])
+            .unwrap();
+        (s, root_id, page_id)
+    }
+
+    fn function_at(s: &mut Session, parent: ObjectId, dt: &str, r: Representation) -> ObjectId {
+        let mut f = Object::new(function::CLASS);
+        f.parent = Some(parent);
+        f.props
+            .insert_raw(Block::Device.key(), 0, Value::Text(dt.into()));
+        f.props
+            .insert_raw(function::DEFINITION_KEY, 0, Value::Text(COIL.into()));
+        f.props
+            .insert_raw(function::REPRESENTATION_KEY, 0, Value::Int(r.code()));
+        let id = f.id;
+        s.commit_system("f", vec![Change::Insert(f)]).unwrap();
+        id
+    }
+
+    #[test]
+    fn names_are_consecutive_numbers() {
+        // P3D-002 AC: two new layout spaces get consecutive numbers.
+        let (mut s, root, _) = project();
+        assert_eq!(next_name(&s.doc), "1");
+        let (_, c) = create(&s.doc, root, &next_name(&s.doc), "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        assert_eq!(next_name(&s.doc), "2");
+        let (_, c) = create(&s.doc, root, &next_name(&s.doc), "Enclosure A").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        let names: Vec<&str> = layout_spaces(&s.doc)
+            .iter()
+            .map(|o| o.text(NAME_KEY))
+            .collect();
+        assert_eq!(names, ["1", "2"]);
+        assert_eq!(label(layout_spaces(&s.doc)[1]), "2 - Enclosure A");
+        assert!(create(&s.doc, root, "2", "").is_err(), "names are unique");
+        assert_eq!(count(&s.doc), 2);
+    }
+
+    #[test]
+    fn deleting_keeps_devices_placed_elsewhere() {
+        // P3D-001 AC: a panel also placed in a schematic stays; a rail-only item goes.
+        let (mut s, root, page) = project();
+        let (ls, c) = create(&s.doc, root, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        function_at(&mut s, page, "U1", Representation::MultiLine);
+        let panel = function_at(&mut s, ls, "U1", Representation::MountingLayout3d);
+        let rail = function_at(&mut s, ls, "R1", Representation::MountingLayout3d);
+        s.commit("delete", delete(&s.doc, ls)).unwrap();
+        assert!(s.doc.get(ls).is_none());
+        assert!(s.doc.get(panel).is_none() && s.doc.get(rail).is_none());
+        let tags: Vec<String> = function::devices(&s.doc, &Default::default())
+            .into_iter()
+            .map(|d| d.tag)
+            .collect();
+        assert!(tags.iter().any(|t| t.contains("U1")), "{tags:?}");
+        assert!(!tags.iter().any(|t| t.contains("R1")), "{tags:?}");
+    }
+    /// An item `dt` under `parent` with grouping sign `sign`.
+    fn item(s: &mut Session, parent: ObjectId, dt: &str, sign: &str) -> ObjectId {
+        let mut o = crate::placement3d::new_item(
+            parent,
+            dt,
+            "hash",
+            &seized_geom::model3d::Rigid::IDENTITY,
+            COIL,
+        );
+        if !dt.is_empty() {
+            o.props
+                .insert_raw(Block::Device.key(), 0, Value::Text(dt.into()));
+        }
+        if !sign.is_empty() {
+            o.props.insert_raw(
+                crate::mechanics3d::GROUPING_KEY,
+                0,
+                Value::Text(sign.into()),
+            );
+        }
+        let id = o.id;
+        s.commit_system("i", vec![Change::Insert(o)]).unwrap();
+        id
+    }
+
+    #[test]
+    fn copying_space_1_of_three_gives_space_4_with_renumbered_tags() {
+        // P3D-007 AC.
+        let (mut s, root, _) = project();
+        let mut spaces = Vec::new();
+        for n in ["1", "2", "3"] {
+            let (id, c) = create(&s.doc, root, n, "").unwrap();
+            s.commit("ls", vec![c]).unwrap();
+            spaces.push(id);
+        }
+        let panel = item(&mut s, spaces[0], "", "MP1");
+        let k1 = item(&mut s, panel, "K1", "");
+        // A second item of the same device, grouped with the first.
+        let k1b = item(&mut s, panel, "K1", "");
+        s.commit("group", crate::edit3d::group(&[k1, k1b]).unwrap())
+            .unwrap();
+        item(&mut s, spaces[1], "K2", "");
+        let (v, c) = crate::saved_views3d::save(&s.doc, spaces[0], 1, &Default::default()).unwrap();
+        s.commit_system("v", c).unwrap();
+        let copy = copy(&s.doc, spaces[0]).unwrap();
+        assert!(copy.objects.iter().all(|o| o.id != v), "views stay behind");
+        let how = Paste {
+            name: None,
+            overwrite: false,
+            number: true,
+        };
+        let (new, c) = paste(&s.doc, root, &copy, &how).unwrap();
+        s.commit("paste", c).unwrap();
+        let o = s.doc.get(new).unwrap();
+        assert_eq!(o.text(NAME_KEY), "4");
+        let items = crate::placement3d::items_in(&s.doc, new);
+        let tags: Vec<&str> = items.iter().map(|i| i.text(Block::Device.key())).collect();
+        assert_eq!(tags, ["", "K3", "K3"], "K1 and K2 are taken");
+        assert_eq!(items[0].text(crate::mechanics3d::GROUPING_KEY), "MP2");
+        // The copies form a group of their own.
+        let g = items[1].text(crate::edit3d::GROUP_KEY);
+        assert_eq!(g, items[2].text(crate::edit3d::GROUP_KEY));
+        assert_ne!(g, s.doc.get(k1).unwrap().text(crate::edit3d::GROUP_KEY));
+        assert!(s.doc.get(k1).is_some(), "the source stays");
+        assert!(crate::saved_views3d::views(&s.doc, new).is_empty());
+        // A typed name that exists is refused unless overwritten.
+        let named = Paste {
+            name: Some("2".into()),
+            overwrite: false,
+            number: false,
+        };
+        assert!(paste(&s.doc, root, &copy, &named).is_err());
+        let (over, c) = paste(
+            &s.doc,
+            root,
+            &copy,
+            &Paste {
+                overwrite: true,
+                ..named
+            },
+        )
+        .unwrap();
+        s.commit("paste", c).unwrap();
+        assert!(s.doc.get(spaces[1]).is_none());
+        let tags: Vec<&str> = crate::placement3d::items_in(&s.doc, over)
+            .iter()
+            .map(|i| i.text(Block::Device.key()))
+            .collect();
+        assert_eq!(tags, ["", "K1", "K1"], "without numbering the tags stay");
+    }
+}

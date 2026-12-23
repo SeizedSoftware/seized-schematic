@@ -1,0 +1,516 @@
+# The delivered table forms (ADR-0191, ADR-0233): one per report type, in the order they are
+# offered. A column is its title, its width in mm (380 in all), the data element of the form
+# type it reads and the property shown. "@end" is the element as the end of a connection
+# (`-K1:2`). An element with a number after a colon is that index of an indexed element.
+
+[[form]]
+name = "Table of contents"
+type = "table_of_contents"
+columns = [
+  ["Page", 110, "page", "page_name_full"],
+  ["Page description", 190, "page", "page_description"],
+  ["Last editor", 80, "page", "last_editor_sign_in_name"],
+]
+
+[[form]]
+name = "Parts list"
+type = "parts_list"
+columns = [
+  ["Device tag", 55, "device", "dt_full"],
+  ["Quantity", 20, "part_reference", "part_ref.count"],
+  ["Part number", 75, "part_reference", "part_ref.part_number"],
+  ["Description", 110, "part", "part.description"],
+  ["Type number", 55, "part", "part.type_number"],
+  ["Manufacturer", 35, "part", "part.manufacturer"],
+  ["Order number", 30, "part", "part.order_number"],
+]
+
+[[form]]
+name = "Device tag list"
+type = "device_tag_list"
+columns = [
+  ["Device tag", 70, "device_tag", "dt_full"],
+  ["Function text", 130, "device_tag", "function_text"],
+  ["Part number", 80, "part", "part.part_number"],
+  ["Description", 100, "part", "part.description"],
+]
+
+[[form]]
+name = "Terminal diagram"
+type = "terminal_diagram"
+columns = [
+  ["Terminal strip", 60, "terminal_strip", "dt_full"],
+  ["Internal target", 105, "target_internal", "@end"],
+  ["Connection", 40, "connection_internal", "connection_designation"],
+  ["Terminal", 30, "terminal", "terminal_pin_designation"],
+  ["Connection", 40, "connection_external", "connection_designation"],
+  ["External target", 105, "target_external", "@end"],
+]
+
+[[form]]
+name = "Cable diagram"
+type = "cable_diagram"
+columns = [
+  ["Cable", 50, "cable", "dt_full"],
+  ["Cable type", 70, "cable", "cable_conduit_type"],
+  ["Source", 85, "device_source", "@end"],
+  ["Conductor", 35, "cable_connection", "connection_color_number"],
+  ["Cross-section", 35, "cable_connection", "connection_cross_section_diameter_with_unit"],
+  ["Target", 85, "device_target", "@end"],
+  ["Length", 20, "cable", "cable_conduit_length"],
+]
+
+[[form]]
+name = "Connection list"
+type = "connection_list"
+columns = [
+  ["Connection", 50, "connection", "connection_designation"],
+  ["Source", 100, "connection", "source"],
+  ["Target", 100, "connection", "target"],
+  ["Colour / number", 40, "connection", "connection_color_number"],
+  ["Cross-section", 45, "connection", "connection_cross_section_diameter_with_unit"],
+  ["Length", 45, "connection", "connection_length_full"],
+]
+
+# One line per part: a part's records are one group, combined into a line that adds up the
+# quantity (MD-051).
+[[form]]
+name = "Summarized parts list"
+type = "summarized_parts_list"
+combine = true
+columns = [
+  ["Quantity", 25, "part_reference", "part_ref.count", "sum"],
+  ["Part number", 80, "part_reference", "part_ref.part_number"],
+  ["Description", 125, "part", "part.description"],
+  ["Type number", 65, "part", "part.type_number"],
+  ["Manufacturer", 45, "part", "part.manufacturer"],
+  ["Order number", 40, "part", "part.order_number"],
+]
+
+[[form]]
+name = "Mounting list"
+type = "mounting_list"
+columns = [
+  ["Mounted on", 80, "device_header_object", "dt_full"],
+  ["Device tag", 80, "device", "dt_full"],
+  ["Quantity", 25, "part_reference", "part_ref.count"],
+  ["Part number", 85, "part_reference", "part_ref.part_number"],
+  ["Description", 110, "part", "part.description"],
+]
+
+[[form]]
+name = "Manufacturer and supplier list"
+type = "manufacturer_supplier_list"
+columns = [
+  ["Short name", 80, "manufacturer_supplier", "address.short_name"],
+  ["Name", 300, "manufacturer_supplier", "address.long_name"],
+]
+
+[[form]]
+name = "Distributed device list"
+type = "distributed_device_list"
+columns = [
+  ["Device tag", 80, "device_tag", "dt_full"],
+  ["Function text", 140, "function", "function_text"],
+  ["Function definition", 80, "function", "function_definition"],
+  ["Part number", 80, "part", "part.part_number"],
+]
+
+[[form]]
+name = "Assembly and module overview"
+type = "assembly_module_overview"
+columns = [
+  ["Assembly / module", 95, "part_header_object", "part.part_number"],
+  ["Description", 95, "part_header_object", "part.description"],
+  ["Part number", 90, "part", "part.part_number"],
+  ["Description", 100, "part", "part.description"],
+]
+
+[[form]]
+name = "Enclosure legend"
+type = "enclosure_legend"
+columns = [
+  ["Mounting panel", 70, "mounting_panel", "dt_full"],
+  ["Item", 20, "part_placement", "legend_item"],
+  ["Device tag", 70, "device", "dt_full"],
+  ["Quantity", 20, "part_reference", "part_ref.count"],
+  ["Part number", 90, "part_reference", "part_ref.part_number"],
+  ["Description", 110, "part", "part.description"],
+]
+
+[[form]]
+name = "Cut-out legend"
+type = "cut_out_legend"
+columns = [
+  ["Drilling view", 80, "3d_model_view", "model_view_name"],
+  ["Item", 20, "cut_out", "cutout.internal_position_in_drilling_pattern"],
+  ["Type", 60, "cut_out", "cutout.drill_type"],
+  ["Shape", 60, "cut_out", "cutout.subtype"],
+  ["X", 40, "cut_out", "cutout.x_position"],
+  ["Y", 40, "cut_out", "cutout.y_position"],
+  ["Angle", 30, "cut_out", "cutout.angle"],
+  ["Outline", 50, "cut_out", "cutout.outline_name"],
+]
+
+[[form]]
+name = "Device connection diagram"
+type = "device_connection_diagram"
+columns = [
+  ["Device tag", 60, "device", "dt_full"],
+  ["Internal target", 90, "target_internal_level_1_3:1", "dt_full"],
+  ["Connection", 35, "connection_internal_level_1_3:1", "connection_designation"],
+  ["Connection points", 40, "function", "connection_point_designation"],
+  ["Connection", 35, "connection_external_level_1_3:1", "connection_designation"],
+  ["External target", 90, "target_external_level_1_3:1", "dt_full"],
+  ["Cable", 30, "cable_external_level_1_3:1", "dt_full"],
+]
+
+[[form]]
+name = "Potential overview"
+type = "potential_overview"
+columns = [
+  ["Potential", 90, "potential", "name_of_potential"],
+  ["Signal", 90, "potential", "signal_name"],
+  ["Type", 60, "potential", "potential_type"],
+  ["Value", 80, "potential", "potential_value"],
+  ["Frequency", 60, "potential", "frequency"],
+]
+
+[[form]]
+name = "Cable assignment diagram"
+type = "cable_assignment_diagram"
+columns = [
+  ["Cable", 60, "cable", "dt_full"],
+  ["Cable type", 80, "cable", "cable_conduit_type"],
+  ["Conductors", 25, "cable", "cable_conduit_number_of_connections"],
+  ["Cross-section", 35, "cable", "cable_conduit_cross_section_diameter_with_unit"],
+  ["Source", 80, "cable", "cables_source"],
+  ["Target", 80, "cable", "cables_target"],
+  ["Length", 20, "cable", "cable_conduit_length"],
+]
+
+[[form]]
+name = "Cable connection diagram"
+type = "cable_connection_diagram"
+columns = [
+  ["Cable", 50, "cable", "dt_full"],
+  ["Cable type", 60, "cable", "cable_conduit_type"],
+  ["Internal target", 100, "target_internal_level_1_3:1", "dt_full"],
+  ["Conductor", 35, "cable_connection", "connection_color_number"],
+  ["Cross-section", 35, "cable_connection", "connection_cross_section_diameter_with_unit"],
+  ["External target", 100, "target_external_level_1_3:1", "dt_full"],
+]
+
+[[form]]
+name = "Cable overview"
+type = "cable_overview"
+columns = [
+  ["Cable", 55, "cable", "dt_full"],
+  ["Source", 70, "cable", "cables_source"],
+  ["Target", 70, "cable", "cables_target"],
+  ["Cable type", 65, "cable", "cable_conduit_type"],
+  ["Conductors", 25, "cable", "cable_conduit_number_of_connections"],
+  ["Cross-section", 30, "cable", "cable_conduit_cross_section_diameter_with_unit"],
+  ["Length", 20, "cable", "cable_conduit_length"],
+  ["Function text", 45, "cable", "function_text"],
+]
+
+[[form]]
+name = "Conduit and line plan"
+type = "conduit_line_plan"
+columns = [
+  ["Conduit / line", 60, "conduit_line", "dt_full"],
+  ["Type", 70, "conduit_line", "cable_conduit_type"],
+  ["Source", 85, "device_source", "@end"],
+  ["Connection", 40, "connection", "connection_designation"],
+  ["Cross-section / diameter", 40, "connection", "connection_cross_section_diameter_with_unit"],
+  ["Target", 85, "device_target", "@end"],
+]
+
+[[form]]
+name = "Terminal connection diagram"
+type = "terminal_connection_diagram"
+columns = [
+  ["Terminal strip", 60, "terminal_strip", "dt_full"],
+  ["Cable", 30, "cable_internal_level_1_3:1", "dt_full"],
+  ["Internal target", 85, "target_internal_level_1_3:1", "dt_full"],
+  ["Connection", 30, "connection_internal_level_1_3:1", "connection_designation"],
+  ["Terminal", 30, "terminal", "terminal_pin_designation"],
+  ["Connection", 30, "connection_external_level_1_3:1", "connection_designation"],
+  ["External target", 85, "target_external_level_1_3:1", "dt_full"],
+  ["Cable", 30, "cable_external_level_1_3:1", "dt_full"],
+]
+
+[[form]]
+name = "Terminal line-up diagram"
+type = "terminal_line_up_diagram"
+columns = [
+  ["Terminal strip", 80, "terminal_strip", "dt_full"],
+  ["Terminal", 40, "terminal", "terminal_pin_designation"],
+  ["Level", 20, "terminal", "level"],
+  ["Part number", 90, "terminal_parts:1", "part.part_number"],
+  ["Description", 150, "terminal_parts:1", "part.description"],
+]
+
+[[form]]
+name = "Terminal strip overview"
+type = "terminal_strip_overview"
+columns = [
+  ["Terminal strip", 80, "terminal_strip", "dt_full"],
+  ["Function text", 140, "terminal_strip", "function_text"],
+  ["Internal target", 80, "target_internal", "dt_full"],
+  ["External target", 80, "target_external", "dt_full"],
+]
+
+[[form]]
+name = "Plug diagram"
+type = "plug_diagram"
+columns = [
+  ["Plug", 60, "plug", "dt_full"],
+  ["Internal target", 105, "target_internal", "@end"],
+  ["Connection", 40, "connection_internal", "connection_designation"],
+  ["Pin", 30, "pin", "terminal_pin_designation"],
+  ["Connection", 40, "connection_external", "connection_designation"],
+  ["External target", 105, "target_external", "@end"],
+]
+
+[[form]]
+name = "Plug overview"
+type = "plug_overview"
+columns = [
+  ["Plug", 70, "plug", "dt_full"],
+  ["Counterpiece", 70, "plug_counterpiece", "dt_full"],
+  ["Function text", 100, "plug", "function_text"],
+  ["Part number", 60, "part:1", "part.part_number"],
+  ["Internal target", 40, "target_internal", "dt_full"],
+  ["External target", 40, "target_external", "dt_full"],
+]
+
+[[form]]
+name = "Pin connection diagram"
+type = "pin_connection_diagram"
+columns = [
+  ["Plug", 60, "plug", "dt_full"],
+  ["Cable", 30, "cable_internal_level_1_3:1", "dt_full"],
+  ["Internal target", 85, "target_internal_level_1_3:1", "dt_full"],
+  ["Connection", 30, "connection_internal_level_1_3:1", "connection_designation"],
+  ["Pin", 30, "pin", "terminal_pin_designation"],
+  ["Connection", 30, "connection_external_level_1_3:1", "connection_designation"],
+  ["External target", 85, "target_external_level_1_3:1", "dt_full"],
+  ["Cable", 30, "cable_external_level_1_3:1", "dt_full"],
+]
+
+[[form]]
+name = "PLC address overview"
+type = "plc_address_overview"
+columns = [
+  ["Address", 50, "plc_addresses", "plc_address"],
+  ["Symbolic address", 80, "plc_addresses", "symbolic_address"],
+  ["Data type", 30, "plc_addresses", "data_type"],
+  ["Function text", 140, "plc_connection_point:1", "function_text"],
+  ["Card", 80, "plc_connection_point:1", "dt_full"],
+]
+
+[[form]]
+name = "PLC card overview"
+type = "plc_card_overview"
+columns = [
+  ["Card", 80, "plc_card", "dt_full"],
+  ["Rack", 20, "plc_card", "plc_card_is_placed_on_rack_id"],
+  ["Slot", 20, "plc_card", "position_slot_module"],
+  ["Start address", 30, "plc_card", "start_address_of_plc_card"],
+  ["Function text", 90, "plc_card", "function_text"],
+  ["Part number", 60, "part:1", "part.part_number"],
+  ["Description", 80, "part:1", "part.description"],
+]
+
+[[form]]
+name = "PLC diagram"
+type = "plc_diagram"
+columns = [
+  ["Card", 55, "plc_card", "dt_full"],
+  ["Point", 25, "plc_connection_point", "connection_point_designation"],
+  ["Address", 35, "plc_connection_point", "plc_address"],
+  ["Symbolic address", 60, "plc_connection_point", "symbolic_address"],
+  ["Function text", 95, "plc_connection_point", "function_text"],
+  ["Connection", 30, "connection:1", "connection_designation"],
+  ["Sensor / actuator", 80, "connected_sensor_actuator", "dt_full"],
+]
+
+[[form]]
+name = "Planning object overview"
+type = "pre_planning_planning_object_overview"
+columns = [
+  ["Planning object", 80, "planning_object", "designation"],
+  ["Description", 140, "planning_object", "description_segment"],
+  ["Superior segment", 80, "superior_segment", "designation"],
+  ["Part number", 80, "part:1", "part.part_number"],
+]
+
+[[form]]
+name = "Planning object plan"
+type = "pre_planning_planning_object_plan"
+columns = [
+  ["Planning object", 80, "planning_object_header_object", "designation"],
+  ["Description", 100, "planning_object_header_object", "description_segment"],
+  ["Technical description", 120, "planning_object_header_object", "technical_description"],
+  ["Part number", 80, "part:1", "part.part_number"],
+]
+
+[[form]]
+name = "Segment template overview"
+type = "pre_planning_segment_template_overview"
+columns = [
+  ["Segment template", 100, "segment_template", "segment_template.name"],
+  ["Description", 180, "segment_template", "segment_template.description"],
+  ["Part number", 100, "part:1", "part.part_number"],
+]
+
+[[form]]
+name = "Segment template plan"
+type = "pre_planning_segment_template_plan"
+columns = [
+  ["Segment template", 100, "segment_template", "segment_template.name"],
+  ["Description", 120, "segment_template", "segment_template.description"],
+  ["Used by", 80, "planning_object", "designation"],
+  ["Description", 80, "planning_object", "description_segment"],
+]
+
+[[form]]
+name = "Structure segment overview"
+type = "pre_planning_structure_segment_overview"
+columns = [
+  ["Structure segment", 120, "structure_segment", "designation"],
+  ["Description", 260, "structure_segment", "description_segment"],
+]
+
+[[form]]
+name = "Structure segment plan"
+type = "pre_planning_structure_segment_plan"
+columns = [
+  ["Structure segment", 90, "structure_segment_header_object", "designation"],
+  ["Description", 100, "structure_segment_header_object", "description_segment"],
+  ["Subordinate segment", 90, "structure_segment_planning_object", "designation"],
+  ["Description", 100, "structure_segment_planning_object", "description_segment"],
+]
+
+[[form]]
+name = "Pipe class overview"
+type = "pre_planning_pipe_class_overview"
+columns = [
+  ["Pipe class", 80, "pipe_class", "segment_template.name"],
+  ["Description", 120, "pipe_class", "segment_template.description"],
+  ["Nominal pressure", 50, "pipe_class", "pipe_class.nominal_pressure_level"],
+  ["Material", 70, "pipe_class", "pipe_class.material"],
+  ["Standard", 60, "pipe_class", "pipe_class.standard"],
+]
+
+[[form]]
+name = "Substance overview"
+type = "pre_planning_substance_overview"
+columns = [
+  ["Substance", 120, "substance", "segment_template.name"],
+  ["Description", 260, "substance", "segment_template.description"],
+]
+
+[[form]]
+name = "Piping overview"
+type = "pandi_diagram_piping_overview"
+columns = [
+  ["Piping", 80, "piping", "piping_name"],
+  ["Pipe class", 70, "pipe_class", "segment_template.name"],
+  ["Substance", 70, "substance", "segment_template.name"],
+  ["Source", 80, "device_source", "dt_full"],
+  ["Target", 80, "device_target", "dt_full"],
+]
+
+[[form]]
+name = "Topology, routed cables and connections"
+type = "topology_routed_cables_connections"
+columns = [
+  ["Cable", 60, "cable_connection", "dt_full"],
+  ["Connection", 60, "cable_connection", "connection_designation"],
+  ["Source", 110, "device_source", "dt_full"],
+  ["Target", 110, "device_target", "dt_full"],
+  ["Part number", 40, "cable_connection_part", "part.part_number"],
+]
+
+[[form]]
+name = "Topology, routing path diagram"
+type = "topology_routing_path_diagram"
+columns = [
+  ["Routing path", 80, "routing_path_topology", "dt_full"],
+  ["Length", 40, "routing_path_topology", "topology_routing_length"],
+  ["Cable", 60, "cable_connection", "dt_full"],
+  ["Source", 100, "device_source", "dt_full"],
+  ["Target", 100, "device_target", "dt_full"],
+]
+
+[[form]]
+name = "Topology, routing path list"
+type = "topology_routing_path_list"
+columns = [
+  ["Routing path", 80, "routing_path_topology", "dt_full"],
+  ["Length", 40, "routing_path_topology", "topology_routing_length"],
+  ["Source", 90, "device_source", "dt_full"],
+  ["Target", 90, "device_target", "dt_full"],
+  ["Part number", 80, "routing_path_part_topology", "part.part_number"],
+]
+
+[[form]]
+name = "Forms documentation"
+type = "forms_documentation"
+columns = [["Form", 380, "form", "name_form_plot_frame_outline_form_copper"]]
+
+[[form]]
+name = "Plot frame documentation"
+type = "plot_frame_documentation"
+columns = [["Plot frame", 380, "plot_frame", "name_form_plot_frame_outline_form_copper"]]
+
+[[form]]
+name = "Project options overview"
+type = "project_options_overview"
+columns = [
+  ["Option", 120, "project_option", "project_option.name"],
+  ["Description", 220, "project_option", "project_option.description"],
+  ["Switched on", 40, "project_option", "project_option.on"],
+]
+
+[[form]]
+name = "Revision overview"
+type = "revision_overview"
+columns = [
+  ["Page", 90, "page", "page_name_full"],
+  ["Revision", 30, "page", "revision_index_change_tracking"],
+  ["Description", 110, "page", "revision_description_change_tracking"],
+  ["Reason", 70, "page", "reason_for_revision_change_change_tracking"],
+  ["Date", 40, "page", "revision_date_change_tracking"],
+  ["User", 40, "page", "revision_created_by_change_tracking"],
+]
+
+[[form]]
+name = "Structure identifier overview"
+type = "structure_identifier_overview"
+columns = [
+  ["Structure identifier", 150, "structure_identifier", "complete_structure_identifier"],
+  ["Description", 230, "structure_identifier", "structure_description"],
+]
+
+[[form]]
+name = "Symbol overview"
+type = "symbol_overview"
+columns = [
+  ["Symbol library", 130, "symbol_library", "symbol_library"],
+  ["Number", 40, "symbol", "number"],
+  ["Name", 210, "symbol", "name"],
+]
+
+[[form]]
+name = "Placeholder object overview"
+type = "placeholder_object_overview"
+columns = [
+  ["Placeholder object", 100, "placeholder_object", "placeholder.name"],
+  ["Description", 130, "placeholder_object", "placeholder.description"],
+  ["Last value set", 60, "placeholder_object", "placeholder.last_value_set"],
+  ["Page", 90, "page", "page_name_full"],
+]

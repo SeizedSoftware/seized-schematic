@@ -1,0 +1,2012 @@
+//! What a page shows (ADR-0007, ADR-0015): its elements in drawing order, each with its
+//! format and look, and its plot frame with designations and title block texts. The editor
+//! draws, hits and snaps to it; output draws it.
+
+use seized_core::format::Format;
+use seized_core::graphics;
+use seized_core::object::{Document, ObjectId};
+use seized_core::page::{PageRef, PageStructure};
+use seized_core::plot_frame::{PlotFrame, Source};
+use seized_core::settings::Settings;
+use seized_core::value::DisplayFormat;
+use seized_geom::{Point, Shape};
+
+/// A component's placed property as drawn (DEV-040, GED-071): the property and slot whose
+/// value it shows, and its place in the component's arrangement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedRef {
+    pub property: String,
+    pub slot: u16,
+    pub index: usize,
+}
+
+/// One element as drawn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub id: ObjectId,
+    pub shape: Shape,
+    /// Colour, line and fill (GED-054).
+    pub format: Format,
+    /// A text's lines and look (T2.15); `shape` is then its insertion point.
+    pub text: Option<seized_core::text::TextLook>,
+    /// A dimension's look, with its layer's colour for its lines (GED-061: the value text
+    /// takes the dimension's own colour, the lines the layer's).
+    pub dim: Option<(seized_core::dimension::DimLook, u8)>,
+    /// An image's file reference (GED-043); `shape` is then its frame.
+    pub image: Option<String>,
+    /// What a QR code encodes, placeholders replaced (GED-047); `shape` is its square.
+    pub qr: Option<String>,
+    /// A hyperlink's document (GED-045).
+    pub link: Option<String>,
+    /// Its layer (PDAT-014).
+    pub layer: i64,
+    /// The component property (key and slot) this text shows (DEV-040, GED-071).
+    pub placed: Option<PlacedRef>,
+    /// Hit, selected and snapped to, but never drawn: where a connection symbol is picked
+    /// whose look is its lines and marks, or nothing (an angle, ADR-0042).
+    pub handle: bool,
+    /// The function an embedded contact image's reference leads to (EDT-012).
+    pub jump: Option<ObjectId>,
+}
+
+impl Item {
+    /// The handles shown and dragged when it is selected (GED-011): its shape's element
+    /// points, and a dimension's help line ends past the dimension line (GED-066: dragging
+    /// one sets how far the help lines extend).
+    pub fn handles(&self) -> Vec<seized_geom::Point> {
+        let mut v = self.shape.element_points();
+        if let Some((d, _)) = &self.dim {
+            for part in &d.parts {
+                for (n, (_, end)) in part.help.iter().enumerate() {
+                    let suppressed = if n == 0 {
+                        d.suppress_help.0
+                    } else {
+                        d.suppress_help.1
+                    };
+                    if !suppressed && !v.iter().any(|p| p.distance(*end) < 1e-6) {
+                        v.push(*end);
+                    }
+                }
+            }
+        }
+        v
+    }
+
+    /// What it covers: a text's block, else its shape. Hits, windows and bounds use it.
+    pub fn outline(&self) -> std::borrow::Cow<'_, Shape> {
+        match &self.text {
+            Some(t) => std::borrow::Cow::Owned(t.outline()),
+            None => std::borrow::Cow::Borrowed(&self.shape),
+        }
+    }
+}
+
+/// The elements of one page in drawing order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PageContent {
+    /// What can be hit, snapped to and selected.
+    pub items: Vec<Item>,
+    /// Elements on background layers while the background is not being edited: drawn
+    /// behind everything, but out of reach (GED-027).
+    pub background: Vec<Item>,
+    /// Autoconnect lines (CON-001, ADR-0037): derived from the components, drawn and
+    /// printed, never hit or selected; they carry the page's id.
+    pub connections: Vec<Item>,
+}
+
+impl PageContent {
+    /// The topmost element hit at `p` (mm) within `tol` mm (GED-002 hover, GED-023); a
+    /// filled element is hit inside too.
+    pub fn hit(&self, p: Point, tol: f64) -> Option<&Item> {
+        self.items.iter().rev().find(|it| {
+            // A text is hit anywhere on its block, an image or a filled shape anywhere inside.
+            let filled = it.text.is_some()
+                || it.image.is_some()
+                || it.qr.is_some()
+                || it.format.fill != seized_core::format::Fill::None;
+            it.outline().hit(p, tol, filled)
+        })
+    }
+
+    /// Every element, background first, then the autoconnect lines beneath the symbols:
+    /// the drawing order. Handles are left out.
+    pub fn drawn(&self) -> impl Iterator<Item = &Item> {
+        self.background
+            .iter()
+            .chain(&self.connections)
+            .chain(&self.items)
+            .filter(|it| !it.handle)
+    }
+}
+
+/// What decides a page's content besides the document.
+pub struct SceneOptions<'a> {
+    pub settings: &'a Settings,
+    /// The languages texts show (TRN-018).
+    pub languages: &'a seized_core::translation::Display,
+    /// The project object, whose properties special texts and QR codes show.
+    pub project: Option<ObjectId>,
+    pub display: &'a DisplayFormat,
+    /// Invisible elements are shown (GED-049); in output they never are.
+    pub show_invisible: bool,
+    /// An empty text shows this placeholder (GED-022); `None`: it shows nothing.
+    pub empty_text: Option<&'a str>,
+    /// The background is being edited: its elements can be reached (GED-027).
+    pub edit_background: bool,
+}
+
+/// The colour switched-off project options are drawn in when the project shows them
+/// transparently (MAC-029); none: they are hidden.
+fn faded_color(settings: &Settings) -> Option<u8> {
+    settings
+        .bool(seized_core::options::TRANSPARENT_SETTING)
+        .then(|| {
+            settings
+                .int(seized_core::options::FADED_COLOR_SETTING)
+                .clamp(0, 255) as u8
+        })
+}
+
+/// The elements of `page`: invisible ones left out unless shown (GED-049); those on
+/// background layers first, and out of reach unless the background is being edited
+/// (GED-027).
+pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Option<PageContent> {
+    let layers = seized_core::layers::Layers::of(doc);
+    // GED-004: dimension text and terminations follow the page scale.
+    let scale = PageRef(doc.get(page)?).scale();
+    // ADR-0089: what switched-off project options hold is not drawn, or drawn lighter as a
+    // construction aid (MAC-029); a hidden page shows nothing.
+    let hidden = seized_core::options::Hidden::of(doc);
+    let faded = faded_color(o.settings);
+    if doc.get(page).is_some_and(|p| hidden.hides(doc, p)) {
+        return Some(PageContent::default());
+    }
+    // GED-087: functional property texts show device tags as on the page; the completion
+    // is built only for a page that has one.
+    let completion_cell = std::cell::OnceCell::new();
+    let no_completion = seized_core::device_tag::Completion::default();
+    let completion = || {
+        completion_cell.get_or_init(|| {
+            seized_core::derived::Context::new(doc, o.settings, o.display.clone()).completion
+        })
+    };
+    let mut items: Vec<Item> = graphics::elements(doc, page)
+        .into_iter()
+        .filter(|e| faded.is_some() || !hidden.hides(doc, e))
+        // HDOC-004, HDOC-037: what the nailboard tree hid is not drawn.
+        .filter(|e| !seized_core::harness_doc::hidden(e))
+        // ADR-0166: and what a hidden board layer holds.
+        .filter(|e| seized_core::harness_board_layers::shown(doc, e))
+        .filter_map(|e| {
+            let layer = layers.of_element(e);
+            let mut format = Format::of(e, layer);
+            // Not selectable: drawn, out of reach; highlighted permanently: its colour.
+            if !seized_core::harness_doc::selectable(e)
+                || !seized_core::harness_board_layers::reachable(doc, e)
+            {
+                format.background = true;
+            }
+            if seized_core::harness_doc::highlighted(e) {
+                format.color = seized_core::harness_board::HIGHLIGHT_COLOR;
+            }
+            if let Some(c) = faded.filter(|_| hidden.hides(doc, e)) {
+                format.color = c;
+            }
+            (o.show_invisible || !format.invisible).then_some(())?;
+            use seized_core::text::{Special, TextLook};
+            let special = Special::of(e);
+            let mut text = (e.class == seized_core::props::class::TEXT)
+                .then(|| match (&special, o.project) {
+                    // GED-009: a special text shows its property's value as it is now.
+                    (Some(s), Some(project)) => {
+                        let c = match s {
+                            Special::Function(..) => completion(),
+                            _ => &no_completion,
+                        };
+                        TextLook::with_content(e, layer, &s.content(doc, e, project, o.display, c))
+                    }
+                    _ => TextLook::shown(e, layer, o.languages),
+                })
+                .flatten();
+            // GED-022: an empty text shows as a placeholder, to be selected and deleted; an
+            // empty special text does not (its property has no value).
+            if let Some(t) = text
+                .as_mut()
+                .filter(|t| t.lines.iter().all(String::is_empty))
+                && let Some(placeholder) = o.empty_text
+                && special.is_none()
+            {
+                t.lines = vec![placeholder.to_string()];
+            }
+            let dim = (e.class == seized_core::props::class::DIMENSION)
+                .then(|| {
+                    seized_core::dimension::DimLook::of(e, layer, scale, o.settings)
+                        .map(|d| (d, layer.color))
+                })
+                .flatten();
+            let image = (e.class == seized_core::props::class::IMAGE)
+                .then(|| seized_core::image::file_of(e).to_string());
+            let qr = (e.class == seized_core::props::class::QR_CODE)
+                .then(|| {
+                    o.project
+                        .map(|p| seized_core::qr::content(doc, e, p, o.display))
+                })
+                .flatten();
+            let link = seized_core::text::hyperlink_of(e).map(str::to_string);
+            Some(Item {
+                id: e.id,
+                shape: graphics::shape_of(e)?.clone(),
+                format,
+                text,
+                dim,
+                image,
+                qr,
+                link,
+                layer: layer.id,
+                placed: None,
+                handle: false,
+                jump: None,
+            })
+        })
+        .collect();
+    expand_components(doc, page, o, &layers, &mut items);
+    expand_connection_symbols(doc, o, &mut items);
+    expand_symbol_elements(doc, &layers, o.settings, &mut items);
+    expand_form_elements(doc, page, &layers, o.settings, &mut items);
+    expand_segment_placements(doc, &layers, &mut items);
+    color_by_segment(doc, page, o.settings, &layers, &mut items);
+    expand_frame_fields(doc, &layers, &mut items);
+    expand_placeholders(doc, o, &layers, &mut items);
+    expand_comments(doc, o, &mut items);
+    expand_deletion_markers(doc, o, &mut items);
+    // Boxes lie beneath what they hold: drawn first, hit last (a filled box, DEV-052).
+    items.sort_by_key(|it| {
+        !doc.get(it.id)
+            .is_some_and(|e| seized_core::boxes::is_box(e) && it.text.is_none())
+    });
+    dock_texts(doc, &mut items);
+    let (back, front): (Vec<Item>, Vec<Item>) =
+        items.into_iter().partition(|it| it.format.background);
+    let mut connections = connection_lines(doc, page, o, &layers);
+    connections.extend(form_paths(doc, page, &layers, o.settings));
+    let mut watermark: Vec<Item> = watermark(doc, page, o.settings).into_iter().collect();
+    watermark.extend(revision_clouds(doc, page, o.settings, &front));
+    Some(if o.edit_background {
+        PageContent {
+            items: back.into_iter().chain(front).collect(),
+            background: watermark,
+            connections,
+        }
+    } else {
+        PageContent {
+            items: front,
+            background: watermark.into_iter().chain(back).collect(),
+            connections,
+        }
+    })
+}
+
+/// Deletion markers (PDAT-049): a cross at the place and the deleted object's name, in the
+/// deleted colour; left out while markers are hidden, unless invisible elements are shown
+/// (PDAT-047).
+fn expand_deletion_markers(doc: &Document, o: &SceneOptions<'_>, items: &mut Vec<Item>) {
+    use seized_core::revision as rv;
+    let shown = o.settings.bool(rv::SHOW_MARKERS_SETTING) || o.show_invisible;
+    let color = o.settings.int(rv::DELETED_COLOR_SETTING).clamp(0, 255) as u8;
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| e.class == rv::DELETION_CLASS) else {
+            out.push(it);
+            continue;
+        };
+        if !shown {
+            continue;
+        }
+        let Shape::Point { at } = it.shape else {
+            out.push(it);
+            continue;
+        };
+        let mut format = it.format.clone();
+        format.color = color;
+        let r = 1.5;
+        for (a, b) in [
+            (
+                Point::new(at.x - r, at.y - r),
+                Point::new(at.x + r, at.y + r),
+            ),
+            (
+                Point::new(at.x - r, at.y + r),
+                Point::new(at.x + r, at.y - r),
+            ),
+        ] {
+            out.push(Item {
+                shape: Shape::Line { a, b },
+                format: format.clone(),
+                text: None,
+                ..it.clone()
+            });
+        }
+        let name = e.text(rv::DELETED_NAME_KEY);
+        if !name.is_empty() {
+            let pos = Point::new(at.x + 2.0, at.y + 2.0);
+            out.push(Item {
+                shape: Shape::Point { at: pos },
+                format: format.clone(),
+                text: Some(seized_core::text::TextLook {
+                    lines: vec![name.to_string()],
+                    at: pos,
+                    size: 2.5,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: seized_core::text::Alignment::LowerLeft,
+                    angle: 0.0,
+                    row_spacing: 1.0,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                ..it.clone()
+            });
+        }
+    }
+    *items = out;
+}
+
+/// Revision clouds (PDAT-047): around what each marked element draws, a ring of arcs in
+/// the added or changed colour; drawn behind everything and never reached; none while
+/// markers are hidden.
+fn revision_clouds(
+    doc: &Document,
+    page: ObjectId,
+    settings: &Settings,
+    items: &[Item],
+) -> Vec<Item> {
+    use seized_core::revision as rv;
+    if !settings.bool(rv::SHOW_MARKERS_SETTING) {
+        return Vec::new();
+    }
+    let mut bounds: std::collections::BTreeMap<ObjectId, (seized_geom::Rect, rv::Marker)> =
+        std::collections::BTreeMap::new();
+    for it in items {
+        let Some(m) = doc.get(it.id).and_then(rv::marker) else {
+            continue;
+        };
+        let b = it.shape.bounds();
+        bounds
+            .entry(it.id)
+            .and_modify(|(r, _)| {
+                r.min = Point::new(r.min.x.min(b.min.x), r.min.y.min(b.min.y));
+                r.max = Point::new(r.max.x.max(b.max.x), r.max.y.max(b.max.y));
+            })
+            .or_insert((b, m));
+    }
+    let Some(p) = doc.get(page) else {
+        return Vec::new();
+    };
+    let layers = seized_core::layers::Layers::of(doc);
+    let base = Format::of(p, layers.of_element(p));
+    let fixed = settings.bool(rv::FIXED_SIZE_SETTING);
+    let size = settings.dec(rv::SIZE_SETTING).max(0.0);
+    let mut out = Vec::new();
+    for (id, (r, m)) in bounds {
+        let r = rv::marker_rect(r, fixed, size);
+        let mut format = base.clone();
+        format.color = settings
+            .int(match m {
+                rv::Marker::Added => rv::ADDED_COLOR_SETTING,
+                rv::Marker::Changed => rv::CHANGED_COLOR_SETTING,
+            })
+            .clamp(0, 255) as u8;
+        format.background = true;
+        for arc in cloud(r, 2.0) {
+            out.push(Item {
+                id,
+                shape: Shape::Arc(arc),
+                format: format.clone(),
+                text: None,
+                dim: None,
+                image: None,
+                qr: None,
+                link: None,
+                layer: 0,
+                placed: None,
+                handle: false,
+                jump: None,
+            });
+        }
+    }
+    out
+}
+
+/// The arcs of a revision cloud around `r`, `margin` mm out: semicircles of about the margin
+/// along each side, bulging outwards.
+fn cloud(r: seized_geom::Rect, margin: f64) -> Vec<seized_geom::ArcSpan> {
+    let (x0, y0, x1, y1) = (
+        r.min.x - margin,
+        r.min.y - margin,
+        r.max.x + margin,
+        r.max.y + margin,
+    );
+    cloud_line(
+        &[
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ],
+        true,
+        margin,
+    )
+}
+
+/// The arcs of a cloud line along `points` (PDAT-047, PRJ-070): semicircles of about
+/// `size` mm across each segment, bulging away from the enclosed area of a closed line
+/// (to the right of an open one).
+fn cloud_line(points: &[Point], closed: bool, size: f64) -> Vec<seized_geom::ArcSpan> {
+    let n = points.len();
+    if n < 2 || size <= 0.0 {
+        return Vec::new();
+    }
+    // Counter-clockwise lines bulge to the right of their direction, clockwise ones left.
+    let area: f64 = (0..n)
+        .map(|k| {
+            let (a, b) = (points[k], points[(k + 1) % n]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    let outward = if !closed || area >= 0.0 { 180.0 } else { 0.0 };
+    let segments = if closed { n } else { n - 1 };
+    let mut out = Vec::new();
+    for k in 0..segments {
+        let (a, b) = (points[k], points[(k + 1) % n]);
+        let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+        if len <= 0.0 {
+            continue;
+        }
+        let dir = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+        let count = (len / (2.0 * size)).ceil().max(1.0);
+        let step = len / count;
+        for j in 0..count as usize {
+            let t = (j as f64 + 0.5) * step / len;
+            out.push(seized_geom::ArcSpan {
+                center: Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t),
+                radius: step / 2.0,
+                start: (dir + outward).rem_euclid(360.0),
+                sweep: 180.0,
+            });
+        }
+    }
+    out
+}
+
+/// Draws review comments (PRJ-069, PRJ-070): a text comment as its text in a frame at its
+/// point; a rectangle or polygon as its outline (a cloud line when asked) with its text at
+/// the first corner. Every part keeps the comment's id, so it selects as one.
+fn expand_comments(doc: &Document, o: &SceneOptions<'_>, items: &mut Vec<Item>) {
+    use seized_core::comment as cm;
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| cm::is(e)) else {
+            out.push(it);
+            continue;
+        };
+        let text = e
+            .get(cm::TEXT_KEY)
+            .and_then(seized_core::value::Value::as_ml)
+            .map(|m| o.languages.text(m, false))
+            .unwrap_or_default();
+        let (at, framed) = match &it.shape {
+            Shape::Point { at } => (*at, true),
+            Shape::Polyline { points, closed, .. } => {
+                let cloud = matches!(
+                    e.get(cm::CLOUD_KEY),
+                    Some(seized_core::value::Value::Bool(true))
+                );
+                if cloud {
+                    for arc in cloud_line(points, *closed, 2.0) {
+                        out.push(Item {
+                            shape: Shape::Arc(arc),
+                            text: None,
+                            ..it.clone()
+                        });
+                    }
+                } else {
+                    out.push(Item {
+                        text: None,
+                        ..it.clone()
+                    });
+                }
+                let top = points
+                    .iter()
+                    .copied()
+                    .reduce(|a, b| {
+                        if b.y > a.y || (b.y == a.y && b.x < a.x) {
+                            b
+                        } else {
+                            a
+                        }
+                    })
+                    .unwrap_or_default();
+                (Point::new(top.x, top.y + 2.0), false)
+            }
+            _ => {
+                out.push(it);
+                continue;
+            }
+        };
+        out.push(Item {
+            shape: Shape::Point { at },
+            text: Some(seized_core::text::TextLook {
+                lines: text.lines().map(str::to_string).collect(),
+                at,
+                size: 2.5,
+                font: 1,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment: seized_core::text::Alignment::LowerLeft,
+                angle: 0.0,
+                row_spacing: 1.0,
+                text_box: if framed {
+                    seized_core::layers::TextBox::Rectangle
+                } else {
+                    seized_core::layers::TextBox::None
+                },
+                align_box: None,
+            }),
+            ..it
+        });
+    }
+    *items = out;
+}
+
+/// A draft page's watermark (PDAT-036, ADR-0090): the project's watermark text at the
+/// sheet's centre, drawn behind everything and never reached; none on other pages.
+fn watermark(doc: &Document, page: ObjectId, settings: &Settings) -> Option<Item> {
+    let p = doc.get(page)?;
+    if !matches!(
+        p.get(seized_core::revision::DRAFT_KEY),
+        Some(seized_core::value::Value::Bool(true))
+    ) {
+        return None;
+    }
+    let text = settings.text(seized_core::revision::WATERMARK_SETTING);
+    if text.trim().is_empty() {
+        return None;
+    }
+    let (w, h) = PageRef(p).sheet_mm(doc);
+    let at = Point::new(w / 2.0, h / 2.0);
+    let layers = seized_core::layers::Layers::of(doc);
+    let mut format = Format::of(p, layers.of_element(p));
+    format.color = 244;
+    format.background = true;
+    Some(Item {
+        id: page,
+        shape: Shape::Point { at },
+        format,
+        text: Some(seized_core::text::TextLook {
+            lines: vec![text],
+            at,
+            size: 20.0,
+            font: 1,
+            bold: true,
+            italic: false,
+            underline: false,
+            alignment: seized_core::text::Alignment::MiddleCentre,
+            angle: 0.0,
+            row_spacing: 1.0,
+            text_box: seized_core::layers::TextBox::None,
+            align_box: None,
+        }),
+        dim: None,
+        image: None,
+        qr: None,
+        link: None,
+        layer: 0,
+        placed: None,
+        handle: false,
+        jump: None,
+    })
+}
+
+/// The autoconnect lines of `page` on the connections layer (CON-001); none while the
+/// layer is hidden, unless invisible elements are shown (GED-049).
+fn connection_lines(
+    doc: &Document,
+    page: ObjectId,
+    o: &SceneOptions<'_>,
+    layers: &seized_core::layers::Layers,
+) -> Vec<Item> {
+    let Some(layer) = layers.get(seized_core::layers::CONNECTIONS) else {
+        return Vec::new();
+    };
+    let format = Format::of(&seized_core::object::Object::new("connection"), layer);
+    if format.invisible && !o.show_invisible {
+        return Vec::new();
+    }
+    // CON-041: a connection's own line format from its definition points.
+    let own = seized_core::connection::line_formats(doc, page);
+    let same = |p: Point, q: Point| p.distance(q) < 1e-6;
+    // FLU-007: the bundle lines are thick.
+    let thick = seized_core::bundle::thick_lines(doc, page);
+    // FLU-031: fluid lines on the layer of their line type.
+    let fluid = seized_core::fluid_line::line_layers(doc, page);
+    seized_core::connection::page_lines(doc, page)
+        .into_iter()
+        .map(|(a, b)| {
+            let mut format = format.clone();
+            let mut on = layer;
+            // FLU-031: a fluid line's type, unless its definition point names a layer.
+            if let Some(l) = fluid
+                .iter()
+                .find(|((p, q), _)| (same(*p, a) && same(*q, b)) || (same(*p, b) && same(*q, a)))
+                .and_then(|(_, id)| layers.get(*id))
+            {
+                on = l;
+                format = Format::of(&seized_core::object::Object::new("connection"), l);
+            }
+            if thick
+                .iter()
+                .any(|(p, q)| (same(*p, a) && same(*q, b)) || (same(*p, b) && same(*q, a)))
+            {
+                format.thickness = seized_core::bundle::LINE_THICKNESS;
+            }
+
+            if let Some((_, f)) = own
+                .iter()
+                .find(|((p, q), _)| (same(*p, a) && same(*q, b)) || (same(*p, b) && same(*q, a)))
+            {
+                use seized_core::connection_data::FORMAT;
+                use seized_core::value::Value;
+                // CON-041: a line without a layer of its own takes its potential type's.
+                let potential_layer = f
+                    .get(seized_core::potential::TYPE_KEY)
+                    .and_then(Value::as_int)
+                    .and_then(seized_core::point_logic::Potential::from_code)
+                    .and_then(seized_core::layers::for_potential);
+                if let Some(l) = f
+                    .get(FORMAT[0])
+                    .and_then(Value::as_int)
+                    .or(potential_layer)
+                    .and_then(|id| layers.get(id))
+                {
+                    on = l;
+                    format = Format::of(&seized_core::object::Object::new("connection"), l);
+                }
+                if let Some(c) = f.get(FORMAT[1]).and_then(Value::as_int) {
+                    format.color = c.clamp(0, 255) as u8;
+                }
+                let length = |v: &Value| match v {
+                    Value::Dec(d) | Value::Coord(d) => Some(*d),
+                    _ => None,
+                };
+                if let Some(t) = f.get(FORMAT[2]).and_then(length) {
+                    format.thickness = t;
+                }
+                if let Some(t) = f.get(FORMAT[3]).and_then(Value::as_int) {
+                    use seized_core::format::Choice;
+                    format.line_type = seized_core::format::LineType::from_code(t);
+                }
+                if let Some(t) = f.get(FORMAT[4]).and_then(length) {
+                    format.pattern_length = t;
+                }
+            }
+            Item {
+                id: page,
+                shape: Shape::Line { a, b },
+                format,
+                text: None,
+                dim: None,
+                image: None,
+                qr: None,
+                link: None,
+                layer: on.id,
+                placed: None,
+                handle: false,
+                jump: None,
+            }
+        })
+        .collect()
+}
+
+/// Draws connection symbols (ADR-0042) in place of their insertion points: a junction's
+/// target marks or its dot under the project's junction display (CON-004…006, CON-010), a
+/// diagonal connection's line (CON-011). Angles draw nothing of their own, their lines make
+/// the corner; break points show a small cross only while invisible elements are shown
+/// (CON-008). The insertion point stays as an item, so every connection symbol can be hit
+/// and selected there; every part keeps the symbol's id.
+fn expand_connection_symbols(doc: &Document, o: &SceneOptions<'_>, items: &mut Vec<Item>) {
+    use seized_core::connection_symbol as cs;
+    let display = cs::Display::of(o.settings);
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| e.class == cs::CLASS) else {
+            out.push(it);
+            continue;
+        };
+        let part = |shape: Shape| Item {
+            shape,
+            ..it.clone()
+        };
+        for m in cs::marks(doc, e, display) {
+            out.push(match m {
+                cs::Mark::Line(shape) => part(shape),
+                cs::Mark::Dot { at, radius } => {
+                    let mut dot = part(Shape::Circle { center: at, radius });
+                    dot.format.fill = seized_core::format::Fill::Solid;
+                    dot.format.fill_color = dot.format.color;
+                    dot
+                }
+            });
+        }
+        let is_break = seized_core::component::SymbolRef::of(e)
+            .is_some_and(|r| r.library == cs::LIBRARY && r.number == cs::BREAK_POINT);
+        if is_break
+            && o.show_invisible
+            && let Shape::Point { at } = it.shape
+        {
+            for (dx, dy) in [(1.0, 1.0), (1.0, -1.0)] {
+                out.push(part(Shape::Line {
+                    a: Point::new(at.x - dx, at.y - dy),
+                    b: Point::new(at.x + dx, at.y + dy),
+                }));
+            }
+        }
+        // The insertion point is where it is picked; a diagonal is picked on its line.
+        if !matches!(it.shape, Shape::Line { .. }) && (!is_break || o.show_invisible) {
+            out.push(Item { handle: true, ..it });
+        }
+    }
+    *items = out;
+}
+
+/// Draws the symbol editor's own elements (ADR-0027) in place of their insertion points: a
+/// connection point as a small circle with a stroke in its direction, a placed property as
+/// its property's name in angle brackets on that property's layer, the insertion point as a
+/// circle with a cross. Every part keeps the element's id, so it selects as one. Placed
+/// properties show in their rotated or their normal placements as the view says, as their
+/// numbers with "properties as numbers" (MD-020).
+fn expand_symbol_elements(
+    doc: &Document,
+    layers: &seized_core::layers::Layers,
+    settings: &seized_core::settings::Settings,
+    items: &mut Vec<Item>,
+) {
+    let show_rotated = settings.bool(seized_core::symbol_page::SHOW_ROTATED_SETTING);
+    let numbers = settings.bool(seized_core::symbol_page::NUMBERS_SETTING);
+    let mut number = 0;
+    use seized_core::format::Choice;
+    use seized_core::layers as l;
+    use seized_core::symbol_page as sp;
+    use seized_core::value::Value;
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| sp::is_symbol_element(e)) else {
+            out.push(it);
+            continue;
+        };
+        let Shape::Point { at } = it.shape else {
+            out.push(it);
+            continue;
+        };
+        let part = |shape: Shape| Item {
+            shape,
+            ..it.clone()
+        };
+        match e.class.as_str() {
+            sp::POINT_CLASS => {
+                let d = sp::direction_of(e).vector();
+                out.push(part(Shape::Circle {
+                    center: at,
+                    radius: 0.5,
+                }));
+                out.push(part(Shape::Line {
+                    a: at,
+                    b: Point::new(at.x + d.x * 2.0, at.y + d.y * 2.0),
+                }));
+            }
+            sp::ORIGIN_CLASS => {
+                out.push(part(Shape::Circle {
+                    center: at,
+                    radius: 1.0,
+                }));
+                for (dx, dy) in [(1.5, 0.0), (0.0, 1.5)] {
+                    out.push(part(Shape::Line {
+                        a: Point::new(at.x - dx, at.y - dy),
+                        b: Point::new(at.x + dx, at.y + dy),
+                    }));
+                }
+            }
+            _ if sp::is_rotated(e) != show_rotated => {}
+            _ => {
+                number += 1;
+                let key = e.text(sp::PROPERTY_KEY);
+                let layer_id = match key {
+                    seized_core::symbol::POINT_DESIGNATION => l::POINT_DESIGNATION_TEXTS,
+                    seized_core::function::FUNCTION_TEXT_KEY => l::FUNCTION_TEXTS,
+                    _ => l::DEVICE_TAG_TEXTS,
+                };
+                let layer = layers.get(layer_id).unwrap_or(layers.of_element(e));
+                let name = seized_core::props::PropertyRegistry::shared()
+                    .get(seized_core::function::CLASS, key)
+                    .map_or_else(|| key.to_string(), |d| d.name.clone());
+                let slot = e.get(sp::SLOT_KEY).and_then(Value::as_int).unwrap_or(0);
+                let label = if numbers {
+                    number.to_string()
+                } else if slot > 0 {
+                    format!("<{name} {slot}>")
+                } else {
+                    format!("<{name}>")
+                };
+                out.push(Item {
+                    text: Some(seized_core::text::TextLook {
+                        lines: vec![label],
+                        at,
+                        size: layer.font_size,
+                        font: 1,
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        alignment: seized_core::text::Alignment::from_code(
+                            e.get(seized_core::text::ALIGNMENT_KEY)
+                                .and_then(Value::as_int)
+                                .unwrap_or(layer.alignment),
+                        ),
+                        angle: seized_core::format::number(e, seized_core::text::ANGLE_KEY)
+                            .unwrap_or(0.0),
+                        row_spacing: layer.row_spacing,
+                        text_box: seized_core::layers::TextBox::None,
+                        align_box: None,
+                    }),
+                    layer: layer.id,
+                    ..it
+                });
+            }
+        }
+    }
+    *items = out;
+}
+
+/// Draws placeholder objects (MAC-018, ADR-0088): an anchor at their point and, as their
+/// property arrangement places them, their properties (DEV-053, ADR-0103: by default the
+/// name beside the anchor), on their layer; every part keeps the placeholder's id, so it is
+/// hit and selected as one.
+fn expand_placeholders(
+    doc: &Document,
+    o: &SceneOptions<'_>,
+    layers: &seized_core::layers::Layers,
+    items: &mut Vec<Item>,
+) {
+    use seized_core::placeholder as ph;
+    let derived = seized_core::derived::Context::new(doc, o.settings, o.display.clone());
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| ph::is(e)) else {
+            out.push(it);
+            continue;
+        };
+        let Shape::Point { at } = it.shape.clone() else {
+            out.push(it);
+            continue;
+        };
+        let part = |shape: Shape| Item {
+            shape,
+            text: None,
+            ..it.clone()
+        };
+        // An anchor: ring, shank and arms, 4 mm high, its ring at the point.
+        out.push(part(Shape::Circle {
+            center: at,
+            radius: 0.5,
+        }));
+        out.push(part(Shape::Line {
+            a: Point::new(at.x, at.y - 0.5),
+            b: Point::new(at.x, at.y - 4.0),
+        }));
+        out.push(part(Shape::Arc(seized_geom::ArcSpan {
+            center: Point::new(at.x, at.y - 2.5),
+            radius: 1.5,
+            start: 180.0,
+            sweep: 180.0,
+        })));
+        let layer = layers.of_element(e);
+        let text_item = |line: String, p: Point, align: i64, angle: f64, _: i64| {
+            use seized_core::format::Choice;
+            Item {
+                shape: Shape::Point { at: p },
+                text: Some(seized_core::text::TextLook {
+                    lines: vec![line],
+                    at: p,
+                    size: 2.5,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: seized_core::text::Alignment::from_code(align),
+                    angle,
+                    row_spacing: layer.row_spacing,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                placed: None,
+                ..it.clone()
+            }
+        };
+        let props = ph::arrangements(doc, e).shown.properties;
+        placed_texts(
+            &derived,
+            o,
+            e,
+            at,
+            (None, None),
+            &props,
+            |p| Some(p.slot),
+            |_| layer.id,
+            layers,
+            layer,
+            text_item,
+            &mut out,
+        );
+    }
+    *items = out;
+}
+
+/// Draws the plot frame editor's title block fields (ADR-0076) as what they show, in angle
+/// brackets, at their height. Every part keeps the element's id, so it selects as one.
+fn expand_frame_fields(doc: &Document, layers: &seized_core::layers::Layers, items: &mut [Item]) {
+    use seized_core::frame_page as fr;
+    for it in items.iter_mut() {
+        let Some(e) = doc
+            .get(it.id)
+            .filter(|e| e.class == fr::FIELD_CLASS || e.class == fr::PATH_TEXT_CLASS)
+        else {
+            continue;
+        };
+        let Shape::Point { at } = &it.shape else {
+            continue;
+        };
+        // A column or row text is centred where the designation stands (MD-037).
+        let (height, alignment) = match (fr::field(e), fr::path_text(e)) {
+            (Some(f), _) => (f.height, seized_core::text::Alignment::LowerLeft),
+            (None, Some((t, _))) => (t.height, seized_core::text::Alignment::MiddleCentre),
+            (None, None) => continue,
+        };
+        let layer = layers.of_element(e);
+        it.text = Some(seized_core::text::TextLook {
+            lines: vec![fr::label(e).unwrap_or_default()],
+            at: *at,
+            size: height,
+            font: 1,
+            bold: false,
+            italic: false,
+            underline: false,
+            alignment,
+            angle: 0.0,
+            row_spacing: layer.row_spacing,
+            text_box: seized_core::layers::TextBox::None,
+            align_box: None,
+        });
+    }
+}
+
+/// The rows and columns of a form page (MD-044 "schematic paths"), while they are shown:
+/// drawn and printed like the autoconnect lines, never hit; they carry the page's id.
+fn form_paths(
+    doc: &Document,
+    page: ObjectId,
+    layers: &seized_core::layers::Layers,
+    settings: &seized_core::settings::Settings,
+) -> Vec<Item> {
+    use seized_core::form_page as fp;
+    if !settings.bool(fp::PATHS_SETTING) {
+        return Vec::new();
+    }
+    let Ok(form) = fp::header_of(doc, page) else {
+        return Vec::new();
+    };
+    let origin = graphics::elements(doc, page)
+        .into_iter()
+        .find(|e| e.class == fp::ORIGIN_CLASS)
+        .and_then(|e| match graphics::shape_of(e) {
+            Some(Shape::Point { at }) => Some(*at),
+            _ => None,
+        })
+        .unwrap_or(form.origin);
+    let form = seized_core::form::Form { origin, ..form };
+    let Some(layer) = layers.get(seized_core::layers::GRAPHICS) else {
+        return Vec::new();
+    };
+    let format = Format::of(&seized_core::object::Object::new("form_path"), layer);
+    fp::path_lines(&form, 180.0)
+        .into_iter()
+        .map(|(a, b)| Item {
+            id: page,
+            shape: Shape::Line { a, b },
+            format: format.clone(),
+            text: None,
+            dim: None,
+            image: None,
+            qr: None,
+            link: None,
+            layer: layer.id,
+            placed: None,
+            handle: false,
+            jump: None,
+        })
+        .collect()
+}
+
+/// Draws the form editor's own elements (ADR-0075) in place of their insertion points: a
+/// placeholder text, special text or next-form insertion point as what it outputs in angle
+/// brackets (or as its number with "properties as numbers", MD-044), a dynamic area as its
+/// rectangle labelled with its kind at its upper left (MD-039), the reporting origin as a
+/// circle with a cross. Placeholder texts are left out while they are hidden (MD-044).
+/// Every part keeps the element's id, so it selects as one.
+/// PRE-022, PRE-023 (ADR-0113): a segment placement as its outline, the segment's full
+/// designation inside its upper left corner, and its cross-references below that.
+/// PRE-042, PRE-055: on a P&I page, what is linked to a segment takes its colour, or is
+/// hidden by its switched-off layer; connection lines are drawn apart and stay.
+fn color_by_segment(
+    doc: &Document,
+    page: ObjectId,
+    settings: &seized_core::settings::Settings,
+    layers: &seized_core::layers::Layers,
+    items: &mut Vec<Item>,
+) {
+    use seized_core::segment_graphics as sg;
+    let pid = doc
+        .get(page)
+        .is_some_and(|p| PageRef(p).page_type() == seized_core::PageType::ProcessInstrumentation);
+    if !pid || !settings.bool(sg::COLOR_SETTING) {
+        return;
+    }
+    items.retain_mut(|it| {
+        match doc
+            .get(it.id)
+            .and_then(|o| sg::segment_look(doc, layers, o))
+        {
+            Some(sg::Look::Hidden) => false,
+            Some(sg::Look::Color(c)) => {
+                it.format.color = c;
+                true
+            }
+            None => true,
+        }
+    });
+}
+
+fn expand_segment_placements(
+    doc: &Document,
+    layers: &seized_core::layers::Layers,
+    items: &mut Vec<Item>,
+) {
+    use seized_core::segment_graphics as sg;
+    if !items.iter().any(|it| doc.get(it.id).is_some_and(sg::is)) {
+        return;
+    }
+    let st = PageStructure::default();
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(p) = doc.get(it.id).filter(|o| sg::is(o)) else {
+            out.push(it);
+            continue;
+        };
+        let b = it.shape.bounds();
+        let layer = layers.of_element(p);
+        let seg = sg::segment_of(p).and_then(|s| doc.get(s));
+        // PRE-044: a PCT loop or loop function shows its PCT type's instrument symbol in its
+        // box, its designation in the middle.
+        let instrument = seg.filter(|s| {
+            seized_core::pct::is_loop(doc, s) || seized_core::pct::is_loop_function(doc, s)
+        });
+        if let Some(s) = instrument {
+            for shape in seized_core::pct::instrument_shapes(seized_core::pct::pct_type(s), &b) {
+                out.push(Item {
+                    shape,
+                    ..it.clone()
+                });
+            }
+            let at = Point::new((b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0);
+            out.push(Item {
+                shape: Shape::Point { at },
+                text: Some(seized_core::text::TextLook {
+                    // PRE-045: shortened inside its structure's box.
+                    lines: sg::visible_designation(doc, p)
+                        .split(' ')
+                        .filter(|x| !x.is_empty())
+                        .map(str::to_string)
+                        .collect(),
+                    at,
+                    size: layer.font_size,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: seized_core::text::Alignment::MiddleCentre,
+                    angle: 0.0,
+                    row_spacing: layer.row_spacing,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                placed: None,
+                ..it
+            });
+            continue;
+        }
+        let mut lines: Vec<String> = seg
+            .map(|s| vec![seized_core::segments::full_designation(doc, s)])
+            .unwrap_or_default();
+        lines.extend(sg::references(doc, p, &st).into_iter().map(|(_, t)| t));
+        let at = Point::new(b.min.x + 1.0, b.max.y - 1.0);
+        out.push(it.clone());
+        if !lines.is_empty() {
+            out.push(Item {
+                shape: Shape::Point { at },
+                text: Some(seized_core::text::TextLook {
+                    lines,
+                    at,
+                    size: layer.font_size,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: seized_core::text::Alignment::UpperLeft,
+                    angle: 0.0,
+                    row_spacing: layer.row_spacing,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                placed: None,
+                ..it
+            });
+        }
+    }
+    *items = out;
+}
+
+fn expand_form_elements(
+    doc: &Document,
+    page: ObjectId,
+    layers: &seized_core::layers::Layers,
+    settings: &seized_core::settings::Settings,
+    items: &mut Vec<Item>,
+) {
+    use seized_core::form_page as fp;
+    use seized_core::format::Choice;
+    if !items
+        .iter()
+        .any(|it| doc.get(it.id).is_some_and(fp::is_form_element))
+    {
+        return;
+    }
+    let numbers = settings.bool(seized_core::symbol_page::NUMBERS_SETTING);
+    let hide = settings.bool(fp::HIDE_PLACEHOLDERS_SETTING);
+    let form_type = fp::header_of(doc, page)
+        .map(|f| f.form_type)
+        .unwrap_or_default();
+    let mut number = 0;
+    let mut out = Vec::with_capacity(items.len());
+    for it in items.drain(..) {
+        let Some(e) = doc.get(it.id).filter(|e| fp::is_form_element(e)) else {
+            out.push(it);
+            continue;
+        };
+        let layer = layers.of_element(e);
+        let text_item = |lines: Vec<String>, at: Point, size: f64, align: i64, angle: f64| Item {
+            text: Some(seized_core::text::TextLook {
+                lines,
+                at,
+                size,
+                font: 1,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment: seized_core::text::Alignment::from_code(align),
+                angle,
+                row_spacing: layer.row_spacing,
+                text_box: seized_core::layers::TextBox::None,
+                align_box: None,
+            }),
+            ..it.clone()
+        };
+        match (e.class.as_str(), &it.shape) {
+            (fp::ORIGIN_CLASS, Shape::Point { at }) => {
+                let at = *at;
+                let part = |shape: Shape| Item {
+                    shape,
+                    ..it.clone()
+                };
+                out.push(part(Shape::Circle {
+                    center: at,
+                    radius: 1.0,
+                }));
+                for (dx, dy) in [(1.5, 0.0), (0.0, 1.5)] {
+                    out.push(part(Shape::Line {
+                        a: Point::new(at.x - dx, at.y - dy),
+                        b: Point::new(at.x + dx, at.y + dy),
+                    }));
+                }
+            }
+            (fp::AREA_CLASS, shape) => {
+                let b = shape.bounds();
+                let label = fp::label(e, &form_type).unwrap_or_default();
+                out.push(it.clone());
+                out.push(text_item(
+                    vec![label],
+                    Point::new(b.min.x + 0.5, b.max.y - 0.5),
+                    layer.font_size.min(2.5),
+                    seized_core::text::Alignment::UpperLeft.code(),
+                    0.0,
+                ));
+            }
+            (fp::PLACEHOLDER_CLASS, _) if hide => {}
+            (_, Shape::Point { at }) => {
+                number += 1;
+                let (size, align, angle) = match e.class.as_str() {
+                    fp::PLACEHOLDER_CLASS => fp::placeholder(e)
+                        .map(|p| (p.size, p.align, p.angle))
+                        .unwrap_or((layer.font_size, 0, 0.0)),
+                    fp::SPECIAL_CLASS => fp::special(e)
+                        .map(|s| (s.size, s.align, 0.0))
+                        .unwrap_or((layer.font_size, 0, 0.0)),
+                    _ => (layer.font_size, 0, 0.0),
+                };
+                let label = if numbers && e.class != fp::NEXT_FORM_CLASS {
+                    number.to_string()
+                } else {
+                    fp::label(e, &form_type).unwrap_or_else(|| "<?>".into())
+                };
+                out.push(text_item(vec![label], *at, size, align, angle));
+            }
+            _ => out.push(it),
+        }
+    }
+    *items = out;
+}
+
+/// Replaces each component's item (its insertion point) by its symbol variant's shapes and
+/// fixed labels on the symbol graphics layer, and its placed properties (device tag,
+/// connection point designations, function text) on theirs (ADR-0018). Every item keeps the
+/// component's id, so hitting any part selects the component. A component whose symbol is
+/// missing shows as its insertion point.
+/// The red of a missing symbol's X (DEV-019): palette colour 247, pure red on any background.
+pub const MISSING_SYMBOL_COLOR: u8 = 247;
+
+fn expand_components(
+    doc: &Document,
+    page: ObjectId,
+    o: &SceneOptions<'_>,
+    layers: &seized_core::layers::Layers,
+    items: &mut Vec<Item>,
+) {
+    use seized_core::format::Choice;
+    use seized_core::layers as l;
+    use seized_core::text::{Alignment, TextLook};
+    let Some(page_obj) = doc.get(page) else {
+        return;
+    };
+    let derived = seized_core::derived::Context::new(doc, o.settings, o.display.clone());
+    let mut out = Vec::with_capacity(items.len());
+    // ADR-0021: a box shows its DT (a structure box its identifiers) inside its upper left
+    // corner, on the device tag layer.
+    let box_label = |it: &Item, o: &seized_core::object::Object, text: String| -> Option<Item> {
+        let at = seized_core::boxes::anchor(o)?;
+        let at = Point::new(at.x + 1.0, at.y - 1.0);
+        let layer = layers
+            .get(l::DEVICE_TAG_TEXTS)
+            .unwrap_or(layers.of_element(o));
+        (!text.is_empty()).then(|| Item {
+            shape: Shape::Point { at },
+            format: Format::of(o, layer),
+            text: Some(TextLook {
+                lines: vec![text],
+                at,
+                size: layer.font_size,
+                font: 1,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment: Alignment::UpperLeft,
+                angle: 0.0,
+                row_spacing: layer.row_spacing,
+                text_box: seized_core::layers::TextBox::None,
+                align_box: None,
+            }),
+            dim: None,
+            image: None,
+            qr: None,
+            link: None,
+            layer: layer.id,
+            placed: None,
+            ..it.clone()
+        })
+    };
+    for it in items.drain(..) {
+        // ADR-0043: a connection definition point is drawn like a component: its symbol's
+        // shapes and its arrangement's texts, on layers of its own.
+        let Some(f) = doc.get(it.id).filter(|f| {
+            f.class == seized_core::function::CLASS
+                || f.class == seized_core::definition_point::CLASS
+                || seized_core::interruption::is(f)
+                || seized_core::bundle::is(f)
+                || seized_core::potential::is(f)
+        }) else {
+            let label = doc
+                .get(it.id)
+                .filter(|o| o.class == seized_core::boxes::STRUCTURE_BOX_CLASS)
+                .and_then(|o| {
+                    let ctx = seized_core::device_tag::Context::of_page(Some(page_obj));
+                    // ADR-0024: with its product aspect, when it has one.
+                    let mut blocks = seized_core::boxes::structure_blocks(o);
+                    blocks.push((
+                        seized_core::identifier::Block::Device,
+                        o.text(seized_core::identifier::Block::Device.key())
+                            .to_string(),
+                    ));
+                    let text = derived.pages.syntax.format_blocks(
+                        blocks
+                            .iter()
+                            .filter(|(b, v)| !v.is_empty() && ctx.block(*b) != v)
+                            .map(|(b, v)| (*b, v.as_str())),
+                    );
+                    box_label(&it, o, text)
+                });
+            let mut it = it;
+            // EDT-029: the outline leaves the label's corner out.
+            if let Some(l) = label.as_ref().and_then(|l| l.text.as_ref())
+                && o.settings.bool(seized_core::boxes::RECESS_SETTING)
+            {
+                let chars = l.lines.iter().map(|t| t.chars().count()).max().unwrap_or(0);
+                let width = chars as f64 * l.size * 0.7 + 2.0;
+                it.shape = seized_core::boxes::recessed(&it.shape, width, l.size + 2.0);
+            }
+            out.push(it);
+            out.extend(label);
+            continue;
+        };
+        let Some((_, v)) = seized_core::component::placed_variant(doc, f) else {
+            // A device box, mounting panel or part placement (ADR-0106): its outline and
+            // its displayed DT.
+            // ADR-0110: routing points and paths too; a routing point as a small circle, a
+            // topology function without a symbol as a small square at its topology
+            // connection point.
+            if let Some(seized_geom::Shape::Point { at }) =
+                seized_core::graphics::shape_of(f).cloned()
+            {
+                let mark = if seized_core::topology::is_routing_point(f) {
+                    Some(Shape::Circle {
+                        center: at,
+                        radius: 1.0,
+                    })
+                } else if seized_core::topology::is_topology_function(f) {
+                    Some(Shape::Rectangle {
+                        corner: Point::new(at.x - 2.0, at.y - 2.0),
+                        width: 4.0,
+                        height: 4.0,
+                        angle: 0.0,
+                    })
+                } else {
+                    None
+                };
+                if let Some(shape) = mark {
+                    out.push(Item {
+                        shape,
+                        text: None,
+                        ..it.clone()
+                    });
+                }
+            }
+            let label = (seized_core::boxes::is_device_box(f)
+                || seized_core::panel_layout::is_panel(f)
+                || seized_core::panel_layout::is_placement(f)
+                || seized_core::topology::is_routing_point(f)
+                || seized_core::topology::is_path(f)
+                || seized_core::topology::is_topology_function(f)
+                // ADR-0111: a placed wire harness or cable unit definition.
+                || seized_core::harness::definition_kind(f).is_some())
+            .then(|| {
+                // GED-082: a numbered placement shows its legend item, the enclosure
+                // legend saying what it is.
+                let dt = match seized_core::report_panel::legend_item(f)
+                    .filter(|_| seized_core::panel_layout::is_placement(f))
+                {
+                    Some(n) => n.to_string(),
+                    None => seized_core::device_tag::shown(doc, f, &derived.completion),
+                };
+                box_label(&it, f, dt)
+            })
+            .flatten();
+            // CAB-003: a cable definition line's or shield's cross-references below its
+            // start.
+            let xref = seized_core::cable::line_of(f).and_then(|(a, _)| {
+                let text = seized_core::derived::value(&derived, f, seized_core::xref::KEY, 0)?
+                    .as_text()?
+                    .to_string();
+                let layer = layers
+                    .get(l::CROSS_REFERENCE_TEXTS)
+                    .unwrap_or(layers.of_element(f));
+                let at = Point::new(a.x, a.y - 1.0);
+                Some(Item {
+                    shape: Shape::Point { at },
+                    format: Format::of(f, layer),
+                    text: Some(TextLook {
+                        lines: text.lines().map(str::to_string).collect(),
+                        at,
+                        size: layer.font_size,
+                        font: 1,
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        alignment: Alignment::UpperLeft,
+                        angle: 0.0,
+                        row_spacing: layer.row_spacing,
+                        text_box: seized_core::layers::TextBox::None,
+                        align_box: None,
+                    }),
+                    dim: None,
+                    image: None,
+                    qr: None,
+                    link: None,
+                    layer: layer.id,
+                    placed: None,
+                    ..it.clone()
+                })
+            });
+            // CAB-006: a cable definition line or shield: its DT (a shield's name after it)
+            // above its start.
+            let label = label.or_else(|| {
+                let (at, alignment, angle) = seized_core::cable::label_place(f)?;
+                let mut text = seized_core::device_tag::shown(doc, f, &derived.completion);
+                let name = seized_core::cable::shield_name(f);
+                if !name.is_empty() {
+                    text = format!("{text} {name}").trim().to_string();
+                }
+                let layer = layers
+                    .get(l::DEVICE_TAG_TEXTS)
+                    .unwrap_or(layers.of_element(f));
+                (!text.is_empty()).then(|| Item {
+                    shape: Shape::Point { at },
+                    format: Format::of(f, layer),
+                    text: Some(TextLook {
+                        lines: vec![text],
+                        at,
+                        size: layer.font_size,
+                        font: 1,
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        alignment,
+                        angle,
+                        row_spacing: layer.row_spacing,
+                        text_box: seized_core::layers::TextBox::None,
+                        align_box: None,
+                    }),
+                    dim: None,
+                    image: None,
+                    qr: None,
+                    link: None,
+                    layer: layer.id,
+                    placed: None,
+                    ..it.clone()
+                })
+            });
+            // DEV-019: a component whose symbol is missing (a macro's library the project
+            // lacks) shows a red X where it stands.
+            if seized_core::component::SymbolRef::of(f).is_some()
+                && let Some(at) = seized_core::component::insertion_point(f)
+            {
+                let mut red = Format::of(f, layers.of_element(f));
+                red.color = MISSING_SYMBOL_COLOR;
+                for (a, b) in [
+                    (Point::new(-2.5, -2.5), Point::new(2.5, 2.5)),
+                    (Point::new(-2.5, 2.5), Point::new(2.5, -2.5)),
+                ] {
+                    out.push(Item {
+                        shape: Shape::Line {
+                            a: Point::new(at.x + a.x, at.y + a.y),
+                            b: Point::new(at.x + b.x, at.y + b.y),
+                        },
+                        format: red.clone(),
+                        text: None,
+                        placed: None,
+                        ..it.clone()
+                    });
+                }
+            }
+            out.push(it);
+            out.extend(label);
+            out.extend(xref);
+            continue;
+        };
+        let definition_point =
+            f.class == seized_core::definition_point::CLASS || seized_core::potential::is(f);
+        let graphic = layers
+            .get(if definition_point {
+                l::DEFINITION_POINTS
+            } else {
+                l::SYMBOL_GRAPHIC
+            })
+            .unwrap_or(layers.of_element(f));
+        // DEV-037: graphical and external components in their own colours; MAC-029: those of
+        // switched-off project options lighter.
+        let faded = faded_color(o.settings)
+            .filter(|_| seized_core::options::Hidden::of(doc).hides(doc, f))
+            .map(i64::from);
+        let own_color = faded
+            .or(match seized_core::function::Function(f).representation() {
+                seized_core::function::Representation::Graphical => {
+                    Some(o.settings.int("user.display.graphical_color"))
+                }
+                seized_core::function::Representation::External => {
+                    Some(o.settings.int("user.display.external_color"))
+                }
+                _ => None,
+            })
+            .map(|c| c.clamp(0, 255) as u8);
+        let colored = |mut fm: Format| {
+            if let Some(c) = own_color {
+                fm.color = c;
+            }
+            fm
+        };
+        let format = colored(Format::of(f, graphic));
+        let text_item = |lines: String, at: Point, align: i64, angle: f64, layer_id: i64| {
+            let layer = layers.get(layer_id).unwrap_or(graphic);
+            Item {
+                id: it.id,
+                shape: Shape::Point { at },
+                format: colored(Format::of(f, layer)),
+                text: Some(TextLook {
+                    lines: vec![lines],
+                    at,
+                    size: layer.font_size,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: Alignment::from_code(align),
+                    angle,
+                    row_spacing: 1.0,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                dim: None,
+                image: None,
+                qr: None,
+                link: None,
+                layer: layer.id,
+                placed: None,
+                handle: false,
+                jump: None,
+            }
+        };
+        for shape in v.shapes {
+            out.push(Item {
+                shape,
+                format: format.clone(),
+                text: None,
+                ..it.clone()
+            });
+        }
+        for label in v.labels {
+            let mut t = text_item(label.text, label.at, label.align, 0.0, l::SYMBOL_GRAPHIC);
+            if let Some(look) = t.text.as_mut() {
+                look.size = label.size;
+            }
+            out.push(t);
+        }
+        // FLU-003: a definition point's conductor count (`3+PE`), a slash across the line
+        // with the count beside it, whether or not its arrangement places the property.
+        if f.class == seized_core::definition_point::CLASS {
+            let count = f
+                .text(seized_core::connection_data::NUMBER_OF_FUNCTIONS_KEY)
+                .trim();
+            if let Some(at) = seized_core::definition_point::insertion_point(f)
+                && !count.is_empty()
+            {
+                use seized_core::format::Choice;
+                out.push(Item {
+                    shape: Shape::Line {
+                        a: Point::new(at.x - 1.5, at.y - 1.5),
+                        b: Point::new(at.x + 1.5, at.y + 1.5),
+                    },
+                    format: format.clone(),
+                    text: None,
+                    ..it.clone()
+                });
+                out.push(text_item(
+                    count.to_string(),
+                    Point::new(at.x + 2.0, at.y + 2.0),
+                    seized_core::text::Alignment::LowerLeft.code(),
+                    0.0,
+                    l::CONNECTION_TEXTS,
+                ));
+            }
+        }
+        let mapping = seized_core::component::point_mapping(
+            seized_core::function::Function(f),
+            v.points.len(),
+        );
+        // DEV-040: the component's arrangement says which properties show, where and how.
+        let origin = seized_core::component::insertion_point(f).unwrap_or_default();
+        let props = seized_core::component::arrangements(doc, f)
+            .map(|a| a.shown.properties)
+            .unwrap_or_default();
+        let (auto_x, auto_y) = seized_core::plot_frame::auto_coordinates(doc, page_obj);
+        let rotated = o
+            .settings
+            .bool(seized_core::symbol::ROTATED_DESIGNATIONS_SETTING);
+        // GED-048, MD-020: designations in their rotated placement when the project says so.
+        let props: Vec<seized_core::arrangement::PlacedProperty> = props
+            .into_iter()
+            .map(|mut p| {
+                if let Some(r) = p
+                    .rotated
+                    .filter(|_| rotated && p.property == seized_core::symbol::POINT_DESIGNATION)
+                {
+                    p.at = r.at;
+                    p.align = r.align;
+                    p.angle = r.angle;
+                }
+                p
+            })
+            .collect();
+        let layer_of = |p: &seized_core::arrangement::PlacedProperty| match p.property.as_str() {
+            _ if definition_point => l::CONNECTION_TEXTS,
+            seized_core::symbol_starter::DT_KEY => l::DEVICE_TAG_TEXTS,
+            seized_core::symbol::POINT_DESIGNATION => l::POINT_DESIGNATION_TEXTS,
+            // EDT-048: block properties on a layer of their own.
+            seized_core::block_format::VALUE_KEY => l::BLOCK_PROPERTY_TEXTS,
+            seized_core::xref::KEY => l::CROSS_REFERENCE_TEXTS,
+            _ => l::FUNCTION_TEXTS,
+        };
+        placed_texts(
+            &derived,
+            o,
+            f,
+            origin,
+            (auto_x, auto_y),
+            &props,
+            |p| seized_core::component::stored_slot(&mapping, &p.property, p.slot),
+            layer_of,
+            layers,
+            graphic,
+            text_item,
+            &mut out,
+        );
+        // EDT-007: a main function's contact image.
+        if let Some(ci) = seized_core::contact_image::of(doc, f)
+            && let Some(anchor) = seized_core::contact_image::anchor(doc, page_obj, f, &ci)
+        {
+            let layer = layers.get(l::CROSS_REFERENCE_TEXTS).unwrap_or(graphic);
+            let project = seized_core::contact_image::Project::from_settings(o.settings);
+            let entries = seized_core::contact_image::entries(
+                doc,
+                f,
+                &derived.completion,
+                &derived.xref,
+                &derived.pages,
+            );
+            let options = project.options(&ci);
+            // EDT-012: an embedded form the project holds, else the default image.
+            let image = match seized_core::form::project_copy(doc, &options.embedded_form) {
+                Some(form) => seized_core::contact_image::embedded(&derived, f, &entries, &form),
+                None => {
+                    let own = seized_core::xref::location(
+                        doc,
+                        f,
+                        None,
+                        &derived.pages,
+                        &derived.xref.format,
+                    );
+                    seized_core::contact_image::layout(
+                        &entries,
+                        options,
+                        &project,
+                        &own,
+                        &seized_core::contact_image::PartLines::of(doc, f),
+                        layer.font_size,
+                    )
+                }
+            };
+            let at = |p: Point| Point::new(anchor.x + p.x, anchor.y + p.y);
+            for t in image.texts {
+                let mut item = text_item(t.text, at(t.at), t.align, t.angle, layer.id);
+                if let Some(look) = item.text.as_mut() {
+                    look.size = t.size.unwrap_or(image.size);
+                    look.underline = t.underline;
+                }
+                item.jump = t.target;
+                out.push(item);
+            }
+            let t = seized_geom::Transform::translate(anchor);
+            for shape in image.shapes {
+                out.push(Item {
+                    shape: shape.transform(&t),
+                    format: colored(Format::of(f, layer)),
+                    text: None,
+                    layer: layer.id,
+                    placed: None,
+                    ..it.clone()
+                });
+            }
+            let line_format = colored(Format::of(f, layer));
+            for (a, b) in image.lines {
+                out.push(Item {
+                    shape: Shape::Line { a: at(a), b: at(b) },
+                    format: line_format.clone(),
+                    text: None,
+                    layer: layer.id,
+                    placed: None,
+                    ..it.clone()
+                });
+            }
+            // Entries as their symbols, at half size: the contact image variant if they have
+            // one.
+            for (id, p) in image.symbols {
+                let Some(shapes) = doc.get(id).and_then(|e| {
+                    let r = seized_core::component::SymbolRef::of(e)?;
+                    let s = seized_core::component::symbol(doc, &r.library, r.number)?;
+                    let v = s
+                        .variants
+                        .get(&seized_core::symbol::VariantName::ContactImage)
+                        .or_else(|| s.variants.get(&seized_core::symbol::VariantName::A))?;
+                    let t = seized_geom::Transform::scale(0.5, Point::new(0.0, 0.0))
+                        .then(seized_geom::Transform::translate(at(p)));
+                    Some(v.transformed(&t, (false, false)).shapes)
+                }) else {
+                    continue;
+                };
+                for shape in shapes {
+                    out.push(Item {
+                        shape,
+                        format: line_format.clone(),
+                        text: None,
+                        layer: layer.id,
+                        placed: None,
+                        ..it.clone()
+                    });
+                }
+            }
+        }
+    }
+    *items = out;
+}
+
+/// Places docked texts by their main texts (GED-031): a text docked to a main text shown
+/// on the page sits by it, with its angle and alignment; its insertion point (shape) is
+/// where it is drawn, for hits and snapping. Docked to a docked text, it follows that one.
+fn dock_texts(doc: &Document, items: &mut [Item]) {
+    use seized_core::text;
+    let index: std::collections::HashMap<ObjectId, usize> =
+        items.iter().enumerate().map(|(k, it)| (it.id, k)).collect();
+    let docked: Vec<(usize, usize)> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(k, it)| {
+            it.text.as_ref()?;
+            let main = text::docked_to(doc.get(it.id)?)?;
+            let m = *index.get(&main)?;
+            (items[m].text.is_some() && m != k).then_some((k, m))
+        })
+        .collect();
+    // Chains settle in as many rounds as they are long; a cycle stops after a few.
+    for _ in 0..docked.len().min(8) {
+        for &(k, m) in &docked {
+            let main = items[m].text.clone().expect("a text");
+            let Some(o) = doc.get(items[k].id) else {
+                continue;
+            };
+            let it = &mut items[k];
+            if let Some(look) = it.text.as_mut() {
+                text::place_docked(look, o, &main);
+                it.shape = Shape::Point { at: look.at };
+            }
+        }
+    }
+}
+
+/// A page's plot frame as drawn (ADR-0014): sheet, designations and title block texts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameView {
+    pub frame: std::rc::Rc<PlotFrame>,
+    /// The page scale 1:n: the frame grows with it (GED-004).
+    pub scale: f64,
+    /// The sheet in mm at the page scale.
+    pub size_mm: (f64, f64),
+    pub columns: Vec<String>,
+    pub rows: Vec<String>,
+    /// Where the column and row designations stand (MD-037), mm at 1:1.
+    pub path_texts: seized_core::plot_frame::PathTexts,
+    /// Title block texts: lower-left corner and height (mm at 1:1), text.
+    pub fields: Vec<(Point, f64, String)>,
+}
+
+/// The frame of page `p`. Title block fields show properties as they are displayed now
+/// (like special texts, GED-009), captions through `tr`; `sheet` is the page's number and
+/// the page count.
+pub fn frame_view(
+    doc: &Document,
+    p: &PageRef<'_>,
+    st: &PageStructure,
+    project: Option<ObjectId>,
+    fmt: &DisplayFormat,
+    sheet: Option<(usize, usize)>,
+    tr: &dyn Fn(&str) -> String,
+) -> FrameView {
+    let frame = seized_core::plot_frame::of(doc, p.0);
+    let (first, suffix) = seized_core::plot_frame::stored(doc, p.0);
+    let project = project.and_then(|id| doc.get(id));
+    let value = |o: Option<&seized_core::object::Object>, key: &str| {
+        o.and_then(|o| o.get(key))
+            .map(|v| v.display(fmt))
+            .unwrap_or_default()
+    };
+    let fields = frame
+        .fields
+        .iter()
+        .map(|f| {
+            let text = match &f.source {
+                Source::Caption(c) => tr(c),
+                // HDOC-002: a nailboard's page shows its document's General info.
+                Source::Page(k) => seized_core::harness_board::page_value(doc, p.0, k)
+                    .map(|v| v.display(fmt))
+                    .unwrap_or_default(),
+                Source::Project(k) => value(project, k),
+                Source::FullName => p.full_name(st),
+                Source::Sheet => sheet
+                    .map(|(n, of)| format!("{n} / {of}"))
+                    .unwrap_or_default(),
+            };
+            (f.at, f.height, text)
+        })
+        .collect();
+    FrameView {
+        path_texts: frame.path_text_points(),
+        columns: frame.column_designations(first, &suffix),
+        rows: frame.row_designations(),
+        frame,
+        scale: p.scale(),
+        size_mm: p.sheet_mm(doc),
+        fields,
+    }
+}
+
+/// The texts of placed properties `props` of `f` around `origin` (DEV-040, DEV-054..056;
+/// ADR-0103: components and placeholder objects alike): each value as shown, on the layer
+/// `layer_of` names, positioned, docked and boxed, with leader lines, QR codes and images.
+/// `slot_of` gives the stored slot of a placed property, none when there is nothing to show.
+#[allow(clippy::too_many_arguments)]
+fn placed_texts(
+    derived: &seized_core::derived::Context<'_>,
+    o: &SceneOptions<'_>,
+    f: &seized_core::object::Object,
+    origin: Point,
+    (auto_x, auto_y): (Option<f64>, Option<f64>),
+    props: &[seized_core::arrangement::PlacedProperty],
+    slot_of: impl Fn(&seized_core::arrangement::PlacedProperty) -> Option<u16>,
+    layer_of: impl Fn(&seized_core::arrangement::PlacedProperty) -> i64,
+    layers: &seized_core::layers::Layers,
+    graphic: &seized_core::layers::Layer,
+    text_item: impl Fn(String, Point, i64, f64, i64) -> Item,
+    out: &mut Vec<Item>,
+) {
+    use seized_core::format::Choice;
+    use seized_core::text::TextLook;
+    let mut entries: Vec<(Item, bool, String)> = Vec::with_capacity(props.len());
+    for (index, p) in props.iter().enumerate() {
+        let slot = slot_of(p);
+        // Any property as text, derived ones (the displayed DT, block properties) as
+        // computed: numbers and quantities too (DEV-055); a symbol point shows the
+        // function point's it stands for (FUN-009).
+        // GED-055: a date in the property's own patterns, else the project's.
+        let value = slot
+            .and_then(|slot| seized_core::derived::value(derived, f, &p.property, slot))
+            .map(|v| match v {
+                seized_core::value::Value::DateTime(t)
+                    if !p.date_format.is_empty() || !p.time_format.is_empty() =>
+                {
+                    p.date_time(o.settings).date_time(t)
+                }
+                // DEV-054: a multilingual value in the property's languages.
+                seized_core::value::Value::MlText(ml) => seized_core::translation::shown_in(
+                    o.languages,
+                    &ml,
+                    &p.language,
+                    p.languages_horizontal,
+                ),
+                v => v.display(o.display),
+            })
+            .unwrap_or_default();
+        let layer_id = layer_of(p);
+        let value = p.shown(&value);
+        // UI-047: in a macro project block properties and cross-references show as set.
+        let value = match seized_core::macro_box::display_of(o.settings, &p.property) {
+            seized_core::macro_box::Display::Value => value,
+            seized_core::macro_box::Display::Hide => String::new(),
+            seized_core::macro_box::Display::Name => {
+                let name = seized_core::props::PropertyRegistry::shared()
+                    .get(seized_core::function::CLASS, &p.property)
+                    .map_or_else(|| p.property.clone(), |d| d.name.clone());
+                format!("<{name}>")
+            }
+        };
+        // DEV-056: automatic path coordinates replace the base point's.
+        let x = match (p.auto_x, auto_x) {
+            (true, Some(x)) => x,
+            _ => origin.x,
+        } + p.at.x;
+        let y = match (p.auto_y, auto_y) {
+            (true, Some(y)) => y,
+            _ => origin.y,
+        } + p.at.y;
+        let mut t = text_item(String::new(), Point::new(x, y), p.align, p.angle, layer_id);
+        // GED-045: a value that is a hyperlink is placed as one.
+        t.link = seized_core::text::link_in_value(&value);
+        let layer = layers.get(layer_id).unwrap_or(graphic);
+        if let Some(look) = t.text.as_mut() {
+            look.size = p.size.unwrap_or(look.size);
+            // DEV-054: row spacing, text box and alignment box.
+            look.row_spacing = p.row_spacing.unwrap_or(layer.row_spacing);
+            look.text_box = p
+                .text_box
+                .map_or(layer.text_box, seized_core::layers::TextBox::from_code);
+            look.lines = match &p.align_box {
+                Some(r) => r.layout(&value, look.size),
+                None => value.split('\n').map(str::to_string).collect(),
+            };
+            look.align_box = p.align_box.map(|r| (r.width, r.height));
+        }
+        t.placed = slot.map(|slot| PlacedRef {
+            property: p.property.clone(),
+            slot,
+            index,
+        });
+        let show = p.visible && !value.is_empty() && slot.is_some();
+        entries.push((t, show, value));
+    }
+    let shown: Vec<bool> = entries.iter().map(|(_, s, _)| *s).collect();
+    let mut looks: Vec<TextLook> = entries
+        .iter()
+        .map(|(t, _, _)| t.text.clone().expect("a text item"))
+        .collect();
+    seized_core::arrangement::dock(props, &mut looks, &shown);
+    for (((mut t, show, value), look), p) in entries.into_iter().zip(looks).zip(props) {
+        if show {
+            if p.leader {
+                // DEV-054: the leader line belongs to the component, not to the text.
+                let (a, b) = seized_core::arrangement::leader(&look, origin);
+                out.push(Item {
+                    shape: Shape::Line { a, b },
+                    text: None,
+                    placed: None,
+                    ..t.clone()
+                });
+            }
+            // DEV-054, GED-055: a QR code of the value or the image it names, in the
+            // alignment box; without a box there is nothing to show it in.
+            match p.display() {
+                seized_core::form::Display::Qr | seized_core::form::Display::Image => {
+                    if look.align_box.is_some_and(|(w, h)| w > 0.0 && h > 0.0) {
+                        let content = value;
+                        let frame = Shape::polyline(look.corners().to_vec(), true);
+                        let qr = p.display() == seized_core::form::Display::Qr;
+                        out.push(Item {
+                            shape: frame,
+                            text: None,
+                            qr: qr.then(|| content.clone()),
+                            image: (!qr).then_some(content),
+                            ..t
+                        });
+                    }
+                }
+                _ => {
+                    t.shape = Shape::Point { at: look.at };
+                    t.text = Some(look);
+                    out.push(t);
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,62 @@
+# AI agents
+
+An AI agent is a program outside Seized Schematic, for example a coding assistant or a chat application, that works on your open project through an interface called MCP. The interface is switched off until you switch it on. You decide what an agent may do, and you can review and take back its changes.
+
+## Basics
+
+<a id="agent-idea"></a>
+### How agents work in the program
+
+The agent sees the project as you do: pages, devices, connections and messages. What it changes appears on your screen at once. Each call is one undo step that carries the name of the agent.
+
+The program itself contains no AI and sends nothing anywhere. What the agent reads, however, goes to the service the agent uses. Check whether your project may go there before you connect one.
+
+<a id="agent-rights"></a>
+### What an agent may do
+
+| Profile | The agent may |
+|---|---|
+| `read` | read the project |
+| `edit` | also change the open project |
+| `files` | also write files in the folder of the project |
+| `external` | also reach outside the project: other files, mail, programs, network |
+
+A new client gets `edit`. An agent cannot change its own rights or the settings.
+
+## Proceed as follows
+
+<a id="agent-connect"></a>
+### Connect an agent
+
+1. Open the settings, page **AI agents (MCP)**, and switch on **Run the MCP server**.
+2. Type a name for the client and click **Create token**. The token is shown once. Copy it.
+3. In the agent enter the address from the status bar, for example `http://127.0.0.1:50123/mcp`, and the token.
+
+Many agents can start the program themselves. The command for them is `seized-schematic --mcp project.ssch`.
+
+To withdraw a client's access, delete its line in the list of tokens.
+
+<a id="agent-request"></a>
+<!-- help: Agent request; #agent_batch -->
+### Answer a request
+
+If an agent wants to delete many objects, or do something that cannot be undone, a window asks you first. **Allow** runs it, **Refuse** answers the agent with an error. A window with a progress bar shows longer work, and you can cancel it.
+
+**Stop agents** in the status bar ends all sessions at once.
+
+<a id="agent-review"></a>
+<!-- help: Review agent changes -->
+### Review the changes of an agent
+
+1. Click **Review agent changes** in the status bar.
+2. The list names each step since the last checkpoint and how many objects it changed.
+3. **Accept** keeps a step, **Reject** takes it back.
+
+A step that a later one builds on can only be rejected after the later one.
+
+## Reference
+
+<a id="agent-log"></a>
+### The log
+
+Every call is written to `agent-audit.jsonl` in the folder of the project: time, client, tool, arguments and result. The command `mcp.export_audit` writes it as a CSV file, from a script or the command line.

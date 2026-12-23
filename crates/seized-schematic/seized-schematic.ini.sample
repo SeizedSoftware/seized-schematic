@@ -1,0 +1,44 @@
+; Seized Schematic startup file (ADR-0182, docs/startup.md).
+; Copy it beside the program as seized-schematic.ini (or name another file with
+; -startup FILE on the command line). It is read before anything else; its options
+; override the preferences, which then show them read-only.
+;
+; One token per line. An option starts with "-"; its value is the next line.
+; Lines starting with ";" or a blank are ignored; "#" starts a comment.
+; %NAME% is replaced by the environment variable NAME, %% by a percent sign; a name
+; that is not set ends the start.
+
+; Show the workspace (and an alias) in the window title.
+-showlocation
+Seized Schematic
+
+; Where projects are kept (relative: to the folder the program starts in).
+-data
+workspace
+; With an environment variable:
+;-data
+;%HOME%/seized-workspace
+
+; The dialog language: de or en.
+-nl
+en
+
+; Everything after this line belongs to the runtime.
+-vmargs
+
+; The configurator model: a model file, opened read-write.
+-Dconfigurator.connection=models/model.sscm;mode=read-write
+; The model server instead of a file:
+;-Dconfigurator.connection=https://models.example.com/model
+
+; Memory is requested as needed; the option is accepted and has no effect.
+-Xmx1536m
+
+; How deep formulas may nest: about 400 levels per MB (2m for very deep nesting).
+;-Xss2m
+
+; The global resource root: relative resource paths lie in it.
+-Dconfigurator.global_resource_path=
+
+; The licence file of the reference has no counterpart.
+;-Dlicense.file=%HOME%/licence.lic

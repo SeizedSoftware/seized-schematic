@@ -1,0 +1,121 @@
+name: Nightly
+
+# What is too slow or too dear for every pull request (ADR-0312): Windows and macOS when main
+# has changed since the last night, the advisories of the dependencies every night, and on
+# Mondays the performance baseline and fuzzing. A job that fails opens an issue of its own; its
+# next good run closes it.
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
+      weekly: ${{ steps.plan.outputs.weekly }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?event=schedule&status=completed&per_page=20" \
+            --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0].head_sha // ""')
+          manual=${{ github.event_name == 'workflow_dispatch' }}
+          [ "$manual" = true ] || [ "$last" != "$GITHUB_SHA" ] && changed=true || changed=false
+          [ "$manual" = true ] || [ "$(date -u +%u)" = 1 ] && weekly=true || weekly=false
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "weekly=$weekly" >> "$GITHUB_OUTPUT"
+
+  systems:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: '["windows-latest","macos-latest"]'
+
+  audit:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: tools/audit.sh
+
+  performance:
+    needs: plan
+    if: needs.plan.outputs.weekly == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - run: python3 tools/perf.py
+
+  fuzz:
+    needs: plan
+    if: needs.plan.outputs.weekly == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: cargo install --locked cargo-fuzz --version 0.13.2
+      - run: tools/fuzz.sh 120
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-failures
+          path: fuzz/artifacts
+
+  report:
+    needs: [plan, systems, audit, performance, fuzz]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          author=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA" --jq '.author.login // empty')
+          jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$RESULTS" | while read -r job result; do
+            title="Nightly run: $job fails on main"
+            open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty' < /dev/null)
+            case "$result" in
+              failure | cancelled)
+                if [ -n "$open" ]; then
+                  gh issue comment "$open" --body "Again ($result) at $GITHUB_SHA: $RUN" < /dev/null
+                else
+                  gh issue create --title "$title" --body "$result at $GITHUB_SHA: $RUN" ${author:+--assignee "$author"} < /dev/null
+                fi ;;
+              success)
+                [ -z "$open" ] || gh issue close "$open" --comment "Good again at $GITHUB_SHA: $RUN" < /dev/null ;;
+            esac
+          done

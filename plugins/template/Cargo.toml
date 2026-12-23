@@ -1,0 +1,21 @@
+# A Seized Schematic plugin (ADR-0096, docs/plugins.md). Not part of the program's
+# workspace: it builds for WebAssembly on its own, and its tests run on the build machine
+# under the SDK's harness.
+[package]
+name = "acme-seizedplugin-template"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+seized-plugin-sdk = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+
+[workspace]

@@ -1,0 +1,230 @@
+# Agents and the MCP server
+
+Seized Schematic answers the Model Context Protocol (MCP) itself, so an AI agent (a coding assistant, a chat
+application, a pipeline) works on the project you have open, live. Decision: [ADR-0194](adr/0194-mcp-server.md);
+requirements: [s5-agent-mcp.md](spec/s5-agent-mcp.md); plan: [phase-13.md](plan/phase-13.md).
+
+## Switching it on
+
+Settings, page **AI agents (MCP)**:
+
+* **Run the MCP server**: off by default.
+* **Port**: 0 takes a free port; the status bar shows the address, `MCP http://127.0.0.1:<port>/mcp`, and the names of
+  the connected clients.
+* **Interface**: `127.0.0.1`, so only programs on this computer reach it. Another address lets other computers connect,
+  which the page warns about.
+* **Tokens**: one per client. Type its name and press **Create token**; the token is shown once below the page and kept
+  in your user settings as `name token profile`. Delete its line to revoke it.
+* **Profile of stdio clients** and **Ask before deleting more than**: see below.
+
+## What an agent may do
+
+Every client has a profile ([ADR-0197](adr/0197-agent-permissions-and-audit.md)), the third word of its token line:
+
+| Profile | May |
+|---|---|
+| `read` | read the project |
+| `edit` (the default) | also change the open project |
+| `files` | also write files inside the project folder |
+| `external` | also act outside the project: other files, mail, programs, network |
+
+Every tool needs a profile; a call beyond the client's profile is refused with a tool error, and nothing changes. An
+agent cannot change profiles, tokens or these settings.
+
+Deleting more objects at once than the limit in the settings waits for you: the window asks which agent wants to do
+what, **Allow** runs it, **Refuse** answers the agent with an error and changes nothing. A headless instance
+(`--mcp` without a running window) has nobody to ask and refuses such calls.
+
+**Stop agents** in the status bar (or the command `mcp.stop_all`) ends every agent session and refuses every call
+waiting for you; the clients must connect again.
+
+## The audit log
+
+Every call is written to `agent-audit.jsonl` in the project's folder (in the configuration folder when no project is
+open): when, which client, which tool with which arguments, the outcome (`ok`, `error`, `refused`, `permission`), its
+message and how long it took. `mcp.export_audit File=…` writes it as CSV.
+
+## Connecting a client
+
+Over HTTP (Streamable HTTP), with the token as a bearer token:
+
+```json
+{
+  "mcpServers": {
+    "seized-schematic": {
+      "type": "http",
+      "url": "http://127.0.0.1:<port>/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Over stdio, through the program:
+
+```json
+{
+  "mcpServers": {
+    "seized-schematic": { "command": "seized-schematic", "args": ["--mcp", "<project.ssch>"] }
+  }
+}
+```
+
+With `--mcp` the program attaches to your running instance when its server is on (it finds it through `mcp.json` in
+your configuration folder), so the agent works on what you see; otherwise it opens the project headless and answers
+itself. `--mcp --headless <project.ssch>` always runs headless, for pipelines and scripted agents: every change is
+written to the project as it is made, checks and rendering work without a window, and calls that would ask a person
+are refused ([ADR-0208](adr/0208-several-agents-and-headless-use.md)).
+
+Several agents can work at once, each with its own token: their steps carry their names in the undo history, each
+has its own profile, checkpoints and subscriptions, and undo through `history.undo` only reaches its own steps. Their
+calls are answered one at a time, in the order they arrive.
+
+## What it offers so far
+
+Every action scripts may call is also a tool, named by its id ([ADR-0195](adr/0195-agent-tool-surface.md)): its
+parameters are the tool's arguments (text), and the answer is the calling context after the call. Actions that only
+open a dialog, and everything touching settings, rights or this server, are not offered. The resource
+`seized://tools` lists every tool with its schema, the profile it needs and the requirements it serves. An action a
+script or plug-in adds is a tool at the client's next listing.
+
+The curated tools:
+
+| Kind | Name | What |
+|---|---|---|
+| Tool | `project.tree` (read) | The open project's name and its pages, each with its id |
+| Tool | `object.set_property` (edit) | Sets a property of an object, parsed as the property grid parses it |
+| Tool | `objects.delete` (edit) | Deletes elements of one page as Delete in the editor does; many at once ask first |
+| Tool | `page.add_text` (edit) | Places a text on a page |
+| Tool | `page.create` (edit) | Creates a page of a type in a function and location structure |
+| Tool | `page.set_name` (edit) | Renames a page |
+| Tool | `pages.delete` (edit) | Deletes pages; pages holding many objects ask first |
+| Tool | `symbol.place` (edit) | Places a library symbol on a page at millimetres, with its device identifier |
+| Tool | `page.render` (read) | A page or a region of it as a PNG image, devices boxed and numbered with a key to their ids |
+| Tool | `objects.move` (edit) | Moves elements by millimetres |
+| Tool | `view.show` (read) | Opens a page in your editor and highlights objects on it |
+| Tool | `checks.run` (read) | Runs the project checks over the project, pages or what changed since a checkpoint; stores nothing |
+| Tool | `explain` (read) | Explains a device (tag, cross-reference, connections) or a configurator value (formula, what it read) |
+| Tool | `config.instantiate`, `config.set_value`, `config.enable` (edit) | Builds a configured machine: components, values, on and off |
+| Tool | `config.evaluate` (read) | Evaluates a formula on a component, with its trace |
+| Tool | `config.generate_schematic` (external) | Generates a configurator project's schematic as a new project and opens it; asks first |
+| Tool | `changes.since` (read) | What anyone changed since a position or a checkpoint |
+| Tool | `checkpoint.set`, `checkpoint.list` (read) | Names the point the history stands at; lists the checkpoints |
+| Tool | `checkpoint.diff` (read) | The steps and the object-level diff since a checkpoint |
+| Tool | `checkpoint.revert` (edit) | Takes the project back to a checkpoint as one step; asks when that takes back your own work |
+| Tool | `history.undo`, `history.redo` (edit) | Undo or redo, only the agent's own steps |
+| Tool | `batch` | Runs several calls in order as one undo step |
+| Tool | `objects.query` (read) | Finds objects by class, page, property values and text, a page of results at a time |
+
+## Reading the project
+
+The project is readable as typed data ([ADR-0201](adr/0201-reading-the-model.md)):
+
+| Resource | What |
+|---|---|
+| `seized://project` | Name, pages, the number of objects of each class, the symbol and harness libraries in use |
+| `seized://page/{id}` | A page and the objects placed on it |
+| `seized://object/{id}` | Every property of an object |
+| `seized://class/{name}` | The property schema of a class: types, units, allowed values, read-only flags |
+| `seized://tools` | Every tool with its schema and the profile it needs |
+
+A property comes as its key, label, type, the text the property grid shows, a typed `value` and a read-only flag.
+Quantities are `{"value": 0.0025, "unit": "m"}` in the base unit, references `{"ref": "<object id>"}`, geometry `{"shape": …, "unit": "mm"}`.
+
+`objects.query` takes `class`, `page`, `device_tag` (`-Q2` finds `=M1+CAB-Q2`), `where` (a list of `{"key": …, "equals": …}` or `{"key": …, "contains": …}`),
+`text`, `fields`, `offset` and `limit` (at most 500) and answers `{total, offset, items, next_offset}`; call again with
+`next_offset` until it is null.
+
+## Trying a change first
+
+Every tool that edits only the project takes `"dry_run": true` ([ADR-0202](adr/0202-agent-editing.md)); so does
+`batch`. The call runs and is taken back at once; the answer is what it would have done:
+
+```json
+{"dry_run": true, "result": {...}, "diff": {
+  "created": [{"id": "...", "class": "text", "parent": "...", "properties": [...]}],
+  "deleted": [],
+  "changed": [{"id": "...", "class": "page", "properties": [
+    {"key": "grid", "slot": 0, "before": {"value": 4.0, "unit": "mm"}, "after": {"value": 5.0, "unit": "mm"}}]}]
+}}
+```
+
+Tools that write files or reach outside the project do not offer it.
+
+## Seeing the drawing
+
+`page.render` answers an image of the page ([ADR-0198](adr/0198-agent-visual-feedback.md)), every device boxed and
+numbered; its structured content lists each number with the device's id, tag and box in pixels and millimetres, the
+scale (`px_per_mm`) and where the image's top left corner lies on the page. `region` (`x`, `y`, `width`, `height` in
+mm, `y` up) renders a part of the page at the width asked for. `view.show` brings a page up in your editor and
+highlights what the agent is talking about.
+
+## Checking and explaining
+
+`checks.run` ([ADR-0204](adr/0204-agent-checks-and-explanation.md)) runs the checks of the project's check scheme and
+answers every message with its `category`, `text`, the rule's advice as `fix`, the `object`, the other objects involved
+(`related`: both devices of a duplicate device tag), its page and position. Your own message list is not touched.
+`explain` with an `id` describes a device's tag, cross-reference and connections; with a `component` and `parameter` it
+shows the formula behind a configurator value and the parameters it read.
+
+## The configurator
+
+With a model open in the configurator, agents instantiate classes (`config.instantiate`), set values
+(`config.set_value`), switch components on and off (`config.enable`), evaluate formulas with their trace
+(`config.evaluate`) and generate the schematic (`config.generate_schematic`, which asks you first because it opens the
+new project) ([ADR-0205](adr/0205-agent-configurator.md)). Their changes are steps named after the agent in the model's
+undo history too.
+
+## Following what you do
+
+Agents can subscribe to the project, a page, an object, your selection (`seized://selection`) and your view
+(`seized://view`) and are told when they may have changed, whether you, another user or an agent changed them
+([ADR-0206](adr/0206-agent-live-context.md)). HTTP clients receive the notifications on `GET /mcp` (server-sent events),
+stdio clients after each answer. `changes.since` lists what changed since a position it gave before, or since a
+checkpoint.
+
+## Prompts, guidance and long operations
+
+The server offers prompts for a motor starter (built from this project's macros), PLC documentation, check and fix,
+and filling a configurator component ([ADR-0207](adr/0207-agent-prompts-guidance-and-long-operations.md)); agents read
+the project's conventions, libraries and property catalogue from `seized://guidance/conventions`,
+`seized://guidance/libraries` and `seized://guidance/properties`. A request with a progress token reports its progress:
+a batch per call, a full `checks.run` per check class while the window shows it and can cancel it.
+
+## Checkpoints and review
+
+An agent sets a checkpoint before a larger piece of work (`checkpoint.set` with a name), and can see everything since
+(`checkpoint.diff`) or go back (`checkpoint.revert`) ([ADR-0203](adr/0203-checkpoints-and-review.md)). **Review agent
+changes** in the status bar lists every agent step since the newest checkpoint: **Accept** keeps one, **Reject** takes
+it back as a step of its own (which Undo can take back in turn). A step a later step built on cannot be rejected alone;
+reject the later one first.
+
+## Errors
+
+Arguments are checked against the tool's schema before anything runs. A tool error is a result with `isError` and
+`structuredContent.error` set to one of `invalid_arguments`, `unknown_tool`, `permission`, `refused`,
+`dry_run_unsupported`, `failed` or `cancelled`, with a `message`. A batch is checked call by call before its first call
+runs; any failure names the call by `operation` (from 1) and `tool`, and leaves the project as it was.
+
+## Conformance
+
+A conformance suite runs the same protocol checks over HTTP and stdio, checks results against the tools' output
+schemas, and replays recorded agent sessions headless against golden projects
+([ADR-0209](adr/0209-mcp-conformance.md)). A recorded session is a JSON-lines file of requests in
+`crates/seized-schematic/tests/sessions/`; `bind` keeps a value from an answer, `$name` uses it later.
+
+## Watching an agent work
+
+Every call an agent makes is one step in the undo history, named `Agent <client>: <tool>`
+([ADR-0196](adr/0196-agent-transactions.md)); one undo takes it back. A call that fails changes nothing. What an
+agent just changed is drawn in the link colour on the open pages for three seconds.
+
+A `batch` lands one call per frame, so you see it build up, and is one undo step `Agent <client>: batch`. While it
+runs, a window shows its progress and holds your input, so your own edits never fall inside the agent's step;
+**Cancel** there, Stop agents, or the agent's own cancellation takes back everything the batch did. A batch that
+contains a call needing your confirmation is refused: such calls go alone.
+| Resource | `seized://project/tree` | The same, as a resource |
+| Resource | `seized://tools` | Every tool with its schema, profile and requirements |
+
+The tools generated from the action registry, the reading resources, editing, checkpoints and review come with the
+following tasks of Phase 13.

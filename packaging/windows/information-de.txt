@@ -1,0 +1,11 @@
+﻿Seized Schematic
+
+Dieses Setup installiert das Programm, sein Kommandozeilenprogramm (seized-schematic-cli) und seinen Server (seized-server) in einen Ordner.
+
+- Es arbeitet offline. Es gibt keine Aktivierung, keinen Lizenzschlüssel und kein Konto.
+- Es muss nichts anderes vorher installiert werden: Die C/C++-Laufzeit ist Teil der Programme.
+- Das Fenster braucht einen Grafiktreiber mit Direct3D 12, Vulkan oder OpenGL. Für 3D-Schaltschrankaufbauten und Kabelbäume werden eine Grafikkarte mit 4 GB Speicher und 16 GB RAM empfohlen.
+- Versionen mit denselben ersten beiden Zahlen ersetzen einander; andere Versionen werden nebeneinander installiert.
+- Einstellungen und Projekte bleiben bei der Deinstallation erhalten.
+
+Verschieben oder benennen Sie den installierten Ordner nicht um: Deinstallieren und installieren Sie stattdessen neu.

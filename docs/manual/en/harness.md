@@ -1,0 +1,105 @@
+# Wire harnesses
+
+A wire harness is a bundle of wires with connectors, made on a board and then built into a machine. This chapter covers the harness library, designing the harness in 3D, the nailboard drawing for production, and the link to the schematic.
+
+## Basics
+
+<a id="harness-project"></a>
+### Library, project and documents
+
+* A harness library holds the parts for harnesses: wires, connectors, terminals, seals, protections, with 2D and 3D views.
+* A harness project has variants. Each variant has 3D documents, nailboards, cable drawings and reports.
+* There are two kinds of 3D document. In a workspace you work at the real position in the machine. On a workdesk the harness lies flat, without a machine around it.
+
+Harness projects and libraries are files of their own, beside the schematic project.
+
+<a id="harness-steps"></a>
+### The way of a harness
+
+1. Take connectors and wires from the schematic.
+2. Place the connectors in 3D and draw bundles between them.
+3. Route the wires through the bundles. Lengths and diameters follow.
+4. Derive the nailboard and the reports.
+
+## Proceed as follows
+
+<a id="harness-definitions"></a>
+<!-- help: panel:Wire harnesses; Delete; Rename; #harness_new_window; Export wire harness data; Synchronize wire harness data -->
+### Define harnesses in the schematic
+
+{cmd:data.harness_navigator} lists the wire harnesses and cable units of the schematic project. **New** creates a definition. In the properties of plugs, wires and cables enter the name of their harness.
+
+**Export…** writes the data of a harness for a harness program. **Import…** reads changes back and shows them for approval first.
+
+<a id="new-harness"></a>
+<!-- help: New harness project; #harness_structure; #harness_project_files -->
+### Create a harness project
+
+* {cmd:harness.project_wizard} asks for name, folder and the number of variants.
+* {cmd:harness.project_from_schematic} creates one with the data of the open schematic.
+* {cmd:harness.project_structure} shows variants and documents. The context menu adds, copies and revises them. Project files such as data sheets can be attached there too.
+
+<a id="hub"></a>
+<!-- help: #harness_hub -->
+### Take over schematic data
+
+1. Open {cmd:harness.hub} and choose the project or exchange file under **Manage sources**.
+2. Place parts from the list into the 3D document. With automatic connections on, their wires are drawn as well.
+3. After changes in the schematic click **Update**. The list marks new, changed and deleted items.
+
+<a id="harness-3d"></a>
+<!-- help: #harness_document_panel; #harness_part_navigator; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
+### Design the harness in 3D
+
+1. Open a workspace or a workdesk.
+2. {cmd:harness.part_navigator}: find a part and click its position.
+3. {cmd:harness.draw_bundle}: draw the bundle from connector to connector. {cmd:harness.draw_wire} draws a wire between two pins.
+4. {cmd:harness.wire_harness_create} makes a harness of the connected objects.
+
+The document panel beside the view shows the properties of what is selected. It has sections for ties and labels, protections, options, dimensions and tasks. Seals, plugs and wire terminals can be placed for all pins at once with **Auto place attached parts**.
+
+<a id="harness-route"></a>
+<!-- help: #harness_routing -->
+### Route wires through bundles
+
+In the routing window choose what wires may use, for example bundles and cable ducts, and click **Auto route all**. **Manual route** takes the segments you click. The diameter of each bundle follows from the wires in it.
+
+<a id="nailboard"></a>
+<!-- help: #harness_nailboard_wizard; #harness_nailboard_sources; #harness_board_window -->
+### Create a nailboard
+
+1. {cmd:harness.nailboard_create} asks for the harnesses and the drawing style.
+2. The nailboard is a page at a scale of 1:1. Move branches so that they fit the board; the lengths stay.
+3. The nailboard window has the display settings, tables and dimensions.
+4. After changes in 3D, update it under **Drawing source**. Your arrangement stays.
+
+{cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends.
+
+<a id="harness-reports"></a>
+<!-- help: #harness_report_wizard; #harness_report; #harness_bom_ids; #harness_translation_editor -->
+### Create reports
+
+{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Choose the columns and their order, then **Export**. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
+
+<a id="harness-library"></a>
+<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_window2d; #harness_window3d -->
+### Maintain the harness library
+
+1. {cmd:harness.library_new} creates a library, {cmd:harness.library_open} opens one.
+2. **New part…** creates a part of a type, for example a connector with its pins. **Import external data…** reads parts from tables and exchange files.
+3. The 2D window of a part holds its drawing for nailboards. The 3D window holds its model, its pins and the points where wires leave.
+
+A library from an older version is upgraded when you open it. A backup is made first.
+
+## Reference
+
+<a id="harness-keys"></a>
+### Keys in the 3D document
+
+| Key | Command |
+|---|---|
+| P | {cmd:harness.part_navigator} |
+| W | {cmd:harness.draw_wire} |
+| B | {cmd:harness.draw_bundle} |
+| Shift+C | {cmd:harness.toggle_cutting} |
+| Ctrl+B | {cmd:harness.add_bookmark} |

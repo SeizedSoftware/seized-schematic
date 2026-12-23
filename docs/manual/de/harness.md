@@ -1,0 +1,97 @@
+# Kabelbäume
+
+Ein Kabelbaum ist ein Bündel aus Drähten mit Steckern, das auf einem Brett gefertigt und dann in eine Maschine eingebaut wird. Dieses Kapitel behandelt die Kabelbaumbibliothek, den Entwurf in 3D, die Nagelbrettzeichnung für die Fertigung und die Verbindung zum Schaltplan.
+
+## Grundlagen
+
+<a id="harness-project"></a>
+### Bibliothek, Projekt und Dokumente
+
+* Eine Kabelbaumbibliothek enthält die Teile für Kabelbäume: Drähte, Stecker, Kontakte, Dichtungen, Schutzschläuche, mit 2D- und 3D-Ansichten.
+* Ein Kabelbaumprojekt hat Varianten. Jede Variante hat 3D-Dokumente, Nagelbretter, Kabelzeichnungen und Auswertungen.
+* Es gibt zwei Arten von 3D-Dokumenten. In einem Arbeitsraum arbeiten Sie an der wirklichen Lage in der Maschine. Auf einem Arbeitstisch liegt der Kabelbaum flach, ohne Maschine darum.
+
+Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanprojekt.
+
+<a id="harness-steps"></a>
+### Der Weg eines Kabelbaums
+
+1. Übernehmen Sie Stecker und Drähte aus dem Schaltplan.
+2. Platzieren Sie die Stecker in 3D und zeichnen Sie Bündel dazwischen.
+3. Führen Sie die Drähte durch die Bündel. Längen und Durchmesser ergeben sich.
+4. Leiten Sie das Nagelbrett und die Auswertungen ab.
+
+## Vorgehensweise
+
+<a id="harness-definitions"></a>
+### Kabelbäume im Schaltplan festlegen
+
+{cmd:data.harness_navigator} listet die Kabelbäume und Kabeleinheiten des Schaltplanprojekts auf. **Neu** legt eine Definition an. Tragen Sie in den Eigenschaften von Steckern, Drähten und Kabeln den Namen ihres Kabelbaums ein.
+
+**Exportieren…** schreibt die Daten eines Kabelbaums für ein Kabelbaumprogramm. **Importieren…** liest Änderungen zurück und zeigt sie vorher zur Bestätigung.
+
+<a id="new-harness"></a>
+### Ein Kabelbaumprojekt anlegen
+
+* {cmd:harness.project_wizard} fragt nach Name, Ordner und Anzahl der Varianten.
+* {cmd:harness.project_from_schematic} legt eines mit den Daten des offenen Schaltplans an.
+* {cmd:harness.project_structure} zeigt Varianten und Dokumente. Das Kontextmenü fügt sie hinzu, kopiert und revidiert sie. Projektdateien wie Datenblätter lassen sich dort ebenfalls anhängen.
+
+<a id="hub"></a>
+### Schaltplandaten übernehmen
+
+1. Öffnen Sie {cmd:harness.hub} und wählen Sie unter **Quellen verwalten** das Projekt oder die Austauschdatei.
+2. Platzieren Sie Teile aus der Liste im 3D-Dokument. Bei eingeschalteten automatischen Verbindungen werden auch ihre Drähte gezeichnet.
+3. Nach Änderungen im Schaltplan klicken Sie auf **Aktualisieren**. Die Liste kennzeichnet neue, geänderte und gelöschte Einträge.
+
+<a id="harness-3d"></a>
+### Den Kabelbaum in 3D entwerfen
+
+1. Öffnen Sie einen Arbeitsraum oder einen Arbeitstisch.
+2. {cmd:harness.part_navigator}: Suchen Sie ein Teil und klicken Sie auf seine Position.
+3. {cmd:harness.draw_bundle}: Zeichnen Sie das Bündel von Stecker zu Stecker. {cmd:harness.draw_wire} zeichnet einen Draht zwischen zwei Kontakten.
+4. {cmd:harness.wire_harness_create} macht aus den verbundenen Objekten einen Kabelbaum.
+
+Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es hat Abschnitte für Kabelbinder und Etiketten, Schutzschläuche, Optionen, Maße und Aufgaben. Dichtungen, Blindstopfen und Kontakte setzen Sie mit **Anbauteile automatisch platzieren** für alle Pins auf einmal.
+
+<a id="harness-route"></a>
+### Drähte durch Bündel führen
+
+Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bündel und Kabelkanäle, und klicken Sie auf **Alle automatisch verlegen**. **Manuell verlegen** nimmt die Abschnitte, die Sie anklicken. Der Durchmesser jedes Bündels ergibt sich aus den Drähten darin.
+
+<a id="nailboard"></a>
+### Ein Nagelbrett anlegen
+
+1. {cmd:harness.nailboard_create} fragt nach den Kabelbäumen und der Darstellung.
+2. Das Nagelbrett ist eine Seite im Maßstab 1:1. Verschieben Sie Zweige, damit sie auf das Brett passen; die Längen bleiben.
+3. Das Nagelbrettfenster enthält Darstellungseinstellungen, Tabellen und Maße.
+4. Nach Änderungen in 3D aktualisieren Sie es unter **Zeichnungsquelle**. Ihre Anordnung bleibt.
+
+{cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden.
+
+<a id="harness-reports"></a>
+### Auswertungen anlegen
+
+{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Wählen Sie die Spalten und ihre Reihenfolge, dann **Export**. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen.
+
+<a id="harness-library"></a>
+### Die Kabelbaumbibliothek pflegen
+
+1. {cmd:harness.library_new} legt eine Bibliothek an, {cmd:harness.library_open} öffnet eine.
+2. **Neues Teil…** legt ein Teil einer Art an, zum Beispiel einen Stecker mit seinen Kontakten. **Externe Daten importieren…** liest Teile aus Tabellen und Austauschdateien.
+3. Das 2D-Fenster eines Teils enthält seine Zeichnung für Nagelbretter. Das 3D-Fenster enthält sein Modell, seine Kontakte und die Punkte, an denen Drähte austreten.
+
+Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorher entsteht eine Sicherung.
+
+## Referenz
+
+<a id="harness-keys"></a>
+### Tasten im 3D-Dokument
+
+| Taste | Befehl |
+|---|---|
+| P | {cmd:harness.part_navigator} |
+| W | {cmd:harness.draw_wire} |
+| B | {cmd:harness.draw_bundle} |
+| Umschalt+C | {cmd:harness.toggle_cutting} |
+| Strg+B | {cmd:harness.add_bookmark} |

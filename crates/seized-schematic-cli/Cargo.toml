@@ -1,0 +1,21 @@
+[package]
+name = "seized-schematic-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+seized-core.workspace = true
+seized-io.workspace = true
+# The engine (ADR-0101) for `run`: actions and scripts on a project without a window.
+seized-schematic.workspace = true
+seized-store.workspace = true
+# The job server and its workers (ADR-0199): `worker` and the joint `job-server`.
+seized-server.workspace = true
+seized-cloud.workspace = true
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

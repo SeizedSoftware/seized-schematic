@@ -1,0 +1,6 @@
+target/
+*.opl-journal
+.DS_Store
+# Agent worktrees: separate checkouts, never part of the tree.
+.claude/worktrees/
+__pycache__/

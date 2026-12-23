@@ -1,0 +1,7588 @@
+# Function definitions delivered with Seized Schematic (FDEF-001...017, ADR-0018).
+#
+# Read-only: projects store only a definition's key (discipline/area/category/group/definition, each
+# part the lower_snake_case form of its name), so improving an entry here improves existing projects.
+# Names, order and the deprecated flags follow the spec tables (a core test compares them).
+#
+# Per group: `points` is the connection point count, or "n" for a variable count whose logic is
+# given as the common point and the last point (`last`). `report` is how the function is reported,
+# `main` whether it may be a device's main function (default true), `net_connecting` whether its
+# points pass the potential through, `signal_isolation` whether it bounds connection numbering.
+# `logic` sets every point's logic, `last` overrides the last point; `designations` holds up to ten
+# designation sets. A definition may override `logic`, `last` and `designations`.
+
+disciplines = ["General", "Electrical engineering", "Fluid power", "Process engineering", "Mechanics"]
+
+[[area]]
+discipline = "General"
+name = "General special functions"
+
+[[area.group]]
+category = "Connection"
+name = "Connection definition"
+points = 0
+report = "connection"
+main = false
+definitions = [
+  { name = "Connection, general", general = true },
+  { name = "Conductor / wire" },
+  { name = "Internal jumper" },
+  { name = "Jumper" },
+  { name = "Saddle jumper" },
+  { name = "Insertable jumper" },
+  { name = "Wire jumper" },
+  { name = "Direct connection" },
+  { name = "Optical fiber" },
+  { name = "Transmission path" },
+  { name = "Non-electrical connection" },
+  { name = "Functional connection (software)" },
+  { name = "Tube" },
+  { name = "Pipe" },
+  { name = "Internal" },
+  { name = "Process engineering" },
+  { name = "Switching jumper" },
+  { name = "Phase busbar connection" },
+]
+
+[[area.group]]
+category = "Change-over contact hook"
+name = "Change-over contact hook, 1 connection point"
+points = 1
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["1"]]
+definitions = [
+  { name = "Change-over contact hook, NC contact (three-path)", deprecated = true },
+  { name = "Change-over contact, center (three-path)", deprecated = true },
+  { name = "Change-over contact hook, NO contact (three-path)", deprecated = true },
+  { name = "Change-over contact hook, NO contact (two-path)", deprecated = true },
+]
+
+[[area.group]]
+category = "Additional coil connection point"
+name = "Additional coil connection point, 1 connection point"
+points = 1
+report = "coil"
+main = false
+logic = { kind = "conductor" }
+designations = [["A1"]]
+definitions = [
+  { name = "Additional coil connection point, 1 connection point", deprecated = true },
+]
+
+[[area.group]]
+category = "Additional coil connection point"
+name = "Additional coil connection point, 2 connection points"
+points = 2
+report = "coil"
+main = false
+logic = { kind = "conductor" }
+designations = [["A1", "A2"]]
+definitions = [
+  { name = "Additional coil connection point, 2 connection points", deprecated = true },
+]
+
+[[area.group]]
+category = "Mounting panel"
+name = "Mounting panel"
+points = 0
+report = "placement"
+# GED-080: a mounting panel is its device's main function unless unticked.
+definitions = [
+  { name = "Mounting panel" },
+]
+
+[[area.group]]
+category = "Part placement"
+name = "Part placement"
+points = 0
+report = "placement"
+main = false
+definitions = [
+  { name = "Part placement, general device" },
+  { name = "Part placement, terminal strip" },
+  { name = "Part placement, terminal" },
+  { name = "Part placement, plug (male / female pin)" },
+  { name = "Part placement, plug (female pin)" },
+  { name = "Part placement, plug (male pin)" },
+  { name = "Part placement, PLC card" },
+  { name = "Part placement, general fluid device" },
+  { name = "Part placement, fluid distributor" },
+  { name = "Part placement, busbar" },
+  { name = "Part placement, device box" },
+  { name = "Part placement, cable" },
+  { name = "Part placement, pin (male / female pin)" },
+  { name = "Part placement, pin (female pin)" },
+  { name = "Part placement, pin (male pin)" },
+  { name = "Part placement, busbar connection" },
+  { name = "Part placement, wire harness" },
+  { name = "Part placement, cable unit" },
+]
+
+[[area.group]]
+category = "Functional function (software)"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Functional function (software)"
+name = "Functional function (software), variable"
+points = "n"
+report = "functional"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Functional function (software)" },
+]
+
+[[area.group]]
+category = "Part definition"
+name = "Part definition"
+points = 0
+report = "part_definition"
+main = false
+definitions = [
+  { name = "Part definition point" },
+]
+
+[[area.group]]
+category = "Functional placement"
+name = "Functional placement"
+points = 0
+report = "placement"
+main = false
+definitions = [
+  { name = "Functional placement, general device" },
+  { name = "Functional placement, general fluid device" },
+  { name = "Functional placement, mechanical devices" },
+  { name = "Functional placement, process-engineering devices" },
+]
+
+[[area.group]]
+category = "Insulated wire termination"
+name = "Insulated wire termination"
+points = 0
+report = "placement"
+main = false
+definitions = [
+  { name = "Insulated wire termination, general device" },
+  { name = "Insulated wire termination, terminal strip" },
+  { name = "Insulated wire termination, plug (male / female pin)" },
+  { name = "Insulated wire termination, PLC card" },
+  { name = "Insulated wire termination, general fluid device" },
+  { name = "Insulated wire termination, fluid distributor" },
+  { name = "Insulated wire termination, busbar" },
+  { name = "Insulated wire termination, device box" },
+  { name = "Insulated wire termination, plug (male pin)" },
+  { name = "Insulated wire termination, plug (female pin)" },
+]
+
+[[area.group]]
+category = "Topology routing track"
+name = "Topology routing point"
+points = 0
+report = "topology"
+main = false
+definitions = [
+  { name = "Topology routing point" },
+  { name = "Topology structure routing point" },
+]
+
+[[area.group]]
+category = "Topology routing track"
+name = "Topology routing path"
+points = 0
+report = "topology"
+main = false
+definitions = [
+  { name = "Topology routing path" },
+]
+
+[[area.group]]
+category = "Topology routing track"
+name = "Topology partial routing path"
+points = 0
+report = "topology"
+main = false
+definitions = [
+  { name = "Topology partial routing path" },
+]
+
+[[area.group]]
+category = "Wire harness"
+name = "Wire harness"
+points = 0
+report = "harness"
+definitions = [
+  { name = "Wire harness definition" },
+]
+
+[[area.group]]
+category = "Cable unit"
+name = "Cable unit"
+points = 0
+report = "harness"
+definitions = [
+  { name = "Cable unit definition" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Terminals and plugs"
+
+[[area.group]]
+category = "Terminal"
+name = "Terminal, 2 connection points (do not use anymore)"
+points = 2
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Terminal, general", general = true, deprecated = true },
+  { name = "Feed-through terminal, 2 targets", deprecated = true },
+  { name = "Feed-through terminal, 2 targets, saddle-jumper type", deprecated = true },
+  { name = "Feed-through terminal, 3 targets", deprecated = true },
+  { name = "Feed-through terminal, 3 targets, saddle-jumper type", deprecated = true },
+  { name = "Feed-through terminal, 4 targets", deprecated = true },
+  { name = "Feed-through terminal, 4 targets, saddle-jumper type", deprecated = true },
+  { name = "N-feed-through terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "N" } },
+  { name = "N isolating terminal, 1 target, saddle-jumper type", deprecated = true, logic = { potential = "N" } },
+  { name = "N-feed-through terminal, 4 targets, saddle-jumper type", deprecated = true, logic = { potential = "N" } },
+  { name = "N isolating terminal, 4 targets, with 2*N", deprecated = true, logic = { potential = "N" } },
+  { name = "PE isolating terminal, 4 targets, with 2*PE", deprecated = true, logic = { potential = "PE" } },
+  { name = "PE terminal, 2 targets", deprecated = true, logic = { potential = "PE" } },
+  { name = "PE terminal, 4 targets", deprecated = true, logic = { potential = "PE" } },
+  { name = "PE for actuator terminal, 2 targets", deprecated = true, logic = { potential = "PE" } },
+  { name = "N for actuator terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "N" } },
+  { name = "~ for actuator terminal, 2 targets, saddle-jumper type", deprecated = true },
+  { name = "+ for actuator terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "+" } },
+  { name = "- for actuator terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "-" } },
+  { name = "Terminal / plug adapter, 2 targets, saddle-jumper type", deprecated = true },
+  { name = "Terminal conn. point / plug adapter, 2 targets, saddle-jumper type", deprecated = true },
+  { name = "Two-wire initiator, actuator terminal, 2 targets", deprecated = true },
+  { name = "Two-wire initiator, actuator terminal, 3 targets", deprecated = true },
+  { name = "Two-wire initiator, actuator terminal, 2 (4) targets", deprecated = true },
+  { name = "Three-wire initiator, actuator terminal, 2 (3) targets", deprecated = true },
+  { name = "Three-wire initiator, actuator terminal, 2 (4) targets", deprecated = true },
+  { name = "Three-wire initiator, actuator terminal, 2 (5) targets", deprecated = true },
+  { name = "Isolating terminal, 2 targets", deprecated = true },
+  { name = "LED terminal", deprecated = true },
+  { name = "Fused terminal, 2 targets", deprecated = true },
+  { name = "Diode component / multipath terminal, 2 targets", deprecated = true },
+  { name = "Following terminal", deprecated = true },
+  { name = "Fused terminal with LED, 4", deprecated = true },
+  { name = "Isolating terminal, 4 targets", deprecated = true },
+  { name = "N-feed-through terminal, 3 targets, saddle-jumper type", deprecated = true, logic = { potential = "N" } },
+  { name = "PE terminal, 3 targets", deprecated = true, logic = { potential = "PE" } },
+  { name = "SH feed-through terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "SH" } },
+  { name = "SH for actuator terminal, 2 targets, saddle-jumper type", deprecated = true, logic = { potential = "SH" } },
+  { name = "SH isolating terminal, 1 target, saddle-jumper type", deprecated = true, logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 1 connection point"
+points = 1
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1"]]
+definitions = [
+  { name = "Terminal, general, 1 connection point", general = true },
+  { name = "Terminal, 1 connection point" },
+  { name = "N-terminal, 1 connection point", logic = { potential = "N" } },
+  { name = "PE terminal, 1 connection point", logic = { potential = "PE" } },
+  { name = "SH terminal, 1 connection point", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 1 connection point"
+points = 1
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 1 connection point", general = true },
+  { name = "Terminal with saddle jumper, 1 connection point" },
+  { name = "N-terminal with saddle jumper, 1 connection point", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 1 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 1 connection point", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 2 connection points"
+points = 2
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Terminal, general, 2 connection points", general = true },
+  { name = "Terminal, 2 connection points" },
+  { name = "N-terminal, 2 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 2 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 2 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 2 connection points"
+points = 2
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 2 connection points", general = true },
+  { name = "Terminal with saddle jumper, 2 connection points" },
+  { name = "N-terminal with saddle jumper, 2 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 2 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 2 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 3 connection points"
+points = 3
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Terminal, general, 3 connection points", general = true },
+  { name = "Terminal, 3 connection points" },
+  { name = "N-terminal, 3 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 3 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 3 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 3 connection points"
+points = 3
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 3 connection points", general = true },
+  { name = "Terminal with saddle jumper, 3 connection points" },
+  { name = "N-terminal with saddle jumper, 3 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 3 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 3 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 4 connection points"
+points = 4
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Terminal, general, 4 connection points", general = true },
+  { name = "Terminal, 4 connection points" },
+  { name = "N-terminal, 4 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 4 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 4 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 4 connection points"
+points = 4
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 4 connection points", general = true },
+  { name = "Terminal with saddle jumper, 4 connection points" },
+  { name = "N-terminal with saddle jumper, 4 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 4 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 4 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 6 connection points"
+points = 6
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Terminal, general, 6 connection points", general = true },
+  { name = "Terminal, 6 connection points" },
+  { name = "N-terminal, 6 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 6 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 6 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 6 connection points"
+points = 6
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 6 connection points", general = true },
+  { name = "Terminal with saddle jumper, 6 connection points" },
+  { name = "N-terminal with saddle jumper, 6 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 6 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 6 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 8 connection points"
+points = 8
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Terminal, general, 8 connection points", general = true },
+  { name = "Terminal, 8 connection points" },
+  { name = "N-terminal, 8 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 8 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 8 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 8 connection points"
+points = 8
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 8 connection points", general = true },
+  { name = "Terminal with saddle jumper, 8 connection points" },
+  { name = "N-terminal with saddle jumper, 8 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 8 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 8 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 5 connection points"
+points = 5
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Terminal, general, 5 connection points", general = true },
+  { name = "Terminal, 5 connection points" },
+  { name = "N-terminal, 5 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 5 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 5 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 5 connection points"
+points = 5
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 5 connection points", general = true },
+  { name = "Terminal with saddle jumper, 5 connection points" },
+  { name = "N-terminal with saddle jumper, 5 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 5 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 5 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 7 connection points"
+points = 7
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7"]]
+definitions = [
+  { name = "Terminal, general, 7 connection points", general = true },
+  { name = "Terminal, 7 connection points" },
+  { name = "N-terminal, 7 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 7 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 7 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 7 connection points"
+points = 7
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4", "5", "6", "7"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 7 connection points", general = true },
+  { name = "Terminal with saddle jumper, 7 connection points" },
+  { name = "N-terminal with saddle jumper, 7 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 7 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 7 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals, 9 connection points"
+points = 9
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8", "9"]]
+definitions = [
+  { name = "Terminal, general, 9 connection points", general = true },
+  { name = "Terminal, 9 connection points" },
+  { name = "N-terminal, 9 connection points", logic = { potential = "N" } },
+  { name = "PE terminal, 9 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal, 9 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminals with saddle jumper, 9 connection points"
+points = 9
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor", saddle_jumpers = 1 }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8", "9"]]
+definitions = [
+  { name = "Terminal, general, with saddle jumper, 9 connection points", general = true },
+  { name = "Terminal with saddle jumper, 9 connection points" },
+  { name = "N-terminal with saddle jumper, 9 connection points", logic = { potential = "N" } },
+  { name = "PE terminal with rail contact, 9 connection points", logic = { potential = "PE" } },
+  { name = "SH terminal with saddle jumper, 9 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Terminal"
+name = "Terminal, variable"
+points = "n"
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Terminal, variable" },
+  { name = "N-terminal, variable", logic = { potential = "N" } },
+  { name = "PE terminal, variable", logic = { potential = "PE" } },
+  { name = "SH terminal, variable", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Pin"
+name = "Pin, 2 connection points"
+points = 2
+report = "pin"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Pin, general", general = true },
+  { name = "Male and female pin" },
+  { name = "PE male and female pin", logic = { potential = "PE" } },
+  { name = "Terminal / plug-in adapter male and female pin" },
+  { name = "Male pin, 2 connection points" },
+  { name = "Female pin, 2 connection points" },
+  { name = "PE male pin, 2 connection points", logic = { potential = "PE" } },
+  { name = "PE female pin, 2 connection points", logic = { potential = "PE" } },
+  { name = "N male and female pin", logic = { potential = "N" } },
+  { name = "N male pin, 2 connection points", logic = { potential = "N" } },
+  { name = "N female pin, 2 connection points", logic = { potential = "N" } },
+  { name = "SH male and female pin", logic = { potential = "SH" } },
+  { name = "SH male pin, 2 connection points", logic = { potential = "SH" } },
+  { name = "SH female pin, 2 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Pin"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Pin"
+name = "Pin, variable"
+points = "n"
+report = "pin"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Pin, variable" },
+  { name = "Male pin, variable" },
+  { name = "Female pin, variable" },
+]
+
+[[area.group]]
+category = "Terminal strip definition"
+name = "Terminal strip definition"
+points = 0
+report = "terminal_strip"
+definitions = [
+  { name = "Terminal strip definition" },
+]
+
+[[area.group]]
+category = "Plug definition"
+name = "Plug definition"
+points = 0
+report = "plug"
+definitions = [
+  { name = "Plug definition for male and female pins" },
+  { name = "Plug definition for male pins" },
+  { name = "Plug definition for female pins" },
+]
+
+[[area.group]]
+category = "Isolating terminal"
+name = "Isolating terminal, 2 connection points"
+points = 2
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Isolating terminal, 2 connection points" },
+]
+
+[[area.group]]
+category = "Isolating terminal"
+name = "Isolating terminal, 3 connection points"
+points = 3
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Isolating terminal, 3 connection points" },
+]
+
+[[area.group]]
+category = "Isolating terminal"
+name = "Isolating terminal, 4 connection points"
+points = 4
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Isolating terminal, 4 connection points" },
+]
+
+[[area.group]]
+category = "Isolating terminal"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Isolating terminal"
+name = "Isolating terminal, variable"
+points = "n"
+report = "terminal"
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Isolating terminal, variable" },
+]
+
+[[area.group]]
+category = "Terminal accessories"
+name = "Terminal accessories"
+points = 0
+report = "accessory"
+main = false
+definitions = [
+  { name = "General", general = true },
+  { name = "End angle" },
+  { name = "Partition" },
+  { name = "Terminator" },
+  { name = "Cover" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Female receptacle, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Female receptacle, general, 2 connection points", general = true },
+  { name = "Female receptacle without PE, 2 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Female receptacle, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Female receptacle, general, 3 connection points", general = true },
+  { name = "Female receptacle with PE, 3 connection points", last = { potential = "PE" }, designations = [["1", "2", "PE"]] },
+  { name = "Female receptacle without PE, 3 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Female receptacle, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Female receptacle, general, 4 connection points", general = true },
+  { name = "Female receptacle with PE, 4 connection points", last = { potential = "PE" }, designations = [["1", "2", "3", "PE"]] },
+  { name = "Female receptacle without PE, 4 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Female receptacle, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Female receptacle, general, 5 connection points", general = true },
+  { name = "Female receptacle with PE, 5 connection points", last = { potential = "PE" }, designations = [["1", "2", "3", "4", "PE"]] },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Plugs, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Plug, general, 2 connection points", general = true },
+  { name = "Plug without PE, 2 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Plugs, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Plug, general, 3 connection points", general = true },
+  { name = "Plug with PE, 3 connection points", last = { potential = "PE" }, designations = [["1", "2", "PE"]] },
+  { name = "Plug without PE, 3 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Plugs, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Plug, general, 4 connection points", general = true },
+  { name = "Plug with PE, 4 connection points", last = { potential = "PE" }, designations = [["1", "2", "3", "PE"]] },
+  { name = "Plug without PE, 4 connection points" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Plugs, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Plug, general, 5 connection points", general = true },
+  { name = "Plug with PE, 5 connection points", last = { potential = "PE" }, designations = [["1", "2", "3", "4", "PE"]] },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Female receptacle"
+name = "Female receptacle / plug, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Female receptacle with PE, variable", last = { potential = "PE" } },
+  { name = "Female receptacle, variable" },
+  { name = "Plug with PE, variable", last = { potential = "PE" } },
+  { name = "Plug, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Coils, contacts, and protective circuits"
+
+[[area.group]]
+category = "Coil"
+name = "Coil, 2 connection points"
+points = 2
+report = "coil"
+logic = { kind = "conductor" }
+designations = [["A1", "A2"]]
+definitions = [
+  { name = "Coil, general", general = true },
+  { name = "Coil for power contactor" },
+  { name = "Coil, with pick-up delay" },
+  { name = "Coil with drop-out delay" },
+  { name = "Coil, with pick-up and drop-out delay" },
+  { name = "Coil, clock generator" },
+  { name = "Coil, AC" },
+  { name = "Coil, remanent relay" },
+  { name = "Coil, multi-function relay" },
+  { name = "Current circuit breaker" },
+  { name = "Coil for auxiliary relay" },
+]
+
+[[area.group]]
+category = "Coil"
+name = "Coil with special drive, 3 connection points"
+points = 3
+report = "coil"
+logic = { kind = "conductor" }
+designations = [["A1", "A2", "A3"]]
+definitions = [
+  { name = "Coil, general, 3 connection points", general = true },
+  { name = "Coil, 3 connection points" },
+  { name = "Coil, with pick-up delay, 3 connection points" },
+  { name = "Coil, with drop-out delay, 3 connection points" },
+  { name = "Coil, with pick-up/drop-out delay, 3 conn. points" },
+  { name = "Clock generator, 3 connection points" },
+  { name = "Remanent relay, 3 connection points" },
+  { name = "Multi-function relay, 3 connection points" },
+]
+
+[[area.group]]
+category = "Coil"
+name = "Coil with special drive, 4 connection points"
+points = 4
+report = "coil"
+logic = { kind = "conductor" }
+designations = [["A1", "A2", "B1", "B2"]]
+definitions = [
+  { name = "Coil, general, 4 connection points", general = true },
+  { name = "Coil, 4 connection points" },
+  { name = "Coil, with pick-up delay, 4 connection points" },
+  { name = "Coil, with drop-out delay, 4 connection points" },
+  { name = "Coil, with pick-up/drop-out delay, 4 conn. points" },
+  { name = "Clock generator, 4 connection points" },
+  { name = "Remanent relay, 4 connection points" },
+  { name = "Multi-function relay, 4 connection points" },
+]
+
+[[area.group]]
+category = "Coil"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Coil"
+name = "Coil, variable"
+points = "n"
+report = "coil"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Coil, variable" },
+]
+
+[[area.group]]
+category = "NO contact"
+name = "NO contact, 2 connection points"
+points = 2
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "NO contact, general", general = true },
+  { name = "NO contact", deprecated = true },
+  { name = "NO auxiliary contact" },
+  { name = "Power NO contact", designations = [["1", "2"], ["3", "4"], ["5", "6"]] },
+  { name = "Multi-function NO contact" },
+  { name = "NO contact, with delayed closing" },
+  { name = "NO contact, with delayed opening" },
+  { name = "NO contact, leading" },
+  { name = "NO contact, late break" },
+  { name = "NO contact, with delayed closing and opening" },
+  { name = "NO contact, momentary contact make, right" },
+  { name = "NO contact, momentary contact make, left" },
+  { name = "NO contact, momentary contact make, right and left" },
+  { name = "NO contact with spring return" },
+  { name = "NO contact, thermal release" },
+]
+
+[[area.group]]
+category = "NO contact"
+name = "Double NO contact, 4 connection points"
+points = 4
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["13", "14", "23", "24"]]
+definitions = [
+  { name = "Double NO contact, general", general = true },
+  { name = "Duplicate NO contact" },
+]
+
+[[area.group]]
+category = "NO contact"
+name = "Triple NO contact, 6 connection points"
+points = 6
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["13", "14", "23", "24", "33", "34"]]
+definitions = [
+  { name = "Triple NO contact, general", general = true },
+  { name = "Triple NO contact" },
+]
+
+[[area.group]]
+category = "NO contact"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "NO contact"
+name = "NO contact, variable"
+points = "n"
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+definitions = [
+  { name = "NO contact, variable" },
+]
+
+[[area.group]]
+category = "NC contact"
+name = "NC contact, 2 connection points"
+points = 2
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "NC contact, general", general = true },
+  { name = "NC contact", deprecated = true },
+  { name = "NC auxiliary contact" },
+  { name = "Power NC contact", designations = [["1", "2"], ["3", "4"], ["5", "6"]] },
+  { name = "Multi-function NC contact" },
+  { name = "NC contact, with delayed closing" },
+  { name = "NC contact, with delayed opening" },
+  { name = "NC contact, leading" },
+  { name = "NC contact, late break" },
+  { name = "NC contact, with delayed closing and opening" },
+  { name = "NC contact, momentary contact make, right" },
+  { name = "NC contact, momentary contact make, left" },
+  { name = "NC contact, momentary contact make, right and left" },
+  { name = "NC contact with spring return" },
+  { name = "NC contact, thermal release" },
+  { name = "Change-over contact, NC contact (two-path)", deprecated = true },
+]
+
+[[area.group]]
+category = "NC contact"
+name = "Double NC contact, 4 connection points"
+points = 4
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["11", "12", "21", "22"]]
+definitions = [
+  { name = "Double NC contact, general", general = true },
+  { name = "Double NC contact" },
+]
+
+[[area.group]]
+category = "NC contact"
+name = "Triple NC contact, 6 connection points"
+points = 6
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["11", "12", "21", "22", "31", "32"]]
+definitions = [
+  { name = "Triple NC contact, general", general = true },
+  { name = "Triple NC contact" },
+]
+
+[[area.group]]
+category = "NC contact"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "NC contact"
+name = "NC contact, variable"
+points = "n"
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+definitions = [
+  { name = "NC contact, variable" },
+]
+
+[[area.group]]
+category = "Change-over contact"
+name = "Change-over contact, 3 connection points"
+points = 3
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+designations = [["11", "12", "14"], ["21", "22", "24"], ["31", "32", "34"], ["41", "42", "44"], ["51", "52", "54"], ["61", "62", "64"], ["71", "72", "74"], ["81", "82", "84"], ["91", "92", "94"]]
+definitions = [
+  { name = "Change-over contact, general", general = true },
+  { name = "Change-over contact", deprecated = true },
+  { name = "Change-over auxiliary contact" },
+  { name = "Power change-over contact" },
+  { name = "Multi-function change-over contact" },
+  { name = "Change-over contact, off-delay" },
+  { name = "Change-over contact, on-delay" },
+  { name = "Change-over contact, leading" },
+  { name = "Change-over contact, late break" },
+  { name = "Change-over contact, on- and off-delay" },
+  { name = "Change-over contact, momentary contact make, right" },
+  { name = "Change-over contact, momentary contact make, left" },
+  { name = "Change-over contact, momentary contact make, right and left" },
+  { name = "Change-over contact with spring return" },
+  { name = "Change-over contact, thermal release" },
+  { name = "Change-over contact, leading and late break" },
+]
+
+[[area.group]]
+category = "Change-over contact"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Change-over contact"
+name = "Change-over contact, variable"
+points = "n"
+report = "contact"
+main = false
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Change-over contact, variable" },
+]
+
+[[area.group]]
+category = "Protective circuit"
+name = "Protective circuit, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Protective circuit, general", general = true },
+  { name = "Protective circuit" },
+  { name = "Protective circuit, diode" },
+  { name = "Protective circuit, diode with zener diode" },
+  { name = "Protective circuit, RC network" },
+  { name = "Protective circuit, varistor" },
+]
+
+[[area.group]]
+category = "Protective circuit"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Protective circuit"
+name = "Protective circuit, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Protective circuit, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "PLC / bus"
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, I / O, 1 connection point"
+points = 1
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC connection point, general", general = true },
+  { name = "PLC connection point, DI", logic = { signal = "digital_input" } },
+  { name = "PLC connection point, DO", logic = { signal = "digital_output" } },
+  { name = "PLC connection point, AI", logic = { signal = "analog_input" } },
+  { name = "PLC connection point, AO", logic = { signal = "analog_output" } },
+  { name = "PLC connection point, multifunction", logic = { signal = "digital_input" } },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, card power supply, 1 connection point"
+points = 1
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC conn. point, PLC CPS (undefined)", logic = { signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (L)", logic = { potential = "L", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (N)", logic = { potential = "N", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (PE)", logic = { potential = "PE", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (+)", logic = { potential = "+", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (M)", logic = { potential = "M", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (-)", logic = { potential = "-", signal = "device_power_supply" } },
+  { name = "PLC conn. point, PLC CPS (SH)", logic = { signal = "device_power_supply" } },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, power supply, 1 connection point"
+points = 1
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC connection point, PLC PS (undefined)", logic = { signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (L)", logic = { potential = "L", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (N)", logic = { potential = "N", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (PE)", logic = { potential = "PE", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (+)", logic = { potential = "+", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (M)", logic = { potential = "M", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (-)", logic = { potential = "-", signal = "power_supply" } },
+  { name = "PLC connection point, PLC PS (SH)", logic = { signal = "power_supply" } },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, network / bus cable"
+points = 1
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Network / bus cable connection, general", general = true },
+  { name = "Network / bus cable connection point, source", deprecated = true, logic = { signal = "bus_source" } },
+  { name = "Network / bus cable connection point, input", deprecated = true },
+  { name = "Network / bus cable connection point, output", deprecated = true },
+  { name = "Network / bus cable connection, switch connection" },
+  { name = "Network / bus cable connection point, target", deprecated = true },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, network / bus cable, 2 connection points"
+points = 2
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Network / bus cable connection, general", general = true },
+  { name = "Network / bus cable connection, throughput" },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, 2 connection points"
+points = 2
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC connection point, general, 2 connection points", general = true },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, internal"
+points = 1
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC connection point, internal, general", general = true },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "PLC connection point"
+name = "PLC connection point, variable"
+points = "n"
+report = "plc_point"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "PLC connection point, general, variable", general = true },
+  { name = "PLC connection point, variable" },
+  { name = "PLC connection point, variable, DI", logic = { signal = "digital_input" } },
+  { name = "PLC connection point, variable, DO", logic = { signal = "digital_output" } },
+  { name = "PLC connection point, variable, AI", logic = { signal = "analog_input" } },
+  { name = "PLC connection point, variable, AO", logic = { signal = "analog_output" } },
+]
+
+[[area.group]]
+category = "PLC box"
+name = "PLC box"
+points = 0
+report = "plc_box"
+definitions = [
+  { name = "PLC box" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Cable / Antenna"
+
+[[area.group]]
+category = "Cable"
+name = "Cable"
+points = 0
+report = "cable"
+definitions = [
+  { name = "Cable definition" },
+]
+
+[[area.group]]
+category = "Shield"
+name = "Shield"
+points = 0
+report = "shield"
+main = false
+definitions = [
+  { name = "Shield, Cable definition" },
+]
+
+[[area.group]]
+category = "Antenna"
+name = "Antenna"
+points = 1
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1"]]
+definitions = [
+  { name = "Antenna" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Protection device"
+
+[[area.group]]
+category = "Safety fuse"
+name = "Single safety fuse"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Safety fuse, general", general = true },
+  { name = "Safety fuse" },
+  { name = "Fused disconnect switch, single" },
+]
+
+[[area.group]]
+category = "Safety fuse"
+name = "Double safety fuse"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Double safety fuse, general", general = true },
+  { name = "Double safety fuse" },
+  { name = "Fused disconnect switch, double" },
+]
+
+[[area.group]]
+category = "Safety fuse"
+name = "Triple safety fuse"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Triple safety fuse, general", general = true },
+  { name = "Triple safety fuse" },
+  { name = "Fused disconnect switch, triple" },
+]
+
+[[area.group]]
+category = "Safety fuse"
+name = "Quadruple safety fuse"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Quadruple safety fuse, general", general = true },
+  { name = "Quadruple safety fuse" },
+  { name = "Fused disconnect switch, quadruple" },
+]
+
+[[area.group]]
+category = "Safety fuse"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Safety fuse"
+name = "Safety fuse, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Safety fuse, variable" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Single circuit breaker"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Circuit breaker" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Double circuit-breaker"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Double circuit breaker" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Triple circuit breaker"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Triple circuit breaker" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Quadruple circuit-breaker"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Quadruple circuit-breaker" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Circuit breaker"
+name = "Circuit breaker, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Circuit breaker, variable" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Motor overload switch, 6 connection points"
+points = 6
+report = "device"
+contact_image = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Motor overload switch three-pole" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Motor overload switch, 8 connection points"
+points = 8
+report = "device"
+contact_image = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Motor overload switch, four-pole" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Motor overload switch, 2 connection points"
+points = 2
+report = "device"
+contact_image = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Motor overload switch one-pole" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Motor overload switch, 4 connection points"
+points = 4
+report = "device"
+contact_image = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Motor overload switch, two-pole" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Motor overload switch"
+name = "Motor overload switch, variable"
+points = "n"
+report = "device"
+contact_image = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Motor overload switch, variable" },
+]
+
+[[area.group]]
+category = "Overload"
+name = "Thermal release, 6 connection points"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Thermal release (bimetal relay)" },
+]
+
+[[area.group]]
+category = "Overload"
+name = "Thermal release, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Thermal release (bimetal relay), four-pole" },
+]
+
+[[area.group]]
+category = "Overload"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Overload"
+name = "Overload, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Overload, variable" },
+]
+
+[[area.group]]
+category = "Ground fault current circuit-breaker"
+name = "Ground fault current circuit breakers, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Ground fault current circuit breaker, two-pole" },
+]
+
+[[area.group]]
+category = "Ground fault current circuit-breaker"
+name = "Ground fault current circuit breakers, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Ground fault current circuit breaker, four-pole" },
+]
+
+[[area.group]]
+category = "Ground fault current circuit-breaker"
+name = "Ground fault current circuit breakers, 6 connection points"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Ground fault current circuit breaker, three-pole" },
+]
+
+[[area.group]]
+category = "Ground fault current circuit-breaker"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Ground fault current circuit-breaker"
+name = "Ground fault current circuit breakers, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Ground fault current circuit breakers, variable" },
+]
+
+[[area.group]]
+category = "Ground fault voltage circuit-breaker"
+name = "Shunt releases, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Undervoltage release" },
+  { name = "Overvoltage release" },
+]
+
+[[area.group]]
+category = "Ground fault voltage circuit-breaker"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Ground fault voltage circuit-breaker"
+name = "Ground fault voltage circuit breakers, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Ground fault voltage circuit breakers, variable" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Safety switch, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Safety switch, single-pole" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Safety switch, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Safety switch, two-pole" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Safety switch, 6 connection points"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Safety switch, three-pole" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Safety switch, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Safety switch, four-pole" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Safety switch"
+name = "Safety switch, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Safety switch, variable" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Surge suppressor, single-pole" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Surge suppressor, two-pole, 3 connection points" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Surge suppressor, two-pole, 4 connection points" },
+  { name = "Surge suppressor, three-pole, 4 connection points" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Surge suppressor, four-pole, 5 connection points" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 6 connection points"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Surge suppressor, three-pole, 6 connection points" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Surge suppressor, four-pole, 8 connection points" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Surge suppressor"
+name = "Surge suppressor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Surge suppressor, variable" },
+  { name = "Surge suppressor with PE, variable", last = { potential = "PE" } },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Sensor, switch, and pushbutton"
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Switch / pushbutton, NO contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "Switch / pushbutton, general, NO contact", general = true },
+  { name = "Switch, NO contact" },
+  { name = "Pushbutton, NO contact" },
+  { name = "Pushbutton with latching position, NO" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Switch / pushbutton, NC contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "Switch / pushbutton, general, NC contact", general = true },
+  { name = "Switch, NC contact" },
+  { name = "Pushbutton, NC contact" },
+  { name = "Pushbutton with latching position, NC" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Switch / pushbutton, change-over contact, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12", "14"], ["21", "22", "24"], ["31", "32", "34"], ["41", "42", "44"], ["51", "52", "54"], ["61", "62", "64"], ["71", "72", "74"], ["81", "82", "84"], ["91", "92", "94"]]
+definitions = [
+  { name = "Switch / pushbutton, general, change-over contact", general = true },
+  { name = "Switch, change-over contact" },
+  { name = "Pushbutton, change-over contact" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Double switch / pushbutton, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Switch, double NO contact" },
+  { name = "Switch, double NC contact" },
+  { name = "Switch, NO-NC combination" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Triple switch / pushbutton, 6 connection points"
+points = 6
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Switch, triple NO contact" },
+  { name = "Switch, triple NC contact" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Quadruple switch / pushbutton, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Switch, quadruple NO contact" },
+  { name = "Switch, quadruple NC contact" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Switch / pushbutton"
+name = "Switch / pushbutton, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Switch, variable" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Limit switch, NO contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "Limit switch, NO contact" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Limit switch, NC contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "Limit switch, NC contact" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Limit switch, change-over contact, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12", "14"], ["21", "22", "24"], ["31", "32", "34"], ["41", "42", "44"], ["51", "52", "54"], ["61", "62", "64"], ["71", "72", "74"], ["81", "82", "84"], ["91", "92", "94"]]
+definitions = [
+  { name = "Limit switch, change-over contact" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Limit switch, double switch, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Limit switch, general, 4 connection points", general = true },
+  { name = "Limit switch, double NO contact" },
+  { name = "Limit switch, double NC contact" },
+  { name = "Limit switch, NO-NC combination" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Limit switch, mechanical"
+name = "Limit switch, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Limit switch, variable" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, NO contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "Light barrier, NO contact" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, NC contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "Light barrier, NC contact" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, transmitter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Light barrier, transmitter" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Light barrier, general, 3 connection points", general = true },
+  { name = "Light barrier, change-over contact" },
+  { name = "Light barrier, NO contact with power supply" },
+  { name = "Light barrier, NC contact with power supply" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, double switch, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Light barrier, general, 4 connection points", general = true },
+  { name = "Light barrier, double NO contact" },
+  { name = "Light barrier, double NC contact" },
+  { name = "Light barrier, NO-NC combination" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Light barrier"
+name = "Light barrier, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Light barrier, variable" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Proximity switch, NO contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "Proximity switch, NO contact" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Proximity switch, NC contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "Proximity switch, NC contact" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Proximity switch, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Proximity switch, general, 3 connection points", general = true },
+  { name = "Proximity switch, change-over contact" },
+  { name = "Proximity switch, NO contact with power supply" },
+  { name = "Proximity switch, NC contact with power supply" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Proximity switch, double switch, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Proximity switch, general, 4 connection points", general = true },
+  { name = "Proximity switch, double NO contact" },
+  { name = "Proximity switch, double NC contact" },
+  { name = "Proximity switch, NO-NC combination" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Proximity switch"
+name = "Proximity switch, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Proximity switch, variable" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Digital sensor, NO contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["13", "14"], ["23", "24"], ["33", "34"], ["43", "44"], ["53", "54"], ["63", "64"], ["73", "74"], ["83", "84"], ["1", "2"], ["3", "4"]]
+definitions = [
+  { name = "Digital sensor, general, NO contact", general = true },
+  { name = "Digital sensor, NO contact" },
+  { name = "Digital pressure sensor, NO contact" },
+  { name = "Digital flow rate sensor, NO contact" },
+  { name = "Digital level sensor, NO contact" },
+  { name = "Digital temperature sensor, NO contact" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Digital sensor, NC contact, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["11", "12"], ["21", "22"], ["31", "32"], ["41", "42"], ["51", "52"], ["61", "62"], ["71", "72"], ["81", "82"], ["91", "92"]]
+definitions = [
+  { name = "Digital sensor, general, NC contact", general = true },
+  { name = "Digital sensor, NC contact" },
+  { name = "Digital pressure sensor, NC contact" },
+  { name = "Digital flow rate sensor, NC contact" },
+  { name = "Digital level sensor, NC contact" },
+  { name = "Digital temperature sensor, NC contact" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Digital sensor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Digital sensor, general, 3 connection points", general = true },
+  { name = "Digital sensor, change-over contact" },
+  { name = "Digital sensor, NO contact with power supply" },
+  { name = "Digital sensor, NC contact with power supply" },
+  { name = "Digital pressure sensor, change-over contact" },
+  { name = "Digital flow rate sensor, change-over contact" },
+  { name = "Digital level sensor, change-over contact" },
+  { name = "Digital temperature sensor, change-over contact" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Digital sensor, double switch, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Digital sensor, general, 4 connection points", general = true },
+  { name = "Digital sensor, double NO contact" },
+  { name = "Digital sensor, double NC contact" },
+  { name = "Digital sensor, NO-NC combination" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Digital sensor, general"
+name = "Digital sensor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Digital sensor, variable" },
+]
+
+[[area.group]]
+category = "Analog sensor"
+name = "Analog sensor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Analog sensor, general, 2 connection points", general = true },
+  { name = "Analog sensor, 2 connection points" },
+  { name = "Analog pressure sensor, 2 connection points" },
+  { name = "Analog flow rate sensor, 2 connection points" },
+  { name = "Analog level sensor, 2 connection points" },
+  { name = "Analog temperature sensor, 2 connection points" },
+]
+
+[[area.group]]
+category = "Analog sensor"
+name = "Analog double sensor, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Analog double sensor, general, 4 connection points", general = true },
+  { name = "Analog double sensor, 4 connection points" },
+  { name = "Analog double pressure sensor, 4 connection points" },
+  { name = "Analog double flow rate sensor, 4 connection points" },
+  { name = "Analog double level sensor, 4 connection points" },
+  { name = "Analog double temperature sensor, 4 connection points" },
+]
+
+[[area.group]]
+category = "Analog sensor"
+name = "Analog sensor with power supply, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Analog sensor, general, incl. power supply, 4 connection points", general = true },
+  { name = "Analog temperature sensor incl. power supply, 4 connection points" },
+  { name = "Analog pressure sensor incl. power supply, 4 connection points" },
+  { name = "Analog flow rate sensor incl. power supply, 4 conn. points" },
+  { name = "Analog level sensor incl. power supply, 4 connection points" },
+  { name = "Analog sensor, with power supply, 4 connection points" },
+]
+
+[[area.group]]
+category = "Analog sensor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Analog sensor"
+name = "Analog sensor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Analog sensor, variable" },
+]
+
+[[area.group]]
+category = "Level detector"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Level detector"
+name = "Level detector, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Level detector, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Voltage source and generator"
+
+[[area.group]]
+category = "Voltage source"
+name = "Voltage source, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Voltage source, 2 connection points" },
+]
+
+[[area.group]]
+category = "Voltage source"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Voltage source"
+name = "Voltage source, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Voltage source, variable" },
+]
+
+[[area.group]]
+category = "Generator"
+name = "Generator, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Generator, 2 connection points" },
+]
+
+[[area.group]]
+category = "Generator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Generator"
+name = "Generator, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Generator, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Converter, transformer, and rectifier"
+
+[[area.group]]
+category = "Transformer"
+name = "Transformer, 4 connection points"
+points = 4
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Transformer, 4 connection points" },
+]
+
+[[area.group]]
+category = "Transformer"
+name = "Transformer, 5 connection points"
+points = 5
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Transformer, 5 connection points with PE", last = { potential = "PE" }, designations = [["1", "2", "3", "4", "PE"]] },
+  { name = "Transformer, 5 connection points without PE" },
+]
+
+[[area.group]]
+category = "Transformer"
+name = "Transformer, 6 connection points"
+points = 6
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6"]]
+definitions = [
+  { name = "Transformer, 6 connection points" },
+]
+
+[[area.group]]
+category = "Transformer"
+name = "Transformer, 7 connection points"
+points = 7
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7"]]
+definitions = [
+  { name = "Transformer, 7 connection points with PE", last = { potential = "PE" }, designations = [["1", "2", "3", "4", "5", "6", "PE"]] },
+]
+
+[[area.group]]
+category = "Transformer"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+signal_isolation = true
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Transformer"
+name = "Transformer, variable"
+points = "n"
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Transformer, variable" },
+  { name = "Transformer with PE, variable", last = { potential = "PE" } },
+]
+
+[[area.group]]
+category = "Converter"
+name = "Current transformer"
+points = 2
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Current transformer, inductive" },
+]
+
+[[area.group]]
+category = "Converter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+signal_isolation = true
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Converter"
+name = "Converter, variable"
+points = "n"
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Converter, general, variable", general = true },
+  { name = "Converter, variable" },
+  { name = "Measuring transducer, variable" },
+  { name = "Insulation amplifier, variable" },
+  { name = "Power supply isolator, variable" },
+  { name = "Transmitter, temperature, variable" },
+  { name = "Transmitter, pressure, variable" },
+  { name = "Transmitter, flow, variable" },
+  { name = "Transmitter, level, variable" },
+  { name = "Measuring transducer, current, variable" },
+  { name = "Measuring transducer, voltage, variable" },
+]
+
+[[area.group]]
+category = "Rectifier"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+signal_isolation = true
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Rectifier"
+name = "Rectifier, variable"
+points = "n"
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Rectifier, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Signal device, optical and acoustic"
+
+[[area.group]]
+category = "Signal lamp"
+name = "Lamp, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["X1", "X2"]]
+definitions = [
+  { name = "Lamp, single" },
+]
+
+[[area.group]]
+category = "Signal lamp"
+name = "Lamp, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["X1", "X2", "X3"]]
+definitions = [
+  { name = "Lamp, general, 3 connection points", general = true },
+  { name = "Lamp, 3 connection points" },
+  { name = "LED, 2 colors" },
+]
+
+[[area.group]]
+category = "Signal lamp"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Signal lamp"
+name = "Lamp, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Lamp, variable" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["X1", "X2"]]
+definitions = [
+  { name = "Signal device, acoustic, single" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["X1", "X2", "X3"]]
+definitions = [
+  { name = "Signal device, acoustic, general, 3 connection points", general = true },
+  { name = "Signal device, acoustic, 3 connection points" },
+  { name = "Signal device, acoustic (2 sounds)" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Signal device, acoustic, variable" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Measuring instrument, general, 2 connection points", general = true },
+  { name = "Measuring instrument, 2 connection points" },
+  { name = "Ammeter" },
+  { name = "Voltmeter" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Measuring instrument, general, 4 connection points", general = true },
+  { name = "Measuring instrument, 4 connection points" },
+  { name = "AC meter, 4 connection points" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Measuring instrument, general, 5 connection points", general = true },
+  { name = "Measuring instrument, 5 connection points" },
+  { name = "AC meter, 5 connection points" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 8 connection points"
+points = 8
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8"]]
+definitions = [
+  { name = "Three-phase meter, 8 connection points" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 11 connection points"
+points = 11
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]]
+definitions = [
+  { name = "Three-phase meter, 11 connection points" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Measuring instrument, variable" },
+  { name = "Counter, variable" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Data recorder, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Data recorder, 2 connection points" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Data recorder, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Data recorder, variable" },
+]
+
+[[area.group]]
+category = "Display device"
+name = "Display device, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Display device, 2 connection points" },
+]
+
+[[area.group]]
+category = "Display device"
+name = "Display device, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Display device, 4 connection points" },
+]
+
+[[area.group]]
+category = "Display device"
+name = "Display device, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Display device, 5 connection points" },
+]
+
+[[area.group]]
+category = "Display device"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Display device"
+name = "Display device, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Display device, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Power consumers (motor, heater, light)"
+
+[[area.group]]
+category = "Motor"
+name = "Motor without PE and winding, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["U1", "U2"], ["A1", "A2"]]
+definitions = [
+  { name = "Single-coil motor, general", general = true },
+  { name = "Single-coil motor without PE" },
+  { name = "DC motor in protective housing" },
+  { name = "AC motor in protective housing" },
+  { name = "Motor winding" },
+  { name = "Armature" },
+  { name = "Field" },
+]
+
+[[area.group]]
+category = "Motor"
+name = "Motor with PE, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+last = { potential = "PE" }
+designations = [["U1", "U2", "PE"]]
+definitions = [
+  { name = "Single-coil motor with PE, general", general = true },
+  { name = "Simple motor with PE" },
+  { name = "DC motor with PE" },
+  { name = "AC motor with PE" },
+]
+
+[[area.group]]
+category = "Motor"
+name = "Motor with PE, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+last = { potential = "PE" }
+designations = [["U1", "V1", "W1", "PE"], ["U", "V", "W", "PE"]]
+definitions = [
+  { name = "Motor with PE, general, 4 connection points", general = true },
+  { name = "Three-phase motor" },
+  { name = "AC motor, two directions" },
+]
+
+[[area.group]]
+category = "Motor"
+name = "Motor without PE, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["A1", "A2", "B1", "B2"]]
+definitions = [
+  { name = "Stepper motor" },
+]
+
+[[area.group]]
+category = "Motor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Motor"
+name = "Motor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Motor with PE, variable", last = { potential = "PE" } },
+  { name = "Motor, variable" },
+]
+
+[[area.group]]
+category = "Light"
+name = "Light, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Light, 2 connection points" },
+]
+
+[[area.group]]
+category = "Light"
+name = "Light, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Light, 3 connection points" },
+]
+
+[[area.group]]
+category = "Light"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Light"
+name = "Light, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Light, variable" },
+  { name = "Light with PE, variable", last = { potential = "PE" } },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Heater, 2 connection points" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4", "5"]]
+definitions = [
+  { name = "Heater, 5 connection points" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Heater, 3 connection points" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Heater, variable" },
+  { name = "Heater with PE, variable", last = { potential = "PE" } },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Valve, brake, and coupling"
+
+[[area.group]]
+category = "Valve"
+name = "Valve, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Valve, single" },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Valve, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Valve, general, 3 connection points", general = true },
+  { name = "Valve, 3 connection points, without PE" },
+  { name = "Valve, 3 connection points, with PE", last = { potential = "PE" }, designations = [["1", "2", "PE"]] },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Valve, variable" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Brake, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Brake, single" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Brake, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Brake, general, 3 connection points", general = true },
+  { name = "Brake, 3 connection points, without PE" },
+  { name = "Brake, 3 connection points, with PE", last = { potential = "PE" }, designations = [["1", "2", "PE"]] },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Brake, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Brake, variable" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Coupling, single" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Coupling, general, 3 connection points", general = true },
+  { name = "Coupling, 3 connection points, without PE" },
+  { name = "Coupling, 3 connection points, with PE", last = { potential = "PE" }, designations = [["1", "2", "PE"]] },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Coupling, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Electronics and logic item"
+
+[[area.group]]
+category = "Capacitor"
+name = "Capacitor, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Capacitor, single" },
+]
+
+[[area.group]]
+category = "Capacitor"
+name = "Capacitor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Capacitor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Capacitor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Capacitor"
+name = "Capacitor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Capacitor, variable" },
+]
+
+[[area.group]]
+category = "Inductivity"
+name = "Inductor, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Inductor, single" },
+]
+
+[[area.group]]
+category = "Inductivity"
+name = "Inductor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Inductor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Inductivity"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Inductivity"
+name = "Inductor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Inductor, variable" },
+]
+
+[[area.group]]
+category = "Resistor"
+name = "Resistor, single"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Resistor, single" },
+]
+
+[[area.group]]
+category = "Resistor"
+name = "Resistor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Resistor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Resistor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Resistor"
+name = "Resistor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Resistor, variable" },
+]
+
+[[area.group]]
+category = "Semiconductor"
+name = "Semiconductors, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Semiconductors, 2 connection points" },
+]
+
+[[area.group]]
+category = "Semiconductor"
+name = "Semiconductors, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Semiconductors, 3 connection points" },
+]
+
+[[area.group]]
+category = "Semiconductor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Semiconductor"
+name = "Semiconductors, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Semiconductors, variable" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Logic item, 2 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Logic item, 3 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Logic item, 4 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Logic item, variable" },
+]
+
+[[area.group]]
+category = "Controller"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Controller"
+name = "Controller, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Controller, variable" },
+]
+
+[[area.group]]
+category = "Diode"
+name = "Diode, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Diode, general, 2 connection points", general = true },
+  { name = "Zener diode, 2 connection points" },
+  { name = "Breakdown diode, 2 connection points" },
+  { name = "Bidirectional diode (DIAC), 2 connection points" },
+  { name = "Thyristor diode (four-layer diode), 2 connection points" },
+  { name = "LED, 2 connection points" },
+]
+
+[[area.group]]
+category = "Diode"
+name = "Diode, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Thyristor triode (thyristor), general, 3 connection points", general = true },
+  { name = "Bidirectional thyristor triode (TRIAC), 3 connection points" },
+]
+
+[[area.group]]
+category = "Diode"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Diode"
+name = "Diode, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Diode, variable" },
+]
+
+[[area.group]]
+category = "Transistor"
+name = "Transistor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Transistor, general, 2 connection points", general = true },
+]
+
+[[area.group]]
+category = "Transistor"
+name = "Transistor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Transistor, general, 3 connection points", general = true },
+  { name = "Transistor, NPN, 3 connection points" },
+  { name = "Transistor, PNP, 3 connection points" },
+  { name = "IGBT transistor, N-channel, 3 connection points" },
+  { name = "IGBT transistor, P-channel, 3 connection points" },
+  { name = "Field-effect transistor, N-channel, 3 connection points" },
+  { name = "Field-effect transistor, P-channel, 3 connection points" },
+  { name = "Unijunction transistor, N-channel, 3 connection points" },
+  { name = "Unijunction transistor, P-channel, 3 connection points" },
+]
+
+[[area.group]]
+category = "Transistor"
+name = "Transistor, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Transistor, general, 4 connection points", general = true },
+  { name = "Transistor, PNIN, 4 connection points" },
+  { name = "Transistor, PNIP, 4 connection points" },
+  { name = "Field-effect transistor, N-channel, 4 connection points" },
+  { name = "Field-effect transistor, P-channel, 4 connection points" },
+]
+
+[[area.group]]
+category = "Transistor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Transistor"
+name = "Transistor, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Transistor, variable" },
+]
+
+[[area.group]]
+category = "Coupler"
+name = "Coupler, 4 connection points"
+points = 4
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Coupler, general, 4 connection points", general = true },
+  { name = "Optocoupler, 4 connection points" },
+]
+
+[[area.group]]
+category = "Coupler"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+signal_isolation = true
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Coupler"
+name = "Coupler, variable"
+points = "n"
+report = "device"
+signal_isolation = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Coupler, variable" },
+]
+
+[[area.group]]
+category = "Piezo-electric crystal"
+name = "Piezo-electric crystal, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Piezo-electric crystal, general, 2 connection points", general = true },
+]
+
+[[area.group]]
+category = "Piezo-electric crystal"
+name = "Piezo-electric crystal, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Piezo-electric crystal, general, 3 connection points", general = true },
+]
+
+[[area.group]]
+category = "Piezo-electric crystal"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Piezo-electric crystal"
+name = "Piezo-electric crystal, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Piezo-electric crystal, variable" },
+]
+
+[[area.group]]
+category = "Hall generator"
+name = "Hall generator, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Hall generator, general, 4 connection points", general = true },
+]
+
+[[area.group]]
+category = "Hall generator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Hall generator"
+name = "Hall generator, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Hall generator, variable" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Special function in electrical engineering"
+
+[[area.group]]
+category = "Other"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Other"
+name = "Others, variable"
+points = "n"
+report = "device"
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Others, variable" },
+  { name = "Others with PE, variable", last = { potential = "PE" } },
+]
+
+[[area.group]]
+category = "Device connection point"
+name = "Device connection point"
+points = 1
+report = "device_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1"]]
+definitions = [
+  { name = "Device connection point, general", general = true },
+  { name = "Device connection point" },
+  { name = "PE device connection point", logic = { potential = "PE" } },
+  { name = "N-device connection point", logic = { potential = "N" } },
+  { name = "SH device connection point", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Device connection point"
+name = "Device connection point, 2 connection points"
+points = 2
+report = "device_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Device connection point, 2 connection points" },
+  { name = "PE device connection point, 2 connection points", logic = { potential = "PE" } },
+  { name = "N-device connection point, 2 connection points", logic = { potential = "N" } },
+  { name = "SH device connection point, 2 connection points", logic = { potential = "SH" } },
+]
+
+[[area.group]]
+category = "Device connection point"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Device connection point"
+name = "Device connection point, variable"
+points = "n"
+report = "device_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Device connection point, variable" },
+]
+
+[[area.group]]
+category = "Device box"
+name = "Device box"
+points = 0
+report = "device_box"
+definitions = [
+  { name = "Device box" },
+  { name = "Field distribution box" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Busbar connection point"
+points = 1
+report = "busbar_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1"]]
+definitions = [
+  { name = "Busbar connection point" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Busbar connection point, 2 connection points"
+points = 2
+report = "busbar_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Busbar connection point, 2 connection points" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Busbar connection point, variable"
+points = "n"
+report = "busbar_connection_point"
+main = false
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Busbar connection point, variable" },
+]
+
+[[area.group]]
+category = "Busbar definition"
+name = "Busbar definition"
+points = 0
+report = "busbar"
+net_connecting = true
+definitions = [
+  { name = "Busbar" },
+]
+
+[[area.group]]
+category = "Phase busbar definition"
+name = "Phase busbar definition"
+points = 0
+report = "busbar"
+net_connecting = true
+definitions = [
+  { name = "Phase busbar" },
+]
+
+[[area]]
+discipline = "Electrical engineering"
+name = "Connection splicer / line connector"
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Line connector, 2 connection points"
+points = 2
+report = "device"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2"]]
+definitions = [
+  { name = "Line connector" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 3 connection points"
+points = 3
+report = "device"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3"]]
+definitions = [
+  { name = "Connection splicer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 4 connection points"
+points = 4
+report = "device"
+net_connecting = true
+logic = { kind = "conductor" }
+designations = [["1", "2", "3", "4"]]
+definitions = [
+  { name = "Connection splicer, 4 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+net_connecting = true
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, variable"
+points = "n"
+report = "device"
+net_connecting = true
+logic = { kind = "conductor" }
+definitions = [
+  { name = "Connection splicer, variable" },
+]
+
+# --- BEGIN fluid power (generated by tools/gen_area_definitions.py) ---
+
+[[area]]
+discipline = "Fluid power"
+name = "Pump and pressure intensifier"
+
+[[area.group]]
+category = "Pump"
+name = "Pump, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pump, 1 connection point" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Pump, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pump, 2 connection points" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Pump, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pump, variable" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Pressure intensifier, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pressure intensifier, 1 connection point" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Pressure intensifier, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pressure intensifier, 2 connection points" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Pressure intensifier, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pressure intensifier, 3 connection points" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Pressure intensifier, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pressure intensifier, 4 connection points" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Pressure intensifier"
+name = "Pressure intensifier, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Pressure intensifier, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Valve, distributor, and logic item"
+
+[[area.group]]
+category = "Directional control valve"
+name = "2/2-way directional control valve"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "2/2 directional control valve, general", general = true },
+  { name = "2/2-way directional control valve" },
+  { name = "2/2 directional control valve, ports 1,2" },
+  { name = "2/2 directional control valve, ports 1<>2" },
+  { name = "2/2 directional control valve, ports 1>2" },
+  { name = "2/2 directional control valve, ports 1<2" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "3/2-way directional control valve"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "3/2 directional control valve, general", general = true },
+  { name = "3/2-way directional control valve" },
+  { name = "3/2 directional control valve, ports 1,2,3" },
+  { name = "3/2 directional control valve, ports 1<>2,3" },
+  { name = "3/2 directional control valve, ports 1<>3,2" },
+  { name = "3/2 directional control valve, ports 1>2,3" },
+  { name = "3/2 directional control valve, ports 1>3,2" },
+  { name = "3/2 directional control valve, ports 1<2,3" },
+  { name = "3/2 directional control valve, ports 1<3,2" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "3/3-way directional control valve"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "3/3 directional control valve, general", general = true },
+  { name = "3/3-way directional control valve" },
+  { name = "3/3 directional control valve, ports 1,2,3" },
+  { name = "3/3 directional control valve, ports 1<>2,3" },
+  { name = "3/3 directional control valve, ports 1<>3,2" },
+  { name = "3/3 directional control valve, ports 1>2,3" },
+  { name = "3/3 directional control valve, ports 1>3,2" },
+  { name = "3/3 directional control valve, ports 1<2,3" },
+  { name = "3/3 directional control valve, ports 1<3,2" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "4/2-way directional control valve"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "4/2 directional control valve, general", general = true },
+  { name = "4/2-way directional control valve" },
+  { name = "4/2 directional control valve, ports 1,2,3,4" },
+  { name = "4/2 directional control valve, ports 1<2,3,4" },
+  { name = "4/2 directional control valve, ports 1,2,3>4" },
+  { name = "4/2 directional control valve, ports 1<>2,3<>4" },
+  { name = "4/2 directional control valve, ports 1<>4,2<>3" },
+  { name = "4/2 directional control valve, ports 1<2,3>4" },
+  { name = "4/2 directional control valve, ports 1>4,2>3" },
+  { name = "4/2 directional control valve, 1,3,2-4" },
+  { name = "4/2 directional control valve, 1-3,2,4" },
+  { name = "4/2 directional control valve, 1-3-4,2" },
+  { name = "4/2 directional control valve, 1-2-3,4" },
+  { name = "4/2 directional control valve, 1-2-3-4" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "4/3-way directional control valve"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "4/3 directional control valve, general", general = true },
+  { name = "4/3-way directional control valve" },
+  { name = "4/3 directional control valve, ports 1,2,3,4" },
+  { name = "4/3 directional control valve, ports 1<2,3,4" },
+  { name = "4/3 directional control valve, ports 1,2,3>4" },
+  { name = "4/3 directional control valve, ports 1<>2,3<>4" },
+  { name = "4/3 directional control valve, ports 1<>4,2<>3" },
+  { name = "4/3 directional control valve, ports 1<2,3>4" },
+  { name = "4/3 directional control valve, ports 1>4,2>3" },
+  { name = "4/3 directional control valve, 1,3,2-4" },
+  { name = "4/3 directional control valve, 1-3,2,4" },
+  { name = "4/3 directional control valve, 1-3-4,2" },
+  { name = "4/3 directional control valve, 1-2-3,4" },
+  { name = "4/3 directional control valve, 1-2-3-4" },
+  { name = "4/3 directional control valve, ports 1>4<3, 2" },
+  { name = "4/3 directional control valve, ports 1<2>3, 4" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "4/4-way directional control valve"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "4/4 directional control valve, general", general = true },
+  { name = "4/4-way directional control valve" },
+  { name = "4/4 directional control valve, ports 1,2,3,4" },
+  { name = "4/4 directional control valve, ports 1<2,3,4" },
+  { name = "4/4 directional control valve, ports 1,2,3>4" },
+  { name = "4/4 directional control valve, ports 1<>2,3<>4" },
+  { name = "4/4 directional control valve, ports 1<>4,2<>3" },
+  { name = "4/4 directional control valve, ports 1<2,3>4" },
+  { name = "4/4 directional control valve, ports 1>4,2>3" },
+  { name = "4/4 directional control valve, 1,3,2-4" },
+  { name = "4/4 directional control valve, 1-3,2,4" },
+  { name = "4/4 directional control valve, 1-3-4,2" },
+  { name = "4/4 directional control valve, 1-2-3,4" },
+  { name = "4/4 directional control valve, 1-2-3-4" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "5/2-way directional control valve"
+points = 5
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "5/2 directional control valve, general", general = true },
+  { name = "5/2-way directional control valve" },
+  { name = "5/2 directional control valve, ports 1,2,3,4,5" },
+  { name = "5/2 directional control valve, ports 1<>2,3<>4,5" },
+  { name = "5/2 directional control valve, ports 1<>2,3,4<>5" },
+  { name = "5/2 directional control valve, ports 1<>3<>4,2,5" },
+  { name = "5/2 directional control valve, ports 1>2,3>4,5" },
+  { name = "5/2 directional control valve, ports 1>2,3,4>5" },
+  { name = "5/2 directional control valve, ports 1>3,2,4<5" },
+  { name = "5/2 directional control valve, ports 1<3>4,2,5" },
+  { name = "5/2 directional control valve, ports 1<2, 3<>4, 5" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "5/3-way directional control valve"
+points = 5
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "5/3 directional control valve, general", general = true },
+  { name = "5/3-way directional control valve" },
+  { name = "5/3 directional control valve, ports 1,2,3,4,5" },
+  { name = "5/3 directional control valve, ports 1<>2,3<>4,5" },
+  { name = "5/3 directional control valve, ports 1<>2,3,4<>5" },
+  { name = "5/3 directional control valve, ports 1<>3<>4,2,5" },
+  { name = "5/3 directional control valve, ports 1>2,3>4,5" },
+  { name = "5/3 directional control valve, ports 1>2,3,4>5" },
+  { name = "5/3 directional control valve, ports 1>3,2,4<5" },
+  { name = "5/3 directional control valve, ports 1<3>4,2,5" },
+  { name = "5/3 directional control valve, ports 1>4,2>3,5" },
+  { name = "5/3 directional control valve, ports 1<3,2,4>5" },
+  { name = "5/3 directional control valve, ports 1, 2, 3<>4, 5" },
+  { name = "5/3 directional control valve, ports 1>5<4, 2, 3" },
+  { name = "5/3 directional control valve, ports 2>1<3, 1<5, 4" },
+  { name = "5/3 directional control valve, ports 1>4, 2, 3, 5" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "5/4-way directional control valve"
+points = 5
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "5/4 directional control valve, general", general = true },
+  { name = "5/4-way directional control valve" },
+  { name = "5/4 directional control valve, ports 1,2,3,4,5" },
+  { name = "5/4 directional control valve, ports 1<>2,3<>4,5" },
+  { name = "5/4 directional control valve, ports 1<>2,3,4<>5" },
+  { name = "5/4 directional control valve, ports 1<>3<>4,2,5" },
+  { name = "5/4 directional control valve, ports 1>2,3>4,5" },
+  { name = "5/4 directional control valve, ports 1>2,3,4>5" },
+  { name = "5/4 directional control valve, ports 1>3,2,4<5" },
+  { name = "5/4 directional control valve, ports 1<3>4,2,5" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Directional control valve"
+name = "Directional control valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Directional control valve, variable" },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Valve, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Valve, general, 2 connection points", general = true },
+  { name = "Valve, 2 connection points" },
+  { name = "Continuous valve, 2 connection points" },
+  { name = "Pressure valve, 2 connection points" },
+  { name = "Isolating valve, 2 connection points" },
+  { name = "Flow control valve, 2 connection points" },
+  { name = "One-way flow control valve, 2 connection points" },
+  { name = "Flow dividing valve, 2 connection points" },
+  { name = "Thermostat valve, 2 connection points" },
+  { name = "Throttle valve, 2 connection points" },
+  { name = "Non-return valve, 2 connection points" },
+  { name = "Safety valve, 2 connection points" },
+  { name = "Quick exhaust valve, 2 connection points" },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Valve"
+name = "Valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Valve, general, variable", general = true },
+  { name = "Valve, variable" },
+  { name = "Continuous valve, variable" },
+  { name = "Pressure valve, variable" },
+  { name = "Isolating valve, variable" },
+  { name = "Flow control valve, variable" },
+  { name = "One-way flow control valve, variable" },
+  { name = "Flow dividing valve, variable" },
+  { name = "Thermostat valve, variable" },
+  { name = "Throttle valve, variable" },
+  { name = "Non-return valve, variable" },
+  { name = "Safety valve, variable" },
+  { name = "Quick exhaust valve, variable" },
+]
+
+[[area.group]]
+category = "Valve / distributor"
+name = "Valve / distributor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Valve / distributor, general, 2 connection points", general = true },
+  { name = "Valve / distributor, 2 connection points" },
+  { name = "Piston distributor, 2 connection points" },
+  { name = "Progressive feeder, 2 connection points" },
+]
+
+[[area.group]]
+category = "Valve / distributor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Valve / distributor"
+name = "Valve / distributor, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Valve / distributor, general, variable", general = true },
+  { name = "Valve / distributor, variable" },
+  { name = "Piston distributor, variable" },
+  { name = "Progressive feeder, variable" },
+]
+
+[[area.group]]
+category = "Operating element"
+name = "Operating element, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Operating element, 1 connection point" },
+]
+
+[[area.group]]
+category = "Operating element"
+name = "Operating element, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Operating element, 2 connection points" },
+]
+
+[[area.group]]
+category = "Operating element"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Operating element"
+name = "Operating element, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Operating element, variable" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Logic item, 2 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Logic item, 3 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Logic item, 4 connection points" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Logic item"
+name = "Logic item, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Logic item, variable" },
+]
+
+[[area.group]]
+category = "Controller"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Controller"
+name = "Controller, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Controller, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Brake and coupling"
+
+[[area.group]]
+category = "Brake"
+name = "Brake, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Brake, 1 connection point" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Brake, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Brake, 2 connection points" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Brake"
+name = "Brake, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Brake, variable" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Coupling, 1 connection point" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Coupling, 2 connection points" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Coupling"
+name = "Coupling, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Coupling, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Accumulators and filters"
+
+[[area.group]]
+category = "Accumulator"
+name = "Accumulator, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accumulator, 1 connection point" },
+]
+
+[[area.group]]
+category = "Accumulator"
+name = "Accumulator, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accumulator, 2 connection points" },
+]
+
+[[area.group]]
+category = "Accumulator"
+name = "Accumulator, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accumulator, 3 connection points" },
+]
+
+[[area.group]]
+category = "Accumulator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Accumulator"
+name = "Accumulator, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accumulator, variable" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Filter, 1 connection point" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Filter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Filter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Filter, variable" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Separator, 1 connection point" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Separator, 2 connection points" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Separator, 3 connection points" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Separator, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Actuators, heater, heat exchanger"
+
+[[area.group]]
+category = "Cylinder"
+name = "Cylinder, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Cylinder, 1 connection point" },
+]
+
+[[area.group]]
+category = "Cylinder"
+name = "Cylinder, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Cylinder, 2 connection points" },
+]
+
+[[area.group]]
+category = "Cylinder"
+name = "Cylinder, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Cylinder, 3 connection points" },
+]
+
+[[area.group]]
+category = "Cylinder"
+name = "Cylinder, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Cylinder, 4 connection points" },
+]
+
+[[area.group]]
+category = "Cylinder"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Cylinder"
+name = "Cylinder, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Cylinder, variable" },
+]
+
+[[area.group]]
+category = "Fluid motor"
+name = "Motor, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Motor, 1 connection point" },
+]
+
+[[area.group]]
+category = "Fluid motor"
+name = "Motor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Motor, 2 connection points" },
+]
+
+[[area.group]]
+category = "Fluid motor"
+name = "Motor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Motor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Fluid motor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Fluid motor"
+name = "Motor, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Motor, variable" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heater, 1 connection point" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heater, 2 connection points" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heater, 3 connection points" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Heater"
+name = "Heater, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heater, variable" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heat exchanger, 1 connection point" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heat exchanger, 2 connection points" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heat exchanger, 3 connection points" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Heat exchanger, variable" },
+]
+
+[[area.group]]
+category = "Actuators, general"
+name = "Actuator, general, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Actuator, general, 1 connection point", general = true },
+  { name = "Actuator, 1 connection point" },
+  { name = "Suction cup, 1 connection point" },
+]
+
+[[area.group]]
+category = "Actuators, general"
+name = "Actuator, general, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Actuator, 2 connection points" },
+]
+
+[[area.group]]
+category = "Actuators, general"
+name = "Actuator, general, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Actuator, 3 connection points" },
+]
+
+[[area.group]]
+category = "Actuators, general"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Actuators, general"
+name = "Actuator, general, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Actuator, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Signal device, optical and acoustic"
+
+[[area.group]]
+category = "Signal device, optical"
+name = "Signal device, optical, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, optical, 1 connection point" },
+]
+
+[[area.group]]
+category = "Signal device, optical"
+name = "Signal device, optical, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, optical, 2 connection points" },
+]
+
+[[area.group]]
+category = "Signal device, optical"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Signal device, optical"
+name = "Signal device, optical, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, optical, variable" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, acoustic, general, 1 connection point", general = true },
+  { name = "Signal device, acoustic, 1 connection point" },
+  { name = "Horn, 1 connection point" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, acoustic, general, 2 connection points", general = true },
+  { name = "Signal device, acoustic, 2 connection points" },
+  { name = "Horn, 2 connection points" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Signal device, acoustic"
+name = "Signal device, acoustic, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Signal device, acoustic, variable" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Measuring instrument, 1 connection point" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Measuring instrument, 2 connection points" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Measuring instrument"
+name = "Measuring instrument, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Measuring instrument, variable" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Data recorder, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Data recorder, 1 connection point" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Data recorder, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Data recorder, 2 connection points" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Data recorder"
+name = "Data recorder, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Data recorder, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Conduit / line"
+
+[[area.group]]
+category = "Conduit / line"
+name = "Conduit / line"
+points = 0
+report = "cable"
+definitions = [
+  { name = "Conduit definition" },
+  { name = "Hose line definition" },
+  { name = "Piping definition" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Connection splicer / line connector, accessories"
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Line connector, 2 connection points"
+points = 2
+report = "device"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Line connector" },
+  { name = "Reducer" },
+  { name = "Compensator" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 3 connection points"
+points = 3
+report = "device"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Connection splicer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 4 connection points"
+points = 4
+report = "device"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Connection splicer, 4 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, variable"
+points = "n"
+report = "device"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Connection splicer, variable" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Accessories, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accessories, general, 1 connection point", general = true },
+  { name = "Accessories, 1 connection point" },
+  { name = "Silencer" },
+  { name = "Lock, plug" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Accessories, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Accessories, variable" },
+]
+
+[[area.group]]
+category = "Plug-in connector"
+name = "Plug-in connector, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Plug-in connector, general", general = true },
+  { name = "Male and female pin" },
+  { name = "Male pin, 2 connection points" },
+  { name = "Female pin, 2 connection points" },
+]
+
+[[area.group]]
+category = "Control valve /screw connection"
+name = "Control valve / screw connection, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Control valve / screw connection, 2 connection points" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Special function"
+
+[[area.group]]
+category = "Other (fluid)"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Other (fluid)"
+name = "Others (fluid), variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Others (fluid), variable" },
+]
+
+[[area.group]]
+category = "Device connection point (fluid)"
+name = "Device connection point (fluid)"
+points = 1
+report = "device_connection_point"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Device connection point (fluid)" },
+]
+
+[[area.group]]
+category = "Device connection point (fluid)"
+name = "Device connection point (fluid), 2 connection points"
+points = 2
+report = "device_connection_point"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Device connection point (fluid), 2 connection points" },
+]
+
+[[area.group]]
+category = "Device connection point (fluid)"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Device connection point (fluid)"
+name = "Device connection point (fluid), variable"
+points = "n"
+report = "device_connection_point"
+main = false
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Device connection point (fluid), variable" },
+]
+
+[[area.group]]
+category = "Device box (fluid)"
+name = "Device box (fluid)"
+points = 0
+report = "device_box"
+definitions = [
+  { name = "Device box (fluid)" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "Sensors"
+
+[[area.group]]
+category = "Sensor"
+name = "Sensor, 1 fluid connection point"
+points = 1
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Sensor, general", general = true },
+  { name = "Pressure sensor" },
+  { name = "Flow rate sensor" },
+  { name = "Level sensor" },
+  { name = "Temperature sensor" },
+]
+
+[[area.group]]
+category = "Sensor"
+name = "Sensor, 2 fluid connection points"
+points = 2
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Sensor, general", general = true },
+  { name = "Pressure sensor" },
+  { name = "Flow rate sensor" },
+  { name = "Level sensor" },
+  { name = "Temperature sensor" },
+]
+
+[[area.group]]
+category = "Sensor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Sensor"
+name = "Sensor, variable"
+points = "n"
+report = "device"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Sensor, variable" },
+]
+
+[[area]]
+discipline = "Fluid power"
+name = "PLC / Bus (fluid)"
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), I / O, 1 connection point"
+points = 1
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), general", general = true },
+  { name = "PLC connection point (fluid), DI" },
+  { name = "PLC connection point (fluid), DO" },
+  { name = "PLC connection point (fluid), AI" },
+  { name = "PLC connection point (fluid), AO" },
+  { name = "PLC connection point (fluid), multifunction" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), card power supply, 1 conn. point"
+points = 1
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), PLC CPS (undefined)" },
+  { name = "PLC connection point (fluid), PLC CPS (L)" },
+  { name = "PLC connection point (fluid), PLC CPS (N)" },
+  { name = "PLC connection point (fluid), PLC CPS (PE)" },
+  { name = "PLC connection point (fluid), PLC CPS (+)" },
+  { name = "PLC connection point (fluid), PLC CPS (M)" },
+  { name = "PLC connection point (fluid), PLC CPS (-)" },
+  { name = "PLC connection point (fluid), PLC CPS (SH)" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), power supply, 1 connection point"
+points = 1
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), PLC PS (undefined)" },
+  { name = "PLC connection point (fluid), PLC PS (L)" },
+  { name = "PLC connection point (fluid), PLC PS (N)" },
+  { name = "PLC connection point (fluid), PLC PS (PE)" },
+  { name = "PLC connection point (fluid), PLC PS (+)" },
+  { name = "PLC connection point (fluid), PLC PS (M)" },
+  { name = "PLC connection point (fluid), PLC PS (-)" },
+  { name = "PLC connection point (fluid), PLC PS (SH)" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), network / bus cable"
+points = 1
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Network / bus cable connection point (fluid), general", general = true },
+  { name = "Network / bus cable connection point (fluid), switch connection point" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), network / bus cable, 2 conn. points"
+points = 2
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "Network / bus cable connection point (fluid), general", general = true },
+  { name = "Network / bus cable connection point (fluid), throughput" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), 2 connection points"
+points = 2
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), general, 2 connection points", general = true },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), internal"
+points = 1
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), internal, general", general = true },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "PLC connection point (fluid)"
+name = "PLC connection point (fluid), variable"
+points = "n"
+report = "plc_point"
+logic = { kind = "fluid" }
+definitions = [
+  { name = "PLC connection point (fluid), general, variable", general = true },
+  { name = "PLC connection point (fluid), variable" },
+  { name = "PLC connection point (fluid), variable, DI" },
+  { name = "PLC connection point (fluid), variable, DO" },
+  { name = "PLC connection point (fluid), variable, AI" },
+  { name = "PLC connection point (fluid), variable, AO" },
+]
+
+[[area.group]]
+category = "PLC box (fluid)"
+name = "PLC box (fluid)"
+points = 0
+report = "plc_box"
+definitions = [
+  { name = "PLC box (fluid)" },
+]
+
+# --- END fluid power ---
+# --- BEGIN process engineering (generated by tools/gen_area_definitions.py) ---
+
+[[area]]
+discipline = "Process engineering"
+name = "Container"
+
+[[area.group]]
+category = "Container"
+name = "Container"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container" },
+  { name = "Tank" },
+  { name = "Bunker" },
+  { name = "Silo" },
+  { name = "Column" },
+  { name = "Reactor" },
+]
+
+[[area.group]]
+category = "Container connection point"
+name = "Container connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container connection point" },
+]
+
+[[area.group]]
+category = "Container connection point"
+name = "Container connection point, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container connection point, 2 connection points" },
+]
+
+[[area.group]]
+category = "Container connection point"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Container connection point"
+name = "Container connection point, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container connection point, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Heating, cooling, drying"
+
+[[area.group]]
+category = "Container sheath"
+name = "Container sheath, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container sheath, 2 connection points" },
+]
+
+[[area.group]]
+category = "Container sheath"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Container sheath"
+name = "Container sheath, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container sheath, variable" },
+]
+
+[[area.group]]
+category = "Container pipe coil"
+name = "Container pipe coil, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container pipe coil, 2 connection points" },
+]
+
+[[area.group]]
+category = "Container pipe coil"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Container pipe coil"
+name = "Container pipe coil, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Container pipe coil, variable" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Heat exchanger, 4 connection points" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Heat exchanger"
+name = "Heat exchanger, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Heat exchanger, variable" },
+]
+
+[[area.group]]
+category = "Cooler"
+name = "Cooler, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Cooler, general, 2 connection points", general = true },
+  { name = "Cooler, 2 connection points" },
+  { name = "Cooling tower, 2 connection points" },
+]
+
+[[area.group]]
+category = "Cooler"
+name = "Cooler, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Cooler, 4 connection points" },
+]
+
+[[area.group]]
+category = "Cooler"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Cooler"
+name = "Cooler, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Cooler, variable" },
+]
+
+[[area.group]]
+category = "Steam boiler"
+name = "Steam boiler, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Steam boiler, 2 connection points" },
+]
+
+[[area.group]]
+category = "Steam boiler"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Steam boiler"
+name = "Steam boiler, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Steam boiler, variable" },
+]
+
+[[area.group]]
+category = "Evaporator"
+name = "Evaporator, 5 connection points"
+points = 5
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Evaporator, 5 connection points" },
+]
+
+[[area.group]]
+category = "Evaporator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Evaporator"
+name = "Evaporator, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Evaporator, variable" },
+]
+
+[[area.group]]
+category = "Furnace"
+name = "Furnace, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Furnace, 2 connection points" },
+]
+
+[[area.group]]
+category = "Furnace"
+name = "Furnace, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Furnace, 4 connection points" },
+]
+
+[[area.group]]
+category = "Furnace"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Furnace"
+name = "Furnace, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Furnace, variable" },
+]
+
+[[area.group]]
+category = "Dryer"
+name = "Dryer, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Dryer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Dryer"
+name = "Dryer, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Dryer, 4 connection points" },
+]
+
+[[area.group]]
+category = "Dryer"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Dryer"
+name = "Dryer, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Dryer, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Filter, separator, strainer"
+
+[[area.group]]
+category = "Filter"
+name = "Filter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Filter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Filter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Filter"
+name = "Filter, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Filter, variable" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Separator, 3 connection points" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Separator"
+name = "Separator, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Separator, variable" },
+]
+
+[[area.group]]
+category = "Strainer"
+name = "Strainer, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Strainer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Strainer"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Strainer"
+name = "Strainer, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Strainer, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Mixer, stirrer, kneader"
+
+[[area.group]]
+category = "Mixer"
+name = "Mixer, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Mixer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Mixer"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Mixer"
+name = "Mixer, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Mixer, variable" },
+]
+
+[[area.group]]
+category = "Stirrer"
+name = "Stirrer, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Stirrer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Stirrer"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Stirrer"
+name = "Stirrer, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Stirrer, variable" },
+]
+
+[[area.group]]
+category = "Kneader"
+name = "Kneader, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Kneader, 3 connection points" },
+]
+
+[[area.group]]
+category = "Kneader"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Kneader"
+name = "Kneader, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Kneader, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Pump, air compressor, compressor"
+
+[[area.group]]
+category = "Pump"
+name = "Pump, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Pump, 2 connection points" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Pump, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Pump, 3 connection points" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Pump"
+name = "Pump, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Pump, variable" },
+]
+
+[[area.group]]
+category = "Air compressor"
+name = "Air compressor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Air compressor, 2 connection points" },
+]
+
+[[area.group]]
+category = "Air compressor"
+name = "Air compressor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Air compressor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Air compressor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Air compressor"
+name = "Air compressor, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Air compressor, variable" },
+]
+
+[[area.group]]
+category = "Compressor"
+name = "Compressor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Compressor, 2 connection points" },
+]
+
+[[area.group]]
+category = "Compressor"
+name = "Compressor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Compressor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Compressor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Compressor"
+name = "Compressor, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Compressor, variable" },
+]
+
+[[area.group]]
+category = "Vacuum pump"
+name = "Vacuum pump, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Vacuum pump, 2 connection points" },
+]
+
+[[area.group]]
+category = "Vacuum pump"
+name = "Vacuum pump, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Vacuum pump, 3 connection points" },
+]
+
+[[area.group]]
+category = "Vacuum pump"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Vacuum pump"
+name = "Vacuum pump, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Vacuum pump, variable" },
+]
+
+[[area.group]]
+category = "Ventilator"
+name = "Ventilator, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Ventilator, 2 connection points" },
+]
+
+[[area.group]]
+category = "Ventilator"
+name = "Ventilator, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Ventilator, 3 connection points" },
+]
+
+[[area.group]]
+category = "Ventilator"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Ventilator"
+name = "Ventilator, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Ventilator, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Lifter, conveyor, transporter"
+
+[[area.group]]
+category = "Lifter"
+name = "Lifter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Lifter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Lifter"
+name = "Lifter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Lifter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Lifter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Lifter"
+name = "Lifter, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Lifter, variable" },
+]
+
+[[area.group]]
+category = "Conveyor"
+name = "Conveyor, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Conveyor, 2 connection points" },
+]
+
+[[area.group]]
+category = "Conveyor"
+name = "Conveyor, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Conveyor, 3 connection points" },
+]
+
+[[area.group]]
+category = "Conveyor"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Conveyor"
+name = "Conveyor, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Conveyor, variable" },
+]
+
+[[area.group]]
+category = "Transporter"
+name = "Transporter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Transporter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Transporter"
+name = "Transporter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Transporter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Transporter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Transporter"
+name = "Transporter, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Transporter, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Scale, measurement system"
+
+[[area.group]]
+category = "Scale"
+name = "Scale, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Scale, 2 connection points" },
+]
+
+[[area.group]]
+category = "Scale"
+name = "Scale, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Scale, 3 connection points" },
+]
+
+[[area.group]]
+category = "Scale"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Scale"
+name = "Scale, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Scale, variable" },
+]
+
+[[area.group]]
+category = "Measurement system"
+name = "Measurement system, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Measurement system, 2 connection points" },
+]
+
+[[area.group]]
+category = "Measurement system"
+name = "Measurement system, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Measurement system, 3 connection points" },
+]
+
+[[area.group]]
+category = "Measurement system"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Measurement system"
+name = "Measurement system, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Measurement system, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Engine"
+
+[[area.group]]
+category = "Engine"
+name = "Engine, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Engine, 1 connection point" },
+]
+
+[[area.group]]
+category = "Engine"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Engine"
+name = "Engine, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Engine, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Valves"
+
+[[area.group]]
+category = "Shut-off control valve"
+name = "Shut-off control valve, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Shut-off control valve, general, 2 connection points", general = true },
+  { name = "Shut-off control valve, 2 connection points" },
+  { name = "Shut-off valve, 2 connection points" },
+  { name = "Shut-off flap, 2 connection points" },
+  { name = "Shut-off cock, 2 connection points" },
+]
+
+[[area.group]]
+category = "Shut-off control valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Shut-off control valve"
+name = "Shut-off control valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Shut-off control valve, variable" },
+]
+
+[[area.group]]
+category = "Three-way valve"
+name = "Three-way valve, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Three-way valve, general, 3 connection points", general = true },
+  { name = "Three-way valve, 3 connection points" },
+  { name = "Three-port valve, 3 connection points" },
+  { name = "Three-way flap, 3 connection points" },
+  { name = "Three-way cock, 3 connection points" },
+]
+
+[[area.group]]
+category = "Three-way valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Three-way valve"
+name = "Three-way valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Three-way valve, variable" },
+]
+
+[[area.group]]
+category = "Check control valve"
+name = "Check control valve, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Check control valve, general, 2 connection points", general = true },
+  { name = "Check control valve, 2 connection points" },
+  { name = "Non-return valve, 2 connection points" },
+  { name = "Check flap, 2 connection points" },
+]
+
+[[area.group]]
+category = "Check control valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Check control valve"
+name = "Check control valve, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Check control valve, variable" },
+]
+
+[[area.group]]
+category = "Safety control valve"
+name = "Safety fitting, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Safety fitting, general, 2 connection points", general = true },
+  { name = "Safety fitting, 2 connection points" },
+  { name = "Safety valve, 2 connection points" },
+  { name = "Safety flap, 2 connection points" },
+  { name = "Safety cock, 2 connection points" },
+]
+
+[[area.group]]
+category = "Safety control valve"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Safety control valve"
+name = "Safety fitting, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Safety fitting, variable" },
+]
+
+[[area.group]]
+category = "Control fitting"
+name = "Control fitting, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Control fitting, general, 2 connection points", general = true },
+  { name = "Control fitting, 2 connection points" },
+  { name = "Control valve, 2 connection points" },
+  { name = "Control flap, 2 connection points" },
+]
+
+[[area.group]]
+category = "Control fitting"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Control fitting"
+name = "Control fitting, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Control fitting, variable" },
+]
+
+[[area.group]]
+category = "Four-way fitting"
+name = "Four-way fitting, 4 connection points"
+points = 4
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Four-way fitting, general, 4 connection points", general = true },
+  { name = "Four-way fitting, 4 connection points" },
+  { name = "Four-way valve, 4 connection points" },
+  { name = "Four-way flap, 4 connection points" },
+  { name = "Four-way cock, 4 connection points" },
+]
+
+[[area.group]]
+category = "Four-way fitting"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Four-way fitting"
+name = "Four-way fitting, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Four-way fitting, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Pipeline part"
+
+[[area.group]]
+category = "Pipeline parts"
+name = "Pipeline part, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Piping part, general, 1 connection point", general = true },
+  { name = "Pipeline part, 1 connection point" },
+  { name = "Throttle plate, 1 connection point" },
+  { name = "Dummy plate, 1 connection point" },
+  { name = "Funnel, 1 connection point" },
+  { name = "Outlet, 1 connection point" },
+  { name = "Silencer, 1 connection point" },
+]
+
+[[area.group]]
+category = "Pipeline parts"
+name = "Pipeline part, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Piping part, general, 2 connection points", general = true },
+  { name = "Pipeline part, 2 connection points" },
+  { name = "Sight glass, 2 connection points" },
+  { name = "Silencer, 2 connection points" },
+  { name = "Mixing nozzle, 2 connection points" },
+  { name = "Dirt trap, 2 connection points" },
+  { name = "Condensate drain, 2 connection points" },
+  { name = "Flange pair, 2 connection points" },
+  { name = "Reducer, 2 connection points" },
+  { name = "Coupling, 2 connection points" },
+  { name = "Siphon, 2 connection points" },
+]
+
+[[area.group]]
+category = "Pipeline parts"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Pipeline parts"
+name = "Pipeline part, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Pipeline part, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Crusher, sifter, sorter, metering hopper"
+
+[[area.group]]
+category = "Crusher"
+name = "Crusher, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Crusher, 2 connection points" },
+]
+
+[[area.group]]
+category = "Crusher"
+name = "Crusher, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Crusher, 3 connection points" },
+]
+
+[[area.group]]
+category = "Crusher"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Crusher"
+name = "Crusher, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Crusher, variable" },
+]
+
+[[area.group]]
+category = "Former"
+name = "Former, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Former, general, 2 connection points", general = true },
+  { name = "Former, 2 connection points" },
+  { name = "Press, 2 connection points" },
+]
+
+[[area.group]]
+category = "Former"
+name = "Former, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Former, general, 3 connection points", general = true },
+  { name = "Former, 3 connection points" },
+  { name = "Press, 3 connection points" },
+]
+
+[[area.group]]
+category = "Former"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Former"
+name = "Former, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Former, variable" },
+]
+
+[[area.group]]
+category = "Metering hopper"
+name = "Metering hopper, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Metering hopper, 2 connection points" },
+]
+
+[[area.group]]
+category = "Metering hopper"
+name = "Metering hopper, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Metering hopper, 3 connection points" },
+]
+
+[[area.group]]
+category = "Metering hopper"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Metering hopper"
+name = "Metering hopper, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Metering hopper, variable" },
+]
+
+[[area.group]]
+category = "Sifter"
+name = "Sifter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sifter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Sifter"
+name = "Sifter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sifter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Sifter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Sifter"
+name = "Sifter, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sifter, variable" },
+]
+
+[[area.group]]
+category = "Sorter"
+name = "Sorter, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sorter, 2 connection points" },
+]
+
+[[area.group]]
+category = "Sorter"
+name = "Sorter, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sorter, 3 connection points" },
+]
+
+[[area.group]]
+category = "Sorter"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Sorter"
+name = "Sorter, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Sorter, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Centrifuge"
+
+[[area.group]]
+category = "Centrifuge"
+name = "Centrifuge, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Centrifuge, 2 connection points" },
+]
+
+[[area.group]]
+category = "Centrifuge"
+name = "Centrifuge, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Centrifuge, 3 connection points" },
+]
+
+[[area.group]]
+category = "Centrifuge"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Centrifuge"
+name = "Centrifuge, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Centrifuge, variable" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Other part sections"
+
+[[area.group]]
+category = "Suspension"
+name = "Suspension, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Suspension, 1 connection point" },
+]
+
+[[area.group]]
+category = "Suspension"
+name = "Suspension, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Suspension, 2 connection points" },
+]
+
+[[area.group]]
+category = "Suspension"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Suspension"
+name = "Suspension, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Suspension, variable" },
+]
+
+[[area.group]]
+category = "Chimney"
+name = "Chimney, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Chimney, 1 connection point" },
+]
+
+[[area.group]]
+category = "Chimney"
+name = "Chimney, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Chimney, 2 connection points" },
+]
+
+[[area.group]]
+category = "Chimney"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Chimney"
+name = "Chimney, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Chimney, variable" },
+]
+
+[[area.group]]
+category = "Electrolysis cell"
+name = "Electrolysis cell, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Electrolysis cell, 2 connection points" },
+]
+
+[[area.group]]
+category = "Electrolysis cell"
+name = "Electrolysis cell, 3 connection points"
+points = 3
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Electrolysis cell, 3 connection points" },
+]
+
+[[area.group]]
+category = "Electrolysis cell"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Electrolysis cell"
+name = "Electrolysis cell, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Electrolysis cell, variable" },
+]
+
+[[area.group]]
+category = "Extraction hood"
+name = "Extraction hood, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Extraction hood, 1 connection point" },
+]
+
+[[area.group]]
+category = "Extraction hood"
+name = "Extraction hood, 2 connection points"
+points = 2
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Extraction hood, 2 connection points" },
+]
+
+[[area.group]]
+category = "Extraction hood"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Extraction hood"
+name = "Extraction hood, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Extraction hood, variable" },
+]
+
+[[area.group]]
+category = "Other"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Other"
+name = "Other (process engineering), variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Other (process engineering), variable" },
+]
+
+[[area.group]]
+category = "Device connection point (process engineering)"
+name = "Device connection point (process engineering)"
+points = 1
+report = "device_connection_point"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Device connection point (process engineering)" },
+]
+
+[[area.group]]
+category = "Device connection point (process engineering)"
+name = "Device connection point (process engineering), 2 connection points"
+points = 2
+report = "device_connection_point"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Device connection point (process engineering), 2 connection points" },
+]
+
+[[area.group]]
+category = "Device connection point (process engineering)"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Device connection point (process engineering)"
+name = "Device connection point (process engineering), variable"
+points = "n"
+report = "device_connection_point"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Device connection point (process engineering), variable" },
+]
+
+[[area.group]]
+category = "Device box (process engineering)"
+name = "Device box (process engineering)"
+points = 0
+report = "device_box"
+definitions = [
+  { name = "Device box (process engineering)" },
+]
+
+[[area]]
+discipline = "Process engineering"
+name = "Connection splicer / line connector, accessories"
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Line connector, 2 connection points"
+points = 2
+report = "device"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Line connector, general", general = true },
+  { name = "Line connector" },
+  { name = "Reducer" },
+  { name = "Compensator" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 3 connection points"
+points = 3
+report = "device"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Connection splicer, 3 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, 4 connection points"
+points = 4
+report = "device"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Connection splicer, 4 connection points" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Connection splicer / line connector"
+name = "Connection splicer, variable"
+points = "n"
+report = "device"
+main = false
+logic = { kind = "process" }
+definitions = [
+  { name = "Connection splicer, variable" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Accessories, 1 connection point"
+points = 1
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Accessories" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Graphic"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Graphic" },
+]
+
+[[area.group]]
+category = "Accessories"
+name = "Accessories, variable"
+points = "n"
+report = "device"
+logic = { kind = "process" }
+definitions = [
+  { name = "Accessories, variable" },
+]
+
+# --- END process engineering ---
+
+# --- BEGIN mechanics (generated by tools/gen_area_definitions.py) ---
+
+[[area]]
+discipline = "Mechanics"
+name = "Enclosure system"
+
+[[area.group]]
+category = "Enclosure"
+name = "Enclosure"
+points = 0
+report = "device"
+definitions = [
+  { name = "Enclosure" },
+]
+
+[[area.group]]
+category = "Enclosure"
+name = "Body"
+points = 0
+report = "device"
+definitions = [
+  { name = "Body" },
+]
+
+[[area.group]]
+category = "Enclosure"
+name = "Frame profile"
+points = 0
+report = "device"
+definitions = [
+  { name = "Frame profile" },
+]
+
+[[area.group]]
+category = "Enclosure"
+name = "Profile"
+points = 0
+report = "device"
+definitions = [
+  { name = "Profile" },
+]
+
+[[area]]
+discipline = "Mechanics"
+name = "System accessories"
+
+[[area.group]]
+category = "Housings"
+name = "Floor"
+points = 0
+report = "device"
+definitions = [
+  { name = "Floor sheet" },
+  { name = "Flange plate" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Top cover"
+points = 0
+report = "device"
+definitions = [
+  { name = "Top module" },
+  { name = "Side panel for top module" },
+  { name = "Roof component" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Mounting panel"
+points = 0
+report = "device"
+definitions = [
+  { name = "Mounting panel" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Panel"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cover" },
+  { name = "Module panel" },
+  { name = "Partition" },
+  { name = "Panel" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Base"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cable patching space" },
+  { name = "Cable patching space, side panel" },
+  { name = "Base" },
+  { name = "Socket orifice" },
+  { name = "Base element" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Door"
+points = 0
+report = "device"
+definitions = [
+  { name = "Door" },
+]
+
+[[area.group]]
+category = "Housings"
+name = "Cover"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cover" },
+]
+
+[[area.group]]
+category = "Routing path"
+name = "Wire duct"
+points = 0
+report = "device"
+definitions = [
+  { name = "Wire duct" },
+]
+
+[[area.group]]
+category = "Housing accessories for internal extension"
+name = "Chassis"
+points = 0
+report = "device"
+definitions = [
+  { name = "Chassis" },
+]
+
+[[area.group]]
+category = "Housing accessories for internal extension"
+name = "Rail"
+points = 0
+report = "device"
+definitions = [
+  { name = "Rail" },
+  { name = "Mounting rail" },
+  { name = "Profile rail" },
+]
+
+[[area.group]]
+category = "Lock system"
+name = "Lock system"
+points = 0
+report = "device"
+definitions = [
+  { name = "Lock system" },
+  { name = "Handle" },
+  { name = "Hinge" },
+  { name = "Lock usage" },
+]
+
+[[area.group]]
+category = "System accessories"
+name = "General"
+points = 0
+report = "device"
+definitions = [
+  { name = "Enclosure component" },
+  { name = "Transport lug" },
+  { name = "Cable gland" },
+  { name = "Adjoining accessories" },
+]
+
+[[area.group]]
+category = "19'' design"
+name = "Pivoting frame"
+points = 0
+report = "device"
+definitions = [
+  { name = "Pivoting frame" },
+  { name = "Pivoting frame, mounting set" },
+]
+
+[[area.group]]
+category = "19'' design"
+name = "Profile"
+points = 0
+report = "device"
+definitions = [
+  { name = "Profile, 19 inch" },
+]
+
+[[area.group]]
+category = "19'' design"
+name = "Front frame"
+points = 0
+report = "device"
+definitions = [
+  { name = "Front frame" },
+]
+
+[[area.group]]
+category = "Routing accessories"
+name = "Cable / hose fastening"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cable / hose fastening" },
+]
+
+[[area.group]]
+category = "Routing accessories"
+name = "Cable / hose tie"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cable / hose tie" },
+]
+
+[[area.group]]
+category = "Routing accessories"
+name = "Cable / hose protection"
+points = 0
+report = "device"
+definitions = [
+  { name = "Cable / hose protection" },
+]
+
+[[area]]
+discipline = "Mechanics"
+name = "Current distribution"
+
+[[area.group]]
+category = "Busbar"
+name = "Rail"
+points = 0
+report = "device"
+definitions = [
+  { name = "Copper" },
+  { name = "Copper rail, laminated" },
+  { name = "Busbar" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Adapter"
+points = 0
+report = "device"
+definitions = [
+  { name = "Adapter" },
+  { name = "Connection adapter" },
+  { name = "Device adapter" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Support"
+points = 0
+report = "device"
+definitions = [
+  { name = "Support" },
+]
+
+[[area.group]]
+category = "Busbar"
+name = "Cover"
+points = 0
+report = "device"
+definitions = [
+  { name = "Protective cover" },
+]
+
+[[area.group]]
+category = "Copper bundles"
+name = "Copper bundle"
+points = 0
+report = "device"
+definitions = [
+  { name = "Copper bundle" },
+]
+
+[[area.group]]
+category = "Busbar system"
+name = "Busbar system"
+points = 0
+report = "device"
+definitions = [
+  { name = "Busbar system" },
+]
+
+[[area]]
+discipline = "Mechanics"
+name = "Construction"
+
+[[area.group]]
+category = "Area definition"
+name = "Mounting area"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Layout space" },
+  { name = "Mounting surface" },
+]
+
+[[area.group]]
+category = "Area definition"
+name = "Restricted area"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Restricted placing area" },
+  { name = "Restricted cut-out area" },
+  { name = "Restricted routing range", deprecated = true },
+]
+
+[[area.group]]
+category = "NC machining"
+name = "Free drill hole"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Drill hole" },
+  { name = "Threaded hole" },
+  { name = "Rectangle" },
+  { name = "Slotted hole" },
+  { name = "Hexagon" },
+  { name = "Octagon" },
+  { name = "Outline" },
+]
+
+[[area.group]]
+category = "Auxiliary element"
+name = "Auxiliary element"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Auxiliary line" },
+]
+
+[[area.group]]
+category = "Routing track"
+name = "Routing path"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Routing path" },
+]
+
+[[area.group]]
+category = "Routing track"
+name = "Wiring cut-out"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Wiring cut-out" },
+]
+
+[[area.group]]
+category = "Routing track"
+name = "Routing range"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Routing range" },
+]
+
+[[area.group]]
+category = "Routing track"
+name = "Curve"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Curve" },
+]
+
+[[area.group]]
+category = "Routing track"
+name = "Transfer point"
+points = 0
+report = "graphic"
+main = false
+definitions = [
+  { name = "Transfer point", deprecated = true },
+]
+
+# --- END mechanics ---

@@ -1,0 +1,2724 @@
+# Requirement Index
+
+Every Seized Schematic requirement, by spec file. Generated; do not edit by hand.
+
+## [User Interface, Workspaces and Settings](01-ui-settings.md)
+
+- `UI-001` Application start, session restore and exit `[core]`
+- `UI-002` Check for a newer program version `[later]`
+- `UI-003` Migration of settings on program update `[core]`
+- `UI-004` Documentation access and context help `[core]`
+- `UI-005` Documentation search, filter, language and URL copy `[later]`
+- `UI-006` Backstage Help page `[core]`
+- `UI-007` Main window composition, appearance and multi-screen use `[core]`
+- `UI-008` Ribbon structure and context-dependent tabs `[core]`
+- `UI-009` Find-command search field `[core]`
+- `UI-010` Ribbon adaptive layout and button kinds `[core]`
+- `UI-011` Quick access toolbar `[core]`
+- `UI-012` Main window status bar `[core]`
+- `UI-013` Editor status bar `[core]`
+- `UI-014` Backstage view `[core]`
+- `UI-015` Dialog categories, dockable windows and tab groups `[core]`
+- `UI-016` Undocked editors as main working window `[core]`
+- `UI-017` Docking and undocking procedures, flyouts, tab groups `[core]`
+- `UI-018` Navigators: concept, tree/list views and filtering `[core]`
+- `UI-019` Navigators: multi-project display, selection, editing scope `[core]`
+- `UI-020` Navigator icon vocabulary `[core]`
+- `UI-021` Property overview `[core]`
+- `UI-022` Drag and drop `[core]`
+- `UI-023` Filters: schemes, project-specific storage and quick input `[core]`
+- `UI-024` Filter dialogs: criteria, operators, values `[core]`
+- `UI-025` Ribbon actions catalogue `[core]`
+- `UI-026` Cloud service tab `[later]`
+- `UI-027` Keyboard operation of the interface `[core]`
+- `UI-028` Customize dialog: quick access and ribbon tabs `[core]`
+- `UI-029` Edit dialog for ribbon elements `[core]`
+- `UI-030` Customizable keyboard shortcuts `[core]`
+- `UI-031` Table interaction: sorting, column widths, rows, font size `[core]`
+- `UI-032` Pop-up menu items for tables and fields `[core]`
+- `UI-033` Workspaces `[core]`
+- `UI-034` Configuring list and tree representations `[core]`
+- `UI-035` Property configurations and the "Configure properties" dialogs `[core]`
+- `UI-036` Search property scope configuration `[ext]`
+- `UI-037` Navigator tree structure settings `[core]`
+- `UI-038` Path variables `[core]`
+- `UI-039` Colour selection dialog `[core]`
+- `UI-040` Graphical preview `[core]`
+- `UI-041` Schemes: concept, toolbar and procedures `[core]`
+- `UI-042` Settings dialog and settings search `[core]`
+- `UI-043` Reset settings to defaults `[core]`
+- `UI-044` Settings export, import and extend `[core]`
+- `UI-045` Rights and exclusive access to settings `[core]`
+- `UI-046` Project groups `[core]`
+- `UI-047` Display of properties in macro projects `[core]`
+- `UI-048` User interface settings page `[core]`
+- `UI-049` Languages `[core]`
+- `UI-050` Displayed units of measure `[core]`
+- `UI-051` Graphics memory and rendering quality `[ext]`
+- `UI-052` Remote access setting `[later]`
+- `UI-053` SQL Server database driver selection `[later]`
+- `UI-054` Add-on registration and management `[ext]`
+- `UI-055` Settings layers and storage `[core]`
+
+## [Projects and Project Management](02-projects.md)
+
+- `PRJ-001` Project as a database plus project file `[core]`
+- `PRJ-002` Project file types, states and icons `[core]`
+- `PRJ-003` Basic projects (templates) `[core]`
+- `PRJ-004` Shipped sample templates and legacy template conversion `[later]`
+- `PRJ-005` Editing modes when opening a project `[core]`
+- `PRJ-006` Creating a project `[core]`
+- `PRJ-007` Default plot frame and numbering formats per project `[core]`
+- `PRJ-008` Creating a basic project from a project `[core]`
+- `PRJ-009` Opening projects from the File view, recent and pinned lists `[core]`
+- `PRJ-010` Export project to XML `[ext]`
+- `PRJ-011` Import project from XML `[ext]`
+- `PRJ-012` Reorganizing a project database `[core]`
+- `PRJ-013` Project data synchronization (settings, layers, schemes) `[core]`
+- `PRJ-014` File (Backstage) view command area `[core]`
+- `PRJ-015` Project-specific date, time and number format `[core]`
+- `PRJ-016` Project management database `[core]`
+- `PRJ-017` Project management dialog and loading directories `[core]`
+- `PRJ-018` Project management operations: open, move, rename, delete `[core]`
+- `PRJ-019` Copying a project `[core]`
+- `PRJ-020` Project filter and quick input `[core]`
+- `PRJ-021` Project management Extras: refresh, list output, info loading, master data sync `[core]`
+- `PRJ-022` Project properties tab and editing `[core]`
+- `PRJ-023` Read customer data into project properties `[ext]`
+- `PRJ-024` Project management view and edit modes `[core]`
+- `PRJ-025` Statistics tab `[core]`
+- `PRJ-026` Project Structure tab (structure schemes per project) `[core]`
+- `PRJ-027` Project structure concept and page-structure change rules `[core]`
+- `PRJ-028` Identifier blocks, main identifiers, sub-identifiers and separators `[core]`
+- `PRJ-029` Page structure scheme dialog and object identifier (page identification per EN 61355-1) `[core]`
+- `PRJ-030` Device structure scheme dialog and user-defined project structures `[core]`
+- `PRJ-031` Extended project structures: Display tab `[core]`
+- `PRJ-032` Product aspect and extended reference identification behavior `[core]`
+- `PRJ-033` Extended project structures: Inheritance tab `[core]`
+- `PRJ-034` Copying pages and devices between differing project structures `[core]`
+- `PRJ-035` Tree representation of structure in navigators `[core]`
+- `PRJ-036` Status tab (project check summary) `[core]`
+- `PRJ-037` Output project information `[ext]`
+- `PRJ-038` Show user (who is editing a project) `[core]`
+- `PRJ-039` Master data synchronization (project vs system master data) `[core]`
+- `PRJ-040` Compressing a project: dialog, schemes and flow `[core]`
+- `PRJ-041` Compressible general project data `[core]`
+- `PRJ-042` Compressible devices, functions and connections `[core]`
+- `PRJ-043` Compressible comments, net definition points, revision data, 3D data and protection `[core]`
+- `PRJ-044` Cleaning up a project: scheme-based correction runs `[core]`
+- `PRJ-045` Clean-up corrections for terminals, plugs and connections `[core]`
+- `PRJ-046` Clean-up corrections for PLC data `[ext]`
+- `PRJ-047` Data backup principles `[core]`
+- `PRJ-048` Backup methods: save additionally, file off, archive `[core]`
+- `PRJ-049` Back up projects dialog (and create basic project dialog) `[core]`
+- `PRJ-050` Restoring projects `[core]`
+- `PRJ-051` Opening and unpacking packed projects `[later]`
+- `PRJ-052` Backing up and restoring master data `[core]`
+- `PRJ-053` Contents of backup file `[later]`
+- `PRJ-054` Multi-user operation and conflict handling `[core]`
+- `PRJ-055` Data locking rules in multi-user operation `[core]`
+- `PRJ-056` Conflict dialog and conflict e-mail `[ext]`
+- `PRJ-057` User code and address settings `[core]`
+- `PRJ-058` External editing: concept and behavior `[ext]`
+- `PRJ-059` Spreadsheet templates for external editing `[ext]`
+- `PRJ-060` Exporting data for external editing `[ext]`
+- `PRJ-061` Scheme setup for external editing `[ext]`
+- `PRJ-062` Importing externally edited data `[ext]`
+- `PRJ-063` Creating new objects through spreadsheet round trip `[ext]`
+- `PRJ-064` External-editing scheme dialog, General tab, Data tab `[ext]`
+- `PRJ-065` Edit externally dialog and parts-data import dialog `[ext]`
+- `PRJ-066` Project verification: concept and procedure `[ext]`
+- `PRJ-067` Verification schemes and Verify project dialog `[ext]`
+- `PRJ-068` Project verification results `[ext]`
+- `PRJ-069` Comments: concept and review workflows `[core]`
+- `PRJ-070` Inserting comments on pages `[core]`
+- `PRJ-071` Unplaced comments and placement `[core]`
+- `PRJ-072` Importing PDF comments `[core]`
+- `PRJ-073` Editing and deleting comments `[core]`
+- `PRJ-074` Comments navigator `[core]`
+- `PRJ-075` Comment properties: Comment tab and History tab `[core]`
+- `PRJ-076` Defined working sections (filtered editing scope) `[ext]`
+- `PRJ-077` Define working sections dialogs (user and administrator) `[ext]`
+- `PRJ-078` Select editor dialog `[ext]`
+- `PRJ-079` Subprojects: concept and Subprojects dialog `[ext]`
+- `PRJ-080` Filing off subprojects `[ext]`
+- `PRJ-081` Storing subprojects back `[ext]`
+
+## [Pages, Page Navigator, DXF/DWG, PDF, Image Export and Printing](03-pages-output.md)
+
+- `PAGE-001` Page navigator scope and capabilities `[core]`
+- `PAGE-002` Page naming rules `[core]`
+- `PAGE-003` Page types and logic/graphical behavior `[core]`
+- `PAGE-004` Page property set `[core]`
+- `PAGE-005` Subpage character and name padding `[core]`
+- `PAGE-006` Sheet number and page counting properties `[core]`
+- `PAGE-007` Tree view `[core]`
+- `PAGE-008` List view `[core]`
+- `PAGE-009` Page output order `[core]`
+- `PAGE-010` Page filter `[core]`
+- `PAGE-011` External document pages `[core]`
+- `PAGE-012` Creating pages `[core]`
+- `PAGE-013` Page properties / full page name dialogs `[core]`
+- `PAGE-014` Deleting pages `[core]`
+- `PAGE-015` Opening and closing pages `[core]`
+- `PAGE-016` Graphical preview `[core]`
+- `PAGE-017` Copying pages within a project `[core]`
+- `PAGE-018` Copying pages between projects `[core]`
+- `PAGE-019` Adapting structure on insert (pages, DT tab, edit structures) `[core]`
+- `PAGE-020` Numbering pages `[core]`
+- `PAGE-021` Numbering preview `[core]`
+- `PAGE-022` Renaming pages `[core]`
+- `PAGE-023` Editing page properties `[core]`
+- `PAGE-024` Project page settings `[core]`
+- `PAGE-025` Navigator context menu `[core]`
+- `PAGE-026` Referenced file storage dialog `[ext]`
+- `PAGE-027` DXF/DWG interface scope `[core]`
+- `PAGE-028` Exporting pages to DXF/DWG `[core]`
+- `PAGE-029` Importing DXF/DWG as pages `[core]`
+- `PAGE-030` Inserting DXF/DWG into pages and creating macros `[core]`
+- `PAGE-031` Import formatting `[core]`
+- `PAGE-032` DXF/DWG settings and schemes `[core]`
+- `PAGE-033` DXF/DWG export options tab `[core]`
+- `PAGE-034` DXF/DWG import options tab `[core]`
+- `PAGE-035` Layer mapping `[core]`
+- `PAGE-036` Colour mapping `[core]`
+- `PAGE-037` Font mapping `[core]`
+- `PAGE-038` Line type mapping `[core]`
+- `PAGE-039` Block definition on export `[ext]`
+- `PAGE-040` Block attributes mapping `[ext]`
+- `PAGE-041` Image export `[core]`
+- `PAGE-042` Image export schemes `[core]`
+- `PAGE-043` PDF export concept and navigation `[core]`
+- `PAGE-044` PDF device tree and device pages `[ext]`
+- `PAGE-045` PDF export procedure and dialog `[core]`
+- `PAGE-046` PDF scheme: Export tab `[core]`
+- `PAGE-047` PDF scheme: General tab `[core]`
+- `PAGE-048` PDF scheme: Device pages tab `[ext]`
+- `PAGE-049` PDF scheme: Device/Part properties tabs `[ext]`
+- `PAGE-050` PDF output languages `[ext]`
+- `PAGE-051` Print margins (print and PDF) `[core]`
+- `PAGE-052` PDF output size and paper formats `[core]`
+- `PAGE-053` Printing principles `[core]`
+- `PAGE-054` Print dialog `[core]`
+- `PAGE-055` Print settings `[core]`
+- `PAGE-056` External and attached document printing `[core]`
+
+## [Graphical Editor, Dimensions, 2D Panel Layout and Sequence Diagrams](04-graphical-editor.md)
+
+- `GED-001` Graphical editor core behavior and multi-window use `[core]`
+- `GED-002` Visible page area, cursor feedback and tooltips `[core]`
+- `GED-003` Coordinate systems `[core]`
+- `GED-004` Page scale behavior `[core]`
+- `GED-005` Keyboard cursor control `[core]`
+- `GED-006` Default shortcut keys and customization `[core]`
+- `GED-007` Undo, redo and view history `[core]`
+- `GED-008` Zoom, scroll and pan `[core]`
+- `GED-009` Text types and formatting rules `[core]`
+- `GED-010` Alignment boxes and text fitting `[core]`
+- `GED-011` Object snap, insertion points, element points `[core]`
+- `GED-012` Group editing priority and block editing `[core]`
+- `GED-013` Input box for numeric entry `[core]`
+- `GED-014` Rotating and flipping symbols, macros and graphics `[core]`
+- `GED-015` Trim, extend, fillet and chamfer `[core]`
+- `GED-016` Cursor increment setting `[core]`
+- `GED-017` Coordinate base point shift `[core]`
+- `GED-018` Grid display, snap to grid, align to grid `[core]`
+- `GED-019` Quick snap `[core]`
+- `GED-020` Design mode `[core]`
+- `GED-021` Orthogonal mode `[core]`
+- `GED-022` Display toggles and diagnostic overlays `[core]`
+- `GED-023` Selecting elements `[core]`
+- `GED-024` Clipboard, duplicate, delete and move `[core]`
+- `GED-025` Element groups `[core]`
+- `GED-026` Arrange: distribute, align, front/back `[core]`
+- `GED-027` Background images and layers `[core]`
+- `GED-028` Blocks of graphical elements `[core]`
+- `GED-029` Rotate, flip, scale and stretch commands `[core]`
+- `GED-030` Convert component to graphic `[core]`
+- `GED-031` Text editing, docking and property text movement `[core]`
+- `GED-032` Copy and assign format `[core]`
+- `GED-033` Drawing lines, polylines, polygons and rectangles `[core]`
+- `GED-034` Drawing circles, arcs, sectors and ellipses `[core]`
+- `GED-035` Perpendicular and tangential construction `[core]`
+- `GED-036` Drawing splines `[core]`
+- `GED-037` Coordinate entry while drawing `[core]`
+- `GED-038` Coordinate input dialog `[core]`
+- `GED-039` Relative coordinate input dialog `[core]`
+- `GED-040` Select increment dialog `[core]`
+- `GED-041` Inserting text `[core]`
+- `GED-042` Text properties: Text tab `[core]`
+- `GED-043` Inserting image files `[core]`
+- `GED-044` Image file properties `[core]`
+- `GED-045` Hyperlinks `[core]`
+- `GED-046` Hyperlink properties tab `[core]`
+- `GED-047` QR codes `[core]`
+- `GED-048` Project settings: graphical editing general `[core]`
+- `GED-049` User settings: 2D graphical editing `[core]`
+- `GED-050` User settings: 3D graphical editing `[ext]`
+- `GED-051` User settings: property dialogs on insert `[core]`
+- `GED-052` User settings: input box `[core]`
+- `GED-053` Font settings (company and project) `[core]`
+- `GED-054` Graphical element format properties `[core]`
+- `GED-055` Text format properties `[core]`
+- `GED-056` Block reference properties dialog `[core]`
+- `GED-057` Undo and redo list dialogs `[core]`
+- `GED-058` Path function text principle and automatic function text `[core]`
+- `GED-059` Path function text evaluation rules `[core]`
+- `GED-060` Inserting and editing path function texts `[core]`
+- `GED-061` Dimension types and anatomy `[core]`
+- `GED-062` Linear and aligned dimension creation `[core]`
+- `GED-063` Continued, incremental and baseline dimensions `[core]`
+- `GED-064` Angular and radius dimensions `[core]`
+- `GED-065` Dimension via midpoint of two points `[core]`
+- `GED-066` Editing dimensions `[core]`
+- `GED-067` Project settings: dimensioning `[core]`
+- `GED-068` Dimension properties: Dimensioning tab `[core]`
+- `GED-069` Dimension properties: Lines tab `[core]`
+- `GED-070` Direct (in-place) text editing `[core]`
+- `GED-071` Properties editable by direct editing `[core]`
+- `GED-072` 2D panel layout concept `[core]`
+- `GED-073` Panel layout navigator `[core]`
+- `GED-074` Placement types and part placement semantics `[core]`
+- `GED-075` Placing mounting panels `[core]`
+- `GED-076` Placing parts on a panel from the navigator `[core]`
+- `GED-077` Placing parts without a schematic `[core]`
+- `GED-078` Placing parts on a mounting rail `[core]`
+- `GED-079` Locked areas `[core]`
+- `GED-080` Part placement properties editing `[core]`
+- `GED-081` Placement checks `[core]`
+- `GED-082` Enclosure legends `[core]`
+- `GED-083` Editing and numbering legend items `[core]`
+- `GED-084` Update main elements and part dimensions, jump to graphic `[core]`
+- `GED-085` Wiring (connection) diagrams on panel `[core]`
+- `GED-086` Panel layout settings and Extension and distance dialog `[core]`
+- `GED-087` Operational sequence sheet types and the "functional" representation type `[ext]`
+- `GED-088` GRAFCET diagrams `[ext]`
+- `GED-089` Creating operational sequence sheets `[ext]`
+- `GED-090` Project settings: operational sequence sheets `[ext]`
+
+## [Insert Center, Symbols, Devices, Change Protection and DT Syntax Check](05-symbols-devices.md)
+
+- `DEV-001` Insert center panel and availability `[core]`
+- `DEV-002` Folder navigation, breadcrumb and tile preview `[core]`
+- `DEV-003` Keyboard navigation in the insert center `[core]`
+- `DEV-004` Information table below the preview `[core]`
+- `DEV-005` Recent folder `[core]`
+- `DEV-006` Favorites `[core]`
+- `DEV-007` Assigning tags in the insert center `[core]`
+- `DEV-008` Tag management `[core]`
+- `DEV-009` Inserting objects from the insert center `[core]`
+- `DEV-010` Search semantics for insert center and parts management `[core]`
+- `DEV-011` Searching in the insert center `[core]`
+- `DEV-012` External parts catalog portal in the insert center `[later]`
+- `DEV-013` Macro collection `[core]`
+- `DEV-014` Insert center auto-refresh `[core]`
+- `DEV-015` Import and export of favorites and tags `[core]`
+- `DEV-016` Insert center schemes and customization `[core]`
+- `DEV-017` Symbol libraries and managing symbols `[core]`
+- `DEV-018` Symbol identification properties `[core]`
+- `DEV-019` Symbol macros `[core]`
+- `DEV-020` Exchange symbol libraries in a project `[core]`
+- `DEV-021` Update symbols from changed libraries `[core]`
+- `DEV-022` Placing symbols and autoconnection `[core]`
+- `DEV-023` Prevent new placement of a symbol `[core]`
+- `DEV-024` Exchanging symbols and components `[core]`
+- `DEV-025` Selecting symbol variants `[core]`
+- `DEV-026` Symbol selection dialog `[core]`
+- `DEV-030` Device classes and general-device behavior `[core]`
+- `DEV-031` Device and function properties, identifying vs descriptive `[core]`
+- `DEV-032` Structure of the device tag `[core]`
+- `DEV-033` DT adoption (inheriting a displayed DT) `[core]`
+- `DEV-034` Specifics of DT adoption by function kind `[core]`
+- `DEV-035` Setting the DT adoption search direction `[core]`
+- `DEV-036` Adoption of connection point designations `[core]`
+- `DEV-037` Graphical and external components and connections `[core]`
+- `DEV-038` Behavior of graphical and external objects `[core]`
+- `DEV-039` Editing device properties dialog `[core]`
+- `DEV-040` Property arrangements `[core]`
+- `DEV-041` Property arrangement configuration dialogs `[core]`
+- `DEV-042` Defining and formatting device tags; Full DT dialog `[core]`
+- `DEV-043` Identifier subclass selection `[ext]`
+- `DEV-044` Assigning a part to a device `[core]`
+- `DEV-045` Exchanging devices (swap DTs) `[core]`
+- `DEV-046` Synchronizing function texts `[core]`
+- `DEV-047` Changing the DT globally or per function `[core]`
+- `DEV-048` Cross-referencing by unified DT `[core]`
+- `DEV-049` Part properties as QR codes or images on a device `[ext]`
+- `DEV-050` Function category tab fields `[core]`
+- `DEV-051` Symbol / function data tab `[core]`
+- `DEV-052` Format tab for graphical elements `[core]`
+- `DEV-053` Display tab for devices `[core]`
+- `DEV-054` Placed property: format, text box and alignment box `[core]`
+- `DEV-055` Placed property: value, unit and zero display `[core]`
+- `DEV-056` Placed property: position, docking and path coordinates `[core]`
+- `DEV-057` Contact image display settings `[core]`
+- `DEV-058` 3D part placement format and mounting panel dimension `[ext]`
+- `DEV-059` Project settings: device tag handling `[core]`
+- `DEV-060` Project settings: device synchronization and insertion `[core]`
+- `DEV-061` User settings for devices `[core]`
+- `DEV-062` Change protection `[core]`
+- `DEV-063` Device protection `[core]`
+- `DEV-064` Using protected devices `[core]`
+- `DEV-065` Managing unplaced auxiliary functions at the main function `[core]`
+- `DEV-066` Applying and removing device protection `[core]`
+- `DEV-067` Manual change protection and the protection dialog `[core]`
+- `DEV-068` DT syntax check: configuration and checking `[core]`
+- `DEV-069` DT syntax error dialog `[core]`
+
+## [Cross-references, Boxes, Find/Replace, Block and Table Editing, Properties, Global Editing](06-schematic-editing.md)
+
+- `EDT-001` Plot-frame based cross-reference addressing `[core]`
+- `EDT-002` Per-component cross-reference display mode `[core]`
+- `EDT-003` Device cross-references between distributed functions `[core]`
+- `EDT-004` Cross-references between multi-line and single-line representations `[core]`
+- `EDT-005` Pair cross-references `[core]`
+- `EDT-006` Additional representation types for cross-page-type references `[ext]`
+- `EDT-007` Contact image and cross-reference list `[core]`
+- `EDT-008` Interruption point cross-references `[core]`
+- `EDT-009` PLC cross-references `[core]`
+- `EDT-010` Device tag list and mounting panel cross-references `[core]`
+- `EDT-011` Cross-reference prefixes and markers `[core]`
+- `EDT-012` Form-based contact images `[ext]`
+- `EDT-013` Manual cross-references `[core]`
+- `EDT-014` Cross-reference display optimisation `[core]`
+- `EDT-015` Project settings: cross-reference general `[core]`
+- `EDT-016` Project settings: interruption point cross-references `[core]`
+- `EDT-017` Project and component settings: contact image on component / in path `[core]`
+- `EDT-018` Project settings: cross-reference display matrix `[core]`
+- `EDT-019` Procedure: configuring display and contact image `[core]`
+- `EDT-020` Device box purposes `[core]`
+- `EDT-021` Device box membership and DT adoption `[core]`
+- `EDT-022` Device box nesting `[core]`
+- `EDT-023` Device connection point DT entry `[core]`
+- `EDT-024` Inserting device boxes `[core]`
+- `EDT-025` Inserting and editing device connection points `[core]`
+- `EDT-026` Polygonal boxes `[core]`
+- `EDT-027` Device box / container properties tab `[core]`
+- `EDT-028` Structure boxes `[core]`
+- `EDT-029` Adding structure boxes `[core]`
+- `EDT-030` Nested structure boxes `[ext]`
+- `EDT-031` Structure box identifier tab `[core]`
+- `EDT-032` Search scope and terms `[core]`
+- `EDT-033` DT search with structure `[core]`
+- `EDT-034` Placeholders `[core]`
+- `EDT-035` Find dialog `[core]`
+- `EDT-036` Result lists and Go-to list `[core]`
+- `EDT-037` Result entry content and ordering `[core]`
+- `EDT-038` Navigation commands and report jumps `[core]`
+- `EDT-039` Search results dialog menu `[core]`
+- `EDT-040` Replace `[core]`
+- `EDT-041` Editing search entries `[core]`
+- `EDT-042` Block editing principle `[core]`
+- `EDT-043` Selecting objects for block editing `[core]`
+- `EDT-044` Block editing of parts data `[ext]`
+- `EDT-045` Table editing `[core]`
+- `EDT-046` DT subdivision `[core]`
+- `EDT-047` Table editing scheme settings `[core]`
+- `EDT-048` Block property concept `[core]`
+- `EDT-049` Predefinition of block formats and replacement texts `[core]`
+- `EDT-050` Defining and displaying block properties `[core]`
+- `EDT-051` Format editor dialog `[core]`
+- `EDT-052` Per-property format options `[core]`
+- `EDT-053` Separator and comment format elements `[core]`
+- `EDT-054` User-defined properties `[core]`
+- `EDT-055` Supplementary fields `[core]`
+- `EDT-056` Creating user-defined properties `[core]`
+- `EDT-057` Configure properties dialog `[core]`
+- `EDT-058` Deleting user-defined properties `[core]`
+- `EDT-059` Properties (global) mode `[core]`
+- `EDT-060` Representation precedence and propagation `[core]`
+- `EDT-061` Global editing on report pages `[core]`
+- `EDT-062` Correct and convert main functions `[core]`
+- `EDT-063` Synchronizing distributed functions and connections `[core]`
+
+## [Connection Symbols, Connections, Nets, Potentials and Signals](07-connections.md)
+
+- `CON-001` Autoconnecting and autoconnect lines `[core]`
+- `CON-002` Connection symbol categories and library `[core]`
+- `CON-003` Target tracking rules `[core]`
+- `CON-004` T-node symbol `[core]`
+- `CON-005` Double junction symbol `[core]`
+- `CON-006` Jumper symbol `[core]`
+- `CON-007` Inserting, exchanging and varying connection symbols `[core]`
+- `CON-008` Break points (interrupting connections) `[core]`
+- `CON-009` User settings for drawing connection symbols `[core]`
+- `CON-010` Project display setting for connection junctions `[core]`
+- `CON-011` Dynamic connection symbols `[core]`
+- `CON-012` Busbars `[core]`
+- `CON-013` Connection splicers and line connectors `[core]`
+- `CON-014` Current transformer with mechanical feedthrough `[ext]`
+- `CON-015` Bundle connection points `[ext]`
+- `CON-016` Interruption points and cross-references `[core]`
+- `CON-017` Inserting and editing interruption points `[core]`
+- `CON-018` Default positions for interruption point description `[core]`
+- `CON-019` Place-existing-interruption-point dialog `[core]`
+- `CON-020` Interruption points navigator `[core]`
+- `CON-021` Sort interruption points `[core]`
+- `CON-022` Place device / Insert device option dialogs `[core]`
+- `CON-023` Connection model, creation and sources of definition `[core]`
+- `CON-024` Determining source and target `[core]`
+- `CON-025` Exchange source and target `[core]`
+- `CON-026` Connection definition points (concept) `[core]`
+- `CON-027` Drawing and editing connection definition points `[core]`
+- `CON-028` Connection property inheritance `[core]`
+- `CON-029` Fixed connection attributes and administration type `[core]`
+- `CON-030` Multilingual connection colors `[core]`
+- `CON-031` Units for lengths and cross-sections `[core]`
+- `CON-032` Cross-section / diameter table `[core]`
+- `CON-033` Unplaced connections `[core]`
+- `CON-034` Using existing connections `[core]`
+- `CON-035` Placing connections and removing placements `[core]`
+- `CON-036` Updating connections `[core]`
+- `CON-037` Smart connect `[ext]`
+- `CON-038` Smart connect settings `[ext]`
+- `CON-039` Connections navigator `[core]`
+- `CON-040` Connection property tab `[core]`
+- `CON-041` Connection graphic tab `[core]`
+- `CON-042` Project defaults for connection properties `[core]`
+- `CON-043` General connection project settings `[core]`
+- `CON-044` Default symbols for definition points `[core]`
+- `CON-045` Net-based connections `[ext]`
+- `CON-046` Editing nets `[ext]`
+- `CON-047` Net definition points and net tabs `[ext]`
+- `CON-048` Potentials and signals concept `[core]`
+- `CON-049` Drawing PDPs/PCPs and their tab `[core]`
+- `CON-050` Potential, signal and net tracking `[core]`
+- `CON-051` Potentials navigator `[core]`
+
+## [Cables, Topology Routing Paths and Wire Harnesses](08-cables-topology-harness.md)
+
+- `CAB-001` Cable definition and unplaced predefinition `[core]`
+- `CAB-002` Assignment of connections to a cable `[core]`
+- `CAB-003` Cable definition line geometry and area of influence `[core]`
+- `CAB-004` Distributed display of cables `[core]`
+- `CAB-005` Shields: definition, naming and graphical behavior `[core]`
+- `CAB-006` Display and formatting of cable properties `[core]`
+- `CAB-007` Source and target of a cable `[core]`
+- `CAB-008` Page-oriented determination of source and target `[core]`
+- `CAB-009` Source and target of cable connections `[core]`
+- `CAB-010` Sorting of cable connections `[core]`
+- `CAB-011` Spare cable connections and connecting missing connections `[core]`
+- `CAB-012` Inserting a cable as a device `[core]`
+- `CAB-013` Standard cable `[core]`
+- `CAB-014` Defining cables and cable connections manually `[core]`
+- `CAB-015` Reusing existing cables, connections and shields `[core]`
+- `CAB-016` Prefabricated cables `[ext]`
+- `CAB-017` Automatic cable generation `[core]`
+- `CAB-018` Deleting automatically generated cables `[core]`
+- `CAB-019` Project settings for cables `[core]`
+- `CAB-020` Schemes for automatic cable processing `[core]`
+- `CAB-021` Cable numbering scheme: format and sequence `[core]`
+- `CAB-022` Number cables command and preview `[core]`
+- `CAB-023` Generate cables dialog `[core]`
+- `CAB-024` Cable part selection: manual and automatic `[core]`
+- `CAB-025` Automatic cable selection scheme `[core]`
+- `CAB-026` Manual assignment of cable connections to part connections `[core]`
+- `CAB-027` Automatic assignment of cable connections `[core]`
+- `CAB-028` Edit cable dialog `[core]`
+- `CAB-029` Cable navigator `[core]`
+- `CAB-030` Cable and shield property tabs `[core]`
+- `CAB-031` Adding up cable lengths `[core]`
+- `CAB-032` Cable parts in reports `[core]`
+- `CAB-033` Cable assignment diagrams `[ext]`
+- `CAB-040` Topology concept and pages `[core]`
+- `CAB-041` Routing paths `[core]`
+- `CAB-042` Routing points and structure routing points `[core]`
+- `CAB-043` Topology functions and their special cases `[core]`
+- `CAB-044` Inserting topology functions `[core]`
+- `CAB-045` Routing connections: concept, rules and properties `[core]`
+- `CAB-046` Routing procedure and route command `[core]`
+- `CAB-047` Height differences and partial routing paths `[core]`
+- `CAB-048` Routing path type `[core]`
+- `CAB-049` Connection length determination and cable routing `[core]`
+- `CAB-050` Order length of routing path material `[ext]`
+- `CAB-051` Connection point patterns for routing `[core]`
+- `CAB-052` Connection splicers in topology `[ext]`
+- `CAB-053` Inserting routing points and routing paths `[core]`
+- `CAB-054` Connection filters for routing paths `[core]`
+- `CAB-055` Routing between identification structures `[ext]`
+- `CAB-056` Changing a route `[core]`
+- `CAB-057` Fill capacity `[ext]`
+- `CAB-058` Topology navigator `[core]`
+- `CAB-059` Routing path / routing point properties tab `[core]`
+- `CAB-060` Connection point pattern tab (topology) `[core]`
+- `CAB-061` Connected structures tab `[ext]`
+- `CAB-062` Cables / connections dialog for a routing path `[core]`
+- `CAB-063` Generate topology functions dialog `[ext]`
+- `CAB-070` Wire harness and cable unit management `[ext]`
+- `CAB-071` Insert wire harness / cable unit definitions `[ext]`
+- `CAB-072` Wire harness data import `[ext]`
+- `CAB-073` Synchronize wire harness data dialog `[ext]`
+- `CAB-074` Wire harness data export `[ext]`
+- `CAB-075` Wire harness navigator and property tabs `[ext]`
+
+## [Macros, Placeholder Objects and Project Options](09-macros-options.md)
+
+- `MAC-001` Macro kinds, files and variants `[core]`
+- `MAC-002` Macro projects `[core]`
+- `MAC-003` Macro box principle and type of usage `[core]`
+- `MAC-004` Inserting macro boxes with macros and protected groups `[core]`
+- `MAC-005` Macro box tab `[core]`
+- `MAC-006` Macro box Settings tab and handle `[core]`
+- `MAC-007` Macro definition tab (one box, many macros) `[core]`
+- `MAC-008` Automatic macro generation `[core]`
+- `MAC-009` Macro box context actions `[core]`
+- `MAC-010` Update macros and exchange macro variant `[core]`
+- `MAC-011` Macro navigator `[core]`
+- `MAC-012` Standard-aware schematic macros `[core]`
+- `MAC-013` Creating macros manually (Save as) `[core]`
+- `MAC-014` Parts data assignment for macros `[core]`
+- `MAC-015` Inserting macros `[core]`
+- `MAC-016` Macros from DXF / DWG `[ext]`
+- `MAC-017` Placeholder object model and variable syntax `[core]`
+- `MAC-018` Creating placeholder objects `[core]`
+- `MAC-019` Placeholder object tab: Assignment and Values `[core]`
+- `MAC-020` Extending placeholder objects `[core]`
+- `MAC-021` Assigning and selecting value sets `[core]`
+- `MAC-022` Placeholder Settings tab `[ext]`
+- `MAC-023` Placeholder objects navigator and reporting `[core]`
+- `MAC-024` User settings for macros `[core]`
+- `MAC-025` Clipboard behaviour and display settings `[core]`
+- `MAC-026` Project options model `[core]`
+- `MAC-027` Managing groups and options `[core]`
+- `MAC-028` Sections `[core]`
+- `MAC-029` Toggling, transparency and search `[core]`
+- `MAC-030` Project options navigator `[core]`
+- `MAC-031` Reporting on project options `[core]`
+
+## [Numbering of Connections and Devices](10-numbering.md)
+
+- `NUM-001` Connection numbering: capabilities and process `[core]`
+- `NUM-002` Connection groups, extent and subcounter scope `[core]`
+- `NUM-003` Sensor/actuator search for PLC-attached connections `[core]`
+- `NUM-004` Connection definition point placement rules `[core]`
+- `NUM-005` Connection numbering schemes and settings dialog `[core]`
+- `NUM-006` Filter tab `[core]`
+- `NUM-007` Placement tab `[core]`
+- `NUM-008` Designation tab and numbering order `[core]`
+- `NUM-009` Display tab `[core]`
+- `NUM-010` Format groups: create, edit, delete `[core]`
+- `NUM-011` Connection format sub-dialogs: properties, page/column/row, separator `[core]`
+- `NUM-012` Connection counter and subcounter element `[core]`
+- `NUM-013` Counter reset range `[core]`
+- `NUM-014` Net extension (connection numbering and PLC-data numbering) `[core]`
+- `NUM-015` Place connection definition points command `[core]`
+- `NUM-016` Designate connections command `[core]`
+- `NUM-017` Preview of connection numbering result `[core]`
+- `NUM-018` Align and format connection designations `[core]`
+- `NUM-019` Delete connection designations `[core]`
+- `NUM-020` Online device numbering: purpose and behavior with functions `[core]`
+- `NUM-021` Online numbering format rules `[core]`
+- `NUM-022` Online numbering settings `[core]`
+- `NUM-023` Online numbering formats dialog `[core]`
+- `NUM-024` DT format dialog and element sub-dialogs `[core]`
+- `NUM-025` Preceding sign display setting `[core]`
+- `NUM-026` Automatic numbering of new devices and devices without DT `[core]`
+- `NUM-027` Macros, copy, cut and paste numbering `[core]`
+- `NUM-028` Insertion mode dialog `[core]`
+- `NUM-029` Excluding device groups from online numbering `[core]`
+- `NUM-030` Connection point designation and description sets `[core]`
+- `NUM-031` Identifier sets and identifier dialog `[core]`
+- `NUM-032` Identifier subclasses `[ext]`
+- `NUM-033` Offline numbering: purpose and range `[core]`
+- `NUM-034` Offline numbering: affected functions, unplaced and nested devices `[core]`
+- `NUM-035` Offline numbering command and dialog `[core]`
+- `NUM-036` Offline numbering formats `[core]`
+- `NUM-037` Offline numbering preview `[core]`
+- `NUM-038` PLC-data numbering: concept and principle `[ext]`
+- `NUM-039` PLC-data numbering: properties on functions `[ext]`
+- `NUM-040` PLC-data numbering: settings, format groups and extents `[ext]`
+- `NUM-041` PLC-data numbering: element sub-dialogs `[ext]`
+- `NUM-042` Run PLC-data numbering `[ext]`
+
+## [Functions, Device Navigator, Devices, Part Selection and Spare Items](11-functions-part-selection.md)
+
+- `FUN-001` Device, item, function and component structure `[core]`
+- `FUN-002` Function as logical unit; property inheritance `[core]`
+- `FUN-003` Use existing function `[core]`
+- `FUN-004` Function definition properties and general definitions `[core]`
+- `FUN-005` Inserting functions `[core]`
+- `FUN-006` Changing function properties and connection-point texts `[core]`
+- `FUN-007` Connection point logic dialog `[core]`
+- `FUN-008` Connection point reference syntax `[core]`
+- `FUN-009` Symbol-to-function connection point assignment `[core]`
+- `FUN-010` Swapping function definitions `[core]`
+- `FUN-011` Swapping symbols `[core]`
+- `FUN-012` Function definitions dialog `[core]`
+- `FUN-013` Device navigator view `[core]`
+- `FUN-014` Device navigator context actions `[core]`
+- `FUN-015` Mechanical devices in navigators `[ext]`
+- `FUN-016` Assign function data to components `[core]`
+- `FUN-017` Creating unplaced functions and numbering-pattern generation `[core]`
+- `FUN-018` Graphical preview and navigation to placed functions `[core]`
+- `FUN-019` Device-oriented versus symbol-oriented working `[core]`
+- `FUN-020` Device definitions, function templates, modules `[core]`
+- `FUN-021` Device groups `[ext]`
+- `FUN-022` Device list (planning list) `[core]`
+- `FUN-023` Device list dialog `[core]`
+- `FUN-024` Device list entry properties `[core]`
+- `FUN-025` Inserting and placing devices: concepts `[core]`
+- `FUN-026` Device insertion procedure `[core]`
+- `FUN-027` Insert-device user procedure `[core]`
+- `FUN-028` Placing procedure for existing functions `[core]`
+- `FUN-029` Placing from navigators; deleting a placement `[core]`
+- `FUN-030` Delete behavior `[core]`
+- `FUN-031` Copy behavior `[core]`
+- `FUN-032` Plug and channel designation transfer `[core]`
+- `FUN-033` Part and device selection: overview and data sources `[core]`
+- `FUN-034` Parts storage, limits and update flows `[core]`
+- `FUN-035` Part selection from properties dialog `[core]`
+- `FUN-036` Part selection from navigators and the device list `[core]`
+- `FUN-037` Device selection procedure `[core]`
+- `FUN-038` Part-to-device assignment patterns, modules `[core]`
+- `FUN-039` Device selection dialog `[core]`
+- `FUN-040` Device selection settings `[core]`
+- `FUN-041` Device selection automatic filter `[core]`
+- `FUN-042` Filters, search and parts preselection `[core]`
+- `FUN-043` Transferred part data `[core]`
+- `FUN-044` Part reference data, deleting parts at a function `[core]`
+- `FUN-045` Synchronization of parts and part comparison `[core]`
+- `FUN-046` Generate part from schematic data `[core]`
+- `FUN-047` Delete stored part properties `[core]`
+- `FUN-048` Part definition point `[core]`
+- `FUN-049` Part selection dialog `[core]`
+- `FUN-050` Conflict dialog `[core]`
+- `FUN-051` Parts tab of a main function `[core]`
+- `FUN-052` Parts user settings and data sources `[core]`
+- `FUN-053` Spare items and function pools `[core]`
+- `FUN-054` Function template matching rules `[core]`
+- `FUN-055` Return placement (delete placement) `[core]`
+
+## [Structure Identifiers, Layers, Bills of Materials and Revision Control](12-project-data.md)
+
+- `PDAT-001` Identifier blocks and page/device hierarchy `[core]`
+- `PDAT-002` Structure identifier database and ordering `[core]`
+- `PDAT-003` Structure identifier management editor `[core]`
+- `PDAT-004` Create identifiers in the editor `[core]`
+- `PDAT-005` Implicit identifier creation during page, device and macro work `[core]`
+- `PDAT-006` Move identifiers `[core]`
+- `PDAT-007` Rename identifiers and sub-identifiers `[core]`
+- `PDAT-008` Merge identifiers `[core]`
+- `PDAT-009` Find and replace in identifiers `[core]`
+- `PDAT-010` Usage check, deletion and clean-up of identifiers `[core]`
+- `PDAT-011` Device tag syntax check `[core]`
+- `PDAT-012` Committing identifier changes `[core]`
+- `PDAT-013` Identifier picker dialog and filters `[core]`
+- `PDAT-014` Layer model and visibility rules `[core]`
+- `PDAT-015` Layer names, descriptions and tree `[core]`
+- `PDAT-016` Layer properties table `[core]`
+- `PDAT-017` Create, delete and rename layers `[core]`
+- `PDAT-018` Change layer assignment `[core]`
+- `PDAT-019` Find objects by layer `[core]`
+- `PDAT-020` Layer configuration export and import `[core]`
+- `PDAT-021` Layer selection dialog for objects `[core]`
+- `PDAT-022` Layer mapping for DXF and DWG `[core]`
+- `PDAT-023` Bill of materials navigator `[core]`
+- `PDAT-024` Bill of materials groups `[core]`
+- `PDAT-025` Part references from panel layout `[core]`
+- `PDAT-026` Editing parts in the navigator `[core]`
+- `PDAT-027` Add parts and project parts `[core]`
+- `PDAT-028` Place, exchange and update parts `[core]`
+- `PDAT-029` Bill of materials settings `[core]`
+- `PDAT-030` Parts on connections `[core]`
+- `PDAT-031` Renumbering item numbers `[core]`
+- `PDAT-032` Bill of materials export and import `[core]`
+- `PDAT-033` Export field catalog `[core]`
+- `PDAT-034` Further navigator commands `[core]`
+- `PDAT-035` Revision control concepts and project states `[core]`
+- `PDAT-036` Draft marking and revision data on pages `[core]`
+- `PDAT-037` Generate revision `[core]`
+- `PDAT-038` Complete pages `[core]`
+- `PDAT-039` Complete project or defined working section `[core]`
+- `PDAT-040` Revisioning defined working sections `[core]`
+- `PDAT-041` Reference projects `[core]`
+- `PDAT-042` Compare properties of projects `[core]`
+- `PDAT-043` Comparison settings schemes `[core]`
+- `PDAT-044` Alternative identification `[core]`
+- `PDAT-045` Structure identifier replacement scheme `[core]`
+- `PDAT-046` Comparison results dialog `[core]`
+- `PDAT-047` Revision marker display `[core]`
+- `PDAT-048` Revision marker appearance settings `[core]`
+- `PDAT-049` Deletion markers and deleted pages `[core]`
+- `PDAT-050` Delete revisions and restore markers `[core]`
+- `PDAT-051` Write protection removal `[core]`
+- `PDAT-052` Change tracking project settings `[core]`
+- `PDAT-053` Property comparison project settings `[core]`
+- `PDAT-054` Revision index numbering scheme `[core]`
+- `PDAT-055` Edit revision data and merge revisions `[core]`
+- `PDAT-056` Revision overview output `[core]`
+
+## [Master Data, Symbol Editor, Forms, Plot Frames and Outline Editor](13-master-data-forms.md)
+
+- `MD-001` Master data categories and storage model `[core]`
+- `MD-002` Project master data synchronization settings `[core]`
+- `MD-003` Directory settings and schemes `[core]`
+- `MD-004` Cloud master data exchange `[later]`
+- `MD-005` Preview images for master data `[ext]`
+- `MD-006` Cloud master data synchronization dialog `[later]`
+- `MD-007` System master data synchronization dialog `[core]`
+- `MD-008` Parts data synchronization `[core]`
+- `MD-009` Project master data synchronization commands `[core]`
+- `MD-010` Macro master data handling `[core]`
+- `MD-011` Form settings in output-to-pages `[core]`
+- `MD-012` Project-level management settings: macros standard `[core]`
+- `MD-013` Project symbol library settings `[core]`
+- `MD-014` Symbol editor concept and prerequisites `[core]`
+- `MD-015` Symbol library lifecycle: create, open, close, reorganize `[core]`
+- `MD-016` Symbol library properties, import/export, documentation, scaling `[core]`
+- `MD-017` Opening, selecting and filtering symbols `[core]`
+- `MD-018` Creating symbols and symbol properties `[core]`
+- `MD-019` Symbol variants `[core]`
+- `MD-020` Symbol connection points `[core]`
+- `MD-021` Property placement, arrangements and contact image in symbols `[core]`
+- `MD-022` Importing, exporting and copying symbols `[core]`
+- `MD-023` Scaling symbol content `[core]`
+- `MD-024` Symbol checking `[core]`
+- `MD-025` Form and plot frame editor concept `[core]`
+- `MD-026` Placeholder texts and special texts: categories `[core]`
+- `MD-027` Next forms `[core]`
+- `MD-028` Dynamic forms and dynamic areas `[core]`
+- `MD-029` Conditional forms `[ext]`
+- `MD-030` Reporting direction of forms `[core]`
+- `MD-031` Cable assignment diagram forms `[core]`
+- `MD-032` Terminal and plug diagram forms: cable charts `[core]`
+- `MD-033` Connection diagram forms `[core]`
+- `MD-034` GOST-compliant path numbering `[ext]`
+- `MD-035` Creating, editing and copying forms `[core]`
+- `MD-036` Placeholder texts: inserting, editing and selection `[core]`
+- `MD-037` Special texts in forms and plot frames `[core]`
+- `MD-038` Form properties dialog and automatic form behaviours `[core]`
+- `MD-039` Placing dynamic areas and assigning objects `[core]`
+- `MD-041` Graphic assignments and inserting form graphics `[core]`
+- `MD-043` Summarized parts lists in forms `[core]`
+- `MD-044` Checking forms and editor display aids `[core]`
+- `MD-046` Plot frames: create, edit, properties, copy `[core]`
+- `MD-047` Plot frame path numbering and designations `[core]`
+- `MD-048` Documenting forms and plot frames `[ext]`
+- `MD-040` Insertion point of next form dialog `[core]`
+- `MD-042` Conditional areas and conditional forms: dialogs `[ext]`
+- `MD-045` Form graphics functions: generated graphics, text and alignment boxes, forks, cable lines `[core]`
+- `MD-049` Placeholder summation, combination and repetition options `[core]`
+- `MD-050` Dynamic area placeholder tab: distribution modes `[core]`
+- `MD-051` Combine properties in a line `[core]`
+- `MD-052` Connections property for cable diagram forms `[ext]`
+- `MD-053` Property formatting dialog and format elements `[core]`
+- `MD-054` Outline editor concept and outline types `[ext]`
+- `MD-055` Outline origin and outline definition points `[ext]`
+- `MD-056` Creating, copying and transforming outlines `[ext]`
+- `MD-057` Wiring comb cut-outs `[ext]`
+- `MD-058` NC outline records `[ext]`
+- `MD-059` Outline checking and cleanup `[ext]`
+
+## [Parts Management, ECLASS Import and Rights Management](14-parts-rights.md)
+
+- `PART-001` Two-level parts database with project-local copy `[core]`
+- `PART-002` Database source selection and settings dialog `[core]`
+- `PART-003` SQL Server database connection and creation `[ext]`
+- `PART-004` Parts editor main window `[core]`
+- `PART-005` Popup menu and Extras menu of the parts editor `[core]`
+- `PART-006` Tree configuration `[core]`
+- `PART-007` Filtering, quick input and search in parts editor `[core]`
+- `PART-008` Creating parts and variants `[core]`
+- `PART-009` Copy parts and paste data `[core]`
+- `PART-010` Properties tab and property views `[core]`
+- `PART-011` Part properties: General level `[core]`
+- `PART-012` ERP/PDM numbers `[core]`
+- `PART-013` Part properties: data, attributes, documents, trades `[core]`
+- `PART-014` Part properties: macros `[core]`
+- `PART-015` Part properties: mounting data `[core]`
+- `PART-016` Part properties: prices, units, barcodes, technical, busbar, certification `[core]`
+- `PART-017` Overview tab `[core]`
+- `PART-018` Info tab and check-run messages tab `[core]`
+- `PART-019` Running checks on part master data `[core]`
+- `PART-020` User-defined properties on parts `[core]`
+- `PART-021` Function templates `[core]`
+- `PART-022` Accessories, accessory lists and accessory placement `[core]`
+- `PART-023` Assemblies `[core]`
+- `PART-024` Modules `[core]`
+- `PART-025` Breaking up modules and assemblies `[core]`
+- `PART-026` Supplemental parts `[ext]`
+- `PART-027` Drilling patterns and manufacturing tab `[ext]`
+- `PART-028` Connection point patterns `[core]`
+- `PART-029` Connection category list `[core]`
+- `PART-030` Safety-related values and use cases `[ext]`
+- `PART-031` Mechanics-specific part tabs `[ext]`
+- `PART-032` Part comparison `[core]`
+- `PART-033` Property write protection `[core]`
+- `PART-034` Parts pre-filtering `[core]`
+- `PART-035` Multilingual part data and translation `[core]`
+- `PART-036` Export and import of parts data `[core]`
+- `PART-037` Select trade on placing fluid parts `[ext]`
+- `PART-038` Cloud-hosted parts database `[later]`
+- `PART-039` ECLASS (BMEcat) import `[ext]`
+- `PART-040` Rights management operating modes `[core]`
+- `PART-041` Rights database storage and availability `[core]`
+- `PART-042` User and team management `[core]`
+- `PART-043` Permission groups and rights tree `[core]`
+
+## [Check Runs, Message Management, Reports and Manufacturing/Labeling Export](15-checks-reports.md)
+
+- `RPT-001` Message numbering, classes and categories `[core]`
+- `RPT-002` Check scheme and Messages-and-checks settings `[core]`
+- `RPT-003` Project setting: message management `[core]`
+- `RPT-004` Types of check `[core]`
+- `RPT-005` Run check dialog and offline project check `[core]`
+- `RPT-006` Online checking `[core]`
+- `RPT-007` Message management dialog `[core]`
+- `RPT-008` Message dialog actions `[core]`
+- `RPT-009` Completed flag and re-check of completed messages `[core]`
+- `RPT-010` Message filter dialog `[core]`
+- `RPT-011` Selection synchronization limit `[core]`
+- `RPT-012` Message text shown in the graphical editor `[ext]`
+- `RPT-013` Part master data checks `[ext]`
+- `RPT-014` System messages log `[core]`
+- `RPT-015` Report types and behaviors `[core]`
+- `RPT-016` Report type content definitions `[core]`
+- `RPT-017` Output formats: report pages and embedded reports `[core]`
+- `RPT-018` Report page sorting and blocks `[core]`
+- `RPT-019` Start page of report block `[core]`
+- `RPT-020` Output-to-pages settings `[core]`
+- `RPT-021` Display / output settings `[core]`
+- `RPT-022` Reports dialog: Reports tab `[core]`
+- `RPT-023` Select report dialog `[core]`
+- `RPT-024` Report settings: filter, sorting, page break and form override `[core]`
+- `RPT-025` Sorting, page-break and numbering schemes `[core]`
+- `RPT-026` Manual selection and mounting-panel selection `[core]`
+- `RPT-027` Creating reports without a template `[core]`
+- `RPT-028` Forms assignment and deviating forms `[core]`
+- `RPT-029` Report templates `[core]`
+- `RPT-030` Conditional reports `[ext]`
+- `RPT-031` Template export and import `[core]`
+- `RPT-032` Generate project reports, update and automatic update `[core]`
+- `RPT-033` Freezing, deleting and frozen-page filters `[core]`
+- `RPT-034` Source projects and report projects `[ext]`
+- `RPT-035` Complex devices in reports `[ext]`
+- `RPT-036` Manufacturing data export / labeling overview and schemes `[core]`
+- `RPT-037` Export file structure and format elements `[core]`
+- `RPT-038` Header, footer and label tabs `[core]`
+- `RPT-039` Property element and separator dialogs `[core]`
+- `RPT-040` Calculation format element `[core]`
+- `RPT-041` Export file settings (file tab, text, spreadsheet, XML) `[core]`
+- `RPT-042` Spreadsheet templates `[core]`
+- `RPT-043` Parts settings tab of the scheme `[core]`
+- `RPT-044` Export dialog (run) `[core]`
+- `RPT-045` Wire-fabrication label format dialog `[later]`
+
+## [Dictionaries, Translation and Change of Standard](16-translation-standards.md)
+
+- `TRN-001` Dictionary storage, creation and selection `[core]`
+- `TRN-002` Dictionary languages `[core]`
+- `TRN-003` Keyword structure and case rules `[core]`
+- `TRN-004` Placeholders in keywords `[core]`
+- `TRN-005` End-of-sentence and reserved character handling `[core]`
+- `TRN-006` Segmentation modes `[core]`
+- `TRN-007` Number handling `[core]`
+- `TRN-008` Keyword editor (Edit words / Select words) `[core]`
+- `TRN-009` Separator suggestions `[core]`
+- `TRN-010` Do-not-translate word list `[core]`
+- `TRN-011` AutoCorrect list `[core]`
+- `TRN-012` Import project texts into dictionary `[core]`
+- `TRN-013` Import parts texts into dictionary `[core]`
+- `TRN-014` Dictionary import, export and missing-word lists `[core]`
+- `TRN-015` Language selection dialog `[core]`
+- `TRN-016` Automatic and manual translation, multilingual fields `[core]`
+- `TRN-017` Project translation settings: languages and behaviour `[core]`
+- `TRN-018` Display languages and missing-translation marker `[core]`
+- `TRN-019` Letter-case output mode `[core]`
+- `TRN-020` Text-based line breaks `[core]`
+- `TRN-021` User dictionary settings `[core]`
+- `TRN-022` Project-independent translation settings `[core]`
+- `TRN-023` Translation extent `[core]`
+- `TRN-024` Translatable page types `[core]`
+- `TRN-025` Parts-management translatable properties `[core]`
+- `TRN-026` Translate on input and test input `[core]`
+- `TRN-027` Found-words (ambiguity) dialog `[core]`
+- `TRN-028` Multilingual input and Translate dialog `[core]`
+- `TRN-029` Remove translation `[core]`
+- `TRN-030` Translation fonts `[core]`
+- `TRN-031` Change-of-standard overview `[core]`
+- `TRN-032` Wizard step Project `[core]`
+- `TRN-033` Wizard step Rotation/flipping and basic project `[core]`
+- `TRN-034` Master-data replacement `[core]`
+- `TRN-035` Symbol exchange rules `[core]`
+- `TRN-036` Symbols step and assignment scheme editor `[core]`
+- `TRN-037` Structure step `[core]`
+- `TRN-038` Numbering step and persisted assignments `[core]`
+
+## [Automated Processing, Command Line, Scripts and Actions Catalog](17-automation-actions.md)
+
+- `AUTO-001` Automated processing overview `[core]`
+- `AUTO-002` Catalog of automatable actions `[core]`
+- `AUTO-003` Creating and editing schemes `[core]`
+- `AUTO-004` Dialog "Settings: Automated processing" `[core]`
+- `AUTO-005` Running a scheme on the current project `[core]`
+- `AUTO-006` Running a scheme on multiple projects `[core]`
+- `AUTO-007` Automated action "Back up data" settings `[core]`
+- `AUTO-008` Command-line invocation `[core]`
+- `AUTO-009` General command-line parameters `[core]`
+- `AUTO-010` Scripting facility overview `[core]`
+- `AUTO-011` Simple script structure and parameters `[core]`
+- `AUTO-012` Scripts that call actions `[core]`
+- `AUTO-013` Scripts for settings `[core]`
+- `AUTO-014` Script attributes `[core]`
+- `AUTO-015` Scripts that declare new actions `[core]`
+- `AUTO-016` Run, load and unload scripts `[core]`
+- `AUTO-017` Actions concept and channel matrix `[core]`
+- `AUTO-018` Project selection, page selection and wrapper actions `[core]`
+- `AUTO-019` Action `backup `[core]`
+- `AUTO-020` Action `restore `[core]`
+- `AUTO-021` Action `check `[core]`
+- `AUTO-022` Layer actions `changelayer` and `GraphicalLayerTable `[core]`
+- `AUTO-023` Project maintenance actions `[core]`
+- `AUTO-024` Action `projectmanagement` and project maintenance `[core]`
+- `AUTO-025` Project upgrade and template conversion actions `[core]`
+- `AUTO-026` Action `SetProjectLanguage `[core]`
+- `AUTO-027` Action `export` (project/page export formats) `[core]`
+- `AUTO-028` Action `exportToGraphics `[core]`
+- `AUTO-029` Action `export3D` and `import3d `[core]`
+- `AUTO-030` Action `import `[core]`
+- `AUTO-031` Action `devicelist `[core]`
+- `AUTO-032` Action `partslist `[core]`
+- `AUTO-033` Action `partsmanagementapi `[core]`
+- `AUTO-034` Action `plcservice `[ext]`
+- `AUTO-035` Manufacturing exports: `ExportNCData`, `exportProductionWiring`, `label `[core]`
+- `AUTO-036` Enclosure and wiring helpers `[ext]`
+- `AUTO-037` Action `generate` (connections/cables) `[core]`
+- `AUTO-038` Action `reports `[core]`
+- `AUTO-039` Action `Renumber `[core]`
+- `AUTO-040` Action `translate `[core]`
+- `AUTO-041` Action `search `[core]`
+- `AUTO-042` Topology and routing actions `[core]`
+- `AUTO-043` Net-point cleanup and connection correction actions `[core]`
+- `AUTO-044` Macro-related actions `[core]`
+- `AUTO-045` Model views and preview actions `[ext]`
+- `AUTO-046` External-editing exports and import `[core]`
+- `AUTO-047` Property get/set actions `[core]`
+- `AUTO-048` Selection-set action and part selection result action `[core]`
+- `AUTO-049` Settings actions `[core]`
+- `AUTO-050` Ribbon import/export, workspace and editor-state actions `[core]`
+- `AUTO-051` Editing interaction action `[core]`
+- `AUTO-052` Insertion actions `[core]`
+- `AUTO-053` Parts-management environment and device-selection actions `[ext]`
+- `AUTO-054` User-defined property and property-editor actions `[core]`
+- `AUTO-055` Script, module and add-on registration actions `[core]`
+- `AUTO-056` Action `print `[core]`
+
+## [Terminals and Plugs](18-terminals-plugs.md)
+
+- `TRM-001` Terminal capability overview and limits `[core]`
+- `TRM-002` Terminal strip definition and strip-level report settings `[core]`
+- `TRM-003` Terminal management properties `[core]`
+- `TRM-004` Device position and sort code `[core]`
+- `TRM-005` Main terminals and independent areas `[core]`
+- `TRM-006` Function template assignment and legacy strip structure `[core]`
+- `TRM-007` Multi-level terminals `[core]`
+- `TRM-008` Multi-level terminal numbering rules `[core]`
+- `TRM-009` Potential terminals `[core]`
+- `TRM-010` Terminal accessories `[core]`
+- `TRM-011` Jumper types and defaults `[core]`
+- `TRM-012` Automatic and manual saddle jumpers `[core]`
+- `TRM-013` Saddle jumper slots `[core]`
+- `TRM-014` Switching jumpers and isolating terminals `[core]`
+- `TRM-015` Rules for automatic jumper creation `[core]`
+- `TRM-016` Connection point-specific terminal reports `[core]`
+- `TRM-017` Distributed terminals concept `[core]`
+- `TRM-018` Distributed potential terminals and variable terminals `[core]`
+- `TRM-019` Jumper generation for distributed terminals `[core]`
+- `TRM-020` Optimize distributed terminals `[core]`
+- `TRM-021` PLC address determination for terminals and pins `[ext]`
+- `TRM-022` Insert terminals and terminal strip definitions on a page `[core]`
+- `TRM-023` Create terminal strips and terminals in navigators `[core]`
+- `TRM-024` Insert distributed terminals `[core]`
+- `TRM-025` Terminal strip definition properties tab `[core]`
+- `TRM-026` Terminal properties tab `[core]`
+- `TRM-027` Connections tab for terminals `[core]`
+- `TRM-028` Terminal strips navigator `[core]`
+- `TRM-029` Edit terminal strip dialog: table and columns `[core]`
+- `TRM-030` Edit terminal strip dialog: toolbar and commands `[core]`
+- `TRM-031` Alignable accessory workflow `[core]`
+- `TRM-032` Sorting and moving terminals `[core]`
+- `TRM-033` Generate terminals (devices) dialog `[core]`
+- `TRM-034` Number terminals and pins dialog `[core]`
+- `TRM-035` Numbering scheme settings `[core]`
+- `TRM-036` Terminal column configuration scheme `[core]`
+- `TRM-037` Plug concepts and variants `[core]`
+- `TRM-038` Plug data editing, counterpart references and parts `[core]`
+- `TRM-039` Insert pins and plug definitions `[core]`
+- `TRM-040` Create plugs, plug definitions and pins in navigator `[core]`
+- `TRM-041` Plug definition properties tab `[core]`
+- `TRM-042` Pin properties tab `[core]`
+- `TRM-043` Plugs navigator `[core]`
+- `TRM-044` Edit plug dialog `[core]`
+- `TRM-045` Sorting pins `[core]`
+
+## [PLC Data, PLC Schematic Generation and Address Formats](19-plc.md)
+
+- `PLC-001` Controller, configuration project, station and CPU structure `[core]`
+- `PLC-002` Network structure and bus-capable devices `[core]`
+- `PLC-003` PLC cards, card power supplies, racks and head stations `[core]`
+- `PLC-004` Drives `[ext]`
+- `PLC-005` PLC I/O connection points `[core]`
+- `PLC-006` Configurable (multifunction) connection points `[core]`
+- `PLC-007` Network / bus cable connection points `[core]`
+- `PLC-008` Channels and deactivated I/O points `[core]`
+- `PLC-009` Channel membership of supply points `[core]`
+- `PLC-010` Editing PLC data in schematic, overview and reports `[core]`
+- `PLC-011` Inserting PLC boxes and connection points `[core]`
+- `PLC-012` Creating, placing and rack-editing PLC objects via navigator `[core]`
+- `PLC-013` Multi-line display of bus ports `[core]`
+- `PLC-014` PLC navigator views `[core]`
+- `PLC-015` PLC navigator dialog and context actions `[core]`
+- `PLC-016` Channel-oriented placement workflow `[core]`
+- `PLC-017` Addressing modes, fixed addresses and address ranges `[core]`
+- `PLC-018` Automatic addressing on insertion `[core]`
+- `PLC-019` Address PLC connection points dialog `[core]`
+- `PLC-020` Reassign PLC addresses (assignment list) `[core]`
+- `PLC-021` Preview of addressing result `[core]`
+- `PLC-022` Generating start addresses of PLC cards `[core]`
+- `PLC-023` PLC subdevices `[ext]`
+- `PLC-024` Symbolic addresses `[core]`
+- `PLC-025` Project PLC settings `[core]`
+- `PLC-026` Re-using unplaced PLC connection points `[core]`
+- `PLC-027` Using and returning existing PLC addresses `[core]`
+- `PLC-028` Move PLC inputs and outputs `[core]`
+- `PLC-029` Assignment list dialog `[core]`
+- `PLC-030` Assignment list import and synchronisation `[core]`
+- `PLC-031` Assignment list export `[core]`
+- `PLC-032` Multi-part and multilingual function texts in lists `[ext]`
+- `PLC-033` Address space assignment export `[ext]`
+- `PLC-034` Edit rack dialog `[core]`
+- `PLC-035` Properties tab: PLC box `[core]`
+- `PLC-036` Properties tab: PLC structure data `[core]`
+- `PLC-037` Properties tab: PLC connection point `[core]`
+- `PLC-038` Properties tab: Bus port `[core]`
+- `PLC-039` PLC configuration data exchange: scope and device identification `[core]`
+- `PLC-040` Preparing and validating an export `[core]`
+- `PLC-041` Export PLC data dialog `[core]`
+- `PLC-042` Import of configuration files: part and designation assignment `[core]`
+- `PLC-043` Import PLC data dialog `[core]`
+- `PLC-044` AutomationML (application recommendation for project configuration) exchange rules `[ext]`
+- `PLC-045` Bus-system property matrix `[ext]`
+- `PLC-046` AutomationML export options dialog `[ext]`
+- `PLC-047` Device-specific configuration values `[ext]`
+- `PLC-048` Pluggable bus ports at the superior device `[ext]`
+- `PLC-049` Device-specific part/exchange data of drives and status `[later]`
+- `PLC-050` PLC schematic generation: overview and principle `[core]`
+- `PLC-051` Macro requirements for schematic generation `[core]`
+- `PLC-052` Behavior when placing PLC macros `[core]`
+- `PLC-053` Generating PLC schematics: procedure `[core]`
+- `PLC-054` Generate PLC schematic dialog `[core]`
+- `PLC-055` Start pages and messages dialogs `[core]`
+- `PLC-056` PLC address formats: concept and counters `[core]`
+- `PLC-057` Defining address formats, counter and separator dialogs `[core]`
+- `PLC-058` Scheme (PLC-specific settings) editor `[core]`
+- `PLC-059` Scheme tab: Addresses `[core]`
+- `PLC-060` Scheme tab: Address formats `[core]`
+- `PLC-061` Scheme tab: Format of assignment list `[core]`
+- `PLC-062` Scheme tab: Format of symbolic address `[core]`
+- `PLC-063` Format elements for assignment list rows and addresses `[core]`
+
+## [Single-line Representation, Fluid Power and Hose Configurator](20-singleline-fluid.md)
+
+- `FLU-001` Single-line representation type and page type `[core]`
+- `FLU-002` Swapping and synchronizing representation types `[core]`
+- `FLU-003` Drawing a simple single-line schematic `[core]`
+- `FLU-004` Plant overviews on single-line pages `[ext]`
+- `FLU-005` Terminals in single-line representation `[core]`
+- `FLU-006` Cables in single-line representation `[core]`
+- `FLU-007` Bundle representation and bundle connection point symbols `[core]`
+- `FLU-008` Bundle across pages via interruption points `[ext]`
+- `FLU-009` Adopting cable connection colors/numbers into bundle designations `[ext]`
+- `FLU-010` Building a bundled cable display `[ext]`
+- `FLU-011` PLC and network structures in single-line representation `[ext]`
+- `FLU-012` Defining multi-line connections on single-line connections `[ext]`
+- `FLU-013` Interconnect devices dialog and procedure `[ext]`
+- `FLU-014` Fluid power capability overview `[ext]`
+- `FLU-015` Fluid page types `[ext]`
+- `FLU-016` Trades and subtrades `[ext]`
+- `FLU-017` Fluid device structure and ISO 1219-2 tags `[ext]`
+- `FLU-018` Fluid DT syntax check `[ext]`
+- `FLU-019` Fluid DT numbering: online `[ext]`
+- `FLU-020` Fluid DT numbering: offline `[ext]`
+- `FLU-021` Selecting the next free circuit or item number `[ext]`
+- `FLU-022` Editing fluid DT components in a table `[ext]`
+- `FLU-023` Device tag text frame `[ext]`
+- `FLU-024` Cross-references to valve actuation `[ext]`
+- `FLU-025` Complex fluid devices: boxes and groups `[ext]`
+- `FLU-026` PLC functions in fluid schematics `[ext]`
+- `FLU-027` Connection point logic of fluid functions `[ext]`
+- `FLU-028` Fluid connections `[ext]`
+- `FLU-029` Default properties of fluid connections `[ext]`
+- `FLU-030` Connection symbols for fluid schematics `[ext]`
+- `FLU-031` Line types, layers and coloring `[ext]`
+- `FLU-032` Conduits, piping and hose line definitions `[ext]`
+- `FLU-033` Conduit / line properties tab and conduit settings `[ext]`
+- `FLU-034` Free routing of fluid connections in the 3D layout `[later]`
+- `FLU-035` Interruption points per ISO 1219-2 `[ext]`
+- `FLU-036` Macros in mixed fluid/electrical projects `[ext]`
+- `FLU-037` Parts management for fluid power `[ext]`
+- `FLU-038` Fluid reports `[ext]`
+- `FLU-039` Piping and tubing lists `[ext]`
+- `FLU-040` Fluid power project checks and connection dimension checks `[ext]`
+- `FLU-041` Hose line configurator: overview and workflow `[ext]`
+- `FLU-042` Reading hose lines in, import and export `[ext]`
+- `FLU-043` Write-back of configuration to the schematic `[ext]`
+- `FLU-044` Hose line configurator with free 3D routing `[later]`
+- `FLU-045` Configure hose lines dialog `[ext]`
+- `FLU-046` Edit hose line dialog `[ext]`
+- `FLU-047` Manufacturer and fitting selection dialogs `[ext]`
+- `FLU-048` Hose line configurator settings and schemes `[ext]`
+- `FLU-049` Type code format dialog `[ext]`
+
+## [3D Mounting Layout, Model Views and Viewer Mode](21-panel-3d-modelviews.md)
+
+- `P3D-001` Layout space entity, coordinate system and deletion `[ext]`
+- `P3D-002` Layout space properties `[ext]`
+- `P3D-003` Layout space navigator (tree and list) `[ext]`
+- `P3D-004` Layout space navigator actions `[ext]`
+- `P3D-005` Logical structure and macro-project hierarchy editing `[ext]`
+- `P3D-006` 3D mounting layout navigator (device list) `[ext]`
+- `P3D-007` Copying layout spaces and Adapt structure `[ext]`
+- `P3D-008` Camera, pan, zoom, rotate, viewpoints and background `[ext]`
+- `P3D-009` Navigation cube `[ext]`
+- `P3D-010` Saved layout space views `[ext]`
+- `P3D-011` Simplified representation and drilling view `[ext]`
+- `P3D-012` Activating mounting surfaces `[ext]`
+- `P3D-013` Placement options `[ext]`
+- `P3D-014` Placing enclosures `[ext]`
+- `P3D-015` Placing mounting panels and free mounting panels `[ext]`
+- `P3D-016` Placing length-variable items `[ext]`
+- `P3D-017` Busbar systems `[ext]`
+- `P3D-018` Placing devices `[ext]`
+- `P3D-019` Cut-outs `[ext]`
+- `P3D-020` Restricted placing areas `[ext]`
+- `P3D-021` Restricted cut-out areas `[ext]`
+- `P3D-022` Duplicate, group and ungroup 3D objects `[ext]`
+- `P3D-023` Rotate around axis `[ext]`
+- `P3D-024` Change length of an object `[ext]`
+- `P3D-025` Fit length-variable items `[ext]`
+- `P3D-026` Unite objects `[ext]`
+- `P3D-027` Mounting surfaces `[ext]`
+- `P3D-028` Handles `[ext]`
+- `P3D-029` Mounting points and mounting lines `[ext]`
+- `P3D-030` Mounting grids `[ext]`
+- `P3D-031` Placement areas `[ext]`
+- `P3D-032` Base points `[ext]`
+- `P3D-033` Mounting aid visibility and device logic overview `[ext]`
+- `P3D-034` Automatic interpretation of enclosure logic `[ext]`
+- `P3D-035` Connection points and connection point pattern on 3D part placements `[ext]`
+- `P3D-036` Grid, align, distribute and line up `[ext]`
+- `P3D-037` Collision check `[ext]`
+- `P3D-038` Mounting clearances `[ext]`
+- `P3D-039` Auxiliary lines `[ext]`
+- `P3D-040` Measuring `[ext]`
+- `P3D-041` Update main elements and update part placement `[ext]`
+- `P3D-042` Exchange parts and exchange mounting surface `[ext]`
+- `P3D-043` Legend items `[ext]`
+- `P3D-044` 3D macros and assemblies `[ext]`
+- `P3D-045` Part placement (3D) properties `[ext]`
+- `P3D-046` Mounting list report `[ext]`
+- `P3D-047` Export of 3D data (STEP, VRML, IFC, JT) `[later]`
+- `P3D-048` Import of 3D data (STEP, JT) `[later]`
+- `P3D-049` Model views: concept and orientations `[ext]`
+- `P3D-050` Inserting model views and View tab `[ext]`
+- `P3D-051` Display tab of a model view `[ext]`
+- `P3D-052` Changing model views (update, center, move contents) `[ext]`
+- `P3D-053` Managing views per project and numbering `[ext]`
+- `P3D-054` Automatic generation of view pages `[ext]`
+- `P3D-055` Enclosure legends of model views `[ext]`
+- `P3D-056` Automatic dimensioning `[ext]`
+- `P3D-057` Model view selection, visibility and labeling dialogs `[ext]`
+- `P3D-058` Moving property texts in model views `[ext]`
+- `P3D-059` Viewer behaviour and interaction mode (open) `[later]`
+
+## [3D Wire Routing and Wire Fabrication Data](22-panel-routing-wiring.md)
+
+- `RTE-001` Routing connection definition and eligibility `[core]`
+- `RTE-002` Routing workflow and prerequisites `[core]`
+- `RTE-003` Dynamic entry distance to routing paths `[ext]`
+- `RTE-004` Wire termination processing from connection point pattern `[core]`
+- `RTE-005` Legacy termination settings and dual sleeves `[ext]`
+- `RTE-006` Wiring manager `[core]`
+- `RTE-007` Routing accessories `[ext]`
+- `RTE-008` Phase busbar connections `[ext]`
+- `RTE-009` Generate phase busbar connections dialog `[ext]`
+- `RTE-010` Inserting a phase busbar in the schematic `[ext]`
+- `RTE-011` Wiring systems with wiring combs `[ext]`
+- `RTE-012` Displaying connection points in the layout space `[core]`
+- `RTE-013` Manual and automatic routing paths `[core]`
+- `RTE-014` Curves `[ext]`
+- `RTE-015` Editing curves `[ext]`
+- `RTE-016` Routing ranges `[ext]`
+- `RTE-017` Wiring cut-outs `[ext]`
+- `RTE-018` Connection filters `[ext]`
+- `RTE-019` Routing path network generation and removal `[core]`
+- `RTE-020` Routing, route deletion and views `[core]`
+- `RTE-021` Free routing `[ext]`
+- `RTE-022` Inserting a routing connection manually `[ext]`
+- `RTE-023` Entry point into the network `[ext]`
+- `RTE-024` Changing a route `[core]`
+- `RTE-025` Change routing direction `[ext]`
+- `RTE-026` Fill capacity `[ext]`
+- `RTE-027` Route settings (length calculation) `[core]`
+- `RTE-028` Global extra length `[core]`
+- `RTE-029` Automatic net optimization `[ext]`
+- `RTE-030` Manual net optimization `[ext]`
+- `RTE-031` Bundling routing connections `[ext]`
+- `RTE-032` Bundling scheme: filter, sorting, new-bundle criteria `[ext]`
+- `RTE-033` Wire fabrication export overview and wires parts list `[core]`
+- `RTE-034` Configuring and running wire fabrication export `[core]`
+- `RTE-035` Settings dialog structure and General tabs `[core]`
+- `RTE-036` Conductor termination processing and machine commands (generic mapping) `[ext]`
+- `RTE-037` Komax wire termination processing tab `[ext]`
+- `RTE-038` Wires and single conductors master data tabs `[ext]`
+- `RTE-039` Labeling tab `[ext]`
+- `RTE-040` Machine capability limits `[core]`
+- `RTE-041` Removal list `[ext]`
+
+## [Enclosure Machining, Copper Busbars, Drilling Patterns, Thermal Design, Weight, Design Space and Pipings](23-panel-manufacturing.md)
+
+- `MFG-001` Common machining-export framework and result summary `[ext]`
+- `MFG-002` NC export selection, NC relevance, fields and mounting check `[ext]`
+- `MFG-003` Zero position for length-variable items `[ext]`
+- `MFG-004` Drill exceptions (replacement rules) `[ext]`
+- `MFG-005` Protection rules for small milled outlines `[ext]`
+- `MFG-006` NC outline record (milling program for user outlines) `[ext]`
+- `MFG-007` Perforex BC / Secarex machine scheme: general settings `[ext]`
+- `MFG-008` NC machine tool table `[ext]`
+- `MFG-009` Tool selection and fallback behavior `[ext]`
+- `MFG-010` Fin (bridge) settings for milled rectangles `[ext]`
+- `MFG-011` Perforex field-description mapping `[ext]`
+- `MFG-012` Perforex LC / Secarex (laser) scheme `[ext]`
+- `MFG-013` Steinhauer machine scheme `[ext]`
+- `MFG-014` NC-DXF export (and DXF output scheme shared with copper) `[ext]`
+- `MFG-015` Drilling template (1:1 PDF) export `[ext]`
+- `MFG-016` Machining export procedure `[ext]`
+- `MFG-017` 2D drilling view (model view for NC data) `[ext]`
+- `MFG-018` Cut-out legend report `[ext]`
+- `MFG-019` Enclosure-machining export via AutomationML `[later]`
+- `MFG-020` Production-assistance package export `[later]`
+- `MFG-021` Copper engineering: overview and workflow `[ext]`
+- `MFG-022` Form for bent copper rails `[ext]`
+- `MFG-023` Copper rail parts and prefabricated flag `[ext]`
+- `MFG-024` Place busbar (bending) `[ext]`
+- `MFG-025` Copper bundles `[ext]`
+- `MFG-026` Editing placed copper rails `[ext]`
+- `MFG-027` Drilling-pattern inheritance between copper items `[ext]`
+- `MFG-028` Bending tables `[ext]`
+- `MFG-029` Unfolded length and bending positions `[ext]`
+- `MFG-030` Copper unfold view `[ext]`
+- `MFG-031` Copper in mounting lists `[ext]`
+- `MFG-032` Copper NC export (XML) `[ext]`
+- `MFG-033` Copper DXF export `[ext]`
+- `MFG-034` Device and routing-connection import: principle and field assignment `[ext]`
+- `MFG-035` Import and synchronization procedure `[ext]`
+- `MFG-036` Drilling patterns from machine NC files `[ext]`
+- `MFG-037` Drilling pattern frames `[ext]`
+- `MFG-038` Drilling patterns from DXF/DWG and graphics `[ext]`
+- `MFG-039` Design space exchange: import `[later]`
+- `MFG-040` Design space exchange: export `[later]`
+- `MFG-041` Thermal design views `[ext]`
+- `MFG-042` Total power dissipation calculation `[ext]`
+- `MFG-043` Power-dissipation distribution check `[ext]`
+- `MFG-044` Climate-control solution hand-off `[later]`
+- `MFG-045` Total enclosure weight `[ext]`
+- `MFG-046` Free routing and editing of pipings `[ext]`
+- `MFG-047` Pipe-bending export `[ext]`
+
+## [Pre-planning, P&ID Diagrams and Connection Pre-planning](24-preplanning-pid.md)
+
+- `PRE-001` Pre-planning phase and overall workflow `[ext]`
+- `PRE-002` Structure segments `[ext]`
+- `PRE-003` Planning objects `[ext]`
+- `PRE-004` Deviating structure identifiers on planning objects `[ext]`
+- `PRE-005` Segment definitions `[ext]`
+- `PRE-006` Configure segment definitions dialog `[ext]`
+- `PRE-007` PCT loops and PCT loop numbers `[ext]`
+- `PRE-008` PCT loop functions and containers `[ext]`
+- `PRE-009` Connection planning objects (piping and cable) `[ext]`
+- `PRE-010` Cable pre-planning `[ext]`
+- `PRE-011` Pre-planning navigator `[ext]`
+- `PRE-012` Navigator commands `[ext]`
+- `PRE-013` PLC addresses and symbolic addresses at planning objects `[ext]`
+- `PRE-014` Documents, pages and page linking `[ext]`
+- `PRE-015` Macros at planning objects, placeholder values `[ext]`
+- `PRE-016` Function templates tab `[ext]`
+- `PRE-017` Creating planning objects from parts `[ext]`
+- `PRE-018` Links `[ext]`
+- `PRE-019` Pre-planning macros `[ext]`
+- `PRE-020` Placing function templates, PLC addresses and macros `[ext]`
+- `PRE-021` Assigning segments to functions and 3D placements `[ext]`
+- `PRE-022` Graphical pre-planning `[ext]`
+- `PRE-023` Cross-references for segments `[ext]`
+- `PRE-024` Update detailed planning `[ext]`
+- `PRE-025` Creating detailed planning from macros `[ext]`
+- `PRE-026` Macro ID `[ext]`
+- `PRE-027` Synchronizing pre-planning parts with detailed planning `[ext]`
+- `PRE-028` Device tag numbering for linked functions `[ext]`
+- `PRE-029` Extending pre-planning with graphical and P&I window macros `[ext]`
+- `PRE-030` Segment templates `[ext]`
+- `PRE-031` Segment template navigator and tabs `[ext]`
+- `PRE-032` Pipe classes and substances `[ext]`
+- `PRE-033` Protection of segments `[ext]`
+- `PRE-034` Pre-planning reports `[ext]`
+- `PRE-035` Hook-ups `[ext]`
+- `PRE-036` Building automation support `[ext]`
+- `PRE-037` Importing pre-planning data `[ext]`
+- `PRE-038` General pre-planning settings `[ext]`
+- `PRE-039` Measurand and processing function identifiers `[ext]`
+- `PRE-040` PCT loop numbering and uniqueness settings `[ext]`
+- `PRE-041` Pre-planning depth and check runs `[ext]`
+- `PRE-042` P&I diagram project settings `[ext]`
+- `PRE-043` P&I diagram page type and content `[ext]`
+- `PRE-044` PCT loops on P&I diagrams `[ext]`
+- `PRE-045` Structure segments and visible designations on P&I diagrams `[ext]`
+- `PRE-046` Piping definitions `[ext]`
+- `PRE-047` Piping route, source/target and route editing `[ext]`
+- `PRE-048` Piping data transfer `[ext]`
+- `PRE-049` Piping-oriented connection logic and automatic symbol alignment `[ext]`
+- `PRE-050` Junctions for pipings `[ext]`
+- `PRE-051` Gaps and interruptions of pipings `[ext]`
+- `PRE-052` Containers and container connection points on P&I diagrams `[ext]`
+- `PRE-053` Fill patterns `[ext]`
+- `PRE-054` Exchanging macro variants and structure dialogs `[ext]`
+- `PRE-055` Coloring and hiding by linked segments `[ext]`
+- `PRE-056` Window macros with P&I data `[ext]`
+- `PRE-057` Block properties for PCT loops `[ext]`
+- `PRE-058` Pipings navigator `[ext]`
+- `PRE-059` Connection pre-planning `[ext]`
+- `PRE-060` Placing connected functions `[ext]`
+
+## [Property Model: Parts and Part References](80-property-model-parts.md)
+
+- `PRPA-001` Part identity, manufacturer, supplier and descriptions `[core]`
+- `PRPA-002` Part classification, listing behaviour, service and user-defined data `[core]`
+- `PRPA-003` Part documents `[ext]`
+- `PRPA-004` Part certifications `[ext]`
+- `PRPA-005` Part trades and sub-trades `[ext]`
+- `PRPA-006` Part macros (schematic symbols and 3D requirements) `[ext]`
+- `PRPA-007` Part mounting data, dimensions and graphics `[core]`
+- `PRPA-008` Part prices, packaging and barcodes `[core]`
+- `PRPA-009` Part PLC and automation device data `[ext]`
+- `PRPA-010` Part extension and miscellaneous data `[ext]`
+- `PRPA-011` Technical data: electrical ratings and supply `[ext]`
+- `PRPA-012` Technical data: fluid power, process, mechanical and measuring data `[ext]`
+- `PRPA-013` Technical data: cables, conductors, plugs and terminals `[ext]`
+- `PRPA-014` Technical data: enclosure geometry, busbars and thermal management `[ext]`
+- `PRPA-015` Technical data: compliance, safety, cyber-security and sustainability `[ext]`
+- `PRPA-016` Technical data: building-automation and bus capabilities `[ext]`
+- `PRPA-017` Technical data: construction, operation and miscellaneous attributes `[ext]`
+- `PRPA-018` Part reference: placement, quantities and assignment `[core]`
+- `PRPA-019` Part reference: graphics, naming and pricing `[ext]`
+- `PRPA-020` Part reference: functional-safety values `[ext]`
+- `PRPA-021` Part reference in summarized listings `[ext]`
+- `PRPA-022` Referenced part data (patterns, lists and address records resolved from the parts database) `[core]`
+- `PRPA-023` Part base object audit data `[core]`
+- `PRPA-024` Parts database `[core]`
+- `PRPA-025` Function template `[ext]`
+- `PRPA-026` Connection point pattern point `[ext]`
+- `PRPA-027` Drilling pattern cut-out `[ext]`
+- `PRPA-028` Drilling pattern header `[ext]`
+- `PRPA-029` Outline definition `[ext]`
+- `PRPA-030` Outline definition point `[ext]`
+- `PRPA-031` Mounting panel position `[ext]`
+- `PRPA-032` Mounting rail position on busbar adapters `[ext]`
+- `PRPA-033` Mounting point `[ext]`
+- `PRPA-034` Assembly and module component `[ext]`
+- `PRPA-035` Accessory entry stored at the part `[ext]`
+- `PRPA-036` Accessory list `[ext]`
+- `PRPA-037` Accessory list entry `[ext]`
+- `PRPA-038` Accessory part in an accessory placement `[ext]`
+- `PRPA-039` 3D part placement (thermal design) `[ext]`
+
+## [Property Model: Functions, Connections, Symbols and Layout Objects](81-property-model-functions-connections.md)
+
+- `PRPB-001` Function: Data `[core]`
+- `PRPB-002` Function: PLC data `[core]`
+- `PRPB-003` Function: Settings `[core]`
+- `PRPB-004` Function: Function data / uncategorized / Part / Bus data / Status / Devices `[core]`
+- `PRPB-005` Function: Formats / General / Revision `[core]`
+- `PRPB-006` Function (base object) `[core]`
+- `PRPB-007` Connection: Part (part 1) `[core]`
+- `PRPB-008` Connection: Part (part 2) `[core]`
+- `PRPB-009` Connection: Data `[core]`
+- `PRPB-010` Connection: Devices / uncategorized / Settings / Function data `[core]`
+- `PRPB-011` Connection point `[core]`
+- `PRPB-012` Connection definition point `[core]`
+- `PRPB-013` Bundle connection point `[core]`
+- `PRPB-014` Potential definition point `[core]`
+- `PRPB-015` Interruption point `[core]`
+- `PRPB-016` Symbol `[core]`
+- `PRPB-017` Symbol variant `[core]`
+- `PRPB-018` Symbol library `[core]`
+- `PRPB-019` Function definition library `[core]`
+- `PRPB-020` Macro box `[core]`
+- `PRPB-021` Macro box (referenced) `[core]`
+- `PRPB-022` Layout space `[core]`
+- `PRPB-023` Placement `[core]`
+- `PRPB-024` Placement on layer `[core]`
+- `PRPB-025` Model view `[core]`
+- `PRPB-026` Mechanical object `[core]`
+- `PRPB-027` 3D function `[core]`
+- `PRPB-028` Device list entry `[core]`
+- `PRPB-029` PLC communication unit `[core]`
+- `PRPB-030` Terminal strip (in reports) `[core]`
+- `PRPB-031` Plugs (in reports) `[core]`
+- `PRPB-032` Cables (in reports) `[core]`
+- `PRPB-033` Routing path (topology) `[core]`
+- `PRPB-034` Routing connection (topology) `[core]`
+- `PRPB-035` Copper bundle `[core]`
+- `PRPB-036` Reference (base object) `[core]`
+- `PRPB-037` Text (base object) `[core]`
+- `PRPB-038` Text `[core]`
+- `PRPB-039` Placeholder text `[core]`
+- `PRPB-040` Path function text `[core]`
+- `PRPB-041` Free symbolic address (in assignment list) `[core]`
+- `PRPB-042` Free symbolic address (in reports) `[core]`
+
+## [Property Model: Projects, Pages, Forms and Other Objects](82-property-model-project-pages-forms.md)
+
+- `PRPC-001` Basic object `[core]`
+- `PRPC-002` Project: archive and backup `[core]`
+- `PRPC-003` Project: customer address `[core]`
+- `PRPC-004` Project: descriptive and statistical data `[core]`
+- `PRPC-005` Project: end-customer address `[core]`
+- `PRPC-006` Project: display and format templates `[core]`
+- `PRPC-007` Project: naming, structure and device-tag rules `[core]`
+- `PRPC-008` Project: settings, thermal design and links `[core]`
+- `PRPC-009` Project: authorship, dates and revision tracking `[core]`
+- `PRPC-010` Page: descriptive data `[core]`
+- `PRPC-011` Page: structure identifiers of the page `[core]`
+- `PRPC-012` Page: formats and macro origin `[core]`
+- `PRPC-013` Page: leading identifiers and counters `[core]`
+- `PRPC-014` Page: revision and approval `[core]`
+- `PRPC-015` Page: layout settings `[core]`
+- `PRPC-016` Page: special: ordering and counting `[core]`
+- `PRPC-017` Form (base object) `[core]`
+- `PRPC-018` Form: general table and output settings `[core]`
+- `PRPC-019` Form: graphics, counters and messages (mostly computed) `[core]`
+- `PRPC-020` Form: jumper drawing `[core]`
+- `PRPC-021` Form: cable chart layout `[core]`
+- `PRPC-022` Form: connection diagram layout `[core]`
+- `PRPC-023` Plot frame `[core]`
+- `PRPC-024` Property arrangement `[ext]`
+- `PRPC-025` Project option `[ext]`
+- `PRPC-026` Project option section `[ext]`
+- `PRPC-027` Project options group `[ext]`
+- `PRPC-028` User-defined property `[ext]`
+- `PRPC-029` Segment (pre-planning): segment data and flags `[ext]`
+- `PRPC-030` Segment (pre-planning): effort, totals and PLC counts `[ext]`
+- `PRPC-031` Segment (pre-planning): single-component structure identifiers `[ext]`
+- `PRPC-032` Segment (pre-planning): PLC address slots `[ext]`
+- `PRPC-033` Segment definition (pre-planning) `[ext]`
+- `PRPC-034` Segment template (pre-planning) `[ext]`
+- `PRPC-035` Change entry `[ext]`
+- `PRPC-036` Circle, arc, sector and ellipse `[ext]`
+- `PRPC-037` Comment `[ext]`
+- `PRPC-038` Component `[ext]`
+- `PRPC-039` Deletion markers `[ext]`
+- `PRPC-040` Door position `[ext]`
+- `PRPC-041` Graphical element `[ext]`
+- `PRPC-042` Hyperlink `[ext]`
+- `PRPC-043` Image `[ext]`
+- `PRPC-044` Junction (for pipings) `[ext]`
+- `PRPC-045` Layer `[ext]`
+- `PRPC-046` Line `[ext]`
+- `PRPC-047` Locked area position `[ext]`
+- `PRPC-048` Pipe class `[ext]`
+- `PRPC-049` Piping definition point `[ext]`
+- `PRPC-050` Polyline `[ext]`
+- `PRPC-051` Protected group `[ext]`
+- `PRPC-052` QR code `[ext]`
+- `PRPC-053` Rectangle `[ext]`
+- `PRPC-054` Structure box `[ext]`
+- `PRPC-055` Structure identifiers `[ext]`
+
+## [Function Definition Taxonomy, Report Form Elements and Parts Exchange Format](83-function-definitions-exchange.md)
+
+- `FDEF-001` Function definition record and hierarchy `[core]`
+- `FDEF-002` Discipline and area index `[core]`
+- `FDEF-003` Function definitions: General / General special functions `[core]`
+- `FDEF-004` Function definitions: Electrical engineering / Terminals and plugs `[core]`
+- `FDEF-005` Function definitions: Electrical engineering / Coils, contacts, and protective circuits `[core]`
+- `FDEF-006` Function definitions: Electrical engineering / PLC / bus `[core]`
+- `FDEF-007` Function definitions: Electrical engineering / Cable / Antenna `[core]`
+- `FDEF-008` Function definitions: Electrical engineering / Protection device `[core]`
+- `FDEF-009` Function definitions: Electrical engineering / Sensor, switch, and pushbutton `[core]`
+- `FDEF-010` Function definitions: Electrical engineering / Voltage source and generator `[core]`
+- `FDEF-011` Function definitions: Electrical engineering / Converter, transformer, and rectifier `[core]`
+- `FDEF-012` Function definitions: Electrical engineering / Signal device, optical and acoustic `[core]`
+- `FDEF-013` Function definitions: Electrical engineering / Power consumers (motor, heater, light) `[core]`
+- `FDEF-014` Function definitions: Electrical engineering / Valve, brake, and coupling `[core]`
+- `FDEF-015` Function definitions: Electrical engineering / Electronics and logic item `[core]`
+- `FDEF-016` Function definitions: Electrical engineering / Special function in electrical engineering `[core]`
+- `FDEF-017` Function definitions: Electrical engineering / Connection splicer / line connector `[core]`
+- `FDEF-018` Function definitions: Fluid power / Pump and pressure intensifier `[core]`
+- `FDEF-019` Function definitions: Fluid power / Valve, distributor, and logic item `[core]`
+- `FDEF-020` Function definitions: Fluid power / Brake and coupling `[core]`
+- `FDEF-021` Function definitions: Fluid power / Accumulators and filters `[core]`
+- `FDEF-022` Function definitions: Fluid power / Actuators, heater, heat exchanger `[core]`
+- `FDEF-023` Function definitions: Fluid power / Signal device, optical and acoustic `[core]`
+- `FDEF-024` Function definitions: Fluid power / Conduit / line `[core]`
+- `FDEF-025` Function definitions: Fluid power / Connection splicer / line connector, accessories `[core]`
+- `FDEF-026` Function definitions: Fluid power / Special function `[core]`
+- `FDEF-027` Function definitions: Fluid power / Sensors `[core]`
+- `FDEF-028` Function definitions: Fluid power / PLC / Bus (fluid) `[core]`
+- `FDEF-029` Function definitions: Process engineering / Container `[core]`
+- `FDEF-030` Function definitions: Process engineering / Heating, cooling, drying `[core]`
+- `FDEF-031` Function definitions: Process engineering / Filter, separator, strainer `[core]`
+- `FDEF-032` Function definitions: Process engineering / Mixer, stirrer, kneader `[core]`
+- `FDEF-033` Function definitions: Process engineering / Pump, air compressor, compressor `[core]`
+- `FDEF-034` Function definitions: Process engineering / Lifter, conveyor, transporter `[core]`
+- `FDEF-035` Function definitions: Process engineering / Scale, measurement system `[core]`
+- `FDEF-036` Function definitions: Process engineering / Engine `[core]`
+- `FDEF-037` Function definitions: Process engineering / Valves `[core]`
+- `FDEF-038` Function definitions: Process engineering / Pipeline part `[core]`
+- `FDEF-039` Function definitions: Process engineering / Crusher, sifter, sorter, metering hopper `[core]`
+- `FDEF-040` Function definitions: Process engineering / Centrifuge `[core]`
+- `FDEF-041` Function definitions: Process engineering / Other part sections `[core]`
+- `FDEF-042` Function definitions: Process engineering / Connection splicer / line connector, accessories `[core]`
+- `FDEF-043` Function definitions: Mechanics / Enclosure system `[core]`
+- `FDEF-044` Function definitions: Mechanics / System accessories `[core]`
+- `FDEF-045` Function definitions: Mechanics / Current distribution `[core]`
+- `FDEF-046` Function definitions: Mechanics / Construction `[core]`
+- `FDEF-047` Report form elements: Parts, device and mounting lists `[core]`
+- `FDEF-048` Report form elements: Connection lists and device-connection views `[core]`
+- `FDEF-049` Report form elements: Cable reports `[core]`
+- `FDEF-050` Report form elements: Terminal reports `[core]`
+- `FDEF-051` Report form elements: Plug and pin reports `[core]`
+- `FDEF-052` Report form elements: PLC reports `[core]`
+- `FDEF-053` Report form elements: Pre-planning reports `[core]`
+- `FDEF-054` Report form elements: Topology reports `[core]`
+- `FDEF-055` Report form elements: Project documentation reports `[core]`
+- `FDEF-056` Parts package root element `[core]`
+- `FDEF-057` Parts exchange element tree `[core]`
+- `FDEF-058` Part properties: Identification, commercial and logistics data `[core]`
+- `FDEF-059` Part properties: Electrical ratings `[core]`
+- `FDEF-060` Part properties: Dimensions, mounting and material data `[core]`
+- `FDEF-061` Part properties: Connection and cable data `[core]`
+- `FDEF-062` Part properties: Fluid, process and measuring data `[core]`
+- `FDEF-063` Part properties: PLC, bus and building-automation data `[core]`
+- `FDEF-064` Part properties: Graphics, macros and patterns `[core]`
+- `FDEF-065` Part properties: Compliance, certification and sustainability `[core]`
+- `FDEF-066` Part properties: Design, operation and application data `[core]`
+- `FDEF-067` Part properties: Audit trail and origin `[core]`
+- `FDEF-068` Variant-only properties: Identification, commercial and logistics data `[core]`
+- `FDEF-069` Variant-only properties: Electrical ratings `[core]`
+- `FDEF-070` Variant-only properties: Dimensions, mounting and material data `[core]`
+- `FDEF-071` Variant-only properties: Connection and cable data `[core]`
+- `FDEF-072` Variant-only properties: Fluid, process and measuring data `[core]`
+- `FDEF-073` Variant-only properties: PLC, bus and building-automation data `[core]`
+- `FDEF-074` Variant-only properties: Graphics, macros and patterns `[core]`
+- `FDEF-075` Variant-only properties: Compliance, certification and sustainability `[core]`
+- `FDEF-076` Variant-only properties: Design, operation and application data `[core]`
+- `FDEF-077` Free properties `[core]`
+- `FDEF-078` User-defined property values `[core]`
+- `FDEF-079` Drilling pattern reference offsets `[core]`
+- `FDEF-080` Accessory assignments on a part `[core]`
+- `FDEF-081` Custom attribute list entries `[core]`
+- `FDEF-082` Function templates `[core]`
+- `FDEF-083` Assembly and module members `[core]`
+- `FDEF-084` Keep-out areas on mounting surfaces `[core]`
+- `FDEF-085` Doors of enclosure parts `[core]`
+- `FDEF-086` Mounting panels of enclosure parts `[core]`
+- `FDEF-087` Mounting rails of enclosure parts `[core]`
+- `FDEF-088` Safety-related values `[core]`
+- `FDEF-089` Accessory lists `[core]`
+- `FDEF-090` Accessory list entries `[core]`
+- `FDEF-091` Accessory placements `[core]`
+- `FDEF-092` Accessory placement items `[core]`
+- `FDEF-093` Drilling patterns `[core]`
+- `FDEF-094` Drilling pattern items `[core]`
+- `FDEF-095` Connection point patterns `[core]`
+- `FDEF-096` Connection point pattern items `[core]`
+- `FDEF-097` Address records `[core]`
+- `FDEF-098` Property definitions `[core]`
+- `FDEF-099` Unit groups and units `[core]`
+- `FDEF-100` Generic product group (top level) `[core]`
+- `FDEF-101` Product group list `[core]`
+- `FDEF-102` Product subgroup list `[core]`
+- `FDEF-103` Product classification compatibility `[core]`
+
+## [Additions and Refinements](90-news-overviews.md)
+
+- `NEWS-001` Parts database version compatibility and legacy databases `[core]`
+- `NEWS-002` Parts database integrity check after abnormal termination `[core]`
+- `NEWS-003` Check runs for discontinued parts, replacement parts and bill-of-materials flagging `[core]`
+- `NEWS-004` Global asset ID property `[core]`
+- `NEWS-005` Display-only and provenance part properties `[core]`
+- `NEWS-006` Parts management refinements `[core]`
+- `NEWS-007` Insert center recent tiles and device preview `[core]`
+- `NEWS-008` Layer property position and text display properties `[core]`
+- `NEWS-009` Property arrangement values and scheme import overwrite prompt `[core]`
+- `NEWS-010` Table editing with up to 200 supplementary fields `[core]`
+- `NEWS-011` Additional report and navigator data `[core]`
+- `NEWS-012` British English language code `[core]`
+- `NEWS-013` Additional check runs for fluid-character sensors and piping direction `[ext]`
+- `NEWS-014` Cable numbering includes devices of prefabricated cables `[core]`
+- `NEWS-015` Bus ports as a separate object type `[core]`
+- `NEWS-016` PLC engineering-tool exchange versions and other bus system name `[ext]`
+- `NEWS-017` Layout space views and handle logic `[ext]`
+- `NEWS-018` Subordinate 3D part placement block format element `[ext]`
+- `NEWS-019` Production-planning export of selected layout spaces `[later]`
+- `NEWS-020` Numbering of PCT loop functions and insertion below planning objects `[ext]`
+- `NEWS-021` Rights management changes `[core]`
+- `NEWS-022` Project database upgrade on first open `[core]`
+- `NEWS-023` Value-with-unit and indexed property conventions `[core]`
+- `NEWS-024` Parts exchange format structure rules `[core]`
+- `NEWS-025` Parts exchange selection lists `[core]`
+- `NEWS-026` Symbol library additions `[ext]`
+- `NEWS-027` API additions: projects, data and reports `[core]`
+- `NEWS-028` API additions: placeholders, pre-planning and ribbon `[core]`
+- `NEWS-029` API additions: 3D, routing, manufacturing, cross-references `[ext]`
+- `NEWS-030` Dual API runtimes `[core]`
+- `NEWS-031` Cloud entry points, AI assistant and portal window `[later]`
+- `NEWS-032` Macro collection directory specifications `[core]`
+
+## [Configurator: Concepts, Workbench and Job Server Overview](e1-config-concepts-workbench.md)
+
+- `ECC-001` Configurator purpose and operating modes `[later]`
+- `ECC-002` Object-oriented component model `[later]`
+- `ECC-003` Parameter definition `[later]`
+- `ECC-004` Functional decomposition and mechatronic components `[later]`
+- `ECC-005` Parameter value derivation and rule formulas `[later]`
+- `ECC-006` Enable/disable (disabler) concept for variants `[later]`
+- `ECC-007` Extension points, interfaces and placeholders `[later]`
+- `ECC-008` Level configuration `[later]`
+- `ECC-009` Libraries, projects, reuse levels and modular system `[later]`
+- `ECC-010` Model-driven, generator-based configuration philosophy `[later]`
+- `ECC-011` Discipline components and resource generation `[later]`
+- `ECC-012` Plug-socket linking concept `[later]`
+- `ECC-013` Schematic modularisation `[ext]`
+- `ECC-014` Text-document modularisation `[ext]`
+- `ECC-015` Controller software modularisation `[ext]`
+- `ECC-016` Controller modeling and bus hierarchy `[ext]`
+- `ECC-017` Connection matching: type, bus type, effective range `[ext]`
+- `ECC-018` IO generator actions `[ext]`
+- `ECC-019` Modular-system development methods and component refinement `[later]`
+- `ECC-020` Staged modular-system build-up `[later]`
+- `ECC-021` Configuration modes and automation levels `[later]`
+- `ECC-022` Team support and model merging `[later]`
+- `ECC-023` Commands and actions `[later]`
+- `ECC-024` Form UI as XML description `[later]`
+- `ECC-025` Model storage and workbench start `[later]`
+- `ECC-026` Views `[later]`
+- `ECC-027` Editors and their lifecycle `[later]`
+- `ECC-028` Notes editor `[later]`
+- `ECC-029` XML editor for form UIs and diagram definitions `[later]`
+- `ECC-030` Perspectives `[later]`
+- `ECC-031` Synchronization of views and editors `[later]`
+- `ECC-032` Hyperlink navigation `[later]`
+- `ECC-033` View filter `[later]`
+- `ECC-034` Finder dialog `[later]`
+- `ECC-035` Formula content assist `[later]`
+- `ECC-036` Support-report (quality feedback) export `[later]`
+- `ECC-037` Information portal link `[later]`
+- `ECC-038` Job server and worker architecture `[later]`
+- `ECC-039` Job definitions and triggers `[later]`
+- `ECC-040` Storing job results and retention `[later]`
+- `ECC-041` Job server perspective and worker control `[later]`
+- `ECC-042` Job server UI: workers `[later]`
+- `ECC-043` Job definition consistency display `[later]`
+- `ECC-044` Job list, priorities and result data `[later]`
+- `ECC-045` Logs and job logs `[later]`
+- `ECC-046` Job server security `[later]`
+- `ECC-047` Feature packaging `[later]`
+
+## [Configurator: Modules (Basic, Text, Schematic, 3D)](e2-config-modules.md)
+
+- `ECM-001` Model organization: libraries, assemblies, system libraries `[later]`
+- `ECM-002` Switching the model data file `[later]`
+- `ECM-003` Units (folders for structuring) `[later]`
+- `ECM-004` Creating libraries and importing libraries `[later]`
+- `ECM-005` Creating and opening projects `[later]`
+- `ECM-006` Import wizard for tabular and structured files `[later]`
+- `ECM-007` Built-in key/value and parameter schemes for CSV/Excel `[later]`
+- `ECM-008` Architecture and mechatronic components `[later]`
+- `ECM-009` Discipline components and model-from-resources import `[later]`
+- `ECM-010` Resource management: external, internal, synchronize, edit `[later]`
+- `ECM-011` Placeholders, extension points and nesting `[later]`
+- `ECM-012` Parameter definition, types and values `[later]`
+- `ECM-013` Parameter type catalogue (core types) `[later]`
+- `ECM-014` 3D-layout parameter types `[later]`
+- `ECM-015` PLC data types `[later]`
+- `ECM-016` Parameterizing library, project and discipline components and formulas `[later]`
+- `ECM-017` Inserting and deleting mechatronic components in projects `[later]`
+- `ECM-018` Generating project documents and discipline structures `[later]`
+- `ECM-019` Navigation and search in the model `[later]`
+- `ECM-020` Model maintenance actions `[later]`
+- `ECM-021` Relation analysis and formula inspector `[later]`
+- `ECM-022` Message log and project data check `[later]`
+- `ECM-023` Disablers `[later]`
+- `ECM-024` Extension points, multiplicity, selection formulas `[later]`
+- `ECM-025` Data sources `[later]`
+- `ECM-026` Data sources as managed resources and connection pool `[later]`
+- `ECM-027` Media sources: images, image registers and extensions `[later]`
+- `ECM-028` Interfaces, methods, commands and actions `[later]`
+- `ECM-029` Built-in commands `[later]`
+- `ECM-030` Model exchange files and import modes `[later]`
+- `ECM-031` Shared common model (publish, fetch, discard) `[later]`
+- `ECM-032` Project-change files `[later]`
+- `ECM-033` Project-change file updating via plug-ins `[later]`
+- `ECM-034` Authorization `[later]`
+- `ECM-035` Text module: concept, level configuration and output types `[later]`
+- `ECM-036` Parameter sequences and parser configuration (text) `[later]`
+- `ECM-037` Creating and configuring a text discipline `[later]`
+- `ECM-038` Text discipline commands and actions `[later]`
+- `ECM-039` Schematic module: prerequisites and object classes `[later]`
+- `ECM-040` Schematic resources: project template, pages, fragments, chapters `[later]`
+- `ECM-041` Project and page properties from parameters `[later]`
+- `ECM-042` Page-structure properties and numbering concepts `[later]`
+- `ECM-043` Macro modularization, placeholders and parameter syntax `[later]`
+- `ECM-044` Plug-socket concept in schematics `[later]`
+- `ECM-045` Worked example: variable-lamp page `[later]`
+- `ECM-046` Macro resources: assignment, editing, navigation `[later]`
+- `ECM-047` Parameterizing schematic objects `[later]`
+- `ECM-048` Generating schematic projects: commands, actions, scripts `[later]`
+- `ECM-049` Structure identifier ordering `[later]`
+- `ECM-050` Parts data harvesting `[later]`
+- `ECM-052` 3D module: prerequisites, component classes and logical structure `[later]`
+- `ECM-053` 3D parameters: units, angles, macro variants, indexed properties `[later]`
+- `ECM-054` Mates (handles), MateMap, MateMarker and Mate lists `[later]`
+- `ECM-055` Planes and layout spaces `[later]`
+- `ECM-056` Placing enclosures `[later]`
+- `ECM-057` Placing enclosure parts and mounting panels `[later]`
+- `ECM-058` Locked areas `[later]`
+- `ECM-059` Placing cutouts `[later]`
+- `ECM-060` Placing devices on mounting surfaces `[later]`
+- `ECM-061` Placing mounting rails and wire ducts `[later]`
+- `ECM-062` Placing busbar systems `[later]`
+- `ECM-063` Placing parts on mounting rails `[later]`
+- `ECM-064` Placing parts on parts and 3D macros `[later]`
+- `ECM-065` Placing parts on busbar systems `[later]`
+- `ECM-066` Placing on a mounting grid `[later]`
+
+## [Configurator: Worked Examples and Tutorials](e3-config-tutorials.md)
+
+- `ECT-001` Two scripting tiers for user-defined methods `[later]`
+- `ECT-002` Code editor for script methods `[later]`
+- `ECT-003` Native plug-in development environment prerequisites `[later]`
+- `ECT-004` Plug-in project conventions `[later]`
+- `ECT-005` Native method registration contract `[later]`
+- `ECT-006` Packaging, deployment and verification of native plug-ins `[later]`
+- `ECT-007` Defining and invoking script methods from commands and actions `[later]`
+- `ECT-008` Debugging native methods `[later]`
+- `ECT-009` Tutorial content packaging and reference-solution comparison `[later]`
+- `ECT-010` Example machine, functional assembly and modular system concepts `[ext]`
+- `ECT-011` Architecture model rules `[ext]`
+- `ECT-012` Creating an architecture library `[ext]`
+- `ECT-013` Mechatronic modular system library and variants by inheritance `[ext]`
+- `ECT-014` Predefined subcomponents (installed components) `[ext]`
+- `ECT-015` Project (configuration) creation and instantiation `[ext]`
+- `ECT-016` Variants by disabler and maximum principle `[ext]`
+- `ECT-017` Parameters and parameter-driven variants `[ext]`
+- `ECT-018` Formula authoring assistance and function set `[ext]`
+- `ECT-019` Text discipline definition `[later]`
+- `ECT-020` Linking a discipline to the mechatronic model and generating output `[later]`
+- `ECT-021` Non-functional structures with plug and socket parameters `[ext]`
+- `ECT-022` Schematic discipline preparation and settings `[later]`
+- `ECT-023` Building schematic macros for configurator use `[later]`
+- `ECT-024` Mass import of macros as discipline components `[later]`
+- `ECT-025` Generating a schematic from the mechatronic model; formulas for plugs and sockets `[later]`
+- `ECT-026` Upgrading the model to extension points and interfaces `[ext]`
+- `ECT-027` Discipline libraries and encapsulation `[ext]`
+- `ECT-028` Actions and form UI for library import and extension update `[ext]`
+- `ECT-029` 3D panel layout discipline model `[later]`
+- `ECT-030` Placing panel components from the mechatronic model `[later]`
+- `ECT-031` Import-driven project generation: formats and wizard `[later]`
+- `ECT-032` Placing components on placeholders and extension points by import `[later]`
+- `ECT-033` Parameter value import from CSV or spreadsheet `[later]`
+- `ECT-034` Importing through an action; data back-end note `[later]`
+- `ECT-035` Job server installation and settings `[later]`
+- `ECT-036` Job definition file format `[later]`
+- `ECT-037` Job server operation views `[later]`
+- `ECT-038` Job scenarios and key-value transfer via web request `[later]`
+
+## [Configurator: Formula Language, Regular Expressions, Text Generator and Data Imports/Transformations](e4-config-formula-import.md)
+
+- `ECF-001` Configurator object model and type system `[ext]`
+- `ECF-002` Component interface, disabler, inheritance and polymorphism `[ext]`
+- `ECF-003` Method-call syntax and operator support per type `[ext]`
+- `ECF-004` Comments inside formulas `[ext]`
+- `ECF-005` Text literals and escape sequences `[ext]`
+- `ECF-006` Result rendering and XML entity limitation `[ext]`
+- `ECF-007` Circular reference detection `[ext]`
+- `ECF-008` Formula basis, blocks, expressions, conditions `[ext]`
+- `ECF-009` Three-valued Boolean logic `[ext]`
+- `ECF-010` Integer operators `[ext]`
+- `ECF-011` Integer methods `[ext]`
+- `ECF-012` Double operators and methods `[ext]`
+- `ECF-013` String operators and methods `[ext]`
+- `ECF-014` General numeric methods `[ext]`
+- `ECF-015` Conditional expressions and null tests `[ext]`
+- `ECF-016` Local variables `[ext]`
+- `ECF-017` Type conversion `[ext]`
+- `ECF-018` Component operators and generic component methods `[ext]`
+- `ECF-019` Library component methods `[ext]`
+- `ECF-020` General project-component methods `[ext]`
+- `ECF-021` Reference and existence methods for components and documents `[ext]`
+- `ECF-022` Mechatronic-structure navigation `[ext]`
+- `ECF-023` Discipline-structure navigation `[ext]`
+- `ECF-024` Parameter object methods `[ext]`
+- `ECF-025` Utility methods `[ext]`
+- `ECF-026` System methods `[ext]`
+- `ECF-027` Placeholder and extension-point methods `[ext]`
+- `ECF-028` Data source objects `[ext]`
+- `ECF-029` Collections: types and construction `[ext]`
+- `ECF-030` General collection methods `[ext]`
+- `ECF-031` Accumulating iteration (intoInject) `[ext]`
+- `ECF-032` List-specific methods `[ext]`
+- `ECF-033` Set and Bag methods `[ext]`
+- `ECF-034` Maps and pairs `[ext]`
+- `ECF-035` Map, OrderedMap and BidiMap methods `[ext]`
+- `ECF-036` Error handling methods and functions `[ext]`
+- `ECF-037` Electrical CAD discipline methods `[later]`
+- `ECF-038` PLC address arithmetic `[later]`
+- `ECF-039` Image values and transformations `[later]`
+- `ECF-040` Date, constants and misc functions `[ext]`
+- `ECF-041` Recurring formula patterns `[later]`
+- `ECF-042` Regular expression dialect `[ext]`
+- `ECF-043` Text generator language: syntax, IF, LOOP, comments, nesting, formulas `[later]`
+- `ECF-044` Text generator: PLC discipline methods and replace parameters `[later]`
+- `ECF-045` IMX file structure, header, comments, root and mapping `[ext]`
+- `ECF-046` IMX project, library, component and parameter elements `[ext]`
+- `ECF-047` IMX collections: hashMap, put, key, arrayList, add `[ext]`
+- `ECF-048` IMX template fragments and file inclusion `[ext]`
+- `ECF-049` XML transformation (XSLT) import `[later]`
+- `ECF-050` Excel import via schema file `[later]`
+- `ECF-051` Excel properties: parameters and maps `[later]`
+- `ECF-052` CSV import `[later]`
+- `ECF-053` CSV/Excel key-value lookup scenario `[later]`
+
+## [Configurator: Form UI Designer and Commands](e5-config-formui-commands.md)
+
+- `ECU-001` Form UI definition language and schema `[ext]`
+- `ECU-002` Form UI editor and renderer choice `[ext]`
+- `ECU-003` Start the configurator on a given form page and full-screen kiosk mode `[later]`
+- `ECU-004` Navigate from a rendered element to its source definition `[ext]`
+- `ECU-005` Form UI element catalogue and structure rules `[ext]`
+- `ECU-006` Root, pages (`uis`, `form`) and page attributes `[ext]`
+- `ECU-007` Tabbed panes and tabs `[ext]`
+- `ECU-008` Message pop-up forms `[ext]`
+- `ECU-009` File selection forms `[ext]`
+- `ECU-010` Pop-up content areas `[later]`
+- `ECU-011` Group container `[ext]`
+- `ECU-012` Line and gap `[ext]`
+- `ECU-013` Label `[ext]`
+- `ECU-014` Input element: types and attributes `[ext]`
+- `ECU-015` Input value lists, pairs, radio, check and toggle behavior `[ext]`
+- `ECU-016` Consistency of non-editable choices across pages `[later]`
+- `ECU-017` Progress bar `[ext]`
+- `ECU-018` Text formatting: fonts, colors, line breaks, special characters `[ext]`
+- `ECU-019` Static tables: `table`, `colGroup`/`col`, `rowGroup`/`row`, `td `[ext]`
+- `ECU-020` Data table (`pureTable`) behavior `[ext]`
+- `ECU-021` Data table columns `[ext]`
+- `ECU-022` Data table filters `[ext]`
+- `ECU-023` Images `[ext]`
+- `ECU-024` Project tree view `[ext]`
+- `ECU-025` Action element `[ext]`
+- `ECU-026` Event containers and `performEvent `[ext]`
+- `ECU-027` Loops `[ext]`
+- `ECU-028` Conditional cell content: `switch`, `case`, `default `[ext]`
+- `ECU-029` Instantiation of placeholders `[ext]`
+- `ECU-030` Include of other pages `[ext]`
+- `ECU-031` Navigation concepts `[ext]`
+- `ECU-032` Open (navigation element) `[ext]`
+- `ECU-033` Link element `[later]`
+- `ECU-034` Modal dialog and dialog commands `[ext]`
+- `ECU-035` Mnemonic shortcuts `[ext]`
+- `ECU-036` Embedded web page `[later]`
+- `ECU-037` Mail link `[later]`
+- `ECU-038` Tooltips `[ext]`
+- `ECU-039` Parameter access in form UIs `[ext]`
+- `ECU-040` Form UI inheritance `[ext]`
+- `ECU-041` Input validation framework `[ext]`
+- `ECU-042` Number range validator `[ext]`
+- `ECU-043` Content validator `[ext]`
+- `ECU-044` Key validator `[ext]`
+- `ECU-045` Saving form UI changes `[ext]`
+- `ECU-046` Error decorators `[ext]`
+- `ECU-047` Command objects, overloads and invocation `[ext]`
+- `ECU-048` Command catalogue `[ext]`
+- `ECU-049` Customizing commands for parts data `[later]`
+- `ECU-050` Generate schematic code `[ext]`
+- `ECU-051` Generate electrical project `[ext]`
+- `ECU-052` Generate project from a typical-definition file `[later]`
+- `ECU-053` Generate ECAD structure `[ext]`
+- `ECU-054` Generate parts archive `[later]`
+- `ECU-055` Generate macro and parts archive `[later]`
+- `ECU-056` Generate instruction XML and macros `[later]`
+- `ECU-057` Generate and open schematic for a component `[ext]`
+- `ECU-058` Generate and open pages `[ext]`
+- `ECU-059` Open electrical project `[ext]`
+- `ECU-060` Generate and open all diagrams of a project `[ext]`
+- `ECU-061` Update selected pages of the electrical project `[ext]`
+- `ECU-062` Abort execution on error `[ext]`
+- `ECU-063` Clear all parameter values `[ext]`
+- `ECU-064` Copy files and folders `[ext]`
+- `ECU-065` Create instance `[ext]`
+- `ECU-066` Export model data to a model file `[ext]`
+- `ECU-067` Export project changes to a project exchange file `[ext]`
+- `ECU-068` Import project exchange files / create project from one `[ext]`
+- `ECU-069` Forceful model file import `[ext]`
+- `ECU-070` Export problem report `[later]`
+- `ECU-071` Import CSV `[ext]`
+- `ECU-072` Import XML `[ext]`
+- `ECU-073` Import Excel `[ext]`
+- `ECU-074` Import intermediate import files `[ext]`
+- `ECU-075` Import and remove libraries `[ext]`
+- `ECU-076` Extension points: remove and update `[ext]`
+- `ECU-077` New project `[ext]`
+- `ECU-078` Open object / open generated file `[ext]`
+- `ECU-079` Save object `[ext]`
+- `ECU-080` Send mail `[later]`
+- `ECU-081` Write JSON into a parameter (job server) `[later]`
+- `ECU-082` Write a JSON file into a parameter `[later]`
+- `ECU-083` Formula cache control `[ext]`
+- `ECU-084` Update static disabler `[later]`
+- `ECU-085` Zip files `[ext]`
+- `ECU-086` Job server commands `[later]`
+- `ECU-087` Text discipline commands `[later]`
+- `ECU-088` Workbench keyboard shortcuts `[later]`
+
+## [Configurator: Scripting Reference and Job Definitions](e6-config-scripting-jobs.md)
+
+- `ECS-001` Script language and string interpolation rules `[later]`
+- `ECS-002` Scripting-language version compatibility (final variables) `[later]`
+- `ECS-003` Script execution environment and implicit variables `[later]`
+- `ECS-004` Engineering object interface and unit of work `[later]`
+- `ECS-005` Message collector and logger output from scripts `[later]`
+- `ECS-006` Scripting method catalogue `[later]`
+- `ECS-007` Calling scripts from scripts (perform) `[later]`
+- `ECS-008` Reading parameters and calculated values `[later]`
+- `ECS-009` Evaluating a formula from a script `[later]`
+- `ECS-010` Setting parameter values (setValue, setPrettyValue) `[later]`
+- `ECS-011` Converting a calculated result into a literal formula `[later]`
+- `ECS-012` Navigating the object model from scripts `[later]`
+- `ECS-013` Querying placeholder content `[later]`
+- `ECS-014` Deleting objects `[later]`
+- `ECS-015` Removing extension-point content `[later]`
+- `ECS-016` Distinguishing placeholders from extension points `[later]`
+- `ECS-017` Listing placeholders and placeholder names `[later]`
+- `ECS-018` Updating extension points `[later]`
+- `ECS-019` Instantiating components: semantics `[later]`
+- `ECS-020` Instantiate overload family `[later]`
+- `ECS-021` Instantiation context reuse `[later]`
+- `ECS-022` Copying objects `[later]`
+- `ECS-023` Moving objects `[later]`
+- `ECS-024` Reordering instances in a placeholder `[later]`
+- `ECS-025` Sorting instances in a placeholder `[later]`
+- `ECS-026` Project environment queries `[later]`
+- `ECS-027` Output directories `[later]`
+- `ECS-028` Global resource path and runtime options `[later]`
+- `ECS-029` Saving: unit of work and active editor `[later]`
+- `ECS-030` Handling formula errors in scripts `[later]`
+- `ECS-031` Aborting a run on script errors `[later]`
+- `ECS-032` Natural-order string sorting `[later]`
+- `ECS-033` Job definition files: purpose, format, structure `[later]`
+- `ECS-034` Fragments and file inclusion `[later]`
+- `ECS-035` jobdefinition root element and attributes `[later]`
+- `ECS-036` Job identity and naming `[later]`
+- `ECS-037` Preventing parallel execution (mutexes) and priorities `[later]`
+- `ECS-038` Notification e-mails `[later]`
+- `ECS-039` Trigger properties available to job definitions `[later]`
+- `ECS-040` File trigger, incoming folder, filter `[later]`
+- `ECS-041` Output and failure folders `[later]`
+- `ECS-042` Web service trigger element `[later]`
+- `ECS-043` Starting jobs by URL or HTML form `[later]`
+- `ECS-044` REST API for jobs `[later]`
+- `ECS-045` Job status query `[later]`
+- `ECS-046` Completion callback `[later]`
+- `ECS-047` Marking and downloading result files `[later]`
+- `ECS-048` Actions block and action elements `[later]`
+- `ECS-049` Custom block and job status page `[later]`
+
+## [Configurator: Administration, Installation, Preferences, Model Variables, Runtime Options and Backup](e7-config-admin.md)
+
+- `ECA-001` Minimum platform requirements `[later]`
+- `ECA-002` Deployment variant catalogue `[core]`
+- `ECA-003` Stand-alone installation `[core]`
+- `ECA-004` Shared (client-server) installation `[later]`
+- `ECA-005` Web configurator architecture and installation order `[ext]`
+- `ECA-006` Model server installation `[ext]`
+- `ECA-007` Web server setup and upgrade `[later]`
+- `ECA-008` Web application deployment and parameters `[ext]`
+- `ECA-009` TLS for the web server `[later]`
+- `ECA-010` Job server deployment `[later]`
+- `ECA-011` Worker deployment `[later]`
+- `ECA-012` Combined job server with worker `[later]`
+- `ECA-013` TLS for the job server `[later]`
+- `ECA-014` Unattended installation via command line `[core]`
+- `ECA-015` External ERP connector installation (SAP RFC) `[later]`
+- `ECA-016` Optional features (add-ons) `[later]`
+- `ECA-017` Licensing `[later]`
+- `ECA-018` Installation folder and file layout `[core]`
+- `ECA-019` Preferences dialog behaviour `[core]`
+- `ECA-020` Application, representation and wizard preferences `[core]`
+- `ECA-021` Table column auto-sizing preferences `[core]`
+- `ECA-022` Colours and fonts preferences `[core]`
+- `ECA-023` Editor, content-type, console, perspective, compare and key-binding preferences `[core]`
+- `ECA-024` Discipline root folders and temporary project preferences `[core]`
+- `ECA-025` Data source preferences and connection pool `[ext]`
+- `ECA-026` ECAD and media resource-folder preferences and path resolution `[core]`
+- `ECA-027` External schematic application preferences `[ext]`
+- `ECA-028` Formula tooling preferences `[core]`
+- `ECA-029` Favourites, unit explorer and project explorer preferences `[core]`
+- `ECA-030` Job server and worker preferences `[later]`
+- `ECA-031` Job completion e-mail notification `[later]`
+- `ECA-032` Logging preferences `[core]`
+- `ECA-033` Model variables: concept, editor, import/export `[core]`
+- `ECA-034` Command model variable: job parameter from JSON `[later]`
+- `ECA-035` Obsolete default office version `[later]`
+- `ECA-036` Parameter resolution when importing discipline resources `[core]`
+- `ECA-037` Discipline structure naming, ordering and default comment `[core]`
+- `ECA-038` ECAD editing flags and macro variant/null handling `[ext]`
+- `ECA-039` Schematic device-tag and structure parameter-name variables `[ext]`
+- `ECA-040` Schematic script hooks `[later]`
+- `ECA-041` Window macro representation type, variant and type mapping `[ext]`
+- `ECA-042` Macro parameter structure and property prefix `[ext]`
+- `ECA-043` Parts database access variables `[ext]`
+- `ECA-044` Parts-data archive generation variables `[ext]`
+- `ECA-045` ECAD image and macro folder variables `[ext]`
+- `ECA-046` Structure-identifier ordering parameters `[ext]`
+- `ECA-047` 3D layout angle unit `[ext]`
+- `ECA-048` Mechatronic activation logic `[core]`
+- `ECA-049` Placeholder selection class limit `[ext]`
+- `ECA-050` Support request address `[later]`
+- `ECA-051` File system name check `[core]`
+- `ECA-052` Version update and migration `[core]`
+- `ECA-053` Repairing a shared installation `[later]`
+- `ECA-054` External application connection ports `[ext]`
+- `ECA-055` Startup and runtime option mechanism `[core]`
+- `ECA-056` Host-framework startup options `[core]`
+- `ECA-057` Memory and stack options `[core]`
+- `ECA-058` Model connection option `[core]`
+- `ECA-059` Web server related runtime options `[ext]`
+- `ECA-060` Form UI startup options `[ext]`
+- `ECA-061` Operational runtime options `[core]`
+- `ECA-062` Data source connection overrides `[ext]`
+- `ECA-063` Job server runtime options `[later]`
+- `ECA-064` REST-service and debug options for the background service `[later]`
+- `ECA-065` Sample startup file `[core]`
+- `ECA-066` Data backup scope and strategies `[core]`
+- `ECA-067` Resource folder backup and restore `[core]`
+- `ECA-068` Preferences export and import `[core]`
+- `ECA-069` Information model export `[core]`
+- `ECA-070` Shared installation upgrade/backup procedure `[later]`
+
+## [Harness Design: Component Library Management, Library Views, 2D/3D Library Environments and Library Settings](h1-harness-library-mgmt.md)
+
+- `HLIB-001` Deployment and unattended installation of the harness design module `[later]`
+- `HLIB-002` Version compatibility and one-way library upgrade `[later]`
+- `HLIB-003` Module overview and relationship between library editor and workspace `[later]`
+- `HLIB-004` Default keyboard shortcuts of the library editor `[later]`
+- `HLIB-005` Library, connection and category management concepts `[ext]`
+- `HLIB-006` Create a new library `[ext]`
+- `HLIB-007` Open existing, recent and command-line libraries `[ext]`
+- `HLIB-008` Multi-user operation and locking `[ext]`
+- `HLIB-009` Import library data from a library export file `[ext]`
+- `HLIB-010` Export library data `[ext]`
+- `HLIB-011` Compress / repair library `[ext]`
+- `HLIB-012` Library statistics `[ext]`
+- `HLIB-013` External data import wizard (text/CSV) `[ext]`
+- `HLIB-014` Import component type keywords `[ext]`
+- `HLIB-015` Import: global properties and additional info keywords `[ext]`
+- `HLIB-016` Import: free (custom) property types `[ext]`
+- `HLIB-017` Import: electrical component specific properties `[ext]`
+- `HLIB-018` Import: special electrical component properties `[ext]`
+- `HLIB-019` Import: types with only global properties `[ext]`
+- `HLIB-020` Import: attached parts and accessories `[ext]`
+- `HLIB-021` Import: surface protections `[ext]`
+- `HLIB-022` User-defined properties editor `[ext]`
+- `HLIB-023` Connection to the parts master data database: overview `[later]`
+- `HLIB-024` Master data synchronizer: deployment and operation `[later]`
+- `HLIB-025` Synchronizer controller and sync verification `[later]`
+- `HLIB-026` Part category mapping between harness library and master data `[later]`
+- `HLIB-027` Master data property mapping: global, weight, tags `[later]`
+- `HLIB-028` Master data property mapping: wires, cables, ribbon cables `[later]`
+- `HLIB-029` Master data property mapping: connectors, splices, terminals, connectable objects `[later]`
+- `HLIB-030` Recategorizing parts in synchronizable libraries `[later]`
+- `HLIB-031` Importing 3D macros and connection point patterns from master data `[later]`
+- `HLIB-032` Library batch actions `[ext]`
+- `HLIB-033` Library view user interface `[ext]`
+- `HLIB-034` Library actions `[ext]`
+- `HLIB-035` Accessory lists `[ext]`
+- `HLIB-036` Queries `[ext]`
+- `HLIB-037` Query command bar and quick search `[ext]`
+- `HLIB-038` Material editor and style library `[later]`
+- `HLIB-039` Hatch editor `[later]`
+- `HLIB-040` 3D environment layout and navigation `[ext]`
+- `HLIB-041` 3D object control, selection, grouping `[ext]`
+- `HLIB-042` 3D view commands, predefined views and render mode `[ext]`
+- `HLIB-043` Design aids for placing and creating objects `[ext]`
+- `HLIB-044` Alignment commands `[ext]`
+- `HLIB-045` Distance measuring (2D and 3D) `[ext]`
+- `HLIB-046` Pattern (array) creation in 3D `[ext]`
+- `HLIB-047` 3D mouse (six-degree-of-freedom device) support `[later]`
+- `HLIB-048` 3D primitives (cuboid, cone, torus, sphere, cylinder, tube) `[ext]`
+- `HLIB-049` Extrusions and revolved extrusions `[ext]`
+- `HLIB-050` Pins, grouped pins, ribbon grouped pins and connection pins `[ext]`
+- `HLIB-051` Auxiliary 3D objects `[ext]`
+- `HLIB-052` Leading part objects: leading path, control point, clip point `[ext]`
+- `HLIB-053` Inserting library items inside 3D models `[ext]`
+- `HLIB-054` Handles, main handle and mounting points `[ext]`
+- `HLIB-055` 3D model export and import `[ext]`
+- `HLIB-056` 3D object properties panel `[ext]`
+- `HLIB-057` 2D environment layout `[ext]`
+- `HLIB-058` 2D object control commands `[ext]`
+- `HLIB-059` 2D environment elements: background, global grid, grid modes `[ext]`
+- `HLIB-060` 2D primitives `[ext]`
+- `HLIB-061` 2D annotations, dimensions and texts `[ext]`
+- `HLIB-062` 2D tables `[ext]`
+- `HLIB-063` 2D drawing import and export `[ext]`
+- `HLIB-064` 2D object properties panel `[ext]`
+- `HLIB-065` Settings dialog; export and import of settings `[later]`
+- `HLIB-066` Common settings `[later]`
+- `HLIB-067` 3D environment settings `[later]`
+- `HLIB-068` 2D environment settings `[later]`
+- `HLIB-069` Data exchange settings `[later]`
+- `HLIB-070` Keyboard settings `[later]`
+- `HLIB-071` Units settings `[later]`
+- `HLIB-072` Default settings `[later]`
+- `HLIB-073` Plugins `[later]`
+- `HLIB-074` Current library settings: master data link `[later]`
+- `HLIB-075` Placement of accessories and property unification changes `[later]`
+- `HLIB-076` Data rules from known support questions `[later]`
+
+## [Harness Design: Component Definition (Part View)](h2-harness-part-view.md)
+
+- `HPRT-001` Library item types and their windows `[ext]`
+- `HPRT-002` Creating library items `[ext]`
+- `HPRT-003` Part variants `[ext]`
+- `HPRT-004` Global properties: categorization `[ext]`
+- `HPRT-005` Global properties: manufacturing and attributes `[ext]`
+- `HPRT-006` Additional info tab `[ext]`
+- `HPRT-007` Attached documents `[later]`
+- `HPRT-008` Main-platform properties tab `[later]`
+- `HPRT-009` Function definitions tab `[later]`
+- `HPRT-010` Accessories and alternative parts `[ext]`
+- `HPRT-011` Component navigator (part chooser) `[ext]`
+- `HPRT-012` Shared pin settings: required flags and global pin settings `[ext]`
+- `HPRT-013` Detail (per-pin) pin settings `[ext]`
+- `HPRT-014` Connectors `[ext]`
+- `HPRT-015` Connectable objects `[ext]`
+- `HPRT-016` Terminals and terminal levels `[ext]`
+- `HPRT-017` Device-category connectable objects `[later]`
+- `HPRT-018` Special electrical components `[later]`
+- `HPRT-019` Wires `[ext]`
+- `HPRT-020` AWG to metric conversion `[later]`
+- `HPRT-021` Cables: properties and content tree `[ext]`
+- `HPRT-022` Cable and ribbon cable mapping `[later]`
+- `HPRT-023` Prefabricated cables `[later]`
+- `HPRT-024` Ribbon cables `[later]`
+- `HPRT-025` Mechanical parts `[later]`
+- `HPRT-026` Cable ducts `[later]`
+- `HPRT-027` Leading parts, clips and grommets `[later]`
+- `HPRT-028` End points and clip points in 2D `[later]`
+- `HPRT-029` Assemblies and devices `[later]`
+- `HPRT-030` Cable ties `[later]`
+- `HPRT-031` Cavity seals, multiple seals and cavity plugs `[later]`
+- `HPRT-032` Labels `[later]`
+- `HPRT-033` User-defined accessories `[later]`
+- `HPRT-034` Wire terminals `[ext]`
+- `HPRT-035` Tools and crimp applicators `[later]`
+- `HPRT-036` Braided sleeves `[later]`
+- `HPRT-037` Other surface protections `[later]`
+- `HPRT-038` 2D drawing elements `[later]`
+- `HPRT-039` Wire symbols `[later]`
+- `HPRT-040` Adding 2D windows `[ext]`
+- `HPRT-041` 2D pins `[later]`
+- `HPRT-042` Connecting points `[ext]`
+- `HPRT-043` Dimension points `[later]`
+- `HPRT-044` Default 2D windows for nailboard and cable drawing `[later]`
+- `HPRT-045` Creating a 2D symbol from a 3D object `[later]`
+- `HPRT-046` Exploding imported symbols `[later]`
+- `HPRT-047` Merge group `[later]`
+
+## [Harness Design: Projects, Variants, Revisions, Rapid Prototyping and Cable-Assembly Specifics](h3-harness-studio-projects.md)
+
+- `HPRJ-001` Harness design module overview and document environments `[ext]`
+- `HPRJ-002` Multi-user operation and project folder integrity `[ext]`
+- `HPRJ-003` General and global shortcut commands `[later]`
+- `HPRJ-004` Nailboard and cable drawing default shortcuts `[later]`
+- `HPRJ-005` Workspace and workdesk default shortcuts `[later]`
+- `HPRJ-006` Project concept, library connections and components `[ext]`
+- `HPRJ-007` Creating projects (wizard and from template) `[ext]`
+- `HPRJ-008` Project templates `[ext]`
+- `HPRJ-009` Project cleanup `[ext]`
+- `HPRJ-010` Project statistics `[later]`
+- `HPRJ-011` Opening and managing existing projects `[ext]`
+- `HPRJ-012` Project backup and restore `[ext]`
+- `HPRJ-013` Batch update of derived documents `[ext]`
+- `HPRJ-014` Document revisions: overview, create and delete `[ext]`
+- `HPRJ-015` Promoting revisions `[ext]`
+- `HPRJ-016` Project General info panel and library connection management `[ext]`
+- `HPRJ-017` Project Properties panel (preview and free properties) `[later]`
+- `HPRJ-018` Project structure tab `[ext]`
+- `HPRJ-019` Project BOM ID `[ext]`
+- `HPRJ-020` Variant General info `[ext]`
+- `HPRJ-021` Electrical options `[ext]`
+- `HPRJ-022` Electrical configurations `[ext]`
+- `HPRJ-023` Electrical configuration selector in 3D documents `[ext]`
+- `HPRJ-024` Workspace environment and navigation `[ext]`
+- `HPRJ-025` 3D document General info panel `[ext]`
+- `HPRJ-026` Tree view panel `[ext]`
+- `HPRJ-027` Tree view filter `[later]`
+- `HPRJ-028` Part navigator `[ext]`
+- `HPRJ-029` Placement history panel `[later]`
+- `HPRJ-030` Bookmarks panel `[later]`
+- `HPRJ-031` Global search panel `[later]`
+- `HPRJ-032` Creating workspaces `[ext]`
+- `HPRJ-033` Workspace and workdesk templates `[later]`
+- `HPRJ-034` Object properties panel `[ext]`
+- `HPRJ-035` Bending radius `[ext]`
+- `HPRJ-036` Path diameter `[ext]`
+- `HPRJ-037` Placement offset `[ext]`
+- `HPRJ-038` Workdesk environment, grids and active dimensions `[ext]`
+- `HPRJ-039` Creating workdesks `[ext]`
+- `HPRJ-040` Creating a workspace from a workdesk `[ext]`
+- `HPRJ-041` 3D model export `[later]`
+- `HPRJ-042` 3D model import `[ext]`
+- `HPRJ-043` Common import wizard pattern and bundle import `[ext]`
+- `HPRJ-044` Import connectable object names `[ext]`
+- `HPRJ-045` Import connectable objects (positions) `[ext]`
+- `HPRJ-046` Import wires `[ext]`
+- `HPRJ-047` Import drawings (DXF/DWG) into workdesk `[later]`
+- `HPRJ-048` Import images `[later]`
+- `HPRJ-049` Export and import of workspace/workdesk documents `[ext]`
+- `HPRJ-050` Export image `[later]`
+- `HPRJ-051` Export 3D documents to standalone HTML `[later]`
+- `HPRJ-052` Auto routing overview and routing options `[ext]`
+- `HPRJ-053` Auto route wires, cables and selected objects `[ext]`
+- `HPRJ-054` Manual routing `[ext]`
+- `HPRJ-055` Route and unroute path segments `[ext]`
+- `HPRJ-056` Semi-automatic routing `[ext]`
+- `HPRJ-057` Unroute selected objects `[ext]`
+- `HPRJ-058` Electrical-class-based routing `[ext]`
+- `HPRJ-059` Auto place attached parts `[ext]`
+- `HPRJ-060` Constraints `[ext]`
+- `HPRJ-061` Patterning `[ext]`
+- `HPRJ-062` Placing parts `[ext]`
+- `HPRJ-063` Replacing parts `[ext]`
+- `HPRJ-064` Update parts from library `[ext]`
+- `HPRJ-065` Visibility: show, hide, isolation, interactive visibility `[ext]`
+- `HPRJ-066` Saved views panel `[later]`
+- `HPRJ-067` Predefined views and zoom commands `[later]`
+- `HPRJ-068` Work instructions (scenarios and steps) `[later]`
+- `HPRJ-069` Cutting planes `[later]`
+- `HPRJ-070` Alignment commands `[ext]`
+- `HPRJ-071` Anchored objects `[ext]`
+- `HPRJ-072` Copy and paste shape `[later]`
+- `HPRJ-073` Connecting, disconnecting and reconnecting wires `[ext]`
+- `HPRJ-074` Fixed length `[ext]`
+- `HPRJ-075` Material editor `[later]`
+- `HPRJ-076` Merge and split bundles `[ext]`
+- `HPRJ-077` Merging control points `[ext]`
+- `HPRJ-078` Move, rotate and scale objects `[ext]`
+- `HPRJ-079` Highlighting `[ext]`
+- `HPRJ-080` Selecting objects in 3D documents `[ext]`
+- `HPRJ-081` Show control points and auxiliary objects `[later]`
+- `HPRJ-082` Loops `[ext]`
+- `HPRJ-083` Remove special component from bundle; repeat cable tie `[ext]`
+- `HPRJ-084` Stretch and shrink surface protection `[ext]`
+- `HPRJ-085` Wire coating `[ext]`
+- `HPRJ-086` Drawing header (title block) definition `[later]`
+- `HPRJ-087` Measure distances `[later]`
+- `HPRJ-088` Cable-assembly flavor: scope and differences `[later]`
+- `HPRJ-089` Placing cable ties and labels (cable-assembly specifics) `[ext]`
+- `HPRJ-090` Surface protection and shrink tubing placement `[ext]`
+- `HPRJ-091` Cable units: adding objects `[ext]`
+- `HPRJ-092` Wire harness membership and separators `[ext]`
+- `HPRJ-093` Bundle creation and interpolation `[ext]`
+- `HPRJ-094` Placing control points `[ext]`
+- `HPRJ-095` Rapid prototyping parts overview `[ext]`
+- `HPRJ-096` Rapid prototyping part properties `[ext]`
+- `HPRJ-097` Document preview settings `[later]`
+
+## [Harness Design: 3D Harness Workspace](h4-harness-workspace.md)
+
+- `HWS-001` Common placement conventions in workspace and workdesk `[later]`
+- `HWS-002` Placing wires `[later]`
+- `HWS-003` Placing cables (multi-level) `[later]`
+- `HWS-004` Placing prefabricated cables `[later]`
+- `HWS-005` Placing ribbon cables `[later]`
+- `HWS-006` Placing empty cables `[later]`
+- `HWS-007` Connectable objects, connectors and terminals `[later]`
+- `HWS-008` Special components (splice, fuse, light, capacitor, resistor) `[later]`
+- `HWS-009` Mechanical parts, connector housings, backshells `[later]`
+- `HWS-010` Leading parts, clips, grommets and merge/route commands `[later]`
+- `HWS-011` Assemblies and devices `[later]`
+- `HWS-012` Cable ties `[later]`
+- `HWS-013` Labels `[later]`
+- `HWS-014` Cavity seals `[later]`
+- `HWS-015` Cavity plugs `[later]`
+- `HWS-016` Multiple seals `[later]`
+- `HWS-017` User-defined accessories and accessory selection `[later]`
+- `HWS-018` Wire terminals `[later]`
+- `HWS-019` Non-graphical and graphical accessories `[later]`
+- `HWS-020` Auxiliary objects `[later]`
+- `HWS-021` Annotations `[later]`
+- `HWS-022` Auxiliary pins `[later]`
+- `HWS-023` Control points `[later]`
+- `HWS-024` Bundles `[later]`
+- `HWS-025` Twists `[later]`
+- `HWS-026` Cable trays `[later]`
+- `HWS-027` Cable ducts `[later]`
+- `HWS-028` Surface protection (general placement) `[later]`
+- `HWS-029` Surface protection types (loom, wrap tape, braided sleeve, flexible tubing) `[later]`
+- `HWS-030` Shrink tubing and non-graphical shrink tubing `[later]`
+- `HWS-031` Boxes (device boxes and PLC boxes) `[later]`
+- `HWS-032` Wire harness grouping `[later]`
+- `HWS-033` Cable units `[later]`
+- `HWS-034` Complex entities `[later]`
+- `HWS-035` Terminal strips `[later]`
+- `HWS-036` Active dimensions `[later]`
+- `HWS-037` Tasks list: framework `[later]`
+- `HWS-038` Tasks: geometry and routing checks `[later]`
+- `HWS-039` Tasks: connection, attached-part and length checks `[later]`
+- `HWS-040` Tasks: grouping, library and rapid-prototype checks `[later]`
+- `HWS-041` Data exchange hub: sources, import and update `[later]`
+- `HWS-042` Data exchange hub: filters `[later]`
+- `HWS-043` Data exchange hub: tree view, actions and states `[later]`
+- `HWS-044` Licensing of schematic and panel data exchange `[later]`
+- `HWS-045` Schematic data mapping: product groups `[later]`
+- `HWS-046` Schematic data exchange rules and properties `[later]`
+- `HWS-047` Importing schematic data into workspace/workdesk `[later]`
+- `HWS-048` Accessory exchange with the schematic module `[later]`
+- `HWS-049` Export to the schematic module `[later]`
+- `HWS-050` Round-trip plugin for harness and cable unit data `[later]`
+- `HWS-051` Panel layout data import `[later]`
+- `HWS-052` Rapid prototyping parts: overview and placement `[later]`
+- `HWS-053` Rapid prototyping parts: properties `[later]`
+
+## [Harness Design: Formboard / Cable Drawings, Reports and Settings](h5-harness-nailboard-reports.md)
+
+- `HDOC-001` Nailboard / cable drawing workspace layout `[ext]`
+- `HDOC-002` General info panel `[ext]`
+- `HDOC-003` Drawing source panel `[ext]`
+- `HDOC-004` Tree view panel `[ext]`
+- `HDOC-005` Part navigator `[ext]`
+- `HDOC-006` Layers `[ext]`
+- `HDOC-007` Object properties panel `[ext]`
+- `HDOC-008` Create nailboard / cable drawing `[ext]`
+- `HDOC-009` Drawing templates `[ext]`
+- `HDOC-010` Environment elements (grids) `[ext]`
+- `HDOC-011` Display configuration set management `[ext]`
+- `HDOC-012` Display configuration: items common to both drawing kinds `[ext]`
+- `HDOC-013` Display configuration: nailboard-specific items `[ext]`
+- `HDOC-014` Display configuration: cable-drawing-specific items `[ext]`
+- `HDOC-015` Display configuration: table defaults `[ext]`
+- `HDOC-016` Decoration editor `[ext]`
+- `HDOC-017` Formula editor `[ext]`
+- `HDOC-018` Apply display configuration `[ext]`
+- `HDOC-019` Table and tree filters `[ext]`
+- `HDOC-020` Drawing shape input: point, line, polyline, spline, polygon `[ext]`
+- `HDOC-021` Drawing shape input: rectangle, grid, circle, arc, ellipse `[ext]`
+- `HDOC-022` Text and annotation objects `[ext]`
+- `HDOC-023` Table properties sections `[ext]`
+- `HDOC-024` Add / remove objects to harness or cable unit `[ext]`
+- `HDOC-025` Balloons `[ext]`
+- `HDOC-026` Bill of materials and component list tables `[ext]`
+- `HDOC-027` Content, unit, harness, surface protection and notes tables `[ext]`
+- `HDOC-028` Connectable object, special component tables and wire lists `[ext]`
+- `HDOC-029` Entity and component symbols `[ext]`
+- `HDOC-030` User control points and nails `[ext]`
+- `HDOC-031` Wire harness components in the nailboard `[ext]`
+- `HDOC-032` Inner and outer dimensions `[ext]`
+- `HDOC-033` Drawing border and drawing header `[ext]`
+- `HDOC-034` Raster with positions `[ext]`
+- `HDOC-035` Spider diagrams `[ext]`
+- `HDOC-036` Export and import of drawings `[ext]`
+- `HDOC-037` Visibility, highlighting and path display `[ext]`
+- `HDOC-038` Bending radius edit and check `[ext]`
+- `HDOC-039` Compare nailboards `[later]`
+- `HDOC-040` Fan points `[ext]`
+- `HDOC-041` Go to source `[ext]`
+- `HDOC-042` Move, rotate, scale and flip `[ext]`
+- `HDOC-043` Moving harness segments, harnesses and cable units `[ext]`
+- `HDOC-044` Z order `[ext]`
+- `HDOC-045` Hatch editor `[ext]`
+- `HDOC-046` Shrink segment `[ext]`
+- `HDOC-047` Printing `[ext]`
+- `HDOC-048` Selection and zoom `[ext]`
+- `HDOC-049` Translation editor `[later]`
+- `HDOC-050` Update drawing from source `[ext]`
+- `HDOC-051` External report processing `[later]`
+- `HDOC-052` Report keyword sets `[later]`
+- `HDOC-053` Report environment `[ext]`
+- `HDOC-054` Report panels: info, source, text search `[ext]`
+- `HDOC-055` Create report and report template `[ext]`
+- `HDOC-056` Report settings `[ext]`
+- `HDOC-057` Length types `[ext]`
+- `HDOC-058` Export reports `[ext]`
+- `HDOC-059` Attached documents `[later]`
+- `HDOC-060` Settings hierarchy `[ext]`
+- `HDOC-061` Application settings: general, separators, paths `[ext]`
+- `HDOC-062` Category tree setting `[later]`
+- `HDOC-063` Application settings: harness workspace core `[ext]`
+- `HDOC-064` Application settings: 3D documents `[ext]`
+- `HDOC-065` Application settings: workspace and workdesk backgrounds `[later]`
+- `HDOC-066` Application settings: 2D documents `[ext]`
+- `HDOC-067` Application settings: reports and data exchange `[later]`
+- `HDOC-068` Project settings: general, templates, units `[ext]`
+- `HDOC-069` Project settings: 3D documents `[later]`
+- `HDOC-070` Project settings: workspace and workdesk `[later]`
+- `HDOC-071` Project settings: integration hub `[later]`
+- `HDOC-072` Project settings: 2D documents, nailboard, cable drawing, reports `[ext]`
+- `HDOC-073` Document settings: organizers, preview, active dimensions `[ext]`
+- `HDOC-074` Document settings: automatisms, length, control points `[ext]`
+- `HDOC-075` Document settings: templates, names, exchange, annotation, objects, texts `[ext]`
+
+## [Cloud Services: Cloud Platform, Data Management, Parts Catalog Portal, Cloud Storage, Mobile and Web Viewer](s1-cloud-services.md)
+
+- `CLD-001` Organizations, identities and company organizations `[later]`
+- `CLD-002` Identity registration `[later]`
+- `CLD-003` Sign-in `[later]`
+- `CLD-004` Federation with Microsoft Entra ID `[later]`
+- `CLD-005` Federation with Google Workspace `[later]`
+- `CLD-006` Usage-improvement program consent `[later]`
+- `CLD-007` Dashboard, cloud menu and notifications `[later]`
+- `CLD-008` AI assistant (chat and prompt library) `[later]`
+- `CLD-009` Settings pages and profile `[later]`
+- `CLD-010` Credential and account management `[later]`
+- `CLD-011` Two-factor authentication `[later]`
+- `CLD-012` Personal access tokens `[later]`
+- `CLD-013` Privacy, appearance and app-specific settings `[later]`
+- `CLD-014` Software downloads `[later]`
+- `CLD-015` Activation keys and license update `[later]`
+- `CLD-016` Organization lifecycle `[later]`
+- `CLD-017` User management interface `[later]`
+- `CLD-018` Product role catalogs `[later]`
+- `CLD-019` Assigning and revoking roles and licenses `[later]`
+- `CLD-020` Inviting, filtering and removing users `[later]`
+- `CLD-021` Directory permission grants and group invitation `[later]`
+- `CLD-022` Organization sign-in and join policy `[later]`
+- `CLD-023` Teams `[later]`
+- `CLD-024` Role templates `[later]`
+- `CLD-025` Hand over main administrator `[later]`
+- `CLD-026` Template-builder product roles `[later]`
+- `CLD-027` Project data management: scope, interface and access `[ext]`
+- `CLD-028` Data management role and permission matrix `[ext]`
+- `CLD-029` Sharing permission model `[ext]`
+- `CLD-030` Project storage rules and upload `[ext]`
+- `CLD-031` Downloading and opening projects `[ext]`
+- `CLD-032` Generate project for an older version `[ext]`
+- `CLD-033` Publish to the web viewer and open from data management `[ext]`
+- `CLD-034` Delete project `[ext]`
+- `CLD-035` Folders in project storage `[ext]`
+- `CLD-036` Files in project storage `[ext]`
+- `CLD-037` Sharing dialogs and time-limited access `[ext]`
+- `CLD-038` Cloud parts databases and synchronization `[ext]`
+- `CLD-039` Cloud parts editing `[ext]`
+- `CLD-040` Master data in the cloud `[ext]`
+- `CLD-041` Parts catalog portal: scope and access `[ext]`
+- `CLD-042` Parts search and filtering `[ext]`
+- `CLD-043` Manufacturer selectors `[ext]`
+- `CLD-044` Part detail view and macro viewer `[ext]`
+- `CLD-045` Download list `[ext]`
+- `CLD-046` Insert and import parts (client) `[ext]`
+- `CLD-047` Insert macro `[ext]`
+- `CLD-048` Commercial, DXF and data-sheet downloads `[ext]`
+- `CLD-049` Part feedback `[ext]`
+- `CLD-050` Part request `[ext]`
+- `CLD-051` Machine documentation viewer: roles and visibility `[later]`
+- `CLD-052` QR codes `[later]`
+- `CLD-053` Locations, documentations, folders and machine information `[later]`
+- `CLD-054` Add documentation wizard `[later]`
+- `CLD-055` Documentation management and templates `[later]`
+- `CLD-056` Sending, receiving, recalling documentation `[later]`
+- `CLD-057` Sharing documentation `[later]`
+- `CLD-058` Files, formats and versions in the documentation viewer `[later]`
+- `CLD-059` Project archives in the documentation viewer `[later]`
+- `CLD-060` Cloud parts library: scope, roles and settings `[ext]`
+- `CLD-061` Library search and saved filters `[ext]`
+- `CLD-062` Library part lifecycle `[ext]`
+- `CLD-063` Library part data editing `[ext]`
+- `CLD-064` Library import (package and catalog) `[ext]`
+- `CLD-065` Library integration with the desktop client `[ext]`
+- `CLD-066` Collections `[ext]`
+- `CLD-067` Migration to project data management `[ext]`
+- `CLD-068` Library documents `[ext]`
+- `CLD-069` Library accessory lists and placements `[ext]`
+- `CLD-070` Web project viewer: scope, licensing and access `[ext]`
+- `CLD-071` Web viewer roles and permissions `[ext]`
+- `CLD-072` Viewer display options, search and settings `[ext]`
+- `CLD-073` Viewer keyboard shortcuts `[ext]`
+- `CLD-074` Adding projects and versions in the viewer `[ext]`
+- `CLD-075` Sharing projects in the viewer `[ext]`
+- `CLD-076` Deleting projects and versions in the viewer `[ext]`
+- `CLD-077` Offline view `[ext]`
+- `CLD-078` Red-lining basics and drawing `[ext]`
+- `CLD-079` Red-lining status workflow `[ext]`
+- `CLD-080` Red-lining settings and notifications `[ext]`
+- `CLD-081` Green-lining `[ext]`
+- `CLD-082` 3D area `[ext]`
+
+## [Building Automation Planning and Shop-floor Production Data](s2-building-production.md)
+
+- `BLD-001` Rule-based project generator: scope, deployment and assistant `[later]`
+- `BLD-002` Generator roles and permissions `[later]`
+- `BLD-003` Library lifecycle: create, open, rename, delete `[later]`
+- `BLD-004` Library settings `[later]`
+- `BLD-005` Publishing, unpublishing and version visibility `[later]`
+- `BLD-006` Library import and export `[later]`
+- `BLD-007` Synchronize macros and diagnostic report `[later]`
+- `BLD-008` Common Typical operations: create, duplicate, delete, rename, translate `[later]`
+- `BLD-009` Macro Typical content: macros `[ext]`
+- `BLD-010` Macro and Typical status (generation control) `[ext]`
+- `BLD-011` Macro position control `[ext]`
+- `BLD-012` Macro structure identifiers and element index `[ext]`
+- `BLD-013` Macro variables `[ext]`
+- `BLD-014` Layout Space Typical (3D mounting layout) `[later]`
+- `BLD-015` Script Typical: scripts `[later]`
+- `BLD-016` Typical Group content `[ext]`
+- `BLD-017` Instances of Typical Groups `[ext]`
+- `BLD-018` Configurators `[ext]`
+- `BLD-019` Configuration variables `[ext]`
+- `BLD-020` Formula language and editor `[ext]`
+- `BLD-021` Variable visibility rules `[ext]`
+- `BLD-022` Linking macro variables and transferring variables upward `[ext]`
+- `BLD-023` Questionnaire-driven project generation `[later]`
+- `BLD-024` Instance configuration in the questionnaire `[ext]`
+- `BLD-025` Headless (command-line) generation `[later]`
+- `BLD-026` XLSX configuration exchange `[later]`
+- `BLD-027` XML configuration exchange `[later]`
+- `BLD-028` Orders: overview, statuses and bulk actions `[later]`
+- `BLD-029` Order creation `[later]`
+- `BLD-030` Order update and modification mode `[later]`
+- `BLD-031` Order deep link `[later]`
+- `BLD-032` Instructions `[later]`
+- `BLD-033` Annotations: comments, tags, instructions, additional info `[later]`
+- `BLD-034` Tags `[later]`
+- `BLD-035` Rails and ducts work step `[later]`
+- `BLD-036` Components work step `[later]`
+- `BLD-037` Connections work step `[later]`
+- `BLD-038` Connection property editing and history `[later]`
+- `BLD-039` Label printing `[later]`
+- `BLD-040` Daisy chain highlighting `[later]`
+- `BLD-041` Check mode (quality inspection) `[later]`
+- `BLD-042` 3D view for production `[later]`
+- `BLD-043` Barcode scanner input `[later]`
+- `BLD-044` User settings `[later]`
+- `BLD-045` User workflow menu `[later]`
+- `BLD-046` Administrator workflow settings `[later]`
+- `BLD-047` Schemes: columns, properties, buttons `[later]`
+- `BLD-048` Workplaces, devices and interfaces `[later]`
+- `BLD-049` Monitoring dashboard `[later]`
+- `BLD-050` Administrator settings and API `[later]`
+- `BLD-051` Production guidance: scope, roles and dashboard `[later]`
+
+## [Licensing, License Server and System Requirements](s3-licensing-sysreq.md)
+
+- `SYS-001` Supported operating systems `[core]`
+- `SYS-002` OS build / patch-level compatibility matrix and known-issue notices `[later]`
+- `SYS-003` Workstation hardware baseline `[core]`
+- `SYS-004` Startup environment self-check `[core]`
+- `SYS-005` Runtime components and add-in/API compatibility `[ext]`
+- `SYS-006` Project storage location rules `[core]`
+- `SYS-007` Database back ends for parts, project management and dictionary `[core]`
+- `SYS-008` Office-suite independence and spreadsheet interchange `[core]`
+- `SYS-009` Unicode user, computer and path names `[core]`
+- `SYS-010` Server, virtualised and remote-desktop environments `[later]`
+- `SYS-011` Companion and third-party integration compatibility matrix `[later]`
+- `SYS-012` Browser-based companion services and data-service version policy `[later]`
+- `SYS-013` PLC data exchange standard `[later]`
+- `SYS-014` 3D and harness design runtime and hardware `[later]`
+- `SYS-015` Shop-floor server and shared-data hardware `[later]`
+- `SYS-016` Network security baseline, proxy and sign-in client `[later]`
+- `SYS-017` Fully offline operation without activation `[core]`
+- `SYS-018` Module catalog and optional module enablement `[later]`
+- `SYS-019` Bundles: kinds, status and semantics `[later]`
+- `SYS-020` Bundle administration operations `[later]`
+- `SYS-021` Bundle rights management `[later]`
+- `SYS-022` Seat server: concepts, properties and licensed-edition features `[later]`
+- `SYS-023` Client connection to a seat server `[later]`
+- `SYS-024` Borrowing configuration on the server `[later]`
+- `SYS-025` Borrowing workflow on the client, online and offline `[later]`
+- `SYS-026` Server administration tool `[later]`
+- `SYS-027` Seat monitor `[later]`
+- `SYS-028` Failover with a standby server `[later]`
+- `SYS-029` Network ports and firewall `[later]`
+- `SYS-030` Seat server installation, update and version compatibility `[later]`
+- `SYS-031` Usage event log `[later]`
+- `SYS-032` Usage report definition and output `[later]`
+- `SYS-033` Report period and time-zone semantics `[later]`
+- `SYS-034` Report automation by command line `[later]`
+
+## [Extension API, Add-ins, Scripting and Remote Automation](s4-api.md)
+
+- `API-001` Extension architecture and API layering `[core]`
+- `API-002` Add-in module contract and lifecycle `[core]`
+- `API-003` Add-in packaging, naming and development support `[core]`
+- `API-004` Add-in manager: load, unload and register `[core]`
+- `API-005` Add-on package registration `[ext]`
+- `API-006` Action registry and action implementation contract `[core]`
+- `API-007` Action calling context `[core]`
+- `API-008` Action enable state `[core]`
+- `API-009` Calling actions programmatically `[core]`
+- `API-010` Command-line startup parameters `[core]`
+- `API-011` Command-line action invocation `[core]`
+- `API-012` Automatic (command-line) actions: common behaviour `[core]`
+- `API-013` Project-scoped execution and open modes `[core]`
+- `API-014` Scripting facility `[core]`
+- `API-015` Script registration and execution actions `[core]`
+- `API-016` Offline (in-process, headless) use of the engine `[core]`
+- `API-017` Remote control service (remoting) `[ext]`
+- `API-018` HTTP web service `[ext]`
+- `API-019` Data model API conventions `[core]`
+- `API-020` Create and open projects via API `[core]`
+- `API-021` Create pages via API `[core]`
+- `API-022` Place macros via API `[core]`
+- `API-023` Selection set access `[core]`
+- `API-024` Selection query actions `[core]`
+- `API-025` Settings model and categories `[core]`
+- `API-026` Settings exchange file format `[core]`
+- `API-027` Settings access API (company, workstation, user) `[core]`
+- `API-028` Project settings API `[core]`
+- `API-029` Settings actions: set, export, import `[core]`
+- `API-030` Property get/set actions `[core]`
+- `API-031` User-defined property export and import `[ext]`
+- `API-032` Custom property editors `[ext]`
+- `API-033` External-editing data exchange: export and import `[core]`
+- `API-034` Parts database data exchange `[ext]`
+- `API-035` Parts management actions: data source, selection, device selection, synchronisation `[ext]`
+- `API-036` Backup, restore and compress `[core]`
+- `API-037` Project check `[core]`
+- `API-038` Graphical, CAD and PDF export `[core]`
+- `API-039` 3D export and import `[ext]`
+- `API-040` Import of projects, CAD drawings and PDF comments `[core]`
+- `API-041` Printing `[core]`
+- `API-042` Renumbering (devices, pages, terminals, cables, connections) `[core]`
+- `API-043` Connection and cable generation; net definition point maintenance `[core]`
+- `API-044` Reports and model views `[ext]`
+- `API-045` Labeling `[ext]`
+- `API-046` Device lists, graphical layer table and layer changes `[core]`
+- `API-047` Search, open/navigate, preview, redraw and close `[core]`
+- `API-048` Translation and project languages `[core]`
+- `API-049` Project management actions `[core]`
+- `API-050` Project and base-project upgrade and conversion `[core]`
+- `API-051` Macro generation, preparation and maintenance `[ext]`
+- `API-052` Machine production data export `[ext]`
+- `API-053` Cabinet, cabling and segment utilities `[ext]`
+- `API-054` Pre-planning and configuration-engineering actions `[later]`
+- `API-055` PLC data exchange `[ext]`
+- `API-056` Workspace and ribbon customisation actions `[core]`
+- `API-057` Symbol and device insertion interactions `[ext]`
+- `API-058` Action catalogue and discoverability `[core]`
+- `API-059` Errors, messages and exceptions in the API `[core]`
+
+## [AI Agent Integration: the MCP Server](s5-agent-mcp.md)
+
+- `MCP-001` Embedded MCP server and transports `[ext]`
+- `MCP-002` Live session model `[ext]`
+- `MCP-003` Tools from the action registry `[ext]`
+- `MCP-004` Reading the model `[ext]`
+- `MCP-005` Editing the model `[ext]`
+- `MCP-006` Visual feedback `[ext]`
+- `MCP-007` Checks, diagnostics and explanation `[ext]`
+- `MCP-008` Configurator and generation `[ext]`
+- `MCP-009` Live change notifications and shared context `[ext]`
+- `MCP-010` Permissions, confirmation and audit `[ext]`
+- `MCP-011` Checkpoints, review and undo `[ext]`
+- `MCP-012` Prompts, guidance and long operations `[ext]`
+- `MCP-013` Multiple agents and headless operation `[ext]`
+- `MCP-014` Conformance and contract tests `[ext]`

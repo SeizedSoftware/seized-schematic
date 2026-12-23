@@ -1,0 +1,720 @@
+//! Editing 3D objects (T8.11; spec P3D-022…025, P3D-036, P3D-039, P3D-040, GED-025~):
+//! duplicating with a constant spacing, grouping, rotating about an axis, fitting
+//! length-variable items to a common edge, lining up, auxiliary lines and measuring.
+
+use crate::command::Change;
+use crate::mechanics3d::{self as m3, Store};
+use crate::object::{Document, Object, ObjectId};
+use crate::placement3d::{self as p3};
+use crate::value::Value;
+use seized_geom::model3d::{Quat, Rigid};
+use seized_geom::view3d::{Vec3, v3};
+
+/// An item's element group (P3D-023): the group's id, shared by its members.
+pub const GROUP_KEY: &str = "group3d";
+/// Auxiliary lines (P3D-039): objects of the layout space with their ends.
+pub const AUX_CLASS: &str = "auxiliary_line3d";
+pub const AUX_KEYS: [&str; 6] = [
+    "aux3d_x1", "aux3d_y1", "aux3d_z1", "aux3d_x2", "aux3d_y2", "aux3d_z2",
+];
+
+/// Copies of item `id` with everything beneath it, the whole subtree given new ids and
+/// shifted by `offset` (in its parent's coordinates).
+fn copy_subtree(doc: &Document, id: ObjectId, offset: Vec3) -> Vec<Change> {
+    let parent = doc.get(id).and_then(|o| o.parent);
+    let mut copies = doc.copy_subtree(id, parent);
+    if let (Some(c), Some(src)) = (copies.first_mut(), doc.get(id)) {
+        let t = p3::placement(src);
+        for ch in p3::set_placement(
+            c.id,
+            &Rigid {
+                translation: t.translation + offset,
+                rotation: t.rotation,
+            },
+        ) {
+            if let Change::SetProp {
+                key,
+                value: Some(v),
+                ..
+            } = ch
+            {
+                c.props.insert_raw(&key, 0, v);
+            }
+        }
+        c.props.remove(GROUP_KEY, 0);
+    }
+    copies.into_iter().map(Change::Insert).collect()
+}
+
+/// Duplicate (P3D-022): `total` items in all from item `id`, the copies `spacing` apart
+/// (in its parent's coordinates); total 5 gives four copies.
+pub fn duplicate(
+    doc: &Document,
+    id: ObjectId,
+    total: u32,
+    spacing: Vec3,
+) -> Result<Vec<Change>, String> {
+    doc.get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or("Select a 3D item")?;
+    if total < 2 {
+        return Err("The total must be at least 2".into());
+    }
+    Ok((1..total)
+        .flat_map(|k| copy_subtree(doc, id, spacing * f64::from(k)))
+        .collect())
+}
+
+// --- Logical structure (P3D-005) ---------------------------------------------------------
+
+/// The function definition path of item `o`: discipline, area, category, group, definition.
+fn definition_path(o: &Object) -> Option<[String; 5]> {
+    crate::function_definitions::library()
+        .get(o.text(crate::function::DEFINITION_KEY))
+        .map(|d| d.path.clone())
+}
+
+/// Whether item `o` may take other items dropped on it in a macro project (P3D-005): a
+/// general chassis or rail, or an item of the categories enclosure, housings, system
+/// accessories, lock system or 19'' design.
+pub fn accepts_drops(o: &Object) -> bool {
+    let Some([_, _, category, group, _]) = definition_path(o) else {
+        return false;
+    };
+    matches!(
+        category.as_str(),
+        "Enclosure" | "Housings" | "System accessories" | "Lock system" | "19'' design"
+    ) || (category == "Housing accessories for internal extension"
+        && matches!(group.as_str(), "Chassis" | "Rail"))
+}
+
+/// Whether item `o` may be moved in the hierarchy (P3D-005): routing accessories (ties,
+/// fastenings, protection) cannot be dragged.
+pub fn movable(o: &Object) -> bool {
+    definition_path(o).is_none_or(|[_, _, category, _, _]| category != "Routing accessories")
+}
+
+/// Attaches item `id` to `target`, an item or its layout space, keeping where it is
+/// (P3D-005: in a macro project, e.g. a door onto a frame profile); it then moves and is
+/// deleted with its new superior item.
+pub fn attach(
+    doc: &Document,
+    id: ObjectId,
+    target: ObjectId,
+    macro_project: bool,
+) -> Result<Vec<Change>, String> {
+    if !macro_project {
+        return Err("The logical structure is edited in macro projects".into());
+    }
+    let o = doc
+        .get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or("Select an item")?;
+    if !movable(o) {
+        return Err("Routing accessories cannot be moved in the structure".into());
+    }
+    let t = doc.get(target).ok_or("the target no longer exists")?;
+    let space = p3::layout_space_of(doc, o);
+    let into_space = t.class == crate::layout_space::CLASS;
+    if into_space {
+        if Some(target) != space {
+            return Err("Items stay in their layout space".into());
+        }
+    } else {
+        if !p3::is_item(t) || p3::layout_space_of(doc, t) != space {
+            return Err("Drop onto an item of the same layout space".into());
+        }
+        if !accepts_drops(t) {
+            return Err(format!(
+                "{} takes no items: drop onto a chassis, rail, enclosure, housing, system accessory, lock system or 19'' design item",
+                t.text(p3::NAME_KEY)
+            ));
+        }
+        // Not into itself or below itself.
+        let mut at = Some(target);
+        let mut depth = 0;
+        while let Some(x) = at.filter(|_| depth < 256) {
+            if x == id {
+                return Err("An item cannot be placed below itself".into());
+            }
+            at = doc.get(x).and_then(|y| y.parent);
+            depth += 1;
+        }
+    }
+    let world = p3::world(doc, o);
+    let local = if into_space {
+        world
+    } else {
+        p3::world(doc, t).inverse().then_inner(&world)
+    };
+    let mut out = vec![Change::SetParent {
+        id,
+        parent: Some(target),
+    }];
+    out.extend(p3::set_placement(id, &local));
+    Ok(out)
+}
+
+/// Group (P3D-023): items `ids` one element group.
+pub fn group(ids: &[ObjectId]) -> Result<Vec<Change>, String> {
+    if ids.len() < 2 {
+        return Err("Select at least two items to group".into());
+    }
+    let g = ObjectId::new().to_string();
+    Ok(ids
+        .iter()
+        .map(|id| Change::set(*id, GROUP_KEY, Value::Text(g.clone())))
+        .collect())
+}
+
+/// The members of `o`'s group, `o` itself when it has none (P3D-023: selecting one selects
+/// the group).
+pub fn group_members(doc: &Document, o: &Object) -> Vec<ObjectId> {
+    let g = o.text(GROUP_KEY);
+    if g.is_empty() {
+        return vec![o.id];
+    }
+    doc.of_class(crate::function::CLASS)
+        .filter(|x| x.text(GROUP_KEY) == g)
+        .map(|x| x.id)
+        .collect()
+}
+
+/// Ungroup (P3D-023).
+pub fn ungroup(doc: &Document, o: &Object) -> Vec<Change> {
+    group_members(doc, o)
+        .into_iter()
+        .filter(|id| doc.get(*id).is_some_and(|x| x.get(GROUP_KEY).is_some()))
+        .map(|id| Change::SetProp {
+            id,
+            key: GROUP_KEY.into(),
+            slot: 0,
+            value: None,
+        })
+        .collect()
+}
+
+/// The rotation of `degrees` about the axis from `a` to `b` (right-handed: counter-clockwise
+/// looking from `b` towards `a`); swapping the points turns the other way (P3D-025).
+pub fn axis_rotation(a: Vec3, b: Vec3, degrees: f64) -> Result<Rigid, String> {
+    let d = b - a;
+    if d.length() <= 1e-9 {
+        return Err("Pick two points apart for the axis".into());
+    }
+    let u = d.normalized();
+    let h = degrees.to_radians() / 2.0;
+    let q = Quat {
+        w: h.cos(),
+        x: u.x * h.sin(),
+        y: u.y * h.sin(),
+        z: u.z * h.sin(),
+    };
+    // Rotate about the axis through a: move a to the origin, rotate, move back.
+    Ok(Rigid {
+        translation: a,
+        rotation: q,
+    }
+    .then_inner(&Rigid {
+        translation: -a,
+        rotation: Quat::IDENTITY,
+    }))
+}
+
+/// Rotate around axis (P3D-025): item `id` turned `degrees` about the axis from `a` to `b`
+/// (layout space coordinates), its parent link kept.
+pub fn rotate(
+    doc: &Document,
+    id: ObjectId,
+    a: Vec3,
+    b: Vec3,
+    degrees: f64,
+) -> Result<Vec<Change>, String> {
+    let o = doc
+        .get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or("Select a 3D item")?;
+    let r = axis_rotation(a, b, degrees)?;
+    let world = p3::world(doc, o);
+    let parent_world = o
+        .parent
+        .and_then(|p| doc.get(p))
+        .filter(|p| p3::is_item(p))
+        .map_or(Rigid::IDENTITY, |p| p3::world(doc, p));
+    let local = parent_world.inverse().then_inner(&r.then_inner(&world));
+    Ok(p3::set_placement(id, &local))
+}
+
+/// Fit (P3D-024): each length-variable item of `ids` lengthened or shortened so its end
+/// reaches the plane through `edge` across its length (layout space coordinates), so all
+/// end flush there.
+pub fn fit(
+    doc: &Document,
+    ids: &[ObjectId],
+    edge: Vec3,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for id in ids {
+        let o = doc.get(*id).ok_or("the item no longer exists")?;
+        if m3::length_kind(o).is_none() {
+            return Err(format!("{} is not length-variable", o.text(p3::NAME_KEY)));
+        }
+        let w = p3::world(doc, o);
+        let along = w.apply_direction(v3(1.0, 0.0, 0.0));
+        let length = (edge - w.translation).dot(along);
+        out.extend(m3::set_length(doc, *id, length, store)?);
+    }
+    Ok(out)
+}
+
+/// Line up (P3D-036): items `ids` moved along `direction` (a unit axis of their common
+/// parent) so they follow each other without gaps from the first in that direction; their
+/// sizes along it are `sizes`.
+pub fn line_up(
+    doc: &Document,
+    ids: &[ObjectId],
+    sizes: &[f64],
+    direction: Vec3,
+) -> Result<Vec<Change>, String> {
+    if ids.len() != sizes.len() || ids.len() < 2 {
+        return Err("Select at least two items to line up".into());
+    }
+    let mut items: Vec<(f64, ObjectId, f64, Rigid)> = ids
+        .iter()
+        .zip(sizes)
+        .map(|(id, s)| {
+            let o = doc.get(*id).ok_or("the item no longer exists")?;
+            let t = p3::placement(o);
+            Ok((t.translation.dot(direction), *id, *s, t))
+        })
+        .collect::<Result<_, String>>()?;
+    // Leftward lining up keeps the item furthest in -direction and pulls the rest to it.
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut at = items[0].0;
+    let mut out = Vec::new();
+    for (pos, id, size, t) in items {
+        let shift = at - pos;
+        out.extend(p3::set_placement(
+            id,
+            &Rigid {
+                translation: t.translation + direction * shift,
+                rotation: t.rotation,
+            },
+        ));
+        at += size;
+    }
+    Ok(out)
+}
+
+/// An auxiliary line (P3D-039) in `space` from `a` to `b`.
+pub fn auxiliary_line(space: ObjectId, a: Vec3, b: Vec3) -> Object {
+    let mut o = Object::new(AUX_CLASS);
+    o.parent = Some(space);
+    for (k, v) in AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]) {
+        o.props.insert_raw(k, 0, Value::Dec(v));
+    }
+    o
+}
+
+fn aux_ends(o: &Object) -> (Vec3, Vec3) {
+    let d = |k: &str| match o.get(k) {
+        Some(Value::Dec(x)) => *x,
+        _ => 0.0,
+    };
+    (
+        v3(d(AUX_KEYS[0]), d(AUX_KEYS[1]), d(AUX_KEYS[2])),
+        v3(d(AUX_KEYS[3]), d(AUX_KEYS[4]), d(AUX_KEYS[5])),
+    )
+}
+
+/// Where two auxiliary lines of `space` meet (P3D-039: snap points for placing), segments
+/// whose closest points lie within `tol`.
+pub fn intersections(doc: &Document, space: ObjectId, tol: f64) -> Vec<Vec3> {
+    let lines: Vec<(Vec3, Vec3)> = doc
+        .children(space)
+        .filter(|o| o.class == AUX_CLASS)
+        .map(aux_ends)
+        .collect();
+    let mut out = Vec::new();
+    for i in 0..lines.len() {
+        for j in i + 1..lines.len() {
+            if let Some(p) = closest(lines[i], lines[j], tol) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// The meeting point of two segments, when their closest points are within `tol`.
+fn closest((p1, q1): (Vec3, Vec3), (p2, q2): (Vec3, Vec3), tol: f64) -> Option<Vec3> {
+    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
+    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let (b, c) = (d1.dot(d2), d1.dot(r));
+    let denom = a * e - b * b;
+    if denom.abs() < 1e-12 {
+        return None;
+    }
+    let s = ((b * f - c * e) / denom).clamp(0.0, 1.0);
+    let t = ((b * s + f) / e).clamp(0.0, 1.0);
+    let (c1, c2) = (p1 + d1 * s, p2 + d2 * t);
+    ((c1 - c2).length() <= tol).then(|| (c1 + c2) * 0.5)
+}
+
+/// The snap point nearest `p` among `points` within `tol`.
+pub fn snap(points: &[Vec3], p: Vec3, tol: f64) -> Option<Vec3> {
+    points
+        .iter()
+        .copied()
+        .filter(|q| (*q - p).length() <= tol)
+        .min_by(|a, b| (*a - p).length().total_cmp(&(*b - p).length()))
+}
+
+/// A measurement (P3D-040): the distance and its parts; with `ignore_z` the distance in the
+/// XY plane only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measure {
+    pub distance: f64,
+    pub dx: f64,
+    pub dy: f64,
+    pub dz: f64,
+}
+
+pub fn measure(a: Vec3, b: Vec3, ignore_z: bool) -> Measure {
+    let d = b - a;
+    Measure {
+        distance: if ignore_z { d.x.hypot(d.y) } else { d.length() },
+        dx: d.x,
+        dy: d.y,
+        dz: if ignore_z { 0.0 } else { d.z },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Session;
+    use crate::layout_space;
+    use crate::logic3d::{self as lg, Kind};
+    use crate::mechanics3d::{LengthHandle, LengthKind};
+    use crate::props::{PropertyRegistry, class};
+    use seized_geom::model3d::Model;
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-6
+    }
+
+    fn store() -> impl FnMut(&Model) -> Result<String, String> {
+        let mut n = 0;
+        move |_m: &Model| {
+            n += 1;
+            Ok(format!("{n:064x}"))
+        }
+    }
+
+    /// A project with a 600 x 800 panel; its id and front surface.
+    fn panel() -> (Session, ObjectId, ObjectId, ObjectId) {
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root)]).unwrap();
+        let (space, c) = layout_space::create(&s.doc, root_id, "1", "").unwrap();
+        s.commit("ls", vec![c]).unwrap();
+        let (p, c) = m3::mounting_panel(
+            &s.doc,
+            &[],
+            space,
+            &Rigid::IDENTITY,
+            (600.0, 800.0, 3.0),
+            &mut store(),
+        )
+        .unwrap();
+        s.commit("panel", c).unwrap();
+        let surface = lg::of_item(&s.doc, p)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .unwrap()
+            .id;
+        (s, space, p, surface)
+    }
+
+    fn rail(s: &mut Session, surface: ObjectId, y: f64, length: f64) -> ObjectId {
+        let (r, c) = m3::length_item(
+            s.doc.get(surface).unwrap(),
+            LengthKind::MountingRail,
+            (35.0, 7.5),
+            ((50.0, y), (50.0 + length, y)),
+            LengthHandle::Center,
+            &mut store(),
+        )
+        .unwrap();
+        s.commit("rail", c).unwrap();
+        r
+    }
+
+    fn length(s: &Session, id: ObjectId) -> f64 {
+        match s.doc.get(id).unwrap().get(m3::LENGTH_KEY) {
+            Some(Value::Dec(x)) => *x,
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn a_rail_duplicated_with_total_five_gives_four_copies_and_changes_length() {
+        // P3D-022 AC; P3D-024 AC: typing -50 shortens a rail by 50 mm.
+        let (mut s, space, panel, surface) = panel();
+        let r = rail(&mut s, surface, 100.0, 400.0);
+        s.commit("dup", duplicate(&s.doc, r, 5, v3(0.0, 100.0, 0.0)).unwrap())
+            .unwrap();
+        let rails: Vec<&Object> = p3::items_in(&s.doc, space)
+            .into_iter()
+            .filter(|o| m3::length_kind(o).is_some())
+            .collect();
+        assert_eq!(rails.len(), 5);
+        let mut ys: Vec<f64> = rails
+            .iter()
+            .map(|o| p3::world(&s.doc, o).translation.y)
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        let gaps: Vec<f64> = ys.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.iter().all(|g| (g - 100.0).abs() < 1e-9), "{gaps:?}");
+        assert!(rails.iter().all(|o| o.parent == Some(panel)));
+        assert_eq!(lg::of_item(&s.doc, rails[4].id).len(), 2, "logic copied");
+        let new_len = length(&s, r) - 50.0;
+        s.commit_system(
+            "len",
+            m3::set_length(&s.doc, r, new_len, &mut store()).unwrap(),
+        )
+        .unwrap();
+        assert!((length(&s, r) - 350.0).abs() < 1e-9);
+        assert_eq!(lg::of_item(&s.doc, r).len(), 2);
+    }
+
+    #[test]
+    fn rotating_about_an_edge_turns_by_the_end_point_chosen() {
+        // P3D-025 AC.
+        let (mut s, space, _, _) = panel();
+        let item = p3::new_item(
+            space,
+            "Box",
+            "",
+            &Rigid {
+                translation: v3(10.0, 0.0, 0.0),
+                rotation: Quat::IDENTITY,
+            },
+            "",
+        );
+        let id = item.id;
+        s.commit("box", vec![Change::Insert(item)]).unwrap();
+        let (a, b) = (v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 100.0));
+        let forward = rotate(&s.doc, id, a, b, 30.0).unwrap();
+        let backward = rotate(&s.doc, id, b, a, 30.0).unwrap();
+        s.commit("f", forward).unwrap();
+        let p1 = p3::world(&s.doc, s.doc.get(id).unwrap()).translation;
+        s.undo().unwrap();
+        s.commit("b", backward).unwrap();
+        let p2 = p3::world(&s.doc, s.doc.get(id).unwrap()).translation;
+        assert!(p1.y > 0.0 && p2.y < 0.0, "{p1:?} {p2:?}");
+        assert!(close(
+            p1,
+            v3(
+                10.0 * 30f64.to_radians().cos(),
+                10.0 * 30f64.to_radians().sin(),
+                0.0
+            )
+        ));
+        assert!(rotate(&s.doc, id, a, a, 30.0).is_err());
+    }
+
+    #[test]
+    fn five_rails_fitted_to_the_panel_edge_end_flush() {
+        // P3D-024 AC.
+        let (mut s, _, _, surface) = panel();
+        let ids: Vec<ObjectId> = (0..5)
+            .map(|k| {
+                rail(
+                    &mut s,
+                    surface,
+                    100.0 + 100.0 * f64::from(k),
+                    200.0 + 50.0 * f64::from(k),
+                )
+            })
+            .collect();
+        let edge = v3(600.0, 0.0, 3.0);
+        s.commit_system("fit", fit(&s.doc, &ids, edge, &mut store()).unwrap())
+            .unwrap();
+        for id in &ids {
+            let o = s.doc.get(*id).unwrap();
+            let end = p3::world(&s.doc, o).apply(v3(length(&s, *id), 0.0, 0.0));
+            assert!((end.x - 600.0).abs() < 1e-9, "{end:?}");
+        }
+    }
+
+    #[test]
+    fn modules_line_up_leftward_without_gaps() {
+        // P3D-036 AC.
+        let (mut s, space, _, _) = panel();
+        let mut ids = Vec::new();
+        for x in [100.0, 170.0, 260.0, 400.0] {
+            let o = p3::new_item(
+                space,
+                "Module",
+                "",
+                &Rigid {
+                    translation: v3(x, 50.0, 0.0),
+                    rotation: Quat::IDENTITY,
+                },
+                "",
+            );
+            ids.push(o.id);
+            s.commit("m", vec![Change::Insert(o)]).unwrap();
+        }
+        let c = line_up(&s.doc, &ids, &[45.0; 4], v3(1.0, 0.0, 0.0)).unwrap();
+        s.commit("line up", c).unwrap();
+        let xs: Vec<f64> = ids
+            .iter()
+            .map(|i| p3::placement(s.doc.get(*i).unwrap()).translation.x)
+            .collect();
+        assert_eq!(xs, [100.0, 145.0, 190.0, 235.0]);
+    }
+
+    #[test]
+    fn a_device_snaps_to_where_two_auxiliary_lines_meet_and_measuring_ignores_z() {
+        // P3D-039 AC; P3D-040 AC.
+        let (mut s, space, _, _) = panel();
+        s.commit(
+            "aux",
+            vec![
+                Change::Insert(auxiliary_line(
+                    space,
+                    v3(0.0, 300.0, 3.0),
+                    v3(600.0, 300.0, 3.0),
+                )),
+                Change::Insert(auxiliary_line(
+                    space,
+                    v3(200.0, 0.0, 3.0),
+                    v3(200.0, 800.0, 3.0),
+                )),
+            ],
+        )
+        .unwrap();
+        let points = intersections(&s.doc, space, 0.01);
+        assert_eq!(points.len(), 1);
+        assert_eq!(
+            snap(&points, v3(203.0, 297.0, 3.0), 10.0),
+            Some(v3(200.0, 300.0, 3.0))
+        );
+        assert_eq!(snap(&points, v3(250.0, 297.0, 3.0), 10.0), None);
+        let (a, b) = (v3(0.0, 0.0, 3.0), v3(30.0, 40.0, 10.0));
+        let m = measure(a, b, true);
+        assert!((m.distance - 50.0).abs() < 1e-9 && m.dz == 0.0);
+        let m = measure(a, b, false);
+        assert!((m.dz - 7.0).abs() < 1e-9 && m.distance > 50.0);
+        // Groups select together.
+        let x = p3::new_item(space, "A", "", &Rigid::IDENTITY, "");
+        let y = p3::new_item(space, "B", "", &Rigid::IDENTITY, "");
+        let (xi, yi) = (x.id, y.id);
+        s.commit("items", vec![Change::Insert(x), Change::Insert(y)])
+            .unwrap();
+        s.commit("group", group(&[xi, yi]).unwrap()).unwrap();
+        assert_eq!(group_members(&s.doc, s.doc.get(xi).unwrap()).len(), 2);
+        s.commit("ungroup", ungroup(&s.doc, s.doc.get(xi).unwrap()))
+            .unwrap();
+        assert_eq!(group_members(&s.doc, s.doc.get(xi).unwrap()), [xi]);
+    }
+
+    #[test]
+    fn a_door_dragged_onto_a_profile_moves_with_it() {
+        // P3D-005 AC.
+        let (mut s, space, _, surface) = panel();
+        let (enc, _, c) = m3::enclosure(
+            &s.doc,
+            space,
+            &Rigid {
+                translation: v3(2000.0, 0.0, 0.0),
+                rotation: Quat::IDENTITY,
+            },
+            (800.0, 300.0, 1000.0),
+            m3::EnclosureType::Component,
+            &mut store(),
+        )
+        .unwrap();
+        s.commit("enc", c).unwrap();
+        let door = p3::items_in(&s.doc, space)
+            .into_iter()
+            .find(|o| o.text(crate::function::DEFINITION_KEY) == m3::DOOR_DEFINITION)
+            .unwrap()
+            .id;
+        let profile_def = crate::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|d| !d.general && d.path[3] == "Frame profile")
+            .unwrap()
+            .key
+            .clone();
+        let profile = p3::new_item(
+            enc,
+            "Profile",
+            &"0".repeat(64),
+            &Rigid {
+                translation: v3(800.0, 0.0, 300.0),
+                rotation: Quat::IDENTITY,
+            },
+            &profile_def,
+        );
+        let profile_id = profile.id;
+        s.commit("profile", vec![Change::Insert(profile)]).unwrap();
+        let before = p3::world(&s.doc, s.doc.get(door).unwrap());
+        // Outside a macro project the structure is fixed.
+        assert!(attach(&s.doc, door, profile_id, false).is_err());
+        let c = attach(&s.doc, door, profile_id, true).unwrap();
+        s.commit("attach", c).unwrap();
+        let o = s.doc.get(door).unwrap();
+        assert_eq!(o.parent, Some(profile_id));
+        let after = p3::world(&s.doc, o);
+        assert!(
+            close(before.translation, after.translation),
+            "it stays where it is"
+        );
+        // Moving the profile moves the door.
+        s.commit(
+            "move",
+            p3::set_placement(
+                profile_id,
+                &Rigid {
+                    translation: v3(800.0, 100.0, 300.0),
+                    rotation: Quat::IDENTITY,
+                },
+            ),
+        )
+        .unwrap();
+        let moved = p3::world(&s.doc, s.doc.get(door).unwrap());
+        assert!(close(
+            moved.translation,
+            before.translation + v3(0.0, 100.0, 0.0)
+        ));
+        // Not below itself; not onto an item that takes none.
+        assert!(attach(&s.doc, profile_id, door, true).is_err());
+        let r = rail(&mut s, surface, 100.0, 200.0);
+        assert!(
+            accepts_drops(s.doc.get(r).unwrap()),
+            "a rail is a general rail"
+        );
+        let (duct, c) = m3::length_item(
+            s.doc.get(surface).unwrap(),
+            LengthKind::WireDuct,
+            (40.0, 60.0),
+            ((50.0, 400.0), (450.0, 400.0)),
+            LengthHandle::Center,
+            &mut store(),
+        )
+        .unwrap();
+        s.commit("duct", c).unwrap();
+        assert!(!accepts_drops(s.doc.get(duct).unwrap()));
+        assert!(attach(&s.doc, door, duct, true).is_err());
+        // Back to the layout space itself.
+        let c = attach(&s.doc, door, space, true).unwrap();
+        s.commit("detach", c).unwrap();
+        assert_eq!(s.doc.get(door).unwrap().parent, Some(space));
+    }
+}

@@ -1,0 +1,350 @@
+//! The database data sources of the configurator (T11.25, ADR-0183; spec ECM-025, ECM-026):
+//! SQLite files, PostgreSQL and SQL Server, queried with SQL passed through unchanged, so each
+//! server's identifier rules apply. SQLite and PostgreSQL connections are pooled per source.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use seized_core::config_source::{Kind, Request, Source, Table};
+
+use crate::pool::{Pool, Settings};
+
+enum Conn {
+    Sqlite(rusqlite::Connection),
+    Postgres(Box<postgres::Client>),
+}
+
+/// The pools of the sources queried so far, one per source and connection.
+#[derive(Default)]
+pub struct Sources {
+    pools: Mutex<HashMap<String, Arc<Pool<Conn>>>>,
+    pub settings: Settings,
+}
+
+fn select_all(table: &str) -> String {
+    format!("SELECT * FROM {table}")
+}
+
+impl Sources {
+    pub fn new(settings: Settings) -> Self {
+        Sources {
+            pools: Mutex::new(HashMap::new()),
+            settings,
+        }
+    }
+
+    fn pool(
+        &self,
+        key: String,
+        connect: impl Fn() -> Result<Conn, String> + Send + Sync + 'static,
+    ) -> Result<Arc<Pool<Conn>>, String> {
+        let mut pools = self.pools.lock().expect("the pools' lock");
+        if let Some(p) = pools.get(&key) {
+            return Ok(p.clone());
+        }
+        let p = Arc::new(Pool::new(self.settings, connect)?);
+        pools.insert(key, p.clone());
+        Ok(p)
+    }
+
+    /// Source `s`'s answer to `request`; a file source's file lies relative to `base`.
+    pub fn query(&self, base: &Path, s: &Source, request: &Request) -> Result<Table, String> {
+        let sql = match request {
+            Request::Content(t) => {
+                let t = t.as_deref().unwrap_or(&s.table);
+                if t.trim().is_empty() {
+                    return Err(format!(
+                        "{}: name a table, or set its default table",
+                        s.name
+                    ));
+                }
+                select_all(t)
+            }
+            Request::Perform(q) => q.clone(),
+            Request::Available => "SELECT 1".into(),
+        };
+        if s.kind == Kind::Csv {
+            return seized_core::config_formula::csv_query(base, s, request);
+        }
+        let r = self.run(base, s, &sql);
+        match request {
+            Request::Available => Ok(Table {
+                columns: vec!["available".into()],
+                rows: vec![vec![Some(r.is_ok().to_string())]],
+            }),
+            _ => r.map_err(|e| format!("{}: {e}", s.name)),
+        }
+    }
+
+    /// Table `table` of data source `s` replaced by `columns` and `rows` (ECU-049: parts data
+    /// mirrored into an SQL data source), in one transaction: dropped, created with text
+    /// columns, filled. SQLite and PostgreSQL; the other kinds are read only.
+    pub fn replace_table(
+        &self,
+        base: &Path,
+        s: &Source,
+        table: &str,
+        columns: &[String],
+        rows: &[Vec<String>],
+    ) -> Result<(), String> {
+        let quote = |n: &str| format!("\"{}\"", n.replace('"', "\"\""));
+        if columns.is_empty() {
+            return Err("A table needs columns".into());
+        }
+        let create = format!(
+            "CREATE TABLE {} ({})",
+            quote(table),
+            columns
+                .iter()
+                .map(|c| format!("{} TEXT", quote(c)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let drop = format!("DROP TABLE IF EXISTS {}", quote(table));
+        let cols = columns
+            .iter()
+            .map(|c| quote(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match s.kind {
+            Kind::Sqlite => {
+                let path = base.join(&s.file);
+                let mut c = rusqlite::Connection::open(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let tx = c.transaction().map_err(|e| e.to_string())?;
+                tx.execute(&drop, []).map_err(|e| e.to_string())?;
+                tx.execute(&create, []).map_err(|e| e.to_string())?;
+                {
+                    let marks = vec!["?"; columns.len()].join(", ");
+                    let mut st = tx
+                        .prepare(&format!(
+                            "INSERT INTO {} ({cols}) VALUES ({marks})",
+                            quote(table)
+                        ))
+                        .map_err(|e| e.to_string())?;
+                    for r in rows {
+                        st.execute(rusqlite::params_from_iter(r.iter()))
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                tx.commit().map_err(|e| e.to_string())
+            }
+            Kind::Postgres => {
+                let mut config: postgres::Config =
+                    s.url.parse().map_err(|e: postgres::Error| e.to_string())?;
+                if !s.user.is_empty() {
+                    config.user(&s.user);
+                }
+                if !s.password.is_empty() {
+                    config.password(&s.password);
+                }
+                let mut c = config.connect(postgres::NoTls).map_err(|e| e.to_string())?;
+                let mut tx = c.transaction().map_err(|e| e.to_string())?;
+                tx.batch_execute(&format!("{drop}; {create}"))
+                    .map_err(|e| e.to_string())?;
+                let marks = (1..=columns.len())
+                    .map(|k| format!("${k}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let st = tx
+                    .prepare(&format!(
+                        "INSERT INTO {} ({cols}) VALUES ({marks})",
+                        quote(table)
+                    ))
+                    .map_err(|e| e.to_string())?;
+                for r in rows {
+                    let params: Vec<&(dyn postgres::types::ToSql + Sync)> = r
+                        .iter()
+                        .map(|v| v as &(dyn postgres::types::ToSql + Sync))
+                        .collect();
+                    tx.execute(&st, &params).map_err(|e| e.to_string())?;
+                }
+                tx.commit().map_err(|e| e.to_string())
+            }
+            Kind::Csv | Kind::SqlServer => Err(format!(
+                "A {} data source is not written to; use SQLite or PostgreSQL",
+                s.kind.key()
+            )),
+        }
+    }
+
+    fn run(&self, base: &Path, s: &Source, sql: &str) -> Result<Table, String> {
+        match s.kind {
+            Kind::Csv => unreachable!("answered above"),
+            Kind::SqlServer => {
+                let server = crate::sql_server::Server {
+                    connection_string: s.url.clone(),
+                    login: crate::sql_server::Login::Server,
+                    user: s.user.clone(),
+                    password: s.password.clone(),
+                    ..Default::default()
+                };
+                server.query(sql)
+            }
+            Kind::Sqlite => {
+                let path = base.join(&s.file);
+                let key = format!("sqlite:{}", path.display());
+                let pool = self.pool(key, move || {
+                    rusqlite::Connection::open_with_flags(
+                        &path,
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )
+                    .map(Conn::Sqlite)
+                    .map_err(|e| e.to_string())
+                })?;
+                let mut lease = pool.get()?;
+                let Conn::Sqlite(c) = &mut *lease else {
+                    unreachable!("a SQLite pool")
+                };
+                sqlite_query(c, sql)
+            }
+            Kind::Postgres => {
+                let (url, user, password) = (s.url.clone(), s.user.clone(), s.password.clone());
+                let key = format!("postgres:{url}:{user}");
+                let pool = self.pool(key, move || {
+                    let mut config: postgres::Config =
+                        url.parse().map_err(|e: postgres::Error| e.to_string())?;
+                    if !user.is_empty() {
+                        config.user(&user);
+                    }
+                    if !password.is_empty() {
+                        config.password(&password);
+                    }
+                    config
+                        .connect(postgres::NoTls)
+                        .map(|c| Conn::Postgres(Box::new(c)))
+                        .map_err(|e| e.to_string())
+                })?;
+                let mut lease = pool.get()?;
+                let Conn::Postgres(c) = &mut *lease else {
+                    unreachable!("a PostgreSQL pool")
+                };
+                postgres_query(c, sql)
+            }
+        }
+    }
+}
+
+fn sqlite_query(c: &rusqlite::Connection, sql: &str) -> Result<Table, String> {
+    let mut st = c.prepare(sql).map_err(|e| e.to_string())?;
+    let columns: Vec<String> = st.column_names().map(String::from).collect();
+    let n = columns.len();
+    let rows = st
+        .query_map([], |r| {
+            (0..n)
+                .map(|k| {
+                    use rusqlite::types::ValueRef as V;
+                    Ok(match r.get_ref(k)? {
+                        V::Null => None,
+                        V::Integer(i) => Some(i.to_string()),
+                        V::Real(x) => Some(x.to_string()),
+                        V::Text(t) => Some(String::from_utf8_lossy(t).into_owned()),
+                        V::Blob(_) => Some("<binary>".into()),
+                    })
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok(Table { columns, rows })
+}
+
+fn postgres_query(c: &mut postgres::Client, sql: &str) -> Result<Table, String> {
+    let mut columns = Vec::new();
+    let mut rows = Vec::new();
+    for m in c.simple_query(sql).map_err(|e| e.to_string())? {
+        match m {
+            postgres::SimpleQueryMessage::RowDescription(d) if columns.is_empty() => {
+                columns = d.iter().map(|c| c.name().to_string()).collect();
+            }
+            postgres::SimpleQueryMessage::Row(r) => {
+                if columns.is_empty() {
+                    columns = r.columns().iter().map(|c| c.name().to_string()).collect();
+                }
+                rows.push((0..r.len()).map(|k| r.get(k).map(String::from)).collect());
+            }
+            _ => {}
+        }
+    }
+    Ok(Table { columns, rows })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source(kind: Kind) -> Source {
+        Source {
+            name: "L.S".into(),
+            kind,
+            file: String::new(),
+            separator: ';',
+            comment: None,
+            url: String::new(),
+            user: String::new(),
+            password: String::new(),
+            table: String::new(),
+            convert: false,
+        }
+    }
+
+    #[test]
+    fn sqlite_sources_answer_tables_and_queries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("d.sqlite");
+        let c = rusqlite::Connection::open(&file).unwrap();
+        c.execute_batch("CREATE TABLE Projects (Name TEXT, Customer TEXT, Year INTEGER); INSERT INTO Projects VALUES ('P1', 'ACME', 2026), ('P2', NULL, 2025);")
+            .unwrap();
+        drop(c);
+        let mut s = source(Kind::Sqlite);
+        s.file = "d.sqlite".into();
+        s.table = "Projects".into();
+        let sources = Sources::new(Settings {
+            pause: std::time::Duration::from_millis(1),
+            ..Settings::default()
+        });
+        let t = sources
+            .query(tmp.path(), &s, &Request::Content(None))
+            .unwrap();
+        assert_eq!(t.columns, ["Name", "Customer", "Year"]);
+        assert_eq!(t.rows[1], [Some("P2".into()), None, Some("2025".into())]);
+        let t = sources
+            .query(
+                tmp.path(),
+                &s,
+                &Request::Perform("SELECT Name FROM Projects WHERE Year > 2025".into()),
+            )
+            .unwrap();
+        assert_eq!(t.rows, [[Some("P1".to_string())]]);
+        let ok = sources.query(tmp.path(), &s, &Request::Available).unwrap();
+        assert_eq!(ok.rows[0][0].as_deref(), Some("true"));
+        s.file = "missing.sqlite".into();
+        let no = sources.query(tmp.path(), &s, &Request::Available).unwrap();
+        assert_eq!(no.rows[0][0].as_deref(), Some("false"));
+    }
+
+    /// ECM-025 AC against a real server: `SEIZED_TEST_POSTGRES_URL` names it (with user and
+    /// password); without it the test does nothing, as the Phase 11 plan has it.
+    #[test]
+    fn a_mixed_case_postgres_table_needs_quotes() {
+        let Ok(url) = std::env::var("SEIZED_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut s = source(Kind::Postgres);
+        s.url = url;
+        let sources = Sources::new(Settings::default());
+        let run = |q: &str| sources.query(Path::new("."), &s, &Request::Perform(q.into()));
+        run(r#"DROP TABLE IF EXISTS "MixedCase"; CREATE TABLE "MixedCase" (a int); INSERT INTO "MixedCase" VALUES (1)"#)
+            .unwrap();
+        assert!(
+            run("SELECT a FROM MixedCase").is_err(),
+            "unquoted names fold to lower case"
+        );
+        assert_eq!(
+            run(r#"SELECT a FROM "MixedCase""#).unwrap().rows,
+            [[Some("1".to_string())]]
+        );
+    }
+}

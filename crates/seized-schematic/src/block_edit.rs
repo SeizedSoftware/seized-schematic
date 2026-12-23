@@ -1,0 +1,235 @@
+//! Properties of the objects chosen in a navigator or the results list (EDT-042): one object
+//! opens its own dialog, several are block-edited together. A selection mixing types edits
+//! one of them, chosen in the dialog; differing values show as `<<...>>` and a value typed
+//! over them unifies them.
+
+use eframe::egui;
+use seized_core::object::ObjectId;
+
+use crate::i18n::I18n;
+use crate::property_panel::{self, Mode, ObjectType};
+use crate::state::{AppState, Dialog};
+
+/// Block editing of several objects (EDT-042).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockEditDialog {
+    pub ids: Vec<ObjectId>,
+    /// The type edited when the objects mix types.
+    pub object_type: Option<String>,
+    pub mode: Mode,
+    pub find: String,
+}
+
+/// What the objects of a block edit belong to: these never mix (EDT-042: pages only within
+/// the page navigator, projects only in project management).
+#[derive(PartialEq)]
+enum Kind {
+    Schematic,
+    Page,
+    Project,
+}
+
+impl AppState {
+    /// Properties of `ids` (EDT-042): one function, connection, interruption point,
+    /// potential or definition point opens its own dialog, pages the page properties,
+    /// anything else the block editing dialog.
+    pub fn edit_properties(&mut self, ids: Vec<ObjectId>) -> Result<(), String> {
+        if !self.can_edit() {
+            return Err("the project is open read-only".into());
+        }
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut found: Vec<ObjectId> = Vec::new();
+        for id in ids {
+            if doc.get(id).is_some() && !found.contains(&id) {
+                found.push(id);
+            }
+        }
+        let kind = |id: &ObjectId| match doc.get(*id).map(|o| o.class.as_str()) {
+            Some(seized_core::props::class::PAGE) => Kind::Page,
+            Some(seized_core::props::class::PROJECT) => Kind::Project,
+            _ => Kind::Schematic,
+        };
+        let first = kind(found.first().ok_or("Select entries")?);
+        if found.iter().any(|id| kind(id) != first) {
+            return Err(
+                "Schematic objects, page data and project data cannot be edited together: \
+                 change the selection"
+                    .into(),
+            );
+        }
+        if let [id] = found[..] {
+            self.open_properties(id, false);
+        } else if first == Kind::Page {
+            self.dialog = Some(self.page_properties_for(found).ok_or("Select entries")?);
+        } else {
+            self.dialog = Some(Dialog::BlockEdit(BlockEditDialog {
+                ids: found,
+                object_type: None,
+                mode: Mode::Filled,
+                find: String::new(),
+            }));
+        }
+        Ok(())
+    }
+
+    /// The properties dialog of object `id`, by its class; `global`: Properties (global)
+    /// where the class has it (DEV-047, CON-020).
+    pub fn open_properties(&mut self, id: ObjectId, global: bool) {
+        use seized_core::{connection, definition_point, function, interruption, potential};
+        let Some(class) = self
+            .session()
+            .and_then(|s| s.doc.get(id))
+            .map(|o| o.class.clone())
+        else {
+            return;
+        };
+        // PRJ-054, PRJ-055: the object and its page are locked while the dialog edits them;
+        // held by another user, the conflict window says by whom and the dialog still
+        // opens for viewing (its OK is refused while they hold it).
+        if let Some(doc) = self.session().map(|s| &s.doc) {
+            let ids = seized_store::multi_user::with_pages(doc, &[id]);
+            let _ = self.lock_objects(&ids);
+        }
+        match class.as_str() {
+            function::CLASS if global => self.open_component_global(id),
+            function::CLASS => self.open_component(id),
+            connection::CLASS if global => self.open_connection_global(id),
+            connection::CLASS => self.open_connection(id),
+            interruption::CLASS if global => self.open_interruption_point_global(id),
+            interruption::CLASS => self.open_interruption_point(id),
+            potential::CLASS => self.open_potential_point(id),
+            seized_core::net::CLASS => self.open_net_point(id),
+            definition_point::CLASS => self.open_definition_point(id),
+            seized_core::props::class::PAGE => {
+                self.dialog = self.page_properties_for(vec![id]);
+            }
+            _ => {
+                self.dialog = Some(Dialog::BlockEdit(BlockEditDialog {
+                    ids: vec![id],
+                    object_type: None,
+                    mode: Mode::Filled,
+                    find: String::new(),
+                }));
+            }
+        }
+    }
+}
+
+/// The block editing dialog; true when it closes.
+pub fn dialog_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut BlockEditDialog,
+) -> bool {
+    let Some(sess) = state.session() else {
+        return true;
+    };
+    d.ids.retain(|id| sess.doc.get(*id).is_some());
+    if d.ids.is_empty() {
+        return true;
+    }
+    let types = property_panel::object_types(&sess.doc, &d.ids);
+    let chosen = property_panel::chosen_type(&types, d.object_type.as_deref());
+    if let Some(k) = property_panel::type_picker(ui, i, "block_edit_type", &types, &chosen) {
+        d.object_type = Some(k);
+    }
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut d.mode, Mode::All, i.tr("All"));
+        ui.selectable_value(&mut d.mode, Mode::Filled, i.tr("Filled"));
+        ui.selectable_value(&mut d.mode, Mode::Scheme, i.tr("Scheme"));
+        let l = ui.label(i.tr("Find"));
+        ui.text_edit_singleline(&mut d.find).labelled_by(l.id);
+    });
+    ui.separator();
+    let mut edit = None;
+    if let Some(t) = types.iter().find(|t| t.key == chosen) {
+        let ObjectType {
+            key, class, objs, ..
+        } = t;
+        ui.strong(format!("{} ({})", i.tr(&t.label), objs.len()));
+        let rows = if key == property_panel::ALL_COMPONENTS {
+            property_panel::common_component_rows(state)
+        } else {
+            property_panel::rows_for(state, property_panel::GridDoc::Project, class, objs, d.mode)
+        };
+        let find = d.find.to_lowercase();
+        egui::ScrollArea::vertical()
+            .id_salt("block_edit_rows")
+            .max_height(360.0)
+            .show(ui, |ui| {
+                edit = property_panel::property_grid(
+                    state,
+                    property_panel::GridDoc::Project,
+                    ui,
+                    ("block_edit_grid", class),
+                    class,
+                    objs,
+                    &rows,
+                    &find,
+                );
+            });
+    }
+    if let Some(e) = edit {
+        let fmt = state.display_format();
+        property_panel::apply_edit(state, property_panel::GridDoc::Project, e, &fmt);
+    }
+    if let Some(m) = &state.prop_ui.message {
+        ui.colored_label(ui.visuals().warn_fg_color, m);
+    }
+    ui.separator();
+    ui.button(i.tr("Close")).clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::actions::tests::test_state;
+    use seized_core::PageType;
+    use seized_geom::pt;
+
+    #[test]
+    fn a_navigator_selection_of_two_types_lets_the_user_choose_one() {
+        // EDT-042 acceptance: a coil and a contact chosen together are block-edited, the
+        // type picked in the dialog (or both as "All components"); one opens its own
+        // dialog; pages and schematic objects never mix.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let page = s
+            .create_page("1", PageType::SchematicMultiLine, "", "", "")
+            .unwrap();
+        let ids: Vec<ObjectId> = [(100.0, 1), (200.0, 4)]
+            .into_iter()
+            .map(|(x, n)| {
+                s.place_symbol(
+                    page,
+                    pt(x, 200.0),
+                    "IEC_Symbol",
+                    n,
+                    seized_core::symbol::VariantName::A,
+                )
+                .unwrap()
+            })
+            .collect();
+        s.edit_properties(vec![ids[1]]).unwrap();
+        assert!(matches!(s.dialog, Some(Dialog::Component(_))));
+        s.dialog = None;
+        s.edit_properties(vec![ids[0], ids[1], ids[0]]).unwrap();
+        let Some(Dialog::BlockEdit(d)) = &s.dialog else {
+            panic!("{:?}", s.dialog);
+        };
+        assert_eq!(d.ids, ids);
+        let types = property_panel::object_types(&s.session().unwrap().doc, &d.ids);
+        assert_eq!(types.len(), 3);
+        assert_eq!(
+            types.last().map(|t| t.key.as_str()),
+            Some(property_panel::ALL_COMPONENTS)
+        );
+        assert!(
+            s.edit_properties(vec![ids[0], page])
+                .unwrap_err()
+                .contains("cannot be edited together")
+        );
+    }
+}
