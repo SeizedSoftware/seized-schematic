@@ -4,7 +4,7 @@ use eframe::egui::{self, Event, KeyboardShortcut};
 use seized_core::action::KeyScope;
 use seized_core::value::Value;
 
-use crate::shortcut::canonical;
+use crate::shortcut::{canonical, is_modifier};
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Default)]
@@ -121,7 +121,7 @@ fn captured_key(ctx: &egui::Context) -> Option<String> {
                 pressed: true,
                 modifiers,
                 ..
-            } => Some(canonical(&KeyboardShortcut::new(*modifiers, *key))),
+            } if !is_modifier(*key) => Some(canonical(&KeyboardShortcut::new(*modifiers, *key))),
             _ => None,
         })
     })

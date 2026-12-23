@@ -539,7 +539,7 @@ impl SeizedSchematicApp {
                         repeat,
                         modifiers,
                         ..
-                    } => Some((*modifiers, *key, *repeat)),
+                    } if !shortcut::is_modifier(*key) => Some((*modifiers, *key, *repeat)),
                     _ => None,
                 })
                 .collect()

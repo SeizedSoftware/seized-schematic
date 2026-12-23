@@ -21,6 +21,22 @@ pub fn parse(text: &str) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(mods, key?))
 }
 
+/// Whether `key` only modifies others: the window reports Shift, Ctrl, Alt and the system
+/// key as key presses of their own, before the key they are held for.
+pub fn is_modifier(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
+}
+
 /// Canonical text of a shortcut: modifiers in the order Ctrl, Shift, Alt, then the key name.
 pub fn canonical(sc: &KeyboardShortcut) -> String {
     let mut parts = Vec::new();

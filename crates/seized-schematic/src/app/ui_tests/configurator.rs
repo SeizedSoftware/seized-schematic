@@ -49,6 +49,10 @@ fn two_keys_one_after_the_other_run_a_command() {
     h.run();
     assert_eq!(h.state().state.key_pending.as_deref(), Some("Alt+E"));
     assert!(names(&h).is_empty());
+    // The window reports Alt as a press of its own, before the key it is held for.
+    h.key_press_modifiers(alt, egui::Key::AltLeft);
+    h.run();
+    assert_eq!(h.state().state.key_pending.as_deref(), Some("Alt+E"));
     h.key_press_modifiers(alt, egui::Key::M);
     h.run();
     assert_eq!(h.state().state.key_pending, None);
@@ -88,6 +92,8 @@ fn a_shortcut_of_two_keys_is_recorded() {
     s.keys_ui.selected = Some("edit.history".into());
     h.run();
     h.get_by_label("Record shortcut").click();
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::AltLeft);
     h.run();
     h.key_press_modifiers(egui::Modifiers::ALT, egui::Key::E);
     h.run();
