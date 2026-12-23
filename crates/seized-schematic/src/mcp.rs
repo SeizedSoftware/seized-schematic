@@ -1,7 +1,7 @@
 //! The MCP server (T13.1, ADR-0194; spec MCP-001): the Model Context Protocol answered by the
 //! application itself, so agents work on the instance the user has open. A hand-written
-//! JSON-RPC layer; Streamable HTTP on loopback with a bearer token per client, polled between
-//! frames on the application thread; stdio through `seized-schematic --mcp`, a bridge to the
+//! JSON-RPC layer; Streamable HTTP on loopback with a bearer token per client, answered on
+//! the application thread; stdio through `seized-schematic --mcp`, a bridge to the
 //! running instance or a headless one. Every session has a permission profile, every tool
 //! an effect; calls beyond the profile are refused, calls hard to undo wait for the user, and
 //! every call is written to the audit log (T13.2, ADR-0197).
@@ -14,8 +14,9 @@ use std::time::Duration;
 use seized_core::action::Effect;
 use serde_json::{Value as J, json};
 
+use crate::listener::{Incoming, Listener};
 use crate::state::AppState;
-use crate::web_config::{Request, Response, read_request, write_response};
+use crate::web_config::{Request, Response, write_response};
 
 /// The protocol revision the server speaks.
 pub const PROTOCOL: &str = "2025-06-18";
@@ -133,7 +134,7 @@ pub struct McpSession {
 
 /// The running server: its listener, its sessions and the stdio bridge's token.
 pub struct McpServer {
-    listener: std::net::TcpListener,
+    listener: Listener,
     pub address: String,
     pub sessions: BTreeMap<String, McpSession>,
     /// Calls waiting for the user, oldest first.
@@ -156,6 +157,11 @@ fn random_token() -> String {
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
     )
+}
+
+/// Whether two tokens are the same, in a time that does not tell how much of them is.
+pub(crate) fn same_token(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 /// The tokens of setting text `text`: `name token [profile]` per line, edit by default.
@@ -202,12 +208,16 @@ impl AppState {
 
     /// The client a bearer token belongs to, with its profile.
     fn mcp_client(&self, token: &str) -> Option<(String, Effect)> {
-        if self.mcp.as_ref().is_some_and(|m| m.bridge_token == token) {
+        if self
+            .mcp
+            .as_ref()
+            .is_some_and(|m| same_token(&m.bridge_token, token))
+        {
             return Some(("stdio".into(), self.stdio_profile()));
         }
         tokens(&self.settings.text(TOKENS_SETTING))
             .into_iter()
-            .find(|(_, t, _)| t == token)
+            .find(|(_, t, _)| same_token(t, token))
             .map(|(n, _, p)| (n, p))
     }
 
@@ -240,12 +250,15 @@ impl AppState {
         }
         loop {
             let Some(m) = &self.mcp else { return };
-            let Ok((mut stream, _)) = m.listener.accept() else {
+            let Some(Incoming {
+                request,
+                mut stream,
+                ..
+            }) = m.listener.next()
+            else {
                 return;
             };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-            match read_request(&mut stream) {
+            match request {
                 Ok(req) => match self.mcp_http(&req) {
                     Ok(r) => {
                         let _ = write_response(&mut stream, &r);
@@ -332,9 +345,9 @@ impl AppState {
         };
         let port = self.settings.int(PORT_SETTING);
         let addr = format!("{interface}:{port}");
-        let listener = std::net::TcpListener::bind(&addr).map_err(|e| format!("{addr}: {e}"))?;
-        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let listener =
+            Listener::bind(&addr, self.wake.clone()).map_err(|e| format!("{addr}: {e}"))?;
+        let port = listener.address.port();
         let bridge_token = random_token();
         let discovery = self.config.root.join(DISCOVERY_FILE);
         std::fs::create_dir_all(&self.config.root).map_err(|e| e.to_string())?;

@@ -1007,6 +1007,8 @@ pub struct AppState {
     /// The listener the browser renders form pages through (ECU-002, ADR-0187), once one was
     /// opened that way.
     pub local_web: Option<crate::web_config::LocalWeb>,
+    /// Wakes the window for a request to one of the servers below (ADR-0223).
+    pub wake: crate::listener::Wake,
     /// The MCP server while it runs (MCP-001, ADR-0194).
     pub mcp: Option<crate::mcp::McpServer>,
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
@@ -1442,6 +1444,7 @@ impl AppState {
             last_special_text: None,
             launch: None,
             local_web: None,
+            wake: Default::default(),
             mcp: None,
             mcp_running: None,
             mcp_finished: None,
