@@ -124,7 +124,7 @@ enum Ask {
     UpdatePlacement(ObjectId),
     ExchangeSource(ObjectId),
     ExchangeWith(ObjectId),
-    RenumberLegend,
+    EditLegend,
     LockedArea(ObjectId),
     /// T8.23: a cut-out, cut-outs from a pattern, a restricted cut-out area.
     Cutout(ObjectId, bool),
@@ -441,7 +441,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         (true, "Stop tracking", Ask::Track(None)),
                         (edit, "Auxiliary line", Ask::AuxLine),
                         (true, "Measure", Ask::Measure),
-                        (edit, "Renumber legend items", Ask::RenumberLegend),
+                        (edit, "Edit legend item…", Ask::EditLegend),
                         (true, "Mounting clearances", Ask::ToggleClearances),
                     ] {
                         if ui
@@ -1089,7 +1089,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             Some(src) => state.exchange_surfaces(src, id),
             None => Ok(()),
         },
-        Some(Ask::RenumberLegend) => state.renumber_legend(10, 10),
+        Some(Ask::EditLegend) => match state.view3d.layout_space {
+            Some(space) => state.open_legend_edit(space),
+            None => Err("Open a layout space".into()),
+        },
         Some(Ask::LockedArea(surface)) => {
             let m = &state.logic_ui.mechanics;
             let (a, b) = (m.start, m.end);

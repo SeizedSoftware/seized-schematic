@@ -547,7 +547,7 @@ impl Apply {
     pub const CODES: [&'static str; 5] = [
         "dimensions",
         "macro_dimensions",
-        "macro",
+        "macro_only",
         "manual",
         "manual_macro",
     ];
@@ -768,11 +768,20 @@ pub fn new_locked_area(
 /// The functions holding a device's parts besides its placements (PDAT-025): its main
 /// functions, every main terminal of a strip among them.
 fn holders<'a>(doc: &'a Document, functions: &[ObjectId]) -> Vec<&'a Object> {
-    functions
+    let mut v: Vec<&Object> = functions
         .iter()
         .filter_map(|f| doc.get(*f))
         .filter(|o| Function(o).is_main() && !is_placement(o))
-        .collect()
+        .collect();
+    // GED-073: a strip's terminals in the terminal strip editor's order.
+    v.sort_by(|a, b| {
+        let terminal = crate::terminal::is_terminal;
+        match (terminal(a), terminal(b)) {
+            (true, true) => crate::terminal::compare(a, b),
+            (a, b) => a.cmp(&b),
+        }
+    });
+    v
 }
 
 /// PDAT-025: each part placement with its device's holders, the main functions that may
@@ -866,6 +875,8 @@ pub fn panel_of(doc: &Document, o: &Object) -> Option<ObjectId> {
 /// device has and how many are placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartRow {
+    /// The part reference: what identifies the row.
+    pub reference: ObjectId,
     /// The device's function holding the part; for a part only placements have, the first
     /// of them.
     pub function: ObjectId,
@@ -907,12 +918,12 @@ pub fn part_rows(doc: &Document, c: &Completion) -> Vec<PartRow> {
             .map(|o| o.id)
             .collect();
         // Each placement's part reference, consumed by the first row of its part.
-        let mut free: Vec<(ObjectId, (String, String))> = placements
+        let mut free: Vec<(ObjectId, (String, String), ObjectId)> = placements
             .iter()
             .flat_map(|p| {
                 pr::references(doc, p.id)
                     .into_iter()
-                    .map(|r| (p.id, part_key(r)))
+                    .map(|r| (p.id, part_key(r), r.id))
             })
             .collect();
         let dt = functions
@@ -924,6 +935,7 @@ pub fn part_rows(doc: &Document, c: &Completion) -> Vec<PartRow> {
                 let key = part_key(r);
                 let quantity = r.get(pr::COUNT_KEY).and_then(Value::as_int).unwrap_or(1);
                 let mut row = PartRow {
+                    reference: r.id,
                     function: h.id,
                     dt: dt.clone(),
                     number: key.0.clone(),
@@ -941,7 +953,7 @@ pub fn part_rows(doc: &Document, c: &Completion) -> Vec<PartRow> {
                     };
                 } else {
                     while row.placements.len() < quantity as usize {
-                        let Some(k) = free.iter().position(|(_, p)| *p == key) else {
+                        let Some(k) = free.iter().position(|(_, p, _)| *p == key) else {
                             break;
                         };
                         row.placements.push(free.remove(k).0);
@@ -952,15 +964,16 @@ pub fn part_rows(doc: &Document, c: &Completion) -> Vec<PartRow> {
             }
         }
         // Parts only placements have (PDAT-025), and placements beyond the quantity.
-        while let Some((first, key)) = free.first().cloned() {
+        while let Some((first, key, reference)) = free.first().cloned() {
             let ids: Vec<ObjectId> = free
                 .iter()
-                .filter(|(_, k)| *k == key)
-                .map(|(id, _)| *id)
+                .filter(|(_, k, _)| *k == key)
+                .map(|(id, _, _)| *id)
                 .collect();
-            free.retain(|(_, k)| *k != key);
+            free.retain(|(_, k, _)| *k != key);
             let n = ids.len() as i64;
             out.push(PartRow {
+                reference,
                 function: first,
                 dt: dt.clone(),
                 number: key.0,

@@ -32,7 +32,7 @@ A [layout space](glossary.md#layout-space) is a 3D room for one enclosure or pan
 ## Proceed as follows
 
 <a id="panel-2d"></a>
-<!-- help: panel:2D panel layout; Extension and distance -->
+<!-- help: panel:2D panel layout; Extension and distance; Panel layout settings; Update main elements -->
 ### Lay out a panel in 2D
 
 1. Create a page of the type **Panel layout** and set its scale, for example 1:5.
@@ -42,13 +42,18 @@ A [layout space](glossary.md#layout-space) is a 3D room for one enclosure or pan
 
 * {cmd:insert.locked_area} keeps an area free.
 * The program refuses to place parts over each other. You can accept such a place for one part.
+* A rail is any line, polyline, polygon, rectangle or spline you drew. Parts stand on it side by side and turn with it.
+* A part is drawn by its [macro](glossary.md#macro) when it has one, else as a rectangle. **Settings…** in the navigator opens the **Panel layout settings**: the **Rotation angle**, the handle and where size and look come from.
 * **Update part dimensions** takes over changed sizes from the parts database.
+* **Update main elements** gives the main functions the parts of the selected placements, for panels drawn before the schematic.
+
+The navigator shows a **Tree** or a **List**. A check mark means that a part is placed. The tree is **Identifier-based** or, with a level for the macros of the parts, **Macro-based**. Hold Ctrl or Shift to select several rows. A double-click goes to the part on its page. A right-click on a column title chooses the columns of the list. **Part preview** shows the part you selected last.
 
 <a id="legend"></a>
 <!-- help: Edit legend item -->
 ### Create an enclosure legend
 
-A legend numbers the parts on a panel and lists them. **Generate window legends** in the [navigator](glossary.md#navigator) puts it beside the panel; the report type for enclosure legends puts it on its own page. **Edit legend item…** changes order and numbers.
+A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
 <a id="panel-3d"></a>
 <!-- help: panel:Layout spaces; panel:3D mounting layout -->

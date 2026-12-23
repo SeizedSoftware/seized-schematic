@@ -1,29 +1,31 @@
-//! Enclosure legends in the editor (T7.4, ADR-0106; spec GED-082, GED-083): window legends
-//! generated beside each mounting panel of a panel layout page that does not suppress its
-//! own, and the Edit legend item dialog that orders and numbers a panel's legend items.
+//! Enclosure legends in the editor (T7.4, ADR-0106, ADR-0256; spec GED-082, GED-083, P3D-043):
+//! window legends of the mounting panels of a page that do not suppress theirs, placed one
+//! after the other with the cursor, and the Edit legend item dialog that orders and numbers
+//! the legend items of a panel or a layout space.
 
 use eframe::egui;
 use seized_core::function::Function;
 use seized_core::object::ObjectId;
 use seized_core::panel_layout as pl;
+use seized_core::part_reference as pr;
 use seized_core::report;
 use seized_core::report_panel::{self as rp, Numbering, NumberingDirection};
 
 use crate::reports_ui::NewReport;
 use crate::state::AppState;
 
-/// One row of the Edit legend item dialog: a placement, its label and its legend item.
+/// One row of the Edit legend item dialog: a placement and its legend item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegendRow {
     pub placement: ObjectId,
-    pub label: String,
     pub item: Option<i64>,
 }
 
-/// The Edit legend item dialog (GED-083) of one mounting panel.
+/// The Edit legend item dialog (GED-083) of one mounting panel or layout space.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegendEdit {
-    pub panel: ObjectId,
+    /// The items of a layout space (P3D-043) instead of a panel's placements.
+    pub space: bool,
     pub rows: Vec<LegendRow>,
     pub selected: Option<usize>,
     /// The Number dialog, open with its settings.
@@ -39,12 +41,22 @@ pub enum Move {
     Bottom,
 }
 
+/// The dialog's columns (GED-083), then the ones the user configures. The first is the one
+/// that can be edited, and like the others of its own never hidden.
+const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
+    id: "legend_items",
+    class: seized_core::function::CLASS,
+    titles: &["Legend item", "Device tag", "Part number"],
+};
+
 impl AppState {
-    /// GED-082: a window legend beside each mounting panel of panel layout `page`, the
-    /// enclosure legend of that panel alone, placed right of its upper right corner. Panels
-    /// that suppress theirs, and those that have one on the page, get none. Returns how many
-    /// were generated.
-    pub fn generate_window_legends(&mut self, page: ObjectId) -> Result<usize, String> {
+    /// GED-082: hangs the window legends of the page being edited on the cursor, one per
+    /// mounting panel, each the enclosure legend of that panel alone. Panels that suppress
+    /// theirs, and those that have one on the page, get none.
+    pub fn start_window_legends(&mut self) -> Result<(), String> {
+        let page = self
+            .panel_layout_page()
+            .ok_or("Open a panel layout page first")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let syntax = self.completion().syntax;
         let existing: Vec<Vec<String>> = report::report_blocks(doc)
@@ -55,67 +67,96 @@ impl AppState {
             })
             .map(|b| report::ReportSettings::of_block(b).selection)
             .collect();
-        let wanted: Vec<(String, seized_geom::Point)> = doc
+        let mut panels: Vec<&seized_core::object::Object> = doc
             .children(page)
             .filter(|o| pl::is_panel(o) && !rp::suppressed(o))
-            .filter_map(|o| {
-                let r = seized_core::graphics::shape_of(o)?.bounds();
-                let dt = Function(o).device_tag(&syntax);
-                let at = seized_geom::Point::new(r.max.x + 10.0, r.max.y);
-                (!existing.iter().any(|s| *s == [dt.clone()])).then_some((dt, at))
-            })
             .collect();
-        for (dt, at) in &wanted {
-            self.generate_report(&NewReport {
+        // From the left, as the panels are read.
+        let left = |o: &seized_core::object::Object| {
+            seized_core::graphics::shape_of(o).map_or(0.0, |s| s.bounds().min.x)
+        };
+        panels.sort_by(|a, b| left(a).total_cmp(&left(b)));
+        let legends: Vec<NewReport> = panels
+            .into_iter()
+            .map(|o| Function(o).device_tag(&syntax))
+            .filter(|dt| !existing.iter().any(|s| *s == [dt.clone()]))
+            .map(|dt| NewReport {
                 report_type: rp::ENCLOSURE_LEGEND.into(),
                 start: String::new(),
                 structure: Vec::new(),
                 form: None,
                 settings: report::ReportSettings {
-                    selection: vec![dt.clone()],
+                    selection: vec![dt],
                     ..Default::default()
                 },
                 template: None,
-                embedded: Some((page, *at, false)),
+                embedded: Some((page, seized_geom::Point::ORIGIN, false)),
                 source_project: String::new(),
-            })?;
+            })
+            .collect();
+        if legends.is_empty() {
+            return Err("No mounting panel of this page needs a window legend".into());
         }
-        Ok(wanted.len())
+        self.start_placing_reports(legends)
     }
 
-    /// Opens the Edit legend item dialog of mounting panel `panel` (GED-083): its
-    /// placements by legend item.
-    pub fn open_legend_edit(&mut self, panel: ObjectId) -> Result<(), String> {
+    /// Opens the Edit legend item dialog (GED-083, P3D-043) of `id`: a mounting panel, a
+    /// placement on one, or a layout space.
+    pub fn open_legend_edit(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let p = doc
-            .get(panel)
-            .filter(|o| pl::is_panel(o))
-            .ok_or("No such mounting panel")?;
-        let c = self.completion();
-        let rows = rp::placements_of(doc, p)
+        let o = doc.get(id).ok_or("No such mounting panel")?;
+        let space = o.class == seized_core::layout_space::CLASS;
+        let placements = if space {
+            rp::items_of_space(doc, id)
+        } else if pl::is_panel(o) {
+            rp::placements_of(doc, o)
+        } else {
+            let panel = pl::panel_of(doc, o)
+                .filter(|_| pl::is_placement(o))
+                .and_then(|p| doc.get(p))
+                .ok_or("No such mounting panel")?;
+            rp::placements_of(doc, panel)
+        };
+        if placements.is_empty() {
+            return Err("Nothing here has a legend item".into());
+        }
+        let rows = placements
             .into_iter()
-            .map(|o| {
-                let part = seized_core::part_reference::references(doc, o.id)
-                    .first()
-                    .map_or(String::new(), |r| {
-                        r.text(seized_core::part_reference::NUMBER_KEY).to_string()
-                    });
-                LegendRow {
-                    placement: o.id,
-                    label: format!("{} {part}", seized_core::device_tag::shown(doc, o, &c))
-                        .trim()
-                        .to_string(),
-                    item: rp::legend_item(o),
-                }
+            .map(|o| LegendRow {
+                placement: o.id,
+                item: rp::legend_item(o),
             })
             .collect();
         self.panel_layout_nav.legend = Some(LegendEdit {
-            panel,
+            space,
             rows,
             selected: None,
             numbering: None,
         });
         Ok(())
+    }
+
+    /// Edit legend item from the editor (GED-083): the panel selected there, or the one a
+    /// selected placement is on, else the page's only panel.
+    pub fn edit_selected_legend(&mut self) -> Result<(), String> {
+        let page = self
+            .panel_layout_page()
+            .ok_or("Open a panel layout page first")?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let selected = self
+            .element_selection
+            .ids
+            .iter()
+            .filter_map(|id| doc.get(*id))
+            .find(|o| pl::is_panel(o) || pl::is_placement(o));
+        let panels: Vec<&seized_core::object::Object> =
+            doc.children(page).filter(|o| pl::is_panel(o)).collect();
+        let id = match (selected, &panels[..]) {
+            (Some(o), _) => o.id,
+            (None, [o]) => o.id,
+            _ => return Err("Select a mounting panel or a placement on it".into()),
+        };
+        self.open_legend_edit(id)
     }
 
     /// Moves the selected row of the Edit legend item dialog.
@@ -177,30 +218,15 @@ impl AppState {
         let changes: Vec<seized_core::command::Change> = e
             .rows
             .iter()
-            .filter(|r| doc.get(r.placement).and_then(rp::legend_item) != r.item)
-            .map(|r| match r.item {
-                Some(n) => seized_core::command::Change::set(
-                    r.placement,
-                    rp::LEGEND_ITEM_KEY,
-                    seized_core::value::Value::Int(n),
-                ),
-                None => seized_core::command::Change::SetProp {
-                    id: r.placement,
-                    key: rp::LEGEND_ITEM_KEY.into(),
-                    slot: 0,
-                    value: None,
-                },
-            })
+            .filter_map(|r| Some((doc.get(r.placement)?, r.item)))
+            .filter(|(o, item)| rp::legend_item(o) != *item)
+            .map(|(o, item)| rp::set_legend_item(o, item))
             .collect();
         if changes.is_empty() {
             return Ok(());
         }
-        let page = doc
-            .get(e.panel)
-            .and_then(|o| o.parent)
-            .ok_or("The panel is gone")?;
         let label = self.i18n.tr("Edit legend item").to_string();
-        self.commit_on_page(page, label, changes)
+        self.commit_project(label, changes)
     }
 }
 
@@ -254,33 +280,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     let i = state.i18n.clone();
     let (mut ok, mut cancel, mut moved, mut number) = (false, false, None, None);
+    let mut table = crate::nav_list::ListOut::default();
     egui::Window::new(i.tr("Edit legend item"))
         .collapsible(false)
         .show(ctx, |ui| {
-            egui::Grid::new("legend_rows")
-                .striped(true)
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.strong(i.tr("Legend item"));
-                    ui.strong(i.tr("Part placement"));
-                    ui.end_row();
-                    for (k, r) in e.rows.iter_mut().enumerate() {
-                        let mut text = r.item.map(|n| n.to_string()).unwrap_or_default();
-                        if ui
-                            .add(egui::TextEdit::singleline(&mut text).desired_width(50.0))
-                            .changed()
-                        {
-                            r.item = text.trim().parse().ok();
-                        }
-                        if ui
-                            .selectable_label(e.selected == Some(k), &r.label)
-                            .clicked()
-                        {
-                            e.selected = Some(k);
-                        }
-                        ui.end_row();
-                    }
-                });
+            table = rows_ui(state, ui, &i, &mut e);
             ui.horizontal(|ui| {
                 for (label, m) in [
                     ("To the top", Move::Top),
@@ -315,7 +319,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         egui::ComboBox::from_id_salt("legend_direction")
                             .selected_text(i.tr(seized_core::format::Choice::name(n.direction)))
                             .show_ui(ui, |ui| {
-                                for d in <NumberingDirection as seized_core::format::Choice>::ALL {
+                                for d in NumberingDirection::offered(e.space) {
                                     ui.selectable_value(
                                         &mut n.direction,
                                         *d,
@@ -341,6 +345,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 cancel = ui.button(i.tr("Cancel")).clicked();
             });
         });
+    table.apply(state, &LIST, |s| &mut s.panel_layout_nav.legend_view);
     if cancel {
         state.panel_layout_nav.legend = None;
         return;
@@ -357,6 +362,58 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     if let Err(m) = r {
         state.status = m;
     }
+}
+
+/// The dialog's table (GED-083): a row per placement in the dialog's order, its legend item
+/// to be edited.
+fn rows_ui(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    e: &mut LegendEdit,
+) -> crate::nav_list::ListOut {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return Default::default();
+    };
+    let c = state.completion();
+    let ids: Vec<ObjectId> = e.rows.iter().map(|r| r.placement).collect();
+    let own = |id: ObjectId, column: usize| match (doc.get(id), column) {
+        (Some(o), 1) => seized_core::device_tag::shown(doc, o, &c),
+        (Some(_), 2) => pr::references(doc, id)
+            .first()
+            .map_or_else(String::new, |r| r.text(pr::NUMBER_KEY).to_string()),
+        _ => String::new(),
+    };
+    let about = |id: ObjectId| {
+        let refs = pr::references(doc, id);
+        std::iter::once(id)
+            .chain(refs.iter().map(|r| r.id))
+            .collect()
+    };
+    // The order is what the dialog edits: the columns do not sort.
+    let order = crate::nav_commands::ListMode::default();
+    LIST.show_about(state, ui, i, &order, &ids, about, own, |ui, id, _| {
+        let Some(k) = e.rows.iter().position(|r| r.placement == id) else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_label(e.selected == Some(k), (k + 1).to_string())
+                .clicked()
+            {
+                e.selected = Some(k);
+            }
+            let r = &mut e.rows[k];
+            let mut text = r.item.map(|n| n.to_string()).unwrap_or_default();
+            let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(50.0));
+            if edit.changed() {
+                r.item = text.trim().parse().ok();
+            }
+            if edit.gained_focus() {
+                e.selected = Some(k);
+            }
+        });
+    })
 }
 
 #[cfg(test)]
@@ -470,10 +527,18 @@ mod tests {
             s.place_parts_on_panel(page, Point::new(x, 100.0), &[t], &pl::Placing::default())
                 .unwrap();
         }
+        s.start_window_legends().unwrap();
+        assert!(matches!(
+            &s.tools.active,
+            crate::tools::Tool::PlaceReport { reports, outline }
+                if reports.len() == 1 && !outline.is_empty()
+        ));
+        s.pick_with(page, Point::new(210.0, 200.0), 1.0, false)
+            .unwrap();
         assert_eq!(
-            s.generate_window_legends(page).unwrap(),
-            1,
-            "MP2 suppresses"
+            s.tools.active,
+            crate::tools::Tool::Idle,
+            "MP2 suppresses its legend"
         );
         let doc = &s.session().unwrap().doc;
         let blocks: Vec<_> = report::report_blocks(doc)
@@ -486,9 +551,10 @@ mod tests {
             ["-MP1"]
         );
         assert_eq!(report::embedded_page(blocks[0]), Some(page));
-        assert_eq!(s.generate_window_legends(page).unwrap(), 0, "MP1 has one");
+        assert!(s.start_window_legends().is_err(), "MP1 has one");
         // Edit legend item: number horizontally, then OK.
-        s.open_legend_edit(panels[0]).unwrap();
+        s.element_selection.ids = [panels[0]].into_iter().collect();
+        s.edit_selected_legend().unwrap();
         assert_eq!(s.panel_layout_nav.legend.as_ref().unwrap().rows.len(), 3);
         s.number_legend_rows(&Numbering {
             direction: NumberingDirection::Horizontal,
@@ -502,7 +568,11 @@ mod tests {
             .unwrap()
             .rows
             .iter()
-            .map(|r| r.label.clone())
+            .map(|r| {
+                let doc = &s.session().unwrap().doc;
+                let o = doc.get(r.placement).unwrap();
+                seized_core::device_tag::shown(doc, o, &s.completion())
+            })
             .collect();
         assert!(
             labels[0].starts_with("-K2") && labels[2].starts_with("-K1"),

@@ -231,7 +231,7 @@ impl AppState {
     /// The 2D graphic of part `part` for the panel layout (GED-072): its graphical macro's
     /// preset variant, else that macro's variant for panel layouts, else its schematic
     /// macro's; none when neither draws anything in 2D.
-    fn part_drawing(
+    pub(crate) fn part_graphic(
         &mut self,
         number: &str,
         variant: &str,
@@ -269,7 +269,7 @@ impl AppState {
         for p in parts {
             p.graphic = known
                 .entry((p.number.clone(), p.variant.clone()))
-                .or_insert_with(|| self.part_drawing(&p.number, &p.variant))
+                .or_insert_with(|| self.part_graphic(&p.number, &p.variant))
                 .clone();
         }
     }
@@ -491,7 +491,11 @@ impl AppState {
     }
 
     /// The master data of part `t`: the project's copy, else the parts database's.
-    fn master_part(&self, number: &str, variant: &str) -> Option<&seized_core::object::Object> {
+    pub(crate) fn master_part(
+        &self,
+        number: &str,
+        variant: &str,
+    ) -> Option<&seized_core::object::Object> {
         let doc = &self.session()?.doc;
         seized_core::part_reference::stored(doc, number, variant).or_else(|| {
             self.parts
@@ -553,7 +557,11 @@ impl AppState {
     }
 
     /// Commits `changes` to the project as one undoable step.
-    fn commit_project(&mut self, label: String, changes: Vec<Change>) -> Result<(), String> {
+    pub(crate) fn commit_project(
+        &mut self,
+        label: String,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
@@ -707,6 +715,40 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| s.place_parts_action(c),
     );
+    // GED-082…084: the navigator's commands for what is selected in the editor.
+    for (id, name, tip, run) in [
+        (
+            "edit.update_main_elements",
+            "Update main elements",
+            "Give the main functions of the selected part placements' devices the parts of their placements",
+            (|s| {
+                let ids = s.selected_placements();
+                if ids.is_empty() {
+                    return Err("Select part placements first".into());
+                }
+                s.ask_update_main_elements(ids);
+                Ok(())
+            }) as fn(&mut AppState) -> Result<(), String>,
+        ),
+        (
+            "edit.legend_items",
+            "Edit legend item…",
+            "Order and number the legend items of the selected mounting panel",
+            AppState::edit_selected_legend,
+        ),
+        (
+            "insert.window_legends",
+            "Generate window legends",
+            "Place the legend of each mounting panel of the page, one after the other",
+            AppState::start_window_legends,
+        ),
+    ] {
+        r.register(
+            seized_core::action::ActionDef::new(id, name, tip),
+            move |s: &mut AppState, _| run(s).map_err(crate::action_params::failed),
+        );
+        r.enabled_when(id, |s| s.can_edit() && s.on_panel_layout());
+    }
 }
 
 #[cfg(test)]

@@ -104,10 +104,13 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The 2D panel layout navigator (GED-073): the parts of the devices and their
+    /// placements, as [`seized_core::panel_tree::tested`] makes them.
+    PanelLayout,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 11] = [
+    pub const ALL: [NavList; 12] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -119,6 +122,7 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::PanelLayout,
     ];
 
     /// The scheme group of its filters.
@@ -135,6 +139,7 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::PanelLayout => "filter.panel_layout",
         }
     }
 
@@ -164,7 +169,7 @@ impl NavList {
             NavList::Cables => (cable::is_cable(o) && !cable::is_conduit(o)) || cable::is_shield(o),
             NavList::Plc => plc::is_point(o) || plc::is_box(o),
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
-            NavList::Bom => false,
+            NavList::Bom | NavList::PanelLayout => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
         }
     }
@@ -577,6 +582,12 @@ impl AppState {
                     .map(|e| seized_core::bom::tested(&s.doc, e))
                     .collect()
             }),
+            FilterTarget::Nav(NavList::PanelLayout) => self.session().map_or_else(Vec::new, |s| {
+                seized_core::panel_layout::part_rows(&s.doc, &self.completion())
+                    .iter()
+                    .filter_map(|r| seized_core::panel_tree::tested_row(&s.doc, r))
+                    .collect()
+            }),
             FilterTarget::Nav(NavList::DeviceList) => self.session().map_or_else(Vec::new, |s| {
                 seized_core::device_list::entries(&s.doc)
                     .into_iter()
@@ -657,6 +668,18 @@ impl AppState {
         }
         v.sort_by(|a, b| a.1.cmp(&b.1));
         let mut out: Vec<Choice> = v.into_iter().map(own).collect();
+        // GED-072: the parts on panels are filtered by their reference data.
+        if target == FilterTarget::Nav(NavList::PanelLayout) {
+            out.extend(
+                registry
+                    .listed(seized_core::part_reference::CLASS)
+                    .map(|d| Choice {
+                        key: d.key.clone(),
+                        label: d.name.clone(),
+                        group: "Part references",
+                    }),
+            );
+        }
         if target == FilterTarget::Pages {
             out.extend(
                 seized_core::filter::placed_criteria()

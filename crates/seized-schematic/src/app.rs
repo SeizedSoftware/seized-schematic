@@ -2753,7 +2753,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::multi_user_ui::window(&mut self.state, &ctx);
         crate::filter_ui::dialog(&mut self.state, &ctx);
         crate::connection_numbering_ui::settings_window(&mut self.state, &ctx);
-        crate::panel_layout_nav::extension_window(&mut self.state, &ctx);
+        crate::panel_layout_nav::windows(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);

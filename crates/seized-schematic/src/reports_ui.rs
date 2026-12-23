@@ -90,6 +90,11 @@ pub struct ReportsDialog {
     /// whether devices already reported are hidden.
     pub panel: Option<ObjectId>,
     pub hide_reported: bool,
+    /// The new report is placed by hand on the page being edited (RPT-023), as a wiring
+    /// diagram whose devices come from a mounting panel must be (RPT-026).
+    pub manual_placement: bool,
+    /// RPT-026: the prompt offering that, open for the panel chosen without it.
+    pub ask_manual: bool,
 }
 
 impl AppState {
@@ -204,6 +209,47 @@ impl AppState {
                 });
         }
         self.report_form(&name)
+    }
+
+    /// Hangs `reports` on the cursor, one after the other (RPT-017, GED-082), each as the
+    /// outline of its form; every click generates one there.
+    pub fn start_placing_reports(&mut self, reports: Vec<NewReport>) -> Result<(), String> {
+        let Some(n) = reports.first() else {
+            return Ok(());
+        };
+        let form = match n.form.as_deref().filter(|f| !f.is_empty()) {
+            Some(name) => self.report_form(name)?,
+            None => self.form_for(&n.report_type, None)?,
+        };
+        // The area its rows fill, below and beside the origin.
+        let mut outline = form.graphics.shapes.clone();
+        outline.push(seized_geom::Shape::Rectangle {
+            corner: form.origin,
+            width: form.column_width * f64::from(form.columns),
+            height: -form.row_height * f64::from(form.rows),
+            angle: 0.0,
+        });
+        self.start_tool(crate::tools::Tool::PlaceReport { reports, outline });
+        Ok(())
+    }
+
+    /// Generates the first of the `reports` on the cursor with its form's origin at `at` on `page`; the next
+    /// one then hangs there, or the command ends (RPT-017).
+    pub(crate) fn place_report(
+        &mut self,
+        page: ObjectId,
+        at: seized_geom::Point,
+        mut reports: Vec<NewReport>,
+    ) -> Result<(), String> {
+        self.tools.cancel();
+        if reports.is_empty() {
+            return Ok(());
+        }
+        let mut n = reports.remove(0);
+        let current = n.embedded.is_some_and(|(_, _, c)| c);
+        n.embedded = Some((page, at, current));
+        self.generate_report(&n)?;
+        self.start_placing_reports(reports)
     }
 
     fn report_stamp(&self) -> report::Stamp {
@@ -1117,6 +1163,8 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
         available,
         panel,
         hide_reported,
+        manual_placement,
+        ask_manual,
         ..
     } = d
     else {
@@ -1302,6 +1350,7 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
                 && !panels.is_empty()
             {
                 let l = ui.label(i.tr("Mounting panel"));
+                let mut select = false;
                 ui.horizontal(|ui| {
                     let shown = panel
                         .and_then(|p| panels.iter().find(|(id, _)| *id == p))
@@ -1323,18 +1372,40 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
                             egui::Button::new(i.tr("Select from panel")),
                         )
                         .clicked()
-                        && let Some(p) = *panel
                     {
-                        match state.panel_report_devices(&n.report_type, p, *hide_reported) {
-                            Ok(v) => {
-                                n.settings.selection = v.clone();
-                                *available = Some((n.report_type.clone(), v));
-                            }
-                            Err(e) => state.status = e,
-                        }
+                        select = *manual_placement;
+                        *ask_manual = !*manual_placement;
                     }
                 });
                 ui.end_row();
+                if *ask_manual {
+                    ui.label("");
+                    ui.vertical(|ui| {
+                        ui.label(i.tr(
+                            "A mounting panel's devices need manual placement and manual selection. Switch both on?",
+                        ));
+                        ui.horizontal(|ui| {
+                            if ui.button(i.tr("Yes")).clicked() {
+                                *manual_placement = true;
+                                *ask_manual = false;
+                                select = true;
+                            }
+                            if ui.button(i.tr("No")).clicked() {
+                                *ask_manual = false;
+                            }
+                        });
+                    });
+                    ui.end_row();
+                }
+                if select && let Some(p) = *panel {
+                    match state.panel_report_devices(&n.report_type, p, *hide_reported) {
+                        Ok(v) => {
+                            n.settings.selection = v.clone();
+                            *available = Some((n.report_type.clone(), v));
+                        }
+                        Err(e) => state.status = e,
+                    }
+                }
             }
             ui.label(i.tr("Manual selection"));
             ui.vertical(|ui| match available.as_ref() {
@@ -1403,8 +1474,13 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
         ui.end_row();
     });
     let mut close = false;
+    ui.checkbox(manual_placement, i.tr("Manual placement"))
+        .on_hover_text(
+            i.tr("Placed by hand on the page being edited instead of on pages of its own"),
+        );
     ui.horizontal(|ui| {
-        if ui.button(i.tr("Generate")).clicked() {
+        let generate = egui::Button::new(i.tr("Generate"));
+        if ui.add_enabled(!*manual_placement, generate).clicked() {
             let n = n.clone();
             match state.generate_report(&n) {
                 Ok(blocks) => {
@@ -1424,12 +1500,14 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
             && let Some(page) = page
         {
             let mut n = n.clone();
-            n.embedded = Some((page, seized_geom::Point::new(0.0, 0.0), d.current_page));
-            state.start_tool(crate::tools::Tool::PlaceReport {
-                report: Box::new(n),
-            });
-            d.placing = true;
-            close = true;
+            n.embedded = Some((page, seized_geom::Point::ORIGIN, d.current_page));
+            match state.start_placing_reports(vec![n]) {
+                Ok(()) => {
+                    d.placing = true;
+                    close = true;
+                }
+                Err(e) => d.error = Some(e),
+            }
         }
         ui.add_enabled(
             page.is_some(),
@@ -2290,9 +2368,7 @@ mod tests {
             embedded: Some((page, seized_geom::Point::new(0.0, 0.0), false)),
             source_project: String::new(),
         };
-        s.start_tool(crate::tools::Tool::PlaceReport {
-            report: Box::new(new.clone()),
-        });
+        s.start_placing_reports(vec![new.clone()]).unwrap();
         s.pick_point(page, seized_geom::Point::new(30.0, 40.0), false)
             .unwrap();
         assert!(

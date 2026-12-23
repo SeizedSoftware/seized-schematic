@@ -106,20 +106,6 @@ impl AppState {
             .commit(&label, changes)
             .map_err(|e| e.to_string())
     }
-
-    /// Renumber legend items (P3D-043) of the open layout space.
-    pub fn renumber_legend(&mut self, start: i64, step: i64) -> Result<(), String> {
-        let space = self.view3d.layout_space.ok_or("Open a layout space")?;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = c3::renumber_legend(doc, space, start, step);
-        let label = self.i18n.tr("Renumber legend items").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
-    }
 }
 
 /// The colour of colliding items (P3D-037).

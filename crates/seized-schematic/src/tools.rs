@@ -83,9 +83,11 @@ pub enum Tool {
     Place { anchor: Point, align: Align },
     /// Base point shift: the picked point becomes the origin of relative coordinates (GED-017).
     BasePoint,
-    /// An embedded report (RPT-017): the picked point becomes its form's origin on the page.
+    /// Embedded reports (RPT-017), one after the other: the picked point becomes the first
+    /// one's form's origin on the page. `outline` is what that form looks like.
     PlaceReport {
-        report: Box<crate::reports_ui::NewReport>,
+        reports: Vec<crate::reports_ui::NewReport>,
+        outline: Vec<Shape>,
     },
     /// Highlight area by keyboard (GED-023): Enter sets a corner, Enter ends.
     SelectArea { first: Option<Point> },
@@ -420,7 +422,7 @@ pub enum Outcome {
     /// Place an embedded report with its form's origin at `at` (RPT-017).
     PlaceReport {
         at: Point,
-        report: Box<crate::reports_ui::NewReport>,
+        reports: Vec<crate::reports_ui::NewReport>,
     },
     /// Insert an element of the form being edited at `at` (ADR-0075).
     FormElement {
@@ -1364,9 +1366,9 @@ impl Tool {
             },
             Tool::Place { anchor, align } => Outcome::Place(align.offset(p - *anchor)),
             Tool::BasePoint => Outcome::Base(p),
-            Tool::PlaceReport { report } => Outcome::PlaceReport {
+            Tool::PlaceReport { reports, .. } => Outcome::PlaceReport {
                 at: p,
-                report: report.clone(),
+                reports: reports.clone(),
             },
             Tool::SelectArea { first } => match first {
                 None => return step(first, p),
@@ -1875,16 +1877,7 @@ impl AppState {
                 }
                 Ok(())
             }
-            // RPT-017: the embedded report is placed once; the command ends.
-            Outcome::PlaceReport { at, report } => {
-                let current = report.embedded.is_some_and(|(_, _, c)| c);
-                let n = crate::reports_ui::NewReport {
-                    embedded: Some((page, at, current)),
-                    ..*report
-                };
-                self.tools.cancel();
-                self.generate_report(&n).map(|_| ())
-            }
+            Outcome::PlaceReport { at, reports } => self.place_report(page, at, reports),
             Outcome::Select(a, b) => {
                 self.select_window(page, a, b, false);
                 Ok(())
@@ -2008,6 +2001,7 @@ impl AppState {
                 self.sequence_outline()
             }
             Tool::PlacePart { .. } => self.panel_outline(),
+            Tool::PlaceReport { outline, .. } => outline.clone(),
             _ => Vec::new(),
         }
     }

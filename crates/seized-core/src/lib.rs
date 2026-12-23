@@ -265,6 +265,7 @@ pub mod outline;
 pub mod page;
 pub mod page_copy;
 pub mod panel_layout;
+pub mod panel_tree;
 pub mod part_check;
 pub mod part_data;
 pub mod part_macro;
