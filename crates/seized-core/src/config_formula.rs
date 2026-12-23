@@ -4129,4 +4129,56 @@ mod tests {
         let f = format!("={}", frozen_formula(&doc, &d));
         assert_eq!(evaluate(&doc, ObjectId::new(), &f), Ok(d), "{f}");
     }
+
+    #[test]
+    fn every_form_of_the_component_and_list_methods_answers() {
+        // ECF-020, ECF-022, ECF-032: the forms the other tests leave out.
+        let (doc, a) = station();
+        let s1 = by_absolute_name(&doc, "Plant.A.G1.S1", false).unwrap();
+        for (this, f, want) in [
+            (a, "=this.$L1", "400"),
+            (a, "=parameter('Nothing')", "null"),
+            (a, "=hasParameter('Nothing')", "false"),
+            (a, "=isInstanceOf('Station')", "true"),
+            (a, "=isInstanceOf('L.Group')", "false"),
+            (a, "=type().name", "Station"),
+            (a, "=project().name", "Plant"),
+            (s1, "=isInstanceOf('L.Sensor')", "true"),
+            (s1, "=mroot.name", "A"),
+            (s1, "=mc.name", "G1"),
+            (s1, "=rmc('L.Station').collect(x|x.name)", "[A]"),
+            (a, "=mos(true).size", "1"),
+            (a, "=mos('Group').size", "1"),
+            (a, "=mos('Group', true).size", "1"),
+            (a, "=mos(1).collect(x|x.name)", "[G1]"),
+            (a, "=mos('Sensor', 2).collect(x|x.name)", "[S1]"),
+            (a, "=rmos(true).size", "4"),
+            (a, "=rmos('L.Sensor', true).size", "1"),
+            (a, "=rmos(1).collect(x|x.name)", "[G1]"),
+            (a, "=rmos('Sensor', 1).size", "0"),
+            (a, "=mosWithPlaceholders().size", "2"),
+            (a, "=mosWithPlaceholders('Sensor')", "[Extras]"),
+            (a, "=List{1,2,3}.at(0)", "1"),
+            (a, "=List{}.first", "null"),
+            (a, "=List{}.last", "null"),
+            (a, "=List{1,2,3}.last", "3"),
+            (a, "=List{1,2}.indexOf(7)", "-1"),
+            (a, "=List{1,2}.append(3)", "[1, 2, 3]"),
+            (a, "=List{1,2}.appendAll(List{3,4})", "[1, 2, 3, 4]"),
+            (a, "=List{1,2}.prepend(3)", "[3, 1, 2]"),
+            (a, "=List{1,2}.prependAll(List{3,4})", "[3, 4, 1, 2]"),
+            (a, "=List{1,2,3,4}.pre(3)", "2"),
+            (a, "=List{1,2}.pre(1)", "null"),
+            (a, "=List{1,2}.post(1)", "2"),
+            (a, "=List{1,2}.post(2)", "null"),
+            (a, "=List{1,2}.post(9)", "null"),
+            (a, "=List{1,2,3}.reverse()", "[3, 2, 1]"),
+        ] {
+            let got = match evaluate(&doc, this, f) {
+                Ok(d) => render(&doc, &d),
+                Err(e) => format!("error: {e}"),
+            };
+            assert_eq!(got, want, "{f}");
+        }
+    }
 }
