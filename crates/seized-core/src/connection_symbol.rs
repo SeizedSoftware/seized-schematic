@@ -1144,15 +1144,15 @@ fn potential_point_symbol(number: u32) -> Symbol {
         let a = Variant {
             shapes: vec![circle.clone()],
             texts: vec![
-                text(name_key, Point::new(1.5, 1.5), Alignment::MiddleLeft),
-                text(signal_key, Point::new(1.5, -1.5), Alignment::MiddleLeft),
+                text(name_key, Point::new(1.5, 2.0), Alignment::MiddleLeft),
+                text(signal_key, Point::new(1.5, -2.0), Alignment::MiddleLeft),
             ],
             ..Variant::default()
         };
         let b = Variant {
             shapes: vec![circle],
             texts: vec![
-                text(name_key, Point::new(0.0, 4.5), Alignment::LowerCentre),
+                text(name_key, Point::new(0.0, 5.0), Alignment::LowerCentre),
                 text(signal_key, Point::new(0.0, 1.5), Alignment::LowerCentre),
             ],
             ..Variant::default()
@@ -1205,7 +1205,10 @@ fn interruption_point_symbol() -> Symbol {
             rotated: None,
             property: crate::xref::KEY.into(),
             slot: 0,
-            at: Point::new(0.0, -3.0),
+            // A row of references grows over the DT beside the arrowhead: far enough down to
+            // stay clear of it, also above an arrow pointing up, where the row stands on
+            // its baseline.
+            at: Point::new(0.0, -4.0),
             align: Alignment::UpperCentre.code(),
             angle: 0.0,
         },
@@ -1265,6 +1268,18 @@ fn interruption_point_through_symbol() -> Symbol {
     for (target, angle) in [(B, 90.0), (C, 180.0), (D, 270.0)] {
         s.derive_variant(A, target, angle, false, (false, false))
             .expect("a new variant of a valid symbol");
+    }
+    // Along a horizontal flag two upright texts side by side would run into each other: the
+    // DT goes above its middle, the cross-reference below.
+    for (name, x) in [(B, LENGTH / 2.0), (D, -LENGTH / 2.0)] {
+        let texts = &mut s.variants.get_mut(&name).expect("a derived variant").texts;
+        for (t, y, align) in [
+            (0, 2.5, Alignment::BasisCentre),
+            (1, -2.5, Alignment::UpperCentre),
+        ] {
+            texts[t].at = Point::new(x, y);
+            texts[t].align = align.code();
+        }
     }
     s
 }
@@ -1357,6 +1372,59 @@ pub fn target_variant_names(kind: Kind) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_placed_texts_of_a_special_symbol_keep_clear_of_each_other() {
+        // CON-016, CON-038: names and references grow with their content; in no direction may
+        // one run into the other. Judged by the capitals, which a line of text surrounds
+        // with its spacing.
+        use crate::format::Choice;
+        use crate::text::{Alignment, LINE_PITCH, TextLook};
+        let mut close = Vec::new();
+        for (number, s) in &library().symbols {
+            for (variant, v) in &s.variants {
+                let inks: Vec<_> = v
+                    .texts
+                    .iter()
+                    .map(|t| {
+                        let size = 2.5;
+                        let ink = TextLook {
+                            lines: vec!["-2-D/2 -3-D/2".into()],
+                            at: t.at,
+                            size,
+                            font: 1,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                            alignment: Alignment::from_code(t.align),
+                            angle: t.angle,
+                            row_spacing: 1.0,
+                            text_box: crate::layers::TextBox::from_code(0),
+                            align_box: None,
+                        }
+                        .bounds();
+                        let spacing = size * (LINE_PITCH - 1.0) / 2.0;
+                        (
+                            ink.min.y + spacing,
+                            ink.max.y - spacing,
+                            ink.min.x,
+                            ink.max.x,
+                        )
+                    })
+                    .collect();
+                for (i, a) in inks.iter().enumerate() {
+                    for b in &inks[i + 1..] {
+                        let beside = a.3 <= b.2 || b.3 <= a.2;
+                        let apart = (a.0 - b.1).max(b.0 - a.1);
+                        if !beside && apart < 0.9 {
+                            close.push(format!("{number} {variant:?}: {apart:.2} mm"));
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(close, Vec::<String>::new());
+    }
 
     #[test]
     fn the_special_library_holds_every_kind_with_valid_tracking() {
