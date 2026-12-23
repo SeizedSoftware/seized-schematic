@@ -13,7 +13,7 @@ The program window has a ribbon with the commands, panels you can dock around th
 * The arrow buttons at the top left go back and forward through views and pages, next to undo and redo.
 * **File** opens the project and program commands as a full page. Escape returns to the project.
 * The graphical editor shows open pages as tabs. The panels around it list and edit the project's data.
-* The status bar under the editor shows the running command and what it expects, the cursor position, the grid and the snap modes. Click an entry to switch it.
+* The status bar under the editor shows the running command and what it expects, the cursor position, the grid and the snap modes. Click an entry to switch it. A # there means that the project has outdated connections, * that the open page or layout space has, and ~ that routing in a layout space is outdated. A + means that **Extended log** is on: it records every command to help find a fault, and a click ends it.
 * The line at the bottom of the window reports what the last command did.
 
 Every change is saved at once. There is no save command, and undo still works after you close and reopen the project.
@@ -51,6 +51,7 @@ The panel shows the properties of what is selected and edits them in place. With
 * **All** lists every property, **Filled** those with a value, **Scheme** those of the chosen configuration.
 * **Find** narrows the list by name.
 * Values in grey are maintained by the program and cannot be edited.
+* Click a property's name with the right mouse button for **Copy properties** and **Paste properties / values**: they take properties from one object to another, in every table of properties.
 
 **Configure…** opens the configurations: named lists of properties, for yourself or for the project. The delivered one cannot be changed, so copy it first. {cmd:tools.property_arrangements} manages where symbols show their properties on the page.
 
@@ -96,7 +97,9 @@ The current assignment is listed under {table:shortcuts}.
 1. Choose {cmd:settings.open}.
 2. Type part of a setting's name into **Find**, or open a page in the tree.
 3. Change the value. It applies at once.
-4. **Restore defaults** resets the page. **Export page** and **Export all** write settings to a file that **Import** reads elsewhere.
+4. **Restore defaults** resets the page.
+
+To take settings to another computer, click a page or a group in the tree with the right mouse button and choose **Export…**. **Import…** reads it there. **Other settings areas** adds what has no page, such as keyboard shortcuts, the ribbon or favorites. **Extend target file** adds to an existing file, and **Export all** takes every page.
 
 Settings have four levels: company, workstation, user and project. A setting made in the startup file is read-only. All settings are listed under {table:settings}.
 

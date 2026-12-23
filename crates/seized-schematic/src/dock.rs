@@ -92,6 +92,33 @@ impl Tab {
     #[cfg(test)]
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
 
+    /// Whether the panel is a navigator: it shows only the user's working section (PRJ-076).
+    pub fn is_navigator(self) -> bool {
+        use Tab::*;
+        matches!(
+            self,
+            Pages
+                | Navigator(_)
+                | Devices
+                | Connections
+                | InterruptionPoints
+                | Potentials
+                | TerminalStrips
+                | Plugs
+                | Cables
+                | Bom
+                | Plc
+                | Macros
+                | Placeholders
+                | PanelLayout
+                | Preplanning
+                | Topology
+                | Pipings
+                | LayoutSpaces
+                | Comments
+        )
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Tab::Pages | Tab::Navigator(_) => "Pages",

@@ -64,6 +64,8 @@ pub enum SettingType {
     ProjectGroup,
     /// A connection definition point symbol of the project, as `library:number` (CAB-019).
     DefinitionPointSymbol,
+    /// The name of one of the project's interruption point symbol schemes (CON-038).
+    InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
     Form(&'static str),
 }
@@ -99,15 +101,6 @@ impl SettingDef {
     /// Hidden settings (empty page) are edited by their own dialogs, not the settings tree.
     pub fn is_hidden(&self) -> bool {
         self.page.is_empty()
-    }
-
-    /// Whether `query` (case-insensitive substring) matches the label, description or page.
-    pub fn matches(&self, query: &str) -> bool {
-        let q = query.to_lowercase();
-        q.is_empty()
-            || self.label.to_lowercase().contains(&q)
-            || self.description.to_lowercase().contains(&q)
-            || self.page_path().to_lowercase().contains(&q)
     }
 }
 
@@ -246,6 +239,7 @@ impl SettingDef {
                 | SettingType::Path
                 | SettingType::Font
                 | SettingType::DefinitionPointSymbol
+                | SettingType::InterruptionScheme
                 | SettingType::Form(_)
                 | SettingType::PlotFrame
                 | SettingType::ProjectGroups,
@@ -851,6 +845,33 @@ impl SettingsRegistry {
                 "Palette colour of deletion markers (PDAT-048, PDAT-049)",
             ),
             def(
+                crate::revision::REPORT_COLOR_SETTING,
+                Layer::User,
+                "Revisions",
+                Int { min: 0, max: 255 },
+                Value::Int(5),
+                "Colour of markers new in reports",
+                "Palette colour of the revision cloud of a text an updated report did not hold before (PDAT-048)",
+            ),
+            def(
+                crate::revision::INDIVIDUAL_SETTING,
+                Layer::User,
+                "Revisions",
+                Bool,
+                Value::Bool(true),
+                "Individually mark modified elements in groups",
+                "Each changed element of a group or a new page has a marker of its own; off, the group or the page has one (PDAT-048)",
+            ),
+            def(
+                crate::revision::TEXT_OUTSIDE_SETTING,
+                Layer::User,
+                "Revisions",
+                Bool,
+                Value::Bool(true),
+                "Do not highlight marker text",
+                "Marker texts stand outside the revision cloud, else inside it; the text of a group marked as a whole always stands inside (PDAT-048)",
+            ),
+            def(
                 crate::revision::FIXED_SIZE_SETTING,
                 Layer::User,
                 "Revisions",
@@ -903,6 +924,24 @@ impl SettingsRegistry {
                 t("0"),
                 "Counter filler",
                 "The character padding the revision index counter to its minimum width (PDAT-054)",
+            ),
+            def(
+                crate::revision::PROMPT_DESCRIPTION_SETTING,
+                Layer::Project,
+                "Revisions",
+                Bool,
+                Value::Bool(false),
+                "Always prompt for the page modification description",
+                "An edit that makes a page of the revision project a draft asks for its description and reason (PDAT-052)",
+            ),
+            def(
+                crate::revision::PROMPT_TEXT_SETTING,
+                Layer::Project,
+                "Revisions",
+                Bool,
+                Value::Bool(false),
+                "Always prompt for marker text",
+                "An edit that marks objects of the revision project asks for the marker text, the automatic one suggested (PDAT-052)",
             ),
             def(
                 crate::revision::PDF_ON_COMPLETION_SETTING,
@@ -1187,49 +1226,13 @@ impl SettingsRegistry {
                 "Cutting and pasting schematic parts ends their cut connections in numbered interruption points (CON-037)",
             ),
             def(
-                crate::smart_connect::MIN_DIGITS_SETTING,
+                crate::smart_connect::SCHEMES_SETTING,
                 Layer::Project,
-                "Smart connect",
-                Int { min: 0, max: 9 },
-                Value::Int(0),
-                "Minimum number of digits",
-                "The digits of interruption point names smart connect makes; 0 is variable (CON-038)",
-            ),
-            def(
-                crate::smart_connect::FILLER_SETTING,
-                Layer::Project,
-                "Smart connect",
+                "",
                 Text,
-                t("0"),
-                "Filler character",
-                "What pads a name to the minimum number of digits (CON-038)",
-            ),
-            def(
-                crate::smart_connect::ALPHANUMERIC_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Bool,
-                Value::Bool(false),
-                "Alphanumeric counter",
-                "Names count over the character set like spreadsheet columns instead of digits (CON-038)",
-            ),
-            def(
-                crate::smart_connect::CHARACTERS_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Text,
-                t("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-                "Counter character set",
-                "The characters the alphanumeric counter counts over (CON-038)",
-            ),
-            def(
-                crate::smart_connect::DISTANCE_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Dec,
-                Value::Dec(4.0),
-                "Distance from the connection point",
-                "How far from the connection point smart connect places an interruption point, mm (CON-038)",
+                t(""),
+                "Interruption point symbol schemes",
+                "The symbols, property arrangements and distances of the interruption points smart connect makes, by name (CON-038)",
             ),
             def(
                 crate::groups::GROUPING_SETTING,
@@ -1746,6 +1749,15 @@ impl SettingsRegistry {
                 "A notice appears for a few seconds when a new system message arrives",
             ),
             def(
+                "user.gui.extended_log",
+                Layer::User,
+                "User interface",
+                Bool,
+                Value::Bool(false),
+                "Extended log",
+                "Every command is written to the system message log with its parameters' names and how long it took, to find faults and slow commands; the status bar shows + while it is on (UI-012)",
+            ),
+            def(
                 "user.gui.preview_tile_width",
                 Layer::User,
                 "User interface",
@@ -1807,6 +1819,60 @@ impl SettingsRegistry {
                 t(""),
                 "Project management database",
                 "The database project management keeps its directories and projects in",
+            ),
+            def(
+                "user.management.source",
+                Layer::User,
+                "Management",
+                Choice(&["file", "server"]),
+                t("file"),
+                "Project management database lies in",
+                "The project management database is a file or lies on an SQL Server (PRJ-016, ADR-0260)",
+            ),
+            def(
+                "user.management.sql_server",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server of project management",
+                "The server of the project management database: host, host,port or host\\instance,port",
+            ),
+            def(
+                "user.management.sql_catalog",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server database of project management",
+                "The database (catalog) holding the directories and projects",
+            ),
+            def(
+                "user.management.sql_login",
+                Layer::User,
+                "Management",
+                Choice(&["integrated", "server"]),
+                t("integrated"),
+                "SQL Server login of project management",
+                "The operating system's login (Windows) or a server login with user and password; the password is never stored",
+            ),
+            def(
+                "user.management.sql_user",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server user of project management",
+                "The user of a server login",
+            ),
+            def(
+                "user.management.sql_recent",
+                Layer::User,
+                "",
+                Text,
+                t(""),
+                "SQL Server databases used last",
+                "The project management databases used last (dialog memory)",
             ),
             def(
                 "user.backup.directory",
@@ -5084,6 +5150,75 @@ impl SettingsRegistry {
             ),
         ] {
             r.declare(d);
+        }
+        // CON-038, ADR-0253: smart connect's settings, per trade.
+        for (trade, page, scheme) in [
+            (
+                crate::check::Trade::ElectricalEngineering,
+                "Smart connect/Electrical engineering",
+                crate::smart_connect::ONE_POINT_SCHEME,
+            ),
+            (
+                crate::check::Trade::FluidPower,
+                "Smart connect/Fluid power",
+                crate::smart_connect::ONE_POINT_SCHEME,
+            ),
+            (
+                crate::check::Trade::ProcessEngineering,
+                "Smart connect/Process engineering",
+                crate::smart_connect::TWO_POINT_SCHEME,
+            ),
+        ] {
+            let k = crate::smart_connect::keys(trade);
+            for d in [
+                def(
+                    k.scheme,
+                    Layer::Project,
+                    page,
+                    InterruptionScheme,
+                    t(scheme),
+                    "Interruption point symbol scheme",
+                    "The symbols, property arrangements and distances of the interruption points smart connect makes on pages of this trade (CON-038)",
+                ),
+                def(
+                    k.min_digits,
+                    Layer::Project,
+                    page,
+                    Int { min: 0, max: 9 },
+                    Value::Int(0),
+                    "Minimum number of digits",
+                    "The digits of the interruption point names smart connect and \"Find new DT\" make; 0 is variable (CON-038)",
+                ),
+                def(
+                    k.filler,
+                    Layer::Project,
+                    page,
+                    Text,
+                    t("0"),
+                    "Filler character",
+                    "What pads a name to the minimum number of digits (CON-038)",
+                ),
+                def(
+                    k.alphanumeric,
+                    Layer::Project,
+                    page,
+                    Bool,
+                    Value::Bool(false),
+                    "Alphanumeric counter",
+                    "Names count over the character set like spreadsheet columns instead of digits (CON-038)",
+                ),
+                def(
+                    k.characters,
+                    Layer::Project,
+                    page,
+                    Text,
+                    t("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+                    "Counter character set",
+                    "The characters the alphanumeric counter counts over (CON-038)",
+                ),
+            ] {
+                r.declare(d);
+            }
         }
         // ECC-047, ADR-0200: the feature modules, switched for the whole installation.
         for f in &crate::features::FEATURES {
@@ -8599,22 +8734,6 @@ mod tests {
         assert!(d.parse_text("9").is_err());
         let d = r.get("user.gui.language").unwrap();
         assert!(d.parse_text("de").is_ok() && d.parse_text("xx").is_err());
-    }
-
-    #[test]
-    fn search_matches_labels_inside_words() {
-        let r = SettingsRegistry::standard();
-        let hits: Vec<_> = r
-            .iter()
-            .filter(|d| d.matches("UNIT"))
-            .map(|d| d.path)
-            .collect();
-        assert!(hits.contains(&"user.display.length_unit"));
-        assert!(r.iter().all(|d| d.matches("")));
-        assert_eq!(
-            r.get("user.display.decimals").unwrap().page_path(),
-            "User/Display/Units"
-        );
     }
 
     #[test]

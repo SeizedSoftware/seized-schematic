@@ -104,6 +104,8 @@ impl AppState {
         Ok(seized_core::page::pages(doc, &self.page_structure)
             .into_iter()
             .filter(|p| entire || chosen.contains(&p.id()))
+            // PRJ-076: the entire project is the user's working section.
+            .filter(|p| !entire || self.in_section(p.id()))
             .filter(|p| filter.as_ref().is_none_or(|f| self.page_passes(f, p.0)))
             .map(|p| p.id())
             .collect())

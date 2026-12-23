@@ -44,7 +44,7 @@ Doppelklicken Sie auf ein Bauteil. Die Register hängen davon ab, was es ist:
 | Register | Inhalt |
 |---|---|
 | erstes Register, nach der Art benannt | Kennzeichen, Anschlussbezeichnungen, Funktionstext |
-| **Darstellung** | die neben dem Symbol gezeigten Eigenschaften, ihre Lage und ihr Format |
+| **Darstellung** | die neben dem Symbol gezeigten Eigenschaften, ihre Lage, ihr Format und ihr jetziger Wert |
 | **Symbol- / Funktionsdaten** | das Symbol, seine Variante und die Funktionsdefinition; **Logik…** zeigt, wie sich die Anschlüsse verhalten |
 | **Artikel** | die [Artikel](parts.md#assign) des Betriebsmittels |
 
@@ -61,6 +61,7 @@ Doppelklicken Sie auf ein Bauteil. Die Register hängen davon ab, was es ist:
 * **Zuletzt verwendet** enthält das zuletzt Verwendete, **Favoriten** das mit dem Stern Markierte.
 * Schlagwörter gruppieren Symbole nach Ihren eigenen Begriffen. Vergeben Sie sie im Kontextmenü eines Symbols; {cmd:master.tags} verwaltet sie.
 * **Suchen** sucht in allen Ordnern.
+* Die Vorschau eines Betriebsmittels zeigt, was am Mauszeiger hängen wird: sein Makro oder die Symbole seiner Funktionsschablonen.
 * **Einfügezentrum anpassen** blendet Ordner aus und begrenzt das Angebot je Seitenart.
 
 <a id="boxes"></a>
@@ -77,7 +78,9 @@ Kästen können ineinander liegen. Es zählt der nächste Kasten um ein Bauteil.
 
 {cmd:data.devices} zeigt jedes Betriebsmittel mit seinen Funktionen, platziert und unplatziert. Ein Doppelklick führt zur Funktion auf ihrer Seite.
 
-* **Platzieren…** oder das Ziehen einer Funktion auf die Seite platziert sie. Ein aus einem Artikel erzeugtes Betriebsmittel platziert seine Funktionen nacheinander: N geht zur nächsten, Escape lässt den Rest unplatziert.
+* **Platzieren…** oder das Ziehen einer Funktion auf die Seite platziert sie. Ein aus einem Artikel erzeugtes Betriebsmittel platziert seine Funktionen nacheinander: N geht zur nächsten, die Leertaste beginnt wieder mit der ersten, Escape lässt den Rest unplatziert.
+* Hat ein Artikel des Betriebsmittels ein Makro, wird stattdessen das Makro platziert. Die Variante mit den meisten der gewählten Funktionen kommt zuerst. Drücken Sie vor dem Platzieren die Rücktaste, um ein anderes Makro oder **Einzelne Funktionen** zu wählen.
+* Mit der Projekteinstellung **Makro beim Erzeugen von Geräten berücksichtigen** bekommt ein Betriebsmittel auch die Funktionen, die nur andere Varianten seines Makros enthalten. Sie bleiben unplatziert.
 * **Umbenennen…** benennt ein Betriebsmittel mit allen Funktionen um.
 * **Löschen** entfernt Funktionen aus dem Projekt. {cmd:edit.delete_placement} nimmt sie nur von der Seite und behält die Daten.
 * **Gehe zu (Grafik)** und {cmd:edit.go_to_all_representations} finden eine Funktion auf allen Seiten.

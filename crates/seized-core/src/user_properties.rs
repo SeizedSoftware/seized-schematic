@@ -735,37 +735,31 @@ pub fn extend_list(p: &UserProperty, value: &str) -> Option<Change> {
     })
 }
 
-/// The changes bringing property `p`'s selection list up to date with the values objects
-/// hold (UI-032: Update selection list): values in use join it, listed values nobody uses
-/// leave it; the listed ones keep their order, the new ones follow in natural order. Only
-/// lists with free input (free with list, self-extending) change; empty when nothing does.
-pub fn update_list(doc: &Document, p: &UserProperty) -> Vec<Change> {
+/// The values objects hold for property `p`, when its list takes free input (free with list,
+/// self-extending): only such lists follow the values in use.
+fn values_in_use(doc: &Document, p: &UserProperty) -> Option<std::collections::BTreeSet<String>> {
     if !matches!(
         p.display,
         DisplayType::FreeWithList | DisplayType::SelfExtendingList
     ) {
-        return Vec::new();
+        return None;
     }
-    let used: std::collections::BTreeSet<String> = doc
-        .iter()
-        .filter(|o| o.id != p.id)
-        .flat_map(|o| o.props.iter().filter(|(k, _, _)| *k == p.name))
-        .filter_map(|(_, _, v)| match v {
-            Value::MlText(m) => m.0.values().next().cloned(),
-            other => other.as_text().map(str::to_string),
-        })
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty())
-        .collect();
-    let mut list: Vec<String> = p
-        .list
-        .iter()
-        .filter(|v| used.contains(*v))
-        .cloned()
-        .collect();
-    let mut new: Vec<&String> = used.iter().filter(|v| !p.list.contains(v)).collect();
-    new.sort_by(|a, b| crate::page::NaturalKey::new(a).cmp(&crate::page::NaturalKey::new(b)));
-    list.extend(new.into_iter().cloned());
+    Some(
+        doc.iter()
+            .filter(|o| o.id != p.id)
+            .flat_map(|o| o.props.iter().filter(|(k, _, _)| *k == p.name))
+            .filter_map(|(_, _, v)| match v {
+                Value::MlText(m) => m.0.values().next().cloned(),
+                other => other.as_text().map(str::to_string),
+            })
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+    )
+}
+
+/// The changes making `list` the selection list of `p`; none when it is already.
+fn set_list(p: &UserProperty, list: &[String]) -> Vec<Change> {
     if list == p.list {
         return Vec::new();
     }
@@ -779,6 +773,37 @@ pub fn update_list(doc: &Document, p: &UserProperty) -> Vec<Change> {
                 .map(|v| Value::MlText(MlText::single(Lang::new(""), v.clone()))),
         })
         .collect()
+}
+
+/// The changes bringing property `p`'s selection list up to date with the values objects
+/// hold (UI-032: Update selection list): values in use join it, listed values nobody uses
+/// leave it; the listed ones keep their order, the new ones follow in natural order. Only
+/// lists with free input (free with list, self-extending) change; empty when nothing does.
+pub fn update_list(doc: &Document, p: &UserProperty) -> Vec<Change> {
+    let Some(used) = values_in_use(doc, p) else {
+        return Vec::new();
+    };
+    let mut list: Vec<String> = p
+        .list
+        .iter()
+        .filter(|v| used.contains(*v))
+        .cloned()
+        .collect();
+    let mut new: Vec<&String> = used.iter().filter(|v| !p.list.contains(v)).collect();
+    new.sort_by(|a, b| crate::page::NaturalKey::new(a).cmp(&crate::page::NaturalKey::new(b)));
+    list.extend(new.into_iter().cloned());
+    set_list(p, &list)
+}
+
+/// The changes taking the values nobody uses out of `p`'s selection list (PRJ-041), and how
+/// many go; values in use the list lacks are not added.
+pub fn drop_unused_entries(doc: &Document, p: &UserProperty) -> (Vec<Change>, usize) {
+    let Some(used) = values_in_use(doc, p) else {
+        return (Vec::new(), 0);
+    };
+    let (list, gone): (Vec<String>, Vec<String>) =
+        p.list.iter().cloned().partition(|v| used.contains(v));
+    (set_list(p, &list), gone.len())
 }
 
 #[cfg(test)]

@@ -48,7 +48,56 @@ pub const CONSIDER_MACRO_SETTING: &str = "project.device_insertion.consider_macr
 /// accessories to choose (DEV-060).
 pub const SELECT_ACCESSORIES_SETTING: &str = "project.device_insertion.select_accessories";
 
+/// What inserting a part puts on the cursor, shown before (NEWS-007).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DevicePreview {
+    /// The section of its schematic macro: the file and variant inserted.
+    Macro(std::path::PathBuf, char),
+    /// Its functions one by one: the DT the device gets, and each function's symbol
+    /// (library and number) and label with the connection point designations.
+    Functions {
+        dt: String,
+        functions: Vec<(Option<(String, u32)>, String)>,
+    },
+}
+
 impl AppState {
+    /// What inserting part `number` (`variant`) would put on the cursor now (NEWS-007).
+    pub fn device_preview(&self, number: &str, variant: &str) -> Option<DevicePreview> {
+        if let Some((file, letter)) = self.part_macro(number, variant)
+            && file.is_file()
+        {
+            let letter = *self.fitting_letters(&file, letter).ok()?.first()?;
+            return Some(DevicePreview::Macro(file, letter));
+        }
+        let central = &self.parts.as_ref()?.session.doc;
+        let part = parts::find(central, number, variant)?;
+        let project = &self.session()?.doc;
+        let c = self.completion();
+        let g = device_insert::generate(project, central, part, &[], true, None, &c).ok()?;
+        let made: Vec<&seized_core::object::Object> = g
+            .changes
+            .iter()
+            .filter_map(|ch| match ch {
+                seized_core::command::Change::Insert(o) => Some(o),
+                _ => None,
+            })
+            .collect();
+        Some(DevicePreview::Functions {
+            dt: seized_core::device_tag::shown(project, made.first()?, &c),
+            functions: made
+                .iter()
+                .map(|o| {
+                    let definition = seized_core::function::Function(o).definition_key();
+                    (
+                        self.symbol_for_definition(definition),
+                        seized_core::device_tree::function_label(o),
+                    )
+                })
+                .collect(),
+        })
+    }
+
     /// The device of part `number` (`variant`) generated in the project (FUN-025): unplaced
     /// functions from its templates, the part (broken up when it says so, PART-023) and,
     /// with the setting on, its required accessories at the main function, the parts
@@ -130,11 +179,11 @@ impl AppState {
 
     /// The device part variant `part` generates from its schematic macro instead of its
     /// templates, as templates, and whether all of them become functions. In a navigator
-    /// (not `all`): a PLC card's templates overlaid by the macro's variants (PLC-016,
-    /// [`ft::overlay_macro`]); with "Consider macro when generating devices" on, the
-    /// functions of every variant (DEV-060, [`ft::of_macro`]). A part without templates
-    /// takes its macro's preset (else first) variant. None without a macro file, or when the
-    /// templates serve.
+    /// (not `all`) the templates of a PLC card (PLC-016) and, with "Consider macro when
+    /// generating devices" on, of any part (FUN-026) are overlaid by the macro's variants
+    /// ([`ft::overlay_macro`]). A part without templates takes the functions of every variant
+    /// with the setting on (DEV-060, [`ft::of_macro`]), else its macro's preset (else first)
+    /// variant. None without a macro file, or when the templates serve.
     fn generating_macro(
         &self,
         part: &seized_core::object::Object,
@@ -159,10 +208,13 @@ impl AppState {
         let Some((file, letter)) = self.macro_of_part(part).filter(|(f, _)| f.is_file()) else {
             return Ok(None);
         };
-        let mut letters: Vec<char> = macro_file::variants(&file)?
-            .iter()
-            .map(|v| v.letter)
-            .collect();
+        let mut variants = macro_file::variants(&file)?;
+        if consider {
+            // FUN-026: the search begins with the multi-line variants.
+            let ml = seized_core::function::Representation::MultiLine.code();
+            variants.sort_by_key(|v| v.representation != Some(ml));
+        }
+        let mut letters: Vec<char> = variants.iter().map(|v| v.letter).collect();
         if !consider && !card {
             letters = letter.or(letters.first().copied()).into_iter().collect();
         }
@@ -172,8 +224,8 @@ impl AppState {
             .collect::<Result<Vec<_>, _>>()?;
         let variants: Vec<&[seized_core::object::Object]> =
             loaded.iter().map(Vec::as_slice).collect();
-        if card {
-            return ft::overlay_macro(&templates, &variants).map(|t| Some((t, true)));
+        if card || (consider && !templates.is_empty()) {
+            return ft::overlay_macro(&templates, &variants, card).map(|t| Some((t, true)));
         }
         ft::of_macro(&variants).map(|t| Some((t, all || consider)))
     }
@@ -223,10 +275,35 @@ impl AppState {
         {
             return self.insert_part_macro(&file, letter, number, variant);
         }
+        self.insert_device_functions(number, variant)
+    }
+
+    /// The part's device generated and its functions placed one by one (FUN-027), also where
+    /// the part has a macro (FUN-029, "Individual functions").
+    pub fn insert_device_functions(&mut self, number: &str, variant: &str) -> Result<(), String> {
+        // Without a symbol for the main function there is nothing to place, so nothing is
+        // generated either.
+        let main = {
+            let db = self.parts_database()?;
+            let doc = &db.session.doc;
+            parts::find(doc, number, variant).and_then(|p| {
+                device_insert::main_template(&seized_core::function_template::templates(doc, p.id))
+                    .map(|t| {
+                        t.text(seized_core::function_template::DEFINITION_KEY)
+                            .to_string()
+                    })
+            })
+        };
+        if let Some(main) = main
+            && self.symbol_for_definition(&main).is_none()
+        {
+            return Err(self.no_symbol(&main));
+        }
         let functions = self.generate_device(number, variant, &[], true)?;
         let main = functions[0];
         self.place_device_functions(functions)?;
         self.inserting_device = Some((number.to_string(), variant.to_string()));
+        self.inserting_functions = true;
         // DEV-060: with accessories to choose, device selection opens with the part
         // highlighted (required accessories and complete lists are in already).
         if self.settings.bool(ACCESSORIES_SETTING)
@@ -260,19 +337,25 @@ impl AppState {
         })
     }
 
+    /// The message that nothing in the project draws `definition`.
+    fn no_symbol(&self, definition: &str) -> String {
+        let name = seized_core::function_definitions::library()
+            .get(definition)
+            .map_or(definition, |d| d.name());
+        format!(
+            "{}: {}",
+            self.i18n
+                .tr("No symbol of the project's libraries shows this function"),
+            self.i18n.tr(name)
+        )
+    }
+
     /// Starts placing `functions` with the symbol of the first.
     pub fn place_device_functions(&mut self, functions: Vec<ObjectId>) -> Result<(), String> {
         let first = *functions.first().ok_or("The device has no functions")?;
         let (library, number) = self.symbol_for_function(first).ok_or_else(|| {
-            format!(
-                "No symbol of the project's libraries shows {}",
-                self.session()
-                    .and_then(|s| s.doc.get(first))
-                    .map(|o| seized_core::function::Function(o)
-                        .definition_key()
-                        .to_string())
-                    .unwrap_or_default()
-            )
+            let f = self.session().and_then(|s| s.doc.get(first));
+            self.no_symbol(f.map_or("", |o| seized_core::function::Function(o).definition_key()))
         })?;
         let symbol = self
             .session()
@@ -297,6 +380,9 @@ impl AppState {
             .inserting_device
             .clone()
             .ok_or("No device is being inserted")?;
+        if self.inserting_functions {
+            return self.insert_device_functions(&number, &variant);
+        }
         self.insert_device(&number, &variant)
     }
 
@@ -392,22 +478,58 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
     }
 }
 
+/// Shows what [`AppState::device_preview`] found.
+pub fn device_preview_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, p: &DevicePreview) {
+    match p {
+        DevicePreview::Macro(file, letter) => {
+            match state.macro_preview(ui.ctx(), file, *letter) {
+                Some(t) => {
+                    ui.add(egui::Image::from_texture((t, egui::vec2(210.0, 148.5))));
+                }
+                None => {
+                    ui.weak(i.tr("No preview"));
+                }
+            }
+            let name = file.file_stem().unwrap_or_default().to_string_lossy();
+            ui.small(format!("{}: {name} {letter}", i.tr("Schematic macro")));
+        }
+        DevicePreview::Functions { dt, functions } => {
+            ui.label(format!("{}: {dt}", i.tr("Displayed DT")));
+            egui::Grid::new("device_preview")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    for (symbol, label) in functions {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                        let drawn = symbol.as_ref().and_then(|(library, number)| {
+                            let doc = &state.session()?.doc;
+                            seized_core::component::symbol(doc, library, *number)
+                        });
+                        if let Some(v) = drawn.as_ref().and_then(|s| s.variants.values().next()) {
+                            crate::symbol_select_ui::paint_variant(ui, ui.painter(), rect, v);
+                        }
+                        ui.label(label);
+                        ui.end_row();
+                    }
+                });
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::command::Change;
     use seized_core::function_template as ft;
     use seized_core::value::Value;
 
-    #[test]
-    fn a_deleted_auxiliary_of_the_device_definition_returns_unplaced() {
-        // FUN-030: deleting a placed auxiliary function that exists in the device
-        // definition returns it as an unplaced function without its extra data.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    /// A project with a multi-line page, and a parts database with part K: a main function
+    /// and one auxiliary, each with a symbol of the starter library.
+    pub(crate) fn contactor(dir: &std::path::Path) -> (crate::actions::tests::Checked, ObjectId) {
+        let mut s = test_state(dir);
+        s.create_project(dir, "P").unwrap();
+        s.create_parts_database(&dir.join("Parts")).unwrap();
         let page = s
             .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
             .unwrap();
@@ -435,6 +557,15 @@ mod tests {
             let (_, c) = ft::add(&db.session.doc, p, def).unwrap();
             db.session.commit("t", vec![c]).unwrap();
         }
+        (s, page)
+    }
+
+    #[test]
+    fn a_deleted_auxiliary_of_the_device_definition_returns_unplaced() {
+        // FUN-030: deleting a placed auxiliary function that exists in the device
+        // definition returns it as an unplaced function without its extra data.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, page) = contactor(tmp.path());
         s.insert_device("K", "").unwrap();
         let functions = match &s.tools.active {
             crate::tools::Tool::PlaceSymbol { existing, .. } => existing.clone(),
@@ -697,5 +828,29 @@ mod tests {
             .count();
         assert_eq!(placed, 3);
         assert_eq!(functions.len() - placed, 2, "the rest stay unplaced");
+    }
+
+    #[test]
+    fn a_device_nothing_draws_is_refused_before_it_is_generated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = contactor(tmp.path());
+        let pump = seized_core::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|d| d.main && d.key.contains("/pump/") && !d.deprecated)
+            .unwrap();
+        let db = s.parts.as_mut().unwrap();
+        let (p, c) = parts::new_part(&db.session.doc, db.root, "GP", "").unwrap();
+        db.session.commit("p", vec![c]).unwrap();
+        let (_, c) = ft::add(&db.session.doc, p, &pump.key).unwrap();
+        db.session.commit("t", vec![c]).unwrap();
+        let functions = |s: &AppState| {
+            let doc = &s.session().unwrap().doc;
+            doc.of_class(seized_core::function::CLASS).count()
+        };
+        let before = functions(&s);
+        let e = s.insert_device("GP", "").unwrap_err();
+        assert!(e.ends_with(pump.name()), "{e}");
+        assert_eq!(functions(&s), before);
     }
 }

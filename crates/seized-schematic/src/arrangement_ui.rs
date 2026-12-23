@@ -4,6 +4,8 @@
 //! "User defined"; choosing "Default setting" returns to the variant's placeholders.
 //! The reset command does the same for the selected components.
 
+use std::collections::BTreeMap;
+
 use crate::i18n::I18n;
 use crate::state::AppState;
 use eframe::egui;
@@ -12,6 +14,7 @@ use seized_core::command::Change;
 use seized_core::component::{ArrangementChoice, Arrangements, SymbolRef};
 use seized_core::format::Choice;
 use seized_core::function;
+use seized_core::object::Object;
 use seized_core::project_arrangements::Named;
 use seized_core::props::PropertyRegistry;
 use seized_core::symbol::POINT_DESIGNATION;
@@ -44,6 +47,9 @@ pub struct Display {
     /// The class whose properties it places and names (ADR-0103: placeholder objects
     /// besides functions).
     pub class: &'static str,
+    /// What the object's properties hold, by key and slot, shown beside their names
+    /// (NEWS-009). The editor's own formatting and abbreviations are left out.
+    values: BTreeMap<(String, u16), String>,
 }
 
 /// Whether `property` belongs on the Connection points part (DEV-053).
@@ -66,13 +72,8 @@ impl Display {
             save: None,
             points_only: false,
             class: function::CLASS,
+            values: BTreeMap::new(),
         }
-    }
-
-    /// The tab for objects of `class` (ADR-0103).
-    pub fn with_class(mut self, class: &'static str) -> Display {
-        self.class = class;
-        self
     }
 
     /// What `choice` shows, `None` for the component's own arrangement.
@@ -139,6 +140,57 @@ impl Display {
             return Vec::new();
         }
         seized_core::component::choice_changes(o, &choice, &self.arrangement)
+    }
+}
+
+impl AppState {
+    /// The Display tab for component `o`; none without a symbol.
+    pub(crate) fn component_display(&self, o: &Object) -> Option<Display> {
+        let doc = &self.session()?.doc;
+        let a = seized_core::component::arrangements(doc, o)?;
+        let points = seized_core::component::symbol(doc, &a.symbol.library, a.symbol.number)
+            .map_or(0, |s| s.point_count());
+        let mapping = seized_core::component::point_mapping(function::Function(o), points);
+        let named = seized_core::project_arrangements::for_symbol(doc, &a.symbol);
+        let mut d = Display::new(a, named);
+        d.values = self.placed_values(o, d.class, points, |key, slot| {
+            // A symbol's point shows the function point it stands for (FUN-009).
+            seized_core::component::stored_slot(&mapping, key, slot)
+        });
+        Some(d)
+    }
+
+    /// The Display tab for placeholder object `o` (ADR-0103).
+    pub(crate) fn placeholder_display(&self, o: &Object) -> Option<Display> {
+        use seized_core::placeholder as ph;
+        let doc = &self.session()?.doc;
+        let named = seized_core::project_arrangements::for_symbol(doc, &ph::arrangement_subject());
+        let mut d = Display::new(ph::arrangements(doc, o), named);
+        d.class = ph::CLASS;
+        d.values = self.placed_values(o, d.class, 0, |_, slot| Some(slot));
+        Some(d)
+    }
+
+    /// What `o` holds in each property its arrangement can place.
+    fn placed_values(
+        &self,
+        o: &Object,
+        class: &str,
+        points: usize,
+        stored: impl Fn(&str, u16) -> Option<u16>,
+    ) -> BTreeMap<(String, u16), String> {
+        let Some(derived) = self.derived() else {
+            return BTreeMap::new();
+        };
+        let format = self.display_format();
+        candidates(class, points)
+            .into_iter()
+            .filter_map(|(key, slot)| {
+                let v = seized_core::derived::value(&derived, o, &key, stored(&key, slot)?)?;
+                let text = v.display(&format).replace('\n', " ");
+                (!text.is_empty()).then_some(((key, slot), text))
+            })
+            .collect()
     }
 }
 
@@ -326,7 +378,13 @@ pub fn tab_ui(
                             continue;
                         }
                         let name = property_name(i, d.class, &p.property, p.slot);
-                        if ui.selectable_label(d.selected == Some(k), name).clicked() {
+                        let value = d.values.get(&(p.property.clone(), p.slot));
+                        let label = match value {
+                            Some(v) => format!("{name}: {v}"),
+                            None => name,
+                        };
+                        let row = egui::Button::selectable(d.selected == Some(k), label).truncate();
+                        if ui.add(row).clicked() {
                             d.selected = Some(k);
                         }
                     }

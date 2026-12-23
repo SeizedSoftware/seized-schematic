@@ -92,7 +92,7 @@ Everything that has the same voltage, for example `L1`. A potential ends at cons
 <a id="scheme"></a>
 ### Scheme
 
-A named set of settings, for example for a filter, a numbering or an export. Choose it instead of making the settings again.
+A named set of settings, for example for a filter, a numbering or an export. Choose it instead of making the settings again. When an imported scheme has the name of one of yours but other settings, **Overwrite** takes it and **Keep mine** leaves yours.
 
 <a id="segment"></a>
 ### Segment

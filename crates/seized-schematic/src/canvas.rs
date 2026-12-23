@@ -16,6 +16,9 @@ pub struct Scene<'a> {
     pub selected: &'a indexmap::IndexSet<seized_core::object::ObjectId>,
     /// What an agent just changed, drawn in the link colour (MCP-002).
     pub agent_marked: &'a [seized_core::object::ObjectId],
+    /// The group or block a click on an element takes, or the element itself (GED-025):
+    /// the elements of one unit are highlighted together.
+    pub unit_of: &'a dyn Fn(seized_core::object::ObjectId) -> seized_core::object::ObjectId,
     /// A selection window being dragged, from and to in mm.
     pub window: Option<(Pos2, Pos2)>,
     /// The base point of a base point shift (GED-017), drawn as a small coordinate cross.
@@ -437,6 +440,12 @@ impl CanvasView {
                 )
                 .map(|it| it.id)
         });
+        // FUN-021: a group's members are highlighted together.
+        let hovered_unit = hovered.map(|id| (scene.unit_of)(id));
+        let under_cursor = |id: seized_core::object::ObjectId| {
+            Some(id) == hovered
+                || hovered_unit.is_some_and(|u| Some(u) != hovered && (scene.unit_of)(id) == u)
+        };
         let highlight = visuals.selection.stroke.color;
         let selected_color = visuals.warn_fg_color;
         let rgb = |index: u8| {
@@ -464,7 +473,7 @@ impl CanvasView {
                 Some(selected_color)
             } else if scene.agent_marked.contains(&it.id) {
                 Some(visuals.hyperlink_color)
-            } else if Some(it.id) == hovered {
+            } else if under_cursor(it.id) {
                 Some(highlight)
             } else if it.format.invisible {
                 Some(invisible)

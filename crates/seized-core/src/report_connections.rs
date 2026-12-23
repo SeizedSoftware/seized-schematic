@@ -1009,6 +1009,52 @@ mod tests {
     }
 
     #[test]
+    fn a_targets_part_image_is_report_data() {
+        // NEWS-011: the placeholder elements of externally and internally connected targets
+        // give the image of each of the target's parts, by index.
+        let mut f = fixture();
+        let mut central = Session::new(Document::new(), PropertyRegistry::standard());
+        let db = crate::parts::new_database("C");
+        let db_id = db.id;
+        central
+            .commit_system("db", vec![Change::Insert(db)])
+            .unwrap();
+        for (n, image) in [("P1", ""), ("P2", "motor.png")] {
+            let (_, mut c) = crate::parts::new_part(&central.doc, db_id, n, "").unwrap();
+            if let Change::Insert(p) = &mut c {
+                p.props
+                    .insert_raw(crate::parts::NUMBER_KEY, 0, Value::Text(n.into()));
+                p.props
+                    .insert_raw("part.image_file", 0, Value::Text(image.into()));
+            }
+            central.commit("part", vec![c]).unwrap();
+        }
+        let names = ["P1", "P2"].map(|n| (n.to_string(), String::new()));
+        let mut c = crate::part_reference::store_parts(&f.s.doc, &central.doc, &names).unwrap();
+        let rows = names
+            .each_ref()
+            .map(|(n, v)| crate::part_reference::Row::new(n, v));
+        let main = Change::set(f.m1, crate::function::MAIN_KEY, Value::Bool(true));
+        f.s.commit("main", vec![main]).unwrap();
+        c.extend(crate::part_reference::set_rows(&f.s.doc, f.m1, &rows).unwrap());
+        f.s.commit("parts", c).unwrap();
+        let ctx = context(&f.s.doc);
+        let settings = RecordSettings::default();
+        let rows = with_form(&ctx, CABLE_CONNECTION_DIAGRAM, &settings).unwrap();
+        let image = crate::block_format::BlockFormat::of_property(
+            crate::part_reference::FUNCTION_IMAGE_KEY,
+        );
+        let shown: Vec<String> = ["target_external_level_1_3", "target_internal_level_1_3"]
+            .iter()
+            .filter_map(|e| rows[0].record.objects.get(*e))
+            .flatten()
+            .filter(|o| o.id == f.m1)
+            .flat_map(|o| [1, 2].map(|k| image.with_slot(k).evaluate(&ctx, o)))
+            .collect();
+        assert_eq!(shown, ["", "motor.png"]);
+    }
+
+    #[test]
     fn connection_diagrams_trace_steps_through_terminals() {
         // MD-033: from A1 through X1 (reached on its external point 1, left by its internal
         // point 2) to M1, where tracking stops; per step the connection, target, its

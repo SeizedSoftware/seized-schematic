@@ -326,26 +326,19 @@ fn expand_deletion_markers(doc: &Document, o: &SceneOptions<'_>, items: &mut Vec
                 ..it.clone()
             });
         }
-        let name = e.text(rv::DELETED_NAME_KEY);
-        if !name.is_empty() {
+        // The objects deleted here, the last first (PDAT-049).
+        let names: Vec<String> = (1..)
+            .map_while(|n| e.props.get(rv::DELETED_NAME_KEY, n))
+            .filter_map(|v| v.as_text())
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !names.is_empty() {
             let pos = Point::new(at.x + 2.0, at.y + 2.0);
             out.push(Item {
                 shape: Shape::Point { at: pos },
                 format: format.clone(),
-                text: Some(seized_core::text::TextLook {
-                    lines: vec![name.to_string()],
-                    at: pos,
-                    size: 2.5,
-                    font: 1,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                    alignment: seized_core::text::Alignment::LowerLeft,
-                    angle: 0.0,
-                    row_spacing: 1.0,
-                    text_box: seized_core::layers::TextBox::None,
-                    align_box: None,
-                }),
+                text: Some(marker_text(names, pos)),
                 ..it.clone()
             });
         }
@@ -353,9 +346,10 @@ fn expand_deletion_markers(doc: &Document, o: &SceneOptions<'_>, items: &mut Vec
     *items = out;
 }
 
-/// Revision clouds (PDAT-047): around what each marked element draws, a ring of arcs in
-/// the added or changed colour; drawn behind everything and never reached; none while
-/// markers are hidden.
+/// Revision clouds (PDAT-047, PDAT-048): around what each marked element draws, a ring of
+/// arcs in the colour of its marker, with the marker's text; drawn behind everything and
+/// never reached; none while markers are hidden. Unless elements are marked individually, a
+/// group and a new page have one cloud around all of them.
 fn revision_clouds(
     doc: &Document,
     page: ObjectId,
@@ -363,60 +357,137 @@ fn revision_clouds(
     items: &[Item],
 ) -> Vec<Item> {
     use seized_core::revision as rv;
+    struct Cloud {
+        bounds: seized_geom::Rect,
+        marker: Option<rv::Marker>,
+        texts: Vec<String>,
+        whole: bool,
+    }
     if !settings.bool(rv::SHOW_MARKERS_SETTING) {
         return Vec::new();
-    }
-    let mut bounds: std::collections::BTreeMap<ObjectId, (seized_geom::Rect, rv::Marker)> =
-        std::collections::BTreeMap::new();
-    for it in items {
-        let Some(m) = doc.get(it.id).and_then(rv::marker) else {
-            continue;
-        };
-        let b = it.shape.bounds();
-        bounds
-            .entry(it.id)
-            .and_modify(|(r, _)| {
-                r.min = Point::new(r.min.x.min(b.min.x), r.min.y.min(b.min.y));
-                r.max = Point::new(r.max.x.max(b.max.x), r.max.y.max(b.max.y));
-            })
-            .or_insert((b, m));
     }
     let Some(p) = doc.get(page) else {
         return Vec::new();
     };
+    let individually = settings.bool(rv::INDIVIDUAL_SETTING);
+    let new_page = rv::marker(p) == Some(rv::Marker::Added);
+    let unit = |id: ObjectId| {
+        // Deletion markers are always marked per object.
+        let deletion = doc.get(id).is_some_and(|o| o.class == rv::DELETION_CLASS);
+        if individually || deletion {
+            id
+        } else if new_page {
+            page
+        } else {
+            seized_core::groups::unit_of(doc, id, true)
+        }
+    };
+    let mut clouds: std::collections::BTreeMap<ObjectId, Cloud> = std::collections::BTreeMap::new();
+    for it in items {
+        let Some(o) = doc.get(it.id) else { continue };
+        let b = it.shape.bounds();
+        let c = clouds.entry(unit(it.id)).or_insert(Cloud {
+            bounds: b,
+            marker: None,
+            texts: Vec::new(),
+            whole: false,
+        });
+        c.whole |= !individually && unit(it.id) != it.id;
+        c.bounds = seized_geom::Rect::from_corners(
+            Point::new(c.bounds.min.x.min(b.min.x), c.bounds.min.y.min(b.min.y)),
+            Point::new(c.bounds.max.x.max(b.max.x), c.bounds.max.y.max(b.max.y)),
+        );
+        let Some(m) = rv::marker(o) else { continue };
+        // A group holding different markers was changed as a group.
+        c.marker = match c.marker {
+            None => Some(m),
+            Some(x) if x == m => Some(m),
+            Some(_) => Some(rv::Marker::Changed),
+        };
+        let text = o.text(rv::MARKER_TEXT_KEY);
+        if !text.is_empty() && !c.texts.iter().any(|t| t == text) {
+            c.texts.push(text.to_string());
+        }
+    }
     let layers = seized_core::layers::Layers::of(doc);
     let base = Format::of(p, layers.of_element(p));
     let fixed = settings.bool(rv::FIXED_SIZE_SETTING);
     let size = settings.dec(rv::SIZE_SETTING).max(0.0);
+    let outside = settings.bool(rv::TEXT_OUTSIDE_SETTING);
     let mut out = Vec::new();
-    for (id, (r, m)) in bounds {
-        let r = rv::marker_rect(r, fixed, size);
+    for (id, c) in clouds {
+        let Some(m) = c.marker else { continue };
+        let mut r = rv::marker_rect(c.bounds, fixed, size);
         let mut format = base.clone();
         format.color = settings
             .int(match m {
                 rv::Marker::Added => rv::ADDED_COLOR_SETTING,
                 rv::Marker::Changed => rv::CHANGED_COLOR_SETTING,
+                rv::Marker::NewInReport => rv::REPORT_COLOR_SETTING,
             })
             .clamp(0, 255) as u8;
         format.background = true;
-        for arc in cloud(r, 2.0) {
-            out.push(Item {
-                id,
-                shape: Shape::Arc(arc),
-                format: format.clone(),
-                text: None,
-                dim: None,
-                image: None,
-                qr: None,
-                link: None,
-                layer: 0,
-                placed: None,
-                handle: false,
-                jump: None,
-            });
+        let item = |shape: Shape, text: Option<seized_core::text::TextLook>| Item {
+            id,
+            shape,
+            format: format.clone(),
+            text,
+            dim: None,
+            image: None,
+            qr: None,
+            link: None,
+            layer: 0,
+            placed: None,
+            handle: false,
+            jump: None,
+        };
+        let lines: Vec<String> = c
+            .texts
+            .iter()
+            .flat_map(|t| t.lines().map(str::to_string))
+            .collect();
+        if !lines.is_empty() {
+            let inside = c.whole || !outside;
+            // The line height of a text is its size and half of it.
+            let height = MARKER_TEXT_SIZE * 1.5 * lines.len() as f64;
+            let above = if inside { 1.0 } else { CLOUD_MARGIN * 2.0 };
+            let at = Point::new(r.min.x, r.max.y + above);
+            if inside {
+                let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64
+                    * MARKER_TEXT_SIZE
+                    * 0.7;
+                r.max = Point::new(r.max.x.max(r.min.x + width), at.y + height);
+            }
+            out.push(item(Shape::Point { at }, Some(marker_text(lines, at))));
+        }
+        for arc in cloud(r, CLOUD_MARGIN) {
+            out.push(item(Shape::Arc(arc), None));
         }
     }
     out
+}
+
+/// How far a revision cloud keeps from what it encloses, and the height of a marker's text
+/// (mm).
+const CLOUD_MARGIN: f64 = 2.0;
+const MARKER_TEXT_SIZE: f64 = 2.5;
+
+/// `lines` as a marker shows them, the lower left at `at`.
+fn marker_text(lines: Vec<String>, at: Point) -> seized_core::text::TextLook {
+    seized_core::text::TextLook {
+        lines,
+        at,
+        size: MARKER_TEXT_SIZE,
+        font: 1,
+        bold: false,
+        italic: false,
+        underline: false,
+        alignment: seized_core::text::Alignment::LowerLeft,
+        angle: 0.0,
+        row_spacing: 1.0,
+        text_box: seized_core::layers::TextBox::None,
+        align_box: None,
+    }
 }
 
 /// The arcs of a revision cloud around `r`, `margin` mm out: semicircles of about the margin
@@ -2006,16 +2077,12 @@ fn placed_texts(
         let layer_id = layer_of(p);
         let value = p.shown(&value);
         // UI-047: in a macro project block properties and cross-references show as set.
-        let value = match seized_core::macro_box::display_of(o.settings, &p.property) {
-            seized_core::macro_box::Display::Value => value,
-            seized_core::macro_box::Display::Hide => String::new(),
-            seized_core::macro_box::Display::Name => {
-                let name = seized_core::props::PropertyRegistry::shared()
-                    .get(seized_core::function::CLASS, &p.property)
-                    .map_or_else(|| p.property.clone(), |d| d.name.clone());
-                format!("<{name}>")
-            }
-        };
+        let value = seized_core::macro_box::shown(
+            o.settings,
+            seized_core::props::PropertyRegistry::shared(),
+            &p.property,
+            value,
+        );
         // DEV-056: automatic path coordinates replace the base point's.
         let x = match (p.auto_x, auto_x) {
             (true, Some(x)) => x,

@@ -46,7 +46,7 @@ Double-click a component. The tabs depend on what it is:
 | Tab | Content |
 |---|---|
 | first tab, named after the kind | device tag, connection point designations, function text |
-| **Display** | the properties shown beside the symbol, their place and format |
+| **Display** | the properties shown beside the symbol, their place, format and present value |
 | **Symbol / function data** | the symbol, its variant and the function definition; **Logic…** shows how the connection points behave |
 | **Parts** | the [parts](parts.md#assign) of the device |
 
@@ -64,6 +64,7 @@ Double-click a component. The tabs depend on what it is:
 * **Recent** holds what you used last, **Favorites** what you marked with the star.
 * Tags group symbols by your own words. Give a symbol a tag in its context menu; {cmd:master.tags} manages them.
 * **Find** searches in all folders.
+* The preview of a device shows what will hang on the cursor: its macro, or the symbols of its function templates.
 * **Customize the insert center** hides folders and limits what is offered per page type.
 
 <a id="boxes"></a>
@@ -82,7 +83,9 @@ Boxes can lie inside each other. The next box around a component counts.
 
 {cmd:data.devices} shows every device with its functions, placed and unplaced. A double-click goes to the function on its page.
 
-* **Place…** or dragging a function onto the page places it. A device made from a part places its functions one after another: N goes to the next one, Escape leaves the rest unplaced.
+* **Place…** or dragging a function onto the page places it. A device made from a part places its functions one after another: N goes to the next one, Space starts again with the first, Escape leaves the rest unplaced.
+* If a part of the device has a macro, the macro is placed instead. The variant that holds most of the functions you chose comes first. Press Backspace before you place it to choose another macro or **Individual functions**.
+* With the project setting **Consider macro when generating devices** a device also gets the functions that only other variants of its macro hold. They stay unplaced.
 * **Rename…** renames a device with all its functions.
 * **Delete** removes functions from the project. {cmd:edit.delete_placement} only takes them off the page and keeps the data.
 * **Go to (graphic)** and {cmd:edit.go_to_all_representations} find a function on all pages.

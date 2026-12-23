@@ -59,6 +59,26 @@ pub fn display_of(s: &crate::settings::Settings, key: &str) -> Display {
     }
 }
 
+/// The text `value` of property `key` as the editor and the navigators show it (UI-047):
+/// itself, the property's name in angle brackets, or nothing.
+pub fn shown(
+    s: &crate::settings::Settings,
+    registry: &crate::props::PropertyRegistry,
+    key: &str,
+    value: String,
+) -> String {
+    match display_of(s, key) {
+        Display::Value => value,
+        Display::Hide => String::new(),
+        Display::Name => {
+            let name = registry
+                .get(crate::function::CLASS, key)
+                .map_or(key, |d| d.name.as_str());
+            format!("<{name}>")
+        }
+    }
+}
+
 pub const CLASS: &str = "macro_box";
 pub const USAGE_KEY: &str = "macro_box.type_of_usage";
 pub const NAME_KEY: &str = "macro_box.name";
@@ -1039,6 +1059,11 @@ mod tests {
         s.set(DISPLAY_XREF_SETTING, Value::Text("name".into()))
             .unwrap();
         assert_eq!(display_of(&s, crate::xref::KEY), Display::Name);
+        let registry = crate::props::PropertyRegistry::shared();
+        let text = |key: &str| shown(&s, registry, key, "/1.2".into());
+        assert_eq!(text(block), "");
+        assert_eq!(text(crate::xref::KEY), "<Cross-reference>");
+        assert_eq!(text("function_text"), "/1.2");
         assert_eq!(display_of(&s, "function_text"), Display::Value);
     }
 
