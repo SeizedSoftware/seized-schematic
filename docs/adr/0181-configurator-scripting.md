@@ -195,3 +195,12 @@ The probe behind this ADR (rhai 1.27) established three facts:
   it, then instantiates it for the manifest: file name, imports (only the host's two; a WASI import is the
   reference's non-empty execution environment), required exports and signatures, API version, manifest, and for a
   method plug-in no UI contributions.
+
+## Amendment (T14.27): the names of the methods stay
+
+**Spec:** ECS-006, ECT-009, ECT-038.
+
+* The scripting methods keep the names of the specification's catalogue (`getPlaceholders`, `setPrettyValue`,
+  `updateExtensionsOneLevelOnly`, …). People move methods from existing models, and the conformance test calls each
+  name and form of the catalogue. A second set of names would only give every method two spellings.
+* `literalFormula` gives a formula that reads back for every value, texts and numbers inside lists and maps included.

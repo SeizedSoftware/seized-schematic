@@ -291,6 +291,18 @@ pub fn glyph_width(c: char) -> f64 {
     }
 }
 
+/// The width to keep free for `text` drawn `size` high, mm: its longest line, in a font as
+/// wide as the usual sans serifs. Generous, where [`GLYPH_WIDTH`] is an average: a box, cell
+/// or gap made for a text must hold it.
+pub fn room(text: &str, size: f64) -> f64 {
+    let wide = |l: &str| -> f64 {
+        l.chars()
+            .map(|c| if is_wide(c) { WIDE_GLYPH_WIDTH } else { 0.8 })
+            .sum()
+    };
+    text.lines().map(wide).fold(0.0, f64::max) * size
+}
+
 /// Estimated width of `s` as a share of the font size.
 fn width_of(s: impl IntoIterator<Item = char>) -> f64 {
     s.into_iter().map(glyph_width).sum()

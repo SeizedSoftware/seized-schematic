@@ -111,6 +111,7 @@ impl AppState {
 
 /// The Methods page of class or command `owner` (ECT-002, ECT-007).
 pub fn methods_page(state: &mut AppState, ui: &mut egui::Ui, owner: ObjectId) {
+    let colours = state.code_colours();
     let i = state.i18n.clone();
     let mut asks: Vec<Ask> = Vec::new();
     let Some(doc) = state.config_doc() else {
@@ -236,6 +237,7 @@ pub fn methods_page(state: &mut AppState, ui: &mut egui::Ui, owner: ObjectId) {
                     egui::Id::unique(("config_method_body", id)),
                     &mut d.body,
                     "Method body",
+                    colours,
                 );
             }
             ui.horizontal(|ui| {

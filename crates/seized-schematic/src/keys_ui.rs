@@ -1,6 +1,7 @@
 //! Keyboard shortcuts dialog (T0.8, spec UI-030).
 
 use eframe::egui::{self, Event, KeyboardShortcut};
+use seized_core::action::KeyScope;
 use seized_core::value::Value;
 
 use crate::shortcut::canonical;
@@ -14,6 +15,99 @@ pub struct KeysUi {
     pub recording: bool,
     pub recorded: Option<String>,
     pub message: Option<String>,
+    /// The column the table is sorted by, and whether backwards (ECA-023).
+    pub sort: Option<(Column, bool)>,
+}
+
+/// The columns of the table of keys (ECA-023, ECU-088).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Command,
+    Keys,
+    Context,
+}
+
+impl Column {
+    const ALL: [Column; 3] = [Column::Command, Column::Keys, Column::Context];
+
+    fn label(self) -> &'static str {
+        match self {
+            Column::Command => "Command",
+            Column::Keys => "Keys",
+            Column::Context => "Context",
+        }
+    }
+}
+
+/// A command in the table of keys.
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    id: &'static str,
+    command: String,
+    description: &'static str,
+    keys: String,
+    context: String,
+}
+
+/// The commands matching `search` by name, id or key, in the order asked for; unsorted, as
+/// the program lists them. Commands without a key come last when sorted by key.
+fn rows(state: &AppState, search: &str, sort: Option<(Column, bool)>) -> Vec<Row> {
+    let i = &state.i18n;
+    let q = search.to_lowercase();
+    let mut out: Vec<Row> = state
+        .actions
+        .defs()
+        .map(|d| Row {
+            id: d.id,
+            command: i.tr(d.label).to_string(),
+            description: d.description,
+            keys: state.keymap.keys(d.id).join(", "),
+            context: i
+                .tr(match d.scope {
+                    KeyScope::Global => "Windows",
+                    KeyScope::View3d => "3D view",
+                })
+                .to_string(),
+        })
+        .filter(|r| {
+            q.is_empty()
+                || r.command.to_lowercase().contains(&q)
+                || r.id.contains(&q)
+                || r.keys.to_lowercase().contains(&q)
+        })
+        .collect();
+    if let Some((column, backwards)) = sort {
+        out.sort_by(|a, b| {
+            let (x, y) = match column {
+                Column::Command => (&a.command, &b.command),
+                Column::Keys => (&a.keys, &b.keys),
+                Column::Context => (&a.context, &b.context),
+            };
+            let order = x.to_lowercase().cmp(&y.to_lowercase());
+            x.is_empty()
+                .cmp(&y.is_empty())
+                .then(if backwards { order.reverse() } else { order })
+        });
+    }
+    out
+}
+
+impl AppState {
+    /// The table of keys as CSV (ECA-023): every command with its keys and context.
+    pub(crate) fn keys_csv(&self) -> String {
+        let mut table = vec![vec![
+            "Command".to_string(),
+            "Id".into(),
+            "Keys".into(),
+            "Context".into(),
+        ]];
+        table.extend(
+            rows(self, "", self.keys_ui.sort)
+                .into_iter()
+                .map(|r| vec![r.command, r.id.to_string(), r.keys, r.context]),
+        );
+        seized_core::csv::write(&table, ';')
+    }
 }
 
 /// Captures the first key press (with modifiers) of this frame.
@@ -83,38 +177,49 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                     .labelled_by(l.id);
             });
             ui.separator();
-            let q = state.keys_ui.search.to_lowercase();
+            let listed = rows(state, &state.keys_ui.search, state.keys_ui.sort);
             egui::ScrollArea::vertical()
                 .max_height(240.0)
                 .show(ui, |ui| {
                     egui::Grid::new("keys")
-                        .num_columns(2)
+                        .num_columns(3)
                         .striped(true)
                         .show(ui, |ui| {
-                            for d in state.actions.defs().cloned().collect::<Vec<_>>() {
-                                let label = i.tr(d.label);
-                                if !q.is_empty()
-                                    && !label.to_lowercase().contains(&q)
-                                    && !d.id.contains(&q)
-                                {
-                                    continue;
-                                }
-                                let selected = state.keys_ui.selected.as_deref() == Some(d.id);
+                            for c in Column::ALL {
+                                let (sorted, backwards) = match state.keys_ui.sort {
+                                    Some((s, b)) => (s == c, b),
+                                    None => (false, false),
+                                };
+                                let mark = match (sorted, backwards) {
+                                    (false, _) => "",
+                                    (true, false) => " ⏶",
+                                    (true, true) => " ⏷",
+                                };
                                 if ui
-                                    .selectable_label(selected, label)
-                                    .on_hover_text(i.tr(d.description))
+                                    .button(format!("{}{mark}", i.tr(c.label())))
+                                    .on_hover_text(i.tr("Sort by this column"))
                                     .clicked()
                                 {
-                                    state.keys_ui.selected = Some(d.id.to_string());
+                                    state.keys_ui.sort = Some((c, sorted && !backwards));
+                                }
+                            }
+                            ui.end_row();
+                            for r in &listed {
+                                let selected = state.keys_ui.selected.as_deref() == Some(r.id);
+                                if ui
+                                    .selectable_label(selected, &r.command)
+                                    .on_hover_text(i.tr(r.description))
+                                    .clicked()
+                                {
+                                    state.keys_ui.selected = Some(r.id.to_string());
                                     state.keys_ui.recorded = None;
                                     state.keys_ui.message = None;
                                 }
                                 // ADR-0169: a key the other scope also holds, red, with
                                 // whom it shares it.
-                                let keys = state.keymap.keys(d.id).join(", ");
-                                let shared = state.keymap.shadowing(d.id);
+                                let shared = state.keymap.shadowing(r.id);
                                 if shared.is_empty() {
-                                    ui.label(keys);
+                                    ui.label(&r.keys);
                                 } else {
                                     let names: Vec<String> = shared
                                         .iter()
@@ -125,17 +230,39 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                                                 .map_or(o.clone(), |d| i.tr(d.label).to_string())
                                         })
                                         .collect();
-                                    ui.colored_label(ui.visuals().error_fg_color, keys)
+                                    ui.colored_label(ui.visuals().error_fg_color, &r.keys)
                                         .on_hover_text(format!(
                                             "{} {}",
                                             i.tr("Also bound, in another scope, to"),
                                             names.join(", ")
                                         ));
                                 }
+                                ui.weak(&r.context);
                                 ui.end_row();
                             }
                         });
                 });
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Reset all")).clicked() {
+                    state.keymap.reset_all();
+                    save(state);
+                }
+                if ui.button(i.tr("Export…")).clicked()
+                    && let Some(f) = state.picker.save_file(
+                        &state.config_base_dir(),
+                        "keys.csv",
+                        crate::picker::FileKind::Csv,
+                    )
+                {
+                    state.keys_ui.message = std::fs::write(&f, state.keys_csv())
+                        .err()
+                        .map(|e| format!("{}: {e}", f.display()));
+                }
+            });
+            if let Some(m) = &state.keys_ui.message {
+                ui.label(m.as_str());
+            }
+            conflicts_ui(state, ui, &i);
             ui.separator();
             let Some(id) = state.keys_ui.selected.clone() else {
                 ui.weak(i.tr("Select a command."));
@@ -205,18 +332,58 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                     }
                 }
             });
-            ui.separator();
-            conflicts_ui(state, ui, &i);
-            if ui.button(i.tr("Reset all")).clicked() {
-                state.keymap.reset_all();
-                save(state);
-            }
-            if let Some(m) = &state.keys_ui.message {
-                ui.label(m.as_str());
-            }
         });
     state.keys_ui.open = open;
     if !open {
         state.keys_ui.recording = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_keys_is_sorted_filtered_and_exported() {
+        // ECA-023: filterable, sortable by column, exported as CSV.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.keymap = crate::shortcut::Keymap::from_defs(s.actions.defs());
+        let by_key = rows(&s, "", Some((Column::Keys, false)));
+        let held = by_key.iter().take_while(|r| !r.keys.is_empty()).count();
+        assert!(held > 10 && by_key[held..].iter().all(|r| r.keys.is_empty()));
+        assert!(by_key[..held].is_sorted_by_key(|r| r.keys.to_lowercase()));
+        let back = rows(&s, "", Some((Column::Keys, true)));
+        assert_eq!(back[0].keys, by_key[held - 1].keys);
+        let undo = rows(&s, "ctrl+z", None);
+        assert!(undo.iter().any(|r| r.id == "edit.undo"), "{undo:?}");
+        let file = tmp.path().join("keys.csv");
+        s.picker = Box::new(crate::picker::NoPicker {
+            file: Some(file.clone()),
+            ..Default::default()
+        });
+        s.keys_ui.open = true;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(800.0, 700.0))
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| {
+                    let ctx = ui.ctx().clone();
+                    show(s, &ctx);
+                },
+                s,
+            );
+        use egui_kittest::kittest::Queryable as _;
+        h.run();
+        h.get_by_label("Context").click();
+        h.run();
+        assert_eq!(h.state().keys_ui.sort, Some((Column::Context, false)));
+        h.get_by_label("Context ⏶").click();
+        h.run();
+        assert_eq!(h.state().keys_ui.sort, Some((Column::Context, true)));
+        h.get_by_label("Export…").click();
+        h.run();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.starts_with("Command;Id;Keys;Context"), "{text}");
+        assert!(text.contains(";edit.undo;Ctrl+Z;"), "{text}");
     }
 }

@@ -230,7 +230,7 @@ impl AppState {
         if !cc::has_parameter(doc, instance, parameter) {
             return Err(format!("{component} has no parameter {parameter}"));
         }
-        let trace = ca::inspect(doc, instance, parameter);
+        let trace = ca::inspect(doc, instance, parameter, false);
         let datum = |r: &Result<seized_core::config_component::Datum, String>| match r {
             Ok(d) => seized_core::config_job::datum_json(doc, d),
             Err(e) => json!({"error": e}),
@@ -256,6 +256,7 @@ impl AppState {
             "reads": read,
             "trace": trace.nodes.iter().map(|n| json!({
                 "expr": n.expr,
+                "evaluated": n.branch == seized_core::config_formula::Branch::Taken,
                 "result": datum(&n.result),
                 "children": n.children,
             })).collect::<Vec<_>>(),

@@ -192,6 +192,9 @@ pub struct Startup {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WebStartup {
     pub port: Option<u16>,
+    /// The address of this computer listened on; 127.0.0.1 when none is given.
+    pub bind: Option<std::net::IpAddr>,
+    pub max_sessions: Option<usize>,
     pub base_models: Option<PathBuf>,
     pub session_models: Option<PathBuf>,
     pub download_alias: Option<String>,
@@ -289,6 +292,22 @@ impl Startup {
                                 .ok()
                                 .filter(|p| *p > 0)
                                 .ok_or_else(|| format!("{r}: a port 1 to 65535"))?,
+                        );
+                    }
+                    "configurator.bind_address" => {
+                        s.web.bind = Some(
+                            v.trim()
+                                .parse()
+                                .map_err(|_| format!("{r}: an IP address of this computer"))?,
+                        );
+                    }
+                    "configurator.max_sessions" => {
+                        s.web.max_sessions = Some(
+                            v.trim()
+                                .parse()
+                                .ok()
+                                .filter(|n| *n > 0)
+                                .ok_or_else(|| format!("{r}: a whole number above 0"))?,
                         );
                     }
                     "configurator.base_models" => s.web.base_models = Some(PathBuf::from(v)),
@@ -411,7 +430,7 @@ mod tests {
         // ECA-006: a stand-alone install converted by three options; ECA-059: paths take
         // environment variables.
         let f = parse(
-            "-vmargs\n-Dconfigurator.server_port=7171\n-Dconfigurator.base_models=%MODELS%/base\n-Dconfigurator.session_models=%MODELS%/sessions\n-Dconfigurator.download_alias=https://cfg.example.com\n-Dconfigurator.web_model=Plant\n-Dconfigurator.web_component=P.M1\n-Dconfigurator.web_form=start\n-Dconfigurator.idle_seconds=600\n",
+            "-vmargs\n-Dconfigurator.server_port=7171\n-Dconfigurator.base_models=%MODELS%/base\n-Dconfigurator.session_models=%MODELS%/sessions\n-Dconfigurator.download_alias=https://cfg.example.com\n-Dconfigurator.web_model=Plant\n-Dconfigurator.web_component=P.M1\n-Dconfigurator.web_form=start\n-Dconfigurator.idle_seconds=600\n-Dconfigurator.bind_address=0.0.0.0\n-Dconfigurator.max_sessions=20\n",
         );
         let s = Startup::of(&f, env).unwrap();
         assert_eq!(s.web.port, Some(7171));

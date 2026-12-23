@@ -359,8 +359,9 @@ pub fn create(doc: &Document, lib: ObjectId, name: &str, plc: bool) -> Result<Ve
     parser.parent = Some(lib);
     let mut d = Parser::default();
     if plc {
-        d.start = crate::config_plc::REPLACE_START.into();
-        d.end = crate::config_plc::REPLACE_END.into();
+        d.start =
+            crate::config_model_vars::get(doc, crate::config_model_vars::PLC_REPLACE_START_KEY);
+        d.end = crate::config_model_vars::get(doc, crate::config_model_vars::PLC_REPLACE_END_KEY);
     }
     for (k, v) in [
         (cm::NAME_KEY, parser_name.as_str()),
@@ -478,7 +479,8 @@ fn holds(doc: &Document, parent: &Object, child: &Object, top: &str) -> bool {
 /// `root` (ECT-020, ECT-021): a component goes below the component whose socket its plug
 /// names (with names defining sockets, or one of that name), else below the nearest
 /// component whose level may hold it; siblings by the sort parameter, then in the
-/// configuration's order.
+/// configuration's order. No component goes below itself: of two that name each other, the
+/// first in order gets its parent.
 pub fn structure(doc: &Document, root: ObjectId, d: &Discipline) -> Structure {
     let mut s = Structure::default();
     let order = cc::structure(doc, root);
@@ -494,7 +496,7 @@ pub fn structure(doc: &Document, root: ObjectId, d: &Discipline) -> Structure {
     for (m, mc) in &members {
         let candidates: Vec<ObjectId> = members
             .iter()
-            .filter(|(o, oc)| o != m && holds(doc, oc, mc, &d.top))
+            .filter(|(o, oc)| holds(doc, oc, mc, &d.top) && !s.is_below(*o, *m))
             .map(|(o, _)| *o)
             .collect();
         let nearest = |c: Vec<ObjectId>| {
@@ -541,6 +543,42 @@ pub fn structure(doc: &Document, root: ObjectId, d: &Discipline) -> Structure {
     };
     s.sort_by_key(rank);
     s
+}
+
+/// The components `structure` could not put where their plug asks (ECA-032: the structure
+/// generator's debug output), with the reason: the level of the component with that socket
+/// does not hold theirs, or it lies below them.
+pub fn rejected(doc: &Document, s: &Structure, d: &Discipline) -> Vec<String> {
+    let class = |id: ObjectId| {
+        doc.get(id)
+            .and_then(|o| cc::class_named(doc, o.text(cc::OF_KEY)))
+    };
+    let all = s.all();
+    let mut out = Vec::new();
+    for m in &all {
+        let Some(plug) = typed_value(doc, *m, "Plug").filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        for o in all.iter().filter(|o| *o != m && s.parent(*m) != Some(**o)) {
+            let named = d.names_define_sockets && doc.get(*o).is_some_and(|x| cm::name(x) == plug);
+            if !named && typed_value(doc, *o, "Socket").as_ref() != Some(&plug) {
+                continue;
+            }
+            let reason = match (class(*o), class(*m)) {
+                (Some(oc), Some(mc)) if !holds(doc, oc, mc, &d.top) => {
+                    "its level may not hold this one"
+                }
+                _ if s.is_below(*o, *m) => "it would become its own ancestor",
+                _ => "another one with this socket is nearer",
+            };
+            out.push(format!(
+                "{} not below {}: {reason}",
+                cm::absolute_name(doc, *m),
+                cm::absolute_name(doc, *o)
+            ));
+        }
+    }
+    out
 }
 
 /// One file the generator writes, relative to the discipline's output folder.
@@ -1299,6 +1337,38 @@ mod tests {
             g.files[0].text,
             "Parts of Feeder\n== Actuators ==\n1. V1\n2. V2\n== Sensors ==\n1. B1\n"
         );
+    }
+
+    #[test]
+    fn components_that_name_each_other_stay_in_the_structure() {
+        // ECA-032: of two chapters that may hold each other and whose plugs ask for just
+        // that, one becomes the parent; what was refused is explained.
+        let mut m = M::new();
+        let cs = create(&m.doc, m.lib, "Report", false).unwrap();
+        m.apply(cs);
+        let a = m.text("A", Output::Fragment, "a.txt", &["B"]);
+        let b = m.text("B", Output::Fragment, "b.txt", &["A"]);
+        for c in [a, b] {
+            m.param(c, "Plug", "Plug", "");
+            m.param(c, "Socket", "Socket", "");
+        }
+        let f = m.class("F", cc::MECHATRONIC, &[], true);
+        m.install(f, "X", "L.A", &[("Plug", "1"), ("Socket", "2")]);
+        m.install(f, "Y", "L.B", &[("Plug", "2"), ("Socket", "1")]);
+        let root = m.project();
+        m.instance(root, "L.F", "F");
+        let d = discipline(&m.doc, "Report").unwrap();
+        let s = structure(&m.doc, root, &d);
+        assert_eq!(s.all().len(), 2, "neither is lost");
+        assert_eq!(s.roots.len(), 1);
+        let why = rejected(&m.doc, &s, &d);
+        assert_eq!(why.len(), 1, "{why:?}");
+        assert!(
+            why[0].ends_with("it would become its own ancestor"),
+            "{why:?}"
+        );
+        let shown = crate::config_discipline::plugs_and_sockets(&m.doc, root);
+        assert_eq!(shown.len(), 4, "{shown:?}");
     }
 
     #[test]

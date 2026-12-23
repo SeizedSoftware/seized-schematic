@@ -50,7 +50,7 @@ object relative to an object placed before it through named mounting points ("ma
   turned in the surface's own terms. Angles are counterclockwise about the normal everywhere, for macros and grids
   too (ECM-064 leaves the convention to us). The handle sets of each class are defined
   by the tasks that place them (T11.40, T11.41).
-* **Macro variants** follow the schematic's variant parameter (`user.configurator.variant_parameter`): a letter
+* **Macro variants** follow the schematic's variant parameter (`config_model.variant_parameter`): a letter
   selects that variant, a number n the n-th (1 is A), no value the default A.
 * **Layout spaces are generated** into the schematic project: each `LayoutSpace` component becomes a layout space
   named after it, marked with the component so a later run replaces only it. One with an export path (its

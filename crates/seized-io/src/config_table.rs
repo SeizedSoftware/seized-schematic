@@ -45,8 +45,73 @@ pub fn read_csv(text: &str, sep: char) -> Vec<Vec<String>> {
     rows
 }
 
-/// The sheets of tabular file `path` (ECM-006): CSV (`.csv`, `.txt`) as one sheet, xlsx and
-/// xlsm workbooks sheet by sheet; `.xls` is refused by name (ADR-0179).
+/// Where the header block of a table for a built-in scheme ends (ECT-033, ECF-053).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Header {
+    /// There is none: every row is data.
+    #[default]
+    None,
+    /// The header is this many rows.
+    Rows(usize),
+    /// The header ends with the first row that has a cell reading this.
+    Until(String),
+}
+
+impl Header {
+    /// The header `text` names: nothing (or 0) for none, a number of rows, else the end marker.
+    pub fn parse(text: &str) -> Header {
+        match (text.trim(), text.trim().parse()) {
+            ("", _) | (_, Ok(0)) => Header::None,
+            (_, Ok(n)) => Header::Rows(n),
+            (marker, Err(_)) => Header::Until(marker.to_string()),
+        }
+    }
+
+    /// The rows of `rows` below the header.
+    pub fn skip<'r>(&self, rows: &'r [Vec<String>]) -> Result<&'r [Vec<String>], String> {
+        match self {
+            Header::None => Ok(rows),
+            Header::Rows(n) => Ok(rows.get(*n..).unwrap_or_default()),
+            Header::Until(marker) => rows
+                .iter()
+                .position(|r| r.iter().any(|c| c.trim() == marker))
+                .map(|k| &rows[k + 1..])
+                .ok_or_else(|| format!("No row has a cell reading {marker}, the header's end")),
+        }
+    }
+}
+
+/// The sheets of a binary Excel workbook (`.xls`), their cells as the text a formula would
+/// make of them: whole numbers without a decimal point, dates as Excel's day numbers, as the
+/// reader of `.xlsx` files gives them.
+fn read_xls(bytes: Vec<u8>) -> Result<Vec<Sheet>, String> {
+    use calamine::{Data, Reader};
+    let mut book = calamine::Xls::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let text = |c: &Data| match c {
+        Data::Empty => String::new(),
+        Data::DateTime(d) => d.as_f64().to_string(),
+        other => other.to_string(),
+    };
+    Ok(book
+        .worksheets()
+        .into_iter()
+        .map(|(name, range)| {
+            // A range begins at its first cell that holds something; rows and columns count
+            // from the sheet's.
+            let (top, left) = range.start().unwrap_or_default();
+            let mut rows = vec![Vec::new(); top as usize];
+            rows.extend(range.rows().map(|r| {
+                let mut cells = vec![String::new(); left as usize];
+                cells.extend(r.iter().map(text));
+                cells
+            }));
+            Sheet { name, rows }
+        })
+        .collect())
+}
+
+/// The sheets of tabular file `path` (ECM-006): CSV (`.csv`, `.txt`) as one sheet, xls, xlsx
+/// and xlsm workbooks sheet by sheet.
 pub fn read_table(path: &Path, sep: char) -> Result<Vec<Sheet>, String> {
     let ext = path
         .extension()
@@ -54,10 +119,7 @@ pub fn read_table(path: &Path, sep: char) -> Result<Vec<Sheet>, String> {
         .unwrap_or_default();
     let bytes = || std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
     match ext.as_str() {
-        "xls" => Err(format!(
-            "{}: the old binary Excel format (.xls) is not read; save it as .xlsx",
-            path.display()
-        )),
+        "xls" => read_xls(bytes()?).map_err(|e| format!("{}: {e}", path.display())),
         "xlsx" | "xlsm" => crate::list_file::read_xlsx_sheets(&bytes()?)
             .map(|v| {
                 v.into_iter()
@@ -106,13 +168,16 @@ pub fn xml_table(sheets: &[Sheet], workbook: bool) -> String {
 
 /// XML `input` transformed by stylesheet `stylesheet` with external processor `processor`
 /// (ADR-0179: `xsltproc` unless the settings name another), called as
-/// `processor <stylesheet> <input file>`; its output.
+/// `processor <stylesheet> <input file>`; its output. Input with a document type is refused:
+/// `xsltproc` resolves the entities it declares, so a file from outside could pull any file
+/// of this computer into the import.
 pub fn xslt(processor: &str, stylesheet: &Path, input: &str) -> Result<String, String> {
     let processor = if processor.trim().is_empty() {
         "xsltproc"
     } else {
         processor.trim()
     };
+    roxmltree::Document::parse(input).map_err(|e| format!("The XML does not read: {e}"))?;
     let dir = std::env::temp_dir().join(format!("seized-xslt-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!(
@@ -549,7 +614,38 @@ mod tests {
     }
 
     #[test]
-    fn workbooks_are_read_by_sheet_and_xls_is_refused() {
+    fn xml_with_a_document_type_reaches_no_stylesheet() {
+        let e = xslt(
+            "true",
+            Path::new("x.xsl"),
+            r#"<!DOCTYPE a [<!ENTITY f SYSTEM "file:///etc/hostname">]><a>&f;</a>"#,
+        )
+        .unwrap_err();
+        assert!(e.contains("DTD"), "{e}");
+    }
+
+    #[test]
+    fn a_header_block_is_skipped_by_its_end_marker_or_its_length() {
+        // ECT-033: rows of a header, its end, then name, value and type.
+        let t = read_csv(
+            "#start;Parameters\n;Version 3\n;#end\nFlag;true;Boolean",
+            ';',
+        );
+        let data = |h: &str| Header::parse(h).skip(&t).map(<[_]>::to_vec);
+        assert_eq!(data("").unwrap(), t);
+        assert_eq!(data("0").unwrap(), t);
+        assert_eq!(data("3").unwrap(), t[3..]);
+        assert_eq!(data("#end").unwrap(), t[3..]);
+        assert_eq!(data("9").unwrap(), Vec::<Vec<String>>::new());
+        assert!(data("#stop").unwrap_err().contains("#stop"));
+        assert!(
+            built_in(&BuiltIn::Typed, &data("#end").unwrap())
+                .contains(r#"<parameter name="Flag" type="Boolean" value="true"/>"#)
+        );
+    }
+
+    #[test]
+    fn workbooks_are_read_by_sheet() {
         let tmp = tempfile::tempdir().unwrap();
         let book = crate::list_file::write_xlsx(&[
             ("First", rows(&[&["a"]])),
@@ -563,9 +659,22 @@ mod tests {
             (s[1].name.as_str(), s[1].rows[1][0].as_str()),
             ("Parts", "M1")
         );
-        let old = tmp.path().join("b.xls");
-        std::fs::write(&old, b"x").unwrap();
-        assert!(read_table(&old, ';').unwrap_err().contains(".xls"));
+        // The binary format of Excel 97 to 2003: tests/data/table.xls, written with xlwt.
+        let s = read_table(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/table.xls"),
+            ';',
+        )
+        .unwrap();
+        let names: Vec<&str> = s.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Notes", "Parts"]);
+        assert_eq!(s[0].rows, Vec::<Vec<String>>::new());
+        assert_eq!(
+            s[1].rows,
+            rows(&[&[], &["", "Größe", "12", "2.5"], &["", "true", "46019", ""],])
+        );
+        let broken = tmp.path().join("b.xls");
+        std::fs::write(&broken, b"x").unwrap();
+        assert!(read_table(&broken, ';').unwrap_err().contains("b.xls"));
     }
 
     #[test]

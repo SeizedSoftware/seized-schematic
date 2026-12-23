@@ -55,6 +55,7 @@ mod config_resource_ui;
 mod config_script_ui;
 mod config_text_ui;
 mod config_tools_ui;
+mod config_tutorial;
 mod config_workbench_ui;
 mod connection_nav;
 mod connection_numbering_ui;
@@ -168,6 +169,7 @@ mod harness_trays_ui;
 mod harness_tree_ui;
 mod harness_visibility_ui;
 mod harness_window2d_props_ui;
+mod harness_window2d_table_ui;
 mod harness_window2d_ui;
 mod harness_window2d_view_ui;
 mod harness_window3d_logic_ui;
@@ -346,6 +348,7 @@ mod sync_texts_ui;
 mod syntax_check_ui;
 mod table;
 mod table_edit_ui;
+mod table_filter_ui;
 mod tags_ui;
 mod template_conversion;
 mod terminal_devices_ui;
@@ -474,7 +477,14 @@ pub fn run() {
         let config = state::config_dirs(&cmd.startup).root;
         let result = web_config::WebOptions::from_startup(&cmd.startup.web, config)
             .and_then(web_config::WebConfigurator::new)
-            .and_then(|mut w| web_config::serve(&mut w, &format!("0.0.0.0:{port}")));
+            .and_then(|mut w| {
+                let ip = cmd
+                    .startup
+                    .web
+                    .bind
+                    .unwrap_or(std::net::Ipv4Addr::LOCALHOST.into());
+                web_config::serve(&mut w, std::net::SocketAddr::new(ip, port))
+            });
         if let Err(e) = result {
             eprintln!("{APP_NAME}: web configurator: {e}");
             exit(2);

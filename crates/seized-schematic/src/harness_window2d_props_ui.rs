@@ -370,7 +370,7 @@ fn object(
     if let Some(t) = table
         && ui.button(i.tr("Table settings…")).clicked()
     {
-        w.table = Some(crate::harness_table_ui::TableDialog::of(id, t));
+        w.table = Some(crate::harness_window2d_table_ui::TableDialog::of(id, t));
     }
     if seized_core::groups::is_group(o) {
         return;

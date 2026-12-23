@@ -722,7 +722,7 @@ impl AppState {
             });
         let w = self.harness_w2d.as_mut().expect("open");
         if let Some(t) = table {
-            w.table = Some(crate::harness_table_ui::TableDialog::of(id, t));
+            w.table = Some(crate::harness_window2d_table_ui::TableDialog::of(id, t));
         } else if let Some(formula) = text {
             w.formula = Some(FormulaEdit {
                 target: id,
