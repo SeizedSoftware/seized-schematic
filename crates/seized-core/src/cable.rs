@@ -22,14 +22,32 @@ use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
 /// A connection definition point's association (CAB-002): the cable or conduit its DT
-/// names (0), or an individual connection (1), which takes no DT from it.
+/// names, an individual connection, which takes no DT from it,
+/// or to a conduit, or a piping or hose line (FLU-032). A connection has its points'.
 pub const ASSOCIATION_KEY: &str = "connection_association";
 pub const ASSOCIATION_CABLE: i64 = 0;
 pub const ASSOCIATION_INDIVIDUAL: i64 = 1;
-/// FLU-032: a definition point placed by a conduit definition line.
 pub const ASSOCIATION_CONDUIT: i64 = 2;
-/// FLU-032: a definition point of a piping or hose line.
 pub const ASSOCIATION_LINE: i64 = 3;
+
+crate::format::choice_enum!(
+    /// The values of [`ASSOCIATION_KEY`].
+    Association {
+        Cable = 0 => "Cable",
+        Individual = 1 => "Individual connection",
+        Conduit = 2 => "Conduit",
+        Line = 3 => "Line",
+    }
+);
+
+/// The association that definition points `points` give their connection: the first's that
+/// says one.
+pub fn association(points: &[&Object]) -> Option<Association> {
+    let code = points
+        .iter()
+        .find_map(|p| p.get(ASSOCIATION_KEY).and_then(Value::as_int))?;
+    Some(Association::from_code(code))
+}
 /// The definition line or shield that placed a definition point (CAB-002), internal.
 pub const DEFINED_BY_KEY: &str = "cable_defined_by";
 /// What a connection's shield is called (CAB-005).
@@ -500,6 +518,31 @@ pub fn line_of(o: &Object) -> Option<(Point, Point)> {
     }
 }
 
+/// How a conduit definition line is drawn (FLU-032): the hull round the hoses it bundles,
+/// 2 mm wide with round ends, so that it reads as no cable. None for every other line.
+pub fn conduit_outline(o: &Object) -> Option<Shape> {
+    if Function(o).definition_key() != ConduitKind::Conduit.definition_key() {
+        return None;
+    }
+    let (a, b) = line_of(o)?;
+    let length = a.distance(b);
+    if length < 1e-6 {
+        return None;
+    }
+    let side = Point::new(-(b.y - a.y) / length, (b.x - a.x) / length);
+    let beside = |p: Point, s: f64| Point::new(p.x + s * side.x, p.y + s * side.y);
+    Some(Shape::Polyline {
+        points: vec![
+            beside(a, -1.0),
+            beside(b, -1.0),
+            beside(b, 1.0),
+            beside(a, 1.0),
+        ],
+        closed: true,
+        bulges: vec![0.0, 1.0, 0.0, 1.0],
+    })
+}
+
 /// Whether a definition line runs neither horizontally nor vertically (CAB-003: allowed,
 /// with a warning).
 pub fn diagonal(a: Point, b: Point) -> bool {
@@ -715,16 +758,9 @@ fn line_blocks(o: &Object) -> Vec<(Block, String)> {
 
 /// The data a definition line gives the points it places (CAB-002): DT, length, cross-section
 /// and units; never over a value the point has.
-const PASSED: [(&str, &str); 6] = [
-    // FLU-040: a conduit's or line's dimensions at its ends.
-    (
-        crate::fluid_check::SOURCE_KEY,
-        crate::fluid_check::SOURCE_KEY,
-    ),
-    (
-        crate::fluid_check::TARGET_KEY,
-        crate::fluid_check::TARGET_KEY,
-    ),
+/// The dimensions of a conduit's ends are not among them: the connections read those from the
+/// conduit (`fluid_parts::line_dimensions`), so that they follow it.
+const PASSED: [(&str, &str); 4] = [
     (LENGTH_KEY, crate::connection_data::LENGTH_KEY),
     (LENGTH_UNIT_KEY, crate::connection_data::LENGTH_UNIT_KEY),
     (CROSS_SECTION_KEY, crate::connection_data::CROSS_SECTION_KEY),
@@ -823,17 +859,25 @@ pub fn sync(doc: &Document, pages: &BTreeSet<ObjectId>, symbols: &PointSymbols) 
                     }
                     o.props
                         .insert_raw(DEFINED_BY_KEY, 0, Value::Text(line.id.to_string()));
-                    // FLU-032: a conduit's points are hoses: tubes of association conduit.
-                    let association = if is_conduit(line) {
+                    // FLU-032: a conduit's points and a hose line's are hoses, a piping's
+                    // a pipe.
+                    let kind = Function(line).definition_key();
+                    let (association, definition) = if !is_conduit(line) {
+                        (ASSOCIATION_CABLE, None)
+                    } else if kind == ConduitKind::Conduit.definition_key() {
+                        (ASSOCIATION_CONDUIT, Some("hose"))
+                    } else if kind == ConduitKind::Piping.definition_key() {
+                        (ASSOCIATION_LINE, Some("pipe"))
+                    } else {
+                        (ASSOCIATION_LINE, Some("hose"))
+                    };
+                    if let Some(d) = definition {
                         o.props.insert_raw(
                             connection::DEFINITION_KEY,
                             0,
-                            Value::Text(crate::fluid_line::definition_key("tube")),
+                            Value::Text(crate::fluid_line::definition_key(d)),
                         );
-                        ASSOCIATION_CONDUIT
-                    } else {
-                        ASSOCIATION_CABLE
-                    };
+                    }
                     o.props
                         .insert_raw(ASSOCIATION_KEY, 0, Value::Int(association));
                     o.props.insert_raw(
@@ -1038,8 +1082,19 @@ pub fn cables(doc: &Document, c: &Completion) -> Vec<Cable> {
         .filter(|o| is_cable(o) || is_shield(o))
         .map(|o| (full(o, c), crate::device_tag::blocks_of(o)))
         .collect();
+    // FLU-012: a single-line connection that defines its multi-line connections is in the
+    // cable through those, not as a conductor of its own.
+    let defining: std::collections::HashSet<ObjectId> = connection::connections(doc)
+        .filter_map(|k| ObjectId::parse(k.0.text(crate::multi_line::DEFINED_AT_KEY)))
+        .collect();
     for k in connection::connections(doc) {
-        if k.0.text(Block::Device.key()).is_empty() {
+        if k.0.text(Block::Device.key()).is_empty()
+            || (!defining.is_empty()
+                && k.administration() == connection::Administration::Placed
+                && connection::stored_definition_points(k.0)
+                    .iter()
+                    .any(|p| defining.contains(p)))
+        {
             continue;
         }
         let own = full(k.0, c);
@@ -1067,6 +1122,46 @@ pub fn cables(doc: &Document, c: &Completion) -> Vec<Cable> {
             .sort_by_key(|f| (doc.get(*f).is_none_or(|o| o.parent.is_none()), *f));
     }
     v
+}
+
+/// How many conductors a single-line cable uses (FLU-006).
+pub const CONDUCTORS_USED_KEY: &str = "number_of_connections_used_single_line_cables";
+
+/// The conductors a "number of functions" text counts (FLU-006): the terms joined by `+`,
+/// each a number, a number with letters (`3PE`) or a lone conductor's name (`PE`). None for
+/// any other text.
+pub fn conductor_count(text: &str) -> Option<u32> {
+    text.split('+')
+        .map(|t| {
+            let t = t.trim();
+            let named = !t.is_empty() && t.chars().all(char::is_alphabetic);
+            if named {
+                Some(1)
+            } else {
+                crate::cable_parts::connections_of(t).map(|(n, _)| n)
+            }
+        })
+        .sum()
+}
+
+/// The conductors `cable` uses on single-line pages (FLU-006): of each of its single-line
+/// connections its "number of functions" (one when it says none), or the multi-line
+/// connections defined there. None for a cable without a single-line connection.
+pub fn conductors_used(doc: &Document, cable: &Cable) -> Option<u32> {
+    let mut single = false;
+    let mut n = 0;
+    for k in cable.connections.iter().filter_map(|k| doc.get(*k)) {
+        let k = connection::ConnectionRef(k);
+        if k.administration() == connection::Administration::MultiLine {
+            single = true;
+            n += 1;
+        } else if crate::multi_line::is_single_line(doc, k) {
+            single = true;
+            n += conductor_count(k.0.text(crate::connection_data::NUMBER_OF_FUNCTIONS_KEY))
+                .unwrap_or(1);
+        }
+    }
+    single.then_some(n)
 }
 
 /// The cable `f` (a definition line, shield or connection) belongs to.
@@ -1806,5 +1901,22 @@ mod tests {
     fn diagonal_lines() {
         assert!(!diagonal(Point::new(0.0, 0.0), Point::new(10.0, 0.0)));
         assert!(diagonal(Point::new(0.0, 0.0), Point::new(10.0, 5.0)));
+    }
+
+    #[test]
+    fn a_number_of_functions_counts_its_conductors() {
+        // FLU-006: free text such as "3+PE".
+        for (text, n) in [
+            ("3+PE", Some(4)),
+            ("3+N+PE", Some(5)),
+            ("4PE", Some(4)),
+            ("2x2+SH", Some(5)),
+            ("5", Some(5)),
+            ("", None),
+            ("3 wires, thin", Some(3)),
+            ("some wires", None),
+        ] {
+            assert_eq!(conductor_count(text), n, "{text:?}");
+        }
     }
 }

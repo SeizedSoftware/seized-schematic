@@ -166,6 +166,81 @@ pub fn change_category(doc: &Document, ids: &[ObjectId], key: &str) -> Result<Ve
     Ok(out)
 }
 
+/// Delete category (HLIB-033): `key` and its sub-categories leave the tree. Refused while one
+/// of them holds parts, naming how many.
+pub fn delete_category(doc: &Document, key: &str) -> Result<Vec<Change>, String> {
+    let cats = hl::categories(doc);
+    let path: Vec<String> = key.split('/').map(String::from).collect();
+    let (gone, kept): (Vec<_>, Vec<_>) = cats.into_iter().partition(|c| c.path.starts_with(&path));
+    if gone.is_empty() {
+        return Err("There is no such category".into());
+    }
+    let keys: Vec<String> = gone.iter().map(hl::Category::key).collect();
+    let n = all_parts(doc)
+        .filter(|p| keys.iter().any(|k| k == p.text(hl::CATEGORY_KEY)))
+        .count();
+    if n > 0 {
+        return Err(format!(
+            "Category {key} holds {n} parts; move or delete them first"
+        ));
+    }
+    let root = doc
+        .of_class(parts::DATABASE_CLASS)
+        .next()
+        .ok_or("No library")?;
+    Ok(vec![Change::set(
+        root.id,
+        hl::CATEGORIES_KEY,
+        Value::Text(hl::categories_text(&kept)),
+    )])
+}
+
+/// How a part is shown in the lists, by its state (the spec's part display colours).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListState {
+    Normal,
+    /// Another user has it open: blue.
+    Locked,
+    /// It has an error and cannot be placed: red.
+    Invalid,
+    /// Its library is synchronized and the part was changed since: grey.
+    Waiting,
+    /// The harness library does not support it, so it is read-only: orange.
+    Unsupported,
+}
+
+/// Part `o`'s state for the lists; `locked` and `waiting` name the parts other users hold and
+/// those the synchronizer has yet to take over.
+pub fn list_state(
+    doc: &Document,
+    o: &Object,
+    locked: &[ObjectId],
+    waiting: &[ObjectId],
+) -> ListState {
+    if locked.contains(&o.id) {
+        ListState::Locked
+    } else if hl::item_type(o).is_none() {
+        ListState::Unsupported
+    } else if issues(doc, o).iter().any(|i| i.error) {
+        ListState::Invalid
+    } else if waiting.contains(&o.id) {
+        ListState::Waiting
+    } else {
+        ListState::Normal
+    }
+}
+
+/// The visible properties `keys` with `key` moved one place left (`-1`) or right (`1`)
+/// (HLIB-033: the Move buttons).
+pub fn move_column(keys: &[String], key: &str, by: isize) -> Vec<String> {
+    let mut out = keys.to_vec();
+    if let Some(k) = out.iter().position(|x| x == key) {
+        let to = k.saturating_add_signed(by).min(out.len() - 1);
+        out.swap(k, to);
+    }
+    out
+}
+
 /// Accept value (HLIB-033): property `key` of every part set to `value`.
 pub fn set_all(ids: &[ObjectId], key: &str, value: Value) -> Vec<Change> {
     ids.iter()
@@ -196,11 +271,17 @@ pub fn issues(doc: &Document, o: &Object) -> Vec<Issue> {
             .map(|text| Issue { error: true, text }),
     );
     // HPRT-009: every pin of a part with function definitions is in one of them.
-    let unassigned = crate::harness_pins::unassigned_pins(doc, o.id);
+    let unassigned = crate::harness_functions::unassigned(doc, o.id);
     if !unassigned.is_empty() {
-        let names: Vec<&str> = unassigned
+        let names: Vec<String> = unassigned
             .iter()
-            .map(|p| p.text(crate::harness_pins::DESIGNATION_KEY))
+            .map(|p| {
+                let t = hl::item_type(o).unwrap_or(hl::ItemType::ConnectableObject);
+                match crate::harness_pins::full_name(t, p) {
+                    n if n.is_empty() => p.text(crate::harness_pins::DESIGNATION_KEY).to_string(),
+                    n => n,
+                }
+            })
             .collect();
         out.push(Issue {
             error: true,
@@ -339,8 +420,11 @@ pub fn set_columns(doc: &Document, t: ItemType, keys: &[String]) -> Result<Chang
     ))
 }
 
-/// A part's cell for property `key` as the list shows it.
+/// A part's cell for property `key` as the list shows it; the status by its name.
 pub fn cell(o: &Object, key: &str, fmt: &DisplayFormat) -> String {
+    if key == crate::harness_part::STATUS_KEY {
+        return crate::harness_part::status(o).label().to_string();
+    }
     o.get(key).map(|v| v.display(fmt)).unwrap_or_default()
 }
 
@@ -535,5 +619,38 @@ mod tests {
         assert_eq!(text.lines().count(), 3);
         assert!(text.lines().nth(1).unwrap().starts_with("C-10\t"));
         assert_eq!(find(&s.doc, &[a, b], &cols, "d-2", &fmt), vec![b]);
+    }
+
+    #[test]
+    fn a_category_with_parts_stays_and_an_empty_one_goes() {
+        // HLIB-033.
+        let (mut s, root) = library();
+        connector(&mut s, root, "C-1");
+        assert!(delete_category(&s.doc, "Connectors").is_err());
+        assert!(delete_category(&s.doc, "Nothing").is_err());
+        let c = delete_category(&s.doc, "Shells").unwrap();
+        s.commit("delete", c).unwrap();
+        let keys: Vec<String> = hl::categories(&s.doc)
+            .iter()
+            .map(hl::Category::key)
+            .collect();
+        assert_eq!(keys, ["Connectors"]);
+    }
+
+    #[test]
+    fn list_states_and_column_order() {
+        let (mut s, root) = library();
+        let c = connector(&mut s, root, "C-1");
+        let o = s.doc.get(c).unwrap();
+        assert_eq!(list_state(&s.doc, o, &[c], &[c]), ListState::Locked);
+        assert_eq!(list_state(&s.doc, o, &[], &[c]), ListState::Waiting);
+        assert_eq!(list_state(&s.doc, o, &[], &[]), ListState::Normal);
+        let mut bad = o.clone();
+        bad.props.remove(hl::CATEGORY_KEY, 0);
+        assert_eq!(list_state(&s.doc, &bad, &[], &[c]), ListState::Invalid);
+        let keys = ["a", "b", "c"].map(String::from);
+        assert_eq!(move_column(&keys, "a", 1), ["b", "a", "c"]);
+        assert_eq!(move_column(&keys, "a", -1), keys);
+        assert_eq!(move_column(&keys, "c", 1), keys);
     }
 }

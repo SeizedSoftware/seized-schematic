@@ -73,14 +73,43 @@ pub(crate) fn text(ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog, key: &s
     }
 }
 
+/// What a single-line terminal stands for (FLU-005).
+const STANDS_FOR: [&str; 2] = ["A terminal", "The terminal strip"];
+
 /// The Terminal tab (TRM-026): designation, level, main terminal, category, "allow same
 /// designations", device position and sort code.
 pub fn terminal_tab(ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
     egui::Grid::new("terminal_tab")
         .num_columns(2)
         .show(ui, |ui| {
-            text(ui, i, d, t::DESIGNATION_KEY, "Designation");
-            ui.end_row();
+            // FLU-005: a single-line terminal has a terminal's full designation, or its
+            // strip's only.
+            if d.representation == function::Representation::SingleLine {
+                let l = ui.label(i.tr("Stands for"));
+                let mut strip = d.strip_only;
+                egui::ComboBox::from_id_salt("terminal_stands_for")
+                    .selected_text(i.tr(STANDS_FOR[usize::from(strip)]))
+                    .show_ui(ui, |ui| {
+                        for (v, name) in [false, true].into_iter().zip(STANDS_FOR) {
+                            ui.selectable_value(&mut strip, v, i.tr(name));
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+                if strip != d.strip_only {
+                    d.strip_only = strip;
+                    if strip {
+                        set(d, t::DESIGNATION_KEY, String::new());
+                        let (dt, _) = t::split_designation(&d.displayed);
+                        d.displayed = dt.to_string();
+                    }
+                }
+                ui.end_row();
+            }
+            if !d.strip_only {
+                text(ui, i, d, t::DESIGNATION_KEY, "Designation");
+                ui.end_row();
+            }
             // TRM-021: a manual connected PLC address stops the search for one.
             text(
                 ui,

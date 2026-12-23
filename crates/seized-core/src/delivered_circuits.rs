@@ -143,7 +143,7 @@ fn iec() -> String {
 }
 
 /// A circuit on a page of a sample project: its name, how far it is moved, and the DTs and
-/// interruption points it shows under another name there.
+/// interruption points and function texts it shows under another name there.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Use(
     pub String,
@@ -162,7 +162,76 @@ pub struct Page {
     #[serde(default)]
     pub location: String,
     pub description: String,
+    /// Its page type's key.
+    #[serde(default = "multi_line")]
+    pub page: String,
     pub circuits: Vec<Use>,
+    #[serde(default)]
+    pub hoses: Vec<HoseLine>,
+}
+
+/// A hose line on a page of a sample project, with everything the configurator sets
+/// (FLU-041): its definition line, its DT and its data in the units of DIN 20066.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HoseLine {
+    pub line: (f64, f64, f64, f64),
+    pub tag: String,
+    /// Bar.
+    pub pressure: f64,
+    pub diameter: f64,
+    pub hose_type: String,
+    /// Millimetres.
+    pub length: f64,
+    pub manufacturer: String,
+    /// Year and month.
+    pub date: (i64, i64),
+    /// Construction type and series of each fitting.
+    pub left: (String, String),
+    pub right: (String, String),
+    pub torsion: Option<f64>,
+}
+
+impl HoseLine {
+    /// Draws it on `page` of `session`, configured after `scheme` with the parts of
+    /// `central`.
+    pub fn draw(
+        &self,
+        session: &mut Session,
+        page: ObjectId,
+        scheme: &crate::hose::Scheme,
+        central: &crate::object::Document,
+        c: &Completion,
+    ) -> Result<(), String> {
+        let named = |e: String| format!("{}: {e}", self.tag);
+        let (x1, y1, x2, y2) = self.line;
+        let ends = (pt(x1, y1), pt(x2, y2));
+        let kind = Some(crate::cable::ConduitKind::HoseLine);
+        let (id, changes) =
+            definition_line(session, page, ends, &self.tag, kind, c).map_err(named)?;
+        session
+            .commit("Draw", changes)
+            .map_err(|e| named(e.to_string()))?;
+        let mut rows = crate::hose::read(&session.doc, &[id], c);
+        let row = rows
+            .first_mut()
+            .ok_or_else(|| named("no hose line".into()))?;
+        row.pressure = Some(self.pressure);
+        row.diameter = Some(self.diameter);
+        row.hose_type.clone_from(&self.hose_type);
+        row.length = Some(self.length);
+        row.manufacturer.clone_from(&self.manufacturer);
+        row.date = Some(self.date);
+        (row.left, row.left_series) = self.left.clone();
+        (row.right, row.right_series) = self.right.clone();
+        row.torsion = self.torsion;
+        let (changes, _) = crate::hose::write_back(&session.doc, Some(central), &rows, scheme, c)
+            .map_err(named)?;
+        session
+            .commit("Draw", changes)
+            .map_err(|e| named(e.to_string()))?;
+        Ok(())
+    }
 }
 
 /// A sample basic project (PRJ-004).
@@ -181,6 +250,9 @@ pub struct Sample {
     /// Letters of the circuits' DTs shown under other ones (GOST's), after the page's names.
     #[serde(default)]
     pub letters: BTreeMap<String, String>,
+    /// The delivered forms it carries besides those of every sample project.
+    #[serde(default)]
+    pub forms: Vec<String>,
     pub pages: Vec<Page>,
 }
 
@@ -398,27 +470,10 @@ impl Drawing<'_> {
             (&self.circuit.hoses, Some(ConduitKind::HoseLine)),
         ] {
             for DefinitionLine(x1, y1, x2, y2, tag) in lines {
-                let (_, mut changes) = crate::cable::new_line(
-                    &session.doc,
-                    page,
-                    self.at(*x1, *y1),
-                    self.at(*x2, *y2),
-                    false,
-                    c,
-                )
-                .map_err(named)?;
-                if let Some(Change::Insert(o)) = changes.first_mut() {
-                    if !tag.is_empty() {
-                        set_tag(o, &self.renamed(tag));
-                    }
-                    if let Some(kind) = kind {
-                        o.props.insert_raw(
-                            crate::function::DEFINITION_KEY,
-                            0,
-                            Value::Text(kind.definition_key()),
-                        );
-                    }
-                }
+                let ends = (self.at(*x1, *y1), self.at(*x2, *y2));
+                let tag = self.renamed(tag);
+                let (_, changes) =
+                    definition_line(session, page, ends, &tag, kind, c).map_err(named)?;
                 commit(session, changes)?;
             }
         }
@@ -479,8 +534,11 @@ impl Drawing<'_> {
                 }
             }
             if !text.is_empty() {
-                o.props
-                    .insert_raw(crate::function::FUNCTION_TEXT_KEY, 0, english(text));
+                o.props.insert_raw(
+                    crate::function::FUNCTION_TEXT_KEY,
+                    0,
+                    english(&self.renamed(text)),
+                );
             }
         }
         Ok(changes)
@@ -546,6 +604,32 @@ impl Drawing<'_> {
             .chain(texts)
             .collect()
     }
+}
+
+/// A cable's definition line between `ends`, or that of a conduit, piping or hose line of
+/// `kind`; without a `tag`, with the next free DT.
+fn definition_line(
+    session: &Session,
+    page: ObjectId,
+    ends: (Point, Point),
+    tag: &str,
+    kind: Option<crate::cable::ConduitKind>,
+    c: &Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let (id, mut changes) = crate::cable::new_line(&session.doc, page, ends.0, ends.1, false, c)?;
+    if let Some(Change::Insert(o)) = changes.first_mut() {
+        if !tag.is_empty() {
+            set_tag(o, tag);
+        }
+        if let Some(kind) = kind {
+            o.props.insert_raw(
+                crate::function::DEFINITION_KEY,
+                0,
+                Value::Text(kind.definition_key()),
+            );
+        }
+    }
+    Ok((id, changes))
 }
 
 /// Gives function `o` the displayed DT `tag`, a device identifier with its sign.

@@ -46,7 +46,7 @@ fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),
         Tab::Pipings => crate::piping_ui::show(state, ui),
         Tab::LayoutSpaces => crate::layout_space_ui::show(state, ui),
-        Tab::MountingLayout3d => crate::devices3d_ui::show(state, ui),
+        Tab::MountingLayout3d => crate::mounting_nav::show(state, ui),
         Tab::WiringManager => crate::wiring3d_ui::show(state, ui),
         Tab::View3d => crate::tools3d_ui::show(state, ui),
         Tab::ProjectOptions => crate::options_nav::show(state, ui),
@@ -707,6 +707,20 @@ fn editor_input(
     {
         state.pending_direct_edit = None;
         state.open_interruption_point(id);
+    }
+    // CON-015: a double-click on a bundle connection point opens its properties.
+    let bundle_hit = view.cursor_mm.and_then(|p| {
+        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+        let doc = &state.session()?.doc;
+        seized_core::bundle::is(doc.get(id)?).then_some(id)
+    });
+    if !running
+        && !on_block
+        && response.double_clicked()
+        && let Some(id) = bundle_hit
+    {
+        state.pending_direct_edit = None;
+        state.open_bundle_points(&[id]);
     }
     // CON-027: a double-click on a connection definition point opens its properties.
     let definition_point_hit = view.cursor_mm.and_then(|p| {

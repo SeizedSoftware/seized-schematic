@@ -2,11 +2,13 @@
 //! space navigator with New, Open, Properties and Delete.
 
 use seized_core::action::ActionRegistry;
+use seized_core::devices3d::Entry;
 use seized_core::layout_space;
 use seized_core::object::ObjectId;
 
 use crate::filter_ui::NavList;
 use crate::state::AppState;
+use crate::{icons, nav_commands};
 
 impl AppState {
     /// New layout space (P3D-001): named with the next free number (P3D-002), opened in the
@@ -101,6 +103,10 @@ enum Ask {
     /// A layout space ctrl-clicked for the production-planning export (NEWS-019).
     ChooseSpace(ObjectId),
     Properties(ObjectId),
+    /// Of the main function of an item's device and all its representations (P3D-004).
+    PropertiesGlobal(ObjectId),
+    GoTo(Vec<ObjectId>),
+    Common(nav_commands::Common),
     Delete(ObjectId),
     /// An item clicked; with Ctrl added to the selection.
     Select(ObjectId, bool),
@@ -146,6 +152,16 @@ enum Ask {
     ToggleClearances,
 }
 
+/// The icon of an entry `e` of the tree, faint when the item is hidden (P3D-003).
+fn entry_icon(ui: &mut eframe::egui::Ui, i: &crate::i18n::I18n, e: Entry, hidden: bool) {
+    let colour = if hidden {
+        ui.visuals().weak_text_color()
+    } else {
+        ui.visuals().text_color()
+    };
+    icons::marker(ui, icons::ui::layout_entry(e), i.tr(e.label()), colour);
+}
+
 /// A menu entry running action `id`.
 fn action(
     state: &AppState,
@@ -171,11 +187,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         ui.label(i.tr("No project is open."));
         return;
     }
+    state.sync_view_previews();
     crate::filter_ui::nav_selector(state, ui, NavList::LayoutSpaces);
     ui.horizontal(|ui| {
-        for (list, label) in [(false, "Tree"), (true, "List")] {
-            ui.selectable_value(&mut state.layout_copy_ui.list, list, i.tr(label));
-        }
+        state.layout_copy_ui.mode.bar(ui, &i);
         representation_menu(state, ui, &i);
     });
     // Edited inside the tree while the session is borrowed; put back afterwards.
@@ -298,7 +313,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     // P3D-010: the open layout space's ten view tiles.
     let mut views = Vec::new();
     if let Some(space) = open {
-        crate::layout_copy_ui::views_section(state, ui, &i, space, &mut views);
+        crate::saved_views_ui::section(state, ui, &i, space, &mut views);
     }
     if let Some(a) = views.pop() {
         ask = Some(Ask::View(a));
@@ -311,7 +326,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         for o in spaces {
             let chosen = state.layout_space_selection.contains(&o.id);
-            let r = ui.selectable_label(open == Some(o.id) || chosen, layout_space::label(o));
+            let r = ui
+                .horizontal(|ui| {
+                    icons::badge(ui, icons::ui::LAYOUT_SPACE, i.tr("Layout space"));
+                    ui.selectable_label(open == Some(o.id) || chosen, layout_space::label(o))
+                })
+                .inner;
             if r.double_clicked() {
                 ask = Some(Ask::Open(o.id));
             } else if r.clicked() && ui.input(|i| i.modifiers.command) {
@@ -401,25 +421,27 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 {
                     kept.insert(item.id);
                     // The tree keeps what the item is mounted on, down from the layout space.
-                    let mut at = item.parent.filter(|_| !cui.list);
+                    let mut at = item.parent.filter(|_| !cui.mode.list);
                     while let Some(p) = at.filter(|p| *p != o.id && kept.insert(*p)) {
                         at = s.doc.get(p).and_then(|x| x.parent);
                     }
                 }
                 items.retain(|x| kept.contains(&x.id));
             }
-            if cui.list {
+            if cui.mode.list {
+                items.retain(|x| cui.mode.shows(x.id));
                 items.sort_by_cached_key(|x| state.item_name_3d(x.id));
             }
             for item in items {
                 let mut depth = 0;
-                let mut at = item.parent.filter(|_| !cui.list);
+                let mut at = item.parent.filter(|_| !cui.mode.list);
                 while let Some(p) = at.filter(|p| *p != o.id) {
                     depth += 1;
                     at = s.doc.get(p).and_then(|x| x.parent);
                 }
                 let name = state.item_name_3d(item.id);
-                let name = if seized_core::devices3d::hidden(&s.doc, item) {
+                let hidden = seized_core::devices3d::hidden(&s.doc, item);
+                let name = if hidden {
                     format!("{name} ({})", i.tr("hidden"))
                 } else {
                     name
@@ -428,10 +450,13 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 let r = ui
                     .horizontal(|ui| {
                         ui.add_space(16.0 * (depth + 1) as f32);
+                        entry_icon(ui, &i, Entry::of(item), hidden);
                         ui.selectable_label(selected, name)
                     })
                     .inner;
-                if r.clicked() {
+                if r.double_clicked() {
+                    ask = Some(Ask::GoTo(vec![item.id]));
+                } else if r.clicked() {
                     let add = ui.input(|inp| inp.modifiers.command);
                     ask = Some(Ask::Select(item.id, add));
                 }
@@ -440,15 +465,26 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ask = Some(Ask::Select(item.id, false));
                 }
                 crate::widgets::form_context_menu(&r, |ui| {
-                    if cui.list && ui.button(i.tr("Select in tree")).clicked() {
-                        cui.list = false;
-                        ask = Some(Ask::Select(item.id, false));
-                        ui.close();
+                    let these = if selected {
+                        state.selection3d.clone()
+                    } else {
+                        vec![item.id]
+                    };
+                    for (label, a) in [
+                        ("Go to (graphic)", Ask::GoTo(these.clone())),
+                        ("Properties", Ask::Properties(item.id)),
+                        ("Properties (global)", Ask::PropertiesGlobal(item.id)),
+                    ] {
+                        if ui.button(i.tr(label)).clicked() {
+                            ask = Some(a);
+                            ui.close();
+                        }
                     }
-                    if ui.button(i.tr("Properties")).clicked() {
-                        ask = Some(Ask::Properties(item.id));
-                        ui.close();
+                    let rows = nav_commands::Rows::Items3d;
+                    if let Some(c) = nav_commands::menu(ui, &i, &these, rows, Some(&cui.mode)) {
+                        ask = Some(Ask::Common(c));
                     }
+                    ui.separator();
                     ui.menu_button(i.tr("Edit"), |ui| {
                         for id in crate::tools3d_ui::EDIT {
                             action(state, ui, &i, id, &mut ask);
@@ -587,7 +623,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         }
                     });
                 }
-                if cui.list {
+                if cui.mode.list {
                     continue;
                 }
                 // Its device logic (P3D-033).
@@ -604,6 +640,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     let r = ui
                         .horizontal(|ui| {
                             ui.add_space(16.0 * (depth + 2) as f32);
+                            if state.view3d.active_surface == Some(el.id) {
+                                let tip = i.tr("Activated mounting surface");
+                                icons::badge(ui, icons::ui::MOUNTING_SURFACE_ACTIVE, tip);
+                            } else {
+                                entry_icon(ui, &i, Entry::Logic(kind), false);
+                            }
                             ui.label(text)
                         })
                         .inner;
@@ -656,6 +698,29 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             ui.close();
                         }
                     });
+                    // Its locked areas and cut-outs (P3D-003).
+                    for (o, entry, place) in seized_core::devices3d::on_surface(&s.doc, el.id) {
+                        let r = ui
+                            .horizontal(|ui| {
+                                ui.add_space(16.0 * (depth + 3) as f32);
+                                entry_icon(ui, &i, entry, false);
+                                ui.label(format!("{} {place}", i.tr(entry.label())))
+                            })
+                            .inner;
+                        crate::widgets::form_context_menu(&r, |ui| {
+                            if ui.button(i.tr("Properties")).clicked() {
+                                ask = Some(Ask::ElementProperties(o.id));
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(edit, egui::Button::new(i.tr("Delete")))
+                                .clicked()
+                            {
+                                ask = Some(Ask::DeleteElement(o.id));
+                                ui.close();
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -667,7 +732,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     state.aids_ui = aui;
     state.wiring_tools = wui;
     let r = match ask {
-        Some(Ask::New) => state.new_layout_space().map(|_| ()),
+        // P3D-004: New asks for the properties of the layout space.
+        Some(Ask::New) => state
+            .new_layout_space()
+            .map(|id| state.layout_space_properties(id)),
         Some(Ask::Open(id)) => state.open_layout_space(id),
         Some(Ask::ChooseSpace(id)) => {
             let chosen = &mut state.layout_space_selection;
@@ -681,6 +749,19 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::Properties(id)) => {
             state.layout_space_properties(id);
+            Ok(())
+        }
+        Some(Ask::PropertiesGlobal(id)) => {
+            state.open_component_global(id);
+            Ok(())
+        }
+        Some(Ask::GoTo(ids)) => state.go_to_items_3d(&ids),
+        Some(Ask::Common(c)) => {
+            nav_commands::run(
+                state,
+                c,
+                Some(|s| (&mut s.layout_copy_ui.mode, &mut s.selection3d)),
+            );
             Ok(())
         }
         Some(Ask::Delete(id)) => state.delete_layout_space(id),

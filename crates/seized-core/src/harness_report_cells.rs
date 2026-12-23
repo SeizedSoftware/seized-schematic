@@ -1339,6 +1339,8 @@ mod tests {
                 name: "Colour code".into(),
                 kind: crate::harness_part_extras::FreeType::Text,
                 value: "RD".into(),
+                unit: String::new(),
+                edited: false,
             }],
         )
         .unwrap();

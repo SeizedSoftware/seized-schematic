@@ -457,6 +457,18 @@ pub fn awg(n: i32) -> (f64, f64) {
     (d, a)
 }
 
+/// The AWG reference chart (HPRT-020): gauge, outside diameter in mm and cross-section in mm²
+/// of every size from 40 to 4/0, the smallest wire first.
+pub fn awg_chart() -> Vec<(String, f64, f64)> {
+    (-3..=40)
+        .rev()
+        .map(|n| {
+            let (d, a) = awg(n);
+            (awg_text(n), d, a)
+        })
+        .collect()
+}
+
 /// An AWG text as its gauge number: `10`, `0000`, `4/0` (HPRT-020).
 pub fn parse_awg(text: &str) -> Option<i32> {
     let t = text.trim().to_lowercase();
@@ -633,25 +645,6 @@ pub fn set_wire_color(o: &Object, value: &Value) -> Vec<Change> {
         Change::set(o.id, STRIPE_COLOR_KEY, Value::Text(stripe)),
         Change::set(o.id, MULTI_COLOR_KEY, Value::Bool(true)),
     ]
-}
-
-/// The pins of part `part` no function definition holds (HPRT-009): those whose designation
-/// none of its function templates names. A part without function templates has none
-/// unassigned: it defines no functions to assign to.
-pub fn unassigned_pins(doc: &Document, part: ObjectId) -> Vec<&Object> {
-    let templates = crate::function_template::templates(doc, part);
-    if templates.is_empty() {
-        return Vec::new();
-    }
-    let named: Vec<&str> = templates
-        .iter()
-        .flat_map(|t| crate::function_template::designations(t))
-        .map(|(_, d)| d)
-        .collect();
-    pins(doc, part)
-        .into_iter()
-        .filter(|p| !named.contains(&p.text(DESIGNATION_KEY)))
-        .collect()
 }
 
 /// The changes deriving a wire's AWG from its cross-section (HPRT-019: filled
@@ -1101,7 +1094,7 @@ mod tests {
         let p = add_table_pins(&s.doc, con, 4).unwrap();
         s.commit("pins", p).unwrap();
         assert!(
-            unassigned_pins(&s.doc, con).is_empty(),
+            crate::harness_functions::unassigned(&s.doc, con).is_empty(),
             "no definitions, none unassigned"
         );
         let lib = crate::function_definitions::library();
@@ -1146,7 +1139,7 @@ mod tests {
             }],
         )
         .unwrap();
-        assert_eq!(unassigned_pins(&s.doc, con).len(), 1);
+        assert_eq!(crate::harness_functions::unassigned(&s.doc, con).len(), 1);
         assert!(issues(&s).iter().any(|i| i.contains("not assigned")));
     }
 
@@ -1175,5 +1168,18 @@ mod tests {
         );
         w.props.remove(OUTSIDE_DIAMETER_KEY, 0);
         assert!(set_bending_radius(&w, BENDING_FACTOR_KEY, 10.0).is_err());
+    }
+
+    #[test]
+    fn the_awg_chart_runs_from_the_smallest_wire_to_the_largest() {
+        // HPRT-020 AC.
+        let chart = awg_chart();
+        assert_eq!(chart.len(), 44);
+        assert_eq!(chart[0].0, awg_text(40));
+        let (_, d, a) = chart.iter().find(|r| r.0 == awg_text(10)).unwrap();
+        assert_eq!(
+            (format!("{d:.3}"), format!("{a:.3}")),
+            ("2.588".into(), "5.261".into())
+        );
     }
 }

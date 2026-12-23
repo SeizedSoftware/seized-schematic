@@ -310,7 +310,7 @@ impl AppState {
                     continue;
                 }
                 let (_, c) = if device {
-                    seized_core::groups::device_group(page, &units)
+                    seized_core::groups::device_group(doc, page, &units)
                 } else {
                     seized_core::groups::group(page, &units, None)
                 };

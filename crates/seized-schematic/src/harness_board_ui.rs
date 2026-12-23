@@ -395,6 +395,18 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .id(egui::Id::unique("harness_board_window"))
         .default_width(320.0)
         .show(ctx, |ui| {
+            // HLIB-073: the plug-ins that target this kind of document.
+            let module = if nb::is_cable_drawing(o) {
+                "cable_drawing"
+            } else {
+                "nailboard"
+            };
+            if let Some(item) = crate::plugins::items_menu(ui, &i, &state.plugin_menu(module)) {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.run_extension(&item.action);
+                    Ok(())
+                }));
+            }
             general_info(ui, &i, &fmt, o, true, &mut asks);
             // HDOC-014: a cable drawing's dimensions with or without the connectors.
             if nb::is_cable_drawing(o) {

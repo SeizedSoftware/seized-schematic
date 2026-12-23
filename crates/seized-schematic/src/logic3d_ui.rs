@@ -322,11 +322,16 @@ impl AppState {
         Ok(None)
     }
 
-    /// Deletes logic element `id` (and a surface's grids with it).
+    /// Deletes logic element `id`, with a surface also what lies on it, or a locked area or
+    /// cut-out of a surface.
     pub fn delete_logic_element(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         doc.get(id)
-            .filter(|o| lg::kind(o).is_some())
+            .filter(|o| {
+                lg::kind(o).is_some()
+                    || o.class == seized_core::collision3d::LOCKED_CLASS
+                    || o.class == seized_core::drilling::CUTOUT_CLASS
+            })
             .ok_or("Select a mounting aid")?;
         let changes = seized_core::command::remove_subtree(doc, id);
         self.commit_3d("Delete", changes)

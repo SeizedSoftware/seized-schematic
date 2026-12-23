@@ -945,7 +945,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         );
         item(ui, edit, "Delete", Ask::Delete(ids.clone()));
         ui.separator();
-        let common = crate::nav_commands::menu(ui, &i, &ids, false, Some(&mode));
+        let common =
+            crate::nav_commands::menu(ui, &i, &ids, crate::nav_commands::Rows::Other, Some(&mode));
         item(ui, true, "Properties", Ask::Properties(r.id));
         if let Some(c) = common {
             *ask = Some(Ask::Common(c));

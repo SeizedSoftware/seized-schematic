@@ -490,6 +490,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .open(&mut open)
         .default_width(900.0)
         .show(ctx, |ui| {
+            // HLIB-073: the plug-ins that target reports.
+            if let Some(item) = crate::plugins::items_menu(ui, &i, &state.plugin_menu("report")) {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.run_extension(&item.action);
+                    Ok(())
+                }));
+            }
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Settings…")).clicked() {
                     asks.push(Box::new(|s: &mut AppState| {

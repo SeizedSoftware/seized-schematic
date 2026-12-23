@@ -347,7 +347,7 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
         let doc = &p.session.doc;
         let frame = seized_core::plot_frame::named(doc, &sample.frame);
         let mut changes = seized_core::plot_frame::store_copy(doc, &frame)?;
-        for name in dc::sample_forms() {
+        for name in dc::sample_forms().iter().chain(&sample.forms) {
             let form =
                 seized_core::form_starter::named(name).ok_or_else(|| format!("no form {name}"))?;
             changes.extend(seized_core::form::store_copy(doc, form)?);
@@ -361,6 +361,8 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
             .commit("Master data", changes)
             .map_err(|e| e.to_string())?;
     }
+    let central = sample_parts()?;
+    let hoses = seized_core::hose::Scheme::din_20066();
     for page in &sample.pages {
         let structure: Vec<(Block, String)> = [
             (Block::FunctionDesignation, &page.function),
@@ -372,7 +374,7 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
         .collect();
         let id = s.create_page_in(
             &page.name,
-            PageType::SchematicMultiLine,
+            PageType::from_key(&page.page).ok_or_else(|| format!("no page type {}", page.page))?,
             &page.description,
             &structure,
         )?;
@@ -387,10 +389,14 @@ fn draw_sample(s: &mut AppState, dir: &Path, sample: &Sample) -> Result<(), Stri
             };
             draw(s, id, &d)?;
         }
+        let completion = s.completion();
+        let p = s.project.as_mut().ok_or("no project is open")?;
+        for h in &page.hoses {
+            h.draw(&mut p.session, id, &hoses, &central, &completion)?;
+        }
     }
     let completion = s.completion();
     let p = s.project.as_mut().ok_or("no project is open")?;
-    let central = sample_parts()?;
     let changes = seized_core::sample_parts::assign(&p.session.doc, &central, &completion)?;
     p.session
         .commit("Parts", changes)
@@ -474,6 +480,67 @@ mod tests {
             failed.extend(messages.iter().map(|m| format!("{}: {m}", sample.name)));
         }
         assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    #[test]
+    fn the_hydraulic_sample_reports_complete_hose_lines() {
+        // T14.21: the sample's hose lines have all the configurator sets, and the conduit and
+        // line plan lists them with it.
+        use seized_core::{cable, hose, report, report_connections, value::Value};
+        let tmp = tempfile::tempdir().unwrap();
+        let sample = dc::samples()
+            .iter()
+            .find(|s| s.name == "Hydraulics")
+            .unwrap();
+        let mut s = test_state(tmp.path());
+        draw_sample(&mut s, tmp.path(), sample).unwrap();
+        let completion = s.completion();
+        let doc = &s.session().unwrap().doc;
+        let lines: Vec<ObjectId> = doc
+            .of_class(seized_core::function::CLASS)
+            .filter(|o| hose::is_hose_line(o))
+            .map(|o| o.id)
+            .collect();
+        let drawn: usize = sample.pages.iter().map(|p| p.hoses.len()).sum();
+        assert_eq!(lines.len(), drawn);
+        let scheme = hose::Scheme::din_20066();
+        for row in hose::read(doc, &lines, &completion) {
+            assert!(row.pressure.is_some() && row.date.is_some(), "{row:?}");
+            let line = row.function.unwrap();
+            let code = hose::type_code(&row, &scheme).unwrap();
+            let parts = seized_core::part_reference::rows(doc, line);
+            assert_eq!(parts.len(), 4, "{}", row.full_dt);
+            assert_eq!(parts[3].number, code);
+            let part = seized_core::part_reference::stored(doc, &code, "");
+            assert!(part.is_some(), "{code} is a part of the project");
+        }
+        let format = seized_core::value::DisplayFormat::from_settings(&s.settings, Lang::new("en"));
+        let ctx = seized_core::derived::Context::new(doc, &s.settings, format);
+        let plan = report_connections::CONDUIT_LINE_PLAN;
+        let records = report::records(
+            &ctx,
+            plan,
+            &report::RecordSettings::default(),
+            &seized_core::form::Form::new("f", plan),
+        );
+        let reported: std::collections::BTreeSet<ObjectId> = records
+            .iter()
+            .flat_map(|r| r.record.objects.get("conduit_line").into_iter().flatten())
+            .map(|o| o.id)
+            .collect();
+        assert_eq!(reported, lines.iter().copied().collect());
+        for id in lines {
+            let o = doc.get(id).unwrap();
+            for key in [
+                cable::TYPE_KEY,
+                cable::CROSS_SECTION_KEY,
+                hose::IDENTIFICATION_KEY,
+                hose::TORSION_KEY,
+            ] {
+                assert!(!o.text(key).is_empty(), "{key}");
+            }
+            assert!(o.get(hose::LENGTH_KEY).and_then(Value::as_dec) > Some(0.0));
+        }
     }
 
     #[test]

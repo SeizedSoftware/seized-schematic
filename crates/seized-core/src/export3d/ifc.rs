@@ -123,7 +123,7 @@ impl Source {
     fn of<'a>(self, doc: &'a Document, o: &'a Object) -> Option<&'a Object> {
         match self {
             Source::Function => Some(o),
-            Source::Part => crate::drilling::part_of(doc, o),
+            Source::Part => crate::placement3d::part_of(doc, o),
         }
     }
 }
