@@ -18,6 +18,12 @@ format could be upgraded in a file but not on a server. The integrity check look
   change nothing in what is stored.
 * **Test and list.** The dialog tests the connection, shows the server's version and lists the databases the login may
   open. SQL Server 2017 (version 14) is the oldest supported; Azure SQL reports version 12 and is taken by its edition.
+* **Part selection may have a database of its own** (PART-003): a file or a server, with settings below
+  `user.parts.selection` and a password of the session that parts management does not share. Delivered, both use one
+  database. The database in use (`AppState::parts`) is part selection's, and with it that of everything the project does
+  with parts, so a placed part and its later synchronization agree. The parts editor, the dialogs it opens and the
+  actions of parts management exchange it for theirs while they run (`parts_use.rs`). Cloud databases and library
+  collections stay sources of parts management.
 * **Three states of a parts database's format:** current, older, newer. An older one opens read-only and is offered an
   upgrade. A newer one opens read-only and says so. This is also the answer to which program can open an upgraded database:
   every earlier one, for reading.

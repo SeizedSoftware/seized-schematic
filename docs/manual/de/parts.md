@@ -29,6 +29,12 @@ Ein Artikel kann Varianten mit derselben Artikelnummer haben. Ein Gehäuse kann 
 
 {cmd:tools.sql_server} verbindet mit einer SQL-Server-Datenbank oder legt eine an. Der Server ist SQL Server 2017 oder neuer, oder Azure SQL. Geben Sie seinen Namen ein, mit Port oder Instanz, wenn er sie hat. **Auswählen…** neben der Datenbank listet die auf, die Ihre Anmeldung öffnen darf. Bei einer Datenbank auf dem Server arbeitet das Programm mit einer lokalen Kopie und fragt, wenn sich beide Seiten geändert haben.
 
+Artikel werden aus derselben Datenbank ausgewählt, solange Sie unter **Artikelauswahl** keine andere festlegen, zum Beispiel eine Datenbank freigegebener Artikel, während Sie neue in der Artikelverwaltung vorbereiten:
+
+* Eine Datei unter **Eigene Datei**, übernommen mit **Verwenden**.
+* **Eigene SQL-Server-Datenbank…** hat einen eigenen Server, eine eigene Anmeldung und eine eigene Datenbank.
+* **Datenbank der Artikelverwaltung verwenden** kehrt zu einer Datenbank für beides zurück.
+
 <a id="database-format"></a>
 ### Eine Datenbank einer älteren Version aktualisieren
 

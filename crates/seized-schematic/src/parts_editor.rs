@@ -515,6 +515,10 @@ impl AppState {
 
     /// Opens the parts editor on the central parts database (PART-004).
     pub fn open_parts_editor(&mut self) -> Result<(), String> {
+        self.in_parts_management(Self::open_managed_parts)
+    }
+
+    fn open_managed_parts(&mut self) -> Result<(), String> {
         if self.parts.is_none() && self.parts_server_incomplete() {
             // PART-003: a server login's password is asked for again after a restart.
             self.dialog = Some(crate::state::Dialog::SqlServer(self.sql_server_dialog()));
@@ -550,6 +554,10 @@ impl AppState {
     /// The answer to the upgrade question (NEWS-001): Yes upgrades the database, keeping a
     /// back-up of the old file, and opens it for editing; No opens it for viewing only.
     pub fn answer_parts_upgrade(&mut self, upgrade: bool) -> Result<(), String> {
+        self.in_parts_management(|s| s.upgrade_managed_parts(upgrade))
+    }
+
+    fn upgrade_managed_parts(&mut self, upgrade: bool) -> Result<(), String> {
         self.parts_upgrade_prompt = false;
         if upgrade {
             let backup = self.upgrade_parts_database()?;
@@ -1393,10 +1401,10 @@ impl PartsEditor {
     }
 }
 
-/// The parts editor window (PART-004).
-pub fn show(state: &mut AppState, ctx: &egui::Context) {
+/// The parts editor window (PART-004). Returns whether it closed.
+pub fn show(state: &mut AppState, ctx: &egui::Context) -> bool {
     let Some(mut ed) = state.parts_editor.take() else {
-        return;
+        return false;
     };
     let i = state.i18n.clone();
     let mut open = true;
@@ -1466,10 +1474,16 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     };
     if open && !close {
         state.parts_editor = Some(ed);
-        return;
+        return false;
     }
     state.unmark_parts_editing();
-    if !ed.choosing && state.dialog.is_none() && state.session().is_some() {
+    state.close_selection_parts();
+    !ed.choosing
+}
+
+/// After the parts editor closed: what its changes mean for the open project.
+pub fn offer_sync(state: &mut AppState) {
+    if state.dialog.is_none() && state.session().is_some() {
         // FUN-034, FUN-045: after editing parts, synchronizing is offered when the database
         // now holds newer parts than the project.
         let newer = state.parts_sync_rows().is_ok_and(|rows| {

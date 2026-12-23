@@ -11,6 +11,18 @@ use crate::i18n::I18n;
 use crate::parts_ui::{DATABASE_SETTING, SOURCE_FILE, SOURCE_SERVER, SOURCE_SETTING};
 use crate::state::AppState;
 
+/// What the SQL Server dialog's database is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Use {
+    /// The parts database; from there also the dictionary.
+    #[default]
+    Parts,
+    /// Part selection's own database (PART-003).
+    Selection,
+    /// The dictionary: opened from the Dictionary dialog, which comes back afterwards.
+    Dictionary,
+}
+
 /// The SQL Server dialog: the connection as edited, and what it reported last.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SqlServerDialog {
@@ -19,8 +31,8 @@ pub struct SqlServerDialog {
     pub name: String,
     /// The server's databases, once asked for (PART-003).
     pub databases: Vec<String>,
-    /// Opened from the Dictionary dialog, which comes back when this one closes.
-    pub for_dictionary: bool,
+    /// What the database is for.
+    pub use_for: Use,
     /// What the last command reported.
     pub message: Option<Result<String, String>>,
 }
@@ -85,8 +97,17 @@ impl AppState {
             server: self.sql_server(),
             name: "Parts".into(),
             databases: Vec::new(),
-            for_dictionary: false,
+            use_for: Use::Parts,
             message: None,
+        }
+    }
+
+    /// The same for part selection's own database (PART-003).
+    pub fn selection_server_dialog(&self) -> SqlServerDialog {
+        SqlServerDialog {
+            server: self.selection_server(),
+            use_for: Use::Selection,
+            ..self.sql_server_dialog()
         }
     }
 
@@ -94,7 +115,7 @@ impl AppState {
     pub fn dictionary_server_dialog(&self) -> SqlServerDialog {
         SqlServerDialog {
             server: self.dictionary_server(),
-            for_dictionary: true,
+            use_for: Use::Dictionary,
             ..Default::default()
         }
     }
@@ -107,7 +128,7 @@ impl AppState {
         self.store_server("user.parts", server)?;
         self.sql_password = server.password.clone();
         self.sql_connection_string = server.connection_string.clone();
-        self.parts = None;
+        self.close_managed_parts();
         Ok(())
     }
 
@@ -115,7 +136,7 @@ impl AppState {
     pub fn use_parts_file(&mut self, path: &str) -> Result<(), String> {
         self.set_setting(SOURCE_SETTING, Value::Text(SOURCE_FILE.into()))?;
         self.set_setting(DATABASE_SETTING, Value::Text(path.to_string()))?;
-        self.parts = None;
+        self.close_managed_parts();
         Ok(())
     }
 
@@ -299,7 +320,7 @@ pub fn dialog_ui(
     if let Some(m) = connection_fields(ui, i, &mut d.server, &mut d.databases) {
         d.message = Some(m);
     }
-    if !d.for_dictionary {
+    if d.use_for != Use::Dictionary {
         ui.horizontal(|ui| {
             let l = ui.label(i.tr("Name of a new parts database"));
             ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
@@ -309,7 +330,7 @@ pub fn dialog_ui(
         if ui.button(i.tr("Test connection")).clicked() {
             d.message = Some(test_connection(i, &d.server));
         }
-        if !d.for_dictionary && ui.button(i.tr("Create parts database")).clicked() {
+        if d.use_for != Use::Dictionary && ui.button(i.tr("Create parts database")).clicked() {
             d.message = Some(
                 d.server
                     .create(Kind::Parts, d.name.trim())
@@ -344,7 +365,7 @@ pub fn dialog_ui(
             Ok(()) => close = true,
             Err(e) => d.message = Some(Err(e)),
         };
-        if !d.for_dictionary
+        if d.use_for == Use::Parts
             && ui
                 .button(i.tr("Use as parts database"))
                 .on_hover_text(i.tr("The parts come from this database from now on"))
@@ -352,16 +373,27 @@ pub fn dialog_ui(
         {
             done(state.use_sql_server_parts(&d.server));
         }
-        if ui
-            .button(i.tr("Use as dictionary"))
-            .on_hover_text(i.tr("Translation uses this database from now on"))
-            .clicked()
+        if d.use_for == Use::Selection
+            && ui
+                .button(i.tr("Use for part selection"))
+                .on_hover_text(
+                    i.tr("Parts are selected from this database; parts management keeps its own"),
+                )
+                .clicked()
+        {
+            done(state.select_from_server(&d.server));
+        }
+        if d.use_for != Use::Selection
+            && ui
+                .button(i.tr("Use as dictionary"))
+                .on_hover_text(i.tr("Translation uses this database from now on"))
+                .clicked()
         {
             done(state.use_dictionary_server(&d.server));
         }
         close |= ui.button(i.tr("Close")).clicked();
     });
-    if close && d.for_dictionary {
+    if close && d.use_for == Use::Dictionary {
         state.ask_dictionary();
     }
     close

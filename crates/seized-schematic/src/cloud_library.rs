@@ -146,7 +146,7 @@ impl AppState {
         })?;
         std::fs::create_dir_all(self.parts_library_dir()).map_err(|e| e.to_string())?;
         self.parts_editor = None;
-        self.parts = None;
+        self.close_managed_parts();
         build(&self.library_copy(id), &collection.name, &parts)?;
         Ok(parts.len())
     }
@@ -177,7 +177,7 @@ impl AppState {
     pub fn delete_local_library_data(&mut self) -> Result<(), String> {
         let id = self.library_collection();
         self.parts_editor = None;
-        self.parts = None;
+        self.close_managed_parts();
         if let Some(id) = id {
             let _ = std::fs::remove_file(self.library_copy(&id));
         }

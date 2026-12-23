@@ -125,6 +125,23 @@ impl AppState {
     }
 
     fn run_automation_on(&mut self, path: &Path, steps: &[Step]) -> RunReport {
+        // NEWS-022: a project of an older version opens only once it is imported.
+        if let Some(step) = steps.iter().find(|s| s.entry == au::IMPORT_ENTRY) {
+            let result = step.context(true).and_then(|(action, params)| {
+                let mut c: ActionContext = params.into_iter().collect();
+                c.set("Project", path.display().to_string());
+                self.run_action(Some(Channel::Script), action, &mut c)
+                    .map_err(|e| e.to_string())
+            });
+            if let Err(e) = result {
+                let text = format!("{}: {e}", path.display());
+                self.log_message(modules::AUTOMATION, 2, Severity::Error, &text, None);
+                return RunReport {
+                    steps: 1,
+                    failed: 1,
+                };
+            }
+        }
         let opened = match self.resolve_project(
             Some(&path.display().to_string()),
             seized_store::project_file::OpenMode::Default,
@@ -749,6 +766,43 @@ mod tests {
             }
         );
         assert!(dest.is_dir(), "the backup after the failed check was made");
+    }
+
+    #[test]
+    fn projects_of_an_older_version_are_imported_by_the_shipped_scheme() {
+        // NEWS-022: many projects at once from project management.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let folder = tmp.path().join("projects");
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in ["A", "B"] {
+            s.create_project(&folder, name).unwrap();
+            s.close_project();
+        }
+        let projects = crate::maintenance_actions::projects_in(&folder).unwrap();
+        for p in &projects {
+            let db = seized_store::project_file::db_path_of(p).unwrap();
+            seized_store::downgrade(&db, 1).unwrap();
+        }
+        let older = |projects: &[PathBuf]| {
+            projects
+                .iter()
+                .filter(|p| AppState::project_needs_upgrade(p).unwrap())
+                .count()
+        };
+        // Any other scheme leaves them as they are: nothing is upgraded unasked.
+        s.save_automation_scheme("Compress", &[step("project.compress", &[])])
+            .unwrap();
+        let report = s.run_automation_on_projects("Compress", &projects).unwrap();
+        assert_eq!((report.failed, older(&projects)), (2, 2));
+        let report = s
+            .run_automation_on_projects(au::IMPORT_SCHEME, &projects)
+            .unwrap();
+        assert_eq!((report.failed, older(&projects)), (0, 0));
+        for name in ["A", "B"] {
+            assert!(folder.join(format!("{name}.schema1.sschbak")).is_file());
+        }
+        assert!(s.project.is_none(), "closed again");
     }
 
     #[test]

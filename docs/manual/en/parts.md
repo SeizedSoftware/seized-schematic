@@ -30,6 +30,12 @@ A part can have variants with the same part number. For example, one enclosure c
 
 {cmd:tools.sql_server} connects to an SQL Server database or creates one. The server is SQL Server 2017 or newer, or Azure SQL. Type its name, with the port or the instance where it has one. **Choose…** beside the database lists those your login may open. With a database on the server, the program works on a local copy and asks when both sides have changed.
 
+Parts are selected from the same database unless you choose another under **Part selection**, for example a database of released parts while you prepare new ones in parts management:
+
+* A file under **Own file**, taken with **Use**.
+* **Own SQL Server database…** has its own server, sign-in and database.
+* **Use the database of parts management** goes back to one database for both.
+
 <a id="database-format"></a>
 ### Upgrade a database of an older version
 
