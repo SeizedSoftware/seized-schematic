@@ -133,12 +133,27 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 <a id="route-wires"></a>
 ### Die Drähte in 3D verlegen
 
-1. Platzieren Sie Kanäle, und Verlegewege dort, wo Drähte außerhalb von Kanälen laufen.
+1. Platzieren Sie Kanäle. Wo Drähte außerhalb von Kanälen laufen, zeichnen Sie Wege mit {cmd:view3d.routing_path}: Jeder Klick setzt den letzten Weg fort, bis Sie Esc drücken, und die Enden von Kanälen und Wegen fangen den Klick.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
 4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
 
-Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand.
+Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
+
+{cmd:view3d.routing_path_properties} gibt einem Weg eine eigene Länge, etwa für den Spielraum an einer Tür.
+
+<a id="connection-points"></a>
+### Festlegen, wo Drähte ein Gerät verlassen
+
+Die Anschlüsse kommen vom Artikel. So ändern Sie sie an einem platzierten Gerät:
+
+1. Wählen Sie über der Ansicht {cmd:view3d.connection_point} im Menü **Verlegung**.
+2. Klicken Sie die Fläche an, aus der die Drähte kommen, dann die Stelle des Anschlusses. **Bezeichnung** benennt ihn. Bleibt sie leer, erhält er die nächste freie.
+3. {cmd:view3d.connection_point_direction} richtet einen Anschluss oder alle Anschlüsse eines Geräts nach einer angeklickten Fläche aus.
+
+Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf. **Status** vergleicht jeden mit dem Artikel. **Lokales Anschlussbild** sagt, dass das Gerät eigene Anschlüsse hat. Nehmen Sie den Haken weg, um zu denen des Artikels zurückzukehren. **Anschlussbild anpassen** fügt die Anschlüsse hinzu, die das Gerät im Schaltplan hat.
+
+**Anschlussbild generieren** im Kontextmenü des Objekts im Navigator schreibt die Anschlüsse als neues Anschlussbild in die Artikeldatenbank. Benennen Sie es dort um und ordnen Sie es Artikeln zu.
 
 <a id="model-views"></a>
 ### Zeichnungen aus dem 3D-Aufbau machen
@@ -181,6 +196,7 @@ Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
 | Befehl | Zeigt |
 |---|---|
 | {cmd:view.mounting_aids} | Montageflächen, Punkte und Griffpunkte |
-| {cmd:view.connection_points_3d} | Anschlüsse mit ihrer Richtung |
+| {cmd:view.connection_points_3d} | Anschlüsse mit ihren Bezeichnungen, an durchscheinenden Geräten |
+| {cmd:view.connection_directions_3d} | die Richtung, in der Drähte jeden Anschluss verlassen |
 | {cmd:view.routing_network_3d} | die Wege, die Drähte nehmen können |
 | {cmd:view.drilling_view_3d} | Bohrungen und Ausbrüche |
