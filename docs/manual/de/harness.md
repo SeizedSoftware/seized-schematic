@@ -113,6 +113,19 @@ Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorhe
 
 Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.
 
+<a id="harness-window2d"></a>
+### Ein Teil im 2D-Fenster zeichnen
+
+**2D-Fenster** oben auf der Seite des Teils zeigt die Zeichnungen, die in Nagelbrettern und Kabelzeichnungen für das Teil stehen. Ein Teil kann mehrere haben; die Schaltflächen mit Plus und Minus neben ihren Namen fügen eine hinzu oder entfernen eine. Links steht der Baum, rechts stehen die Befehle und die Eigenschaften der Auswahl.
+
+1. Wählen Sie eine Form, zum Beispiel **Rechteck**, und klicken Sie ihre Punkte an. Sie können die Werte auch in der Leiste unter der Zeichnung eingeben. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste ebenso, Esc verlässt den Befehl.
+2. Ziehen Sie ein Objekt, um es zu verschieben, oder eines seiner kleinen Quadrate, um seine Form zu ändern. **Drehen** unter der Zeichnung zeigt einen Ring; mit Strg dreht er in Schritten von 15°.
+3. **Anmerkung** setzt eine Notiz mit einer Linie zu einem Punkt. Beginnt die Linie an einer Ecke, folgt sie dieser Ecke.
+4. **Tabelle…** fragt zuerst nach den Zellen, dann nach zwei Ecken. Die Zellen können aus einer Textdatei oder einer XML-Datei kommen. Ein Doppelklick auf die Tabelle öffnet ihre Einstellungen wieder.
+5. **Zeichnung importieren** liest eine DXF- oder DWG-Datei; klicken Sie die Stelle für ihre linke untere Ecke an.
+
+**Symbolableitung** erzeugt die Zeichnung aus dem 3D-Fenster. Rückgängig und Wiederholen wirken auf das Teil, solange sein Fenster offen ist.
+
 <a id="harness-library-search"></a>
 ### Teile in der Bibliothek finden
 

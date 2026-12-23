@@ -95,7 +95,7 @@ A drawing changes when you choose the configuration in its nailboard window and 
 {cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Choose the columns and their order, then **Export**. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
 
 <a id="harness-library"></a>
-<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart; #harness_window2d -->
+<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart -->
 ### Maintain the harness library
 
 1. {cmd:harness.library_new} creates a library, {cmd:harness.library_open} opens one.
@@ -122,6 +122,20 @@ A library from an older version is upgraded when you open it. A backup is made f
 4. Place the pins, the handles and the leading paths. **Pin mapping** connects the pins of an assembly with the pins of the parts inside it.
 
 Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.
+
+<a id="harness-window2d"></a>
+<!-- help: #harness_table_settings -->
+### Draw a part in the 2D window
+
+**2D windows** at the top of the part's page shows the drawings that stand for the part in nailboards and cable drawings. A part can have several; the plus and minus buttons beside their names add and remove one. The tree is on the left, the commands and the properties of the selection are on the right.
+
+1. Choose a shape, for example **Rectangle**, and click its points. You can also type the values in the bar below the drawing. The right mouse button ends a chain of points, Space finishes it too, Esc leaves the command.
+2. Drag an object to move it, or one of its small squares to change its shape. **Rotate** below the drawing shows a ring; with Ctrl it turns in steps of 15°.
+3. **Annotation** puts a note with a line to a point. When the line starts at a corner, it follows that corner.
+4. **Table…** asks for the cells first, then for two corners. The cells can come from a text file or an XML file. A double click on the table opens its settings again.
+5. **Import drawing** reads a DXF or DWG file; click where its lower left corner goes.
+
+**Symbol derivation** makes the drawing from the 3D window. Undo and Redo work on the part while its window is open.
 
 <a id="harness-library-search"></a>
 ### Find parts in the library
