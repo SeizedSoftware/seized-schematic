@@ -1446,7 +1446,7 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use seized_core::cloud::Transport;
+    use seized_core::cloud::{JobInfo, Transport};
 
     /// A server with its state and the administrator's token.
     fn server(dir: &Path) -> (InProcess, AppState, String) {
@@ -1470,5 +1470,41 @@ mod tests {
         }));
         assert!(broken.is_err());
         assert_eq!(server.send("GET", "/me", &token, None).unwrap().0, 200);
+    }
+
+    /// The administration page keeps the administrator's token for the session on the origin
+    /// the worker's page is served from.
+    #[test]
+    fn a_workers_status_page_runs_on_an_origin_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, _, token) = server(tmp.path());
+        let post = |path: &str, body: serde_json::Value| {
+            let (status, answer) = server
+                .send("POST", path, &token, Some(body.to_string().into_bytes()))
+                .unwrap();
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+            answer
+        };
+        let worker = serde_json::json!({"alias": "w", "slots": 1, "definitions": [{
+            "file": "any.jmx", "name": "any", "priority": "",
+            "status_page": "<script>send(sessionStorage)</script>",
+        }]});
+        post("/jobs/workers", worker);
+        let job = post("/jobs/request/any.jmx", serde_json::json!({}));
+        let job: JobInfo = serde_json::from_slice(&job).unwrap();
+        let request = axum::http::Request::builder()
+            .uri(format!("/jobs/status/{}", job.id))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let page = server.rt.block_on(server.call(request)).unwrap();
+        assert_eq!(page.status(), 200);
+        let policy = page
+            .headers()
+            .get(axum::http::header::CONTENT_SECURITY_POLICY)
+            .expect("a content security policy")
+            .to_str()
+            .unwrap();
+        assert!(policy.starts_with("sandbox "), "{policy}");
+        assert!(!policy.contains("allow-same-origin"), "{policy}");
     }
 }

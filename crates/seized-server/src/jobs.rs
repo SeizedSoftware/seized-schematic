@@ -625,11 +625,16 @@ fn status_html(j: &JobInfo) -> Html<String> {
     ))
 }
 
+/// Gives a definition's own status page an origin of its own: its scripts run, but cannot read
+/// the token the administration page keeps for the session on the server's (ADR-0311).
+const CUSTOM_PAGE_POLICY: &str = "sandbox allow-scripts allow-forms allow-popups \
+                                  allow-popups-to-escape-sandbox allow-modals allow-downloads";
+
 /// `GET /jobs/status/{id}`: the progress page; the job's id is the key to it.
 pub(crate) async fn status_page(
     State(s): State<AppState>,
     UrlPath(id): UrlPath<String>,
-) -> Result<Html<String>, ApiError> {
+) -> Result<Response, ApiError> {
     anonymous(s, move |c| {
         let j = job(c, None, &id)?;
         let org: String = c
@@ -644,8 +649,12 @@ pub(crate) async fn status_page(
             .ok()
             .and_then(|(_, d)| d.status_page);
         Ok(match template {
-            Some(t) => custom_status_html(&t, &j),
-            None => status_html(&j),
+            Some(t) => (
+                [(header::CONTENT_SECURITY_POLICY, CUSTOM_PAGE_POLICY)],
+                custom_status_html(&t, &j),
+            )
+                .into_response(),
+            None => status_html(&j).into_response(),
         })
     })
     .await

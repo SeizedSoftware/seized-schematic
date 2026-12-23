@@ -100,7 +100,8 @@ be public, and keep the server behind the reverse proxy.
 * A worker that falls silent loses its running jobs: they are queued again and start from their first step.
 * A definition can have its own status page: `<custom><statusPage value="pages/status.html"/></custom>` before the
   actions, relative to the repository folder. In it, `{{id}}`, `{{name}}`, `{{state}}`, `{{message}}`,
-  `{{downloads}}` and `{{result}}` are replaced.
+  `{{downloads}}` and `{{result}}` are replaced. Its scripts run apart from the server's own pages (a sandbox): they
+  cannot fetch from the server or keep anything in the browser, so reload the page for a new state.
 * A worker submits a job for each file arriving in the incoming folder of a definition with a file trigger.
 * `--repository DIR` on a worker is the base of the definitions' relative folders, models and status pages; with a
   share, every worker resolves the same paths.
