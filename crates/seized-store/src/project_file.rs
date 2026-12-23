@@ -179,6 +179,8 @@ pub enum ProjectError {
     NotFound(PathBuf),
     InvalidName(String),
     BadProjectFile(String),
+    /// What was asked for cannot be done with the project's content; the message says why.
+    Refused(String),
     /// Opened elsewhere in a conflicting mode; holder details when known.
     Locked(Option<LockInfo>),
     NotOpenable(ProjectState),
@@ -195,6 +197,7 @@ impl std::fmt::Display for ProjectError {
             ProjectError::NotFound(p) => write!(f, "project not found: {}", p.display()),
             ProjectError::InvalidName(n) => write!(f, "'{n}' is not a valid project name"),
             ProjectError::BadProjectFile(e) => write!(f, "invalid project file: {e}"),
+            ProjectError::Refused(e) => f.write_str(e),
             ProjectError::Locked(Some(l)) => write!(
                 f,
                 "the project is open exclusively by {} on {}",
@@ -702,6 +705,29 @@ pub(crate) fn hold_closed(path: &Path) -> Result<Option<fs::File>> {
         return Err(ProjectError::Locked(None));
     }
     Ok(guard)
+}
+
+/// Makes room for a new project `name` in `dir`: one that is there is moved to the trash
+/// with `overwrite`, never while anyone has it open, and refused otherwise.
+pub fn make_room(dir: &Path, name: &str, overwrite: bool, env: &dyn Environment) -> Result<()> {
+    let path = dir.join(format!("{name}.{PROJECT_EXT}"));
+    let data = data_dir_of(&path);
+    if !path.exists() && !data.exists() {
+        return Ok(());
+    }
+    if !overwrite {
+        return Err(ProjectError::Exists(path));
+    }
+    if path.exists() {
+        // Checked before anything is touched; released before the folder moves (a folder
+        // with an open file in it cannot move on every platform).
+        drop(hold_closed(&path)?);
+        env.trash(&path)?;
+    }
+    if data.exists() {
+        env.trash(&data)?;
+    }
+    Ok(())
 }
 
 /// Puts a closed project at `<dir>/<new_name>.ssch` with its data folder next to it.

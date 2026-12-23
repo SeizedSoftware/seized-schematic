@@ -8,7 +8,7 @@ use seized_core::page::PageType;
 use seized_core::translation as tr;
 use seized_core::value::Value;
 
-use crate::dictionary_ui::{Scope, language_select};
+use crate::dictionary_ui::{Scope, language_label, language_select};
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
 
@@ -138,7 +138,7 @@ impl AppState {
         };
         self.dialog = Some(Dialog::TranslationSettings(SettingsDialog {
             languages: self.translation_languages(),
-            add: crate::dictionary_ui::LANGUAGES[0].into(),
+            add: String::new(),
             excluded_page_types: set(tr::EXCLUDED_PAGE_TYPES_SETTING),
             class: seized_core::props::class::PAGE.into(),
             excluded_properties: set(tr::EXCLUDED_PROPERTIES_SETTING),
@@ -162,6 +162,29 @@ impl AppState {
     }
 }
 
+/// The changes making `excluded` the fragments of text `key`, `slot` of `objs` that are not
+/// translated (TRN-004).
+fn exclusion_changes(
+    session: &seized_core::command::Session,
+    objs: &[seized_core::object::ObjectId],
+    key: &str,
+    slot: u16,
+    excluded: &[String],
+) -> Vec<seized_core::command::Change> {
+    use seized_core::dictionary as dict;
+    objs.iter()
+        .filter_map(|id| session.doc.get(*id))
+        .map(|o| (o, dict::fragments_value(o, key, slot, excluded)))
+        .filter(|(o, v)| o.get(dict::EXCLUDED_FRAGMENTS_KEY) != v.as_ref())
+        .map(|(o, value)| seized_core::command::Change::SetProp {
+            id: o.id,
+            key: dict::EXCLUDED_FRAGMENTS_KEY.into(),
+            slot: 0,
+            value,
+        })
+        .collect()
+}
+
 /// Multilingual input / Translate of a property value (TRN-016, TRN-027, TRN-028).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultilingualDialog {
@@ -170,7 +193,55 @@ pub struct MultilingualDialog {
     pub key: String,
     pub slot: u16,
     pub content: seized_core::value::MlText,
+    /// The parts of the text excluded from translation (TRN-004).
+    pub excluded: Vec<String>,
     pub error: Option<String>,
+}
+
+/// The pop-up item of a multilingual field that keeps its marked text out of translation, or
+/// lets it in again (TRN-004); whether it was clicked.
+pub fn exclude_item(ui: &mut egui::Ui, i: &I18n, marked: &str, excluded: &[String]) -> bool {
+    let label = if excluded.iter().any(|f| f == marked) {
+        "Translate the marked text again"
+    } else {
+        "Exclude the marked text from translation"
+    };
+    ui.add_enabled(!marked.trim().is_empty(), egui::Button::new(i.tr(label)))
+        .clicked()
+}
+
+/// Puts `marked` among the excluded fragments, or takes it out.
+pub fn toggle_excluded(excluded: &mut Vec<String>, marked: &str) {
+    match excluded.iter().position(|f| f == marked) {
+        Some(n) => {
+            excluded.remove(n);
+        }
+        None => excluded.push(marked.to_string()),
+    }
+}
+
+/// The excluded fragments of a text (TRN-004), each with a button that takes it out; nothing
+/// when there are none.
+pub fn excluded_ui(ui: &mut egui::Ui, i: &I18n, excluded: &mut Vec<String>) {
+    if excluded.is_empty() {
+        return;
+    }
+    let mut out = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(i.tr("Excluded from translation:"));
+        for (n, f) in excluded.iter().enumerate() {
+            if ui
+                .small_button(format!("{f}  ×"))
+                .on_hover_text(i.tr("Translate the marked text again"))
+                .clicked()
+            {
+                out = Some(n);
+            }
+        }
+    });
+    if let Some(n) = out {
+        excluded.remove(n);
+    }
 }
 
 impl AppState {
@@ -214,10 +285,10 @@ impl AppState {
         let session = self.grid_session(src).ok_or("nothing is open")?;
         match a {
             crate::property_panel::TextAction::Input => {
-                let content = objs
-                    .first()
-                    .and_then(|id| session.doc.get(*id))
-                    .map(value)
+                let first = objs.first().and_then(|id| session.doc.get(*id));
+                let content = first.map(value).unwrap_or_default();
+                let excluded = first
+                    .map(|o| seized_core::dictionary::fragments(o, key, slot))
                     .unwrap_or_default();
                 self.dialog = Some(Dialog::Multilingual(MultilingualDialog {
                     src,
@@ -225,9 +296,21 @@ impl AppState {
                     key: key.to_string(),
                     slot,
                     content,
+                    excluded,
                     error: None,
                 }));
                 Ok(())
+            }
+            crate::property_panel::TextAction::Exclude(marked) => {
+                // The first object says whether the item excludes or includes again.
+                let mut excluded = objs
+                    .first()
+                    .and_then(|id| session.doc.get(*id))
+                    .map(|o| seized_core::dictionary::fragments(o, key, slot))
+                    .unwrap_or_default();
+                toggle_excluded(&mut excluded, &marked);
+                let changes = exclusion_changes(session, objs, key, slot, &excluded);
+                self.commit_grid(src, "Exclude from translation", changes)
             }
             crate::property_panel::TextAction::Remove => {
                 let (source, _) = self.grid_languages(src);
@@ -280,7 +363,7 @@ impl AppState {
     /// translations apply once).
     pub fn store_multilingual_value(&mut self, d: &MultilingualDialog) -> Result<(), String> {
         let value = (!d.content.is_empty()).then(|| Value::MlText(d.content.clone()));
-        let changes = d
+        let mut changes: Vec<_> = d
             .objs
             .iter()
             .map(|id| seized_core::command::Change::SetProp {
@@ -290,6 +373,13 @@ impl AppState {
                 value: value.clone(),
             })
             .collect();
+        // What the text no longer holds is not excluded any more.
+        let mut excluded = d.excluded.clone();
+        excluded.retain(|f| d.content.0.values().any(|t| t.contains(f.as_str())));
+        let session = self.grid_session(d.src).ok_or("nothing is open")?;
+        changes.extend(exclusion_changes(
+            session, &d.objs, &d.key, d.slot, &excluded,
+        ));
         self.commit_grid(d.src, "Multilingual input", changes)
     }
 }
@@ -302,7 +392,15 @@ pub fn multilingual_ui(
     d: &mut MultilingualDialog,
 ) -> bool {
     let (source, langs) = state.grid_languages(d.src);
-    multilingual_panel(state, ui, i, &source, &langs, &mut d.content);
+    multilingual_panel(
+        state,
+        ui,
+        i,
+        &source,
+        &langs,
+        &mut d.content,
+        &mut d.excluded,
+    );
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "OK") {
         Some(true) => match state.store_multilingual_value(d) {
@@ -347,14 +445,16 @@ impl AppState {
             .collect())
     }
 
-    /// Adds a keyword with the texts of `content` (TRN-028: the Dictionary button). Nothing
-    /// is saved when a keyword with the source text exists; returns whether one was added.
+    /// Adds a keyword with the texts of `content` (TRN-028: the Dictionary button), its
+    /// `excluded` parts as placeholders (TRN-004). Nothing is saved when a keyword with the source text exists; returns whether one was added.
     pub fn add_keyword_from(
         &mut self,
         content: &seized_core::value::MlText,
+        excluded: &[String],
         source: &seized_core::value::Lang,
     ) -> Result<bool, String> {
-        let text = content.get_exact(source).unwrap_or("").trim().to_string();
+        let keyword = |t: &str| seized_core::dictionary::with_placeholders(t.trim(), excluded);
+        let text = keyword(content.get_exact(source).unwrap_or(""));
         if text.is_empty() {
             return Err("Enter the source-language text".into());
         }
@@ -374,7 +474,7 @@ impl AppState {
                 .0
                 .iter()
                 .filter(|(l, t)| languages.contains(&l.0) && !t.trim().is_empty())
-                .map(|(l, t)| (l.0.clone(), t.trim().to_string()))
+                .map(|(l, t)| (l.0.clone(), keyword(t)))
                 .collect(),
             ..Default::default()
         };
@@ -421,6 +521,7 @@ pub fn multilingual_panel(
     source: &seized_core::value::Lang,
     langs: &[String],
     content: &mut seized_core::value::MlText,
+    excluded: &mut Vec<String>,
 ) {
     use seized_core::value::Lang;
     let mut langs = langs.to_vec();
@@ -466,27 +567,33 @@ pub fn multilingual_panel(
         .num_columns(2)
         .show(ui, |ui| {
             for l in &langs {
-                let label = ui.label(l);
-                let mut t = content
+                let label = ui.label(language_label(i, l));
+                let before = content
                     .get_exact(&Lang::new(l.as_str()))
                     .unwrap_or("")
                     .to_string();
-                if ui
-                    .text_edit_singleline(&mut t)
-                    .labelled_by(label.id)
-                    .changed()
-                {
+                let mut t = before.clone();
+                let r = ui.text_edit_singleline(&mut t).labelled_by(label.id);
+                let marked = crate::widgets::marked_text(ui.ctx(), &r, &t);
+                crate::widgets::text_menu_with(&r, &mut t, i, |ui| {
+                    if *l == source.0 && exclude_item(ui, i, &marked, excluded) {
+                        toggle_excluded(excluded, &marked);
+                        ui.close();
+                    }
+                });
+                if t != before {
                     content.set(Lang::new(l.as_str()), t);
                 }
                 ui.end_row();
             }
         });
+    excluded_ui(ui, i, excluded);
     if ui
         .button(i.tr("Dictionary"))
         .on_hover_text(i.tr("Add the texts to the dictionary as a keyword"))
         .clicked()
     {
-        state.status = match state.add_keyword_from(content, source) {
+        state.status = match state.add_keyword_from(content, excluded, source) {
             Ok(true) => i.tr("Keyword added").to_string(),
             Ok(false) => i
                 .tr("The keyword exists; the texts were not saved")
@@ -515,7 +622,7 @@ pub fn test_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut TestDi
         .striped(true)
         .show(ui, |ui| {
             for (l, t) in &d.rows {
-                ui.label(l);
+                ui.label(language_label(i, l));
                 ui.label(t);
                 ui.end_row();
             }
@@ -571,7 +678,12 @@ pub fn translate_ui(
     ui.label(format!(
         "{} {}",
         i.tr("Translation languages:"),
-        state.translation_languages().join(", ")
+        state
+            .translation_languages()
+            .iter()
+            .map(|l| language_label(i, l))
+            .collect::<Vec<_>>()
+            .join(", ")
     ));
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "Translate") {
@@ -599,7 +711,7 @@ pub fn translate_ui(
 /// Remove translation; returns true when it closes.
 pub fn remove_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut RemoveDialog) -> bool {
     ui.label(i.tr("Languages (Ctrl-click for several)"));
-    language_select(ui, &d.languages, &mut d.chosen, false);
+    language_select(ui, i, &d.languages, &mut d.chosen, false);
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "Remove") {
         Some(true) => {
@@ -629,7 +741,7 @@ pub fn settings_ui(
     let mut remove = None;
     for l in &d.languages {
         ui.horizontal(|ui| {
-            ui.label(l);
+            ui.label(language_label(i, l));
             if *l == source {
                 ui.weak(i.tr("(source language)"));
             } else if ui.small_button(i.tr("Delete")).clicked() {
@@ -640,24 +752,15 @@ pub fn settings_ui(
     if let Some(l) = remove {
         d.languages.retain(|x| *x != l);
     }
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("translation_add_language")
-            .selected_text(&d.add)
-            .show_ui(ui, |ui| {
-                for l in crate::dictionary_ui::LANGUAGES {
-                    ui.selectable_value(&mut d.add, l.to_string(), l);
-                }
-            });
-        if ui
-            .add_enabled(
-                !d.languages.contains(&d.add),
-                egui::Button::new(i.tr("Add")),
-            )
-            .clicked()
-        {
-            d.languages.push(d.add.clone());
-        }
-    });
+    if let Some(l) = crate::dictionary_ui::add_language_ui(
+        ui,
+        i,
+        "translation_add_language",
+        &d.languages,
+        &mut d.add,
+    ) {
+        d.languages.push(l);
+    }
     ui.separator();
     ui.strong(i.tr("Translated page types"));
     ui.horizontal_wrapped(|ui| {
@@ -754,9 +857,9 @@ mod tests {
         let mut typed = MlText::single(Lang::new("en"), "Tacho");
         typed.set(Lang::new("fr"), "Tachymètre");
         typed.set(Lang::new("de"), "Tacho");
-        assert!(s.add_keyword_from(&typed, &Lang::new("en")).unwrap());
+        assert!(s.add_keyword_from(&typed, &[], &Lang::new("en")).unwrap());
         assert!(
-            !s.add_keyword_from(&typed, &Lang::new("en")).unwrap(),
+            !s.add_keyword_from(&typed, &[], &Lang::new("en")).unwrap(),
             "exists"
         );
         let rows = s.test_translation("Tacho").unwrap();

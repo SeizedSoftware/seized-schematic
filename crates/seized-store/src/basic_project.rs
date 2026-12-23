@@ -66,8 +66,8 @@ pub(crate) fn package(
     }
     let data = data_dir_of(project_path);
     // A separate read connection: an open session keeps its own.
-    ProjectDb::open(&data.join(DB_FILE), true)?.copy_to(target)?;
-    let mut package = ProjectDb::open(target, false)?;
+    ProjectDb::open_package(&data.join(DB_FILE), true)?.copy_to(target)?;
+    let mut package = ProjectDb::open_package(target, false)?;
     let mut carried = Vec::new();
     for folder in CARRIED_FOLDERS {
         let root = data.join(folder);
@@ -123,7 +123,7 @@ pub fn create_project(
 /// Reads a package written by [`package`]. Entries below [`PRIVATE_DIR`] belong to the
 /// package, not to the project, and are left out.
 pub(crate) fn read_package(path: &Path) -> Result<Source> {
-    let db = ProjectDb::open(path, true).map_err(|e| match e {
+    let db = ProjectDb::open_package(path, true).map_err(|e| match e {
         crate::StoreError::Sql(_) if !path.exists() => ProjectError::NotFound(path.into()),
         e => ProjectError::Store(e),
     })?;
@@ -136,6 +136,42 @@ pub(crate) fn read_package(path: &Path) -> Result<Source> {
         template: None,
         keep_ids: false,
     })
+}
+
+/// The project settings and schemes a basic project (or backup) offers without being
+/// installed (TRN-033: a change of standard takes structures and numbering formats from it).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BasicSettings {
+    pub settings: seized_core::settings::LayerValues,
+    /// The store text of each scheme group.
+    schemes: HashMap<String, String>,
+}
+
+impl BasicSettings {
+    pub fn read(path: &Path) -> Result<BasicSettings> {
+        let mut out = BasicSettings::default();
+        for (key, text) in read_package(path)?.settings {
+            if key == crate::project_data::SETTINGS_ROW {
+                out.settings = crate::settings_store::layer_from_toml(&text).map_err(|e| {
+                    ProjectError::BadProjectFile(format!("{}: {e}", path.display()))
+                })?;
+            } else if let Some(group) = key.strip_prefix(crate::project_data::SCHEMES_PREFIX) {
+                out.schemes.insert(group.to_string(), text);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The project's schemes of `group`.
+    pub fn schemes(
+        &self,
+        group: &str,
+    ) -> std::result::Result<Vec<seized_core::scheme::Scheme>, String> {
+        use seized_core::scheme::{SchemeOrigin, SchemeSet};
+        self.schemes.get(group).map_or(Ok(Vec::new()), |t| {
+            SchemeSet::parse_store_toml(t, SchemeOrigin::Project).map_err(|e| e.to_string())
+        })
+    }
 }
 
 /// How much of a project a copy takes (PRJ-019).
@@ -348,10 +384,10 @@ pub(crate) fn create_from(
     Ok(project)
 }
 
-/// Change of standard (TRN-031, ADR-0115): a converted copy of the project at `source` as
-/// `<dir>/<name>.ssch`. The source is only read, so it stays as it is. `basic` (a basic
-/// project package) supplies the project properties when the options do not keep the
-/// source's.
+/// Change of standard (TRN-031, ADR-0115, ADR-0263): a converted copy of the project at
+/// `source` as `<dir>/<name>.ssch`, and what the conversion left as it was. The source is only
+/// read, so it stays as it is. `basic` (a basic project package) supplies the project
+/// properties when the options do not keep the source's.
 pub fn change_standard(
     source: &Path,
     dir: &Path,
@@ -359,42 +395,47 @@ pub fn change_standard(
     basic: Option<&Path>,
     options: &seized_core::standard_change::Options,
     env: &dyn Environment,
-) -> Result<OpenProject> {
+) -> Result<(OpenProject, seized_core::standard_change::Outcome)> {
+    use crate::project_data::SETTINGS_ROW;
+    use crate::settings_store::{layer_from_toml, layer_to_toml};
+    use seized_core::settings::{Layer, Settings, SettingsRegistry};
+    use seized_core::standard_change as sc;
+    let bad = |e: String| ProjectError::BadProjectFile(format!("{}: {e}", source.display()));
     let mut src = source_of(source, false)?;
     let basic = basic.map(read_package).transpose()?;
-    seized_core::standard_change::convert(&mut src.doc, basic.as_ref().map(|b| &b.doc), options);
-    // Settings rows hold JSON values: renamed as text, written back as JSON.
-    let mut plain: Vec<(String, String)> = src
-        .settings
-        .iter()
-        .map(|(k, v)| {
-            let text = serde_json::from_str::<String>(v).unwrap_or_else(|_| v.clone());
-            (k.clone(), text)
-        })
-        .collect();
-    seized_core::standard_change::rename_settings(&mut plain, options);
-    for ((_, raw), (_, text)) in src.settings.iter_mut().zip(plain) {
-        if serde_json::from_str::<String>(raw).is_ok_and(|old| old != text) {
-            *raw = serde_json::to_string(&text).expect("a string serializes");
-        }
+    let row = src.settings.iter().position(|(k, _)| k == SETTINGS_ROW);
+    let values = row
+        .map(|k| layer_from_toml(&src.settings[k].1))
+        .transpose()
+        .map_err(bad)?
+        .unwrap_or_default();
+    let mut converted = values.clone();
+    sc::convert_settings(&mut converted, options);
+    let settings = |values| {
+        let mut s = Settings::new(SettingsRegistry::standard());
+        s.load_layer(Layer::Project, values);
+        s
+    };
+    let new = settings(converted.clone());
+    // The structure first: a target whose pages would share names is refused before
+    // anything is written.
+    sc::restructure(&mut src.doc, &settings(values), &new).map_err(ProjectError::Refused)?;
+    let outcome = sc::convert(&mut src.doc, basic.as_ref().map(|b| &b.doc), options)
+        .map_err(ProjectError::Refused)?;
+    let text = layer_to_toml(&converted);
+    match row {
+        Some(k) => src.settings[k].1 = text,
+        None => src.settings.push((SETTINGS_ROW.to_string(), text)),
     }
-    // TRN-037: the target's page structure scheme.
-    if let Some(scheme) = &options.page_scheme {
-        let key = seized_core::standard_change::PAGE_SCHEME_SETTING;
-        let value = serde_json::to_string(scheme).expect("a string serializes");
-        match src.settings.iter_mut().find(|(k, _)| k == key) {
-            Some((_, v)) => *v = value,
-            None => src.settings.push((key.to_string(), value)),
-        }
-    }
-    create_from(
+    let target = create_from(
         dir,
         name,
         &src,
         &CreateOptions::default(),
         CopyScope::Entire,
         env,
-    )
+    )?;
+    Ok((target, outcome))
 }
 
 /// `rel` below `base`, refusing absolute paths and `..` (a basic project is a file from
@@ -473,7 +514,7 @@ mod tests {
     #[test]
     fn a_change_of_standard_leaves_the_source_byte_identical() {
         // TRN-031 acceptance; TRN-034: the replaced frame on every page of the target.
-        use seized_core::standard_change::{MasterKind, Options, Rotation};
+        use seized_core::standard_change::{MasterKind, MasterRow, Options, Rotation};
         let tmp = tempfile::tempdir().unwrap();
         let mut src = source(tmp.path());
         let pages: Vec<ObjectId> = src
@@ -493,6 +534,12 @@ mod tests {
             })
             .collect();
         src.session.commit("frames", ch).unwrap();
+        // Told apart by their function designation alone.
+        let ch = pages
+            .iter()
+            .map(|p| Change::set(*p, "page_name", Value::Text("1".into())))
+            .collect();
+        src.session.commit("names", ch).unwrap();
         let path = src.path.clone();
         drop(src);
         let snapshot = |root: &Path| -> Vec<(PathBuf, Vec<u8>)> {
@@ -517,7 +564,7 @@ mod tests {
         let before = snapshot(&data_dir_of(&path));
         let out = tmp.path().join("out");
         fs::create_dir_all(&out).unwrap();
-        let target = change_standard(
+        let (target, _) = change_standard(
             &path,
             &out,
             "Target",
@@ -525,7 +572,10 @@ mod tests {
             &Options {
                 source_properties: true,
                 rotation: Rotation::Ccw90,
-                replacements: vec![(MasterKind::PlotFrame, "IEC_A3".into(), "NFPA_B".into())],
+                replacements: vec![MasterRow {
+                    new_name: "NFPA_B".into(),
+                    ..MasterRow::new(MasterKind::PlotFrame, "IEC_A3")
+                }],
                 ..Default::default()
             },
             &env("anna"),
@@ -544,31 +594,34 @@ mod tests {
         assert!(frames.iter().all(|f| f == "NFPA_B"));
         drop(target);
         // TRN-037 acceptance: another page structure scheme changes the target's page
-        // identifiers: without the location, the page names lose it.
-        let scheme = "function_designation:identifying,location_designation:not_available,\
-                      document_type:identifying,functional_assignment:not_available,\
-                      installation_site:not_available,user_defined_structure:not_available";
-        let target = change_standard(
-            &path,
-            &out,
-            "Target2",
-            None,
-            &Options {
-                source_properties: true,
-                page_scheme: Some(scheme.replace(' ', "")),
-                ..Default::default()
-            },
-            &env("anna"),
-        )
-        .unwrap();
+        // identifiers: with the function designation only, the page names lose the location.
+        let key = "project.structure.page_blocks";
+        let scheme = "function_designation:identifying";
+        let run = |name: &str, scheme: &str| {
+            change_standard(
+                &path,
+                &out,
+                name,
+                None,
+                &Options {
+                    source_properties: true,
+                    settings: [(key.to_string(), Value::Text(scheme.into()))].into(),
+                    ..Default::default()
+                },
+                &env("anna"),
+            )
+        };
+        let (target, _) = run("Target2", scheme).unwrap();
         let db = ProjectDb::open(&data_dir_of(&target.path).join(DB_FILE), true).unwrap();
-        let rows = db.settings_rows().unwrap();
-        let stored = rows
-            .iter()
-            .find(|(k, _)| k == seized_core::standard_change::PAGE_SCHEME_SETTING)
-            .map(|(_, v)| serde_json::from_str::<String>(v).unwrap())
-            .unwrap();
-        assert_eq!(stored, scheme.replace(' ', ""));
+        let stored = crate::settings_store::read_project_layer(&db);
+        assert_eq!(stored[key], Value::Text(scheme.into()));
+        // One that gives pages the same name is refused before anything is written.
+        let e = run("Target3", "location_designation:identifying")
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(e, ProjectError::Refused(_)), "{e}");
+        assert!(!out.join("Target3.ssch").exists());
+        assert_eq!(snapshot(&data_dir_of(&path)), before);
     }
 
     #[test]

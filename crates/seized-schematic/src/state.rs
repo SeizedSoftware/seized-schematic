@@ -617,6 +617,9 @@ pub struct AppState {
     pub standard_change: Option<crate::standard_change_ui::Wizard>,
     /// The stored change-of-standard assignments dialog (TRN-038).
     pub stored_assignments: Option<crate::standard_change_ui::StoredDialog>,
+    /// The page and device structure schemes at hand are those of a change of standard's
+    /// target (TRN-037): the open project, its source, takes none of them.
+    pub target_schemes: bool,
     /// The signed-in user's rights (ADR-0117); everything until the database is read.
     pub rights: seized_core::rights::Effective,
     /// The rights database read at start (PART-041).
@@ -893,6 +896,8 @@ pub struct AppState {
     pub parts: Option<seized_store::parts_store::PartsDb>,
     /// The open parts database's format; only the current one is edited (NEWS-001).
     pub parts_format: seized_store::parts_store::Format,
+    /// The parts database of the other use, part selection or parts management (PART-003).
+    pub parts_aside: crate::parts_use::PartsAside,
     /// The parts editor waits for the answer to the upgrade question (NEWS-001).
     pub parts_upgrade_prompt: bool,
     /// The check after an abnormal end of the parts editor (NEWS-002).
@@ -951,7 +956,7 @@ pub struct AppState {
     /// The part selection an action opened (API-035).
     pub part_request: Option<crate::part_request_ui::PartRequest>,
     /// The dictionary, once opened (TRN-001, ADR-0091).
-    pub dictionary: Option<crate::dictionary_ui::OpenDictionary>,
+    pub dictionary: crate::dictionary_ui::DictionaryState,
     /// The comments navigator (PRJ-074).
     pub comments_nav: crate::comment_ui::NavState,
     /// The parts editor window, while open (PART-004).
@@ -1319,12 +1324,14 @@ impl AppState {
             planning_deletion: None,
             standard_change: None,
             stored_assignments: None,
+            target_schemes: false,
             rights: Default::default(),
             rights_db: None,
             signed_in: String::new(),
             window_locked: false,
             rights_dialog: None,
             parts_format: Default::default(),
+            parts_aside: Default::default(),
             parts_upgrade_prompt: false,
             parts_check: None,
             view3d: Default::default(),
@@ -1501,7 +1508,7 @@ impl AppState {
             management_shown: std::cell::RefCell::default(),
             property_editors: Vec::new(),
             part_request: None,
-            dictionary: None,
+            dictionary: Default::default(),
             comments_nav: Default::default(),
             parts_editor: None,
             part_preview: Vec::new(),
@@ -1657,10 +1664,15 @@ impl AppState {
         {
             self.enter_project(def, context)?;
         }
+        // PART-003: parts management may have a database other than part selection's.
+        let managing = Self::is_parts_management_action(id).then(|| self.enter_parts_management());
         let result = match channel {
             Some(c) => actions.execute_via(c, self, id, context),
             None => actions.execute(self, id, context),
         };
+        if let Some(turn) = managing {
+            self.leave_parts_management(turn);
+        }
         drop(actions);
         // Scripts loaded or unloaded by the action change the registry now that it is free.
         self.apply_registry_changes();
@@ -2890,7 +2902,7 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         // With several projects open, the filter sets hold no project schemes (UI-023):
         // writing them would erase the project's.
-        let hidden = !self.others.is_empty() && is_filter_group(&set.group);
+        let hidden = self.target_schemes || !self.others.is_empty() && is_filter_group(&set.group);
         if let Some(p) = self.project.as_ref().filter(|p| !p.is_read_only())
             && !hidden
         {
@@ -2966,6 +2978,15 @@ impl AppState {
     /// Opens a project beside the open ones and makes it current. A project already open is
     /// closed first, so our own lock does not block reopening it in another mode.
     pub fn open_project_confirmed(&mut self, path: &Path, mode: OpenMode) -> Result<(), String> {
+        // NEWS-022: opening would upgrade an older project without a back-up.
+        if Self::project_needs_upgrade(path)? {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                self.i18n
+                    .tr("The project was made by an older version and has to be imported first")
+            ));
+        }
         self.close_path(path);
         // A completed or filed-off project opens read-only (PDAT-051, PRJ-048).
         let p = match project_file::open(path, mode, self.env.as_ref()) {

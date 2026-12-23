@@ -1,11 +1,11 @@
 //! The Settings dialog (T0.6; spec UI-042, UI-043, UI-044, UI-048, UI-050).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eframe::egui;
-use seized_core::settings::{Layer, SettingDef, SettingType};
-use seized_core::value::Value;
+use seized_core::settings::{Layer, SettingDef, SettingType, translations, translations_text};
+use seized_core::value::{Lang, Value};
 use seized_store::settings_store;
 
 use crate::state::AppState;
@@ -16,9 +16,10 @@ pub struct SettingsUi {
     pub open: bool,
     pub page: String,
     pub search: String,
-    /// The one text field being typed into (setting path, text); exists only while that field
-    /// has focus, so values changed elsewhere (import, reset) are never overwritten.
-    pub editing: Option<(String, String)>,
+    /// The text being typed into a field, by setting path, and the pass that showed it last.
+    /// A text exists only while its field has focus, so values changed elsewhere (import,
+    /// reset) are never overwritten; the pass in which another field takes the focus knows both.
+    pub editing: BTreeMap<String, (u64, String)>,
     pub io_path: String,
     pub io_extend: bool,
     /// Import makes a backup of the values it replaces first (HLIB-065).
@@ -290,6 +291,13 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // TRN-038: what a change of standard stored for later runs.
+    if page == "User/Management" {
+        if ui.button(i.tr("Stored assignments…")).clicked() {
+            state.open_stored_assignments();
+        }
+        ui.separator();
+    }
     // FLU-048: the configurator's schemes are edited in its own dialog.
     if page
         .strip_prefix("User/")
@@ -341,6 +349,12 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
 /// The settings of page `page`, each with its editor: for the settings dialog, and for a
 /// navigator's own (GED-086).
 pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
+    // What was typed into a field that is no longer shown is given up.
+    let pass = ui.ctx().cumulative_pass_nr();
+    state
+        .settings_ui
+        .editing
+        .retain(|_, (shown, _)| *shown + 1 >= pass);
     let i = state.i18n.clone();
     let defs: Vec<SettingDef> = defs_on_page(state, page).into_iter().cloned().collect();
     let read_only_project = state.project.as_ref().is_some_and(|p| p.is_read_only());
@@ -551,29 +565,33 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             }
                             r
                         }
+                        SettingType::Translated => {
+                            let stored = current.as_text().unwrap_or_default();
+                            let (r, texts) = translated_ui(state, ui, d.path, stored);
+                            new_value = texts.map(Value::Text);
+                            r
+                        }
                         SettingType::Dec | SettingType::Text | SettingType::Path => {
                             let model_text = match &current {
                                 Value::Dec(x) => x.to_string(),
                                 other => other.as_text().unwrap_or_default().to_string(),
                             };
-                            let is_editing =
-                                matches!(&state.settings_ui.editing, Some((p, _)) if p == d.path);
-                            let mut text = if is_editing {
-                                state
-                                    .settings_ui
-                                    .editing
-                                    .as_ref()
-                                    .map(|(_, t)| t.clone())
-                                    .unwrap_or_default()
-                            } else {
-                                model_text
-                            };
+                            let typed = state
+                                .settings_ui
+                                .editing
+                                .get(d.path)
+                                .map(|(_, t)| t.clone());
+                            let is_editing = typed.is_some();
+                            let mut text = typed.unwrap_or(model_text);
                             let r =
                                 ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0));
                             if r.has_focus() {
-                                state.settings_ui.editing = Some((d.path.to_string(), text));
-                            } else if r.lost_focus() && is_editing {
-                                state.settings_ui.editing = None;
+                                state
+                                    .settings_ui
+                                    .editing
+                                    .insert(d.path.to_string(), (pass, text));
+                            } else if is_editing {
+                                state.settings_ui.editing.remove(d.path);
                                 match d.parse_text(&text) {
                                     Ok(v) if v != current => new_value = Some(v),
                                     Ok(_) => {}
@@ -601,7 +619,7 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                     if let Err(e) = state.reset_settings(d.path) {
                         state.settings_ui.message = Some(e);
                     }
-                    state.settings_ui.editing = None;
+                    state.settings_ui.editing.clear();
                 }
                 if let Some(v) = new_value {
                     match state.set_setting(d.path, v) {
@@ -616,6 +634,56 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                 ui.end_row();
             }
         });
+}
+
+/// The texts of a translated setting, one field for the source language and each translation
+/// language of the project. Returns what to store once a changed field is left.
+fn translated_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    path: &str,
+    stored: &str,
+) -> (egui::Response, Option<String>) {
+    let source = state.source_lang();
+    let mut texts = translations(stored, &source);
+    let mut langs = vec![source];
+    for l in state.translation_languages() {
+        let l = Lang::new(&l);
+        if !langs.contains(&l) {
+            langs.push(l);
+        }
+    }
+    let mut changed = None;
+    let r = ui.vertical(|ui| {
+        for l in &langs {
+            ui.horizontal(|ui| {
+                let label = ui.label(l.to_string());
+                let key = format!("{path}#{l}");
+                let shown = texts.get_exact(l).unwrap_or_default().to_string();
+                let typed = state.settings_ui.editing.get(&key).map(|(_, t)| t.clone());
+                let is_editing = typed.is_some();
+                let mut text = typed.unwrap_or(shown);
+                let r = ui
+                    .add(
+                        crate::widgets::multiline(&mut text)
+                            .desired_rows(2)
+                            .desired_width(300.0),
+                    )
+                    .labelled_by(label.id);
+                if r.has_focus() {
+                    state
+                        .settings_ui
+                        .editing
+                        .insert(key, (ui.ctx().cumulative_pass_nr(), text));
+                } else if is_editing {
+                    state.settings_ui.editing.remove(&key);
+                    texts.set(l.clone(), text);
+                    changed = Some(translations_text(&texts));
+                }
+            });
+        }
+    });
+    (r.response, changed.filter(|c| c != stored))
 }
 
 /// Restores the defaults of page `page` (ECA-019: only the displayed category) or, with
@@ -728,7 +796,7 @@ fn import_from(state: &mut AppState, path: &std::path::Path, only: Option<&[&str
         Ok(msg) => msg,
         Err(e) => e,
     });
-    state.settings_ui.editing = None;
+    state.settings_ui.editing.clear();
 }
 
 /// The file name offered for an export of `node` (UI-044): its categories.
@@ -799,6 +867,62 @@ mod tests {
             }),
             dir.to_path_buf(),
         )
+    }
+
+    #[test]
+    fn a_typed_setting_is_kept_when_a_field_above_takes_the_focus() {
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 1600.0))
+            .build_ui_state(
+                |ui, s: &mut AppState| settings_grid(s, ui, "User/Parts"),
+                state(tmp.path()),
+            );
+        h.run_steps(3);
+        let (above, below) = ("SQL Server", "SQL Server user");
+        h.get_by_label(below).focus();
+        h.run_steps(2);
+        h.get_by_label(below).type_text("reader");
+        h.run_steps(2);
+        h.get_by_label(above).focus();
+        h.run_steps(3);
+        assert_eq!(h.state().settings.text("user.parts.sql_user"), "reader");
+    }
+
+    #[test]
+    fn a_translated_setting_has_a_field_for_each_language() {
+        // RPT-021: the replacement for variable values, in the project's languages.
+        use egui_kittest::kittest::Queryable;
+        use seized_core::report::VARIABLE_VALUES_SETTING;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        s.set_setting(
+            seized_core::translation::LANGUAGES_SETTING,
+            Value::Text("de".into()),
+        )
+        .unwrap();
+        let source = s.source_lang();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .build_ui_state(
+                |ui, s: &mut AppState| {
+                    settings_grid(s, ui, "Project/Reports/Display and output");
+                },
+                s,
+            );
+        h.run_steps(3);
+        h.get_by_label("de").focus();
+        h.run_steps(2);
+        h.get_by_label("de").type_text("Je nach Variante");
+        h.run_steps(2);
+        h.get_by_label(&source.to_string()).focus();
+        h.run_steps(3);
+        let stored = h.state().settings.text(VARIABLE_VALUES_SETTING).to_string();
+        let texts = translations(&stored, &source);
+        assert_eq!(texts.get_exact(&Lang::new("de")), Some("Je nach Variante"));
+        assert_eq!(texts.get_exact(&source), Some("Variable"));
     }
 
     #[test]

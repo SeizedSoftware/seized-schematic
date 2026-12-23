@@ -127,10 +127,12 @@ impl AppState {
                 }
                 self.remove_translation(&given).map(drop).map_err(failed)
             }
-            "EXPORTMISSINGTRANSLATIONS" => self
-                .export_missing_words(&file("EXPORTFILE")?, Scope::Project, &languages)
-                .map(drop)
-                .map_err(failed),
+            "EXPORTMISSINGTRANSLATIONS" => {
+                let source = self.settings.text(tr::SOURCE_SETTING);
+                self.export_missing_words(&file("EXPORTFILE")?, Scope::Project, &source, &languages)
+                    .map(drop)
+                    .map_err(failed)
+            }
             "EXPORTFROMTRANSDB" => self
                 .export_dictionary(&file("EXPORTFILE")?, &languages)
                 .map(drop)

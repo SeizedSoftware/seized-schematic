@@ -12,6 +12,7 @@ pub mod data_source;
 pub mod definitions_store;
 pub mod device_list_xml;
 pub mod dictionary_exchange;
+pub mod dictionary_server;
 pub mod dictionary_store;
 pub mod documents;
 pub mod favorites_xml;
@@ -226,6 +227,31 @@ impl ProjectDb {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         Self::init(conn, true, true)
+    }
+
+    /// Opens a package (a basic project or back-up) of this or an older schema without
+    /// upgrading it: the archive of a project not upgraded yet keeps its schema (NEWS-022),
+    /// and its files are the package's own table. One of a newer schema is refused.
+    pub(crate) fn open_package(path: &Path, read_only: bool) -> Result<Self> {
+        let found = Self::schema_version_at(path)?;
+        if found > SCHEMA_VERSION {
+            return Err(StoreError::TooNew {
+                found,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        if read_only {
+            return Self::open_as_is(path);
+        }
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        Ok(Self {
+            conn,
+            read_only: false,
+            shared: None,
+        })
     }
 
     /// An in-memory database (tests, scratch projects).

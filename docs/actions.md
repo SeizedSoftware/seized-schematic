@@ -5931,7 +5931,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.delete`
 
-Delete: Delete the selected 3D items with all mounted on them
+Delete: Delete the selected 3D items with all mounted on them, and auxiliary lines
 
 Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
 
@@ -5950,6 +5950,12 @@ Channels: menus, command line, scripts.
 ## `view3d.exchange_surfaces`
 
 Exchange mounting surface: Exchange what stands on two mounting surfaces
+
+Channels: menus, command line, scripts.
+
+## `view3d.field_size`
+
+Field size: Move the sides of the area of a mounting surface that is machined
 
 Channels: menus, command line, scripts.
 
@@ -6027,7 +6033,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.measure`
 
-Measure: Measure the distance between two points
+Measure: Measure the distance between two points or edges
 
 Channels: menus, command line, scripts.
 
@@ -6103,6 +6109,12 @@ Free mounting panel: Place a mounting panel without an enclosure in the layout s
 
 Channels: menus, command line, scripts.
 
+## `view3d.parallel_line`
+
+Parallel auxiliary line: Draw an auxiliary line parallel to an edge or another line through a point
+
+Channels: menus, command line, scripts.
+
 ## `view3d.place_devices`
 
 Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
@@ -6135,7 +6147,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.rotate`
 
-Rotate around axis: Turn the selected items about an edge
+Rotate around axis: Turn the selected items about an edge or a line
 
 Channels: menus, command line, scripts.
 
@@ -6244,6 +6256,12 @@ Channels: menus, command line, scripts.
 ## `view3d.space_vertical`
 
 Space evenly upwards: Make the gaps between the selected items equal from bottom to top
+
+Channels: menus, command line, scripts.
+
+## `view3d.surface_size`
+
+Change size of mounting surface: Move the sides of a mounting surface
 
 Channels: menus, command line, scripts.
 

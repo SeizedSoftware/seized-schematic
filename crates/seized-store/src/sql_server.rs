@@ -26,6 +26,9 @@ pub const DRIVER: &str = concat!("Seized Schematic ", env!("CARGO_PKG_VERSION"),
 /// The oldest SQL Server supported (PART-003), SQL Server 2017, by its major version.
 pub const OLDEST_SUPPORTED: u32 = 14;
 
+/// A connection to a server.
+pub(crate) type Connection = Client<Compat<TcpStream>>;
+
 /// How the connection logs in (AUTO-053 `SqlLogin`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Login {
@@ -109,19 +112,23 @@ CREATE INDEX props_key ON props([key]);
 CREATE TABLE settings ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
 ";
 
-/// The schema of a dictionary (the dictionary file's tables, ADR-0091).
+/// The schema of a dictionary (the dictionary file's tables, ADR-0091). Words are compared
+/// letter by letter, as a file does: most servers would take "PLC" and "plc" for one word.
 const DICTIONARY_SCHEMA: &str = "
 CREATE TABLE meta ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
-CREATE TABLE language (code NVARCHAR(20) PRIMARY KEY, position INT NOT NULL);
+CREATE TABLE language (code NVARCHAR(20) COLLATE Latin1_General_100_BIN2 PRIMARY KEY, position INT NOT NULL);
 CREATE TABLE keyword (id BIGINT IDENTITY(1,1) PRIMARY KEY, comment NVARCHAR(MAX) NOT NULL DEFAULT '');
 CREATE TABLE text (
     keyword BIGINT NOT NULL REFERENCES keyword(id) ON DELETE CASCADE,
-    language NVARCHAR(20) NOT NULL,
+    language NVARCHAR(20) COLLATE Latin1_General_100_BIN2 NOT NULL,
     text NVARCHAR(MAX) NOT NULL,
     PRIMARY KEY (keyword, language)
 );
-CREATE TABLE do_not_translate (word NVARCHAR(450) PRIMARY KEY);
-CREATE TABLE autocorrect (word NVARCHAR(450) PRIMARY KEY, replacement NVARCHAR(MAX) NOT NULL);
+CREATE TABLE do_not_translate (word NVARCHAR(450) COLLATE Latin1_General_100_BIN2 PRIMARY KEY);
+CREATE TABLE autocorrect (
+    word NVARCHAR(450) COLLATE Latin1_General_100_BIN2 PRIMARY KEY,
+    replacement NVARCHAR(MAX) NOT NULL
+);
 ";
 
 /// The schema of a project management database. A server compares texts without case by
@@ -313,7 +320,7 @@ impl Server {
         })
     }
 
-    async fn connect(&self, catalog: &str) -> Result<Client<Compat<TcpStream>>, String> {
+    pub(crate) async fn connect(&self, catalog: &str) -> Result<Connection, String> {
         let config = self.config(catalog)?;
         let addr = config.get_addr();
         let connect = async {
@@ -439,12 +446,12 @@ fn column_text(c: tiberius::ColumnData<'static>) -> Option<String> {
     }
 }
 
-fn sql(e: tiberius::error::Error) -> String {
+pub(crate) fn sql(e: tiberius::error::Error) -> String {
     e.to_string()
 }
 
 /// Runs `f` to completion on a runtime of its own: the application is synchronous.
-fn run<T>(f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+pub(crate) fn run<T>(f: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

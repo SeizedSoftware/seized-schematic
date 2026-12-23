@@ -25,7 +25,9 @@ Das Wörterbuch enthält Schlüsselwörter: einen Text in jeder Sprache. Das Pro
 <a id="setup"></a>
 ### Die Übersetzung einrichten
 
-1. {cmd:tools.dictionary}: Öffnen Sie ein Wörterbuch, oder legen Sie mit **Neu…** eines an. Es ist eine Datei für alle Projekte.
+1. {cmd:tools.dictionary}: Öffnen Sie ein Wörterbuch, oder legen Sie mit **Neu…** eines an. Ein Wörterbuch dient allen Projekten.
+   * **Lokale Datei**: eine Datei auf Ihrem Rechner oder in einem gemeinsamen Ordner. Der Pfad kann Pfadvariablen enthalten.
+   * **SQL Server**: eine Datenbank, die ein Team gemeinsam bearbeitet. **Einstellungen für SQL Server…** wählt den Server und die Datenbank oder legt eine an. Das Programm speichert das Kennwort nie und fragt deshalb nach einem Neustart wieder danach.
 2. Fügen Sie die Sprachen hinzu, dann Schlüsselwörter. **Projekttexte importieren…** und **Artikeltexte importieren…** füllen es aus vorhandener Arbeit.
 3. {cmd:tools.translation_settings}: Wählen Sie die Übersetzungssprachen des Projekts und welche Seiten übersetzt werden.
 
@@ -39,6 +41,7 @@ Das Wörterbuch enthält auch Wörter, die nie übersetzt werden, und eine Liste
 3. Klicken Sie auf **OK**. Das Ergebnis sagt, wie viele Texte übersetzt wurden und wie viele Wörter fehlen.
 
 * Für einen einzelnen Text öffnen Sie **Mehrsprachige Eingabe** im Kontextmenü seines Felds. Der Dialog zeigt den Text in allen Sprachen und kann ihn in das Wörterbuch aufnehmen.
+* Um einen Teil eines Textes nicht zu übersetzen, zum Beispiel eine Typbezeichnung, markieren Sie ihn im Feld und wählen im Kontextmenü **Markierten Text von der Übersetzung ausnehmen**. Das Wörterbuch sieht dort dann einen Platzhalter wie bei einer Zahl, und der Teil steht in jeder Sprache unverändert wieder da.
 * {cmd:tools.translation_test} zeigt, was das Wörterbuch aus einem Text macht.
 
 <a id="missing-words"></a>
@@ -61,12 +64,24 @@ Die PDF-Ausgabe hat eigene **Ausgabesprachen**. Ein Lauf kann je Sprache eine Da
 <a id="standard"></a>
 ### Ein Projekt in eine andere Norm umwandeln
 
-{cmd:project.change_standard} macht eine Kopie eines Projekts mit anderen Symbolen, zum Beispiel IEC-Symbolen statt NFPA. Das Original bleibt, wie es ist.
+{cmd:project.change_standard} macht eine Kopie eines Projekts für eine andere Norm, zum Beispiel mit NFPA-Symbolen statt IEC-Symbolen. Das Original bleibt, wie es ist. Nur was innerhalb des [Normblatts](glossary.md#plot-frame) liegt, kommt in die Kopie.
 
-1. Wählen Sie Quell- und Zielprojekt.
-2. Wählen Sie, ob Seiten gedreht werden, denn die eine Norm zeichnet Stromkreise nach unten und die andere nach rechts.
-3. Ordnen Sie [Normblätter](glossary.md#plot-frame), Formulare und Symbolbibliotheken zu. Für Symbole mit anderen Nummern wählen Sie ein **Symbolzuordnungsschema**. **Passende Zielsymbole vorschlagen** füllt es, soweit möglich.
-4. Wählen Sie die Seitenstruktur und ob Betriebsmittel neu nummeriert werden.
-5. Klicken Sie auf **Fertig stellen** und prüfen Sie dann die Kopie.
+1. Geben Sie den Namen und den **Speicherort** des Zielprojekts ein. Seine Projekteigenschaften kommen aus dem Quellprojekt oder aus einem Basisprojekt.
+2. Wählen Sie ein Basisprojekt, wenn Sie dessen Struktur oder Nummerierung möchten, und ob Seiten gedreht werden: IEC-Stromkreise verlaufen nach unten, NFPA-Stromkreise nach rechts. Eine Drehung zur anderen Norm wählt deren Symbolbibliotheken für Sie aus.
+3. Wählen Sie unter **Stammdaten**, was die Normblätter, Formulare und Symbolbibliotheken des Projekts ersetzt, aus der Liste oder aus einer Datei. Eine gedrehte Zeichnung, die die ganze Breite ihrer Seite nutzte, braucht ein Normblatt dieser Höhe. Was Sie leer lassen, wird unverändert kopiert. Mit **Einzelzuordnung** ersetzt ein Schema die Symbole einzeln, ohne sie wird die ganze Bibliothek ersetzt.
+4. Wählen Sie unter **Symbole** das Schema jeder Bibliothek. Der Status sagt, ob es jedes Symbol abdeckt, das das Projekt verwendet.
+5. Wählen Sie die Struktur der Seiten und Betriebsmittel. **Wie im Basisprojekt** übernimmt alles von dort, **Sonstige…** stellt die Vorzeichen und Trennzeichen ein.
+6. Wählen Sie, ob Betriebsmittel neu nummeriert werden und mit welchen Formaten.
+7. Klicken Sie auf **Fertig stellen**. Die Kopie wird geöffnet. Die Systemmeldungen nennen die Symbole, die nicht ersetzt werden konnten; prüfen Sie diese und führen Sie dann eine Projektprüfung durch.
 
-Das Programm merkt sich die Zuordnungen. {cmd:settings.change_standard_assignments} listet sie auf.
+Das Programm merkt sich die Zuordnungen. {cmd:settings.change_standard_assignments} listet sie auf; was Sie dort mit einem Rechtsklick auf die Zeile löschen, wird nicht wieder angeboten.
+
+<a id="assignment-schemes"></a>
+### Symbole denen einer anderen Norm zuordnen
+
+Ein Schema sagt, welches Symbol der Zielbibliothek welches Symbol der Quellbibliothek ersetzt, Variante für Variante. **Schema…** im Schritt **Symbole** öffnet es.
+
+* **Quellsymbole automatisch eintragen** legt für jedes Symbol der Quellbibliothek eine Zeile an. **Passende Zielsymbole vorschlagen** trägt dann die Ziele ein, soweit möglich.
+* Um ein Symbol selbst zu wählen, klicken Sie in seiner Zeile auf **…**.
+* Ein Symbol kann nur durch eines mit derselben Funktionsdefinition und mindestens ebenso vielen Anschlüssen ersetzt werden, die nach dem Drehen der Seite an derselben Stelle liegen müssen. Der Status einer Zeile sagt, was nicht passt. Solche Symbole bleiben in der Kopie, wie sie sind.
+* **Exportieren…** speichert ein Schema für andere. **Importieren…** beginnt im Ordner mit den mitgelieferten Schemas.
