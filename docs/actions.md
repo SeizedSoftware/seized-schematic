@@ -3349,12 +3349,6 @@ Display configurations…: How nailboards and cable drawings show each kind of o
 
 Channels: menus, command line, scripts, ribbon customization.
 
-## `harness.display_configurations`
-
-Display configurations…: How nailboards and cable drawings show each kind of object
-
-Channels: menus, command line, scripts, ribbon customization.
-
 ## `harness.draw_bundle`
 
 Bundle: Draw a bundle through points of the open 3D document
