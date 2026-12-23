@@ -16,6 +16,7 @@ use seized_store::harness_library as store;
 use seized_store::parts_store::PartsDb;
 
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 /// The user settings of the recent and pinned libraries and of remembered passwords.
 pub const RECENT_SETTING: &str = "user.harness.recent_libraries";
@@ -61,8 +62,14 @@ pub struct LibraryWindow {
     /// Renaming the selected category: the name typed.
     pub rename: Option<String>,
     pub message: Option<String>,
-    /// The part open in the part editor (HPRT-001: the type-specific editor).
+    /// The library view's tab, shown while no part's is.
+    pub page: crate::harness_library_window_ui::Page,
+    /// The parts open in tabs, and the one shown (HPRT-001: the type-specific editor).
+    pub open: Vec<ObjectId>,
     pub part: Option<ObjectId>,
+    pub part_tab: PartTab,
+    /// The collapsed nodes of the category tree, by key.
+    pub collapsed: std::collections::BTreeSet<String>,
     /// The texts typed into the part editor's fields, by property key, until committed.
     pub fields: std::collections::BTreeMap<String, String>,
     /// The external number row being added.
@@ -76,16 +83,30 @@ pub struct LibraryWindow {
     /// The Save changes dialog's parts and its Save invalid parts option.
     pub saving: Option<Vec<ObjectId>>,
     pub save_invalid: bool,
+    /// The part whose tab closes once the Save changes dialog is answered.
+    pub closing: Option<ObjectId>,
     pub statistics: bool,
+    pub awg_chart: bool,
+    pub batch: Option<crate::harness_library_view_ui::Batch>,
+    /// The drawn preview of the selected part.
+    pub preview: crate::harness_preview_ui::Cache,
+    /// The function definitions section's selection.
+    pub functions: crate::harness_functions_ui::Tab,
+    /// The component navigator choosing parts to refer to.
+    pub chooser: Option<crate::harness_chooser_ui::Chooser>,
+    /// The master data section's filter and view (HPRT-008).
+    pub master_find: String,
+    pub master_all: bool,
     /// The query being edited, and the results shown until Stop (HLIB-036, HLIB-037).
     pub query: seized_core::harness_queries::Query,
     pub results: Option<Vec<ObjectId>>,
     pub quick: String,
+    /// The part number typed into the part number search.
+    pub number_find: String,
     pub tag: String,
     /// The parts other users of a shared library hold (HLIB-008).
     pub locked: Vec<ObjectId>,
-    /// The library export file typed, the import dialog and its result (HLIB-009, HLIB-010).
-    pub exchange_file: String,
+    /// The import dialog and its result (HLIB-009).
     pub import: Option<crate::harness_library_view_ui::ImportDialog>,
     pub import_result: Option<seized_core::harness_library_exchange::Imported>,
     /// The part editor's further sections' typed texts (T10.17).
@@ -99,7 +120,11 @@ impl Default for LibraryWindow {
             new_category: None,
             rename: None,
             message: None,
+            page: Default::default(),
+            open: Vec::new(),
             part: None,
+            part_tab: PartTab::General,
+            collapsed: Default::default(),
             fields: Default::default(),
             new_number: (hp::NumberType::Supplier, String::new(), String::new()),
             selected: Vec::new(),
@@ -108,13 +133,21 @@ impl Default for LibraryWindow {
             accept: Default::default(),
             saving: None,
             save_invalid: false,
+            closing: None,
             statistics: false,
+            awg_chart: false,
+            batch: None,
+            preview: Default::default(),
+            functions: Default::default(),
+            chooser: None,
+            master_find: String::new(),
+            master_all: false,
             query: Default::default(),
             results: None,
             quick: String::new(),
+            number_find: String::new(),
             tag: String::new(),
             locked: Vec::new(),
-            exchange_file: String::new(),
             import: None,
             import_result: None,
             extras: Default::default(),
@@ -166,49 +199,7 @@ pub enum Dialog {
     },
     /// Import external data (HLIB-013): files, the type and property table, the separators
     /// and ranges, the preview and existing-part handling.
-    Import(Box<ImportWizard>),
-}
-
-/// The import wizard's state (HLIB-013).
-#[derive(Debug)]
-pub struct ImportWizard {
-    pub step: usize,
-    pub data: String,
-    pub header: String,
-    pub template: String,
-    pub item_type: ItemType,
-    pub columns: Vec<seized_core::harness_import::Column>,
-    /// The keyword and unit of the column being added.
-    pub add: (String, String),
-    pub settings: seized_core::harness_import::Settings,
-    /// Typed: other separator, column range, row range.
-    pub other: String,
-    pub column_range: String,
-    pub row_range: String,
-    pub preview: Option<seized_core::harness_import::Read>,
-    pub file: Option<seized_core::harness_import::File>,
-    pub message: Option<String>,
-}
-
-impl Default for ImportWizard {
-    fn default() -> Self {
-        ImportWizard {
-            step: 1,
-            data: String::new(),
-            header: String::new(),
-            template: String::new(),
-            item_type: ItemType::Connector,
-            columns: Vec::new(),
-            add: ("PartNumber".into(), String::new()),
-            settings: Default::default(),
-            other: String::new(),
-            column_range: String::new(),
-            row_range: String::new(),
-            preview: None,
-            file: None,
-            message: None,
-        }
-    }
+    Import(Box<crate::harness_import_ui::ImportWizard>),
 }
 
 /// The recent libraries, most recent first, and the pinned ones (HLIB-007).
@@ -480,7 +471,7 @@ impl AppState {
     }
 
     /// Opens part `id` in the part editor (HLIB-008): on a shared library it is locked for
-    /// this user, the previous one released; held by another user it opens read-only.
+    /// this user until its tab is closed; held by another user it opens read-only.
     pub fn open_harness_part(&mut self, id: ObjectId) -> Result<(), String> {
         let mut message = None;
         if let Some(db) = self
@@ -489,7 +480,6 @@ impl AppState {
             .and_then(|l| l.db.session.sink_mut::<seized_store::ProjectDb>())
             .filter(|d| d.is_joined())
         {
-            db.release_all_but(&[]).map_err(|e| e.to_string())?;
             match db.lock(&[id]) {
                 Ok(()) => {}
                 Err(seized_core::command::SinkError::Conflict(c)) => {
@@ -499,8 +489,7 @@ impl AppState {
             }
         }
         if let Some(w) = &mut self.harness_window {
-            w.part = Some(id);
-            w.fields.clear();
+            w.show_part(Some(id));
             w.message = message;
         }
         Ok(())
@@ -557,34 +546,6 @@ impl AppState {
             .commit("Rename category", changes)
             .map(drop)
             .map_err(|e| e.to_string())
-    }
-
-    /// Puts part `part` into category `key`; refused for a category of another item type
-    /// (HLIB-005).
-    pub fn assign_harness_category(&mut self, part: ObjectId, key: &str) -> Result<(), String> {
-        let db = self.harness_db()?;
-        let set = Change::set(part, hl::CATEGORY_KEY, Value::Text(key.to_string()));
-        db.session
-            .commit("Assign category", vec![set])
-            .map(drop)
-            .map_err(|e| e.to_string())
-    }
-
-    /// The parts of item type `t` in no category, with their labels, by part number;
-    /// unsupported parts are never offered (ADR-0153).
-    pub fn harness_uncategorized(&self, t: Option<ItemType>) -> Vec<(ObjectId, String)> {
-        let (Some(l), Some(t)) = (&self.harness_library, t) else {
-            return Vec::new();
-        };
-        let mut out: Vec<(ObjectId, String)> =
-            l.db.session
-                .doc
-                .of_class(seized_core::parts::CLASS)
-                .filter(|o| o.text(hl::CATEGORY_KEY).is_empty() && hl::item_type(o) == Some(t))
-                .map(|o| (o.id, seized_core::parts::Part(o).label()))
-                .collect();
-        out.sort_by(|a, b| a.1.cmp(&b.1));
-        out
     }
 
     /// Creates harness item `t` with `data` (HPRT-002); a category typed that does not exist
@@ -659,6 +620,11 @@ impl AppState {
         text: &str,
     ) -> Result<(), String> {
         let lang = self.lang.clone();
+        let units = [
+            seized_core::units::UnitGroup::Length,
+            seized_core::units::UnitGroup::Mass,
+        ]
+        .map(|g| (g, self.default_unit(g)));
         let db = self.harness_db()?;
         let o = db.session.doc.get(part).ok_or("No such part or pin")?;
         // The session's registry: built-in definitions and the library's own user-defined
@@ -675,7 +641,19 @@ impl AppState {
         if o.class == seized_core::parts::CLASS {
             seized_core::harness_special::check_set(o, key)?;
         }
-        let value = seized_core::props::parse_value(&def, text, o.get(key), &lang)
+        // HPRT-005: a number without a unit is completed from the unit settings.
+        let unit = match def.value_type {
+            seized_core::value::ValueType::Quantity(g) => {
+                units.iter().find(|(u, _)| *u == g).map(|(_, u)| *u)
+            }
+            _ => None,
+        };
+        let number = text.trim().replace(',', ".").parse::<f64>().is_ok();
+        let text = match unit {
+            Some(u) if number => format!("{} {}", text.trim(), u.symbol),
+            _ => text.to_string(),
+        };
+        let value = seized_core::props::parse_value(&def, &text, o.get(key), &lang)
             .map_err(|e| format!("{}: {e}", def.name))?;
         // HLIB-027: obsolete and discontinued go together; cleared, the status before.
         // HLIB-028: a wire's two colours are its colour and stripe.
@@ -753,6 +731,19 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
+    /// The wizard's columns with the units settings' units (HLIB-016).
+    pub(crate) fn harness_import_columns(
+        &self,
+        columns: &[seized_core::harness_import::Column],
+    ) -> Vec<seized_core::harness_import::Column> {
+        use seized_core::units::UnitGroup;
+        seized_core::harness_import::with_default_units(
+            columns,
+            self.default_unit(UnitGroup::Length).symbol,
+            self.default_unit(UnitGroup::Mass).symbol,
+        )
+    }
+
     /// Imports `data` read with the wizard's `columns` and `settings` into the open library
     /// (HLIB-013), one commit.
     pub fn import_harness_data(
@@ -762,7 +753,7 @@ impl AppState {
         settings: &seized_core::harness_import::Settings,
     ) -> Result<seized_store::harness_library::Imported, String> {
         use seized_core::harness_import as hi;
-        let read = hi::read_with(data, columns, settings)?;
+        let read = hi::read_with(data, &self.harness_import_columns(columns), settings)?;
         let db = self.harness_db()?;
         let (changes, counts) = hi::apply(&db.session.doc, db.root, &read, settings.existing)?;
         if !changes.is_empty() {
@@ -823,276 +814,191 @@ impl AppState {
 /// A change the window asks of the state once its frame is drawn.
 pub(crate) type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
 
-/// The library editor window, the New and Connect dialogs.
-pub fn window(state: &mut AppState, ctx: &egui::Context) {
-    dialog(state, ctx);
-    let Some(mut w) = state.harness_window.take() else {
+/// A part's tab (HPRT-001): the sections its type offers, its function definitions and its
+/// master data.
+pub fn part_view(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    w: &mut LibraryWindow,
+    part: ObjectId,
+    ask: &mut Option<Ask>,
+) {
+    let Some(t) = state
+        .library_doc()
+        .ok()
+        .and_then(|d| d.get(part))
+        .and_then(hl::item_type)
+    else {
+        ui.label(i.tr("The harness library does not support this part: it is read-only."));
         return;
     };
-    w.locked = state.harness_locked_parts();
-    let i = state.i18n.clone();
-    let title = match &state.harness_library {
-        Some(l) if l.read_only => format!(
-            "{} – {} ({})",
-            i.tr("Harness library"),
-            l.name,
-            i.tr("read-only")
-        ),
-        Some(l) => format!("{} – {}", i.tr("Harness library"), l.name),
-        None => i.tr("Harness library").to_string(),
-    };
-    let mut open = true;
-    let mut ask: Option<Ask> = None;
-    egui::Window::new(title)
-        .id(egui::Id::unique("harness_library"))
-        .open(&mut open)
-        .default_width(640.0)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // HLIB-073: the plug-ins that target the library editor.
-                crate::plugins::module_menu(state, ui, &i, "library");
-                if ui.button(i.tr("New library…")).clicked() {
-                    state.harness_dialog = Some(new_dialog(state));
-                }
-                if ui.button(i.tr("Connect to library…")).clicked() {
-                    state.harness_dialog = Some(Dialog::Connect {
-                        connection: String::new(),
-                        password: String::new(),
-                        remember: false,
-                        error: None,
-                    });
-                }
-                ui.menu_button(i.tr("Recent libraries"), |ui| {
-                    for (path, pinned) in state.harness_recent().shown() {
-                        let label = path
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            if ui
-                                .button(&label)
-                                .on_hover_text(path.display().to_string())
-                                .clicked()
-                            {
-                                let p = path.clone();
-                                ask = Some(Box::new(move |s: &mut AppState| connect(s, &p)));
-                                ui.close();
-                            }
-                            let pin = if pinned { i.tr("Unpin") } else { i.tr("Pin") };
-                            if ui.small_button(pin).clicked() {
-                                let p = path.clone();
-                                ask = Some(Box::new(move |s: &mut AppState| {
-                                    s.toggle_harness_pin(&p)
-                                }));
-                            }
-                            // HLIB-007: Delete removes the entry without asking.
-                            if ui.small_button(i.tr("Delete")).clicked() {
-                                let p = path.clone();
-                                ask = Some(Box::new(move |s: &mut AppState| {
-                                    s.remove_harness_recent(&p)
-                                }));
-                            }
-                        });
-                    }
-                });
-            });
-            ui.separator();
-            let Some(lib) = &state.harness_library else {
-                ui.label(i.tr("No library is open."));
-                return;
-            };
-            ui.label(format!(
-                "{} {}",
-                i.tr("Connection"),
-                lib.connection.display()
-            ));
-            let cats = state.harness_categories();
-            ui.columns(2, |cols| {
-                egui::ScrollArea::vertical()
-                    .id_salt("harness_categories")
-                    .show(&mut cols[0], |ui| {
-                        for c in &cats {
-                            let indent = (c.path.len() - 1) as f32 * 14.0;
-                            ui.horizontal(|ui| {
-                                ui.add_space(indent);
-                                let on = w.category.as_deref() == Some(c.key().as_str());
-                                if ui
-                                    .selectable_label(
-                                        on,
-                                        format!("{} ({})", c.name(), i.tr(c.item_type.label())),
-                                    )
-                                    .clicked()
-                                {
-                                    w.category = Some(c.key());
-                                    w.rename = None;
-                                }
-                            });
-                        }
-                    });
-                let ui = &mut cols[1];
-                // A running query, quick search or Where used shows its results until Stop
-                // (HLIB-036, HLIB-037).
-                if let Some(results) = w.results.clone() {
-                    crate::harness_library_view_ui::parts_list(
-                        state, ui, &i, &mut w, results, None, &mut ask,
-                    );
-                } else if let Some(key) = w.category.clone() {
-                    let t = cats.iter().find(|c| c.key() == key).map(|c| c.item_type);
-                    if t.is_some() {
-                        let all = state.harness_category_parts(&key);
-                        crate::harness_library_view_ui::parts_list(
-                            state, ui, &i, &mut w, all, t, &mut ask,
-                        );
-                    }
-                    // Parts of the category's type in no category yet, to add (HLIB-005).
-                    let loose = state.harness_uncategorized(t);
-                    if !loose.is_empty() {
-                        ui.separator();
-                        ui.label(i.tr("Parts in no category"));
-                        for (id, label) in loose {
-                            ui.horizontal(|ui| {
-                                ui.label(&label);
-                                if ui.small_button(i.tr("Add")).clicked() {
-                                    let k = key.clone();
-                                    ask = Some(Box::new(move |s: &mut AppState| {
-                                        s.assign_harness_category(id, &k)
-                                    }));
-                                }
-                            });
-                        }
-                    }
-                }
-            });
-            ui.separator();
-            crate::harness_query_ui::panel(state, ui, &i, &mut w, &mut ask);
-            ui.separator();
-            crate::harness_library_view_ui::tools(state, ui, &i, &mut w, &mut ask);
-            if let Ok(doc) = state.library_doc() {
-                let mut asks = Vec::new();
-                crate::style_ui::library_panel(ui, &i, doc, &mut w.styles, &mut asks);
-                if let Some(a) = asks.pop() {
-                    ask = Some(a);
-                }
-            }
-            crate::harness_library_view_ui::exchange(state, ui, &i, &mut w, &mut ask);
-            crate::harness_part_extras_ui::lists(state, ui, &i, &mut w, &mut ask);
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Import external data…")).clicked() {
-                    state.harness_dialog = Some(Dialog::Import(Box::default()));
-                }
-                // HLIB-022: the library's own user-defined properties.
-                if ui.button(i.tr("User-defined properties…")).clicked() {
-                    ask = Some(Box::new(|s: &mut AppState| {
-                        s.open_user_properties(crate::property_panel::GridDoc::Library)
-                    }));
-                }
-                if ui.button(i.tr("New part…")).clicked() {
-                    // HPRT-002: in a category with its type the wizard starts at the data.
-                    let in_cat = w
-                        .category
-                        .as_ref()
-                        .and_then(|k| cats.iter().find(|c| &c.key() == k));
-                    state.harness_dialog = Some(Dialog::CreatePart {
-                        group: None,
-                        item_type: in_cat.map(|c| c.item_type),
-                        data: NewItem {
-                            category: in_cat.map(Category::key).unwrap_or_default(),
-                            ..NewItem::default()
-                        },
-                        wire: Default::default(),
-                        error: None,
-                    });
-                }
-                if ui.button(i.tr("New category…")).clicked() {
-                    let item_type = w
-                        .category
-                        .as_ref()
-                        .and_then(|k| cats.iter().find(|c| &c.key() == k))
-                        .map_or(ItemType::Connector, |c| c.item_type);
-                    w.new_category = Some(NewCategory {
-                        name: String::new(),
-                        item_type,
-                        below: w.category.is_some(),
-                    });
-                }
-                if w.category.is_some() && ui.button(i.tr("Rename category…")).clicked() {
-                    w.rename = w
-                        .category
-                        .as_ref()
-                        .and_then(|k| cats.iter().find(|c| &c.key() == k))
-                        .map(|c| c.name().to_string());
-                }
-            });
-            if let Some(n) = &mut w.new_category {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Name"));
-                    ui.text_edit_singleline(&mut n.name);
-                    egui::ComboBox::from_id_salt("harness_category_type")
-                        .selected_text(i.tr(n.item_type.label()))
-                        .show_ui(ui, |ui| {
-                            for t in ItemType::ALL {
-                                ui.selectable_value(&mut n.item_type, *t, i.tr(t.label()));
-                            }
-                        });
-                    if w.category.is_some() {
-                        ui.checkbox(&mut n.below, i.tr("Below the selected category"));
-                    }
-                    if ui.button(i.tr("Add")).clicked() {
-                        let parent: Vec<String> = match (&w.category, n.below) {
-                            (Some(k), true) => k.split('/').map(String::from).collect(),
-                            _ => Vec::new(),
-                        };
-                        let (name, t) = (n.name.clone(), n.item_type);
-                        ask = Some(Box::new(move |s: &mut AppState| {
-                            s.add_harness_category(&parent, &name, t)
-                        }));
-                    }
-                });
-            }
-            if let (Some(name), Some(key)) = (&mut w.rename, w.category.clone()) {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("New name"));
-                    ui.text_edit_singleline(name);
-                    if ui.button(i.tr("Rename")).clicked() {
-                        let path: Vec<String> = key.split('/').map(String::from).collect();
-                        let n = name.clone();
-                        ask = Some(Box::new(move |s: &mut AppState| {
-                            s.rename_harness_category(&path, &n)
-                        }));
-                    }
-                });
-            }
-            if let Some(m) = &w.message {
-                ui.colored_label(ui.visuals().error_fg_color, m);
-            }
-            if let Some(part) = w.part {
-                ui.separator();
-                if let Some(f) = part_editor(state, ui, &i, &mut w, part) {
-                    ask = Some(f);
-                }
-                crate::harness_cable_ui::sections(state, ui, &i, &mut w, part, &mut ask);
-                crate::harness_part_extras_ui::sections(state, ui, &i, &mut w, part, &mut ask);
-            }
-        });
-    if let Some(f) = ask {
-        match f(state) {
-            Ok(()) => {
-                w.message = None;
-                w.new_category = None;
-                if w.rename.take().is_some() {
-                    w.category = None;
-                }
-            }
-            Err(e) => w.message = Some(e),
-        }
+    let tabs = PartTab::of(t);
+    if !tabs.contains(&w.part_tab) {
+        w.part_tab = PartTab::General;
     }
-    if open {
-        state.harness_window = Some(w);
+    ui.horizontal_wrapped(|ui| {
+        for tab in tabs {
+            let mut text = egui::RichText::new(i.tr(tab.label()));
+            // HPRT-009: a part with unassigned pins cannot be saved.
+            let open = match tab {
+                PartTab::Functions => crate::harness_functions_ui::open_pins(state, part),
+                _ => 0,
+            };
+            if open > 0 {
+                text = egui::RichText::new(format!("{} ({open})", i.tr(tab.label())))
+                    .color(ui.visuals().warn_fg_color);
+            }
+            if ui.selectable_label(w.part_tab == tab, text).clicked() {
+                w.part_tab = tab;
+            }
+        }
+    });
+    ui.separator();
+    match w.part_tab {
+        PartTab::General | PartTab::Specific => {
+            if let Some(f) = part_editor(state, ui, i, w, part) {
+                *ask = Some(f);
+            }
+            if w.part_tab == PartTab::Specific {
+                crate::harness_cable_ui::sections(state, ui, i, w, part, ask);
+            }
+        }
+        PartTab::Functions => {
+            crate::harness_functions_ui::section(state, ui, i, w, part, ask);
+            // Edit pin leads to the pin's own settings.
+            if w.functions.edit_pin.is_some() {
+                w.part_tab = PartTab::Specific;
+            }
+        }
+        PartTab::Additional => {
+            crate::harness_part_extras_ui::sections(state, ui, i, w, part, ask);
+        }
+        PartTab::Master => master_data(state, ui, i, w, part),
     }
 }
 
-fn new_dialog(state: &AppState) -> Dialog {
+/// The tabs of an open part (HPRT-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PartTab {
+    #[default]
+    General,
+    Specific,
+    Functions,
+    Additional,
+    Master,
+}
+
+impl PartTab {
+    fn label(self) -> &'static str {
+        match self {
+            PartTab::General => "Global properties",
+            PartTab::Specific => "Type-specific properties",
+            PartTab::Functions => "Function definitions",
+            PartTab::Additional => "Additional info",
+            PartTab::Master => "Master data properties",
+        }
+    }
+
+    /// The tabs type `t` offers.
+    fn of(t: ItemType) -> Vec<PartTab> {
+        let sec = hp::sections(t);
+        let specific = sec.pins
+            || !seized_core::harness_special::fields(t).is_empty()
+            || matches!(
+                t,
+                ItemType::Wire
+                    | ItemType::Cable
+                    | ItemType::PrefabricatedCable
+                    | ItemType::RibbonCable
+                    | ItemType::WireTerminal
+                    | ItemType::CrimpApplicator
+            );
+        let mut out = vec![PartTab::General];
+        if specific {
+            out.push(PartTab::Specific);
+        }
+        if sec.pins {
+            out.push(PartTab::Functions);
+        }
+        out.extend([PartTab::Additional, PartTab::Master]);
+        out
+    }
+}
+
+/// The part's master data properties (HPRT-008): every property the parts database keeps of
+/// it, found by name or identifier, only the filled ones unless all are asked for. A draft
+/// is not in the master data yet.
+fn master_data(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    w: &mut LibraryWindow,
+    part: ObjectId,
+) {
+    use crate::property_panel::{GridDoc, Mode, apply_edit, property_grid, rows_for};
+    let draft = state
+        .library_doc()
+        .ok()
+        .and_then(|d| d.get(part))
+        .is_none_or(seized_core::harness_library_ops::is_draft);
+    if draft {
+        ui.weak(i.tr("The master data properties appear once the part is saved."));
+        return;
+    }
+    ui.push_id("harness_master_data", |ui| {
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr("Filter"));
+            ui.add(text_field(&mut w.master_find, 160.0))
+                .labelled_by(l.id);
+            let mut filled = !w.master_all;
+            if ui
+                .checkbox(&mut filled, i.tr("Only filled properties"))
+                .changed()
+            {
+                w.master_all = !filled;
+            }
+        });
+        let mode = if w.master_all {
+            Mode::All
+        } else {
+            Mode::Filled
+        };
+        let find = w.master_find.trim().to_lowercase();
+        let rows: Vec<_> = rows_for(
+            state,
+            GridDoc::Library,
+            seized_core::parts::CLASS,
+            &[part],
+            mode,
+        )
+        .into_iter()
+        .filter(|(d, _)| {
+            find.is_empty()
+                || d.key.to_lowercase().contains(&find)
+                || i.tr(&d.name).to_lowercase().contains(&find)
+        })
+        .collect();
+        let edit = property_grid(
+            state,
+            GridDoc::Library,
+            ui,
+            ("harness_master_grid", part),
+            seized_core::parts::CLASS,
+            &[part],
+            &rows,
+            "",
+        );
+        if let Some(e) = edit {
+            let fmt = state.display_format();
+            apply_edit(state, GridDoc::Library, e, &fmt);
+            w.message = state.prop_ui.message.take();
+            w.fields.clear();
+        }
+    });
+}
+
+pub(crate) fn new_dialog(state: &AppState) -> Dialog {
     Dialog::New {
         folder: state.projects_dir.display().to_string(),
         name: String::new(),
@@ -1103,7 +1009,7 @@ fn new_dialog(state: &AppState) -> Dialog {
 }
 
 /// Opens a recent library, asking for its password when it has one.
-fn connect(state: &mut AppState, connection: &Path) -> Result<(), String> {
+pub(crate) fn connect(state: &mut AppState, connection: &Path) -> Result<(), String> {
     let o = state.open_harness_library(connection, "", false, false)?;
     ask_after(state, &connection.display().to_string(), "", o);
     Ok(())
@@ -1128,7 +1034,8 @@ pub(crate) fn ask_after(state: &mut AppState, connection: &str, password: &str, 
     };
 }
 
-fn dialog(state: &mut AppState, ctx: &egui::Context) {
+/// The New, Connect, Upgrade, New part and Import external data dialogs.
+pub(crate) fn dialog(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut d) = state.harness_dialog.take() else {
         return;
     };
@@ -1178,16 +1085,16 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                 .show(ctx, |ui| {
                     egui::Grid::new("harness_new").show(ui, |ui| {
                         ui.label(i.tr("Storage folder"));
-                        ui.text_edit_singleline(folder);
+                        ui.add(text_field(folder, 180.0)).accessible_name(i.tr("Folder"));
                         ui.end_row();
                         ui.label(i.tr("Library name"));
-                        ui.text_edit_singleline(name);
+                        ui.add(text_field(name, 180.0)).accessible_name(i.tr("Name"));
                         ui.end_row();
                         ui.label(i.tr("Password (optional)"));
-                        ui.add(egui::TextEdit::singleline(password).password(true));
+                        ui.add(text_field(password, 180.0).password(true)).accessible_name(i.tr("Password"));
                         ui.end_row();
                         ui.label(i.tr("Repeat password"));
-                        ui.add(egui::TextEdit::singleline(repeat).password(true));
+                        ui.add(text_field(repeat, 180.0).password(true)).accessible_name(i.tr("Repeat password"));
                         ui.end_row();
                     });
                     // ADR-0153: the password is a gate, not encryption.
@@ -1218,7 +1125,7 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                 .open(&mut open)
                 .default_width(640.0)
                 .show(ctx, |ui| {
-                    if import_wizard(state, ui, &i, wz) {
+                    if crate::harness_import_ui::wizard(state, ui, &i, wz) {
                         done = true;
                     }
                 });
@@ -1241,14 +1148,18 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                                 let p = path.display().to_string();
                                 ui.selectable_value(connection, p, c.name);
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Recent libraries"));
                     ui.horizontal(|ui| {
                         ui.label(i.tr("or connection or library file"));
-                        ui.text_edit_singleline(connection);
+                        ui.add(text_field(connection, 180.0))
+                            .accessible_name(i.tr("Connection file"));
                     });
                     ui.horizontal(|ui| {
                         ui.label(i.tr("Password"));
-                        ui.add(egui::TextEdit::singleline(password).password(true));
+                        ui.add(text_field(password, 180.0).password(true))
+                            .accessible_name(i.tr("Password"));
                         ui.checkbox(remember, i.tr("Remember password"));
                     });
                     if let Some(e) = error {
@@ -1294,10 +1205,12 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                     ui.label(format!("{}: {}", i.tr("Part type"), i.tr(t.label())));
                     egui::Grid::new("harness_new_part").show(ui, |ui| {
                         ui.label(i.tr("Part number"));
-                        ui.text_edit_singleline(&mut data.number);
+                        ui.add(text_field(&mut data.number, 180.0))
+                            .accessible_name(i.tr("Part number"));
                         ui.end_row();
                         ui.label(i.tr("Variant"));
-                        ui.text_edit_singleline(&mut data.variant);
+                        ui.add(text_field(&mut data.variant, 180.0))
+                            .accessible_name(i.tr("Variant"));
                         ui.end_row();
                         ui.label(i.tr("Category"));
                         egui::ComboBox::from_id_salt("harness_new_part_category")
@@ -1310,21 +1223,29 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                                 {
                                     ui.selectable_value(&mut data.category, c.key(), c.key());
                                 }
-                            });
+                            })
+                            .response
+                            .accessible_name(i.tr("Category"));
                         ui.end_row();
                         // HPRT-004: a category or family comes into existence when typed.
                         ui.label(i.tr("or a new category"));
-                        ui.text_edit_singleline(&mut data.category);
+                        ui.add(text_field(&mut data.category, 180.0))
+                            .accessible_name(i.tr("or a new category"));
                         ui.end_row();
                         ui.label(i.tr("Family"));
-                        ui.text_edit_singleline(&mut data.family);
+                        ui.add(text_field(&mut data.family, 180.0))
+                            .accessible_name(i.tr("Family"));
                         ui.end_row();
                         // HPRT-002: the type's starter properties (HPRT-023, HPRT-024: the
                         // prefabricated cable's fixed length and the ribbon cable's size are
                         // mandatory).
                         for (k, label) in starter_labels(t).iter().enumerate() {
                             ui.label(i.tr(label));
-                            ui.text_edit_singleline(if k == 0 { &mut wire.0 } else { &mut wire.1 });
+                            ui.add(text_field(
+                                if k == 0 { &mut wire.0 } else { &mut wire.1 },
+                                180.0,
+                            ))
+                            .accessible_name(i.tr(label));
                             ui.end_row();
                         }
                     });
@@ -1348,9 +1269,8 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
                                     let w = state
                                         .harness_window
                                         .get_or_insert_with(LibraryWindow::default);
-                                    w.part = Some(id);
+                                    w.show_part(Some(id));
                                     w.category = Some(data.category.trim().to_string());
-                                    w.fields.clear();
                                     done = true;
                                 }
                                 Err(e) => *error = Some(e),
@@ -1396,7 +1316,7 @@ fn dialog(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
-/// The part editor (HPRT-001, HPRT-004, HPRT-005): the sections its type offers. Fields are
+/// The global and the type-specific tab of a part (HPRT-001, HPRT-004, HPRT-005). Fields are
 /// committed when they lose focus; a refused change shows its reason.
 fn part_editor(
     state: &AppState,
@@ -1408,10 +1328,7 @@ fn part_editor(
     let lib = state.harness_library.as_ref()?;
     let doc = &lib.db.session.doc;
     let o = doc.get(part)?;
-    let Some(t) = hl::item_type(o) else {
-        ui.label(i.tr("The harness library does not support this part: it is read-only."));
-        return None;
-    };
+    let t = hl::item_type(o)?;
     let sec = hp::sections(t);
     let mut ask: Option<Ask> = None;
     ui.heading(format!(
@@ -1436,7 +1353,7 @@ fn part_editor(
         ui.label(i.tr(label));
         let shown = state.harness_text(part, key);
         let text = w.fields.entry(key.to_string()).or_insert(shown.clone());
-        let r = ui.text_edit_singleline(text);
+        let r = unit_tip(state, ui.add(text_field(text, 180.0)), key).accessible_name(i.tr(label));
         ui.end_row();
         if r.lost_focus() && *text != shown {
             let (k, v) = (key.to_string(), text.clone());
@@ -1446,7 +1363,34 @@ fn part_editor(
         }
         None
     };
-    egui::CollapsingHeader::new(i.tr("Global properties"))
+    for p in hp::problems(doc, o) {
+        let color = if p.error {
+            ui.visuals().error_fg_color
+        } else {
+            ui.visuals().warn_fg_color
+        };
+        ui.colored_label(color, i.tr(&p.text));
+    }
+    if w.part_tab == PartTab::Specific {
+        let fields = seized_core::harness_special::fields(t);
+        if t == ItemType::Wire
+            && let Some(a) = wire_section(state, ui, i, w, part, o)
+        {
+            ask = Some(a);
+        }
+        if !fields.is_empty()
+            && let Some(a) = special_section(state, ui, i, w, part, o, fields)
+        {
+            ask = Some(a);
+        }
+        if sec.pins
+            && let Some(a) = pin_section(state, ui, i, w, part, o, t)
+        {
+            ask = Some(a);
+        }
+        return ask;
+    }
+    egui::CollapsingHeader::new(i.tr("Categorization"))
         .default_open(true)
         .show(ui, |ui| {
             egui::Grid::new("harness_global").show(ui, |ui| {
@@ -1476,7 +1420,9 @@ fn part_editor(
                                 }));
                             }
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr("Part status"));
                 ui.end_row();
             });
             ui.label(i.tr("External numbers"));
@@ -1499,9 +1445,13 @@ fn part_editor(
                         for k in hp::NumberType::ALL {
                             ui.selectable_value(kind, *k, i.tr(k.label()));
                         }
-                    });
-                ui.text_edit_singleline(company);
-                ui.text_edit_singleline(number);
+                    })
+                    .response
+                    .accessible_name(i.tr("Type"));
+                ui.add(text_field(company, 180.0).hint_text(i.tr("Company")))
+                    .accessible_name(i.tr("Company"));
+                ui.add(text_field(number, 180.0).hint_text(i.tr("Number")))
+                    .accessible_name(i.tr("Number"));
                 if ui.small_button(i.tr("Add")).clicked() {
                     let (k, c, n) = (*kind, company.clone(), number.clone());
                     ask = Some(Box::new(move |s: &mut AppState| {
@@ -1576,43 +1526,6 @@ fn part_editor(
                 }
             });
         });
-    if sec.special || sec.pins {
-        egui::CollapsingHeader::new(format!(
-            "{} ({})",
-            i.tr("Type-specific properties"),
-            i.tr(t.label())
-        ))
-        .default_open(true)
-        .show(ui, |ui| {
-            let fields = seized_core::harness_special::fields(t);
-            if t == ItemType::Wire
-                && let Some(a) = wire_section(state, ui, i, w, part, o)
-            {
-                ask = Some(a);
-            }
-            if !fields.is_empty()
-                && let Some(a) = special_section(state, ui, i, w, part, o, fields)
-            {
-                ask = Some(a);
-            }
-            if sec.pins
-                && let Some(a) = pin_section(state, ui, i, w, part, o, t)
-            {
-                ask = Some(a);
-            }
-            if t != ItemType::Wire && fields.is_empty() && !sec.pins {
-                ui.label(i.tr("Edited with the type's own fields (later tasks of phase 10)."));
-            }
-        });
-    }
-    for p in hp::problems(doc, o) {
-        let color = if p.error {
-            ui.visuals().error_fg_color
-        } else {
-            ui.visuals().warn_fg_color
-        };
-        ui.colored_label(color, i.tr(&p.text));
-    }
     ask
 }
 
@@ -1681,8 +1594,36 @@ pub fn starters(first: &str, second: &str, t: ItemType) -> Result<Vec<(String, V
     Ok(out)
 }
 
+/// `r`, the field of part property `key`, with the units it takes as hover text, the one a
+/// number without unit gets marked (HPRT-005).
+pub(crate) fn unit_tip(state: &AppState, r: egui::Response, key: &str) -> egui::Response {
+    let i = &state.i18n;
+    let group = seized_core::props::PropertyRegistry::shared()
+        .get(seized_core::parts::CLASS, key)
+        .or_else(|| {
+            seized_core::props::PropertyRegistry::shared()
+                .get(seized_core::harness_cable::NODE_CLASS, key)
+        })
+        .and_then(|d| match d.value_type {
+            seized_core::value::ValueType::Quantity(g) => Some(g),
+            _ => None,
+        });
+    let Some(g) = group else { return r };
+    r.on_hover_ui(|ui| {
+        ui.label(i.tr("Units"));
+        for u in g.units() {
+            if u.symbol == state.default_unit(g).symbol {
+                ui.strong(format!("{} ({})", u.symbol, i.tr("default")));
+            } else {
+                ui.label(u.symbol);
+            }
+        }
+    })
+}
+
 /// A text field committed on losing focus through `set`, the change returned.
-fn text_field(
+fn stored_field(
+    state: &AppState,
     ui: &mut egui::Ui,
     w: &mut LibraryWindow,
     id: ObjectId,
@@ -1692,7 +1633,9 @@ fn text_field(
 ) -> Option<(String, String)> {
     let field_key = format!("{}#{key}", id.0);
     let text = w.fields.entry(field_key).or_insert(shown.clone());
-    let r = ui.add_enabled(enabled, egui::TextEdit::singleline(text));
+    let r = ui.add_enabled(enabled, text_field(text, 180.0));
+    let r = unit_tip(state, r, key)
+        .accessible_name(crate::harness_library_view_ui::caption(state, key));
     (r.lost_focus() && *text != shown).then(|| (key.to_string(), text.clone()))
 }
 
@@ -1758,7 +1701,9 @@ fn special_section(
                                 ask = Some(set(name));
                             }
                         }
-                    });
+                    })
+                    .response
+                    .accessible_name(i.tr(&def.name));
                 ui.end_row();
                 continue;
             }
@@ -1781,13 +1726,16 @@ fn special_section(
                                         ask = Some(set(text));
                                     }
                                 }
-                            });
+                            })
+                            .response
+                            .accessible_name(i.tr(&def.name));
                     });
                 }
                 (_, seized_core::value::ValueType::Bool) => {
                     let mut on = o.get(key).and_then(Value::as_bool) == Some(true);
                     if ui
                         .add_enabled(enabled, egui::Checkbox::without_text(&mut on))
+                        .accessible_name(i.tr(&def.name))
                         .changed()
                     {
                         ask = Some(set(on.to_string()));
@@ -1795,7 +1743,8 @@ fn special_section(
                 }
                 _ => {
                     let shown = state.harness_text(part, key);
-                    let r = ui.horizontal(|ui| text_field(ui, w, part, key, shown, enabled));
+                    let r =
+                        ui.horizontal(|ui| stored_field(state, ui, w, part, key, shown, enabled));
                     if let Some((_, v)) = r.inner {
                         ask = Some(set(v));
                     }
@@ -1828,7 +1777,8 @@ fn wire_section(
     let mut ask: Option<Ask> = None;
     egui::Grid::new("harness_wire").show(ui, |ui| {
         ui.label(i.tr("Cross-section (mm² or AWG)"));
-        if let Some((_, v)) = text_field(
+        if let Some((_, v)) = stored_field(
+            state,
             ui,
             w,
             part,
@@ -1847,7 +1797,11 @@ fn wire_section(
         let insulated = o.get(pn::INSULATED_KEY).and_then(Value::as_bool) != Some(false);
         let mut on = insulated;
         ui.label(i.tr("With insulation"));
-        if ui.checkbox(&mut on, "").changed() {
+        if ui
+            .checkbox(&mut on, "")
+            .accessible_name(i.tr("With insulation"))
+            .changed()
+        {
             let v = if on { "true" } else { "false" };
             ask = Some(Box::new(move |s: &mut AppState| {
                 s.set_harness_text(part, pn::INSULATED_KEY, v)
@@ -1859,7 +1813,7 @@ fn wire_section(
             let shown = state.harness_text(part, pn::OUTSIDE_DIAMETER_KEY);
             if let Some(a) = set_ask(
                 part,
-                text_field(ui, w, part, pn::OUTSIDE_DIAMETER_KEY, shown, true),
+                stored_field(state, ui, w, part, pn::OUTSIDE_DIAMETER_KEY, shown, true),
             ) {
                 ask = Some(a);
             }
@@ -1881,7 +1835,7 @@ fn wire_section(
         ] {
             ui.label(i.tr(label));
             let shown = state.harness_text(part, key);
-            if let Some(a) = set_ask(part, text_field(ui, w, part, key, shown, true)) {
+            if let Some(a) = set_ask(part, stored_field(state, ui, w, part, key, shown, true)) {
                 ask = Some(a);
             }
             ui.end_row();
@@ -1891,7 +1845,8 @@ fn wire_section(
         let shown = pn::bending_radius(o, pn::BENDING_FACTOR_KEY)
             .map(|r| format!("{r}"))
             .unwrap_or_default();
-        if let Some((_, text)) = text_field(ui, w, part, "bending_radius_mm", shown, true) {
+        if let Some((_, text)) = stored_field(state, ui, w, part, "bending_radius_mm", shown, true)
+        {
             ask = Some(Box::new(move |s: &mut AppState| {
                 s.set_harness_bending_radius(part, pn::BENDING_FACTOR_KEY, &text)
             }));
@@ -1901,7 +1856,11 @@ fn wire_section(
         let multi = o.get(pn::MULTI_COLOR_KEY).and_then(Value::as_bool) == Some(true);
         ui.label(i.tr("Multi-color"));
         let mut on = multi;
-        if ui.checkbox(&mut on, "").changed() {
+        if ui
+            .checkbox(&mut on, "")
+            .accessible_name(i.tr("Multi-color"))
+            .changed()
+        {
             let v = on.to_string();
             ask = Some(Box::new(move |s: &mut AppState| {
                 s.set_harness_text(part, pn::MULTI_COLOR_KEY, &v)
@@ -1912,7 +1871,7 @@ fn wire_section(
         let shown = state.harness_text(part, pn::STRIPE_COLOR_KEY);
         if let Some(a) = set_ask(
             part,
-            text_field(ui, w, part, pn::STRIPE_COLOR_KEY, shown, multi),
+            stored_field(state, ui, w, part, pn::STRIPE_COLOR_KEY, shown, multi),
         ) {
             ask = Some(a);
         }
@@ -1954,10 +1913,15 @@ fn pin_section(
                             }));
                         }
                     }
-                });
+                })
+                .response
+                .accessible_name(i.tr("Gender"));
             ui.label(i.tr("Mating component"));
             let shown = state.harness_text(part, pn::MATING_KEY);
-            if let Some(a) = set_ask(part, text_field(ui, w, part, pn::MATING_KEY, shown, true)) {
+            if let Some(a) = set_ask(
+                part,
+                stored_field(state, ui, w, part, pn::MATING_KEY, shown, true),
+            ) {
                 ask = Some(a);
             }
         });
@@ -1978,7 +1942,7 @@ fn pin_section(
         for (key, _, label) in pn::SETTINGS {
             ui.label(i.tr(label));
             let shown = state.harness_text(part, key);
-            if let Some(a) = set_ask(part, text_field(ui, w, part, key, shown, true)) {
+            if let Some(a) = set_ask(part, stored_field(state, ui, w, part, key, shown, true)) {
                 ask = Some(a);
             }
             ui.end_row();
@@ -1990,7 +1954,7 @@ fn pin_section(
                 i.tr("part numbers, separated by ;")
             ));
             let shown = o.text(key).replace('\n', "; ");
-            if let Some((k, v)) = text_field(ui, w, part, key, shown, true) {
+            if let Some((k, v)) = stored_field(state, ui, w, part, key, shown, true) {
                 let v = v
                     .split(';')
                     .map(str::trim)
@@ -2062,13 +2026,24 @@ fn pin_section(
                         let id = p.id;
                         let mut on =
                             p.get(pn::CUSTOMIZE_KEY).and_then(Value::as_bool) == Some(true);
-                        if ui.checkbox(&mut on, "").changed() {
+                        if ui
+                            .checkbox(&mut on, "")
+                            .accessible_name(i.tr("Customize"))
+                            .changed()
+                        {
                             let v = if on { "true" } else { "false" };
                             ask = Some(Box::new(move |s: &mut AppState| {
                                 s.set_harness_text(id, pn::CUSTOMIZE_KEY, v)
                             }));
                         }
-                        ui.label(pn::full_name(t, p));
+                        let name = ui
+                            .selectable_label(w.functions.pins.contains(&id), pn::full_name(t, p));
+                        // Edit pin of the function definitions leads here (HPRT-009).
+                        if w.functions.edit_pin == Some(id) {
+                            w.functions.edit_pin = None;
+                            w.functions.pins = vec![id];
+                            name.scroll_to_me(Some(egui::Align::Center));
+                        }
                         let dkey = if terminal {
                             pn::TERMINAL_KEY
                         } else {
@@ -2084,7 +2059,9 @@ fn pin_section(
                         keys.extend(pn::SETTINGS.iter().map(|(_, k, _)| *k));
                         for key in keys {
                             let shown = state.harness_text(id, key);
-                            if let Some(a) = set_ask(id, text_field(ui, w, id, key, shown, true)) {
+                            if let Some(a) =
+                                set_ask(id, stored_field(state, ui, w, id, key, shown, true))
+                            {
                                 ask = Some(a);
                             }
                         }
@@ -2093,316 +2070,6 @@ fn pin_section(
                 });
         });
     ask
-}
-
-/// A 1-based inclusive range typed `a-b`, none when empty.
-fn range(text: &str) -> Result<Option<(usize, usize)>, String> {
-    let t = text.trim();
-    if t.is_empty() {
-        return Ok(None);
-    }
-    let (a, b) = t.split_once('-').unwrap_or((t, t));
-    let n = |x: &str| {
-        x.trim()
-            .parse::<usize>()
-            .map_err(|_| format!("'{t}' is not a range like 2-10"))
-    };
-    let (a, b) = (n(a)?, n(b)?);
-    if a == 0 || b < a {
-        return Err(format!("'{t}' is not a range like 2-10"));
-    }
-    Ok(Some((a, b)))
-}
-
-/// One frame of the import wizard (HLIB-013); true when the import ran.
-fn import_wizard(
-    state: &mut AppState,
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    wz: &mut ImportWizard,
-) -> bool {
-    use seized_core::harness_import as hi;
-    let read_file = |p: &str| -> Result<hi::File, String> {
-        let text = std::fs::read_to_string(p.trim()).map_err(|e| format!("{p}: {e}"))?;
-        hi::parse(&text)
-    };
-    ui.label(format!("{} {} / 4", i.tr("Step"), wz.step));
-    let mut finished = false;
-    match wz.step {
-        1 => {
-            egui::Grid::new("import_files").show(ui, |ui| {
-                ui.label(i.tr("Data file"));
-                ui.text_edit_singleline(&mut wz.data);
-                ui.end_row();
-                ui.label(i.tr("Header file (optional)"));
-                ui.text_edit_singleline(&mut wz.header);
-                ui.end_row();
-                ui.label(i.tr("Template file (optional)"));
-                ui.text_edit_singleline(&mut wz.template);
-                ui.end_row();
-            });
-            if ui.button(i.tr("Next")).clicked() {
-                let r = (|| -> Result<(), String> {
-                    let file = read_file(&wz.data)?;
-                    let header = if wz.header.trim().is_empty() {
-                        None
-                    } else {
-                        Some(read_file(&wz.header)?)
-                    };
-                    if !wz.template.trim().is_empty() {
-                        let text = std::fs::read_to_string(wz.template.trim())
-                            .map_err(|e| format!("{}: {e}", wz.template))?;
-                        wz.settings = hi::apply_template(&wz.settings, &text)?;
-                    }
-                    // The type defaults to the head section; the columns to the file's.
-                    let head = file
-                        .head
-                        .clone()
-                        .or(header.as_ref().and_then(|h| h.head.clone()));
-                    if let Some(t) = head.as_deref().and_then(hi::item_type_keyword) {
-                        wz.item_type = t;
-                    }
-                    wz.columns = if file.columns.is_empty() {
-                        header.map(|h| h.columns).unwrap_or_default()
-                    } else {
-                        file.columns.clone()
-                    };
-                    wz.file = Some(file);
-                    Ok(())
-                })();
-                match r {
-                    Ok(()) => {
-                        wz.step = 2;
-                        wz.message = None;
-                    }
-                    Err(e) => wz.message = Some(e),
-                }
-            }
-        }
-        2 => {
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Part type"));
-                egui::ComboBox::from_id_salt("import_type")
-                    .selected_text(i.tr(wz.item_type.label()))
-                    .show_ui(ui, |ui| {
-                        for t in ItemType::ALL {
-                            ui.selectable_value(&mut wz.item_type, *t, i.tr(t.label()));
-                        }
-                    });
-            });
-            let mut remove = None;
-            egui::Grid::new("import_columns")
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.strong(i.tr("Name"));
-                    ui.strong(i.tr("Unit"));
-                    ui.strong(i.tr("Property"));
-                    ui.end_row();
-                    for (k, c) in wz.columns.iter_mut().enumerate() {
-                        ui.text_edit_singleline(&mut c.name);
-                        ui.text_edit_singleline(&mut c.unit);
-                        ui.label(&c.keyword);
-                        if ui.small_button(i.tr("Delete")).clicked() {
-                            remove = Some(k);
-                        }
-                        ui.end_row();
-                    }
-                });
-            if let Some(k) = remove {
-                wz.columns.remove(k);
-            }
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("import_add")
-                    .selected_text(wz.add.0.as_str())
-                    .show_ui(ui, |ui| {
-                        for k in hi::keywords() {
-                            ui.selectable_value(&mut wz.add.0, k.to_string(), k);
-                        }
-                    });
-                ui.label(i.tr("Unit"));
-                ui.add(egui::TextEdit::singleline(&mut wz.add.1).desired_width(60.0));
-                if ui.button(i.tr("Add")).clicked() {
-                    match hi::column_for(&wz.add.0, &wz.add.1) {
-                        Ok(c) => wz.columns.push(c),
-                        Err(e) => wz.message = Some(e),
-                    }
-                }
-                if ui.button(i.tr("Mandatory")).clicked() {
-                    for c in hi::mandatory(wz.item_type) {
-                        if !wz.columns.iter().any(|x| x.target == c.target) {
-                            wz.columns.push(c);
-                        }
-                    }
-                }
-                if ui.button(i.tr("Save header file")).clicked() {
-                    let path = if wz.header.trim().is_empty() {
-                        format!("{}.header.txt", wz.data.trim())
-                    } else {
-                        wz.header.trim().to_string()
-                    };
-                    wz.message = Some(
-                        match std::fs::write(&path, hi::header_text(wz.item_type, &wz.columns)) {
-                            Ok(()) => format!("{} {path}", i.tr("Saved")),
-                            Err(e) => format!("{path}: {e}"),
-                        },
-                    );
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Back")).clicked() {
-                    wz.step = 1;
-                }
-                if ui.button(i.tr("Next")).clicked() {
-                    wz.step = 3;
-                }
-            });
-        }
-        3 => {
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Separator"));
-                for (c, label) in [
-                    (';', "Semicolon"),
-                    (',', "Comma"),
-                    ('\t', "Tab"),
-                    ('|', "Bar"),
-                ] {
-                    ui.radio_value(&mut wz.settings.separator, c, i.tr(label));
-                }
-                ui.label(i.tr("other"));
-                if ui
-                    .add(egui::TextEdit::singleline(&mut wz.other).desired_width(24.0))
-                    .changed()
-                    && let Some(c) = wz.other.chars().next()
-                {
-                    wz.settings.separator = c;
-                }
-            });
-            egui::Grid::new("import_ranges").show(ui, |ui| {
-                ui.label(i.tr("Ignore rows starting with"));
-                let mut ig = wz.settings.ignore.map(String::from).unwrap_or_default();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut ig).desired_width(24.0))
-                    .changed()
-                {
-                    wz.settings.ignore = ig.chars().next();
-                }
-                ui.end_row();
-                ui.label(i.tr("Columns (e.g. 1-5)"));
-                ui.text_edit_singleline(&mut wz.column_range);
-                ui.end_row();
-                ui.label(i.tr("Rows (e.g. 2-100)"));
-                ui.text_edit_singleline(&mut wz.row_range);
-                ui.end_row();
-            });
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Back")).clicked() {
-                    wz.step = 2;
-                }
-                if ui.button(i.tr("Next")).clicked() {
-                    let r = (|| -> Result<hi::Read, String> {
-                        wz.settings.columns = range(&wz.column_range)?;
-                        wz.settings.rows = range(&wz.row_range)?;
-                        wz.settings.item_type = Some(wz.item_type);
-                        let file = wz.file.as_ref().ok_or("No data file")?;
-                        hi::read_with(file, &wz.columns, &wz.settings)
-                    })();
-                    match r {
-                        Ok(p) => {
-                            wz.preview = Some(p);
-                            wz.step = 4;
-                            wz.message = None;
-                        }
-                        Err(e) => wz.message = Some(e),
-                    }
-                }
-            });
-        }
-        _ => {
-            if let Some(p) = &wz.preview {
-                egui::ScrollArea::vertical()
-                    .id_salt("import_preview")
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("import_preview_rows")
-                            .striped(true)
-                            .show(ui, |ui| {
-                                ui.strong(i.tr("Row"));
-                                ui.strong(i.tr("Part number"));
-                                ui.strong(i.tr("Variant"));
-                                ui.strong(i.tr("Category"));
-                                ui.end_row();
-                                for r in &p.rows {
-                                    ui.label(r.line.to_string());
-                                    ui.label(&r.number);
-                                    ui.label(&r.variant);
-                                    ui.label(&r.category);
-                                    ui.end_row();
-                                }
-                            });
-                        for (line, why) in &p.rejected {
-                            ui.colored_label(
-                                ui.visuals().warn_fg_color,
-                                format!("{} {line}: {why}", i.tr("Rejected row")),
-                            );
-                        }
-                    });
-            }
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Existing parts"));
-                use hi::Existing::*;
-                for (e, label) in [
-                    (Overwrite, "Overwrite existing"),
-                    (DoNotChange, "Do not change"),
-                    (DeleteExisting, "Delete existing"),
-                ] {
-                    ui.radio_value(&mut wz.settings.existing, e, i.tr(label));
-                }
-            });
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Save settings")).clicked() {
-                    let path = if wz.template.trim().is_empty() {
-                        format!("{}.template.txt", wz.data.trim())
-                    } else {
-                        wz.template.trim().to_string()
-                    };
-                    wz.message = Some(
-                        match std::fs::write(&path, hi::template_text(&wz.settings)) {
-                            Ok(()) => format!("{} {path}", i.tr("Saved")),
-                            Err(e) => format!("{path}: {e}"),
-                        },
-                    );
-                }
-                if ui.button(i.tr("Back")).clicked() {
-                    wz.step = 3;
-                }
-                if ui.button(i.tr("Import")).clicked() {
-                    let file = wz.file.clone().unwrap_or_default();
-                    match state.import_harness_data(&file, &wz.columns, &wz.settings) {
-                        Ok(r) => {
-                            let c = r.counts;
-                            state.status = format!(
-                                "{} {}, {} {}, {} {}, {} {}",
-                                i.tr("Created"),
-                                c.created,
-                                i.tr("changed"),
-                                c.changed,
-                                i.tr("kept"),
-                                c.unchanged,
-                                i.tr("deleted"),
-                                c.deleted
-                            );
-                            finished = true;
-                        }
-                        Err(e) => wz.message = Some(e),
-                    }
-                }
-            });
-        }
-    }
-    if let Some(m) = &wz.message {
-        ui.label(m.as_str());
-    }
-    finished
 }
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
@@ -2558,10 +2225,9 @@ mod tests {
             )
             .unwrap();
         // HLIB-005 AC: a category refuses a part of a second type.
-        assert_eq!(s.harness_uncategorized(Some(ItemType::Connector)).len(), 1);
-        assert!(s.harness_uncategorized(Some(ItemType::Wire)).is_empty());
-        assert!(s.assign_harness_category(plug, "Wires").is_err());
-        s.assign_harness_category(plug, "Plugs").unwrap();
+        assert_eq!(s.harness_category_parts("").len(), 1);
+        assert!(s.change_harness_category(&[plug], "Wires").is_err());
+        s.change_harness_category(&[plug], "Plugs").unwrap();
         // Renaming onto a sibling merges and moves the parts.
         s.rename_harness_category(&["Plugs".to_string()], "Connectors")
             .unwrap();
@@ -2770,27 +2436,5 @@ mod tests {
         let mm = |v: Option<Value>| v.and_then(|v| v.as_quantity()).map(|q| q.base);
         assert_eq!(mm(eff(0)), Some(35.0));
         assert_eq!(mm(eff(1)), Some(20.0));
-    }
-
-    #[test]
-    fn the_import_wizard_reads_with_its_own_columns() {
-        use seized_core::harness_import as hi;
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_harness_library(tmp.path(), "Lib", "").unwrap();
-        let file = hi::parse("W-1;Wires;AWG 20;1.6\n").unwrap();
-        let mut columns = hi::mandatory(ItemType::Wire);
-        columns[3].unit = "mm".into();
-        let settings = hi::Settings {
-            item_type: Some(ItemType::Wire),
-            ..hi::Settings::default()
-        };
-        let r = s.import_harness_data(&file, &columns, &settings).unwrap();
-        assert_eq!(r.counts.created, 1);
-        let doc = &s.harness_library.as_ref().unwrap().db.session.doc;
-        let w = seized_core::parts::find(doc, "W-1", "").unwrap();
-        assert_eq!(w.text(pn::AWG_KEY), "20");
-        assert_eq!(range("2-10").unwrap(), Some((2, 10)));
-        assert!(range("5-2").is_err());
     }
 }

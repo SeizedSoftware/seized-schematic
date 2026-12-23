@@ -72,8 +72,8 @@ licensing rules of the data exchange (below).
   rights governance (P12.3). The file-based exchange needs no license in our build.
 * **3D mouse** (HLIB-047 and the 3D-mouse parts of HLIB-040 and HPRJ-024): six-degree-of-freedom devices are read
   through the vendor's driver SDK under its own licence, with no portable open interface for our three platforms.
-* **Plugin auto-registration** (the registry-key part of HLIB-073): Windows registry registration of add-ins, handed
-  over with the add-in registration of Phase 0–1. Loading plugins (ADR-0096) is built in T10.81.
+* **Plugin auto-registration** (the registry-key part of HLIB-073): add-ons register through their descriptor files
+  (UI-054) on every system, so no Windows registry keys are read. Loading plugins (ADR-0096) is built in T10.81.
 
 **Not built: native 3D formats without a public specification.** HLIB-055 and HPRJ-041/042 list ACIS, Parasolid, CATIA,
 Creo, Unigraphics/NX, SolidWorks, Inventor, Solid Edge, Revit, Rhino, I-deas, PRC and U3D. As in Phase 9 for native
@@ -314,6 +314,6 @@ T10.83: HDOC-039 HDOC-049 HDOC-051 HDOC-052
 Phase 14 (services: the harness module's interactive and unattended installer, with the installer and update work,
 P12; a master-data synchronizer process or service with its controller, for a library stored apart from the parts
 database, P12.3; license types and the license dialog of the schematic data exchange, P12.3; 3D mouse devices through
-the vendor's driver SDK; registry auto-registration of plugins, with add-in registration): HLIB-001 HLIB-024 HLIB-025
-HWS-044 HLIB-047 HLIB-040~ HPRJ-024~ HLIB-073~
+the vendor's driver SDK): HLIB-001 HLIB-024 HLIB-025
+HWS-044 HLIB-047 HLIB-040~ HPRJ-024~
 ```

@@ -80,6 +80,50 @@ pub struct Free {
     pub name: String,
     pub kind: FreeType,
     pub value: String,
+    /// The unit a number without one gets, of the quantity chosen for a property with unit
+    /// (HPRT-006).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// The user changed it after it came into existence, so an import keeps it (HLIB-016).
+    /// Lists stored before this flag existed count as edited: nothing of them may get lost.
+    #[serde(default = "edited")]
+    pub edited: bool,
+}
+
+/// The user setting that lets free properties be edited (HPRT-006).
+pub const EDIT_FREE_SETTING: &str = "user.harness.edit_free_properties";
+
+fn edited() -> bool {
+    true
+}
+
+/// `after` with the properties the user changed against `before` marked as edited
+/// (HLIB-016); a new one is not, and one marked before stays so.
+pub fn mark_edited(before: &[Free], after: &[Free]) -> Vec<Free> {
+    after
+        .iter()
+        .map(|f| {
+            let old = before.iter().find(|b| b.name == f.name);
+            Free {
+                edited: old.is_some_and(|b| {
+                    b.edited || b.kind != f.kind || !b.value.is_empty() && b.value != f.value
+                }),
+                ..f.clone()
+            }
+        })
+        .collect()
+}
+
+/// A part's free properties once an import with `new` ones replaces the part (HLIB-016):
+/// those the user edited are kept, the untouched ones make way for the new part's.
+pub fn replaced(old: &[Free], new: &[Free]) -> Vec<Free> {
+    let mut out: Vec<Free> = old.iter().filter(|f| f.edited).cloned().collect();
+    for f in new {
+        if !out.iter().any(|x| x.name == f.name) {
+            out.push(f.clone());
+        }
+    }
+    out
 }
 
 pub fn free_properties(o: &Object) -> Vec<Free> {
@@ -130,10 +174,13 @@ pub fn set_free(id: ObjectId, key: &str, all: &[Free]) -> Result<Change, String>
             FreeType::YesNo => matches!(v, "" | "yes" | "no"),
             FreeType::Date => v.is_empty() || valid_date(v),
             FreeType::WithUnit => {
+                let number = |n: &str| n.replace(',', ".").parse::<f64>().is_ok();
+                let first = v.split_whitespace().next().unwrap_or("");
                 v.is_empty()
-                    || v.split_whitespace()
-                        .next()
-                        .is_some_and(|n| n.replace(',', ".").parse::<f64>().is_ok())
+                    || number(first)
+                    || first
+                        .split_once("..")
+                        .is_some_and(|(a, b)| number(a) && number(b))
             }
             FreeType::Color | FreeType::Text => true,
         };
@@ -141,11 +188,26 @@ pub fn set_free(id: ObjectId, key: &str, all: &[Free]) -> Result<Change, String>
             return Err(format!("{n}: {v} is no {}", f.kind.label().to_lowercase()));
         }
     }
+    let all: Vec<Free> = all.iter().map(with_unit).collect();
     Ok(Change::set(
         id,
         key,
-        Value::Text(serde_json::to_string(all).expect("free properties serialize")),
+        Value::Text(serde_json::to_string(&all).expect("free properties serialize")),
     ))
+}
+
+/// `f` with its number, or both ends of its range, completed with its unit (HPRT-006).
+fn with_unit(f: &Free) -> Free {
+    let number = |t: &str| t.trim().replace(',', ".").parse::<f64>().is_ok();
+    let v = f.value.trim();
+    let bare = number(v)
+        || v.split_once("..")
+            .is_some_and(|(a, b)| number(a) && number(b));
+    let mut out = f.clone();
+    if f.kind == FreeType::WithUnit && !f.unit.is_empty() && bare {
+        out.value = format!("{v} {}", f.unit);
+    }
+    out
 }
 
 /// The names of the free properties under `key` of `objects`, sorted and once each
@@ -315,6 +377,38 @@ pub fn embedded_bytes(o: &Object) -> Option<Vec<u8>> {
     })
 }
 
+/// Writes embedded document `o` into its own new folder under `dir` and gives its path, to
+/// be opened (HPRT-007). A program is refused: a library may come from someone else, and
+/// opening a document must not run one.
+pub fn unpack_document(o: &Object, dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    const PROGRAMS: &[&str] = &[
+        "app", "bat", "cmd", "com", "command", "cpl", "desktop", "exe", "hta", "jar", "js", "jse",
+        "lnk", "msc", "msi", "pif", "ps1", "reg", "scr", "sh", "url", "vb", "vbe", "vbs", "wsf",
+        "wsh",
+    ];
+    // The stored name is not trusted either: only its last part counts, on every system.
+    let name = o
+        .text(DOC_NAME_KEY)
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("The document has no name".into());
+    }
+    let extension = name.rsplit_once('.').map_or("", |(_, e)| e).to_lowercase();
+    if PROGRAMS.contains(&extension.trim_end()) {
+        return Err(format!("{name} is a program and is not opened from here"));
+    }
+    let data = embedded_bytes(o).ok_or("The document has no content")?;
+    let folder = dir.join(format!("seized-document-{}", o.id.0));
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let path = folder.join(name);
+    std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// What a link is (HPRT-010).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkKind {
@@ -410,6 +504,19 @@ pub fn add_alternative(
         ));
     }
     Ok(link(part, LinkKind::Alternative, number, variant, ""))
+}
+
+/// The change setting accessory link `id`'s amount (HPRT-010): a count, or a length.
+pub fn set_link_amount(id: ObjectId, amount: &str) -> Result<Change, String> {
+    use crate::units::{Quantity, UnitGroup};
+    let t = amount.trim();
+    let count = t.parse::<u32>().is_ok_and(|n| n > 0);
+    let length = Quantity::parse(UnitGroup::Length, t, None).is_ok_and(|q| q.base > 0.0);
+    // A bare number with decimals is no count and names no unit.
+    if !count && (!length || t.replace(',', ".").parse::<f64>().is_ok()) {
+        return Err(format!("{t} is no count and no length such as 150 mm"));
+    }
+    Ok(Change::set(id, LINK_AMOUNT_KEY, Value::Text(t.into())))
 }
 
 /// Create accessory list (HLIB-035): named by at most 40 characters, unique.
@@ -544,12 +651,16 @@ mod tests {
             name: "Approved".into(),
             kind: FreeType::Date,
             value: "2026-11-23".into(),
+            unit: String::new(),
+            edited: false,
         };
         assert!(
             set_free_properties(
                 &o,
                 &[Free {
                     value: "23.11.".into(),
+                    unit: String::new(),
+                    edited: false,
                     ..date.clone()
                 }]
             )

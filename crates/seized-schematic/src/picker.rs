@@ -95,6 +95,10 @@ pub enum FileKind {
     ExcelWorkbook,
     /// How an import is transformed: a stylesheet or a schema file (ECM-006).
     ImportScheme,
+    /// A harness library export file (HLIB-009).
+    HarnessLibrary,
+    /// A text or CSV file of parts, its header or template file (HLIB-013).
+    PartsText,
 }
 
 impl FileKind {
@@ -169,6 +173,11 @@ impl FileKind {
                 "Task filters",
                 &[seized_core::harness_tasks::FILTER_EXTENSION],
             ),
+            FileKind::HarnessLibrary => (
+                "Harness library export",
+                &[seized_core::harness_library_exchange::EXTENSION],
+            ),
+            FileKind::PartsText => ("Text and CSV files", &["txt", "csv"]),
             FileKind::Dictionary => (
                 "Seized Schematic dictionary",
                 &[seized_core::dictionary::EXTENSION],

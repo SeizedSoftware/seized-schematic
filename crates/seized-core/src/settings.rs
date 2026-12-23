@@ -2939,6 +2939,15 @@ impl SettingsRegistry {
                 "The wait between connection attempts (ECA-025)",
             ),
             def(
+                crate::harness_part_extras::EDIT_FREE_SETTING,
+                Layer::User,
+                "Harness projects",
+                Bool,
+                Value::Bool(true),
+                "Editable free properties",
+                "Free properties of harness library parts can be added and changed (HPRT-006)",
+            ),
+            def(
                 crate::harness_translation::FILE_SETTING,
                 Layer::User,
                 "Harness projects",
