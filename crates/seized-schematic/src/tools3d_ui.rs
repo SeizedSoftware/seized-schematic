@@ -131,7 +131,11 @@ impl Command {
             ],
             Command::Fit => &[(Point, "Pick the point to end at")],
             Command::Unite | Command::SaveMacro => &[(Point, "Pick the handle")],
-            Command::AuxiliaryLine | Command::Measure | Command::MountingLine => &[
+            Command::Measure => &[
+                (PointOrEdge, "Pick the first point or edge"),
+                (PointOrEdge, "Pick the second point or edge"),
+            ],
+            Command::AuxiliaryLine | Command::MountingLine => &[
                 (Point, "Pick the start point"),
                 (Point, "Pick the end point"),
             ],
@@ -276,7 +280,9 @@ pub struct Tools3d {
     /// The drilling patterns chosen above the view (P3D-018).
     pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
-    measured: Option<(Vec3, Vec3)>,
+    pub(crate) measured: Option<(Pick, Pick)>,
+    /// The window with its values was closed; measuring goes on.
+    measure_hidden: bool,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -470,7 +476,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.measure",
         "Measure",
-        "Measure the distance between two points",
+        "Measure the distance between two points or edges",
         None,
         Command::Measure,
     ),
@@ -832,6 +838,7 @@ impl AppState {
         held: Held,
     ) {
         self.tools3d.measured = None;
+        self.tools3d.measure_hidden = false;
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -1261,8 +1268,7 @@ impl AppState {
                 self.auxiliary_line_3d(a, b)?;
             }
             Command::Measure => {
-                self.measure_3d(first.at, last.at, self.edit3d_ui.ignore_z);
-                self.tools3d.measured = Some((first.at, last.at));
+                self.measure_3d(first, last);
             }
             Command::Surface => {
                 let face = last
@@ -1527,20 +1533,17 @@ impl AppState {
                     out.extend(turned.map(|(_, x)| arrow(x.position, p.normal)));
                 }
             },
-            (
-                Command::AuxiliaryLine
-                | Command::Measure
-                | Command::MountingLine
-                | Command::RoutingPath,
-                _,
-                _,
-            ) => {
+            (Command::Measure, _, _) => {
+                if let Some(q) = first {
+                    out.extend(self.measure_marks(q, p));
+                }
+            }
+            (Command::AuxiliaryLine | Command::MountingLine | Command::RoutingPath, _, _) => {
                 let Some(q) = first else { return out };
-                let m = e3::measure(q.at, p.at, false);
                 out.push(line(vec![q.at, p.at], LINE_COLOR, 2.0));
                 out.push(Mark3d::Text {
                     at: p.at,
-                    text: format!("{:.1} mm", m.distance),
+                    text: format!("{:.1} mm", (p.at - q.at).length()),
                 });
             }
             (Command::Surface | Command::Area, _, _) => {
@@ -2085,14 +2088,95 @@ impl AppState {
             out.extend(named);
         }
         if let Some((a, b)) = self.tools3d.measured {
-            let m = e3::measure(a, b, self.edit3d_ui.ignore_z);
-            out.push(line(vec![a, b], LINE_COLOR, 2.0));
-            out.push(Mark3d::Text {
-                at: b,
-                text: format!("{:.1} mm", m.distance),
-            });
+            out.extend(self.measure_marks(&a, &b));
         }
         out
+    }
+
+    /// A measurement as drawn (P3D-040): the first element red, the second yellow, their
+    /// projections onto the common mounting surface green, and the shortest way between them.
+    fn measure_marks(&self, a: &Pick, b: &Pick) -> Vec<Mark3d> {
+        let (m, shared) = self.measurement_3d(a, b);
+        let frame = shared.filter(|_| self.edit3d_ui.on_surface);
+        let drawn = |p: Vec3| frame.map_or(p, |w| w.apply(p));
+        let mut out = Vec::new();
+        for (p, color) in [(a, egui::Color32::RED), (b, egui::Color32::YELLOW)] {
+            match p.edge {
+                Some((from, to)) => out.push(line(vec![from, to], color, 3.0)),
+                None => out.push(Mark3d::Point {
+                    at: p.at,
+                    color,
+                    filled: true,
+                }),
+            }
+        }
+        let (from, to) = (drawn(m.from), drawn(m.to));
+        if frame.is_some() {
+            out.extend([from, to].map(|at| Mark3d::Point {
+                at,
+                color: egui::Color32::GREEN,
+                filled: true,
+            }));
+        }
+        out.push(line(vec![from, to], LINE_COLOR, 2.0));
+        out.push(Mark3d::Text {
+            at: to,
+            text: format!("{:.1} mm", m.distance()),
+        });
+        out
+    }
+
+    /// The window with the values of the last measurement (P3D-040).
+    fn measure_window(&mut self, ctx: &egui::Context, view: egui::Rect) {
+        let Some((a, b)) = self
+            .tools3d
+            .measured
+            .filter(|_| !self.tools3d.measure_hidden)
+        else {
+            return;
+        };
+        let i = self.i18n.clone();
+        let (m, shared) = self.measurement_3d(&a, &b);
+        let mut open = true;
+        egui::Window::new(i.tr("Measurement"))
+            .id(egui::Id::unique("view3d_measurement"))
+            .open(&mut open)
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .default_pos(view.left_bottom() + egui::vec2(8.0, -40.0))
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.add_enabled(
+                    shared.is_some(),
+                    egui::Checkbox::new(
+                        &mut self.edit3d_ui.on_surface,
+                        i.tr("Parallel to mounting surface"),
+                    ),
+                );
+                egui::Grid::new("view3d_measurement_values")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        let mut row = |label: &str, value: String| {
+                            ui.label(i.tr(label));
+                            ui.monospace(value);
+                            ui.end_row();
+                        };
+                        let by = m.by();
+                        row("Length", format!("{:.2} mm", m.distance()));
+                        for (label, d) in [("dx", by.x), ("dy", by.y), ("dz", by.z)] {
+                            row(label, format!("{d:.2} mm"));
+                        }
+                        let xyz = |p: Vec3| format!("{:.2}  {:.2}  {:.2}", p.x, p.y, p.z);
+                        for (label, (from, to)) in
+                            [("First element", m.first), ("Second element", m.second)]
+                        {
+                            row(label, xyz(from));
+                            if from != to {
+                                row("", xyz(to));
+                            }
+                        }
+                    });
+            });
+        self.tools3d.measure_hidden = !open;
     }
 
     /// A digit typed over the view while a command runs goes into its value.
@@ -2135,6 +2219,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
+    state.measure_window(ui.ctx(), resp.rect);
     context_menu(state, &resp, &i);
 }
 
@@ -2475,7 +2560,8 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
         }
         Command::Rotate => number(ui, i, "Angle", &mut state.edit3d_ui.angle, "°"),
         Command::Measure => {
-            ui.checkbox(&mut state.edit3d_ui.ignore_z, i.tr("Ignore Z"));
+            let label = i.tr("Parallel to mounting surface");
+            ui.checkbox(&mut state.edit3d_ui.on_surface, label);
         }
         Command::Point(kind) => {
             let l = ui.label(i.tr(if kind == Kind::BasePoint {

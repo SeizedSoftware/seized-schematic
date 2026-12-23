@@ -45,6 +45,8 @@ pub enum Want {
     /// An edge of an item, an auxiliary line or an axis of a mounting aid; its end nearer the
     /// mouse comes last.
     Edge,
+    /// A snap point, else an edge, else any point (P3D-040).
+    PointOrEdge,
     /// A face of an item.
     Face,
     /// A length-variable item: a rail or a duct.
@@ -613,6 +615,13 @@ impl AppState {
                     face.as_ref()
                         .map_or_else(|| Pick::at(ground(&ray, 0.0)), from_face),
                 )
+            }
+            Want::PointOrEdge => {
+                let point = self.pick_3d(Want::Point, c, l);
+                if point.is_some_and(|p| p.snap.is_some()) {
+                    return point;
+                }
+                self.pick_3d(Want::Edge, c, l).or(point)
             }
             Want::Ground => {
                 let snap = snap();

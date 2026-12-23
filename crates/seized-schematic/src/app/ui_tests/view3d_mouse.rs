@@ -349,6 +349,32 @@ fn distances_are_measured_and_typed_values_count_from_the_last_point() {
         "{}",
         h.state().state.status
     );
+    // Its values stand in a window; closed, measuring goes on.
+    assert!(h.query_by_label("Measurement").is_some());
+    assert!(h.query_all_by_label("600.00 mm").next().is_some());
+    // From a rail's edge to the panel's: the shortest way, on the panel without the height.
+    rail(&mut h, panel, 400.0, (100.0, 500.0));
+    let top = {
+        let doc = doc(&h);
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let o = p3::items_in(doc, space).pop().unwrap();
+        let (width, height) = m3::profile_of(o);
+        p3::world(doc, o).apply(v3(100.0, width, height))
+    };
+    h.state_mut().state.edit3d_ui.on_surface = true;
+    click(&mut h, top);
+    click_on(&mut h, panel, (230.0, 800.0));
+    let (a, b) = h.state().state.tools3d.measured.expect("measured");
+    assert!(a.edge.is_some() && b.edge.is_some(), "{a:?} {b:?}");
+    let (m, shared) = h.state().state.measurement_3d(&a, &b);
+    assert!(shared.is_some() && m.by().z == 0.0);
+    assert!((m.distance() - (800.0 - top.y)).abs() < 1e-6, "{m:?}");
+    h.state_mut().state.edit3d_ui.on_surface = false;
+    let (m, _) = h.state().state.measurement_3d(&a, &b);
+    assert!(m.by().z.abs() > 1.0, "{m:?}");
+    let last = p3::items_in(doc(&h), h.state().state.view3d.layout_space.unwrap());
+    let last = last.last().unwrap().id;
+    h.state_mut().state.delete_items_3d(&[last]).unwrap();
     // A duct from a typed point, 200 long towards the mouse.
     command(&mut h, "Place", "Wire duct");
     let p = on(&h, panel, (300.0, 300.0));

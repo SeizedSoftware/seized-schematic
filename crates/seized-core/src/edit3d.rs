@@ -2,6 +2,7 @@
 //! duplicating with a constant spacing, grouping, rotating about an axis, fitting
 //! length-variable items to a common edge, auxiliary lines and measuring.
 
+use crate::arrange3d as ar;
 use crate::command::Change;
 use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d::{self as m3, Store};
@@ -376,19 +377,43 @@ pub fn intersections(doc: &Document, space: ObjectId, tol: f64) -> Vec<Vec3> {
     out
 }
 
-/// The meeting point of two segments, when their closest points are within `tol`.
-fn closest((p1, q1): (Vec3, Vec3), (p2, q2): (Vec3, Vec3), tol: f64) -> Option<Vec3> {
-    let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
-    let (a, e, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
-    let (b, c) = (d1.dot(d2), d1.dot(r));
-    let denom = a * e - b * b;
-    if denom.abs() < 1e-12 {
+/// The meeting point of two segments, when their closest points are within `tol`; none for
+/// parallel ones.
+fn closest(a: Span, b: Span, tol: f64) -> Option<Vec3> {
+    let across = (a.1 - a.0).cross(b.1 - b.0);
+    if across.dot(across) < 1e-12 {
         return None;
     }
-    let s = ((b * f - c * e) / denom).clamp(0.0, 1.0);
-    let t = ((b * s + f) / e).clamp(0.0, 1.0);
-    let (c1, c2) = (p1 + d1 * s, p2 + d2 * t);
-    ((c1 - c2).length() <= tol).then(|| (c1 + c2) * 0.5)
+    let (p, q) = nearest_points(a, b);
+    ((p - q).length() <= tol).then(|| (p + q) * 0.5)
+}
+
+/// A straight edge by its ends, or a point: both ends the same.
+pub type Span = (Vec3, Vec3);
+
+/// The points of `a` and `b` that lie nearest each other.
+pub fn nearest_points(a: Span, b: Span) -> (Vec3, Vec3) {
+    let (d1, d2, r) = (a.1 - a.0, b.1 - b.0, a.0 - b.0);
+    let (len1, len2) = (d1.dot(d1), d2.dot(d2));
+    let (along1, along2, both) = (d1.dot(r), d2.dot(r), d1.dot(d2));
+    // Where on each: 0 its start, 1 its end.
+    let part = |v: f64, len: f64| {
+        if len < 1e-12 {
+            0.0
+        } else {
+            (v / len).clamp(0.0, 1.0)
+        }
+    };
+    let denom = len1 * len2 - both * both;
+    let s = if denom > 1e-12 * len1 * len2 {
+        ((both * along2 - along1 * len2) / denom).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let t = part(both * s + along2, len2);
+    // Held at an end of the second, the first's nearest point moves too.
+    let s = part(both * t - along1, len1);
+    (a.0 + d1 * s, b.0 + d2 * t)
 }
 
 /// The snap point nearest `p` among `points` within `tol`.
@@ -400,24 +425,67 @@ pub fn snap(points: &[Vec3], p: Vec3, tol: f64) -> Option<Vec3> {
         .min_by(|a, b| (*a - p).length().total_cmp(&(*b - p).length()))
 }
 
-/// A measurement (P3D-040): the distance and its parts; with `ignore_z` the distance in the
-/// XY plane only.
+/// A measurement (P3D-040) in the coordinates of a mounting surface, projected onto it, or of
+/// the layout space.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measure {
-    pub distance: f64,
-    pub dx: f64,
-    pub dy: f64,
-    pub dz: f64,
+    /// The elements measured.
+    pub first: Span,
+    pub second: Span,
+    /// Their points nearest each other.
+    pub from: Vec3,
+    pub to: Vec3,
 }
 
-pub fn measure(a: Vec3, b: Vec3, ignore_z: bool) -> Measure {
-    let d = b - a;
-    Measure {
-        distance: if ignore_z { d.x.hypot(d.y) } else { d.length() },
-        dx: d.x,
-        dy: d.y,
-        dz: if ignore_z { 0.0 } else { d.z },
+impl Measure {
+    pub fn distance(&self) -> f64 {
+        self.by().length()
     }
+
+    /// The distances along the axes.
+    pub fn by(&self) -> Vec3 {
+        self.to - self.from
+    }
+}
+
+/// Measures between `first` and `second`; `surface` is the frame of the mounting surface the
+/// measurement is parallel to.
+pub fn measure(first: Span, second: Span, surface: Option<&Rigid>) -> Measure {
+    let place = |p: Vec3| match surface.map(|w| w.inverse().apply(p)) {
+        Some(q) => v3(q.x, q.y, 0.0),
+        None => p,
+    };
+    let (first, second) = [first, second].map(|(a, b)| (place(a), place(b))).into();
+    let (from, to) = nearest_points(first, second);
+    Measure {
+        first,
+        second,
+        from,
+        to,
+    }
+}
+
+/// The mounting surface both points lie on or stand on, each on its item (P3D-040): the
+/// nearest one in the hierarchy.
+pub fn common_surface(
+    doc: &Document,
+    (a, at_a): (ObjectId, Vec3),
+    (b, at_b): (ObjectId, Vec3),
+) -> Option<ObjectId> {
+    let below = |id: ObjectId, at: Vec3| -> Vec<ObjectId> {
+        let off = |s: &&Object| lg::world(doc, s).inverse().apply(at).z.abs();
+        let mut own = ar::surfaces(doc, id);
+        own.sort_by(|x, y| off(x).total_cmp(&off(y)));
+        let mut out: Vec<ObjectId> = own.into_iter().map(|s| s.id).collect();
+        let mut item = doc.get(id);
+        while let Some(o) = item.filter(|o| p3::is_item(o)) {
+            out.extend(ar::carrier(doc, o).map(|s| s.id));
+            item = o.parent.and_then(|p| doc.get(p));
+        }
+        out
+    };
+    let others = below(b, at_b);
+    below(a, at_a).into_iter().find(|s| others.contains(s))
 }
 
 #[cfg(test)]
@@ -677,11 +745,6 @@ mod tests {
             Some(v3(200.0, 300.0, 3.0))
         );
         assert_eq!(snap(&points, v3(250.0, 297.0, 3.0), 10.0), None);
-        let (a, b) = (v3(0.0, 0.0, 3.0), v3(30.0, 40.0, 10.0));
-        let m = measure(a, b, true);
-        assert!((m.distance - 50.0).abs() < 1e-9 && m.dz == 0.0);
-        let m = measure(a, b, false);
-        assert!((m.dz - 7.0).abs() < 1e-9 && m.distance > 50.0);
         // Groups select together.
         let x = p3::new_item(space, "A", "", &Rigid::IDENTITY, "");
         let y = p3::new_item(space, "B", "", &Rigid::IDENTITY, "");
@@ -788,5 +851,29 @@ mod tests {
         let c = attach(&s.doc, door, space, true).unwrap();
         s.commit("detach", c).unwrap();
         assert_eq!(s.doc.get(door).unwrap().parent, Some(space));
+    }
+
+    #[test]
+    fn points_and_edges_are_measured_on_a_surface_or_in_the_layout_space() {
+        // P3D-040 AC: Z is ignored parallel to the surface and counts otherwise.
+        let at = |p: Vec3| (p, p);
+        let (a, b) = (at(v3(0.0, 0.0, 3.0)), at(v3(30.0, 40.0, 10.0)));
+        let surface = Rigid {
+            translation: v3(10.0, 0.0, 3.0),
+            rotation: Quat::IDENTITY,
+        };
+        let m = measure(a, b, Some(&surface));
+        assert!((m.distance() - 50.0).abs() < 1e-9 && m.by().z == 0.0);
+        assert!(close(m.first.0, v3(-10.0, 0.0, 0.0)), "from its origin");
+        let m = measure(a, b, None);
+        assert!((m.by().z - 7.0).abs() < 1e-9 && m.distance() > 50.0);
+        // The shortest way: between parallel edges, past the end of one, across each other.
+        let x = |y: f64, from: f64, to: f64| (v3(from, y, 0.0), v3(to, y, 0.0));
+        let d = |a, b| measure(a, b, None).distance();
+        assert!((d(x(0.0, 0.0, 100.0), x(20.0, 50.0, 300.0)) - 20.0).abs() < 1e-9);
+        assert!((d(x(0.0, 0.0, 100.0), x(40.0, 130.0, 300.0)) - 50.0).abs() < 1e-9);
+        assert!((d(at(v3(40.0, 7.0, 0.0)), x(0.0, 0.0, 100.0)) - 7.0).abs() < 1e-9);
+        let up = (v3(50.0, -10.0, 5.0), v3(50.0, 10.0, 5.0));
+        assert!((d(x(0.0, 0.0, 100.0), up) - 5.0).abs() < 1e-9);
     }
 }

@@ -126,7 +126,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.align_horizontal} | Puts the middles on one line |
 | {cmd:view3d.space_horizontal} | Makes the gaps equal |
 | {cmd:view3d.line_up_left} | Closes the gaps |
-| {cmd:view3d.measure} | Measures between two points |
+| {cmd:view3d.measure} | Measures between two points or edges. A window shows the shortest distance and the coordinates. **Parallel to mounting surface** counts them on the surface both share, without the height |
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
 | {cmd:view3d.parallel_line} | Draws a line parallel to an edge or another line, through the point you pick. A click selects a line, and {cmd:view3d.delete} removes it |
 

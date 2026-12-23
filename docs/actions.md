@@ -5991,7 +5991,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.measure`
 
-Measure: Measure the distance between two points
+Measure: Measure the distance between two points or edges
 
 Channels: menus, command line, scripts.
 

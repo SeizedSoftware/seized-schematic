@@ -121,7 +121,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.align_horizontal} | Setzt die Mitten auf eine Linie |
 | {cmd:view3d.space_horizontal} | Macht die Lücken gleich groß |
 | {cmd:view3d.line_up_left} | Schließt die Lücken |
-| {cmd:view3d.measure} | Misst zwischen zwei Punkten |
+| {cmd:view3d.measure} | Misst zwischen zwei Punkten oder Kanten. Ein Fenster zeigt den kürzesten Abstand und die Koordinaten. **Parallel zur Montagefläche** misst auf der Fläche, die beide teilen, ohne die Höhe |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
 | {cmd:view3d.parallel_line} | Zeichnet eine Linie parallel zu einer Kante oder einer anderen Linie durch den Punkt, den Sie wählen. Ein Klick wählt eine Linie aus, und {cmd:view3d.delete} entfernt sie |
 
