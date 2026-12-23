@@ -14,3 +14,7 @@
 "Delete the selected 3D items with all mounted on them, auxiliary lines and mounting aids" = "Die ausgewählten Hilfslinien, Montagehilfen und 3D-Elemente mit allem darauf Montierten löschen"
 "A mounting grid stays flat on its mounting surface" = "Ein Montageraster bleibt flach auf seiner Montagefläche"
 "Handles and base points cannot be duplicated" = "Bezugspunkte und Basispunkte können nicht vervielfältigt werden"
+"Line up against a rail end" = "An einem Schienenende aufreihen"
+"Close up the selected items at one end of their rail" = "Die ausgewählten Elemente an einem Ende ihrer Schiene lückenlos aufreihen"
+"Pick an end of the rail" = "Ein Ende der Schiene wählen"
+"Select items on a mounting rail or busbar" = "Elemente auf einer Tragschiene oder Sammelschiene auswählen"

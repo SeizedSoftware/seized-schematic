@@ -6001,6 +6001,12 @@ Line up to the bottom: Close the gaps between the selected items towards the bot
 
 Channels: menus, command line, scripts.
 
+## `view3d.line_up_end`
+
+Line up against a rail end: Close up the selected items at one end of their rail
+
+Channels: menus, command line, scripts.
+
 ## `view3d.line_up_left`
 
 Line up to the left: Close the gaps between the selected items towards the left one

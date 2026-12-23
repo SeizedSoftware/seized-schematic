@@ -43,6 +43,7 @@ pub enum Command {
     Rotate,
     ChangeLength,
     Fit,
+    LineUpEnd,
     Unite,
     SaveMacro,
     AuxiliaryLine,
@@ -133,6 +134,7 @@ impl Command {
                 (Point, "Pick the new end"),
             ],
             Command::Fit => &[(Point, "Pick the point to end at")],
+            Command::LineUpEnd => &[(Point, "Pick an end of the rail")],
             Command::Unite | Command::SaveMacro => &[(Point, "Pick the handle")],
             Command::Measure => &[
                 (PointOrEdge, "Pick the first point or edge"),
@@ -224,7 +226,12 @@ impl Command {
     fn needs_selection(self) -> bool {
         matches!(
             self,
-            Command::Move | Command::Copy | Command::Rotate | Command::Fit | Command::Unite
+            Command::Move
+                | Command::Copy
+                | Command::Rotate
+                | Command::Fit
+                | Command::LineUpEnd
+                | Command::Unite
         )
     }
 
@@ -482,6 +489,13 @@ const COMMANDS: &[Entry] = &[
         Command::Fit,
     ),
     (
+        "view3d.line_up_end",
+        "Line up against a rail end",
+        "Close up the selected items at one end of their rail",
+        None,
+        Command::LineUpEnd,
+    ),
+    (
         "view3d.auxiliary_line",
         "Auxiliary line",
         "Draw a line whose ends and crossings are snap points",
@@ -685,6 +699,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.line_up_right",
             "view3d.line_up_top",
             "view3d.line_up_bottom",
+            "view3d.line_up_end",
             "view3d.align_on_grid",
         ],
     ),
@@ -878,6 +893,9 @@ impl AppState {
         } else {
             Vec::new()
         };
+        if command == Command::LineUpEnd && self.rail_ends(&items).is_none() {
+            return Err("Select items on a mounting rail or busbar".into());
+        }
         if matches!(command, Command::DefinePoint | Command::PointDirection) {
             self.view3d.show_points = true;
             self.view3d.show_directions = true;
@@ -1375,6 +1393,7 @@ impl AppState {
                 self.change_length_3d(id, length, near_start)?;
             }
             Command::Fit => self.fit_3d(&r.items, last.at)?,
+            Command::LineUpEnd => self.line_up_at_end(&r.items, last.at)?,
             Command::Unite => {
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let o = r.items.first().and_then(|id| doc.get(*id));
@@ -2011,6 +2030,17 @@ impl AppState {
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            let ends = (r.command == Command::LineUpEnd).then(|| self.rail_ends(&r.items));
+            marks.extend(
+                ends.flatten()
+                    .into_iter()
+                    .flatten()
+                    .map(|at| Mark3d::Point {
+                        at,
+                        color: REFUSED_COLOR,
+                        filled: true,
+                    }),
+            );
             if let Some(s) = self.session().filter(|_| r.command.moves_sides()) {
                 marks.extend(self.side_marks(&s.doc, &r, r.under.as_ref()));
             }

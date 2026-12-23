@@ -13,7 +13,7 @@ use seized_core::mechanics3d as m3;
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 use seized_geom::model3d::{Model, Rigid};
-use seized_geom::view3d::Vec3;
+use seized_geom::view3d::{Vec3, v3};
 
 use crate::pick3d_ui::Pick;
 use crate::state::AppState;
@@ -246,7 +246,35 @@ impl AppState {
         ids: &[ObjectId],
         direction: ar::PlacingMode,
     ) -> Result<(), String> {
-        self.arrange_3d("Line up", |doc, b| ar::line_up(doc, ids, b, direction))
+        self.arrange_3d("Line up", |doc, b| {
+            ar::line_up(doc, ids, b, direction, false)
+        })
+    }
+
+    /// The rail, or the pole of a busbar system, that items `ids` stand on, and its left and
+    /// its right end (P3D-036).
+    pub(crate) fn rail_ends(&self, ids: &[ObjectId]) -> Option<[Vec3; 2]> {
+        let doc = &self.session()?.doc;
+        let rail = ar::carrier(doc, doc.get(*ids.first()?)?)?;
+        let y = ar::centre_line(doc, rail)?;
+        let w = lg::world(doc, rail);
+        Some([0.0, ar::size_of(rail).0].map(|x| w.apply(v3(x, y, 0.0))))
+    }
+
+    /// Line up against a rail end (P3D-036): the selected items closed up at the end of their
+    /// rail nearer to `at`.
+    pub(crate) fn line_up_at_end(&mut self, ids: &[ObjectId], at: Vec3) -> Result<(), String> {
+        let [left, right] = self
+            .rail_ends(ids)
+            .ok_or("Select items on a mounting rail or busbar")?;
+        let direction = if (at - left).length() < (at - right).length() {
+            ar::PlacingMode::RightToLeft
+        } else {
+            ar::PlacingMode::LeftToRight
+        };
+        self.arrange_3d("Line up", |doc, b| {
+            ar::line_up(doc, ids, b, direction, true)
+        })
     }
 
     /// Align (P3D-036): the selected items' centres on one line.
@@ -324,7 +352,6 @@ pub fn with_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_geom::view3d::v3;
 
     #[test]
     fn a_rail_is_duplicated_shortened_and_measured_through_the_app() {

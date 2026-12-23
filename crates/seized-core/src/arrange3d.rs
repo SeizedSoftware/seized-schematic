@@ -586,15 +586,17 @@ pub fn distribute(
 }
 
 /// Line up (P3D-036): items `ids` closed up without gaps towards `direction`, one of the
-/// surface's axes: the item farthest that way stays, the others follow it. With clearances
-/// in `bounds` they are kept.
+/// surface's axes: the item farthest that way stays, or with `to_end` goes to the end of the
+/// surface, and the others follow it. With clearances in `bounds` they are kept.
 pub fn line_up(
     doc: &Document,
     ids: &[ObjectId],
     bounds: &Bounds<'_>,
     direction: PlacingMode,
+    to_end: bool,
 ) -> Result<Vec<Change>, String> {
-    let (surface, mut items) = standing(doc, ids, bounds, 2)?;
+    let least = if to_end { 1 } else { 2 };
+    let (surface, mut items) = standing(doc, ids, bounds, least)?;
     let (dx, dy) = direction.direction();
     // Coordinates counted towards the direction.
     let span = |i: &Standing| {
@@ -602,9 +604,14 @@ pub fn line_up(
         (a.min(b), a.max(b))
     };
     items.sort_by(|a, b| span(b).1.total_cmp(&span(a).1));
-    let mut edge = span(&items[0]).0;
+    let mut edge = if to_end {
+        let (w, h) = size_of(surface);
+        (w * dx).max(0.0) + (h * dy).max(0.0)
+    } else {
+        span(&items[0]).1
+    };
     let mut out = Vec::new();
-    for i in &items[1..] {
+    for i in &items {
         let (near, far) = span(i);
         let d = edge - far;
         out.extend(shift(doc, surface, i.id, (dx * d, dy * d)));
@@ -845,15 +852,52 @@ mod tests {
         };
         assert_eq!(gaps(&p), [80.0, 80.0, 80.0]);
         assert_eq!(on(&p, ids[3]).0.0, 400.0, "the last stays");
-        let c = line_up(&p.s.doc, &ids, &bounds(&p.s.doc), PlacingMode::RightToLeft).unwrap();
+        let c = line_up(
+            &p.s.doc,
+            &ids,
+            &bounds(&p.s.doc),
+            PlacingMode::RightToLeft,
+            false,
+        )
+        .unwrap();
         p.s.commit("line up", c).unwrap();
         assert_eq!(gaps(&p), [0.0, 0.0, 0.0]);
         assert_eq!(on(&p, ids[0]).0.0, 50.0, "leftward the first stays");
         p.s.undo().unwrap();
-        let c = line_up(&p.s.doc, &ids, &bounds(&p.s.doc), PlacingMode::LeftToRight).unwrap();
+        let c = line_up(
+            &p.s.doc,
+            &ids,
+            &bounds(&p.s.doc),
+            PlacingMode::LeftToRight,
+            false,
+        )
+        .unwrap();
         p.s.commit("line up", c).unwrap();
         assert_eq!(gaps(&p), [0.0, 0.0, 0.0]);
         assert_eq!(on(&p, ids[3]).0.0, 400.0);
+        // Against the surface's own end the farthest one moves too, and one alone can.
+        let c = line_up(
+            &p.s.doc,
+            &ids,
+            &bounds(&p.s.doc),
+            PlacingMode::RightToLeft,
+            true,
+        )
+        .unwrap();
+        p.s.commit("end", c).unwrap();
+        assert_eq!((gaps(&p), on(&p, ids[0]).0.0), (vec![0.0; 3], 0.0));
+        let one = &ids[3..];
+        let c = line_up(
+            &p.s.doc,
+            one,
+            &bounds(&p.s.doc),
+            PlacingMode::LeftToRight,
+            true,
+        )
+        .unwrap();
+        p.s.commit("end", c).unwrap();
+        let width = size_of(p.s.doc.get(front).unwrap()).0;
+        assert_eq!(on(&p, ids[3]).1.0, width);
         let c = align_on_grid(&p.s.doc, &ids[..1], &bounds(&p.s.doc), 25.0).unwrap();
         p.s.commit("grid", c).unwrap();
         let (x, y) = on(&p, ids[0]).0;

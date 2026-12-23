@@ -1170,3 +1170,66 @@ fn mounting_aids_are_selected_moved_turned_and_deleted_while_they_show() {
     click_on(&mut h, panel, (450.0, 500.0));
     assert_eq!(aids(&h, Kind::BasePoint).len(), 1);
 }
+
+#[test]
+fn devices_are_lined_up_against_the_end_of_their_rail() {
+    // P3D-036.
+    use seized_core::object::Object;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
+    let s = &mut h.state_mut().state;
+    let doc_ = &s.session().unwrap().doc;
+    let on_rail = seized_core::logic3d::of_item(doc_, id)
+        .into_iter()
+        .find(|o| {
+            seized_core::logic3d::kind(o) == Some(seized_core::logic3d::Kind::MountingSurface)
+        })
+        .unwrap()
+        .id;
+    let project = s.project.as_mut().unwrap();
+    let mut functions = Vec::new();
+    for tag in ["K1", "K2"] {
+        let mut f = Object::new(seized_core::function::CLASS);
+        f.parent = Some(project.root);
+        for (key, text) in [
+            (seized_core::identifier::Block::Device.key(), tag),
+            (
+                seized_core::function::DEFINITION_KEY,
+                seized_core::panel_layout::PLACEMENT,
+            ),
+        ] {
+            f.props.insert_raw(key, 0, Value::Text(text.into()));
+        }
+        functions.push(f.id);
+        let insert = vec![seized_core::command::Change::Insert(f)];
+        project.session.commit_system("f", insert).unwrap();
+    }
+    let a = ar::Arrangement {
+        distance: 40.0,
+        ..Default::default()
+    };
+    let size = (30.0, 80.0, 60.0);
+    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, size)
+        .unwrap();
+    h.run_steps(3);
+    let placed: Vec<ObjectId> = doc(&h)
+        .children(id)
+        .filter(|o| p3::is_item(o))
+        .map(|o| o.id)
+        .collect();
+    assert_eq!(placed.len(), 2);
+    h.state_mut().state.select_3d(&placed, false);
+    command(&mut h, "Align", "Line up against a rail end");
+    click_on(&mut h, panel, (505.0, 400.0));
+    let mut xs: Vec<f64> = placed
+        .iter()
+        .map(|id| p3::placement(doc(&h).get(*id).unwrap()).translation.x)
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    assert_eq!(xs, [340.0, 370.0], "{}", h.state().state.status);
+    // Items that stand on no rail have no end to go to.
+    h.state_mut().state.select_3d(&[id], false);
+    let e = h.state_mut().state.start_tool3d(Command::LineUpEnd);
+    assert!(e.unwrap_err().contains("rail"));
+}
