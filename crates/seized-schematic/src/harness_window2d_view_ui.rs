@@ -17,6 +17,8 @@ use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 use seized_geom::{Point, Rect, Shape, Transform, pt};
 
+use seized_core::harness_symbol as hs;
+
 use crate::harness_window2d_ui::{Command, FormulaEdit, Node, Window2d};
 use crate::harness_window3d_view_ui::Handles;
 use crate::state::AppState;
@@ -107,20 +109,22 @@ fn arrow(p: seized_geom::Point, degrees: f64) -> [Shape; 3] {
     ]
 }
 
+/// Whether `part` is a wire symbol, whose elements formulas drive (HPRT-039).
+pub(crate) fn wire_symbol(doc: &Document, part: ObjectId) -> bool {
+    use seized_core::harness_library::{ItemType, item_type};
+    doc.get(part).and_then(item_type) == Some(ItemType::WireSymbol)
+}
+
 /// How a point is drawn (HPRT-027, HPRT-041, HPRT-043): an end point as an arrow, a clip
 /// point as one with a ring, a pin round or square in its size, a dimension point as a
 /// cross. None of it is part of the drawing.
 fn glyph(o: &Object) -> Vec<Shape> {
     let (p, a) = p2::placement(o);
-    let size = o.get(p2::SIZE_KEY).and_then(Value::as_dec).unwrap_or(0.5);
     let circle = |radius: f64| Shape::Circle { center: p, radius };
     let line = |a: Point, b: Point| Shape::Line { a: p + a, b: p + b };
     match o.text(p2::KIND_KEY) {
         p2::CLIP => arrow(p, a).into_iter().chain([circle(2.0)]).collect(),
-        p2::PIN if o.text(p2::SHAPE_KEY) == "square" => {
-            vec![Shape::rect(p - pt(size, size), p + pt(size, size))]
-        }
-        p2::PIN => vec![circle(size)],
+        p2::PIN => vec![p2::pin_shape(o, p)],
         p2::DIMENSION => vec![
             line(pt(-1.5, -1.5), pt(1.5, 1.5)),
             line(pt(-1.5, 1.5), pt(1.5, -1.5)),
@@ -696,7 +700,8 @@ impl AppState {
         done
     }
 
-    /// A double-click: a table opens its settings, a text its formula (HDOC-017).
+    /// A double-click: a table opens its settings, a text its formula (HDOC-017), another
+    /// element of a wire symbol the first of its formulas (HPRT-039).
     fn open_window2d_object(&mut self, p: Point) -> Result<(), String> {
         self.click_window2d(p, false)?;
         let Some(Node::Object(id)) = self.window2d_under(p) else {
@@ -704,10 +709,17 @@ impl AppState {
         };
         let doc = self.library_doc()?;
         let table = seized_core::harness_table::of(doc, id);
-        let text = doc
-            .get(id)
+        let o = doc.get(id);
+        let text = o
             .filter(|o| o.class == seized_core::props::class::TEXT)
             .map(|o| seized_core::formula::Formula::of(o).unwrap_or_default());
+        let part = self.harness_w2d.as_ref().map(|w| w.part);
+        let driven = o
+            .filter(|_| part.is_some_and(|p| wire_symbol(doc, p)))
+            .and_then(|o| {
+                let (key, _, want) = *hs::driven(o).first()?;
+                Some((key, want, hs::formulas(o).remove(key).unwrap_or_default()))
+            });
         let w = self.harness_w2d.as_mut().expect("open");
         if let Some(t) = table {
             w.table = Some(crate::harness_table_ui::TableDialog::of(id, t));
@@ -716,6 +728,13 @@ impl AppState {
                 target: id,
                 property: None,
                 want: seized_core::formula::Type::Text,
+                formula,
+            });
+        } else if let Some((property, want, formula)) = driven {
+            w.formula = Some(FormulaEdit {
+                target: id,
+                property: Some(property),
+                want,
                 formula,
             });
         }

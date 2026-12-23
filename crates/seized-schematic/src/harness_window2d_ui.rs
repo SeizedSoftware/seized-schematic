@@ -229,9 +229,8 @@ pub struct Window2d {
     /// The formula editor open on a text (HDOC-017) or a wire symbol element's property
     /// (HPRT-039).
     pub formula: Option<FormulaEdit>,
-    /// The symbol derivation's options (HPRT-045) and the view chosen.
-    pub derivation: seized_core::harness_symbol::Derivation,
-    pub derivation_view: usize,
+    /// Symbol derivation (HPRT-045), while open.
+    pub derivation: Option<Box<crate::harness_derivation_ui::DerivationDialog>>,
     pub message: Option<String>,
 }
 
@@ -243,13 +242,6 @@ pub struct FormulaEdit {
     pub want: seized_core::formula::Type,
     pub formula: seized_core::formula::Formula,
 }
-
-/// The views a symbol is derived in (HPRT-045): looking down Z, along Y and along X.
-const VIEWS: [(&str, [f64; 3], [f64; 3]); 3] = [
-    ("Top", [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-    ("Front", [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]),
-    ("Side", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-];
 
 impl Window2d {
     fn new(part: ObjectId, window: ObjectId) -> Window2d {
@@ -280,8 +272,7 @@ impl Window2d {
             font: Font::default(),
             table: None,
             formula: None,
-            derivation: Default::default(),
-            derivation_view: 0,
+            derivation: None,
             message: None,
         }
     }
@@ -364,7 +355,7 @@ impl AppState {
         Ok((w.window, w.objects()))
     }
 
-    fn select_window2d(&mut self, ids: impl IntoIterator<Item = ObjectId>) {
+    pub(crate) fn select_window2d(&mut self, ids: impl IntoIterator<Item = ObjectId>) {
         if let Some(w) = &mut self.harness_w2d {
             w.selection = ids.into_iter().map(Node::Object).collect();
         }
@@ -466,16 +457,6 @@ impl AppState {
             .map(|id| w2::explode(doc, *id))
             .collect::<Result<Vec<_>, _>>()?;
         self.library_commit("Explode symbol", cs)
-    }
-
-    /// Symbol derivation (HPRT-045) into the shown window with the window's options.
-    pub fn derive_window2d(&mut self) -> Result<ObjectId, String> {
-        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
-        let (part, window, d) = (w.part, w.window, w.derivation.clone());
-        let (g, cs) = seized_core::harness_symbol::derive(self.library_doc()?, part, window, &d)?;
-        self.library_commit("Symbol derivation", cs)?;
-        self.select_window2d([g]);
-        Ok(g)
     }
 
     /// The stacking order (HLIB-058).
@@ -985,11 +966,14 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                     commands(ui, &i, &mut w, &mut asks);
                     ui.separator();
                     crate::harness_window2d_props_ui::panel(state, ui, &i, &mut w, &mut asks);
-                    derivation_panel(ui, &i, &mut w, &mut asks);
+                    if ui.button(i.tr("Symbol derivation…")).clicked() {
+                        w.derivation = Some(Default::default());
+                    }
                 });
         });
     egui::Panel::bottom("w2d_command").show(ui, |ui| command_bar(ui, &i, &mut w, &mut asks));
     crate::harness_table_ui::window(ui.ctx(), &i, &mut w, &mut asks);
+    crate::harness_derivation_ui::window(state, ui.ctx(), &i, &mut w, &mut asks);
     let input = crate::harness_window2d_view_ui::draw(state, ui, &mut w);
     if !open {
         return;
@@ -1404,78 +1388,6 @@ fn pointer_bar(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask
     }
 }
 
-/// Symbol derivation (HPRT-045): the view, the lines and what is shown on request, then
-/// Derive (the result is merged).
-fn derivation_panel(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    w: &mut Window2d,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::harness_symbol::LineStyle;
-    egui::CollapsingHeader::new(i.tr("Symbol derivation"))
-        .id_salt("w2d_derivation")
-        .show(ui, |ui| {
-            let d = &mut w.derivation;
-            ui.horizontal(|ui| {
-                for (k, (name, toward, right)) in VIEWS.iter().enumerate() {
-                    if ui
-                        .selectable_label(w.derivation_view == k, i.tr(name))
-                        .clicked()
-                    {
-                        w.derivation_view = k;
-                        let v = |a: &[f64; 3]| seized_geom::view3d::v3(a[0], a[1], a[2]);
-                        d.basis = seized_geom::projection::Basis::facing(v(toward), v(right));
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                let mut on = d.visible.is_some();
-                if ui.checkbox(&mut on, i.tr("Visible lines")).changed() {
-                    d.visible = on.then_some(LineStyle {
-                        color: 0,
-                        line_type: 0,
-                        width: 0.25,
-                    });
-                }
-                let mut on = d.hidden.is_some();
-                if ui.checkbox(&mut on, i.tr("Hidden lines")).changed() {
-                    d.hidden = on.then_some(LineStyle {
-                        color: 8,
-                        line_type: 2,
-                        width: 0.18,
-                    });
-                }
-                for (style, label) in [(&mut d.visible, "Visible"), (&mut d.hidden, "Hidden")] {
-                    if let Some(st) = style {
-                        ui.label(i.tr(label));
-                        ui.add(egui::DragValue::new(&mut st.color).range(0..=255))
-                            .on_hover_text(i.tr("Colour"));
-                        ui.add(egui::DragValue::new(&mut st.line_type).range(0..=20))
-                            .on_hover_text(i.tr("Line type"));
-                        ui.add(
-                            egui::DragValue::new(&mut st.width)
-                                .range(0.0..=5.0)
-                                .speed(0.01),
-                        )
-                        .on_hover_text(i.tr("Line width"));
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut d.respect_visibility, i.tr("Respect visibility"));
-                ui.checkbox(&mut d.pins, i.tr("Show pins"));
-                ui.checkbox(&mut d.control_points, i.tr("Show control points"));
-                ui.checkbox(&mut d.end_points, i.tr("Show end points"));
-                ui.checkbox(&mut d.clip_points, i.tr("Show clip points"));
-                ui.checkbox(&mut d.leading_paths, i.tr("Show leading paths"));
-            });
-            if ui.button(i.tr("Derive")).clicked() {
-                asks.push(Box::new(|s: &mut AppState| s.derive_window2d().map(drop)));
-            }
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1676,7 +1588,7 @@ mod tests {
         .unwrap();
         assert!(!w2::is_merged(s.library_doc().unwrap().get(g).unwrap()));
         // A part with nothing in its 3D window has nothing to derive; with a body it does.
-        assert!(s.derive_window2d().is_err());
+        assert!(s.derive_window2d(&Default::default()).is_err());
         let (_, cs) = seized_core::harness_window3d::add_primitive(
             part,
             &seized_geom::primitives::Primitive::Cuboid {
@@ -1689,7 +1601,7 @@ mod tests {
         )
         .unwrap();
         s.library_commit("body", cs).unwrap();
-        let d = s.derive_window2d().unwrap();
+        let d = s.derive_window2d(&Default::default()).unwrap();
         assert!(w2::is_merged(s.library_doc().unwrap().get(d).unwrap()));
     }
 

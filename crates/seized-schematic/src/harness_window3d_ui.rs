@@ -156,11 +156,7 @@ impl AppState {
         }
         if !self.view3d.shows(&key) {
             // The axes fit the part: a terminal is a few millimetres, a cabinet metres.
-            let size = meshes
-                .iter()
-                .filter_map(seized_geom::view3d::Mesh::bounds)
-                .fold(0.0f64, |a, (lo, hi)| a.max(lo.length()).max(hi.length()));
-            self.view3d.axis_length = (size * 0.8).max(5.0);
+            self.view3d.axis_length = (w3::extent(&meshes) * 0.8).max(5.0);
             self.view3d.set_items(key, meshes, Vec::new());
         }
     }

@@ -709,6 +709,8 @@ pub struct AppState {
     pub harness_nailboard: Option<ObjectId>,
     /// The display configurations being edited (HDOC-011).
     pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
+    /// The library part being chosen for the project (T14.25).
+    pub part_chooser: Option<crate::harness_chooser_ui::Chooser>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -1377,6 +1379,7 @@ impl AppState {
             harness_new_nailboard: None,
             harness_nailboard: None,
             harness_display: None,
+            part_chooser: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,

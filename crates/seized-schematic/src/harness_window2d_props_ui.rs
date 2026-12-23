@@ -6,6 +6,7 @@
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::formula::Opener;
 use seized_core::graphics;
 use seized_core::harness_points2d as p2;
 use seized_core::harness_table as ht;
@@ -16,6 +17,7 @@ use seized_geom::{Point, Shape, Transform, pt};
 
 use crate::harness_library_ui::Ask;
 use crate::harness_window2d_ui::{FormulaEdit, Node, Window2d, num};
+use crate::harness_window2d_view_ui::wire_symbol;
 use crate::i18n::I18n;
 use crate::property_panel::{self as pp, GridDoc};
 use crate::state::AppState;
@@ -50,6 +52,7 @@ pub fn panel(
     ui.push_id(first, |ui| match first {
         None | Some(Node::Environment) => {
             ui.weak(i.tr("Select an object to see its properties"));
+            pin_settings(state, ui, i, asks);
         }
         Some(Node::Background) => background(ui, i, &window, asks),
         Some(Node::Grid) => grid(ui, i, &window, asks),
@@ -198,6 +201,9 @@ fn point(state: &AppState, ui: &mut egui::Ui, i: &I18n, o: &Object, asks: &mut V
                 s.library_commit("Move point", cs)
             }));
         }
+        if o.text(p2::KIND_KEY) == p2::PIN {
+            pin(ui, i, o, asks);
+        }
         if custom {
             ui.label(i.tr("Length"));
             ui.label(format!("{:.2} mm", p2::length(doc, o)));
@@ -215,6 +221,101 @@ fn point(state: &AppState, ui: &mut egui::Ui, i: &I18n, o: &Object, asks: &mut V
             }
         }
     });
+}
+
+/// A round or square 2D pin, chosen from a list; whether it was changed.
+fn pin_shape(ui: &mut egui::Ui, i: &I18n, label: &str, shape: &mut String) -> bool {
+    let l = ui.label(i.tr(label)).id;
+    let label_of = |k: &str| {
+        p2::SHAPES
+            .iter()
+            .find(|(s, _)| *s == k)
+            .unwrap_or(&p2::SHAPES[0])
+    };
+    let before = label_of(shape).0;
+    let mut now = before;
+    egui::ComboBox::from_id_salt("w2d_pin_shape")
+        .selected_text(i.tr(label_of(shape).1))
+        .show_ui(ui, |ui| {
+            for (k, name) in p2::SHAPES {
+                ui.selectable_value(&mut now, k, i.tr(name));
+            }
+        })
+        .response
+        .labelled_by(l);
+    ui.end_row();
+    *shape = now.to_string();
+    now != before
+}
+
+/// What only a 2D pin has (HPRT-041): its shape, size and colour, and whether it is drawn
+/// with its symbol.
+fn pin(ui: &mut egui::Ui, i: &I18n, o: &Object, asks: &mut Vec<Ask>) {
+    let id = o.id;
+    let mut set = |key: &'static str, v: Value| {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.library_commit("2D pin", vec![Change::set(id, key, v)])
+        }));
+    };
+    let mut shape = o.text(p2::SHAPE_KEY).to_string();
+    if pin_shape(ui, i, "Shape", &mut shape) {
+        set(p2::SHAPE_KEY, Value::Text(shape));
+    }
+    let size = o.get(p2::SIZE_KEY).and_then(Value::as_dec).unwrap_or(0.0);
+    if let Some(x) = number(ui, i, Node::Object(id), "Size", size).filter(|x| *x > 0.0) {
+        set(p2::SIZE_KEY, Value::Dec(x));
+    }
+    ui.label(i.tr("Color"));
+    let mut color = o.text(p2::COLOR_KEY).to_string();
+    if crate::harness_window3d_ui::color_field(ui, i, &mut color) {
+        set(p2::COLOR_KEY, Value::Text(color));
+    }
+    ui.end_row();
+    let l = ui.label(i.tr("Visible")).id;
+    let mut on = o.get(p2::VISIBLE_KEY).and_then(Value::as_bool) != Some(false);
+    if ui.checkbox(&mut on, "").labelled_by(l).changed() {
+        set(p2::VISIBLE_KEY, Value::Bool(on));
+    }
+    ui.end_row();
+}
+
+/// How the library makes 2D pins (HPRT-041): the shape single ones get, the size and colour
+/// of those for grouped pins and special components. Pins there already stay as they are.
+fn pin_settings(state: &AppState, ui: &mut egui::Ui, i: &I18n, asks: &mut Vec<Ask>) {
+    let root = state.library_doc().ok().and_then(|d| {
+        d.of_class(seized_core::parts::DATABASE_CLASS)
+            .find(|o| o.parent.is_none())
+    });
+    let Some(o) = root else { return };
+    let id = o.id;
+    let mut set = |key: &'static str, v: Value| {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.library_commit("New 2D pins", vec![Change::set(id, key, v)])
+        }));
+    };
+    egui::CollapsingHeader::new(i.tr("New 2D pins"))
+        .id_salt("w2d_pin_settings")
+        .show(ui, |ui| {
+            egui::Grid::new("w2d_pin_settings_grid").show(ui, |ui| {
+                let mut shape = o.text(p2::PIN_SHAPE_SETTING).to_string();
+                if pin_shape(ui, i, "Shape of single pins", &mut shape) {
+                    set(p2::PIN_SHAPE_SETTING, Value::Text(shape));
+                }
+                // 0: as large as the pin in the 3D window.
+                let size = o.get(p2::PIN_SIZE_SETTING).and_then(Value::as_dec);
+                let label = "Size of grouped pins";
+                let x = number(ui, i, Node::Environment, label, size.unwrap_or(0.0));
+                if let Some(x) = x.filter(|x| *x >= 0.0) {
+                    set(p2::PIN_SIZE_SETTING, Value::Dec(x));
+                }
+                ui.label(i.tr("Color of grouped pins"));
+                let mut color = o.text(p2::PIN_COLOR_SETTING).to_string();
+                if crate::harness_window3d_ui::color_field(ui, i, &mut color) {
+                    set(p2::PIN_COLOR_SETTING, Value::Text(color));
+                }
+                ui.end_row();
+            });
+        });
 }
 
 /// An element's or a group's properties (HLIB-064); nothing of a merged group is edited but
@@ -289,13 +390,7 @@ fn object(
             formula: seized_core::formula::Formula::of(o).unwrap_or_default(),
         });
     }
-    let wire_symbol = state
-        .library_doc()
-        .ok()
-        .and_then(|d| d.get(w.part))
-        .and_then(seized_core::harness_library::item_type)
-        == Some(seized_core::harness_library::ItemType::WireSymbol);
-    if wire_symbol {
+    if state.library_doc().is_ok_and(|d| wire_symbol(d, w.part)) {
         driven_properties(ui, i, o, &mut w.formula, asks);
     }
 }
@@ -428,7 +523,12 @@ fn formula(state: &AppState, ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks
     let Ok(doc) = state.library_doc() else { return };
     let Some(edit) = &mut w.formula else { return };
     let (target, property) = (edit.target, edit.property);
-    let done = crate::formula_ui::editor(ui, i, doc, &mut edit.formula, edit.want);
+    let opener = if wire_symbol(doc, w.part) {
+        Opener::WireSymbol
+    } else {
+        Opener::Symbol
+    };
+    let done = crate::formula_ui::editor(ui, i, opener, &mut edit.formula, edit.want);
     if done == Some(true) {
         let f = edit.formula.clone();
         asks.push(Box::new(move |s: &mut AppState| match property {

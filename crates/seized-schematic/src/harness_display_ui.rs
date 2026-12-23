@@ -6,11 +6,12 @@
 use eframe::egui;
 use seized_core::action::{ActionDef, ActionError, ActionRegistry};
 use seized_core::color::Background;
-use seized_core::formula::{Formula, Type};
+use seized_core::formula::{Formula, Opener, Type};
 use seized_core::harness_display::{self as dc, Decoration, DisplaySet, Setting};
 use seized_core::harness_display_schema as schema;
 use seized_core::object::{Document, Object, ObjectId};
 
+use crate::harness_chooser_ui::Purpose;
 use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -71,6 +72,44 @@ pub struct DisplayWindow {
     path: String,
     decorated: usize,
     draft: Option<Draft>,
+}
+
+impl AppState {
+    /// Part `number` (`variant`) of the library, stored in the project with it, as the wire
+    /// symbol of the configuration being edited (HPRT-039) or the symbol of the decoration
+    /// being edited (HDOC-016).
+    pub(crate) fn set_display_symbol(
+        &mut self,
+        number: &str,
+        variant: &str,
+        decoration: bool,
+    ) -> Result<(), String> {
+        let wanted = [(number.to_string(), variant.to_string())];
+        let mut cs = seized_core::part_reference::store_parts(
+            self.project_doc()?,
+            self.library_doc()?,
+            &wanted,
+        )?;
+        let w = self
+            .harness_display
+            .as_mut()
+            .ok_or("The display configurations are closed")?;
+        if decoration {
+            let draft = w.draft.as_mut().ok_or("No decoration is being edited")?;
+            draft.decoration.symbol = number.to_string();
+            if cs.is_empty() {
+                return Ok(());
+            }
+            return self.harness_project_commit("Store part", cs);
+        }
+        let set = w.chosen.clone();
+        self.display_sets("Wire symbols", |d| {
+            let mut set = dc::named(d, &set).ok_or("The display configuration is gone")?;
+            set.set(SYMBOL_PART, Setting::Text(number.to_string()))?;
+            cs.extend(dc::put(d, set)?);
+            Ok(cs)
+        })
+    }
 }
 
 impl DisplayWindow {
@@ -192,7 +231,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     .id_salt("harness_display_page")
                     .auto_shrink([false, false])
                     .show(ui, |ui| match w.group {
-                        Some(DECORATIONS) => decorations(ui, doc, &i, bg, set, &mut w, &mut asks),
+                        Some(DECORATIONS) => decorations(ui, &i, bg, set, &mut w, &mut asks),
                         Some(NUMBERS) => numbering(ui, &i, set, &mut asks),
                         g => settings(ui, &i, bg, set, w.cable_drawing, g, &mut asks),
                     });
@@ -342,7 +381,7 @@ fn kinds(ui: &mut egui::Ui, i: &I18n, w: &mut DisplayWindow) {
 }
 
 /// A colour: its swatch, and the palette on a click. Whether another was chosen.
-fn color(ui: &mut egui::Ui, i: &I18n, bg: Background, c: &mut i64, name: &str) -> bool {
+pub(crate) fn color(ui: &mut egui::Ui, i: &I18n, bg: Background, c: &mut i64, name: &str) -> bool {
     let index = u8::try_from(*c).unwrap_or(0);
     let r = crate::color_ui::swatch(ui, index, bg, false, name);
     let mut changed = false;
@@ -363,6 +402,35 @@ fn color(ui: &mut egui::Ui, i: &I18n, bg: Background, c: &mut i64, name: &str) -
             });
     });
     changed
+}
+
+/// The setting naming the wire symbol of a configuration (HPRT-039).
+const SYMBOL_PART: &str = "wire_symbol.part";
+
+/// The part whose 2D symbol is drawn: chosen from the library, cleared here. Whether it was.
+fn library_symbol(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    number: &mut String,
+    purpose: Purpose,
+    asks: &mut Vec<Ask>,
+) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(if number.is_empty() {
+            i.tr("None")
+        } else {
+            number.as_str()
+        });
+        if ui.small_button(i.tr("Choose from library…")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| s.choose_part(purpose)));
+        }
+        let clear = !number.is_empty() && ui.small_button(i.tr("Clear")).clicked();
+        if clear {
+            number.clear();
+        }
+        clear
+    })
+    .inner
 }
 
 /// The settings of one kind of object; switches hide what they turn off (HDOC-012).
@@ -391,6 +459,9 @@ fn settings(
                     Setting::Number(x) => {
                         let r = ui.add(egui::DragValue::new(x).speed(0.5)).labelled_by(l.id);
                         r.changed()
+                    }
+                    Setting::Text(t) if def.key == SYMBOL_PART => {
+                        library_symbol(ui, i, t, Purpose::WireSymbol, asks)
                     }
                     Setting::Text(t) if def.choices.is_empty() => {
                         crate::widgets::kept_line(ui, &def.key, &l, t)
@@ -436,7 +507,6 @@ fn put(
 /// The decorations of the chosen kind of object, and the one being edited (HDOC-016).
 fn decorations(
     ui: &mut egui::Ui,
-    doc: &Document,
     i: &I18n,
     bg: Background,
     set: &DisplaySet,
@@ -496,7 +566,7 @@ fn decorations(
         return;
     };
     ui.separator();
-    if draft_form(ui, doc, i, bg, &mut draft) {
+    if draft_form(ui, i, bg, kind, &mut draft, asks) {
         w.draft = Some(draft);
         return;
     }
@@ -516,22 +586,22 @@ fn decorations(
 /// The fields of the decoration being edited; false once it is closed.
 fn draft_form(
     ui: &mut egui::Ui,
-    doc: &Document,
     i: &I18n,
     bg: Background,
+    kind: &'static str,
     draft: &mut Draft,
+    asks: &mut Vec<Ask>,
 ) -> bool {
     let d = &mut draft.decoration;
     egui::Grid::new("harness_decoration_grid").show(ui, |ui| {
-        for (label, v) in [
-            ("Name", &mut d.name),
-            ("Text", &mut d.text),
-            ("2D symbol of part", &mut d.symbol),
-        ] {
+        for (label, v) in [("Name", &mut d.name), ("Text", &mut d.text)] {
             let l = ui.label(i.tr(label));
             ui.text_edit_singleline(v).labelled_by(l.id);
             ui.end_row();
         }
+        ui.label(i.tr("2D symbol of part"));
+        library_symbol(ui, i, &mut d.symbol, Purpose::Decoration, asks);
+        ui.end_row();
         for (place, label) in Place::ALL {
             ui.label(i.tr(label));
             ui.horizontal(|ui| {
@@ -595,7 +665,7 @@ fn draft_form(
     });
     if let Some((place, f)) = &mut draft.formula {
         let place = *place;
-        match crate::formula_ui::editor(ui, i, doc, f, place.wants()) {
+        match crate::formula_ui::editor(ui, i, Opener::Decoration(kind), f, place.wants()) {
             Some(true) => {
                 let f = f.clone();
                 *place.of(&mut draft.decoration) = Some(f);

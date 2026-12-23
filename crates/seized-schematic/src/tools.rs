@@ -89,6 +89,13 @@ pub enum Tool {
         reports: Vec<crate::reports_ui::NewReport>,
         outline: Vec<Shape>,
     },
+    /// The 2D drawing of library part `part` of the project (HPRT-038, HDOC-029): the picked
+    /// point becomes its lower left corner, bound to control point `bound` when given.
+    PlaceDrawing {
+        part: ObjectId,
+        bound: Option<ObjectId>,
+        outline: Vec<Shape>,
+    },
     /// Highlight area by keyboard (GED-023): Enter sets a corner, Enter ends.
     SelectArea { first: Option<Point> },
     /// Window zoom (GED-008): two corners; the command it interrupted resumes (GED-001).
@@ -426,6 +433,12 @@ pub enum Outcome {
         at: Point,
         reports: Vec<crate::reports_ui::NewReport>,
     },
+    /// Place a library part's 2D drawing with its lower left corner at `at` (HDOC-029).
+    PlaceDrawing {
+        at: Point,
+        part: ObjectId,
+        bound: Option<ObjectId>,
+    },
     /// Insert an element of the form being edited at `at` (ADR-0075).
     FormElement {
         at: Point,
@@ -523,6 +536,7 @@ impl Tool {
             Tool::Place { .. } => "Paste",
             Tool::BasePoint => "Base point shift",
             Tool::PlaceReport { .. } => "Place report",
+            Tool::PlaceDrawing { .. } => "Place 2D drawing",
             Tool::SelectArea { .. } => "Highlight area",
             Tool::ZoomWindow { .. } => "Zoom window",
             Tool::Curve(c) => c.label(),
@@ -614,6 +628,7 @@ impl Tool {
             Tool::Place { .. } => "Place the elements; X or Y aligns them with the original",
             Tool::BasePoint => "Pick the new base point",
             Tool::PlaceReport { .. } => "Pick where the report's form begins",
+            Tool::PlaceDrawing { .. } => "Pick where the drawing's lower left corner goes",
             Tool::SelectArea { first: None } => "Pick the first corner",
             Tool::SelectArea { .. } => "Pick the opposite corner; Tab switches corners",
             Tool::ZoomWindow { first: None } => "Pick a corner of the area to show",
@@ -771,6 +786,7 @@ impl Tool {
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
+            | Tool::PlaceDrawing { .. }
             | Tool::SelectArea { .. }
             | Tool::ZoomWindow { .. }
             | Tool::PlaceText { .. }
@@ -821,6 +837,7 @@ impl Tool {
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
+            | Tool::PlaceDrawing { .. }
             | Tool::PlaceText { .. }
             | Tool::PlaceComment { .. }
             | Tool::PlaceSymbol { .. }
@@ -1021,6 +1038,7 @@ impl Tool {
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
+            | Tool::PlaceDrawing { .. }
             | Tool::PlaceText { .. }
             | Tool::PlaceComment { .. }
             | Tool::PlaceSymbol { .. } => self.clone(),
@@ -1115,6 +1133,7 @@ impl Tool {
             | Tool::PlaceGrafcet(_)
             | Tool::PlaceSign { .. }
             | Tool::PlacePart { .. }
+            | Tool::PlaceDrawing { .. }
             | Tool::PlaceReport { .. } => moved(Transform::translate(cursor)),
             Tool::PlaceSymbol { first, .. } => {
                 let mut v: Vec<Shape> = moved(Transform::translate(cursor));
@@ -1380,6 +1399,11 @@ impl Tool {
             Tool::PlaceReport { reports, .. } => Outcome::PlaceReport {
                 at: p,
                 reports: reports.clone(),
+            },
+            Tool::PlaceDrawing { part, bound, .. } => Outcome::PlaceDrawing {
+                at: p,
+                part: *part,
+                bound: *bound,
             },
             Tool::SelectArea { first } => match first {
                 None => return step(first, p),
@@ -1893,6 +1917,7 @@ impl AppState {
                 Ok(())
             }
             Outcome::PlaceReport { at, reports } => self.place_report(page, at, reports),
+            Outcome::PlaceDrawing { at, part, bound } => self.place_drawing(page, at, part, bound),
             Outcome::Select(a, b) => {
                 self.select_window(page, a, b, false);
                 Ok(())
@@ -2016,7 +2041,9 @@ impl AppState {
                 self.sequence_outline()
             }
             Tool::PlacePart { .. } => self.panel_outline(),
-            Tool::PlaceReport { outline, .. } => outline.clone(),
+            Tool::PlaceReport { outline, .. } | Tool::PlaceDrawing { outline, .. } => {
+                outline.clone()
+            }
             _ => Vec::new(),
         }
     }

@@ -124,6 +124,7 @@ mod harness_chooser_ui;
 mod harness_complex_ui;
 mod harness_connections_ui;
 mod harness_cutting_ui;
+mod harness_derivation_ui;
 mod harness_display_ui;
 mod harness_doc_import_ui;
 mod harness_doc_settings_ui;
