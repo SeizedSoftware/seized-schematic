@@ -146,6 +146,173 @@ fn boxes_and_plc_functions_take_their_fluid_definitions_on_fluid_pages() {
     );
 }
 
+/// A fluid valve on `page` at `at` with DT `dt`.
+fn valve(s: &mut Session, page: ObjectId, at: seized_geom::Point, dt: &str) -> ObjectId {
+    let key = crate::function_definitions::library()
+        .definitions
+        .iter()
+        .find(|d| {
+            d.key
+                .starts_with("fluid_power/valve_distributor_and_logic_item/valve/")
+        })
+        .unwrap()
+        .key
+        .clone();
+    let (id, mut ch) = function::create(
+        &s.doc,
+        page,
+        &key,
+        &[(Block::Device, dt.into())],
+        &Default::default(),
+    )
+    .unwrap();
+    if let Some(Change::Insert(o)) = ch.first_mut() {
+        o.props.insert_raw(
+            crate::graphics::GEOMETRY_KEY,
+            0,
+            Value::Shape(seized_geom::Shape::Point { at }),
+        );
+    }
+    s.commit("valve", ch).unwrap();
+    id
+}
+
+#[test]
+fn a_solenoid_placed_on_a_fluid_page_is_no_main_function() {
+    // FLU-024: its electrical coil heads the device, whichever is placed first.
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let sym = crate::component::symbol(&s.doc, crate::symbol_starter::NAME, 1).unwrap();
+    let (id, ch) = crate::component::place(
+        &s.doc,
+        pages[0],
+        crate::symbol_starter::NAME,
+        &sym,
+        crate::symbol::VariantName::A,
+        pt(60.0, 150.0),
+        &Default::default(),
+    )
+    .unwrap();
+    s.commit("coil", ch).unwrap();
+    let o = s.doc.get(id).unwrap();
+    assert!(!Function(o).is_main());
+    assert_eq!(
+        crate::trade::of(o),
+        crate::trade::Trade::ElectricalEngineering
+    );
+    // FLU-025: with a valve it still makes a device group, which it then heads its part of.
+    let v = valve(&mut s, pages[0], pt(120.0, 150.0), "V1");
+    crate::groups::check_device_group(&s.doc, &[v, id]).unwrap();
+    let (g, ch) = crate::groups::device_group(&s.doc, pages[0], &[v, id]);
+    s.commit("group", ch).unwrap();
+    assert_eq!(crate::groups::device_group_mains(&s.doc, g), Some((v, id)));
+}
+
+#[test]
+fn a_function_overview_refers_to_every_function_of_the_fluid_schematic() {
+    // FLU-015: one overview function, a valve of two functions on the schematic.
+    let (mut s, pages) = project(&[PageType::FluidSchematic, PageType::FluidFunctionOverview]);
+    let a = valve(&mut s, pages[0], pt(60.0, 150.0), "V1");
+    let b = valve(&mut s, pages[0], pt(120.0, 150.0), "V1");
+    let over = valve(&mut s, pages[1], pt(60.0, 150.0), "V1");
+    s.commit(
+        "overview",
+        vec![Change::set(
+            over,
+            function::REPRESENTATION_KEY,
+            Value::Int(function::Representation::FluidFunctionOverview.code()),
+        )],
+    )
+    .unwrap();
+    let mut x = crate::xref::Settings::default();
+    let targets = |s: &Session, x: &crate::xref::Settings, id: ObjectId| -> Vec<ObjectId> {
+        crate::xref::targets(
+            &s.doc,
+            s.doc.get(id).unwrap(),
+            &Default::default(),
+            x,
+            &crate::page::PageStructure::default(),
+        )
+        .iter()
+        .map(|o| o.id)
+        .collect()
+    };
+    assert_eq!(targets(&s, &x, over), [a, b]);
+    x.matrix.schematic_to_overview = false;
+    assert!(!targets(&s, &x, b).contains(&over));
+    x.matrix.schematic_to_overview = true;
+    assert!(targets(&s, &x, b).contains(&over));
+    // It counts last in global editing (EDT-060).
+    let reps = crate::global::representations(&s.doc, s.doc.get(a).unwrap(), &Default::default());
+    assert_eq!(reps.last().map(|o| o.id), Some(over));
+}
+
+#[test]
+fn fluid_devices_nest_and_adopt_as_the_project_says() {
+    // PRJ-033: a fluid device in a fluid device box takes its DT; across trades, or with the
+    // adoption of fluid devices disabled, only as the settings say.
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let shape = seized_geom::Shape::Rectangle {
+        corner: pt(20.0, 100.0),
+        width: 200.0,
+        height: 100.0,
+        angle: 0.0,
+    };
+    let c = crate::device_tag::Completion::default();
+    let (b, ch) =
+        crate::boxes::new_device_box(&s.doc, pages[0], crate::boxes::DEVICE_BOX_KEY, shape, &c)
+            .unwrap();
+    s.commit("box", ch).unwrap();
+    s.commit(
+        "dt",
+        vec![Change::set(
+            b,
+            Block::Device.key(),
+            Value::Text("A1".into()),
+        )],
+    )
+    .unwrap();
+    let v = valve(&mut s, pages[0], pt(60.0, 150.0), "V1");
+    let y = coil(&mut s, pages[0], "Y1", false);
+    let prefix = |s: &Session, id: ObjectId, f: &dyn Fn(&mut crate::boxes::Inheritance)| {
+        let mut c = c.clone();
+        f(&mut c.inheritance);
+        crate::boxes::context(&s.doc, s.doc.get(id).unwrap(), &c).prefix
+    };
+    assert_eq!(prefix(&s, v, &|_| ()), "A1");
+    assert_eq!(prefix(&s, v, &|i| i.fluid = false), "");
+    assert_eq!(prefix(&s, v, &|i| i.fluid_adopts = false), "");
+    // The solenoid is electrical: only trade-spanning nesting takes it in.
+    assert_eq!(prefix(&s, y, &|_| ()), "");
+    assert_eq!(prefix(&s, y, &|i| i.across_trades = true), "A1");
+}
+
+#[test]
+fn a_part_choice_sets_the_trade_of_the_fluid_functions_and_their_media_code() {
+    // PART-037: the choice applies to the device; FLU-016: its solenoid stays electrical.
+    use crate::trade::{self, Trade};
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let v = valve(&mut s, pages[0], pt(120.0, 150.0), "H1.4");
+    let y = coil(&mut s, pages[0], "H1.4", false);
+    assert_eq!(trade::of(s.doc.get(v).unwrap()), Trade::FluidPowerUndefined);
+    let ch = trade::set_device(&s.doc, &[v, y], Trade::Pneumatics, true);
+    s.commit("trade", ch).unwrap();
+    let get = |s: &Session, id| s.doc.get(id).unwrap().clone();
+    assert_eq!(trade::of(&get(&s, v)), Trade::Pneumatics);
+    assert_eq!(trade::of(&get(&s, y)), Trade::ElectricalEngineering);
+    assert_eq!(get(&s, v).text(Block::Device.key()), "P0.1");
+    assert_eq!(get(&s, y).text(Block::Device.key()), "P0.1");
+    // FLU-016: the next fluid function takes the trade chosen last, also without a page
+    // trade; one given an electrical definition loses it.
+    let next = valve(&mut s, pages[0], pt(160.0, 150.0), "P0.2");
+    assert_eq!(trade::of(&get(&s, next)), Trade::Pneumatics);
+    let ch = trade::on_new_definition(
+        &s.doc,
+        &get(&s, next),
+        Function(&get(&s, y)).definition_key(),
+    );
+    assert!(matches!(&ch[..], [Change::SetProp { value: None, .. }]));
+}
+
 #[test]
 fn a_drain_port_on_a_control_port_is_a_mismatch() {
     // FLU-027 acceptance: a drain port connected to a control port is a check mismatch.
@@ -278,7 +445,35 @@ fn a_conduit_across_three_hoses_places_three_points_and_is_a_device() {
             p.get(cable::ASSOCIATION_KEY).and_then(Value::as_int),
             Some(cable::ASSOCIATION_CONDUIT)
         );
-        assert!(p.text(crate::connection::DEFINITION_KEY).ends_with("/tube"));
+        assert!(p.text(crate::connection::DEFINITION_KEY).ends_with("/hose"));
+    }
+    // It is drawn as a hull 1 mm to either side of its line.
+    let hull = cable::conduit_outline(conduit).unwrap().bounds();
+    assert!((hull.max.y - y - 1.0).abs() < 1e-6 && (y - hull.min.y - 1.0).abs() < 1e-6);
+    // FLU-032: the connection navigator's filter finds its connections, and the plan of
+    // conduits and lines lists them; the plan of the lines alone does not.
+    let conduits = crate::fluid_schemes::filters("filter.connections")
+        .into_iter()
+        .find(|(name, ..)| *name == "Conduit")
+        .unwrap()
+        .2;
+    let (settings, fmt) = report_context(&s);
+    let found = crate::connection::connections(&s.doc)
+        .filter(|k| conduits.matches(&crate::filter::named_object(k.0), &fmt))
+        .count();
+    assert_eq!(found, 3);
+    let ctx = crate::derived::Context::new(&s.doc, &settings, fmt.clone());
+    let plan = crate::report_connections::CONDUIT_LINE_PLAN;
+    for (scheme, rows) in crate::fluid_schemes::reports(plan).iter().zip([3, 0]) {
+        let all = crate::report::records(
+            &ctx,
+            plan,
+            &crate::report::RecordSettings::default(),
+            &crate::form::Form::new("f", plan),
+        );
+        assert_eq!(all.len(), 3);
+        let shown = crate::report::apply_settings(all, &scheme.1, &fmt);
+        assert_eq!(shown.len(), rows, "{}", scheme.0);
     }
     // Its connections carry its DT and are grouped with it.
     let all = cable::cables(&s.doc, &c);
@@ -390,15 +585,14 @@ fn a_hydraulics_filtered_scheme_outputs_only_hydraulic_components() {
 fn pipes_and_tubes_are_listed_grouped_by_trade() {
     // FLU-039 acceptance: a connection list filtered on pipe or tube and sorted by trade
     // lists every pipe and tube connection, grouped by trade.
-    use crate::filter::{Criterion, Filter, Operator, Row};
     use crate::form::Form;
-    use crate::report::{RecordSettings, ReportSettings};
+    use crate::report::RecordSettings;
     use crate::report_connections::CONNECTION_LIST;
     use crate::trade::Trade;
     let (mut s, pages) = project(&[PageType::FluidSchematic]);
-    s.connections.fluid_definitions = vec![
-        (Trade::Hydraulics, crate::fluid_line::definition_key("pipe")),
-        (Trade::Pneumatics, crate::fluid_line::definition_key("tube")),
+    s.connections.trade_defaults = vec![
+        (Trade::Hydraulics, crate::fluid_line::line_default("pipe")),
+        (Trade::Pneumatics, crate::fluid_line::line_default("tube")),
     ];
     fluid_pair(
         &mut s,
@@ -424,19 +618,9 @@ fn pipes_and_tubes_are_listed_grouped_by_trade() {
         &Form::new("f", CONNECTION_LIST),
     );
     assert_eq!(all.len(), 3);
-    let key = crate::connection::DEFINITION_KEY;
-    let scheme = ReportSettings {
-        filter: Some(Filter {
-            rows: vec![
-                Row::Criterion(Criterion::new(key, Operator::Equal, "*/pipe")),
-                Row::Or,
-                Row::Criterion(Criterion::new(key, Operator::Equal, "*/tube")),
-            ],
-        }),
-        sorting: vec![crate::trade::KEY.into()],
-        ..Default::default()
-    };
-    let trades: Vec<Trade> = crate::report::apply_settings(all, &scheme, &fmt)
+    let schemes = crate::fluid_schemes::reports(CONNECTION_LIST);
+    let (_, scheme) = schemes.iter().find(|(n, _)| *n == "Pipes + tubes").unwrap();
+    let trades: Vec<Trade> = crate::report::apply_settings(all, scheme, &fmt)
         .into_iter()
         .map(|i| crate::fluid_line::trade_of(i.record.objects["connection"][0]))
         .collect();
@@ -575,7 +759,7 @@ fn configured_hose_lines_show_their_data_in_properties_and_parts_list() {
     for r in &mut rows {
         r.pressure = Some(140.0);
         r.diameter = Some(10.0);
-        r.hose_type = scheme.hose_types(140.0, 10.0)[0].hose_type.clone();
+        r.hose_type = "2SN".into();
         r.length = hose::parse_length("800", &scheme);
         r.manufacturer = "MFR1".into();
         r.date = Some((2016, 8));
@@ -583,7 +767,7 @@ fn configured_hose_lines_show_their_data_in_properties_and_parts_list() {
         r.right = "N90".into();
         r.torsion = Some(90.0);
     }
-    let (ch, missed) = hose::write_back(&s.doc, &rows, &scheme, &c).unwrap();
+    let (ch, missed) = hose::write_back(&s.doc, None, &rows, &scheme, &c).unwrap();
     assert!(missed.is_empty());
     s.commit("configure", ch).unwrap();
     for id in &ids {
@@ -609,4 +793,237 @@ fn configured_hose_lines_show_their_data_in_properties_and_parts_list() {
         listed.contains(&"2SN/10NN90/800/90".to_string()),
         "{listed:?}"
     );
+}
+
+/// A parts database holding `parts`: number, group key and the connection dimension of its
+/// template, if any.
+fn fluid_parts_database(parts: &[(&str, Option<&str>)]) -> Document {
+    use crate::parts;
+    let mut db = Session::new(Document::new(), PropertyRegistry::standard());
+    let root = Object::new(parts::DATABASE_CLASS);
+    let root_id = root.id;
+    db.commit("db", vec![Change::Insert(root)]).unwrap();
+    for (number, dimension) in parts {
+        let (id, ch) = parts::new_part(&db.doc, root_id, number, "").unwrap();
+        db.commit("part", vec![ch]).unwrap();
+        if let Some(d) = dimension {
+            let key = crate::cable::ConduitKind::HoseLine.definition_key();
+            let (t, ch) = crate::function_template::add(&db.doc, id, &key).unwrap();
+            db.commit("template", vec![ch]).unwrap();
+            db.commit(
+                "dimension",
+                vec![Change::set(
+                    t,
+                    crate::function_template::CONNECTION_DIMENSION_KEY,
+                    Value::Text(d.to_string()),
+                )],
+            )
+            .unwrap();
+        }
+    }
+    db.doc.clone()
+}
+
+#[test]
+fn a_configured_hose_line_makes_a_project_part_and_gives_its_connections_dimensions() {
+    // FLU-048: the type code becomes a part of the project, made from the template.
+    // FLU-040: the fittings' dimensions reach the hose line, its part and its connections.
+    use crate::hose;
+    use crate::trade::Trade;
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let c = crate::device_tag::Completion::default();
+    fluid_pair(
+        &mut s,
+        pages[0],
+        20.0,
+        ["1P1", "1P2"],
+        Some(Trade::Hydraulics),
+    );
+    let key = crate::cable::ConduitKind::HoseLine.definition_key();
+    let (line, ch) =
+        function::create(&s.doc, pages[0], &key, &[(Block::Device, "H1".into())], &c).unwrap();
+    s.commit("hose", ch).unwrap();
+    let k = crate::connection::connections(&s.doc).next().unwrap().0.id;
+    let ch = crate::unplaced::set_data(
+        &s.doc,
+        k,
+        &[(Block::Device.key(), Some(Value::Text("H1".into())))],
+        &s.connections,
+    )
+    .unwrap();
+    s.commit("in the hose", ch).unwrap();
+
+    let mut scheme = hose::Scheme::din_20066();
+    for f in &mut scheme.fittings {
+        match (f.construction_type.as_str(), f.series.as_str()) {
+            ("N", "L") => f.part = "FIT-N-L".into(),
+            ("N90", "L") => f.part = "FIT-N90-L".into(),
+            _ => {}
+        }
+    }
+    let central = fluid_parts_database(&[
+        ("FIT-N-L", Some("M16x1.5")),
+        ("FIT-N90-L", Some("G 3/8")),
+        ("Fluid-Hose-1", None),
+    ]);
+    let mut rows = hose::read(&s.doc, &[line], &c);
+    let r = &mut rows[0];
+    r.pressure = Some(140.0);
+    r.pressure_unit = hose::PressureUnit::MPa;
+    r.diameter = Some(10.0);
+    r.hose_type = "2SN".into();
+    r.length = Some(800.0);
+    r.manufacturer = "Parker".into();
+    (r.left, r.left_series) = ("N".into(), "L".into());
+    (r.right, r.right_series) = ("N90".into(), "L".into());
+    r.torsion = Some(90.0);
+    r.free.insert("Protection".into(), "SG".into());
+    let (ch, _) = hose::write_back(&s.doc, Some(&central), &rows, &scheme, &c).unwrap();
+    s.commit("configure", ch).unwrap();
+
+    let code = "2SN/10NN90/800/90";
+    let part = crate::part_reference::stored(&s.doc, code, "").expect("the project part");
+    assert_eq!(part.text(crate::parts::MANUFACTURER_KEY), "Parker");
+    assert_eq!(part.text("part.connection_dimension_target"), "G 3/8");
+    let named: Vec<String> = crate::part_reference::rows(&s.doc, line)
+        .into_iter()
+        .map(|r| r.number)
+        .collect();
+    assert_eq!(named, ["FIT-N-L", "FIT-N90-L", "2SN", code]);
+    let k = s.doc.get(k).unwrap();
+    assert_eq!(k.text(crate::fluid_check::SOURCE_KEY), "M16x1.5");
+    assert_eq!(k.text(crate::fluid_check::TARGET_KEY), "G 3/8");
+    // What the part rows and the identification cannot say reads back too.
+    let again = hose::read(&s.doc, &[line], &c);
+    assert_eq!(again[0], rows[0]);
+    // Another fitting: the connection follows.
+    rows[0].right = "N".into();
+    let (ch, _) = hose::write_back(&s.doc, Some(&central), &rows, &scheme, &c).unwrap();
+    s.commit("configure", ch).unwrap();
+    let k = crate::connection::connections(&s.doc).next().unwrap().0;
+    assert_eq!(k.text(crate::fluid_check::TARGET_KEY), "M16x1.5");
+}
+
+#[test]
+fn a_pipes_part_gives_the_dimensions_of_both_ends() {
+    // FLU-040: the outside diameter of the connection's part, unless a point says otherwise.
+    use crate::trade::Trade;
+    use crate::units::{Quantity, UnitGroup};
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    s.connections.trade_defaults =
+        vec![(Trade::Hydraulics, crate::fluid_line::line_default("pipe"))];
+    fluid_pair(
+        &mut s,
+        pages[0],
+        20.0,
+        ["1P1", "1P2"],
+        Some(Trade::Hydraulics),
+    );
+    let mut central = fluid_parts_database(&[("PIPE-30x5", None)]);
+    let part = crate::parts::find(&central, "PIPE-30x5", "").unwrap().id;
+    let diameter = Value::Quantity(Quantity::in_base(UnitGroup::Length, 30.0));
+    crate::compress::apply_to(
+        &mut central,
+        &Change::set(part, crate::fluid_parts::OUTSIDE_DIAMETER_KEY, diameter),
+    );
+    let ch = crate::part_reference::store_parts(
+        &s.doc,
+        &central,
+        &[("PIPE-30x5".into(), String::new())],
+    )
+    .unwrap();
+    s.commit("store", ch).unwrap();
+    let k = crate::connection::connections(&s.doc).next().unwrap().0.id;
+    let set = |s: &mut Session, key: &'static str, v: &str| {
+        let ch = crate::unplaced::set_data(
+            &s.doc,
+            k,
+            &[(key, Some(Value::Text(v.into())))],
+            &s.connections,
+        )
+        .unwrap();
+        s.commit("set", ch).unwrap();
+    };
+    set(&mut s, crate::connection_data::PART_NUMBER_KEY, "PIPE-30x5");
+    let ends = |s: &Session| {
+        let k = s.doc.get(k).unwrap();
+        [
+            k.text(crate::fluid_check::SOURCE_KEY).to_string(),
+            k.text(crate::fluid_check::TARGET_KEY).to_string(),
+        ]
+    };
+    assert_eq!(ends(&s), ["30 mm", "30 mm"]);
+    set(&mut s, crate::fluid_check::TARGET_KEY, "G 1");
+    assert_eq!(ends(&s), ["30 mm", "G 1"]);
+}
+
+#[test]
+fn a_type_part_gives_a_conduit_its_technical_data() {
+    // FLU-033: the part chosen for the type replaces what the conduit had; a single line has
+    // no number of tubes.
+    use crate::cable;
+    use crate::units::{Quantity, UnitGroup};
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let c = crate::device_tag::Completion::default();
+    let (w, ch) =
+        cable::new_line(&s.doc, pages[0], pt(0.0, 100.0), pt(50.0, 100.0), false, &c).unwrap();
+    s.commit("conduit", ch).unwrap();
+    let set = |k: &'static str, v: &str| Change::set(w, k, Value::Text(v.into()));
+    s.commit(
+        "old",
+        vec![
+            set(cable::TYPE_KEY, "Old"),
+            set(cable::CONNECTIONS_KEY, "3"),
+            set(crate::fluid_check::SOURCE_KEY, "G 1"),
+        ],
+    )
+    .unwrap();
+    let mut central = fluid_parts_database(&[("HOSE-12", None)]);
+    let part = crate::parts::find(&central, "HOSE-12", "").unwrap().id;
+    let diameter = Value::Quantity(Quantity::in_base(UnitGroup::Length, 12.0));
+    for ch in [
+        Change::set(part, "part.type_number", Value::Text("2SN-12".into())),
+        Change::set(part, "part.connection_cross_section_diameter", diameter),
+        Change::set(
+            part,
+            crate::fluid_parts::PART_ENDS[0].0,
+            Value::Text("M22x1.5".into()),
+        ),
+    ] {
+        crate::compress::apply_to(&mut central, &ch);
+    }
+    let part = crate::parts::find(&central, "HOSE-12", "").unwrap();
+    let ch = crate::fluid_parts::conduit_data(&central, s.doc.get(w).unwrap(), part);
+    s.commit("type", ch).unwrap();
+    let o = s.doc.get(w).unwrap();
+    assert_eq!(o.text(cable::TYPE_KEY), "2SN-12");
+    assert!(o.get(cable::CONNECTIONS_KEY).is_none());
+    assert_eq!(o.text(cable::CROSS_SECTION_KEY), "12");
+    assert_eq!(o.text(crate::fluid_check::SOURCE_KEY), "M22x1.5");
+}
+
+#[test]
+fn the_subtrades_offered_are_those_of_the_trade() {
+    // FLU-016: from the project's functions and parts.
+    use crate::trade::{self, Trade};
+    let (mut s, pages) = project(&[PageType::FluidSchematic]);
+    let [a, b] = fluid_pair(&mut s, pages[0], 20.0, ["1C1", "1C2"], Some(Trade::Cooling));
+    use crate::value::{Lang, MlText};
+    let en = Lang::new("en");
+    let set = |id, v: &str| {
+        let text = MlText::single(en.clone(), v.to_string());
+        Change::set(id, trade::SUBTRADE_KEY, Value::MlText(text))
+    };
+    s.commit("sub", vec![set(a, "Water cooling"), set(b, "Oil cooling")])
+        .unwrap();
+    assert_eq!(
+        trade::subtrades(&s.doc, Trade::Cooling, &en),
+        ["Oil cooling", "Water cooling"]
+    );
+    // FLU-040: two of one device are reported.
+    let same = Change::set(b, Block::Device.key(), Value::Text("1C1".into()));
+    s.commit("one device", vec![same]).unwrap();
+    let c = crate::device_tag::Completion::default();
+    assert_eq!(crate::fluid_check::mixed_devices(&s.doc, &c).len(), 1);
+    assert!(trade::subtrades(&s.doc, Trade::Hydraulics, &en).is_empty());
 }

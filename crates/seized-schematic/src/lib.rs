@@ -165,6 +165,7 @@ mod harness_window3d_ui;
 mod harness_workdesk_ui;
 mod harness_workspace_ui;
 mod help;
+mod hose_settings_ui;
 mod hose_ui;
 mod host_api;
 mod hyperlink_ui;

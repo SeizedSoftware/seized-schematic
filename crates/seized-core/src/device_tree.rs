@@ -377,7 +377,7 @@ mod tests {
         // No pair cross-reference main function: refused.
         assert!(groups::check_device_group(&s.doc, &[k1]).is_err());
         groups::check_device_group(&s.doc, &[k1, q1]).unwrap();
-        let (g, c) = groups::device_group(page_id, &[k1, q1]);
+        let (g, c) = groups::device_group(&s.doc, page_id, &[k1, q1]);
         s.commit("group", c).unwrap();
         assert!(groups::is_device_group(s.doc.get(g).unwrap()));
         assert_eq!(groups::device_group_of(&s.doc, q1), Some(g));
