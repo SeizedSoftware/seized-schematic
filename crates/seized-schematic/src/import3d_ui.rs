@@ -281,6 +281,7 @@ impl AppState {
             self.view3d.show_points,
             self.view3d.show_network,
             tolerance,
+            &self.completion(),
         ));
         // RTE-001: routed connections; RTE-020: the tracked network.
         aids.extend(crate::routing3d_ui::route_meshes(&s.doc, space));
