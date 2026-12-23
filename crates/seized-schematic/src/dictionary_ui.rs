@@ -1,30 +1,147 @@
-//! The Dictionary dialog (ADR-0091; spec TRN-001, TRN-002, TRN-008, TRN-010, TRN-011):
-//! the dictionary file and its languages, the keyword editor, the do-not-translate and the
-//! AutoCorrect lists.
+//! The Dictionary dialog (ADR-0091, ADR-0262; spec TRN-001, TRN-002, TRN-008, TRN-010,
+//! TRN-011): where the dictionary is kept and its languages, the keyword editor, the
+//! do-not-translate and the AutoCorrect lists.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use seized_core::dictionary::{self as dict, Dictionary, Keyword};
+use seized_core::translation as tr;
 use seized_core::value::Value;
-use seized_store::dictionary_store::DictionaryFile;
+use seized_store::dictionary_server::DictionaryServer;
+use seized_store::dictionary_store::{DictionaryFile, DictionaryStore};
+use seized_store::sql_server::Server;
 
 use crate::i18n::I18n;
+use crate::sql_server_ui::{login_key, login_of};
 use crate::state::{AppState, Dialog};
 
-/// The open dictionary: its file and its contents as last loaded.
+/// Where a dictionary is kept (TRN-001).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Location {
+    File(PathBuf),
+    Server(Server),
+}
+
+impl Location {
+    fn open(&self) -> Result<OpenDictionary, String> {
+        let store: Box<dyn DictionaryStore> = match self {
+            Location::File(p) => Box::new(DictionaryFile::open(p).map_err(|e| e.to_string())?),
+            Location::Server(s) => {
+                Box::new(DictionaryServer::open(s.clone()).map_err(|e| e.to_string())?)
+            }
+        };
+        self.opened(store)
+    }
+
+    fn opened(&self, store: Box<dyn DictionaryStore>) -> Result<OpenDictionary, String> {
+        Ok(OpenDictionary {
+            location: self.clone(),
+            dict: store.load().map_err(|e| e.to_string())?,
+            store,
+        })
+    }
+}
+
+/// The open dictionary: its store and its contents as last loaded.
 pub struct OpenDictionary {
-    pub path: PathBuf,
-    pub file: DictionaryFile,
+    pub location: Location,
+    pub store: Box<dyn DictionaryStore>,
     pub dict: Dictionary,
 }
 
-impl OpenDictionary {
-    fn reload(&mut self) -> Result<(), String> {
-        self.dict = self.file.load().map_err(|e| e.to_string())?;
-        Ok(())
+/// The dictionary of the session.
+#[derive(Default)]
+pub struct DictionaryState {
+    open: Option<OpenDictionary>,
+    /// The server that did not give its dictionary, and why. The dictionary is asked for in
+    /// every frame of a dialog and at every change of a setting: without this each would wait
+    /// for the connection again. Opening the Dictionary dialog tries anew.
+    refused: Option<(Server, String)>,
+    /// The server login's password and a connection string, this session's only (ADR-0105).
+    password: String,
+    connection_string: String,
+}
+
+/// Below it lie the settings of the dictionary's server.
+const SERVER_PREFIX: &str = "user.translation";
+
+/// A server as an entry of the recent list: its connection without the password.
+fn recent_entry(s: &Server) -> String {
+    [
+        s.server.trim(),
+        s.catalog.trim(),
+        login_key(s.login),
+        s.user.trim(),
+    ]
+    .join("\t")
+}
+
+fn recent_server(entry: &str) -> Server {
+    let mut f = entry.split('\t').map(str::to_string);
+    let mut next = || f.next().unwrap_or_default();
+    Server {
+        server: next(),
+        catalog: next(),
+        login: login_of(&next()),
+        user: next(),
+        ..Server::default()
     }
+}
+
+/// How a server's database is named in lists.
+fn server_label(s: &Server) -> String {
+    format!("{} ({})", s.catalog, s.server)
+}
+
+/// The name of language `code` with its code; the code alone when it is not a known one.
+pub fn language_label(i: &I18n, code: &str) -> String {
+    match tr::language_name(code) {
+        Some(n) => format!("{} ({code})", i.tr(n)),
+        None => code.to_string(),
+    }
+}
+
+/// The known languages by their names in the dialog language, those of `without` left out.
+fn offered_languages(i: &I18n, without: &[String]) -> Vec<(String, &'static str)> {
+    let mut out: Vec<(String, &'static str)> = tr::LANGUAGES
+        .iter()
+        .filter(|(c, _)| !without.iter().any(|w| w == c))
+        .map(|(c, _)| (language_label(i, c), *c))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A drop-down to add a language with its button (TRN-002, TRN-017); the code added.
+pub fn add_language_ui(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    id: &str,
+    have: &[String],
+    chosen: &mut String,
+) -> Option<String> {
+    ui.horizontal(|ui| {
+        let offered = offered_languages(i, have);
+        if !offered.iter().any(|(_, c)| c == chosen) {
+            *chosen = offered.first().map_or("", |(_, c)| c).to_string();
+        }
+        let l = ui.label(i.tr("Language"));
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(language_label(i, chosen))
+            .show_ui(ui, |ui| {
+                for (label, code) in offered {
+                    ui.selectable_value(chosen, code.to_string(), label);
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        (ui.add_enabled(!chosen.is_empty(), egui::Button::new(i.tr("Add")))
+            .clicked())
+        .then(|| chosen.clone())
+    })
+    .inner
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -40,6 +157,9 @@ pub enum Tab {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DictionaryDialog {
     pub tab: Tab,
+    /// Management: the dictionary file as typed, and the setting it was read from.
+    pub path: String,
+    pub path_shown: String,
     /// Management: the language picked to add, and the one awaiting removal.
     pub add_language: String,
     pub confirm_remove: Option<String>,
@@ -101,102 +221,211 @@ pub struct Pending {
     pub languages: Vec<String>,
     pub chosen: BTreeSet<String>,
     pub scope: Scope,
+    /// The language a missing-word list is written in.
+    pub source: String,
 }
 
-/// The languages a dictionary may manage (TRN-002), also the targets of project and part
-/// translation; British English by its standard code (NEWS-012).
-pub const LANGUAGES: [&str; 21] = [
-    "en", "en_GB", "de", "fr", "es", "it", "nl", "pt", "pl", "cs", "sk", "hu", "ro", "sv", "da",
-    "fi", "no", "tr", "ru", "zh", "ja",
-];
-
 impl AppState {
-    /// The dictionary file the settings name, its path variables resolved (TRN-001).
-    fn dictionary_path(&self) -> Option<PathBuf> {
+    /// Whether the dictionary is a database on a server (TRN-001).
+    pub fn dictionary_on_server(&self) -> bool {
+        self.settings.text(dict::SOURCE_SETTING) == dict::SOURCE_SERVER
+    }
+
+    /// The dictionary's server as the settings and the session's password give it.
+    pub fn dictionary_server(&self) -> Server {
+        Server {
+            connection_string: self.dictionary.connection_string.clone(),
+            ..self.server_of(SERVER_PREFIX, &self.dictionary.password)
+        }
+    }
+
+    /// Dictionary file path `raw` with its path variables resolved.
+    fn dictionary_path(&self, raw: &str) -> PathBuf {
+        PathBuf::from(
+            self.project_path_vars()
+                .expand(raw)
+                .unwrap_or_else(|_| raw.to_string()),
+        )
+    }
+
+    /// The dictionary the settings name (TRN-001).
+    fn dictionary_location(&self) -> Result<Location, String> {
+        const NONE: &str = "Choose or create a dictionary first";
+        if self.dictionary_on_server() {
+            let s = self.dictionary_server();
+            return if s.is_complete() {
+                Ok(Location::Server(s))
+            } else if s.catalog.trim().is_empty() {
+                Err(NONE.into())
+            } else {
+                Err("Enter the password of the dictionary's server in the Dictionary dialog".into())
+            };
+        }
         let raw = self.settings.text(dict::CURRENT_SETTING);
-        let raw = raw.trim();
-        (!raw.is_empty()).then(|| {
-            PathBuf::from(
-                self.project_path_vars()
-                    .expand(raw)
-                    .unwrap_or_else(|_| raw.to_string()),
-            )
-        })
+        match raw.trim() {
+            "" => Err(NONE.into()),
+            raw => Ok(Location::File(self.dictionary_path(raw))),
+        }
     }
 
     /// The open dictionary, opening the one the settings name when none is open.
     pub fn dictionary(&mut self) -> Result<&mut OpenDictionary, String> {
-        let path = self
-            .dictionary_path()
-            .ok_or("Choose or create a dictionary first")?;
-        if self.dictionary.as_ref().is_none_or(|d| d.path != path) {
-            let file = DictionaryFile::open(&path).map_err(|e| e.to_string())?;
-            let dict = file.load().map_err(|e| e.to_string())?;
-            self.dictionary = Some(OpenDictionary { path, file, dict });
+        let location = self.dictionary_location()?;
+        let current = |d: &OpenDictionary| d.location == location;
+        if !self.dictionary.open.as_ref().is_some_and(current) {
+            if let Location::Server(s) = &location
+                && let Some((_, e)) = self.dictionary.refused.as_ref().filter(|(r, _)| r == s)
+            {
+                return Err(e.clone());
+            }
+            let opened = location.open();
+            if let (Location::Server(s), Err(e)) = (location, &opened) {
+                self.dictionary.refused = Some((s, e.clone()));
+            }
+            self.dictionary.open = Some(opened?);
         }
-        Ok(self.dictionary.as_mut().expect("opened above"))
+        Ok(self.dictionary.open.as_mut().expect("opened above"))
     }
 
     /// Makes `path` the current dictionary and puts it first in the recent list (TRN-001).
     pub fn open_dictionary(&mut self, path: &Path) -> Result<(), String> {
-        let file = DictionaryFile::open(path).map_err(|e| e.to_string())?;
-        let dict = file.load().map_err(|e| e.to_string())?;
-        let text = path.display().to_string();
-        let recent = dict::push_recent(&self.settings.text(dict::RECENT_SETTING), &text);
-        self.set_setting(dict::CURRENT_SETTING, Value::Text(text))?;
-        self.set_setting(dict::RECENT_SETTING, Value::Text(recent))?;
-        self.dictionary = Some(OpenDictionary {
-            path: path.to_path_buf(),
-            file,
-            dict,
-        });
+        self.open_dictionary_file(&path.display().to_string())
+    }
+
+    /// [`AppState::open_dictionary`] of a path that may hold path variables, which the
+    /// setting keeps.
+    pub fn open_dictionary_file(&mut self, raw: &str) -> Result<(), String> {
+        let raw = raw.trim();
+        let opened = Location::File(self.dictionary_path(raw)).open()?;
+        let recent = dict::push_recent(&self.settings.text(dict::RECENT_SETTING), raw);
+        for (k, v) in [
+            (dict::SOURCE_SETTING, dict::SOURCE_FILE),
+            (dict::CURRENT_SETTING, raw),
+            (dict::RECENT_SETTING, &recent),
+        ] {
+            self.set_setting(k, Value::Text(v.to_string()))?;
+        }
+        self.dictionary_opened(opened);
+        Ok(())
+    }
+
+    fn dictionary_opened(&mut self, d: OpenDictionary) {
+        self.dictionary.open = Some(d);
+        self.dictionary.refused = None;
         self.install_rules();
         self.install_parts_rules();
-        Ok(())
+    }
+
+    /// The languages a new dictionary starts with: the project's source language.
+    fn new_dictionary_languages(&self) -> [String; 1] {
+        let source = self.settings.text(tr::SOURCE_SETTING);
+        [if source.is_empty() {
+            "en".into()
+        } else {
+            source
+        }]
     }
 
     /// Creates dictionary `path`, managing the project's source language, and makes it the
     /// current one (TRN-001).
     pub fn create_dictionary(&mut self, path: &Path) -> Result<(), String> {
         let path = path.with_extension(dict::EXTENSION);
-        let source = self.settings.text("project.language.source");
-        let languages = [if source.is_empty() {
-            "en".into()
-        } else {
-            source
-        }];
+        let languages = self.new_dictionary_languages();
         drop(DictionaryFile::create(&path, &languages).map_err(|e| e.to_string())?);
         self.open_dictionary(&path)
     }
 
-    /// "Delete entries" (TRN-001): the recent list emptied but for the current dictionary.
-    pub fn clear_recent_dictionaries(&mut self) -> Result<(), String> {
-        let current = self.settings.text(dict::CURRENT_SETTING);
-        self.set_setting(dict::RECENT_SETTING, Value::Text(current))
+    /// Makes the database `server` names the current dictionary and puts it first in the
+    /// recent list (TRN-001).
+    pub fn use_dictionary_server(&mut self, server: &Server) -> Result<(), String> {
+        let opened = Location::Server(server.clone()).open()?;
+        self.adopt_dictionary_server(server, opened)
     }
 
-    pub fn ask_dictionary(&mut self) -> Result<(), String> {
-        let source = self.settings.text("project.language.source");
-        self.dialog = Some(Dialog::Dictionary(DictionaryDialog {
-            source: if source.is_empty() {
-                "en".into()
-            } else {
-                source
-            },
-            add_language: LANGUAGES[0].into(),
-            ..Default::default()
-        }));
+    /// Creates the database `server` names as a dictionary, managing the project's source
+    /// language, and makes it the current one (TRN-001).
+    pub fn create_dictionary_server(&mut self, server: &Server) -> Result<(), String> {
+        let store = DictionaryServer::create(server.clone(), &self.new_dictionary_languages())
+            .map_err(|e| e.to_string())?;
+        let opened = Location::Server(server.clone()).opened(Box::new(store))?;
+        self.adopt_dictionary_server(server, opened)
+    }
+
+    fn adopt_dictionary_server(
+        &mut self,
+        server: &Server,
+        opened: OpenDictionary,
+    ) -> Result<(), String> {
+        // Set first: changing a setting asks for the dictionary with the password as it is.
+        self.dictionary.password = server.password.clone();
+        self.dictionary.connection_string = server.connection_string.clone();
+        self.dictionary.open = Some(opened);
+        self.store_server(SERVER_PREFIX, server)?;
+        let recent = dict::push_recent(
+            &self.settings.text(dict::RECENT_SERVERS_SETTING),
+            &recent_entry(server),
+        );
+        self.set_setting(dict::RECENT_SERVERS_SETTING, Value::Text(recent))?;
+        self.set_setting(
+            dict::SOURCE_SETTING,
+            Value::Text(dict::SOURCE_SERVER.into()),
+        )?;
+        self.dictionary.refused = None;
+        self.install_rules();
+        self.install_parts_rules();
         Ok(())
     }
 
-    /// Runs `f` on the open dictionary's file, then reloads it.
+    /// "Delete entries" (TRN-001): the recent list of files, or of databases, emptied but for
+    /// the current dictionary.
+    pub fn clear_recent_dictionaries(&mut self) -> Result<(), String> {
+        let (key, current) = if self.dictionary_on_server() {
+            (
+                dict::RECENT_SERVERS_SETTING,
+                recent_entry(&self.dictionary_server()),
+            )
+        } else {
+            (
+                dict::RECENT_SETTING,
+                self.settings.text(dict::CURRENT_SETTING),
+            )
+        };
+        self.set_setting(key, Value::Text(current))
+    }
+
+    pub fn ask_dictionary(&mut self) {
+        self.dictionary.refused = None;
+        if self.dictionary_on_server() {
+            // Others may have worked in it since it was loaded.
+            self.dictionary.open = None;
+        }
+        let [source] = self.new_dictionary_languages();
+        self.dialog = Some(Dialog::Dictionary(DictionaryDialog {
+            source,
+            ..Default::default()
+        }));
+    }
+
+    /// Opens the dialog on importing the parts' texts (TRN-013: the parts management's
+    /// Extras).
+    pub fn ask_import_parts_texts(&mut self) -> Result<(), String> {
+        self.dictionary()?;
+        let languages = self.text_languages(true)?;
+        self.ask_dictionary();
+        if let Some(Dialog::Dictionary(d)) = &mut self.dialog {
+            d.pending = Some(Pending::new(Op::ImportPartsTexts, languages));
+        }
+        Ok(())
+    }
+
+    /// Runs `f` on the open dictionary's store, then reloads it.
     pub(crate) fn edit_dictionary(
         &mut self,
-        f: impl FnOnce(&mut DictionaryFile) -> seized_store::Result<()>,
+        f: impl FnOnce(&mut dyn DictionaryStore) -> seized_store::Result<()>,
     ) -> Result<(), String> {
         let d = self.dictionary()?;
-        f(&mut d.file).map_err(|e| e.to_string())?;
-        d.reload()?;
+        f(d.store.as_mut()).map_err(|e| e.to_string())?;
+        d.dict = d.store.load().map_err(|e| e.to_string())?;
         // Typed texts translate with the dictionary as it now is.
         self.install_rules();
         self.install_parts_rules();
@@ -217,6 +446,18 @@ impl AppState {
             Ok(())
         })?;
         Ok(id)
+    }
+}
+
+impl Pending {
+    fn new(op: Op, languages: Vec<String>) -> Pending {
+        Pending {
+            op,
+            languages,
+            chosen: BTreeSet::new(),
+            scope: Scope::Project,
+            source: String::new(),
+        }
     }
 }
 
@@ -273,22 +514,146 @@ fn management(
     i: &I18n,
     d: &mut DictionaryDialog,
 ) -> Result<(), String> {
-    let current = state.settings.text(dict::CURRENT_SETTING);
+    let mut server = state.dictionary_on_server();
+    let mut switched = false;
     ui.horizontal(|ui| {
-        ui.label(i.tr("Dictionary"));
-        ui.monospace(if current.is_empty() {
-            i.tr("(none)").to_string()
-        } else {
-            current.clone()
-        });
+        ui.label(i.tr("Dictionary location"));
+        for (v, label) in [(false, "Local file"), (true, "SQL Server")] {
+            switched |= ui.radio_value(&mut server, v, i.tr(label)).changed();
+        }
     });
-    let mut pick: Option<PathBuf> = None;
+    if switched {
+        d.error = None;
+        let v = dict::SOURCES[usize::from(server)];
+        state.set_setting(dict::SOURCE_SETTING, Value::Text(v.into()))?;
+    }
+    let chosen = if server {
+        server_location(state, ui, i, d)?
+    } else {
+        file_location(state, ui, i, d)?
+    };
+    if !chosen {
+        return Ok(());
+    }
+    extras(state, ui, i, d)?;
+    ui.separator();
+    ui.strong(i.tr("Dictionary languages"));
+    let languages = state.dictionary()?.dict.languages.clone();
+    for l in &languages {
+        ui.horizontal(|ui| {
+            ui.label(language_label(i, l));
+            if ui.small_button(i.tr("Delete")).clicked() {
+                d.confirm_remove = Some(l.clone());
+            }
+        });
+    }
+    if let Some(l) = d.confirm_remove.clone() {
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "{} {}?",
+                i.tr("Delete the language and every keyword text in it:"),
+                language_label(i, &l)
+            ));
+            if ui.button(i.tr("Delete")).clicked() {
+                d.confirm_remove = None;
+                if let Err(e) = state.edit_dictionary(|f| f.remove_language(&l)) {
+                    d.error = Some(e);
+                }
+            }
+            if ui.button(i.tr("Cancel")).clicked() {
+                d.confirm_remove = None;
+            }
+        });
+    }
+    if let Some(l) = add_language_ui(
+        ui,
+        i,
+        "dictionary_add_language",
+        &languages,
+        &mut d.add_language,
+    ) {
+        state.edit_dictionary(|f| f.add_language(&l))?;
+    }
+    Ok(())
+}
+
+/// The recent list as a drop-down, `label` naming an entry, with "Delete entries" in its menu
+/// (TRN-001); the entry clicked.
+fn recent_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    (key, title): (&str, &str),
+    current: &str,
+    label: impl Fn(&str) -> String,
+) -> Result<Option<String>, String> {
+    let recent = state.settings.text(key);
+    if recent.is_empty() {
+        return Ok(None);
+    }
+    let mut pick = None;
+    let mut clear = false;
+    egui::ComboBox::from_id_salt(key)
+        .selected_text(i.tr(title))
+        .show_ui(ui, |ui| {
+            for l in recent.lines() {
+                if ui.selectable_label(l == current, label(l)).clicked() {
+                    pick = Some(l.to_string());
+                }
+            }
+        })
+        .response
+        .on_hover_text(i.tr("Right-click to delete the entries"))
+        .context_menu(|ui| {
+            if ui.button(i.tr("Delete entries")).clicked() {
+                clear = true;
+                ui.close();
+            }
+        });
+    if clear {
+        state.clear_recent_dictionaries()?;
+    }
+    Ok(pick)
+}
+
+/// The dictionary file (TRN-001): its path, typed with path variables or chosen; whether one
+/// is chosen.
+fn file_location(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut DictionaryDialog,
+) -> Result<bool, String> {
+    let current = state.settings.text(dict::CURRENT_SETTING);
+    if d.path_shown != current {
+        d.path.clone_from(&current);
+        d.path_shown.clone_from(&current);
+    }
+    let vars = state.project_path_vars();
+    let mut open: Option<String> = None;
     let mut create: Option<PathBuf> = None;
     ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Dictionary"));
+        ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(360.0))
+            .labelled_by(l.id);
+        crate::widgets::path_variable_menu(ui, i, &vars, &mut d.path);
+        if ui
+            .add_enabled(
+                !d.path.trim().is_empty() && d.path != current,
+                egui::Button::new(i.tr("Apply")),
+            )
+            .on_hover_text(i.tr("Use the dictionary at this path"))
+            .clicked()
+        {
+            open = Some(d.path.clone());
+        }
+    });
+    ui.horizontal(|ui| {
         if ui.button(i.tr("Open…")).clicked() {
-            pick = state
+            open = state
                 .picker
-                .open_file(&state.projects_dir, crate::picker::FileKind::Dictionary);
+                .open_file(&state.projects_dir, crate::picker::FileKind::Dictionary)
+                .map(|p| p.display().to_string());
         }
         if ui
             .button(i.tr("New…"))
@@ -302,91 +667,66 @@ fn management(
             );
         }
     });
-    let recent = state.settings.text(dict::RECENT_SETTING);
-    if !recent.is_empty() {
-        let r = egui::ComboBox::from_id_salt("recent_dictionaries")
-            .selected_text(i.tr("Recent dictionaries"))
-            .show_ui(ui, |ui| {
-                for l in recent.lines() {
-                    if ui.selectable_label(*l == current, l).clicked() {
-                        pick = Some(PathBuf::from(l));
-                    }
-                }
-            });
-        r.response.context_menu(|ui| {
-            if ui.button(i.tr("Delete entries")).clicked() {
-                if let Err(e) = state.clear_recent_dictionaries() {
-                    d.error = Some(e);
-                }
-                ui.close();
-            }
-        });
-    }
-    if let Some(p) = pick {
+    let list = (dict::RECENT_SETTING, "Recent dictionaries");
+    open = recent_ui(state, ui, i, list, &current, str::to_string)?.or(open);
+    if let Some(p) = open {
         d.error = None;
-        state.open_dictionary(&p)?;
+        state.open_dictionary_file(&p)?;
     }
     if let Some(p) = create {
         d.error = None;
         state.create_dictionary(&p)?;
     }
-    if current.is_empty() {
-        return Ok(());
-    }
-    extras(state, ui, i, d)?;
-    ui.separator();
-    ui.strong(i.tr("Dictionary languages"));
-    let languages = state.dictionary()?.dict.languages.clone();
-    for l in &languages {
-        ui.horizontal(|ui| {
-            ui.label(l);
-            if ui.small_button(i.tr("Delete")).clicked() {
-                d.confirm_remove = Some(l.clone());
-            }
-        });
-    }
-    if let Some(l) = d.confirm_remove.clone() {
-        ui.horizontal(|ui| {
-            ui.label(format!(
-                "{} {l}?",
-                i.tr("Delete the language and every keyword text in it:")
-            ));
-            if ui.button(i.tr("Delete")).clicked() {
-                d.confirm_remove = None;
-                if let Err(e) = state.edit_dictionary(|f| f.remove_language(&l)) {
-                    d.error = Some(e);
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                d.confirm_remove = None;
-            }
-        });
-    }
+    Ok(!current.is_empty())
+}
+
+/// The dictionary's database on a server (TRN-001): the ones used last and the connection
+/// dialog, which creates one too; whether one is chosen.
+fn server_location(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut DictionaryDialog,
+) -> Result<bool, String> {
+    let server = state.dictionary_server();
+    let chosen = !server.catalog.is_empty();
     ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt("dictionary_add_language")
-            .selected_text(&d.add_language)
-            .show_ui(ui, |ui| {
-                for l in LANGUAGES
-                    .iter()
-                    .filter(|l| !languages.iter().any(|x| x == *l))
-                {
-                    ui.selectable_value(&mut d.add_language, l.to_string(), *l);
-                }
-            });
-        if ui
-            .add_enabled(
-                !languages.contains(&d.add_language),
-                egui::Button::new(i.tr("Add")),
-            )
-            .clicked()
-        {
-            let l = d.add_language.clone();
-            if let Err(e) = state.edit_dictionary(|f| f.add_language(&l)) {
-                d.error = Some(e);
-            }
-        }
+        ui.label(i.tr("Dictionary"));
+        ui.monospace(if chosen {
+            server_label(&server)
+        } else {
+            i.tr("(none)").to_string()
+        });
     });
-    Ok(())
+    let mut settings = false;
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        let list = (dict::RECENT_SERVERS_SETTING, "Recent databases");
+        let label = |e: &str| server_label(&recent_server(e));
+        pick = recent_ui(state, ui, i, list, &recent_entry(&server), label).transpose();
+        settings = ui
+            .button(i.tr("SQL Server settings…"))
+            .on_hover_text(i.tr("Choose the server and the database, or create a dictionary"))
+            .clicked();
+    });
+    if let Some(entry) = pick {
+        d.error = None;
+        let mut to = recent_server(&entry?);
+        // The same login keeps its password; another one is asked for its own.
+        if (&to.server, &to.user) == (&server.server, &server.user) {
+            to.password = server.password;
+        }
+        if to.is_complete() {
+            state.use_dictionary_server(&to)?;
+        } else {
+            let mut dialog = state.dictionary_server_dialog();
+            dialog.server = to;
+            state.dialog = Some(Dialog::SqlServer(dialog));
+        }
+    } else if settings {
+        state.dialog = Some(Dialog::SqlServer(state.dictionary_server_dialog()));
+    }
+    Ok(chosen)
 }
 
 fn words(
@@ -396,13 +736,19 @@ fn words(
     d: &mut DictionaryDialog,
 ) -> Result<(), String> {
     let dictionary = state.dictionary()?.dict.clone();
+    // The project's source language may be one this dictionary lacks: its list would be empty.
+    if let Some(l) = tr::nearest_language(&dictionary.languages, &d.source)
+        && *l != d.source
+    {
+        d.source = l.clone();
+    }
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Source language"));
         egui::ComboBox::from_id_salt("dictionary_source")
-            .selected_text(&d.source)
+            .selected_text(language_label(i, &d.source))
             .show_ui(ui, |ui| {
                 for l in &dictionary.languages {
-                    ui.selectable_value(&mut d.source, l.clone(), l);
+                    ui.selectable_value(&mut d.source, l.clone(), language_label(i, l));
                 }
             })
             .response
@@ -462,7 +808,7 @@ fn words(
                 .num_columns(2)
                 .show(ui, |ui| {
                     for l in &dictionary.languages {
-                        let label = ui.label(l);
+                        let label = ui.label(language_label(i, l));
                         let t = k.texts.entry(l.clone()).or_default();
                         ui.text_edit_singleline(t).labelled_by(label.id);
                         ui.end_row();
@@ -667,18 +1013,47 @@ impl AppState {
     }
 
     /// The multilingual texts of the open project (TRN-012) or the parts database (TRN-013).
-    fn source_texts(&mut self, parts: bool) -> Result<Vec<seized_core::value::MlText>, String> {
+    fn source_texts(&mut self, parts: bool) -> Result<Vec<dict::SourceText>, String> {
         let doc = if parts {
             &self.parts_database()?.session.doc
         } else {
             &self.session().ok_or("no project is open")?.doc
         };
-        Ok(dict::texts_of(doc.iter()).into_iter().cloned().collect())
+        Ok(dict::texts_of(doc.iter()))
     }
 
-    /// The languages offered for importing project or parts texts (TRN-012, TRN-015).
+    /// The languages offered for importing project or parts texts (TRN-012, TRN-013,
+    /// TRN-015): the translation languages of the project, or of texts outside projects; as
+    /// long as none are set, those the texts are written in.
     pub fn text_languages(&mut self, parts: bool) -> Result<Vec<String>, String> {
+        let set: Vec<String> = if parts {
+            let t = self.part_translation();
+            if t.targets.is_empty() {
+                Vec::new()
+            } else {
+                t.languages().into_iter().map(|l| l.0).collect()
+            }
+        } else {
+            self.translation_languages()
+        };
+        if !set.is_empty() {
+            return Ok(set);
+        }
         Ok(dict::languages_of(&self.source_texts(parts)?))
+    }
+
+    /// The source language proposed for a missing-word list (TRN-014): that of the general
+    /// translation settings when the project is translated from or into it, else the
+    /// project's.
+    pub fn missing_words_source(&self) -> String {
+        let general = self
+            .settings
+            .text(seized_core::part_translation::SOURCE_SETTING);
+        if self.translation_languages().contains(&general) {
+            general
+        } else {
+            self.settings.text(tr::SOURCE_SETTING)
+        }
     }
 
     /// Imports the project's (or the parts') texts in `langs` as keywords (TRN-012,
@@ -735,41 +1110,38 @@ impl AppState {
         }
     }
 
-    /// Exports the missing-word list of `scope` for `targets` (TRN-014): the source-language
+    /// Exports the missing-word list of `scope` from `source` to `targets` (TRN-014): the
     /// units the dictionary cannot translate. Returns how many.
     pub fn export_missing_words(
         &mut self,
         path: &Path,
         scope: Scope,
+        source: &str,
         targets: &[String],
     ) -> Result<usize, String> {
         if targets.is_empty() {
             return Err("Choose the languages".into());
         }
-        let source = self.settings.text("project.language.source");
         let options = dict::Options::of(&self.settings);
         let ids = self.scope_objects(scope);
-        let texts: Vec<seized_core::value::MlText> = {
+        let texts = {
             let doc = &self.session().ok_or("no project is open")?.doc;
             dict::texts_of(ids.iter().filter_map(|id| doc.get(*id)))
-                .into_iter()
-                .cloned()
-                .collect()
         };
         let d = &self.dictionary()?.dict;
         let indexes: Vec<dict::Index> = targets
             .iter()
-            .map(|t| dict::Index::new(d, &source, t, options.clone()))
+            .map(|t| dict::Index::new(d, source, t, options.clone()))
             .collect();
-        let missing = dict::missing_words(&texts, &source, &indexes);
+        let missing = dict::missing_words(&texts, source, &indexes);
         let x = seized_store::dictionary_exchange::Exchange {
-            languages: std::iter::once(source.clone())
-                .chain(targets.iter().filter(|t| **t != source).cloned())
+            languages: std::iter::once(source.to_string())
+                .chain(targets.iter().filter(|t| *t != source).cloned())
                 .collect(),
             keywords: missing
                 .into_iter()
                 .map(|m| Keyword {
-                    texts: [(source.clone(), m)].into_iter().collect(),
+                    texts: [(source.to_string(), m)].into_iter().collect(),
                     ..Default::default()
                 })
                 .collect(),
@@ -836,13 +1208,17 @@ pub(crate) fn read_exchange(
 /// removes one; `single` keeps one.
 pub fn language_select(
     ui: &mut egui::Ui,
+    i: &I18n,
     langs: &[String],
     chosen: &mut BTreeSet<String>,
     single: bool,
 ) {
     for l in langs {
-        if ui.selectable_label(chosen.contains(l), l).clicked() {
-            if !single && ui.input(|i| i.modifiers.command) {
+        if ui
+            .selectable_label(chosen.contains(l), language_label(i, l))
+            .clicked()
+        {
+            if !single && ui.input(|x| x.modifiers.command) {
                 if !chosen.remove(l) {
                     chosen.insert(l.clone());
                 }
@@ -875,12 +1251,6 @@ fn extras(
     ui.separator();
     ui.strong(i.tr("Extras"));
     let languages = state.dictionary()?.dict.languages.clone();
-    let open = |op: Op, languages: Vec<String>| Pending {
-        op,
-        languages,
-        chosen: BTreeSet::new(),
-        scope: Scope::Project,
-    };
     ui.horizontal_wrapped(|ui| {
         if ui.button(i.tr("Import…")).clicked()
             && let Some(p) = state.picker.open_file(
@@ -889,12 +1259,12 @@ fn extras(
             )
         {
             match read_exchange(&p) {
-                Ok(x) => d.pending = Some(open(Op::Import(x.clone()), x.languages)),
+                Ok(x) => d.pending = Some(Pending::new(Op::Import(x.clone()), x.languages)),
                 Err(e) => d.error = Some(e),
             }
         }
         if ui.button(i.tr("Export…")).clicked() {
-            d.pending = Some(open(Op::Export, languages.clone()));
+            d.pending = Some(Pending::new(Op::Export, languages.clone()));
         }
         let project = state.project.is_some();
         if ui
@@ -904,32 +1274,52 @@ fn extras(
             )
             .clicked()
         {
-            d.pending = Some(open(Op::ExportMissing, languages.clone()));
+            d.pending = Some(Pending {
+                source: state.missing_words_source(),
+                ..Pending::new(Op::ExportMissing, state.translation_languages())
+            });
         }
         if ui
             .add_enabled(project, egui::Button::new(i.tr("Import project texts…")))
             .clicked()
         {
             match state.text_languages(false) {
-                Ok(l) => d.pending = Some(open(Op::ImportProjectTexts, l)),
+                Ok(l) => d.pending = Some(Pending::new(Op::ImportProjectTexts, l)),
                 Err(e) => d.error = Some(e),
             }
         }
         if ui.button(i.tr("Import parts texts…")).clicked() {
             match state.text_languages(true) {
-                Ok(l) => d.pending = Some(open(Op::ImportPartsTexts, l)),
+                Ok(l) => d.pending = Some(Pending::new(Op::ImportPartsTexts, l)),
                 Err(e) => d.error = Some(e),
             }
         }
     });
     if let Some(p) = &mut d.pending {
         let single = matches!(p.op, Op::Import(_));
+        let mut offered = p.languages.clone();
+        if p.op == Op::ExportMissing {
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Source language"));
+                egui::ComboBox::from_id_salt("missing_words_source")
+                    .selected_text(language_label(i, &p.source))
+                    .show_ui(ui, |ui| {
+                        for l in &p.languages {
+                            ui.selectable_value(&mut p.source, l.clone(), language_label(i, l));
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+            });
+            offered.retain(|l| *l != p.source);
+            p.chosen.remove(&p.source);
+        }
         ui.label(i.tr(if single {
             "Source language of the file"
         } else {
             "Languages (Ctrl-click for several)"
         }));
-        language_select(ui, &p.languages, &mut p.chosen, single);
+        language_select(ui, i, &offered, &mut p.chosen, single);
         if p.op == Op::ExportMissing {
             ui.horizontal(|ui| {
                 for (s, label) in [
@@ -1012,7 +1402,7 @@ fn run(state: &mut AppState, i: &I18n, d: &mut DictionaryDialog, p: Pending) -> 
         }
         Op::ExportMissing => {
             if let Some(path) = save(state, "Missing words.txt") {
-                let n = state.export_missing_words(&path, p.scope, &chosen)?;
+                let n = state.export_missing_words(&path, p.scope, &p.source, &chosen)?;
                 state.status = format!("{} {n}", i.tr("Missing words exported:"));
             }
         }
@@ -1031,6 +1421,40 @@ mod tests {
     use crate::actions::build_registry;
     use crate::actions::tests::test_state;
     use seized_core::action::ActionContext;
+
+    #[test]
+    fn a_servers_password_is_in_no_setting() {
+        // ADR-0262: neither the settings of the connection nor the recent list hold it.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let server = Server {
+            server: "host,1433".into(),
+            catalog: "Texts".into(),
+            login: seized_store::sql_server::Login::Server,
+            user: "sa".into(),
+            password: "secret word".into(),
+            ..Server::default()
+        };
+        s.store_server(SERVER_PREFIX, &server).unwrap();
+        let entry = recent_entry(&server);
+        s.set_setting(dict::RECENT_SERVERS_SETTING, Value::Text(entry.clone()))
+            .unwrap();
+        assert_eq!(
+            s.dictionary_server(),
+            Server {
+                password: String::new(),
+                ..server.clone()
+            }
+        );
+        assert_eq!(recent_server(&entry), s.dictionary_server());
+        for d in s.settings.registry.iter() {
+            assert!(
+                !s.settings.text(d.path).contains("secret word"),
+                "{}",
+                d.path
+            );
+        }
+    }
 
     #[test]
     fn a_dictionary_is_created_switched_and_edited() {
@@ -1052,7 +1476,12 @@ mod tests {
         s.edit_dictionary(|f| f.add_language("fr")).unwrap();
         // NEWS-012: British English by its standard code, offered for dictionaries and as
         // a project translation language.
-        assert!(LANGUAGES.contains(&"en_GB"));
+        assert_eq!(tr::language_name("en_GB"), Some("English (United Kingdom)"));
+        assert_eq!(tr::language_name("de_DE"), Some("German"));
+        assert_eq!(tr::language_name("xx_DE"), None);
+        let have = ["fr_FR", "en_US"].map(String::from);
+        assert_eq!(tr::nearest_language(&have, "en").unwrap(), "en_US");
+        assert_eq!(tr::nearest_language(&have, "de").unwrap(), "fr_FR");
         s.edit_dictionary(|f| f.add_language("en_GB")).unwrap();
         s.create_project(tmp.path(), "P").unwrap();
         s.set_setting(
@@ -1131,7 +1560,7 @@ mod tests {
         assert!(s.text_languages(false).unwrap().contains(&"en".to_string()));
         let path = tmp.path().join("missing.txt");
         let n = s
-            .export_missing_words(&path, Scope::Project, &["fr".into()])
+            .export_missing_words(&path, Scope::Project, "en", &["fr".into()])
             .unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(

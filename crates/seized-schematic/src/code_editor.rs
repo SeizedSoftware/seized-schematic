@@ -84,8 +84,108 @@ pub fn shift(text: &str, a: usize, b: usize, outdent: bool) -> (String, usize, u
     (out, start, start + block.chars().count())
 }
 
+/// What a key does to the selected rows or the selection (ECU-088).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    DeleteRows,
+    DuplicateRows,
+    MoveRowsUp,
+    MoveRowsDown,
+    JoinRows,
+    UpperCase,
+    LowerCase,
+}
+
+/// The keys of [`Edit`]. Those with more modifiers come first: a key also answers to the
+/// combination with Shift added.
+fn edit_keys() -> [(egui::Modifiers, egui::Key, Edit); 7] {
+    use egui::{Key, Modifiers};
+    let ctrl = Modifiers::COMMAND;
+    [
+        (ctrl | Modifiers::SHIFT, Key::X, Edit::UpperCase),
+        (ctrl | Modifiers::SHIFT, Key::Y, Edit::LowerCase),
+        (ctrl | Modifiers::ALT, Key::ArrowDown, Edit::DuplicateRows),
+        (ctrl | Modifiers::ALT, Key::J, Edit::JoinRows),
+        (ctrl, Key::D, Edit::DeleteRows),
+        (Modifiers::ALT, Key::ArrowUp, Edit::MoveRowsUp),
+        (Modifiers::ALT, Key::ArrowDown, Edit::MoveRowsDown),
+    ]
+}
+
+/// `text` after `edit` with chars `a` to `b` selected, and the new selection.
+fn edited(text: &str, a: usize, b: usize, edit: Edit) -> (String, usize, usize) {
+    let (lo, hi) = (a.min(b), a.max(b));
+    if matches!(edit, Edit::UpperCase | Edit::LowerCase) {
+        let part = |from: usize, n: usize| text.chars().skip(from).take(n).collect::<String>();
+        let marked = part(lo, hi - lo);
+        let marked = if edit == Edit::UpperCase {
+            marked.to_uppercase()
+        } else {
+            marked.to_lowercase()
+        };
+        // A letter may become two (ß), so the selection is measured anew.
+        let end = lo + marked.chars().count();
+        return (
+            [part(0, lo), marked, part(hi, usize::MAX)].concat(),
+            lo,
+            end,
+        );
+    }
+    let (start, end) = rows(text, a, b);
+    let row_of = |at: usize| text.chars().take(at).filter(|c| *c == '\n').count();
+    let (first, last) = (row_of(start), row_of(end));
+    let mut all: Vec<String> = text.split('\n').map(String::from).collect();
+    // The rows selected afterwards.
+    let (from, to) = match edit {
+        Edit::DeleteRows => {
+            all.drain(first..=last);
+            let row = first.min(all.len().saturating_sub(1));
+            let at = all.iter().take(row).map(|r| r.chars().count() + 1).sum();
+            return (all.join("\n"), at, at);
+        }
+        Edit::DuplicateRows => {
+            let copy = all[first..=last].to_vec();
+            all.splice(last + 1..last + 1, copy);
+            (last + 1, last + 1 + last - first)
+        }
+        Edit::MoveRowsUp if first > 0 => {
+            all[first - 1..=last].rotate_left(1);
+            (first - 1, last - 1)
+        }
+        Edit::MoveRowsDown if last + 1 < all.len() => {
+            all[first..=last + 1].rotate_right(1);
+            (first + 1, last + 1)
+        }
+        Edit::JoinRows => {
+            // One row selected is joined with the next.
+            let last = last.max(first + 1).min(all.len() - 1);
+            let joined = all[first..=last]
+                .iter()
+                .enumerate()
+                .map(|(n, r)| if n == 0 { r.trim_end() } else { r.trim() })
+                .collect::<Vec<_>>()
+                .join(" ");
+            all.splice(first..=last, [joined]);
+            (first, first)
+        }
+        _ => (first, last),
+    };
+    let at = |row: usize| -> usize { all.iter().take(row).map(|r| r.chars().count() + 1).sum() };
+    let (s, e) = (at(from), at(to) + all[to].chars().count());
+    (all.join("\n"), s, e)
+}
+
+/// The colours of highlighted code (ECA-022); none, the theme's.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Colours {
+    pub keyword: Option<egui::Color32>,
+    pub string: Option<egui::Color32>,
+    pub number: Option<egui::Color32>,
+    pub comment: Option<egui::Color32>,
+}
+
 /// Highlights Rhai source `text` (ECT-002): keywords, strings, numbers and comments.
-fn highlight(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
+fn highlight(ui: &egui::Ui, text: &str, colours: Colours) -> egui::text::LayoutJob {
     const KEYWORDS: &[&str] = &[
         "let",
         "const",
@@ -117,25 +217,15 @@ fn highlight(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
     ];
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let v = ui.visuals();
-    let (plain, keyword, string, number, comment) = (
-        v.text_color(),
-        if v.dark_mode {
-            egui::Color32::from_rgb(120, 170, 255)
-        } else {
-            egui::Color32::from_rgb(0, 60, 200)
-        },
-        if v.dark_mode {
-            egui::Color32::from_rgb(220, 170, 110)
-        } else {
-            egui::Color32::from_rgb(160, 70, 0)
-        },
-        if v.dark_mode {
-            egui::Color32::from_rgb(170, 220, 140)
-        } else {
-            egui::Color32::from_rgb(20, 120, 40)
-        },
-        v.weak_text_color(),
-    );
+    let pick = |own: Option<egui::Color32>, dark: [u8; 3], light: [u8; 3]| {
+        let [r, g, b] = if v.dark_mode { dark } else { light };
+        own.unwrap_or(egui::Color32::from_rgb(r, g, b))
+    };
+    let plain = v.text_color();
+    let keyword = pick(colours.keyword, [120, 170, 255], [0, 60, 200]);
+    let string = pick(colours.string, [220, 170, 110], [160, 70, 0]);
+    let number = pick(colours.number, [170, 220, 140], [20, 120, 40]);
+    let comment = colours.comment.unwrap_or(v.weak_text_color());
     let mut job = egui::text::LayoutJob::default();
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -196,7 +286,14 @@ fn highlight(ui: &egui::Ui, text: &str) -> egui::text::LayoutJob {
 
 /// A code editor over `text` (ECT-002), named `label` for assistive technology; true when
 /// the text changed.
-pub fn show(ui: &mut egui::Ui, i: &I18n, id: egui::Id, text: &mut String, label: &str) -> bool {
+pub fn show(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    id: egui::Id,
+    text: &mut String,
+    label: &str,
+    colours: Colours,
+) -> bool {
     let mut st: State = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let field = field_id(id);
     let before = text.clone();
@@ -227,6 +324,7 @@ pub fn show(ui: &mut egui::Ui, i: &I18n, id: egui::Id, text: &mut String, label:
         Indent,
         Outdent,
         Tab,
+        Edit(Edit),
     }
     let mut todo = None;
     ui.horizontal(|ui| {
@@ -285,7 +383,12 @@ pub fn show(ui: &mut egui::Ui, i: &I18n, id: egui::Id, text: &mut String, label:
     if ui.memory(|m| m.has_focus(field)) {
         ui.input_mut(|inp| {
             let ctrl = egui::Modifiers::COMMAND;
-            if inp.consume_key(ctrl | egui::Modifiers::SHIFT, egui::Key::Z)
+            if let Some((.., e)) = edit_keys()
+                .into_iter()
+                .find(|(m, k, _)| inp.consume_key(*m, *k))
+            {
+                todo = Some(Do::Edit(e));
+            } else if inp.consume_key(ctrl | egui::Modifiers::SHIFT, egui::Key::Z)
                 || inp.consume_key(ctrl, egui::Key::Y)
             {
                 todo = Some(Do::Redo);
@@ -330,11 +433,17 @@ pub fn show(ui: &mut egui::Ui, i: &I18n, id: egui::Id, text: &mut String, label:
             }
             ui.memory_mut(|m| m.request_focus(field));
         }
+        Some(Do::Edit(e)) => {
+            let (a, b) = selection(ui).unwrap_or((0, 0));
+            let (t, s, e) = edited(text, a, b, e);
+            *text = t;
+            select(ui, s, e);
+        }
         None => {}
     }
     let mut layouter =
         |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| -> Arc<egui::Galley> {
-            let mut job = highlight(ui, buf.as_str());
+            let mut job = highlight(ui, buf.as_str(), colours);
             job.wrap.max_width = wrap;
             ui.fonts_mut(|f| f.layout_job(job))
         };
@@ -404,6 +513,25 @@ mod tests {
     }
 
     #[test]
+    fn rows_are_moved_copied_joined_and_deleted() {
+        // ECU-088, text editing.
+        let text = "a\nb\n  c\nd";
+        let of = |a, b, e| edited(text, a, b, e);
+        assert_eq!(of(2, 2, Edit::DeleteRows), ("a\n  c\nd".into(), 2, 2));
+        assert_eq!(of(8, 8, Edit::DeleteRows), ("a\nb\n  c".into(), 4, 4));
+        assert_eq!(edited("x", 0, 1, Edit::DeleteRows), (String::new(), 0, 0));
+        assert_eq!(of(2, 2, Edit::DuplicateRows).0, "a\nb\nb\n  c\nd");
+        assert_eq!(of(2, 5, Edit::MoveRowsUp), ("b\n  c\na\nd".into(), 0, 5));
+        assert_eq!(of(0, 0, Edit::MoveRowsUp).0, text, "the first row stays");
+        assert_eq!(of(0, 3, Edit::MoveRowsDown), ("  c\na\nb\nd".into(), 4, 7));
+        assert_eq!(of(8, 8, Edit::MoveRowsDown).0, text, "the last row stays");
+        assert_eq!(of(2, 2, Edit::JoinRows), ("a\nb c\nd".into(), 2, 5));
+        assert_eq!(of(8, 8, Edit::JoinRows).0, text);
+        assert_eq!(edited("aßb", 1, 2, Edit::UpperCase), ("aSSb".into(), 1, 3));
+        assert_eq!(edited("ABC", 1, 2, Edit::LowerCase).0, "AbC");
+    }
+
+    #[test]
     fn outdenting_three_rows_and_undoing() {
         // ECT-002 AC: three rows selected and outdented shift left; undo restores them.
         use egui_kittest::kittest::Queryable;
@@ -414,7 +542,7 @@ mod tests {
             .with_size(egui::vec2(800.0, 400.0))
             .build_ui_state(
                 move |ui: &mut egui::Ui, text: &mut String| {
-                    show(ui, &i, id, text, "Body");
+                    show(ui, &i, id, text, "Body", Colours::default());
                 },
                 start.clone(),
             );
@@ -456,5 +584,20 @@ mod tests {
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
         h.run();
         assert_eq!(h.state(), "fn f() {\nlet a = 1;\nlet b = 2;\na + b\n}");
+        // ECU-088: Ctrl+Shift+Y is not Ctrl+Y, and Ctrl+D deletes the row.
+        let mut s = egui::text_edit::TextEditState::load(&h.ctx, field_id(id)).unwrap_or_default();
+        s.cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(10))));
+        s.store(&h.ctx, field_id(id));
+        h.run();
+        h.key_press_modifiers(
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            egui::Key::Y,
+        );
+        h.run();
+        assert_eq!(h.state(), "fn f() {\nlet a = 1;\nlet b = 2;\na + b\n}");
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::D);
+        h.run();
+        assert_eq!(h.state(), "fn f() {\nlet b = 2;\na + b\n}");
     }
 }

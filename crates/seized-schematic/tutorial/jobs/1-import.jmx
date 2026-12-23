@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Creates the project in the job's model. Nothing saves or exports it, so it is gone when the
+     job ends: only the job's log shows that the import worked. -->
+<jobdefinition name="Import" model="../models/upgraded.sscm">
+  <fileTrigger>
+    <incomingFolder value="../input/1"/>
+    <outputFolder value="../output"/>
+    <failedFolder value="../error"/>
+    <filter value="*.imx"/>
+  </fileTrigger>
+  <actions>
+    <action name="config.import_imx" arguments="trigger.filePath"/>
+  </actions>
+</jobdefinition>

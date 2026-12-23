@@ -199,8 +199,7 @@ fn write_literal(f: &mut std::fmt::Formatter<'_>, d: &Datum) -> std::fmt::Result
         Datum::Null => f.write_str("null"),
         Datum::Bool(b) => write!(f, "{b}"),
         Datum::Int(i) => write!(f, "{i}"),
-        Datum::Real(r) if r.fract() == 0.0 && r.is_finite() => write!(f, "{r:.1}"),
-        Datum::Real(r) => write!(f, "{r}"),
+        Datum::Real(r) => f.write_str(&real_text(*r)),
         Datum::Str(s) => {
             f.write_str("'")?;
             for c in s.chars() {
@@ -263,7 +262,10 @@ pub fn frozen_formula(doc: &Document, d: &Datum) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        other => literal_formula(other).unwrap_or_else(|| "null".into()),
+        // Without the sign that starts a formula: this may stand inside a list.
+        other => literal_formula(other)
+            .and_then(|f| f.strip_prefix('=').map(String::from))
+            .unwrap_or_else(|| "null".into()),
     }
 }
 
@@ -969,6 +971,41 @@ pub struct Context<'d> {
     depth: usize,
 }
 
+/// The formulas that took longer than allowed (ECA-028).
+#[derive(Default)]
+struct Profile {
+    /// Longer than this is recorded; none, nothing is measured.
+    over: Option<std::time::Duration>,
+    slow: Vec<(String, std::time::Duration)>,
+}
+
+/// The most entries kept until they are taken: a slow formula is slow again at every reading.
+const PROFILE_MAX: usize = 1000;
+
+thread_local! {
+    static PROFILE: std::cell::RefCell<Profile> = std::cell::RefCell::default();
+}
+
+/// Records on this thread the formulas, and what else [`profile`] is told of, that take longer
+/// than `over` (ECA-028: profiling); with none, records nothing.
+pub fn set_profiling(over: Option<std::time::Duration>) {
+    PROFILE.with_borrow_mut(|p| p.over = over);
+}
+
+/// What took longer than allowed since the last call, with its time, in the order it ended.
+pub fn take_profile() -> Vec<(String, std::time::Duration)> {
+    PROFILE.with_borrow_mut(|p| std::mem::take(&mut p.slow))
+}
+
+/// Records operation `name` that took `time`, if that is longer than allowed.
+pub fn profile(time: std::time::Duration, name: impl FnOnce() -> String) {
+    PROFILE.with_borrow_mut(|p| {
+        if p.over.is_some_and(|o| time > o) && p.slow.len() < PROFILE_MAX {
+            p.slow.push((name(), time));
+        }
+    });
+}
+
 /// The formula cache (ECU-083, ECM-029): while it runs, a parameter's formula is evaluated
 /// once per component and its result kept; values set meanwhile are not seen by formulas
 /// already evaluated until the cache is stopped (emptied). Stored values are always read.
@@ -1002,7 +1039,24 @@ pub struct TraceNode {
     /// Calculation time: the node's own work, its children's time left out.
     pub own: std::time::Duration,
     pub children: Vec<usize>,
+    pub branch: Branch,
 }
+
+/// What a node of a [`Trace`] has to do with the result (ECA-028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Branch {
+    /// The result comes from it.
+    #[default]
+    Taken,
+    /// A conditional's other branch, evaluated only to be shown.
+    Other,
+    /// A conditional's other branch, not evaluated.
+    Skipped,
+}
+
+/// How many nodes the branches that do not matter for the result may add to a trace: a method
+/// calling itself has no end in the branch its condition keeps it out of.
+const OTHER_NODES: usize = 2000;
 
 /// An evaluation recorded as a tree (ECM-021): node 0 is the formula, and a parameter it
 /// reads has that parameter's formula as its child, so the tree reaches into every formula
@@ -1012,6 +1066,12 @@ pub struct Trace {
     pub nodes: Vec<TraceNode>,
     /// Nodes still being evaluated, innermost last.
     open: Vec<usize>,
+    /// Whether a conditional's other branches are evaluated too.
+    others: bool,
+    /// The nodes such branches may still add, while one is being evaluated.
+    left: Option<usize>,
+    /// The time spent on such branches; it is no part of any node's.
+    aside: std::time::Duration,
 }
 
 impl Trace {
@@ -1023,11 +1083,10 @@ impl Trace {
         let mut cur = (!self.nodes.is_empty() && self.nodes[0].result.is_err()).then_some(0);
         while let Some(k) = cur {
             out.push(k);
-            cur = self.nodes[k]
-                .children
-                .iter()
-                .copied()
-                .find(|c| self.nodes[*c].result.is_err());
+            cur = self.nodes[k].children.iter().copied().find(|c| {
+                let n = &self.nodes[*c];
+                n.branch == Branch::Taken && n.result.is_err()
+            });
         }
         out
     }
@@ -1093,6 +1152,50 @@ impl<'d> Context<'d> {
         self
     }
 
+    /// This recorded evaluation with the branches a conditional does not take evaluated as
+    /// well (ECA-028).
+    pub fn with_other_branches(mut self, on: bool) -> Self {
+        if let Some(t) = self.trace.as_mut() {
+            t.others = on;
+        }
+        self
+    }
+
+    /// Records `e`, a branch the result does not come from.
+    fn other_branch(&mut self, e: &Expr, this: ObjectId) {
+        let Some(trace) = self.trace.as_mut() else {
+            return;
+        };
+        let k = trace.nodes.len();
+        // Within such a branch, no further ones: they would multiply.
+        if trace.others && trace.left.is_none() {
+            trace.left = Some(OTHER_NODES);
+            let start = std::time::Instant::now();
+            // What it gives, an error too, is in the trace.
+            let _ = self.eval(e, this);
+            let trace = self.trace.as_mut().expect("still tracing");
+            trace.left = None;
+            trace.aside += start.elapsed();
+            for n in &mut trace.nodes[k..] {
+                if n.branch == Branch::Taken {
+                    n.branch = Branch::Other;
+                }
+            }
+        } else {
+            if let Some(&parent) = trace.open.last() {
+                trace.nodes[parent].children.push(k);
+            }
+            trace.nodes.push(TraceNode {
+                expr: e.to_string(),
+                result: Ok(Datum::Null),
+                total: std::time::Duration::ZERO,
+                own: std::time::Duration::ZERO,
+                children: Vec::new(),
+                branch: Branch::Skipped,
+            });
+        }
+    }
+
     /// The recorded evaluation (empty unless [`Context::traced`]).
     pub fn take_trace(&mut self) -> Trace {
         self.trace.take().unwrap_or_default()
@@ -1147,6 +1250,7 @@ impl<'d> Context<'d> {
             return Ok(d);
         }
         self.chain.push((id, name.to_string()));
+        let timer = PROFILE.with_borrow(|p| p.over.map(|_| std::time::Instant::now()));
         let r = crate::config_component::formula_of(self.doc, id, name).and_then(|(ty, text)| {
             // ADR-0190: the project's formula, else the installed component's value, else
             // the class's (ECM-016, ECT-017).
@@ -1167,6 +1271,14 @@ impl<'d> Context<'d> {
             }
         });
         self.chain.pop();
+        if let Some(t) = timer {
+            profile(t.elapsed(), || {
+                format!(
+                    "{}.{name}",
+                    crate::config_model::absolute_name(self.doc, id)
+                )
+            });
+        }
         if let (Some(c), Ok(d)) = (cache, &r) {
             c.0.borrow_mut().insert(key, d.clone());
         }
@@ -1189,6 +1301,11 @@ impl<'d> Context<'d> {
         let Some(trace) = self.trace.as_mut() else {
             return self.eval_node(e, this);
         };
+        if let Some(left) = trace.left.as_mut() {
+            *left = left
+                .checked_sub(1)
+                .ok_or("Not evaluated further: this branch gives no result")?;
+        }
         let k = trace.nodes.len();
         if let Some(&parent) = trace.open.last() {
             trace.nodes[parent].children.push(k);
@@ -1199,17 +1316,22 @@ impl<'d> Context<'d> {
             total: std::time::Duration::ZERO,
             own: std::time::Duration::ZERO,
             children: Vec::new(),
+            branch: Branch::Taken,
         });
         trace.open.push(k);
+        let aside = trace.aside;
         let start = std::time::Instant::now();
         let r = self.eval_node(e, this);
-        let total = start.elapsed();
+        let elapsed = start.elapsed();
         let trace = self.trace.as_mut().expect("still tracing");
+        let total = elapsed.saturating_sub(trace.aside - aside);
         trace.open.pop();
         let inner: std::time::Duration = trace.nodes[k]
             .children
             .iter()
-            .map(|c| trace.nodes[*c].total)
+            .map(|c| &trace.nodes[*c])
+            .filter(|n| n.branch == Branch::Taken)
+            .map(|n| n.total)
             .sum();
         let n = &mut trace.nodes[k];
         n.result = r.clone();
@@ -1429,7 +1551,16 @@ impl<'d> Context<'d> {
                         }
                     }
                 }
-                self.eval(hit.unwrap_or(d), this)?
+                let taken: &Expr = hit.unwrap_or(d);
+                let v = self.eval(taken, this);
+                if self.trace.is_some() {
+                    for e in cases.iter().map(|(_, r)| r).chain([d.as_ref()]) {
+                        if !std::ptr::eq(e, taken) {
+                            self.other_branch(e, this);
+                        }
+                    }
+                }
+                v?
             }
             Expr::Range(..) => {
                 return Err("A range stands in a list literal or a case label".into());
@@ -1458,6 +1589,7 @@ impl<'d> Context<'d> {
                 if alternative {
                     self.eval(&args[0], this)?
                 } else {
+                    self.other_branch(&args[0], this);
                     r?
                 }
             }
@@ -1514,8 +1646,15 @@ impl<'d> Context<'d> {
             },
             Expr::Binary(op, l, r) => self.binary(op, l, r, this)?,
             Expr::Cond(c, a, b) => match self.eval(c, this)? {
-                Datum::Bool(true) => self.eval(a, this)?,
-                Datum::Bool(false) | Datum::Null => self.eval(b, this)?,
+                Datum::Bool(true) => {
+                    let v = self.eval(a, this);
+                    self.other_branch(b, this);
+                    v?
+                }
+                Datum::Bool(false) | Datum::Null => {
+                    self.other_branch(a, this);
+                    self.eval(b, this)?
+                }
                 other => {
                     return Err(format!(
                         "A condition is a Boolean, not a {}",
@@ -2087,8 +2226,7 @@ impl<'d> Context<'d> {
                 if !(2..=36).contains(&radix) {
                     return Err(format!("{radix} is no radix (2 to 36)"));
                 }
-                // Java reads an unsigned 32-bit pattern only through Long; asInteger takes
-                // what fits an Integer.
+                // As Java's parseInt: `ffffffff` is 4294967295, too large, and not -1.
                 let v = i64::from_str_radix(s.trim(), radix as u32)
                     .map_err(|_| format!("{s} is no Integer in base {radix}"))?;
                 Datum::Int(
@@ -3042,20 +3180,22 @@ fn arith_or_compare(op: &str, a: Datum, b: Datum) -> Result<Datum, String> {
     })
 }
 
-/// A Double as the formulas show it (ECF-006, ECF-017): whole values keep `.0`.
+/// A Double as the formulas show it (ECF-006, ECF-017): the shortest digits that read back
+/// as the same number, at least one after the point; from 10⁷ up and below 10⁻³ with an
+/// exponent (`1.25E7`), as Java writes it, so that texts built from numbers match the
+/// reference's.
 pub fn real_text(r: f64) -> String {
     if r.is_nan() {
         "NaN".into()
     } else if r.is_infinite() {
-        if r > 0.0 {
-            "Infinity".into()
-        } else {
-            "-Infinity".into()
-        }
-    } else if r.fract() == 0.0 && r.abs() < 1e16 {
-        format!("{r:.1}")
+        if r > 0.0 { "Infinity" } else { "-Infinity" }.into()
+    } else if r == 0.0 || (1e-3..1e7).contains(&r.abs()) {
+        format!("{r:?}")
     } else {
-        r.to_string()
+        let text = format!("{r:e}");
+        let (digits, exponent) = text.split_once('e').expect("an exponent");
+        let point = if digits.contains('.') { "" } else { ".0" };
+        format!("{digits}{point}E{exponent}")
     }
 }
 
@@ -3238,13 +3378,16 @@ fn hash(s: &str, algorithm: &str) -> Result<String, String> {
     let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     Ok(
         match algorithm.to_ascii_uppercase().replace('-', "").as_str() {
+            "MD2" => hex(&md2::Md2::digest(s.as_bytes())),
             "MD5" => hex(&md5::compute(s.as_bytes()).0),
+            // Java calls SHA-1 `SHA` too.
+            "SHA" | "SHA1" => hex(&sha1::Sha1::digest(s.as_bytes())),
             "SHA256" => hex(&sha2::Sha256::digest(s.as_bytes())),
             "SHA384" => hex(&sha2::Sha384::digest(s.as_bytes())),
             "SHA512" => hex(&sha2::Sha512::digest(s.as_bytes())),
             other => {
                 return Err(format!(
-                    "{other} is no supported hash algorithm (MD5, SHA-256, SHA-384, SHA-512)"
+                    "{other} is no supported hash algorithm (MD2, MD5, SHA-1, SHA-256, SHA-384, SHA-512)"
                 ));
             }
         },
@@ -3455,6 +3598,16 @@ mod tests {
             assert_eq!(shown(f), want, "{f}");
         }
         assert!(shown("='abc'.hash('SHA-256')").starts_with("ba7816bf"));
+        // ECF-013: the older algorithms, their published test values.
+        assert_eq!(
+            shown("='abc'.hash('MD2')"),
+            "da853b0d3f88d99b30283a69e6ded6bb"
+        );
+        assert_eq!(
+            shown("='abc'.hash('SHA-1')"),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert!(shown("='abc'.hash('CRC')").contains("no supported hash"));
         assert!(
             calc("=1/0").is_err(),
             "Integer division by zero stays an error"
@@ -3859,6 +4012,31 @@ mod tests {
     }
 
     #[test]
+    fn doubles_are_written_as_java_writes_them() {
+        for (r, want) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (100.0, "100.0"),
+            (0.001, "0.001"),
+            (0.0001, "1.0E-4"),
+            (9_999_999.5, "9999999.5"),
+            (1e7, "1.0E7"),
+            (-12_500_000.0, "-1.25E7"),
+            (1e20, "1.0E20"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (f64::NEG_INFINITY, "-Infinity"),
+            (f64::NAN, "NaN"),
+        ] {
+            assert_eq!(real_text(r), want);
+        }
+        // The text reads back, in formulas too.
+        assert_eq!(shown("=(1.0E20).asString.asDouble = 1e20"), "true");
+        let e = parse("=1e20 + 2e-9").unwrap();
+        assert_eq!(e.to_string(), "1.0E20 + 2.0E-9");
+        assert_eq!(parse(&e.to_string()).unwrap(), e);
+    }
+
+    #[test]
     fn dates_follow_the_java_pattern() {
         // ECF-040 AC: date('dd.MM.yyyy - HH:mm').
         use chrono::TimeZone;
@@ -3932,5 +4110,75 @@ mod tests {
         assert!(calc("=1 /* open").is_err());
         assert!(calc("=(1").is_err());
         assert!(calc("=1 2").is_err());
+    }
+
+    #[test]
+    fn a_frozen_collection_of_values_reads_back() {
+        // ECS-011: texts, numbers and truth values inside lists and maps.
+        let doc = Document::new();
+        let d = Datum::Map(
+            crate::config_component::MapKind::OrderedMap,
+            vec![
+                (Datum::Str("it's".into()), Datum::Int(5)),
+                (
+                    Datum::Str("b".into()),
+                    Datum::List(vec![Datum::Bool(true), Datum::Null, Datum::Real(0.5)]),
+                ),
+            ],
+        );
+        let f = format!("={}", frozen_formula(&doc, &d));
+        assert_eq!(evaluate(&doc, ObjectId::new(), &f), Ok(d), "{f}");
+    }
+
+    #[test]
+    fn every_form_of_the_component_and_list_methods_answers() {
+        // ECF-020, ECF-022, ECF-032: the forms the other tests leave out.
+        let (doc, a) = station();
+        let s1 = by_absolute_name(&doc, "Plant.A.G1.S1", false).unwrap();
+        for (this, f, want) in [
+            (a, "=this.$L1", "400"),
+            (a, "=parameter('Nothing')", "null"),
+            (a, "=hasParameter('Nothing')", "false"),
+            (a, "=isInstanceOf('Station')", "true"),
+            (a, "=isInstanceOf('L.Group')", "false"),
+            (a, "=type().name", "Station"),
+            (a, "=project().name", "Plant"),
+            (s1, "=isInstanceOf('L.Sensor')", "true"),
+            (s1, "=mroot.name", "A"),
+            (s1, "=mc.name", "G1"),
+            (s1, "=rmc('L.Station').collect(x|x.name)", "[A]"),
+            (a, "=mos(true).size", "1"),
+            (a, "=mos('Group').size", "1"),
+            (a, "=mos('Group', true).size", "1"),
+            (a, "=mos(1).collect(x|x.name)", "[G1]"),
+            (a, "=mos('Sensor', 2).collect(x|x.name)", "[S1]"),
+            (a, "=rmos(true).size", "4"),
+            (a, "=rmos('L.Sensor', true).size", "1"),
+            (a, "=rmos(1).collect(x|x.name)", "[G1]"),
+            (a, "=rmos('Sensor', 1).size", "0"),
+            (a, "=mosWithPlaceholders().size", "2"),
+            (a, "=mosWithPlaceholders('Sensor')", "[Extras]"),
+            (a, "=List{1,2,3}.at(0)", "1"),
+            (a, "=List{}.first", "null"),
+            (a, "=List{}.last", "null"),
+            (a, "=List{1,2,3}.last", "3"),
+            (a, "=List{1,2}.indexOf(7)", "-1"),
+            (a, "=List{1,2}.append(3)", "[1, 2, 3]"),
+            (a, "=List{1,2}.appendAll(List{3,4})", "[1, 2, 3, 4]"),
+            (a, "=List{1,2}.prepend(3)", "[3, 1, 2]"),
+            (a, "=List{1,2}.prependAll(List{3,4})", "[3, 4, 1, 2]"),
+            (a, "=List{1,2,3,4}.pre(3)", "2"),
+            (a, "=List{1,2}.pre(1)", "null"),
+            (a, "=List{1,2}.post(1)", "2"),
+            (a, "=List{1,2}.post(2)", "null"),
+            (a, "=List{1,2}.post(9)", "null"),
+            (a, "=List{1,2,3}.reverse()", "[3, 2, 1]"),
+        ] {
+            let got = match evaluate(&doc, this, f) {
+                Ok(d) => render(&doc, &d),
+                Err(e) => format!("error: {e}"),
+            };
+            assert_eq!(got, want, "{f}");
+        }
     }
 }

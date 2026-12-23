@@ -45,8 +45,8 @@ What exists:
 
   **Passwords are never stored.** The connection dialog and `SetPartsDataSource` put the password in the running
   application's memory for the session. A server login without one asks for it again.
-* **Dictionaries** on a server are tested and created the same way. Editing them stays file-based: the dictionary
-  keeps its SQLite-file storage, and a server dictionary is recorded in KNOWN-GAPS.
+* **Dictionaries** on a server are tested and created the same way, and edited and used like a file
+  (ADR-0262).
 * **Cloud containers** (`DataSourceType` 3) are refused: they are a cloud service, which is Phase 12's.
 
 ## Consequences

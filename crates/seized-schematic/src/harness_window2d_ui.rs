@@ -12,7 +12,7 @@ use seized_core::command::Change;
 use seized_core::graphics::{self, Restack};
 use seized_core::groups;
 use seized_core::harness_points2d as p2;
-use seized_core::harness_table::{self as ht, Font, Table};
+use seized_core::harness_table::{self as ht, Table, TextStyle};
 use seized_core::harness_window2d as w2;
 use seized_core::object::{Document, ObjectId};
 use seized_core::value::Value;
@@ -223,9 +223,9 @@ pub struct Window2d {
     factor: String,
     /// What new texts and annotations say and look like (HLIB-061).
     pub text: String,
-    pub font: Font,
+    pub font: TextStyle,
     /// Table settings (HLIB-062), while open.
-    pub table: Option<crate::harness_table_ui::TableDialog>,
+    pub table: Option<crate::harness_window2d_table_ui::TableDialog>,
     /// The formula editor open on a text (HDOC-017) or a wire symbol element's property
     /// (HPRT-039).
     pub formula: Option<FormulaEdit>,
@@ -269,7 +269,7 @@ impl Window2d {
             angle: "90".into(),
             factor: "2".into(),
             text: String::new(),
-            font: Font::default(),
+            font: TextStyle::default(),
             table: None,
             formula: None,
             derivation: None,
@@ -972,7 +972,9 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 });
         });
     egui::Panel::bottom("w2d_command").show(ui, |ui| command_bar(ui, &i, &mut w, &mut asks));
-    crate::harness_table_ui::window(ui.ctx(), &i, &mut w, &mut asks);
+    let bg =
+        seized_core::color::Background::from_key(&state.settings.text("user.graphics.background"));
+    crate::harness_window2d_table_ui::window(ui.ctx(), &i, bg, &mut w, &mut asks);
     crate::harness_derivation_ui::window(state, ui.ctx(), &i, &mut w, &mut asks);
     let input = crate::harness_window2d_view_ui::draw(state, ui, &mut w);
     if !open {
@@ -1267,7 +1269,7 @@ fn command_bar(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask
         if let Some(Pick::Text | Pick::Annotation) = options {
             let l = ui.label(i.tr("Text")).id;
             ui.add(text_field(&mut w.text, 140.0)).labelled_by(l);
-            crate::harness_table_ui::font_fields(ui, i, "w2d_text", &mut w.font);
+            crate::harness_window2d_table_ui::font_fields(ui, i, "w2d_text", &mut w.font);
         }
         if let Some(Pick::Grid) = options {
             for (label, v) in [("Rows", &mut w.rows), ("Columns", &mut w.columns)] {
@@ -1392,7 +1394,7 @@ fn pointer_bar(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use crate::harness_table_ui::TableDialog;
+    use crate::harness_window2d_table_ui::TableDialog;
     use seized_core::harness_library::ItemType;
     use seized_core::harness_part as hp;
 

@@ -34,7 +34,7 @@ pub const PERSPECTIVE_SETTING: &str = "user.configurator.perspective";
 /// The message log's retention (ECM-022) and the file-system name check (ECA-051).
 pub const LOG_ACTIVITIES_SETTING: &str = "user.configurator.log_activities";
 pub const LOG_HOURS_SETTING: &str = "user.configurator.log_hours";
-pub const NAME_CHECK_SETTING: &str = "user.configurator.name_check";
+pub const NAME_CHECK_VAR: &str = "config_model.name_check";
 /// How many files the history keeps.
 const HISTORY: usize = 10;
 
@@ -283,6 +283,8 @@ pub struct Workbench {
     pub param_type: String,
     /// The views' filter (ECC-033).
     pub filter: seized_core::config_finder::Filter,
+    /// The project whose objects were selected last (ECA-029).
+    pub project: Option<ObjectId>,
     /// The filter's type list as typed, comma-separated.
     pub filter_types: String,
     /// Link the views' selection with the active editor (ECC-031), and what it last followed.
@@ -347,6 +349,7 @@ impl Workbench {
             definition: None,
             param_type: "Integer".into(),
             filter: seized_core::config_finder::Filter::default(),
+            project: None,
             filter_types: String::new(),
             sync: false,
             synced: None,
@@ -485,7 +488,7 @@ impl AppState {
             })
             .ok_or_else(|| format!("There is nothing named {name}"))?;
         let class = doc.get(id).is_some_and(|o| o.class == cc::CLASS_CLASS);
-        self.workbench()?.selected = Some(id);
+        self.select_config(id)?;
         if class {
             self.open_config_editor(id)?;
         }
@@ -547,7 +550,7 @@ impl AppState {
             w.log
                 .message(severity, text, object, seized_core::config_log::now());
         }
-        self.log_to_file(component, text);
+        self.log_to_sinks(component, text);
     }
 
     /// Switch back-end (ECM-002): model file `path`, made when missing, becomes the model at
@@ -774,10 +777,17 @@ impl AppState {
         Ok(())
     }
 
+    /// Whether values are held against the conditions of their parameters (ECA-028).
+    fn observes_conditions(&self) -> bool {
+        self.settings
+            .bool(seized_core::config_prefs::OBSERVE_CONDITIONS_SETTING)
+    }
+
     /// ECM-012: a value failing its validity check stands, and its warning is logged.
     fn log_validity(&mut self, id: ObjectId, name: &str) {
         let warning = self
             .config_doc()
+            .filter(|_| self.observes_conditions())
             .and_then(|doc| seized_core::config_param_def::validity_warning(doc, id, name));
         if let Some(w) = warning {
             self.log_config(LOG_COMPONENT, Severity::Warning, &w, Some(id));
@@ -900,6 +910,75 @@ impl AppState {
         Ok(())
     }
 
+    /// Selects object `id` in the workbench. As the preferences ask (ECA-029), the editors of
+    /// the project left are closed, except those with changes, and an object the view filter
+    /// hides is reported.
+    pub(crate) fn select_config(&mut self, id: ObjectId) -> Result<(), String> {
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let project = |id| {
+            cm::assembly_of(doc, id)
+                .filter(|a| cm::kind(a) == Some(AssemblyKind::Project))
+                .map(|a| a.id)
+        };
+        let to = project(id);
+        let left = self
+            .config_workbench
+            .as_ref()
+            .and_then(|w| w.project)
+            .filter(|p| to.is_some_and(|t| t != *p));
+        if left.is_some()
+            && self
+                .settings
+                .bool(seized_core::config_prefs::CLOSE_EDITORS_SETTING)
+        {
+            for e in dock::config_editor_tabs(&self.dock) {
+                if !self.config_editor_dirty(e) {
+                    self.close_config_editor(e);
+                }
+            }
+            for t in dock::config_form_tabs(&self.dock) {
+                if let Some(p) = self.dock.find_tab(&Tab::ConfigForm(t.0, t.1)) {
+                    self.dock.remove_tab(p);
+                }
+            }
+        }
+        let w = self.workbench()?;
+        w.selected = Some(id);
+        w.project = to.or(w.project);
+        self.report_filter_conflict(&[id]);
+        Ok(())
+    }
+
+    /// Says which of `ids` the view filter keeps from being shown (ECA-029), if the
+    /// preferences ask for it.
+    pub(crate) fn report_filter_conflict(&mut self, ids: &[ObjectId]) {
+        if !self
+            .settings
+            .bool(seized_core::config_prefs::FILTER_CONFLICT_SETTING)
+        {
+            return;
+        }
+        let (Some(doc), Some(w)) = (self.config_doc(), self.config_workbench.as_ref()) else {
+            return;
+        };
+        let hidden: Vec<String> = ids
+            .iter()
+            .filter(|id| {
+                std::iter::successors(Some(**id), |x| doc.get(*x).and_then(|o| o.parent))
+                    .any(|x| w.filter.hides(doc, x))
+            })
+            .map(|id| cm::absolute_name(doc, *id))
+            .collect();
+        if !hidden.is_empty() {
+            let text = format!(
+                "{}: {}",
+                self.i18n.tr("The view filter hides"),
+                hidden.join(", ")
+            );
+            self.report_action_error(text);
+        }
+    }
+
     /// Opens component editor `id` (ECC-027): its draft is read from the model unless open.
     pub fn open_config_editor(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
@@ -915,6 +994,21 @@ impl AppState {
             .ok_or("Only classes and commands open in the component editor")?;
         self.workbench()?.editors.entry(id).or_insert(draft);
         dock::open_editor_tab(&mut self.dock, Tab::ConfigEditor(id));
+        let most = self
+            .settings
+            .int(seized_core::config_prefs::MAX_EDITORS_SETTING);
+        let open = dock::config_editor_tabs(&self.dock);
+        if most > 0 && open.len() > most as usize {
+            let over = open.len() - most as usize;
+            let old: Vec<ObjectId> = open
+                .into_iter()
+                .filter(|e| *e != id && !self.config_editor_dirty(*e))
+                .take(over)
+                .collect();
+            for e in old {
+                self.close_config_editor(e);
+            }
+        }
         Ok(())
     }
 
@@ -1062,6 +1156,7 @@ impl AppState {
             let c = cc::remove_installed(&planned, *r)?;
             step(&mut planned, c, &mut cs);
         }
+        let mut order = Vec::new();
         for d in draft.installed.iter().filter(|d| !d.inherited) {
             let old =
                 d.id.and_then(|x| saved.installed.iter().find(|s| s.id == Some(x)));
@@ -1086,6 +1181,7 @@ impl AppState {
                     x
                 }
             };
+            order.push(iid);
             if old.map_or(!d.disabler.is_empty(), |o| o.disabler != d.disabler) {
                 let c = cc::set_disabler(&planned, iid, &d.disabler)?;
                 step(&mut planned, vec![c], &mut cs);
@@ -1099,6 +1195,19 @@ impl AppState {
                     step(&mut planned, vec![c], &mut cs);
                 }
             }
+        }
+        // ECT-014: the order of the list, stored only once it is not the one there already.
+        let stands: Vec<ObjectId> = planned
+            .get(id)
+            .map(|c| cc::installed(&planned, c))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|o| o.parent == Some(id))
+            .map(|o| o.id)
+            .collect();
+        if order != stands {
+            let c = cc::order_installed(&planned, &order);
+            step(&mut planned, c, &mut cs);
         }
         for d in draft.placeholders.iter().filter(|d| !d.inherited) {
             let old =
@@ -1546,14 +1655,48 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
     }
 }
 
+/// How the catalogues show objects, from the preferences.
+struct Look {
+    order: cm::CatalogueOrder,
+    images: crate::prefs_ui::ImageFolders,
+    /// Whether signs mark system libraries and abstract classes (ECA-020).
+    signs: bool,
+    /// Components that are switched off (ECA-022).
+    inactive: egui::Color32,
+}
+
+impl Look {
+    fn of(state: &AppState) -> Look {
+        use seized_core::config_prefs as cp;
+        Look {
+            order: state.catalogue_order(),
+            images: state.image_folders(),
+            signs: state.settings.bool(cp::DECORATORS_SETTING),
+            inactive: state.config_inactive_colour(),
+        }
+    }
+
+    /// The sign object `o` carries, with what it means.
+    fn sign(&self, o: &seized_core::object::Object) -> Option<(&'static str, &'static str)> {
+        if !self.signs {
+            return None;
+        }
+        match o.class.as_str() {
+            cc::CLASS_CLASS if !cc::instantiable(o) => {
+                Some(("○", "Abstract: other components derive from it"))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// A tree node of a catalog: a library, project, unit, class, mechatronic root or instance.
 #[allow(clippy::too_many_arguments)]
 fn node(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
-    base: &std::path::Path,
+    look: &Look,
     filter: &seized_core::config_finder::Filter,
-    order: cm::CatalogueOrder,
     doc: &Document,
     id: ObjectId,
     selected: Option<ObjectId>,
@@ -1572,6 +1715,16 @@ fn node(
         }
         _ => cm::name(o).to_string(),
     };
+    let sign = look.sign(o);
+    let label = match sign {
+        Some((s, _)) => format!("{s} {label}"),
+        None => label,
+    };
+    let shown = if o.class == cc::INSTANCE_CLASS && !cc::is_enabled(doc, id).0 {
+        egui::RichText::new(&label).color(look.inactive)
+    } else {
+        egui::RichText::new(&label)
+    };
     let kids: Vec<ObjectId> = {
         let v: Vec<&seized_core::object::Object> = doc
             .children(id)
@@ -1588,7 +1741,7 @@ fn node(
             })
             .collect();
         // ECA-029: the explorer order of the preferences.
-        order.sort(v).into_iter().map(|c| c.id).collect()
+        look.order.sort(v).into_iter().map(|c| c.id).collect()
     };
     let is_class = o.class == cc::CLASS_CLASS;
     let drop_target = o.class == cm::MECHATRONIC_CLASS || o.class == cc::INSTANCE_CLASS;
@@ -1599,23 +1752,24 @@ fn node(
             ui.dnd_drag_source(
                 egui::Id::unique(("config_drag", id)),
                 DraggedClass(name),
-                |ui| ui.selectable_label(selected == Some(id), &label),
+                |ui| ui.selectable_label(selected == Some(id), shown.clone()),
             )
             .inner
         } else {
-            ui.selectable_label(selected == Some(id), &label)
+            ui.selectable_label(selected == Some(id), shown.clone())
+        };
+        let r = match sign {
+            Some((_, meaning)) => r.on_hover_text(i.tr(meaning)),
+            None => r,
         };
         if r.clicked() {
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.workbench()?.selected = Some(id);
-                Ok(())
-            }));
+            asks.push(Box::new(move |s: &mut AppState| s.select_config(id)));
         }
         let is_command = o.class == seized_core::config_method::COMMAND_CLASS;
         if (is_class || is_command) && r.double_clicked() {
             asks.push(Box::new(move |s: &mut AppState| s.open_config_editor(id)));
         }
-        context_menu(&r, i, base, doc, id, asks);
+        context_menu(&r, i, look, doc, id, asks);
         if drop_target && let Some(p) = r.dnd_release_payload::<DraggedClass>() {
             let class = p.0.clone();
             asks.push(Box::new(move |s: &mut AppState| {
@@ -1633,7 +1787,7 @@ fn node(
         .show(ui, |ui| {
             row(ui, asks);
             for k in kids {
-                node(ui, i, base, filter, order, doc, k, selected, asks);
+                node(ui, i, look, filter, doc, k, selected, asks);
             }
         });
 }
@@ -1644,7 +1798,7 @@ fn node(
 fn context_menu(
     r: &egui::Response,
     i: &crate::i18n::I18n,
-    base: &std::path::Path,
+    look: &Look,
     doc: &Document,
     id: ObjectId,
     asks: &mut Vec<Ask>,
@@ -1727,7 +1881,7 @@ fn context_menu(
                                 .unwrap_or_else(|_| f.title.clone());
                             // ECU-006: a page's own image beside its title.
                             let image = f.img.as_deref().and_then(|img| {
-                                crate::config_form_ui::page_image(ui, &base.join(img))
+                                crate::config_form_ui::page_image(ui, &look.images.file(img))
                             });
                             let button = match image {
                                 Some(t) => egui::Button::image_and_text(
@@ -1840,8 +1994,7 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
     confirm_delete(state, ui, &mut asks);
     state.follow_editor();
     let i = state.i18n.clone();
-    let base = state.config_base_dir();
-    let order = state.catalogue_order();
+    let look = Look::of(state);
     let text_generation = state.feature_on(seized_core::features::TEXT_GENERATION);
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
@@ -1851,9 +2004,7 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         .max_height(300.0)
         .show(ui, |ui| {
             for a in cm::assemblies(doc, AssemblyKind::Library) {
-                node(
-                    ui, &i, &base, &w.filter, order, doc, a.id, w.selected, &mut asks,
-                );
+                node(ui, &i, &look, &w.filter, doc, a.id, w.selected, &mut asks);
             }
         });
     if let Some(a) = w.selected.and_then(|s| cm::assembly_of(doc, s)) {
@@ -1886,7 +2037,22 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         );
         for l in offered {
             let mut on = w.imports.contains(&l);
-            if ui.checkbox(&mut on, &l).changed() {
+            // ECA-020: a sign tells the system libraries from the model's own.
+            let system = look.signs && cm::system_library(&l).is_some();
+            let r = ui.checkbox(
+                &mut on,
+                if system {
+                    format!("⚙ {l}")
+                } else {
+                    l.clone()
+                },
+            );
+            let r = if system {
+                r.on_hover_text(i.tr("System library"))
+            } else {
+                r
+            };
+            if r.changed() {
                 w.imports.retain(|x| *x != l);
                 if on {
                     // ECM-004: a library comes with the libraries it depends on.
@@ -1909,6 +2075,21 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         }
         if ui.button(i.tr("Add the feeder sample")).clicked() {
             asks.push(Box::new(|s: &mut AppState| s.add_feeder_sample()));
+        }
+        if ui
+            .button(i.tr("Write the tutorial files…"))
+            .on_hover_text(i.tr("Models, import files, job definitions and finished libraries, in a new or empty folder (ECT-009)"))
+            .clicked()
+        {
+            asks.push(Box::new(|s: &mut AppState| {
+                let Some(d) = s.picker.pick_folder(&s.config_base_dir()) else {
+                    return Ok(());
+                };
+                s.run_config_command(
+                    "config.write_tutorial",
+                    &[seized_core::config_component::Datum::Str(d.display().to_string())],
+                )
+            }));
         }
         // ECA-033: the model's variables, among them the selection class limit (ECA-049)
         // and the 3D layout's angle unit (ECA-047), in their editor.
@@ -2125,8 +2306,7 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
     confirm_delete(state, ui, &mut asks);
     state.follow_editor();
     let i = state.i18n.clone();
-    let base = state.config_base_dir();
-    let order = state.catalogue_order();
+    let look = Look::of(state);
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
     egui::ScrollArea::vertical()
@@ -2134,9 +2314,7 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
         .max_height(300.0)
         .show(ui, |ui| {
             for a in cm::assemblies(doc, AssemblyKind::Project) {
-                node(
-                    ui, &i, &base, &w.filter, order, doc, a.id, w.selected, &mut asks,
-                );
+                node(ui, &i, &look, &w.filter, doc, a.id, w.selected, &mut asks);
             }
         });
     // ADR-0175: the selected project's schematic as a new project.
@@ -2387,6 +2565,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     let pause_button = state.startup.pause_calculation;
     // ECA-022: the validation colours of the preferences.
     let (error_bg, warning_bg) = (state.config_error_colour(), state.config_warning_colour());
+    let observe = state.observes_conditions();
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
     let Some(id) = w.selected else {
@@ -2471,7 +2650,9 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                         let value = seized_core::config_formula::Context::new(doc)
                             .cached(cache.as_deref())
                             .parameter(id, &n);
-                        let warning = seized_core::config_param_def::validity_warning(doc, id, &n);
+                        let warning = observe
+                            .then(|| seized_core::config_param_def::validity_warning(doc, id, &n))
+                            .flatten();
                         match value {
                             Ok(d) => {
                                 let mut text = shown(doc, &d);
@@ -2788,14 +2969,9 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         return;
     }
     let dirty = state.config_editor_dirty(id);
-    let default_comment = state
-        .settings
-        .text("user.configurator.default_comment")
-        .to_string();
+    let default_comment = state.model_var("config_model.default_comment").to_string();
     // ECM-046: the preferences may keep macro editing to the external program.
-    let edit_externally = state
-        .settings
-        .bool("user.configurator.edit_macros_externally");
+    let edit_externally = state.model_flag("config_model.edit_macros_externally");
     // ECA-045: where a relative image lies.
     let image_folder = state.config_image_folder().ok().flatten();
     // ECT-013: a class without an image of its own shows its architecture component's.
@@ -3044,8 +3220,8 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
 }
 
 /// The Installed components page (ECM-011, ECT-014, ECT-017): every installed component with
-/// its name, class, disabler and the values set on it; inherited ones read-only; Remove and
-/// Duplicate; classes added from the list or dropped from the library catalog, a repeated
+/// its name, class, disabler and the values set on it; inherited ones read-only; Move up,
+/// Move down, Remove and Duplicate; classes added from the list or dropped from the library catalog, a repeated
 /// one numbered.
 fn installed_page(
     ui: &mut egui::Ui,
@@ -3076,6 +3252,10 @@ fn installed_page(
     let (_, dropped) = ui.dnd_drop_zone::<DraggedClass, ()>(egui::Frame::default(), |ui| {
         let mut remove = None;
         let mut duplicate = None;
+        let mut swap = None;
+        let own: Vec<usize> = (0..d.installed.len())
+            .filter(|k| !d.installed[*k].inherited)
+            .collect();
         for (k, inst) in d.installed.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 let nl = ui.label(i.tr("Name"));
@@ -3090,6 +3270,18 @@ fn installed_page(
                 if inst.inherited {
                     ui.weak(i.tr("Inherited"));
                 } else {
+                    // Past inherited ones: those stand where their own class puts them.
+                    let at = own.iter().position(|o| *o == k).unwrap_or_default();
+                    let up = at.checked_sub(1).map(|a| own[a]);
+                    let down = own.get(at + 1).copied();
+                    for (label, to) in [("Move up", up), ("Move down", down)] {
+                        if ui
+                            .add_enabled(to.is_some(), egui::Button::new(i.tr(label)).small())
+                            .clicked()
+                        {
+                            swap = to.map(|to| (k, to));
+                        }
+                    }
                     if ui.small_button(i.tr("Duplicate")).clicked() {
                         duplicate = Some(k);
                     }
@@ -3121,6 +3313,9 @@ fn installed_page(
                         }
                     });
             }
+        }
+        if let Some((a, b)) = swap {
+            d.installed.swap(a, b);
         }
         if let Some(k) = duplicate {
             let mut copy = d.installed[k].clone();
@@ -3427,6 +3622,30 @@ mod tests {
         let c = doc.get(feeder).unwrap();
         let names: Vec<&str> = cc::installed(doc, c).into_iter().map(cm::name).collect();
         assert_eq!(names, ["Pump", "Pump_1"]);
+        // ECT-014: moved up, it stands and is instantiated first.
+        use egui_kittest::kittest::Queryable as _;
+        s.config_draft(feeder).unwrap().page = 2;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 500.0))
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| editor(s, ui, feeder),
+                s,
+            );
+        h.get_all_by_label("Move up").last().unwrap().click();
+        h.run();
+        let mut s = h.into_state();
+        s.save_config_editor(feeder).unwrap();
+        assert!(!s.config_editor_dirty(feeder));
+        let doc = s.config_doc().unwrap();
+        let c = doc.get(feeder).unwrap();
+        let names: Vec<&str> = cc::installed(doc, c).into_iter().map(cm::name).collect();
+        assert_eq!(names, ["Pump_1", "Pump"]);
+        s.config_draft(feeder).unwrap().installed.swap(0, 1);
+        s.save_config_editor(feeder).unwrap();
+        let doc = s.config_doc().unwrap();
+        let c = doc.get(feeder).unwrap();
+        let names: Vec<&str> = cc::installed(doc, c).into_iter().map(cm::name).collect();
+        assert_eq!(names, ["Pump", "Pump_1"]);
         // The saved draft shows them with ids; one removed, the other's name changed.
         {
             let d = s.config_draft(feeder).unwrap();
@@ -3569,6 +3788,62 @@ mod tests {
         h.run();
         h.run();
         assert!(h.state().config_cache().is_none(), "resumed");
+    }
+
+    #[test]
+    fn preferences_of_the_explorer_and_the_editors() {
+        // ECA-020, 022, 023, 028, 029.
+        use seized_core::config_prefs as cp;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        feeder_model(&mut s, tmp.path());
+        let mut ids = Vec::new();
+        for name in ["P", "Q"] {
+            let p = s
+                .new_config_assembly(AssemblyKind::Project, name, &["L".into()])
+                .unwrap();
+            let root = cm::mechatronic_root_of(s.config_doc().unwrap(), p).unwrap();
+            ids.push(s.drop_config_class(root, "L.Feeder").unwrap());
+        }
+        let class = |s: &AppState, n: &str| cc::class_named(s.config_doc().unwrap(), n).unwrap().id;
+        let (feeder, group) = (class(&s, "L.Feeder"), class(&s, "L.FunctionGroup"));
+        // At most one editor: opening the second closes the first.
+        s.settings
+            .set(cp::MAX_EDITORS_SETTING, seized_core::value::Value::Int(1))
+            .unwrap();
+        s.open_config_editor(feeder).unwrap();
+        s.open_config_editor(group).unwrap();
+        assert_eq!(dock::config_editor_tabs(&s.dock), [group]);
+        // Another project selected: the editors stay, unless asked for otherwise.
+        s.select_config(ids[0]).unwrap();
+        s.select_config(ids[1]).unwrap();
+        assert_eq!(dock::config_editor_tabs(&s.dock), [group]);
+        s.settings
+            .set(
+                cp::CLOSE_EDITORS_SETTING,
+                seized_core::value::Value::Bool(true),
+            )
+            .unwrap();
+        s.select_config(ids[0]).unwrap();
+        assert_eq!(dock::config_editor_tabs(&s.dock), []);
+        // Going to what the filter hides says so.
+        s.status.clear();
+        s.config_workbench.as_mut().unwrap().filter = seized_core::config_finder::Filter {
+            on: true,
+            types: vec!["L.Feeder".into()],
+            ..Default::default()
+        };
+        s.select_config(ids[1]).unwrap();
+        assert!(s.status.contains("The view filter hides"), "{}", s.status);
+        s.settings
+            .set(
+                cp::FILTER_CONFLICT_SETTING,
+                seized_core::value::Value::Bool(false),
+            )
+            .unwrap();
+        s.status.clear();
+        s.select_config(ids[1]).unwrap();
+        assert!(s.status.is_empty(), "{}", s.status);
     }
 
     #[test]

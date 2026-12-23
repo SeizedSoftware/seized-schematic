@@ -104,3 +104,6 @@
 "The part names no 3D macro in its mounting data" = "Das Teil nennt in seinen Montagedaten kein 3D-Makro"
 "Parts filed" = "Eingeordnete Teile"
 "The next synchronization makes the imported parts in the master data" = "Die nächste Synchronisierung legt die importierten Teile in den Stammdaten an"
+"Show grid lines" = "Gitterlinien anzeigen"
+"Not a table" = "Keine Tabelle"
+"The table has no border" = "Die Tabelle hat keinen Rahmen"

@@ -651,11 +651,20 @@ pub fn graph(
     g
 }
 
-/// The members of nailboard sources: the harnesses'.
-pub fn harness_members(doc: &Document, sources: &[Source]) -> Vec<ObjectId> {
+/// The members of nailboard sources: the harnesses', of electrical configuration `config`
+/// when there is one.
+pub fn harness_members(
+    doc: &Document,
+    sources: &[Source],
+    config: Option<&Object>,
+) -> Vec<ObjectId> {
     sources
         .iter()
         .flat_map(|s| crate::harness_groups::members(doc, s.document, s.harness))
+        .filter(|m| {
+            doc.get(*m)
+                .is_some_and(|o| crate::harness_options::shown(o, config))
+        })
         .collect()
 }
 

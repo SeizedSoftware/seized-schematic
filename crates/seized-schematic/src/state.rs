@@ -617,6 +617,9 @@ pub struct AppState {
     pub standard_change: Option<crate::standard_change_ui::Wizard>,
     /// The stored change-of-standard assignments dialog (TRN-038).
     pub stored_assignments: Option<crate::standard_change_ui::StoredDialog>,
+    /// The page and device structure schemes at hand are those of a change of standard's
+    /// target (TRN-037): the open project, its source, takes none of them.
+    pub target_schemes: bool,
     /// The signed-in user's rights (ADR-0117); everything until the database is read.
     pub rights: seized_core::rights::Effective,
     /// The rights database read at start (PART-041).
@@ -717,6 +720,8 @@ pub struct AppState {
     pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The library part being chosen for the project (T14.25).
     pub part_chooser: Option<crate::harness_chooser_ui::Chooser>,
+    /// The settings of nailboard tables being edited (T14.24).
+    pub harness_tables: Option<crate::harness_table_ui::TableWindow>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -943,7 +948,7 @@ pub struct AppState {
     /// The part selection an action opened (API-035).
     pub part_request: Option<crate::part_request_ui::PartRequest>,
     /// The dictionary, once opened (TRN-001, ADR-0091).
-    pub dictionary: Option<crate::dictionary_ui::OpenDictionary>,
+    pub dictionary: crate::dictionary_ui::DictionaryState,
     /// The comments navigator (PRJ-074).
     pub comments_nav: crate::comment_ui::NavState,
     /// The parts editor window, while open (PART-004).
@@ -1311,6 +1316,7 @@ impl AppState {
             planning_deletion: None,
             standard_change: None,
             stored_assignments: None,
+            target_schemes: false,
             rights: Default::default(),
             rights_db: None,
             signed_in: String::new(),
@@ -1391,6 +1397,7 @@ impl AppState {
             harness_nailboard: None,
             harness_display: None,
             part_chooser: None,
+            harness_tables: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,
@@ -1487,7 +1494,7 @@ impl AppState {
             management_shown: std::cell::RefCell::default(),
             property_editors: Vec::new(),
             part_request: None,
-            dictionary: None,
+            dictionary: Default::default(),
             comments_nav: Default::default(),
             parts_editor: None,
             part_preview: Vec::new(),
@@ -2876,7 +2883,7 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         // With several projects open, the filter sets hold no project schemes (UI-023):
         // writing them would erase the project's.
-        let hidden = !self.others.is_empty() && is_filter_group(&set.group);
+        let hidden = self.target_schemes || !self.others.is_empty() && is_filter_group(&set.group);
         if let Some(p) = self.project.as_ref().filter(|p| !p.is_read_only())
             && !hidden
         {

@@ -233,6 +233,25 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     .show(ui, |ui| match w.group {
                         Some(DECORATIONS) => decorations(ui, &i, bg, set, &mut w, &mut asks),
                         Some(NUMBERS) => numbering(ui, &i, set, &mut asks),
+                        Some(TABLES) => {
+                            let mut error = None;
+                            if let Some((kind, s)) = crate::harness_table_ui::defaults(
+                                ui,
+                                &i,
+                                bg,
+                                set,
+                                w.cable_drawing,
+                                &mut error,
+                            ) {
+                                put(set, &mut asks, "Table settings", move |set| {
+                                    set.tables.insert(kind.key().to_string(), s);
+                                    Ok(())
+                                });
+                            }
+                            if let Some(e) = error {
+                                asks.push(Box::new(move |_: &mut AppState| Err(e)));
+                            }
+                        }
                         g => settings(ui, &i, bg, set, w.cable_drawing, g, &mut asks),
                     });
             });
@@ -249,6 +268,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
 
 const DECORATIONS: &str = "Decorations";
 const NUMBERS: &str = "Item numbers";
+const TABLES: &str = "Tables";
 
 /// The sets: choosing, naming, adding, copying and deleting them, and their files
 /// (HDOC-011).
@@ -352,7 +372,7 @@ fn sets_bar(
     });
 }
 
-/// The kinds of object, with the decorations and the item numbers below them.
+/// The kinds of object, with the decorations, item numbers and tables below them.
 fn kinds(ui: &mut egui::Ui, i: &I18n, w: &mut DisplayWindow) {
     ui.vertical(|ui| {
         ui.set_width(190.0);
@@ -366,7 +386,7 @@ fn kinds(ui: &mut egui::Ui, i: &I18n, w: &mut DisplayWindow) {
             }
         }
         if w.group
-            .is_none_or(|g| !groups.contains(&g) && g != DECORATIONS && g != NUMBERS)
+            .is_none_or(|g| !groups.contains(&g) && ![DECORATIONS, NUMBERS, TABLES].contains(&g))
         {
             w.group = groups.first().copied();
         }
@@ -374,7 +394,7 @@ fn kinds(ui: &mut egui::Ui, i: &I18n, w: &mut DisplayWindow) {
             ui.selectable_value(&mut w.group, Some(g), i.tr(g));
         }
         ui.separator();
-        for g in [DECORATIONS, NUMBERS] {
+        for g in [DECORATIONS, NUMBERS, TABLES] {
             ui.selectable_value(&mut w.group, Some(g), i.tr(g));
         }
     });

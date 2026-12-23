@@ -62,12 +62,12 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 <a id="nailboard"></a>
 ### Ein Nagelbrett anlegen
 
-1. {cmd:harness.nailboard_create} fragt nach den Kabelbäumen und der Darstellung.
+1. {cmd:harness.nailboard_create} fragt nach einer Vorlage, den Kabelbäumen, einer elektrischen Konfiguration und der Darstellungskonfiguration.
 2. Das Nagelbrett ist eine Seite im Maßstab 1:1. Verschieben Sie Zweige, damit sie auf das Brett passen; die Längen bleiben.
 3. Das Nagelbrettfenster enthält Darstellungseinstellungen, Tabellen und Maße.
 4. Nach Änderungen in 3D aktualisieren Sie es unter **Zeichnungsquelle**. Ihre Anordnung bleibt.
 
-{cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden.
+{cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden. Es stellt dieselben Fragen.
 
 <a id="harness-display"></a>
 ### Das Aussehen der Zeichnungen festlegen
@@ -85,10 +85,25 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 
 Eine Zeichnung ändert sich, wenn Sie die Konfiguration im Nagelbrettfenster wählen und auf **Anwenden** klicken. Mit **Darstellungskonfiguration vermeiden** behalten die ausgewählten Objekte ihr eigenes Aussehen.
 
+<a id="harness-tables"></a>
+### Tabellen, Positionsnummern und ein Raster auf einer Zeichnung platzieren
+
+Alles steht im Nagelbrettfenster unter **Tabellen und Positionsnummern** und **Raster**.
+
+1. Wählen Sie die Art der Tabelle, zum Beispiel eine Stückliste, eine Drahtliste oder die Notizen der Zeichnung, und klicken Sie auf **Tabelle platzieren**. Tabellen von Steckern und anderen einzelnen Teilen fragen auch nach dem Teil.
+2. **Bearbeiten…** öffnet die Einstellungen der Tabelle: Titel, Spalten, Filter, Ordnung und Aussehen. **Gemeinsam bearbeiten…** ändert alle Tabellen der Art.
+3. Eine Tabelle ohne eigene Einstellungen sieht so aus, wie es die Darstellungskonfiguration festlegt. **Der Darstellungskonfiguration folgen** nimmt ihr die eigenen Einstellungen wieder.
+4. **Positionsnummern für alle** setzt neben jedes Teil seine Nummer in der Stückliste. **Positionsnummern für Auswahl** tut das für die Teile, die Sie auswählen. Eine verschobene Positionsnummer behält ihren Platz neben ihrem Teil.
+5. Ein Raster teilt die Zeichnung in Felder. Drahtlisten können dann angeben, in welchem Feld ein Teil liegt.
+
+Tabellen, Positionsnummern und das Raster werden beim Aktualisieren der Zeichnung neu gezeichnet.
+
+Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**. Eine Gruppe in der Liste ist andersherum verknüpft. Sie können den Filter auch eintippen, mit den englischen Spaltennamen, zum Beispiel `Length > 100 AND Color LIKE R*`.
+
 <a id="harness-reports"></a>
 ### Auswertungen anlegen
 
-{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Wählen Sie die Spalten und ihre Reihenfolge, dann **Export**. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen.
+{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen.
 
 <a id="harness-library"></a>
 ### Die Kabelbaumbibliothek pflegen

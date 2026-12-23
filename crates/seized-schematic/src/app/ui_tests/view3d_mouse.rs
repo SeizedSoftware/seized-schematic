@@ -349,6 +349,32 @@ fn distances_are_measured_and_typed_values_count_from_the_last_point() {
         "{}",
         h.state().state.status
     );
+    // Its values stand in a window; closed, measuring goes on.
+    assert!(h.query_by_label("Measurement").is_some());
+    assert!(h.query_all_by_label("600.00 mm").next().is_some());
+    // From a rail's edge to the panel's: the shortest way, on the panel without the height.
+    rail(&mut h, panel, 400.0, (100.0, 500.0));
+    let top = {
+        let doc = doc(&h);
+        let space = h.state().state.view3d.layout_space.unwrap();
+        let o = p3::items_in(doc, space).pop().unwrap();
+        let (width, height) = m3::profile_of(o);
+        p3::world(doc, o).apply(v3(100.0, width, height))
+    };
+    h.state_mut().state.edit3d_ui.on_surface = true;
+    click(&mut h, top);
+    click_on(&mut h, panel, (230.0, 800.0));
+    let (a, b) = h.state().state.tools3d.measured.expect("measured");
+    assert!(a.edge.is_some() && b.edge.is_some(), "{a:?} {b:?}");
+    let (m, shared) = h.state().state.measurement_3d(&a, &b);
+    assert!(shared.is_some() && m.by().z == 0.0);
+    assert!((m.distance() - (800.0 - top.y)).abs() < 1e-6, "{m:?}");
+    h.state_mut().state.edit3d_ui.on_surface = false;
+    let (m, _) = h.state().state.measurement_3d(&a, &b);
+    assert!(m.by().z.abs() > 1.0, "{m:?}");
+    let last = p3::items_in(doc(&h), h.state().state.view3d.layout_space.unwrap());
+    let last = last.last().unwrap().id;
+    h.state_mut().state.delete_items_3d(&[last]).unwrap();
     // A duct from a typed point, 200 long towards the mouse.
     command(&mut h, "Place", "Wire duct");
     let p = on(&h, panel, (300.0, 300.0));
@@ -888,4 +914,179 @@ fn a_locked_area_shows_where_nothing_may_be_placed() {
     h.state_mut().state.activate_surface(panel);
     h.run_steps(3);
     assert_eq!(filled(&h), 1);
+}
+
+#[test]
+fn where_two_panels_meet_a_list_asks_for_the_surface() {
+    // P3D-018.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, left) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    s.place_free_panel_at(space, v3(600.0, 0.0, 0.0), (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(4);
+    look(&mut h, Viewpoint::Top);
+    let right = surface(&h, "MP2");
+    let start = |h: &Checked| {
+        let r = h.state().state.tools3d.running.as_ref().unwrap();
+        r.picks.first().and_then(|p| p.surface).map(|s| s.0)
+    };
+    command(&mut h, "Place", "Mounting rail");
+    click_on(&mut h, left, (600.0, 200.0));
+    assert_eq!(start(&h), None);
+    let list = h.state().state.tools3d.coinciding.clone().expect("a list");
+    let on: Vec<_> = list.picks.iter().map(|p| p.surface.unwrap().0).collect();
+    assert!(on.len() == 2 && on.contains(&left) && on.contains(&right));
+    assert!(
+        h.query_by_label("Several mounting surfaces lie here")
+            .is_some()
+    );
+    // Escape closes the list and the command goes on.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().state.tools3d.coinciding.is_none());
+    click_on(&mut h, left, (600.0, 200.0));
+    let first = h.state().state.tools3d.coinciding.clone().unwrap().picks[0];
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    let under = h.state().state.tools3d.running.as_ref().unwrap().under;
+    assert_ne!(under.unwrap().surface, first.surface, "the preview follows");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let other = on.iter().find(|s| **s != first.surface.unwrap().0);
+    assert_eq!(start(&h).as_ref(), other);
+    // Where only one lies there is no question.
+    h.state_mut().state.cancel_tool3d();
+    command(&mut h, "Place", "Mounting rail");
+    click_on(&mut h, left, (200.0, 200.0));
+    assert_eq!(start(&h), Some(left));
+}
+
+#[test]
+fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
+    // P3D-039, P3D-023.
+    use seized_core::edit3d as e3;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 300.0));
+    let lines = |h: &Checked| -> Vec<(Vec3, Vec3)> {
+        let of_class = doc(h).of_class(e3::AUX_CLASS);
+        of_class.map(e3::aux_ends).collect()
+    };
+    // Parallel to the panel's left edge, through x = 200.
+    command(&mut h, "Tools", "Parallel auxiliary line");
+    click_on(&mut h, panel, (0.0, 600.0));
+    click_on(&mut h, panel, (200.0, 600.0));
+    let [(a, b)] = lines(&h)[..] else {
+        panic!("{:?}", lines(&h))
+    };
+    let along = b - a;
+    assert!(along.x.abs() < 0.5 && (along.y.abs() - 800.0).abs() < 0.5);
+    assert!((a.x - 200.0).abs() < 0.5, "{a:?}");
+
+    // The rail turned upright about that line's direction: about Y it goes into the depth.
+    h.state_mut().state.cancel_tool3d();
+    let x_axis = |h: &Checked| {
+        let o = doc(h).get(id).unwrap();
+        p3::world(doc(h), o).apply_direction(v3(1.0, 0.0, 0.0))
+    };
+    let turn = |h: &mut Checked| {
+        h.state_mut().state.select_3d(&[id], false);
+        h.state_mut().state.edit3d_ui.angle = 90.0;
+        command(h, "Edit", "Rotate around axis");
+    };
+    let middle = |h: &Checked| {
+        let o = doc(h).get(id).unwrap();
+        p3::world(doc(h), o).apply(v3(100.0, 0.0, 0.0))
+    };
+    let before = middle(&h);
+    turn(&mut h);
+    click_on(&mut h, panel, (200.0, 700.0));
+    // The line gives the direction only, the rail turns about its own middle.
+    let off = middle(&h) - before;
+    assert!(off.x.hypot(off.y) < 20.0, "{off:?}");
+    assert!((x_axis(&h).z.abs() - 1.0).abs() < 1e-6, "{:?}", x_axis(&h));
+
+    // While the mounting aids show, the axes of a mounting point count too.
+    command(&mut h, "Mounting aids", "Mounting point");
+    click_on(&mut h, panel, (450.0, 200.0));
+    h.state_mut().state.cancel_tool3d();
+    let axis = |h: &mut Checked, aids: bool| {
+        h.state_mut().state.view3d.show_aids = aids;
+        turn(h);
+        let at = on(h, panel, (480.0, 200.0));
+        point(h, at);
+        let r = h.state_mut().state.tools3d.running.take().unwrap();
+        r.under.and_then(|p| p.edge)
+    };
+    assert_eq!(axis(&mut h, false), None);
+    let (a, b) = axis(&mut h, true).expect("the axis");
+    assert!((b - a).x > 99.0, "towards the end pointed at: {a:?} {b:?}");
+
+    // A line is selected with a click, moved, duplicated and deleted like an item.
+    h.state_mut().state.view3d.show_aids = false;
+    click_on(&mut h, panel, (200.0, 700.0));
+    assert_eq!(h.state().state.selected_lines_3d().len(), 1);
+    command(&mut h, "Edit", "Move");
+    click_on(&mut h, panel, (200.0, 700.0));
+    click_on(&mut h, panel, (300.0, 700.0));
+    let xs = |h: &Checked| -> Vec<f64> {
+        let mut xs: Vec<f64> = lines(h).iter().map(|l| l.0.x.round()).collect();
+        xs.sort_by(f64::total_cmp);
+        xs
+    };
+    assert_eq!(xs(&h), [300.0]);
+    h.state_mut().state.edit3d_ui.total = 3;
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (300.0, 700.0));
+    click_on(&mut h, panel, (350.0, 700.0));
+    assert_eq!(xs(&h), [300.0, 350.0, 400.0]);
+    let count = lines(&h).len();
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert_eq!(lines(&h).len(), count - 1);
+    assert!(doc(&h).get(id).is_some(), "nothing else");
+}
+
+#[test]
+fn the_sides_of_a_mounting_surface_are_dragged_picked_and_typed() {
+    // P3D-027: Change size and Field size.
+    use seized_core::{arrange3d as ar, machining};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let size = |h: &Checked| ar::size_of(doc(h).get(panel).unwrap());
+    let field = |h: &Checked| machining::field_rect(doc(h), doc(h).get(panel).unwrap()).unwrap();
+    let (width, height) = size(&h);
+    let corner = on(&h, panel, (0.0, 0.0));
+    command(&mut h, "Mounting aids", "Change size of mounting surface");
+    click_on(&mut h, panel, (300.0, 400.0));
+    // The left side dragged inwards: the origin goes with it.
+    let from = on(&h, panel, (0.0, 400.0));
+    let to = on(&h, panel, (100.0, 400.0));
+    let v = |h: &Checked, p| h.state().state.view3d.on_screen(p);
+    let (from, to) = (v(&h, from), v(&h, to));
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert_eq!(size(&h), (width - 100.0, height));
+    let moved = on(&h, panel, (0.0, 0.0)) - corner;
+    assert!((moved.length() - 100.0).abs() < 1e-6, "{moved:?}");
+    // The top one picked and typed, on the same surface.
+    let wide = h.state().state.view3d.size_px.0;
+    click_on(&mut h, panel, (200.0, height));
+    h.run_steps(2);
+    let now = h.state().state.view3d.size_px.0;
+    assert_eq!(now, wide, "the prompt does not widen the view");
+    h.state_mut().state.tool3d_type("-50").unwrap();
+    assert_eq!(size(&h), (width - 100.0, height - 50.0));
+    // What is machined stays as it was, until it is changed itself.
+    assert_eq!(field(&h), (-100.0, 0.0, width, height));
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    assert!(h.state().state.tools3d.running.is_none());
+    command(&mut h, "Mounting aids", "Field size");
+    click_on(&mut h, panel, (200.0, 400.0));
+    click_on(&mut h, panel, (200.0, 0.0));
+    click_on(&mut h, panel, (200.0, 30.0));
+    assert_eq!(field(&h), (-100.0, 30.0, width, height - 30.0));
+    assert_eq!(size(&h), (width - 100.0, height - 50.0));
 }

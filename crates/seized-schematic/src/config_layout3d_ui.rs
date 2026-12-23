@@ -126,8 +126,7 @@ impl AppState {
                 Ok(loaded.objects)
             };
         let variant_param = self
-            .settings
-            .text("user.configurator.variant_parameter")
+            .model_var("config_model.variant_parameter")
             .trim()
             .to_string();
         let g = seized_core::config_layout3d_gen::generate(

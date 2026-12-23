@@ -743,6 +743,139 @@ pub fn adjust_x_axis(o: &Object, a: Vec3, b: Vec3) -> Result<Vec<Change>, String
     Ok(changes)
 }
 
+/// A side of a rectangle on a mounting surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Bottom,
+    Top,
+}
+
+/// A rectangle on a mounting surface: its left bottom and its right top corner.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    pub min: (f64, f64),
+    pub max: (f64, f64),
+}
+
+impl Limits {
+    /// The extent of mounting surface `o`.
+    pub fn of(o: &Object) -> Limits {
+        Limits {
+            min: (0.0, 0.0),
+            max: (dec(o, WIDTH_KEY), dec(o, HEIGHT_KEY)),
+        }
+    }
+
+    /// The side nearest to `(x, y)`.
+    pub fn nearest(&self, (x, y): (f64, f64)) -> Side {
+        let away = |s: Side| match s {
+            Side::Left | Side::Right => (x - self.at(s)).abs(),
+            Side::Bottom | Side::Top => (y - self.at(s)).abs(),
+        };
+        [Side::Right, Side::Bottom, Side::Top]
+            .into_iter()
+            .fold(Side::Left, |a, b| if away(b) < away(a) { b } else { a })
+    }
+
+    /// Where `side` lies.
+    fn at(&self, side: Side) -> f64 {
+        match side {
+            Side::Left => self.min.0,
+            Side::Right => self.max.0,
+            Side::Bottom => self.min.1,
+            Side::Top => self.max.1,
+        }
+    }
+
+    /// With `side` moved to where `(x, y)` lies.
+    pub fn moved(mut self, side: Side, (x, y): (f64, f64)) -> Limits {
+        match side {
+            Side::Left => self.min.0 = x,
+            Side::Right => self.max.0 = x,
+            Side::Bottom => self.min.1 = y,
+            Side::Top => self.max.1 = y,
+        }
+        self
+    }
+
+    /// With `side` moved outwards by `by`, inwards when it is negative.
+    pub fn grown(self, side: Side, by: f64) -> Limits {
+        let to = match side {
+            Side::Left | Side::Bottom => self.at(side) - by,
+            Side::Right | Side::Top => self.at(side) + by,
+        };
+        self.moved(side, (to, to))
+    }
+
+    fn size(&self) -> Result<(f64, f64), String> {
+        let (w, h) = (self.max.0 - self.min.0, self.max.1 - self.min.1);
+        if w < 1e-6 || h < 1e-6 {
+            return Err("The sides must not meet or cross".into());
+        }
+        Ok((w, h))
+    }
+
+    /// Its four corners, counter-clockwise from the left bottom one.
+    pub fn corners(&self) -> [(f64, f64); 4] {
+        [
+            self.min,
+            (self.max.0, self.min.1),
+            self.max,
+            (self.min.0, self.max.1),
+        ]
+    }
+}
+
+/// Change size (P3D-027): mounting surface `o` reaches over `to`, given in its coordinates,
+/// and has its origin at the left bottom corner. What lies on it stays where it is, and so
+/// does the size its item is machined to.
+pub fn resize_surface(doc: &Document, o: &Object, to: Limits) -> Result<Vec<Change>, String> {
+    if kind(o) != Some(Kind::MountingSurface) {
+        return Err("Select a mounting surface".into());
+    }
+    let item = o.parent.and_then(|p| doc.get(p));
+    if item.is_some_and(|i| crate::mechanics3d::length_kind(i).is_some()) {
+        return Err("The mounting surface of a rail or duct follows its size".into());
+    }
+    let (w, h) = to.size()?;
+    let (dx, dy) = to.min;
+    let shift = |x: f64, y: f64| Rigid {
+        translation: v3(x, y, 0.0),
+        rotation: Quat::IDENTITY,
+    };
+    let field = crate::machining::field_rect(doc, o);
+    let outline: Vec<String> = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
+        .iter()
+        .map(|(x, y)| format!("{x},{y}"))
+        .collect();
+    let mut changes = p3::set_placement(o.id, &p3::placement(o).then_inner(&shift(dx, dy)));
+    changes.extend([
+        Change::set(o.id, WIDTH_KEY, Value::Dec(w)),
+        Change::set(o.id, HEIGHT_KEY, Value::Dec(h)),
+        Change::set(o.id, OUTLINE_KEY, Value::Text(outline.join(";"))),
+    ]);
+    changes.extend(field.map(|(x, y, w, h)| set_field(o.id, x - dx, y - dy, w, h)));
+    if (dx, dy) != (0.0, 0.0) {
+        for on in doc.children(o.id) {
+            if on.class == CLASS {
+                let t = shift(-dx, -dy).then_inner(&p3::placement(on));
+                changes.extend(p3::set_placement(on.id, &t));
+            }
+            changes.extend(crate::collision3d::shift_area(on, -dx, -dy));
+            changes.extend(crate::drilling::shift_cutout(on, -dx, -dy));
+        }
+    }
+    Ok(changes)
+}
+
+/// Field size (P3D-027): the size mounting surface `o` is machined to, in its coordinates.
+pub fn resize_field(o: &Object, to: Limits) -> Result<Change, String> {
+    let (w, h) = to.size()?;
+    Ok(set_field(o.id, to.min.0, to.min.1, w, h))
+}
+
 /// The surface's field size (P3D-027): position and size in surface coordinates.
 pub fn set_field(id: ObjectId, x: f64, y: f64, w: f64, h: f64) -> Change {
     Change::set(id, FIELD_KEY, Value::Text(format!("{x},{y},{w},{h}")))
@@ -864,6 +997,68 @@ mod tests {
 
     fn box_model(lo: Vec3, hi: Vec3) -> Model {
         Model::cuboid(lo, hi)
+    }
+
+    #[test]
+    fn a_surface_is_resized_with_what_lies_on_it_and_its_field_kept_in_place() {
+        // P3D-027: Change size and Field size.
+        use crate::{collision3d as c3, drilling as dr, machining};
+        let (mut s, _, item) = space_with_item("Panel");
+        let outline = [(0.0, 0.0), (600.0, 0.0), (600.0, 800.0), (0.0, 800.0)];
+        let surface = mounting_surface(item, "S", &at(10.0, 0.0, 3.0), &outline);
+        let grid = mounting_grid(&surface, "", (100.0, 100.0), (25.0, 25.0), (3, 5)).unwrap();
+        let locked = c3::locked_area(&surface, 200.0, 300.0, 50.0, 60.0).unwrap();
+        let (id, grid_id, locked_id) = (surface.id, grid.id, locked.id);
+        let cut = dr::Cutout {
+            kind: Default::default(),
+            subtype: Default::default(),
+            at: (400.0, 500.0),
+            angle: 0.0,
+            dimensions: [5.0, 0.0, 0.0],
+            outline: String::new(),
+            always: false,
+        };
+        let field = resize_field(&surface, Limits::of(&surface).grown(Side::Top, -100.0)).unwrap();
+        let mut c: Vec<Change> = [surface, grid, locked].map(Change::Insert).into();
+        c.push(field);
+        s.commit_system("surface", c).unwrap();
+        let hole = dr::insert(&s.doc, s.doc.get(id).unwrap(), &cut).unwrap();
+        let hole_id = hole.id;
+        s.commit_system("hole", vec![Change::Insert(hole)]).unwrap();
+
+        let spots = |s: &Session| {
+            let o = s.doc.get(id).unwrap();
+            let w = world(&s.doc, o);
+            let on = |(x, y): (f64, f64)| w.apply(v3(x, y, 0.0));
+            let [x, y, ..] = c3::rect(s.doc.get(locked_id).unwrap()).unwrap();
+            let hole = dr::cutout_of(s.doc.get(hole_id).unwrap()).unwrap().0;
+            let (fx, fy, fw, fh) = machining::field_rect(&s.doc, o).unwrap();
+            [
+                world(&s.doc, s.doc.get(grid_id).unwrap()).translation,
+                on((x, y)),
+                on(hole.at),
+                on((fx, fy)),
+                on((fx + fw, fy + fh)),
+            ]
+        };
+        let before = spots(&s);
+        let o = s.doc.get(id).unwrap();
+        let limits = Limits::of(o);
+        assert_eq!(limits.nearest((5.0, 400.0)), Side::Left);
+        assert_eq!(limits.nearest((300.0, 790.0)), Side::Top);
+        let to = limits
+            .moved(Side::Left, (50.0, 0.0))
+            .grown(Side::Bottom, 20.0);
+        let c = resize_surface(&s.doc, o, to).unwrap();
+        s.commit_system("size", c).unwrap();
+        let o = s.doc.get(id).unwrap();
+        assert_eq!((dec(o, WIDTH_KEY), dec(o, HEIGHT_KEY)), (550.0, 820.0));
+        assert!(close(p3::placement(o).translation, v3(60.0, -20.0, 3.0)));
+        for (a, b) in before.into_iter().zip(spots(&s)) {
+            assert!(close(a, b), "{a:?} {b:?}");
+        }
+        let crossed = limits.moved(Side::Left, (700.0, 0.0));
+        assert!(resize_surface(&s.doc, o, crossed).is_err());
     }
 
     #[test]

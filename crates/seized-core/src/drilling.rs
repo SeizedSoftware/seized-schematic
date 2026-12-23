@@ -305,25 +305,34 @@ pub fn insert(doc: &Document, surface: &Object, c: &Cutout) -> Result<Object, St
     }
     let mut o = Object::new(CUTOUT_CLASS);
     o.parent = Some(surface.id);
-    let [d1, d2, d3] = c.dimensions;
-    o.props.insert_raw(
-        CUTOUT_KEY,
-        0,
-        Value::Text(format!(
-            "{},{},{},{},{},{d1},{d2},{d3},{}",
-            c.kind.code(),
-            c.subtype.code(),
-            c.at.0,
-            c.at.1,
-            c.angle,
-            thickness(doc, surface)
-        )),
-    );
+    let text = cutout_text(c, thickness(doc, surface));
+    o.props.insert_raw(CUTOUT_KEY, 0, Value::Text(text));
     if c.kind == DrillType::Outline {
         o.props
             .insert_raw(CUTOUT_OUTLINE_KEY, 0, Value::Text(c.outline.trim().into()));
     }
     Ok(o)
+}
+
+/// Cut-out `c` through `thickness` mm as [`cutout_of`] reads it, its outline apart.
+fn cutout_text(c: &Cutout, thickness: f64) -> String {
+    let [d1, d2, d3] = c.dimensions;
+    format!(
+        "{},{},{},{},{},{d1},{d2},{d3},{thickness}",
+        c.kind.code(),
+        c.subtype.code(),
+        c.at.0,
+        c.at.1,
+        c.angle,
+    )
+}
+
+/// Cut-out `o` moved on its surface; nothing for other objects.
+pub fn shift_cutout(o: &Object, dx: f64, dy: f64) -> Option<Change> {
+    let (mut c, thickness) = cutout_of(o)?;
+    c.at = (c.at.0 + dx, c.at.1 + dy);
+    let text = cutout_text(&c, thickness);
+    Some(Change::set(o.id, CUTOUT_KEY, Value::Text(text)))
 }
 
 /// The cut-out object `o` holds, with the item thickness.

@@ -9,23 +9,32 @@ use eframe::egui;
 use seized_core::harness_groups as hg;
 use seized_core::harness_nailboard::{self as nb, Source};
 use seized_core::harness_project::{self as hpj, DocKind};
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, ObjectId};
 use seized_core::value::Value;
 
 use crate::harness_project_ui::now;
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The create wizard (HDOC-008).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NewNailboard {
-    /// The variant the nailboard is made in.
+    /// [`DocKind::Nailboard`] or [`DocKind::CableDrawing`].
+    pub kind: DocKind,
+    /// The variant the drawing is made in.
     pub parent: ObjectId,
     pub name: String,
     pub open_after: bool,
-    /// Started from this open 3D document: its harnesses only, all preselected, no
-    /// configuration step.
+    /// Started from this open 3D document: its harnesses or cable units only, all
+    /// preselected, no configuration step.
     pub from_document: Option<ObjectId>,
     pub chosen: BTreeSet<Source>,
+    /// A template file to start from; empty: the default settings.
+    pub template: String,
+    /// The electrical configuration derived with; empty: not specified.
+    pub configuration: String,
+    /// The display configuration drawn by.
+    pub display: String,
     pub step: usize,
 }
 
@@ -34,17 +43,33 @@ pub struct NewNailboard {
 pub enum Step {
     Name,
     Base,
-    Harnesses,
+    Sources,
     ElectricalConfiguration,
     DisplayConfiguration,
 }
 
+/// What a drawing of `kind` can be made from in `document`: its harnesses, or its cable
+/// units.
+fn sources_in(doc: &Document, kind: DocKind, document: ObjectId) -> Vec<Source> {
+    let of = if kind == DocKind::CableDrawing {
+        seized_core::harness_cable_units::units(doc, document)
+    } else {
+        hg::harnesses(doc, document)
+    };
+    of.into_iter()
+        .map(|h| Source {
+            document,
+            harness: h.id,
+        })
+        .collect()
+}
+
 impl NewNailboard {
     /// The steps shown: started from an open document, the electrical configuration step
-    /// is skipped (the current configuration is used).
+    /// is skipped (the current configuration is used); a cable drawing never has one.
     pub fn steps(&self) -> Vec<Step> {
-        let mut v = vec![Step::Name, Step::Base, Step::Harnesses];
-        if self.from_document.is_none() {
+        let mut v = vec![Step::Name, Step::Base, Step::Sources];
+        if self.from_document.is_none() && self.kind == DocKind::Nailboard {
             v.push(Step::ElectricalConfiguration);
         }
         v.push(Step::DisplayConfiguration);
@@ -52,98 +77,85 @@ impl NewNailboard {
     }
 }
 
+/// The choice of an electrical configuration of `variant`, or none.
+pub fn configuration_choice(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    doc: &Document,
+    variant: ObjectId,
+    chosen: &mut String,
+) {
+    use seized_core::harness_options as opt;
+    ui.label(i.tr("Electrical configuration"));
+    ui.radio_value(chosen, String::new(), i.tr(opt::NOT_SPECIFIED));
+    for c in opt::configurations(doc, variant) {
+        let name = c.text(opt::NAME_KEY).to_string();
+        ui.radio_value(chosen, name.clone(), name);
+    }
+}
+
 impl AppState {
     /// The wizard started from the open workspace or workdesk (HDOC-008): all its harnesses
-    /// preselected.
-    pub fn nailboard_wizard_from_open(&self) -> Result<NewNailboard, String> {
+    /// or cable units preselected, in its electrical configuration.
+    pub fn nailboard_wizard_from_open(&self, kind: DocKind) -> Result<NewNailboard, String> {
         let d = self.required_harness_document()?;
         let doc = &self.session().ok_or("No project is open")?.doc;
-        let parent = doc.get(d).and_then(|o| o.parent).ok_or("No variant")?;
-        let chosen = hg::harnesses(doc, d)
-            .iter()
-            .map(|h| Source {
-                document: d,
-                harness: h.id,
-            })
-            .collect();
-        Ok(NewNailboard {
-            parent,
-            name: hpj::next_name(doc, parent, DocKind::Nailboard),
-            open_after: true,
-            from_document: Some(d),
-            chosen,
-            step: 0,
-        })
+        let o = doc.get(d).ok_or("No such document")?;
+        let mut w = self.nailboard_wizard_in(kind, o.parent.ok_or("No variant")?)?;
+        w.from_document = Some(d);
+        w.chosen = sources_in(doc, kind, d).into_iter().collect();
+        if kind == DocKind::Nailboard {
+            w.configuration = o
+                .text(seized_core::harness_options::SELECTED_KEY)
+                .to_string();
+        }
+        Ok(w)
     }
 
-    /// The wizard started from a variant's Nailboards node: nothing preselected.
-    pub fn nailboard_wizard_in(&self, parent: ObjectId) -> Result<NewNailboard, String> {
+    /// The wizard started from a variant's Nailboards or Cable drawings node: nothing
+    /// preselected.
+    pub fn nailboard_wizard_in(
+        &self,
+        kind: DocKind,
+        parent: ObjectId,
+    ) -> Result<NewNailboard, String> {
         let doc = &self.session().ok_or("No project is open")?.doc;
         Ok(NewNailboard {
+            kind,
             parent,
-            name: hpj::next_name(doc, parent, DocKind::Nailboard),
+            name: hpj::next_name(doc, parent, kind),
             open_after: true,
             from_document: None,
             chosen: BTreeSet::new(),
+            template: String::new(),
+            configuration: String::new(),
+            display: seized_core::harness_display::default_name(doc),
             step: 0,
         })
     }
 
-    /// Finish (HDOC-008): the nailboard document, its 1:1 page, its sources and the derived
-    /// content.
+    /// Finish (HDOC-008): the drawing's document in its variant, its 1:1 page, its sources
+    /// and configurations, its first derivation (ADR-0158) and what its template has.
     pub fn create_nailboard(&mut self, w: &NewNailboard) -> Result<ObjectId, String> {
-        if w.chosen.is_empty() {
-            return Err("Choose at least one wire harness".into());
-        }
+        let kind = w.kind;
         let sources: Vec<Source> = w.chosen.iter().copied().collect();
-        self.create_board(
-            DocKind::Nailboard,
-            w.parent,
-            &w.name,
-            &sources,
-            w.open_after,
-        )
-    }
-
-    /// Create cable drawing (T10.72; HDOC-008~): from every cable unit of the project's
-    /// workspaces and workdesks, without a configuration step, in the variant of the open 3D
-    /// document; opened.
-    pub fn create_cable_drawing(&mut self, name: &str) -> Result<ObjectId, String> {
-        let document = self.required_harness_document()?;
-        let doc = self.project_doc()?;
-        let parent = doc
-            .get(document)
-            .and_then(|d| d.parent)
-            .ok_or("The document is in no variant")?;
-        let sources: Vec<Source> = doc
-            .of_class(hpj::DOCUMENT_CLASS)
-            .filter(|d| hpj::kind(d).is_some_and(|k| k.is_3d()))
-            .flat_map(|d| {
-                seized_core::harness_cable_units::units(doc, d.id)
-                    .into_iter()
-                    .map(move |u| Source {
-                        document: d.id,
-                        harness: u.id,
-                    })
-            })
-            .collect();
         if sources.is_empty() {
-            return Err("The project has no cable units".into());
+            return Err(if kind == DocKind::CableDrawing {
+                "Choose at least one cable unit"
+            } else {
+                "Choose at least one wire harness"
+            }
+            .into());
         }
-        self.create_board(DocKind::CableDrawing, parent, name, &sources, true)
-    }
-
-    /// A 2D document of `kind` in variant `parent` named `name` with `sources`, its 1:1 page
-    /// and its first derivation (ADR-0158).
-    fn create_board(
-        &mut self,
-        kind: DocKind,
-        parent: ObjectId,
-        name: &str,
-        sources: &[Source],
-        open_after: bool,
-    ) -> Result<ObjectId, String> {
-        let id = self.add_harness_document(parent, kind, name, false)?;
+        // Read before anything is made, so a bad file makes nothing.
+        let template = match w.template.trim() {
+            "" => None,
+            f => {
+                let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                Some(seized_core::harness_board_template::from_file(&text)?)
+            }
+        };
+        let id = self.add_harness_document(w.parent, kind, &w.name, false)?;
         let doc = &self.session().ok_or("No project is open")?.doc;
         let root = doc
             .of_class(seized_core::props::class::PROJECT)
@@ -179,20 +191,31 @@ impl AppState {
             Value::Text(page.0.to_string()),
         ));
         let o = doc.get(id).ok_or("The drawing is gone")?;
-        changes.push(nb::set_sources(doc, o, sources)?);
+        changes.push(nb::set_sources(doc, o, &sources)?);
+        if kind == DocKind::Nailboard {
+            changes.push(seized_core::harness_options::select(
+                doc,
+                id,
+                &w.configuration,
+            )?);
+        }
+        changes.push(seized_core::harness_display::apply(doc, id, &w.display)?);
         let label = match kind {
             DocKind::CableDrawing => "Create cable drawing",
             _ => "Create nailboard",
         };
         self.harness_project_commit(label, changes)?;
         self.update_nailboard(id)?;
-        if open_after {
+        if let Some(t) = template {
+            self.fill_from_template(id, &t)?;
+        }
+        if w.open_after {
             self.open_nailboard(id)?;
         }
         Ok(id)
     }
 
-    /// Opens nailboard `id`: its page in the editor, with its Drawing source panel.
+    /// Opens drawing `id`: its page in the editor, with its Drawing source panel.
     pub fn open_nailboard(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("No project is open")?.doc;
         let page = doc
@@ -260,104 +283,115 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
     let mut error = None;
     let steps = w.steps();
     let step = steps[w.step.min(steps.len() - 1)];
-    egui::Window::new(i.tr("Create nailboard"))
-        .id(egui::Id::unique("harness_nailboard_wizard"))
-        .open(&mut open)
-        .collapsible(false)
-        .show(ctx, |ui| {
-            let Some(s) = state.session() else { return };
-            let doc = &s.doc;
-            match step {
-                Step::Name => {
-                    ui.horizontal(|ui| {
-                        ui.label(i.tr("Name"));
-                        ui.text_edit_singleline(&mut w.name);
-                    });
-                    ui.checkbox(&mut w.open_after, i.tr("Open after creation"));
-                }
-                Step::Base => {
-                    let _ = ui.radio(true, i.tr("Default settings"));
-                    ui.add_enabled(false, egui::RadioButton::new(false, i.tr("Template")))
-                        .on_disabled_hover_text(i.tr("Nailboard templates come with a later task"));
-                }
-                Step::Harnesses => {
-                    // From an open document only its harnesses; from the project node any
-                    // workspace's or workdesk's, one kind per nailboard.
-                    let docs: Vec<ObjectId> = match w.from_document {
-                        Some(d) => vec![d],
-                        None => doc
-                            .of_class(hpj::DOCUMENT_CLASS)
-                            .filter(|d| hpj::kind(d).is_some_and(DocKind::is_3d))
-                            .map(|d| d.id)
-                            .collect(),
-                    };
-                    let all: Vec<Source> = docs
-                        .iter()
-                        .flat_map(|d| {
-                            hg::harnesses(doc, *d).into_iter().map(move |h| Source {
-                                document: *d,
-                                harness: h.id,
-                            })
-                        })
-                        .collect();
-                    let mut every = !all.is_empty() && all.iter().all(|x| w.chosen.contains(x));
-                    if ui.checkbox(&mut every, i.tr("All")).changed() {
-                        w.chosen = if every {
-                            all.iter().copied().collect()
-                        } else {
-                            BTreeSet::new()
-                        };
-                    }
-                    for src in &all {
-                        let name = |id: ObjectId, key: &str| {
-                            doc.get(id)
-                                .map(|o| o.text(key).to_string())
-                                .unwrap_or_default()
-                        };
-                        let label = format!(
-                            "{} ({})",
-                            name(src.harness, seized_core::harness_doc::NAME_KEY),
-                            name(src.document, hpj::NAME_KEY)
-                        );
-                        let mut on = w.chosen.contains(src);
-                        if ui.checkbox(&mut on, label).changed() {
-                            if on {
-                                w.chosen.insert(*src);
-                            } else {
-                                w.chosen.remove(src);
-                            }
-                        }
-                    }
-                    if all.is_empty() {
-                        ui.weak(i.tr("No wire harnesses to derive from"));
-                    }
-                }
-                Step::ElectricalConfiguration => {
-                    ui.label(i.tr("Electrical configuration"));
-                    let _ = ui.radio(true, i.tr("Not specified"));
-                }
-                Step::DisplayConfiguration => {
-                    ui.label(i.tr("Display configuration"));
-                    let _ = ui.radio(true, i.tr("Default"));
-                }
+    egui::Window::new(i.tr(if w.kind == DocKind::CableDrawing {
+        "Create cable drawing"
+    } else {
+        "Create nailboard"
+    }))
+    .id(egui::Id::unique("harness_nailboard_wizard"))
+    .open(&mut open)
+    .collapsible(false)
+    .show(ctx, |ui| {
+        let Some(s) = state.session() else { return };
+        let doc = &s.doc;
+        match step {
+            Step::Name => {
+                ui.horizontal(|ui| {
+                    ui.label(i.tr("Name"));
+                    ui.text_edit_singleline(&mut w.name);
+                });
+                ui.checkbox(&mut w.open_after, i.tr("Open after creation"));
             }
-            ui.separator();
-            ui.horizontal(|ui| {
+            Step::Base => {
                 if ui
-                    .add_enabled(w.step > 0, egui::Button::new(i.tr("Back")))
+                    .radio(w.template.is_empty(), i.tr("Default settings"))
                     .clicked()
                 {
-                    w.step -= 1;
+                    w.template.clear();
                 }
-                if w.step + 1 < steps.len() {
-                    if ui.button(i.tr("Next")).clicked() {
-                        w.step += 1;
+                ui.horizontal(|ui| {
+                    let l = ui.label(i.tr("Template"));
+                    ui.text_edit_singleline(&mut w.template).labelled_by(l.id);
+                });
+            }
+            Step::Sources => {
+                // From an open document only its harnesses; from the project node any
+                // workspace's or workdesk's; a nailboard takes one kind.
+                let docs: Vec<ObjectId> = match w.from_document {
+                    Some(d) => vec![d],
+                    None => doc
+                        .of_class(hpj::DOCUMENT_CLASS)
+                        .filter(|d| hpj::kind(d).is_some_and(DocKind::is_3d))
+                        .map(|d| d.id)
+                        .collect(),
+                };
+                let all: Vec<Source> = docs
+                    .iter()
+                    .flat_map(|d| sources_in(doc, w.kind, *d))
+                    .collect();
+                let mut every = !all.is_empty() && all.iter().all(|x| w.chosen.contains(x));
+                if ui.checkbox(&mut every, i.tr("All")).changed() {
+                    w.chosen = if every {
+                        all.iter().copied().collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                }
+                for src in &all {
+                    let name = |id: ObjectId, key: &str| {
+                        doc.get(id)
+                            .map(|o| o.text(key).to_string())
+                            .unwrap_or_default()
+                    };
+                    let label = format!(
+                        "{} ({})",
+                        name(src.harness, seized_core::harness_doc::NAME_KEY),
+                        name(src.document, hpj::NAME_KEY)
+                    );
+                    let mut on = w.chosen.contains(src);
+                    if ui.checkbox(&mut on, label).changed() {
+                        if on {
+                            w.chosen.insert(*src);
+                        } else {
+                            w.chosen.remove(src);
+                        }
                     }
-                } else if ui.button(i.tr("Finish")).clicked() {
-                    finish = true;
                 }
-            });
+                if all.is_empty() {
+                    ui.weak(i.tr(if w.kind == DocKind::CableDrawing {
+                        "No cable units to derive from"
+                    } else {
+                        "No wire harnesses to derive from"
+                    }));
+                }
+            }
+            Step::ElectricalConfiguration => {
+                configuration_choice(ui, &i, doc, w.parent, &mut w.configuration);
+            }
+            Step::DisplayConfiguration => {
+                ui.label(i.tr("Display configuration"));
+                for set in seized_core::harness_display::sets(doc) {
+                    ui.radio_value(&mut w.display, set.name.clone(), set.name);
+                }
+            }
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(w.step > 0, egui::Button::new(i.tr("Back")))
+                .clicked()
+            {
+                w.step -= 1;
+            }
+            if w.step + 1 < steps.len() {
+                if ui.button(i.tr("Next")).clicked() {
+                    w.step += 1;
+                }
+            } else if ui.button(i.tr("Finish")).clicked() {
+                finish = true;
+            }
         });
+    });
     if finish {
         match state.create_nailboard(&w) {
             Ok(_) => return,
@@ -543,7 +577,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         ),
         |s: &mut AppState, _| {
             let w = s
-                .nailboard_wizard_from_open()
+                .nailboard_wizard_from_open(DocKind::Nailboard)
                 .map_err(ActionError::Failed)?;
             s.harness_new_nailboard = Some(w);
             Ok(())
@@ -553,12 +587,14 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         ActionDef::new(
             "harness.cable_drawing_create",
             "Create cable drawing",
-            "Derive a cable drawing from the cable units of the project's workspaces and workdesks",
+            "Derive a cable drawing from the cable units of the open workspace or workdesk",
         ),
         |s: &mut AppState, _| {
-            s.create_cable_drawing("CD")
-                .map(drop)
-                .map_err(ActionError::Failed)
+            let w = s
+                .nailboard_wizard_from_open(DocKind::CableDrawing)
+                .map_err(ActionError::Failed)?;
+            s.harness_new_nailboard = Some(w);
+            Ok(())
         },
     );
 }
@@ -605,7 +641,7 @@ pub(crate) mod tests {
         tmp: &std::path::Path,
     ) -> (crate::actions::tests::Checked, ObjectId) {
         let (mut s, _, _) = project(tmp);
-        let w = s.nailboard_wizard_from_open().unwrap();
+        let w = s.nailboard_wizard_from_open(DocKind::Nailboard).unwrap();
         let id = s.create_nailboard(&w).unwrap();
         (s, id)
     }
@@ -616,12 +652,12 @@ pub(crate) mod tests {
         // every harness preselected.
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, ws, b) = project(tmp.path());
-        let w = s.nailboard_wizard_from_open().unwrap();
+        let w = s.nailboard_wizard_from_open(DocKind::Nailboard).unwrap();
         assert_eq!(w.chosen.len(), 2);
         assert!(!w.steps().contains(&Step::ElectricalConfiguration));
         let v = s.session().unwrap().doc.get(ws).unwrap().parent.unwrap();
         assert!(
-            s.nailboard_wizard_in(v)
+            s.nailboard_wizard_in(DocKind::Nailboard, v)
                 .unwrap()
                 .steps()
                 .contains(&Step::ElectricalConfiguration)
@@ -673,11 +709,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_cable_drawing_is_made_from_the_projects_cable_units() {
-        // T10.72: no configuration step; the cable units of the workspaces and workdesks.
+    fn a_cable_drawing_is_made_from_the_open_document_s_cable_units() {
+        // HDOC-008: no configuration step; the open workspace's cable units preselected.
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, ws, b) = project(tmp.path());
-        assert!(s.create_cable_drawing("CD").is_err(), "no cable units yet");
+        let empty = s.nailboard_wizard_from_open(DocKind::CableDrawing).unwrap();
+        assert!(s.create_nailboard(&empty).is_err(), "no cable units yet");
         let doc = &s.session().unwrap().doc;
         let (u, mut cs) = seized_core::harness_cable_units::ensure(doc, ws, "CU1");
         let mut scratch = doc.clone();
@@ -691,7 +728,9 @@ pub(crate) mod tests {
             .session
             .commit("unit", cs)
             .unwrap();
-        let cd = s.create_cable_drawing("CD").unwrap();
+        let w = s.nailboard_wizard_from_open(DocKind::CableDrawing).unwrap();
+        assert!(!w.steps().contains(&Step::ElectricalConfiguration));
+        let cd = s.create_nailboard(&w).unwrap();
         assert_eq!(s.harness_nailboard, Some(cd));
         let doc = &s.session().unwrap().doc;
         let o = doc.get(cd).unwrap();
@@ -792,5 +831,76 @@ pub(crate) mod tests {
             .unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(hpj::documents(doc, v, DocKind::Workspace).len(), before + 2);
+    }
+
+    #[test]
+    fn the_wizard_takes_a_template_an_electrical_and_a_display_configuration() {
+        // HDOC-008: steps 2, 4 and 5.
+        use seized_core::harness_options as opt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, ws, b) = project(tmp.path());
+        let v = s.project_doc().unwrap().get(ws).unwrap().parent.unwrap();
+        // The bundle belongs to an option configuration Base leaves out.
+        for name in ["Winch", "Lamp"] {
+            let (_, c) = opt::add_option(s.project_doc().unwrap(), name, "").unwrap();
+            s.harness_project_commit("option", vec![c]).unwrap();
+        }
+        let (_, c) = opt::add_configuration(
+            s.project_doc().unwrap(),
+            v,
+            &opt::Configuration {
+                name: "Base".into(),
+                options: vec!["Lamp".into()],
+                number: String::new(),
+                description: String::new(),
+            },
+        )
+        .unwrap();
+        s.harness_project_commit("configuration", vec![c]).unwrap();
+        let c = opt::set_object_options(s.project_doc().unwrap(), b, &["Winch".into()]).unwrap();
+        s.harness_project_commit("options", vec![c]).unwrap();
+        let mut set = seized_core::harness_display::DisplaySet::new("Plain");
+        set.set(
+            "dimension.prefix",
+            seized_core::harness_display::Setting::Text("L=".into()),
+        )
+        .unwrap();
+        s.display_sets("set", |d| seized_core::harness_display::put(d, set))
+            .unwrap();
+        // A template with a table of harnesses.
+        let mut w = s.nailboard_wizard_from_open(DocKind::Nailboard).unwrap();
+        w.display = "Plain".into();
+        let first = s.create_nailboard(&w).unwrap();
+        use seized_core::harness_board_tables as bt;
+        s.board_tables(first, "Place table", |d, n| {
+            let spec = bt::Spec::new(bt::Kind::Harnesses);
+            bt::place(d, n, &spec, seized_geom::pt(0.0, 100.0))
+        })
+        .unwrap();
+        let file = tmp.path().join("t.json");
+        s.save_board_template(first, &file).unwrap();
+        let mut w = s.nailboard_wizard_in(DocKind::Nailboard, v).unwrap();
+        w.name = "Second".into();
+        w.chosen = nb::sources(s.project_doc().unwrap().get(first).unwrap())
+            .into_iter()
+            .collect();
+        w.template = file.display().to_string();
+        w.configuration = "Base".into();
+        w.display = "Plain".into();
+        let second = s.create_nailboard(&w).unwrap();
+        let doc = s.project_doc().unwrap();
+        let (a, b) = (doc.get(first).unwrap(), doc.get(second).unwrap());
+        assert!(!nb::layout(doc, a).segments.is_empty());
+        assert!(nb::layout(doc, b).segments.is_empty(), "left out by Base");
+        assert!(!nb::outdated(doc, b));
+        assert_eq!(seized_core::harness_display::active(doc, b).name, "Plain");
+        let page = ObjectId::parse(b.text(nb::PAGE_KEY)).unwrap();
+        assert_eq!(bt::tables(doc, page).len(), 1);
+        // A file that is no template makes no nailboard.
+        std::fs::write(&file, "{}").unwrap();
+        let count = doc.of_class(hpj::DOCUMENT_CLASS).count();
+        assert!(s.create_nailboard(&w).is_err());
+        let doc = s.project_doc().unwrap();
+        assert_eq!(doc.of_class(hpj::DOCUMENT_CLASS).count(), count);
     }
 }

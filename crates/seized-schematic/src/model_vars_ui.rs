@@ -77,6 +77,26 @@ impl AppState {
         self.config_commit("Model variables", cs)
     }
 
+    /// Sets one model variable.
+    #[cfg(test)]
+    pub fn set_model_variable(&mut self, key: &str, text: &str) -> Result<(), String> {
+        self.set_model_variables(&BTreeMap::from([(key.to_string(), text.to_string())]))
+    }
+
+    /// The value of model variable `key` in the open model; without one, its default.
+    pub fn model_var(&self, key: &str) -> String {
+        debug_assert!(mv::variable(key).is_some(), "{key} is no model variable");
+        match self.config_doc() {
+            Some(doc) => mv::get(doc, key),
+            None => mv::variable(key).map_or_else(String::new, |v| v.default.to_string()),
+        }
+    }
+
+    /// Whether model variable `key` is on in the open model.
+    pub fn model_flag(&self, key: &str) -> bool {
+        self.model_var(key) == "true"
+    }
+
     /// Exports every variable of the open model to `.mdv` file `path` (ECA-033).
     pub fn export_model_variables(&self, path: &Path) -> Result<(), String> {
         let doc = self.config_doc().ok_or("Choose a model file")?;
@@ -147,7 +167,7 @@ fn tree_ui(ui: &mut egui::Ui, i: &I18n, d: &mut ModelVarsDialog, group: &str) {
     let within = |g: &str| group.is_empty() || g == group || g.starts_with(&format!("{group}/"));
     // The sub-groups one level down, in catalogue order.
     let mut subs: Vec<&str> = Vec::new();
-    for v in &mv::VARIABLES {
+    for v in mv::VARIABLES {
         if within(v.group) && v.group != group {
             let end = v
                 .group
@@ -192,7 +212,7 @@ fn tree_ui(ui: &mut egui::Ui, i: &I18n, d: &mut ModelVarsDialog, group: &str) {
                 } else {
                     i.tr(v.label).to_string()
                 };
-                let l = ui.label(label).on_hover_text(v.key);
+                let l = ui.label(label).on_hover_text(i.tr(v.help));
                 let value = d.values.entry(v.key.to_string()).or_default();
                 value_ui(ui, i, v, value, l.id);
                 ui.end_row();
