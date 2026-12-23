@@ -306,12 +306,16 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
             _ => &[],
         };
+        let grouping = state.settings.bool(seized_core::groups::GROUPING_SETTING);
+        let doc = state.session().map(|s| &s.doc);
+        let unit_of = |id| doc.map_or(id, |d| seized_core::groups::unit_of(d, id, grouping));
         let scene = crate::canvas::Scene {
             content: &content,
             overlay: &overlay,
             tracked: (&tracked, tracked_color),
             selected,
             agent_marked,
+            unit_of: &unit_of,
             window: view.window_from.zip(view.cursor_mm),
             base: facts
                 .coords

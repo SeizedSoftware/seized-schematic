@@ -1059,18 +1059,12 @@ fn device_tag_list<'a>(
             record.objects.insert("function".into(), functions);
             // FUN-021: the functions of the device group's other device.
             let further: Vec<&Object> = crate::groups::device_group_of(doc, f.id)
-                .map(|g| {
-                    crate::groups::members(doc, g)
-                        .into_iter()
-                        .filter(|id| !d.functions.contains(id))
-                        .filter_map(|id| doc.get(id))
-                        .filter(|o| {
-                            o.class == crate::function::CLASS
-                                && crate::function::Function(o).is_logical()
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+                .map(|g| crate::groups::device_group_functions(doc, g))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|id| !d.functions.contains(id))
+                .filter_map(|id| doc.get(id))
+                .collect();
             if !further.is_empty() {
                 record
                     .objects

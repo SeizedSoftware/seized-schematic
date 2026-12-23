@@ -172,6 +172,8 @@ pub enum Tool {
     /// Interruption points, one per click until cancelled (CON-017); Ctrl and mouse
     /// movement turn them.
     PlaceInterruptionPoint {
+        /// Its symbol in the special library.
+        number: u32,
         variant: seized_core::symbol::VariantName,
         ctrl_travel: f32,
         /// The name the points get: Place in the navigator (CON-020); empty from the
@@ -931,7 +933,13 @@ impl Tool {
             Tool::PlaceConnections { queue } => Tool::PlaceConnections {
                 queue: queue.clone(),
             },
-            Tool::PlaceInterruptionPoint { variant, name, .. } => Tool::PlaceInterruptionPoint {
+            Tool::PlaceInterruptionPoint {
+                number,
+                variant,
+                name,
+                ..
+            } => Tool::PlaceInterruptionPoint {
+                number: *number,
                 variant: *variant,
                 ctrl_travel: 0.0,
                 name: name.clone(),
@@ -1129,11 +1137,13 @@ impl Tool {
                     })
                     .unwrap_or_default()
             }
-            Tool::PlaceInterruptionPoint { variant, .. } => {
-                // The arrowhead of the variant being placed.
+            Tool::PlaceInterruptionPoint {
+                number, variant, ..
+            } => {
+                // The shape of the variant being placed.
                 let lib = seized_core::connection_symbol::library();
                 lib.symbols
-                    .get(&seized_core::connection_symbol::INTERRUPTION_POINT)
+                    .get(number)
                     .and_then(|s| s.variants.get(variant))
                     .map(|v| {
                         v.shapes
@@ -2465,6 +2475,12 @@ impl AppState {
             .collect();
         let mut changes =
             seized_core::unplaced::delete_placements(doc, &points, &p.session.connections)?;
+        // FUN-021: with Grouping on, a device group's placement goes as a whole.
+        let ids = &if self.settings.bool(seized_core::groups::GROUPING_SETTING) {
+            seized_core::groups::with_device_groups(doc, ids)
+        } else {
+            ids.to_vec()
+        };
         let unplaced_components = seized_core::component::unplace(doc, p.root, ids);
         let n = unplaced_components
             .iter()
@@ -2472,6 +2488,7 @@ impl AppState {
             .count()
             + points.len();
         changes.extend(unplaced_components);
+        changes.extend(seized_core::groups::unplace_device_groups(doc, p.root, ids));
         if n == 0 {
             return Ok(0);
         }

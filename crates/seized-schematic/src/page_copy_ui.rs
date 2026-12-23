@@ -332,6 +332,20 @@ impl AppState {
         {
             seized_core::revision::strip_inserted(&mut changes);
         }
+        // MAC-015: pages inserted from a page macro name who inserted them.
+        if d.from_macro {
+            for c in &mut changes {
+                if let seized_core::command::Change::Insert(o) = c
+                    && ids.contains(&o.id)
+                {
+                    o.props.insert_raw(
+                        seized_core::macros::PAGE_MACRO_INSERTED_BY_KEY,
+                        0,
+                        seized_core::value::Value::Text(user.clone()),
+                    );
+                }
+            }
+        }
         // ADR-0022: the components keep their displayed DTs (as the DT tab left them) on
         // their new pages, in the same step; identifiers their DTs bring join the
         // identifier tables (PDAT-005).

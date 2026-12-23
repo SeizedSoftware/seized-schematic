@@ -124,6 +124,7 @@ impl AppState {
     pub fn start_interruption_points(&mut self) {
         let variant = self.last_interruption_variant.unwrap_or(VariantName::A);
         self.start_tool(Tool::PlaceInterruptionPoint {
+            number: seized_core::connection_symbol::INTERRUPTION_POINT,
             variant,
             ctrl_travel: 0.0,
             name: Vec::new(),
@@ -142,6 +143,7 @@ impl AppState {
         }
         let variant = self.last_interruption_variant.unwrap_or(VariantName::A);
         self.start_tool(Tool::PlaceInterruptionPoint {
+            number: seized_core::connection_symbol::INTERRUPTION_POINT,
             variant,
             ctrl_travel: 0.0,
             name,
@@ -155,26 +157,14 @@ impl AppState {
         &mut self,
         page: ObjectId,
         at: Point,
-        variant: VariantName,
-        name: Vec<(seized_core::identifier::Block, String)>,
+        placement: &ip::Placement,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let named = !name.is_empty();
-        let (id, changes) = ip::place(
-            doc,
-            page,
-            at,
-            &ip::Placement {
-                variant,
-                name,
-                description: String::new(),
-                sort_code: ip::DEFAULT_SORT,
-                star_source: false,
-            },
-        )?;
+        let named = !placement.name.is_empty();
+        let (id, changes) = ip::place(doc, page, at, placement)?;
         let label = self.i18n.tr("Insert interruption point").to_string();
         self.commit_on_page(page, label, changes)?;
-        self.last_interruption_variant = Some(variant);
+        self.last_interruption_variant = Some(placement.variant);
         // An unnamed point gets its name in the properties at once (CON-017).
         if !named {
             self.open_interruption_point(id);
@@ -185,15 +175,14 @@ impl AppState {
     /// The connection point of the interruption point being placed, relative to the cursor:
     /// for the autoconnect preview and quick snap.
     pub fn interruption_point_points(&self) -> Option<Vec<(Point, Direction)>> {
-        let Tool::PlaceInterruptionPoint { variant, .. } = &self.tools.active else {
+        let Tool::PlaceInterruptionPoint {
+            number, variant, ..
+        } = &self.tools.active
+        else {
             return None;
         };
         let lib = seized_core::connection_symbol::library();
-        let v = lib
-            .symbols
-            .get(&seized_core::connection_symbol::INTERRUPTION_POINT)?
-            .variants
-            .get(variant)?;
+        let v = lib.symbols.get(number)?.variants.get(variant)?;
         Some(v.points.iter().map(|p| (p.at, p.direction)).collect())
     }
 
@@ -453,6 +442,18 @@ impl AppState {
         ))
     }
 
+    /// The displayed DT of the next name no interruption point has, by the smart connect
+    /// settings of the page's trade (CON-038).
+    fn next_free_point_dt(&self, id: ObjectId) -> Option<String> {
+        use seized_core::smart_connect as sc;
+        let doc = &self.session()?.doc;
+        let trade = sc::trade_of(doc, doc.get(id)?.parent?);
+        let name = sc::Naming::of(&self.settings, trade)
+            .next_free(doc, 1)
+            .pop()?;
+        self.displayed_of_point(id, &[(Block::Device, name)])
+    }
+
     fn interruption_row(&self, o: &Object) -> (String, String, bool) {
         let s = self.session().expect("a project is open");
         let x = ip::XrefSettings::from_settings(&self.settings);
@@ -510,6 +511,12 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
                             .clicked()
                         {
                             d.full_dt = state.full_dt_of_point(d.id, &d.displayed);
+                        }
+                        // CON-038: the next free name of smart connect's counter.
+                        if ui.button(i.tr("Find new DT")).clicked()
+                            && let Some(text) = state.next_free_point_dt(d.id)
+                        {
+                            d.displayed = text;
                         }
                         if ui.button(i.tr("Existing…")).clicked() {
                             d.existing = !d.existing;
@@ -1073,8 +1080,12 @@ mod global_tests {
             .unwrap();
         let mut ids = Vec::new();
         for page in [ml, sl] {
-            s.place_interruption_point(page, pt(100.0, 100.0), VariantName::A, Vec::new())
-                .unwrap();
+            s.place_interruption_point(
+                page,
+                pt(100.0, 100.0),
+                &ip::Placement::new(VariantName::A, Vec::new()),
+            )
+            .unwrap();
             let Some(Dialog::InterruptionPoint(mut d)) = s.dialog.take() else {
                 panic!("its properties open");
             };
@@ -1112,8 +1123,12 @@ mod global_tests {
                 "",
             )
             .unwrap();
-        s.place_interruption_point(page, pt(100.0, 100.0), VariantName::A, Vec::new())
-            .unwrap();
+        s.place_interruption_point(
+            page,
+            pt(100.0, 100.0),
+            &ip::Placement::new(VariantName::A, Vec::new()),
+        )
+        .unwrap();
         let Some(Dialog::InterruptionPoint(mut d)) = s.dialog.take() else {
             panic!("its properties open");
         };
@@ -1123,7 +1138,7 @@ mod global_tests {
         let Tool::PlaceInterruptionPoint { variant, name, .. } = s.tools.active.clone() else {
             panic!("placing");
         };
-        s.place_interruption_point(page, pt(200.0, 100.0), variant, name)
+        s.place_interruption_point(page, pt(200.0, 100.0), &ip::Placement::new(variant, name))
             .unwrap();
         assert!(s.dialog.is_none(), "a named point needs no dialog");
         let doc = &s.session().unwrap().doc;
@@ -1150,8 +1165,12 @@ mod global_tests {
             .unwrap();
         let mut ids = Vec::new();
         for (x, name) in [(100.0, "-X1"), (200.0, "-X2")] {
-            s.place_interruption_point(page, pt(x, 100.0), VariantName::A, Vec::new())
-                .unwrap();
+            s.place_interruption_point(
+                page,
+                pt(x, 100.0),
+                &ip::Placement::new(VariantName::A, Vec::new()),
+            )
+            .unwrap();
             let Some(Dialog::InterruptionPoint(mut d)) = s.dialog.take() else {
                 panic!("its properties open");
             };

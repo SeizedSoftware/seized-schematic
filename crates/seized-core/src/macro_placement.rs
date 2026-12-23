@@ -32,7 +32,9 @@ pub struct Paired {
 
 /// Keys the macro always gives (FUN-028: all graphical data come from the macro).
 fn graphical(key: &str) -> bool {
-    crate::component::PLACEMENT_KEYS.contains(&key) || key == crate::block_format::FORMAT_KEY
+    crate::component::PLACEMENT_KEYS.contains(&key)
+        || key == crate::block_format::FORMAT_KEY
+        || key == crate::groups::GROUP_KEY
 }
 
 fn is_empty(v: Option<&Value>) -> bool {
@@ -309,7 +311,49 @@ pub fn pair(
             ch @ Change::Remove(_) => rewritten.push(ch),
         }
     }
+    rewritten.extend(regrouped(doc, &rewritten, &placed));
     *changes = rewritten;
+    out
+}
+
+/// What placing the functions of `placed` by `changes` does to the unplaced device groups
+/// they were in (FUN-021): one whose functions all joined a group of the macro is no longer
+/// needed; one still holding a function comes to the page with the first of them.
+fn regrouped(doc: &Document, changes: &[Change], placed: &[(ObjectId, ObjectId)]) -> Vec<Change> {
+    use crate::groups;
+    let joins = |id: ObjectId| {
+        changes.iter().any(|c| {
+            matches!(c, Change::SetProp { id: x, key, value: Some(_), .. }
+                if *x == id && key == groups::GROUP_KEY)
+        })
+    };
+    let mut old: Vec<ObjectId> = placed
+        .iter()
+        .filter_map(|(_, t)| groups::device_group_of(doc, *t))
+        .collect();
+    old.sort();
+    old.dedup();
+    let mut out = Vec::new();
+    for g in old {
+        let functions = groups::device_group_functions(doc, g);
+        if functions.iter().all(|f| joins(*f)) {
+            out.push(Change::Remove(g));
+            continue;
+        }
+        let page = placed
+            .iter()
+            .map(|(_, t)| *t)
+            .find(|t| functions.contains(t) && !joins(*t))
+            .and_then(|t| {
+                changes.iter().find_map(|c| match c {
+                    Change::SetParent { id, parent } if *id == t => Some((t, (*parent)?)),
+                    _ => None,
+                })
+            });
+        if let Some((t, page)) = page {
+            out.extend(groups::place_device_group(doc, t, page));
+        }
+    }
     out
 }
 

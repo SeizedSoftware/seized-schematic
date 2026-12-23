@@ -702,6 +702,7 @@ impl SeizedSchematicApp {
             Dialog::ChooseClip { .. } => "Paste",
             Dialog::SaveMacro(_) => "Save as macro",
             Dialog::InsertMacro(_) => "Insert macro",
+            Dialog::ChooseMacro(_) => "Choose macro",
             Dialog::ExchangeMacro(_) => "Exchange macro variant",
             Dialog::InsertionMode { .. } => "Insertion mode",
             Dialog::Image(_) => "Image file",
@@ -868,6 +869,7 @@ impl SeizedSchematicApp {
             Dialog::Reports(_) => "Reports",
             Dialog::Labeling(_) => "Manufacturing data export / Labeling",
             Dialog::RunCheck(_) => "Run check",
+            Dialog::InterruptionSchemes(_) => "Interruption point symbol schemes",
             Dialog::PlcNumbering(_) => "Number using PLC data",
             Dialog::PlcNumberingPreview(_) => "Preview of numbering using PLC data",
             Dialog::Designations(_) => "Connection point designations",
@@ -1472,6 +1474,9 @@ impl SeizedSchematicApp {
                 Dialog::ExchangeMacro(d) => {
                     keep = !crate::macro_ui::exchange_macro_ui(&mut self.state, ui, &i, d);
                 }
+                Dialog::ChooseMacro(d) => {
+                    keep = !crate::macro_choice_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
                 Dialog::InsertMacro(d) => {
                     keep = !crate::macro_ui::insert_macro_ui(&mut self.state, ui, &i, d);
                 }
@@ -1525,6 +1530,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::Subclasses(d) => {
                     keep = !crate::subclass_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::InterruptionSchemes(d) => {
+                    keep = !crate::smart_connect_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PlcNumbering(d) => {
                     keep = !crate::plc_numbering_ui::run_ui(&mut self.state, ui, &i, d);
@@ -9388,8 +9396,12 @@ mod ui_tests {
             let (_, v) = seized_core::component::placed_variant(doc, doc.get(id).unwrap()).unwrap();
             let at = v.points.iter().find(|p| p.direction == d).unwrap().at;
             let dy = if d == Direction::Down { -20.0 } else { 20.0 };
-            s.place_interruption_point(page, pt(at.x, at.y + dy), variant, Vec::new())
-                .unwrap();
+            s.place_interruption_point(
+                page,
+                pt(at.x, at.y + dy),
+                &seized_core::interruption::Placement::new(variant, Vec::new()),
+            )
+            .unwrap();
             match &mut s.dialog {
                 Some(crate::state::Dialog::InterruptionPoint(d)) => d.displayed = "L1".into(),
                 other => panic!("the properties open: {:?}", other.is_some()),

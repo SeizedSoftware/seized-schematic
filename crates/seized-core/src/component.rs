@@ -850,6 +850,8 @@ pub fn place_existing(
             Value::Int(r.code()),
         ));
     }
+    // FUN-021: an unplaced device group comes along with its first function placed.
+    changes.extend(crate::groups::place_device_group(doc, id, page));
     // EDT-049: the symbol's block property formats, where the function has none.
     changes.extend(
         crate::block_format::from_symbol(symbol, o)

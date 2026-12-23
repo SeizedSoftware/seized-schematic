@@ -196,6 +196,8 @@ pub enum Dialog {
     OptimizeDistributed(crate::terminal_ui::OptimizeDialog),
     Identifiers(crate::numbering_ui::IdentifiersDialog),
     /// Number using PLC data and its preview (NUM-042).
+    /// Smart connect's interruption point symbol schemes (CON-038).
+    InterruptionSchemes(Box<crate::smart_connect_ui::SchemesDialog>),
     PlcNumbering(Box<crate::plc_numbering_ui::RunDialog>),
     PlcNumberingPreview(Box<crate::plc_numbering_ui::PreviewDialog>),
     /// The parts database and its settings (PART-002).
@@ -341,6 +343,8 @@ pub enum Dialog {
     SaveMacro(Box<crate::macro_ui::SaveMacroDialog>),
     /// The variant a placed macro is exchanged for (MAC-010).
     ExchangeMacro(crate::macro_ui::ExchangeMacroDialog),
+    /// The macros to insert, with a preview (MAC-015).
+    ChooseMacro(Box<crate::macro_choice_ui::MacroChoice>),
     /// The variant of a macro file to insert (MAC-001).
     InsertMacro(crate::macro_ui::InsertMacroDialog),
     /// Multiple clipboards: which one to paste (GED-024).

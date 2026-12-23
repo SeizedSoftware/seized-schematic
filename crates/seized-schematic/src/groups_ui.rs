@@ -665,6 +665,51 @@ mod device_group_tests {
         s.element_selection.ids = [k1, q1].into_iter().collect();
         s.device_group_selection().unwrap();
         assert_eq!(groups_on(&s), 1);
+        // FUN-021: the placement goes, and comes back, as a whole. One function's placement
+        // removed removes the group's, and placing the unplaced one brings the group along.
+        let group = groups::device_group_of(&s.session().unwrap().doc, k1).unwrap();
+        s.set_setting(groups::GROUPING_SETTING, Value::Bool(true))
+            .unwrap();
+        s.delete_placements(&[q1]).unwrap();
+        let doc = &s.session().unwrap().doc;
+        for id in [k1, q1] {
+            let f = seized_core::function::Function(doc.get(id).unwrap());
+            assert!(!f.is_placed(doc), "both functions lose their placement");
+        }
+        assert_eq!(
+            groups::device_group_of(doc, k1),
+            Some(group),
+            "still a group"
+        );
+        assert_eq!(groups::with_device_groups(doc, &[q1]), [q1, k1]);
+        s.place_existing(
+            page,
+            k1,
+            pt(60.0, 200.0),
+            "IEC_Symbol",
+            1,
+            seized_core::symbol::VariantName::A,
+        )
+        .unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert_eq!(doc.get(group).unwrap().parent, Some(page));
+        assert_eq!(groups::device_group_of(doc, q1), Some(group));
+        // Off, a function is on its own, and the group stays with the one placed.
+        s.place_existing(
+            page,
+            q1,
+            pt(160.0, 200.0),
+            "IEC_Symbol",
+            1,
+            seized_core::symbol::VariantName::A,
+        )
+        .unwrap();
+        s.set_setting(groups::GROUPING_SETTING, Value::Bool(false))
+            .unwrap();
+        s.delete_placements(&[q1]).unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert!(seized_core::function::Function(doc.get(k1).unwrap()).is_placed(doc));
+        assert_eq!(doc.get(group).unwrap().parent, Some(page));
         // A schematic project's Ungroup handles element groups only.
         s.set_setting(
             mb::PROJECT_TYPE_SETTING,

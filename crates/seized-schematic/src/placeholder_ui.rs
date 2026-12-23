@@ -47,6 +47,7 @@ pub struct PlaceholderDialog {
     /// The Settings tab (MAC-022).
     pub use_in_generation: bool,
     pub remove_after_generation: bool,
+    pub in_pre_planning: bool,
     /// The Display tab (DEV-053, ADR-0103).
     pub display: crate::arrangement_ui::Display,
     pub error: Option<String>,
@@ -192,6 +193,7 @@ impl AppState {
             new_variable: String::new(),
             use_in_generation: ph::used_in_generation(o),
             remove_after_generation: ph::removed_after_generation(o),
+            in_pre_planning: ph::in_pre_planning(o),
             display,
             error: None,
         }));
@@ -230,6 +232,11 @@ impl AppState {
                 d.id,
                 ph::REMOVE_AFTER_GENERATION_KEY,
                 Value::Bool(d.use_in_generation && d.remove_after_generation),
+            ),
+            Change::set(
+                d.id,
+                ph::IN_PRE_PLANNING_KEY,
+                Value::Bool(d.in_pre_planning),
             ),
         ];
         let mut changes = changes;
@@ -498,7 +505,7 @@ pub fn dialog_ui(
             }
         }
         PlaceholderTab::Settings => {
-            // MAC-022: what generation modules do with it; pre-planning comes with Phase 7.
+            // MAC-022: what generation modules and the pre-planning do with it.
             ui.checkbox(
                 &mut d.use_in_generation,
                 i.tr("Use placeholder object in generation modules"),
@@ -509,6 +516,10 @@ pub fn dialog_ui(
                     &mut d.remove_after_generation,
                     i.tr("Remove placeholder object after generation"),
                 ),
+            );
+            ui.checkbox(
+                &mut d.in_pre_planning,
+                i.tr("Consider placeholder object in the pre-planning"),
             );
         }
     }

@@ -1691,15 +1691,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             None,
         ),
         |s: &mut AppState, _| {
-            let files: Vec<std::path::PathBuf> = s
-                .picker
-                .open_files(&s.macros_dir, crate::picker::FileKind::Macro)
-                .into_iter()
-                .filter(|p| {
-                    seized_core::macros::Kind::of_path(p) == Some(seized_core::macros::Kind::Page)
-                })
-                .collect();
-            s.insert_page_macros(files).map_err(fail)
+            s.ask_insert_page_macros();
+            Ok(())
         },
     );
     r.enabled_when("page.insert_macro", AppState::can_edit);

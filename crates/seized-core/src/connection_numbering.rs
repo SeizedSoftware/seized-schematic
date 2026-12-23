@@ -2682,13 +2682,10 @@ mod tests {
                 &s.doc,
                 page,
                 at,
-                &crate::interruption::Placement {
+                &crate::interruption::Placement::new(
                     variant,
-                    name: vec![(crate::identifier::Block::Device, "L1".into())],
-                    description: String::new(),
-                    sort_code: crate::interruption::DEFAULT_SORT,
-                    star_source: false,
-                },
+                    vec![(crate::identifier::Block::Device, "L1".into())],
+                ),
             )
             .unwrap();
             s.commit("ip", c).unwrap();

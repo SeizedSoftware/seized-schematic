@@ -559,14 +559,15 @@ fn available_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEd
         };
         (!shown.is_empty()).then_some(shown)
     };
-    // The 50 subordinate device and subordinate 3D part placement levels are offered as
-    // far as the marked object has such objects, plus the next free index (all 50 without a
+    // The 50 subordinate device, subordinate 3D part placement and device group levels are
+    // offered as far as the marked object has such objects, plus the next free index (all 50 without a
     // marked object would bury the other levels).
     let mut levels: Vec<(Level, Option<String>)> = Vec::new();
     for l in Level::from_class(ed.current_class()) {
         let previous = match l {
             Level::SubordinateDevice(n) if n > 1 => Some(Level::SubordinateDevice(n - 1)),
             Level::SubordinatePlacement3d(n) if n > 1 => Some(Level::SubordinatePlacement3d(n - 1)),
+            Level::DeviceGroup(n) if n > 0 => Some(Level::DeviceGroup(n - 1)),
             _ => None,
         };
         if let Some(prev) = previous

@@ -24,6 +24,8 @@ pub const LAST_SET_KEY: &str = "placeholder.last_value_set";
 /// (on unless switched off), and it is removed after generation.
 pub const USE_IN_GENERATION_KEY: &str = "placeholder.use_in_generation";
 pub const REMOVE_AFTER_GENERATION_KEY: &str = "placeholder.remove_after_generation";
+/// The planning object of its macro shows the placeholder's values (on unless switched off).
+pub const IN_PRE_PLANNING_KEY: &str = "placeholder.in_pre_planning";
 
 /// The arrangement subject of placeholder objects (ADR-0103): they have no symbol, so their
 /// named arrangements are bound to this fixed one.
@@ -72,6 +74,12 @@ pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangement
 /// unless switched off.
 pub fn used_in_generation(o: &Object) -> bool {
     !matches!(o.get(USE_IN_GENERATION_KEY), Some(Value::Bool(false)))
+}
+
+/// Whether a planning object holding placeholder `o`'s macro offers its values and carries
+/// them to the detailed planning (MAC-022, PRE-015); on unless switched off.
+pub fn in_pre_planning(o: &Object) -> bool {
+    !matches!(o.get(IN_PRE_PLANNING_KEY), Some(Value::Bool(false)))
 }
 
 /// Whether placeholder `o` is removed after generation (MAC-022): only when it is used in
@@ -742,5 +750,10 @@ mod tests {
         o.props
             .insert_raw(USE_IN_GENERATION_KEY, 0, Value::Bool(false));
         assert!(!used_in_generation(&o) && !removed_after_generation(&o));
+        // The pre-planning flag stands on its own.
+        assert!(in_pre_planning(&o));
+        o.props
+            .insert_raw(IN_PRE_PLANNING_KEY, 0, Value::Bool(false));
+        assert!(!in_pre_planning(&o));
     }
 }

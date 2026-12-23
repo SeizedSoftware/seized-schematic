@@ -548,8 +548,10 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `PartNr` | The part number | no |  |  |
+| `PartNr` | The part number; needed without PropertyIndex | yes |  |  |
 | `PartVariant` | The part variant | yes |  |  |
+| `ProjectId` | The project to insert into, as edit finds it; empty: the current one | yes |  |  |
+| `PropertyIndex` | 1 to 50: the project part at this place of the bill of materials; 0: none, PartNr counts | yes | 0 |  |
 
 ## `InsertModelView`
 

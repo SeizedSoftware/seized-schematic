@@ -1047,26 +1047,20 @@ impl AppState {
         if lines.is_empty() {
             return Ok((None, Vec::new()));
         }
-        let naming = sc::Naming::of(&self.settings);
-        let names = naming.next_free(doc, lines.len());
+        let trade = sc::trade_of(doc, page);
+        let names = sc::Naming::of(&self.settings, trade).next_free(doc, lines.len());
         let planned: Vec<sc::Planned> = lines
             .iter()
             .zip(&names)
-            .map(|(l, name)| {
-                let length = (l.inside.at - l.outside.at).length();
-                sc::Planned {
-                    at: sc::point_beside(
-                        l.outside.at,
-                        l.outside.direction,
-                        naming.distance,
-                        length,
-                    ),
-                    facing: sc::opposite(l.outside.direction),
-                    name: name.clone(),
-                }
+            .map(|(l, name)| sc::Planned {
+                at: l.outside.at,
+                direction: l.outside.direction,
+                limit: (l.inside.at - l.outside.at).length(),
+                name: name.clone(),
             })
             .collect();
-        let changes = sc::place(doc, page, &planned)?;
+        let scheme = sc::scheme(&self.settings, trade);
+        let changes = sc::place(doc, page, &planned, &scheme, sc::Side::Source)?;
         let ends = lines
             .iter()
             .zip(names)
@@ -1114,7 +1108,6 @@ impl AppState {
                 _ => None,
             })
             .collect();
-        let naming = sc::Naming::of(&self.settings);
         let mut planned = Vec::new();
         for (original, point, name) in &cut.ends {
             let Some(copy) = copied
@@ -1132,12 +1125,14 @@ impl AppState {
                 continue;
             };
             planned.push(sc::Planned {
-                at: sc::point_beside(at.at, at.direction, naming.distance, naming.distance),
-                facing: sc::opposite(at.direction),
+                at: at.at,
+                direction: at.direction,
+                limit: f64::INFINITY,
                 name: name.clone(),
             });
         }
-        sc::place(doc, page, &planned)
+        let scheme = sc::scheme(&self.settings, sc::trade_of(doc, page));
+        sc::place(doc, page, &planned, &scheme, sc::Side::Target)
     }
 
     /// Paste: the clipboard follows the cursor until a point is picked, on this page or
@@ -1401,6 +1396,8 @@ impl AppState {
         } else {
             targets
         };
+        // FUN-021: an unplaced device group is placed as a whole.
+        let targets = seized_core::groups::with_device_groups(doc, &targets);
         // DEV-061: with the user setting on, the designations must match as well.
         let strict = self
             .settings
@@ -1884,8 +1881,8 @@ mod tests {
         };
         assert_eq!(lines(&s, source), 2, "the coils in a column connect");
         s.set_setting(sc::SETTING, Value::Bool(true)).unwrap();
-        s.set_setting(sc::MIN_DIGITS_SETTING, Value::Int(3))
-            .unwrap();
+        let keys = sc::keys(seized_core::check::Trade::ElectricalEngineering);
+        s.set_setting(keys.min_digits, Value::Int(3)).unwrap();
         s.element_selection.page = Some(source);
         s.element_selection.ids = [ids[1]].into_iter().collect();
         s.copy_elements(true).unwrap();
@@ -1916,6 +1913,59 @@ mod tests {
         s.paste_mode = Some(seized_core::numbering::CopyMode::Keep);
         s.place_clipboard(target, Point::new(100.0, 0.0)).unwrap();
         assert_eq!(points(&s, target), ["001", "002"]);
+    }
+
+    #[test]
+    fn smart_connect_takes_the_symbols_and_distances_of_the_trades_scheme() {
+        // CON-038: symbol and distance by side and direction; a break point at the unused
+        // connection point of a two-point symbol keeps autoconnect from going on there.
+        use seized_core::connection_symbol as cs;
+        use seized_core::smart_connect as sc;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let ty = seized_core::PageType::SchematicMultiLine;
+        let source = s.create_page("1", ty, "", "", "").unwrap();
+        s.open_page(source);
+        let ids: Vec<ObjectId> = [200.0, 150.0, 100.0]
+            .into_iter()
+            .map(|y| {
+                s.place_symbol(
+                    source,
+                    Point::new(100.0, y),
+                    "IEC_Symbol",
+                    1,
+                    seized_core::symbol::VariantName::A,
+                )
+                .unwrap()
+            })
+            .collect();
+        s.set_setting(sc::SETTING, Value::Bool(true)).unwrap();
+        let keys = sc::keys(seized_core::check::Trade::ElectricalEngineering);
+        s.set_setting(keys.scheme, Value::Text(sc::TWO_POINT_SCHEME.into()))
+            .unwrap();
+        s.element_selection.page = Some(source);
+        s.element_selection.ids = [ids[1]].into_iter().collect();
+        s.copy_elements(true).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let points: Vec<_> = seized_core::interruption::all(doc).collect();
+        assert_eq!(points.len(), 2);
+        assert!(points.iter().all(|o| {
+            seized_core::component::SymbolRef::of(o).unwrap().number
+                == cs::INTERRUPTION_POINT_THROUGH
+        }));
+        assert_eq!(cs::break_points(doc, source).len(), 2);
+        assert_eq!(
+            seized_core::connection::page_lines(doc, source).len(),
+            2,
+            "each coil to its point, and the free ends to nothing"
+        );
+        s.project.as_mut().unwrap().session.undo().unwrap();
+        assert_eq!(
+            seized_core::interruption::all(&s.session().unwrap().doc).count(),
+            0,
+            "one step"
+        );
     }
 
     #[test]

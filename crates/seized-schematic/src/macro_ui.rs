@@ -625,7 +625,8 @@ impl AppState {
         use crate::action_params::{failed, given, invalid, number};
         use seized_core::function::Representation;
         let Some(file) = given(c, "filename") else {
-            return self.ask_insert_macro().map_err(failed);
+            self.ask_insert_macro();
+            return Ok(());
         };
         // A file without a folder is one of the macros folder.
         let path = self.macros_dir.join(file);
@@ -650,18 +651,6 @@ impl AppState {
             .map(|v| v.letter)
             .ok_or_else(|| failed(format!("{file} has no variant for {name}")))?;
         self.insert_macro(&path, letter).map_err(failed)
-    }
-
-    /// Insert > Macro: a macro file from the macros folder, its variant chosen when it has
-    /// several (MAC-001).
-    pub fn ask_insert_macro(&mut self) -> Result<(), String> {
-        let Some(path) = self
-            .picker
-            .open_file(&self.macros_dir, crate::picker::FileKind::Macro)
-        else {
-            return Ok(());
-        };
-        self.insert_macro_from(path)
     }
 
     /// Places the macro file at `path` (MAC-001): the variant for the page's type, the only
@@ -940,7 +929,7 @@ impl AppState {
     }
 
     /// The preview of variant `letter` of the macro at `path`, decoded once (MAC-015).
-    fn macro_preview(
+    pub(crate) fn macro_preview(
         &mut self,
         ctx: &egui::Context,
         path: &Path,

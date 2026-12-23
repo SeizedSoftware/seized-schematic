@@ -386,21 +386,19 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::command::Change;
     use seized_core::function_template as ft;
     use seized_core::value::Value;
 
-    #[test]
-    fn a_deleted_auxiliary_of_the_device_definition_returns_unplaced() {
-        // FUN-030: deleting a placed auxiliary function that exists in the device
-        // definition returns it as an unplaced function without its extra data.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    /// A project with a multi-line page, and a parts database with part K: a main function
+    /// and one auxiliary, each with a symbol of the starter library.
+    pub(crate) fn contactor(dir: &std::path::Path) -> (crate::actions::tests::Checked, ObjectId) {
+        let mut s = test_state(dir);
+        s.create_project(dir, "P").unwrap();
+        s.create_parts_database(&dir.join("Parts")).unwrap();
         let page = s
             .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
             .unwrap();
@@ -428,6 +426,15 @@ mod tests {
             let (_, c) = ft::add(&db.session.doc, p, def).unwrap();
             db.session.commit("t", vec![c]).unwrap();
         }
+        (s, page)
+    }
+
+    #[test]
+    fn a_deleted_auxiliary_of_the_device_definition_returns_unplaced() {
+        // FUN-030: deleting a placed auxiliary function that exists in the device
+        // definition returns it as an unplaced function without its extra data.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, page) = contactor(tmp.path());
         s.insert_device("K", "").unwrap();
         let functions = match &s.tools.active {
             crate::tools::Tool::PlaceSymbol { existing, .. } => existing.clone(),
