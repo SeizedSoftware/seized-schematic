@@ -340,6 +340,8 @@ pub(crate) fn forbidden(what: &str) -> ApiError {
 pub(crate) struct Caller {
     pub(crate) account: Account,
     pub(crate) organization: String,
+    /// When the token ends, in seconds since 1970; none for one without end.
+    expires: Option<i64>,
 }
 
 fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
@@ -379,7 +381,29 @@ fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
             role: Role::from_label(&row.3).unwrap_or(Role::Guest),
         },
         organization: row.4,
+        expires: row.5,
     })
+}
+
+/// A token for `account` asked for by `who`. It ends no later than the caller's own: else a
+/// token given for a while, or stolen, turns into access without end.
+fn issue_token(
+    c: &Connection,
+    who: &Caller,
+    account: &str,
+    expires: Option<i64>,
+) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
+    if let Some(own) = who.expires
+        && expires.is_none_or(|e| e > own)
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            format!("A token cannot outlive the one it is created with, which ends at {own}"),
+        ));
+    }
+    new_token(c, account, expires)
+        .map(|t| (StatusCode::CREATED, axum::Json(t)))
+        .map_err(internal)
 }
 
 /// Runs `f` with the database and the caller, off the async workers.
@@ -486,9 +510,7 @@ async fn own_token(
     axum::Json(n): axum::Json<NewToken>,
 ) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
     with(s, h, move |c, who| {
-        new_token(c, &who.account.id, n.expires)
-            .map(|t| (StatusCode::CREATED, axum::Json(t)))
-            .map_err(internal)
+        issue_token(c, &who, &who.account.id, n.expires)
     })
     .await
 }
@@ -513,9 +535,7 @@ async fn token_for(
             .map_err(internal)?;
         let member =
             member.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such member".into()))?;
-        new_token(c, &member, n.expires)
-            .map(|t| (StatusCode::CREATED, axum::Json(t)))
-            .map_err(internal)
+        issue_token(c, &who, &member, n.expires)
     })
     .await
 }
