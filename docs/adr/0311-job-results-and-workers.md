@@ -23,6 +23,9 @@ HTML on the address its administration page is on, where the administrator's tok
 * **None are named by default.** A server started without them runs jobs as before but offers no downloads and leaves
   the results where they are; its log names the option. `job-server` adds the `--success` and `--failed` folders of its
   own command line.
+* **A definition's status page has an origin of its own.** It is sent with a `sandbox` content security policy, so its
+  scripts run but read neither the administration page's token nor anything else of the server's origin. The built-in
+  progress page has no scripts and needs none.
 
 ## Alternatives considered
 
@@ -37,3 +40,5 @@ HTML on the address its administration page is on, where the administrator's tok
   workers an administrator's token.
 * Organizations sharing one server share its result folders: an administrator of one can name a job folder of another.
   Give organizations that must not see each other's results a server each.
+* A status page that fetches from the server itself no longer can; images, styles and scripts it links still load, and
+  the page reloads itself with a `refresh` as the built-in one does.

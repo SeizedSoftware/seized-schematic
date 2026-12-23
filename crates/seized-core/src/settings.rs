@@ -3552,6 +3552,25 @@ impl SettingsRegistry {
                 "Global extra length (%)",
                 "Percent of each routed connection's length added to it",
             ),
+            // RTE-027 (ADR-0238).
+            def(
+                crate::route3d::BENDING_RADIUS_SETTING,
+                Layer::Project,
+                "3D routing",
+                Bool,
+                Value::Bool(false),
+                "Include minimum bending radius in length calculation",
+                "Each 90° bend shortens a connection as a quarter circle of its part's minimum bending radius does; connections whose part has none stay as they are",
+            ),
+            def(
+                crate::route3d::DIAGONAL_SETTING,
+                Layer::Project,
+                "3D routing",
+                Dec,
+                Value::Dec(0.0),
+                "Diagonal connection form from cross-section",
+                "Electrical connections of this cross-section (mm²) or more enter the routing path network diagonally instead of at right angles; 0: none do",
+            ),
             // P3D-048: STEP import into a macro project (ADR-0120).
             def(
                 crate::placement3d::IMPORT_DEFINITION_SETTING,

@@ -245,10 +245,11 @@ pub(crate) fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> Outcome {
                 .of_class(crate::function::CLASS)
                 .filter(|o| crate::routing3d::is_local(o))
             {
-                let pattern: BTreeSet<&str> = crate::routing3d::part_points(doc, item.id)
-                    .iter()
-                    .map(|p| p.text(pd::POINT_DESIGNATION_KEY))
-                    .collect();
+                let pattern: BTreeSet<&str> =
+                    crate::routing3d::part_points(doc, item.id, ctx.completion)
+                        .iter()
+                        .map(|p| p.text(pd::POINT_DESIGNATION_KEY))
+                        .collect();
                 // A placement whose part has no pattern keeps the points defined on it.
                 if !pattern.is_empty() {
                     gone.extend(

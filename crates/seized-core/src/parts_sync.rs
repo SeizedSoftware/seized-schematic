@@ -8,6 +8,7 @@
 
 use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
+use crate::part_data as pd;
 use crate::part_reference as pr;
 use crate::parts::{self, Part};
 use crate::value::Value;
@@ -114,9 +115,19 @@ pub fn to_project(
 ) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     let mut fresh: Vec<(String, String)> = Vec::new();
+    // P3D-035: the connection point patterns of the parts are brought up to date with them.
+    let mut patterns: Vec<ObjectId> = Vec::new();
     for (n, v) in wanted {
-        if parts::find(central, n, v).is_none() {
+        let Some(part) = parts::find(central, n, v) else {
             continue;
+        };
+        let name = part.text(pd::PATTERN_KEY);
+        if pd::pattern(central, name).is_some()
+            && let Some(old) = pd::pattern(project, name)
+            && !patterns.contains(&old.id)
+        {
+            patterns.push(old.id);
+            out.extend(crate::command::remove_subtree(project, old.id));
         }
         if let Some(old) = pr::stored(project, n, v) {
             // With everything under it: a grouped pin's virtual pins are grandchildren.
@@ -418,6 +429,50 @@ mod tests {
                 .iter()
                 .all(|o| o.parent.is_none_or(|x| p.doc.get(x).is_some()))
         );
+    }
+
+    #[test]
+    fn a_part_brings_its_connection_point_pattern_and_updating_renews_it() {
+        // P3D-035: the project's 3D placements read the pattern through the stored part.
+        let (mut c, root) = central();
+        let (a, ch) = parts::new_part(&c.doc, root, "A", "").unwrap();
+        c.commit("a", vec![ch]).unwrap();
+        let mut p = project();
+        store(&mut p, &c, "A");
+        let (pattern, ch) = pd::new_pattern(&c.doc, root);
+        c.commit("pattern", vec![ch]).unwrap();
+        let (_, ch) = pd::add_point(&c.doc, pattern, "A1");
+        c.commit("point", vec![ch]).unwrap();
+        c.commit(
+            "name",
+            vec![Change::set(
+                a,
+                pd::PATTERN_KEY,
+                Value::Text("New(1)".into()),
+            )],
+        )
+        .unwrap();
+        let update = |p: &mut Session, c: &Session| {
+            let ch = to_project(&p.doc, &c.doc, &[("A".into(), String::new())]).unwrap();
+            p.commit_system("update", ch).unwrap();
+        };
+        let designations = |p: &Session| {
+            assert_eq!(p.doc.of_class(pd::PATTERN_CLASS).count(), 1);
+            pd::pattern_designations(&p.doc, pr::stored(&p.doc, "A", "").unwrap())
+        };
+        update(&mut p, &c);
+        assert_eq!(designations(&p), ["A1"]);
+        let (_, ch) = pd::add_point(&c.doc, pattern, "A2");
+        c.commit("point", vec![ch]).unwrap();
+        update(&mut p, &c);
+        assert_eq!(designations(&p), ["A1", "A2"]);
+        // A project that lost its pattern, as those of earlier versions have none, gets it
+        // when the part is used again.
+        let held = pd::pattern(&p.doc, "New(1)").unwrap().id;
+        let ch = crate::command::remove_subtree(&p.doc, held);
+        p.commit_system("lost", ch).unwrap();
+        store(&mut p, &c, "A");
+        assert_eq!(designations(&p), ["A1", "A2"]);
     }
 
     #[test]

@@ -25,8 +25,11 @@ fn with_file(dir: &std::path::Path, file: std::path::PathBuf) -> Checked {
     h
 }
 
-/// Runs frames until the dialog has closed itself or shows an error.
+/// Runs frames until the reading started by the last click has ended: the dialog has closed
+/// itself, shows an error or asks what the objects are.
 fn wait(h: &mut Checked) {
+    // The frame after the click is the first to show the progress and its "Cancel".
+    h.step();
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while h.query_by_label("Cancel").is_some() {
         assert!(std::time::Instant::now() < end, "the import does not end");
