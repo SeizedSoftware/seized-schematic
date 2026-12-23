@@ -187,6 +187,16 @@ impl AppState {
         Ok(d)
     }
 
+    /// The model with `hash` placed at `at` and not highlighted.
+    pub(crate) fn placed3d(&mut self, hash: &str, at: Rigid) -> Result<Placed, String> {
+        Ok(Placed {
+            model: self.drawn3d(hash)?,
+            at,
+            color: ITEM_COLOR,
+            own_colors: true,
+        })
+    }
+
     /// Brings the 3D view's scene up to date with the open layout space's items: rebuilt
     /// only when a model, transform or selection changed.
     pub fn sync_view3d(&mut self) {

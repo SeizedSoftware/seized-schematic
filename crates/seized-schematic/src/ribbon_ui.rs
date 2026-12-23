@@ -959,7 +959,8 @@ impl SeizedSchematicApp {
             self.state.ribbon.find.clear();
         }
         let found = self.find_commands(&self.state.ribbon.find);
-        if found.is_empty() {
+        let items = self.state.find_harness_items(&self.state.ribbon.find);
+        if found.is_empty() && items.is_empty() {
             return;
         }
         // Enter runs the best match that can run now.
@@ -995,6 +996,20 @@ impl SeizedSchematicApp {
                                     .on_disabled_hover_text(self.tooltip(c));
                                 if r.clicked() {
                                     self.pending_found = Some(c.clone());
+                                    self.state.ribbon.find.clear();
+                                }
+                            }
+                            // HLIB-037: the parts and placed items holding the text.
+                            if !items.is_empty() {
+                                ui.separator();
+                                ui.weak(i.tr("Harness parts and items"));
+                            }
+                            for (label, item) in &items {
+                                if ui
+                                    .add(egui::Button::new(label.as_str()).frame(false))
+                                    .clicked()
+                                {
+                                    self.state.show_harness_item(item);
                                     self.state.ribbon.find.clear();
                                 }
                             }

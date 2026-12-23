@@ -1,0 +1,176 @@
+//! The harness library window through the application (spec HLIB-033, HLIB-034, HLIB-037,
+//! HPRT-001, HPRT-009).
+
+use super::*;
+use seized_core::harness_library::{self as hl, ItemType};
+use seized_core::harness_pins as pn;
+use seized_core::object::ObjectId;
+
+/// A library with its window open.
+fn library(s: &mut AppState, dir: &std::path::Path) {
+    s.create_harness_library(dir, "Lib", "").unwrap();
+    s.harness_window = Some(crate::harness_library_ui::LibraryWindow::default());
+}
+
+fn draft(s: &mut AppState, t: ItemType, number: &str, category: &str) -> ObjectId {
+    let data = seized_core::harness_part::NewItem {
+        number: number.into(),
+        category: category.into(),
+        ..Default::default()
+    };
+    s.create_harness_item(t, &data).unwrap()
+}
+
+fn part(s: &mut AppState, t: ItemType, number: &str, category: &str) -> ObjectId {
+    let id = draft(s, t, number, category);
+    assert!(s.save_harness_parts(&[id], true).unwrap().is_empty());
+    id
+}
+
+#[test]
+fn a_part_opens_in_a_tab_and_its_library_view_comes_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    let plug = part(s, ItemType::Connector, "PLUG-1", "Connectors");
+    part(s, ItemType::Connector, "SOCKET-1", "Connectors");
+    h.run_steps(3);
+    // The tree chooses a category, the list opens a part with a double click.
+    h.get_by_label("Connectors").click();
+    h.run_steps(3);
+    assert!(h.query_all_by_label("Under appraisal").next().is_some());
+    let row = h.get_by_label("PLUG-1").rect().center();
+    double_click_at(&mut h, row);
+    let w = h.state().state.harness_window.as_ref().unwrap();
+    assert_eq!(w.part, Some(plug));
+    assert_eq!(w.open, [plug]);
+    // HLIB-033: the library view's tab stays beside the part's.
+    h.get_by_label("Library view").click();
+    h.run_steps(3);
+    let w = h.state().state.harness_window.as_ref().unwrap();
+    assert_eq!((w.part, w.open.len()), (None, 1));
+    assert!(h.query_by_label("SOCKET-1").is_some());
+}
+
+#[test]
+fn the_search_field_finds_library_parts() {
+    // HLIB-037: the text is part of a free property's value.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    let id = part(s, ItemType::Connector, "PLUG-1", "Connectors");
+    let mut free =
+        crate::free_ui::new_row("Note", seized_core::harness_part_extras::FreeType::Text);
+    free.value = "watertight".into();
+    s.set_harness_free(id, &[free]).unwrap();
+    s.ribbon.find = "atertigh".into();
+    h.run_steps(3);
+    h.get_all_by_label("PLUG-1").last().unwrap().click();
+    h.run_steps(3);
+    let s = &h.state().state;
+    assert_eq!(s.harness_window.as_ref().unwrap().part, Some(id));
+    assert!(s.ribbon.find.is_empty());
+}
+
+#[test]
+fn a_connector_is_assigned_its_function_definitions_by_buttons() {
+    // HPRT-009 AC: four pins, the defaults assigned, one pin removed: saving is blocked
+    // until it is assigned again.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    let id = draft(s, ItemType::Connector, "PLUG-1", "Connectors");
+    for (n, x) in [("1", 0.0), ("2", 5.0), ("3", 10.0), ("4", 15.0)] {
+        s.harness_commit("pin", |d| {
+            pn::add_pin(d, id, n, [x, 0.0, 0.0], 1.0).map(|(_, c)| vec![c])
+        })
+        .unwrap();
+    }
+    s.open_harness_part(id).unwrap();
+    s.edit_harness_functions(id, |x| x.assign_defaults())
+        .unwrap();
+    let doc = s.library_doc().unwrap();
+    assert!(seized_core::harness_functions::unassigned(doc, id).is_empty());
+    let pin = pn::pins(doc, id)[3].id;
+    s.edit_harness_functions(id, |x| {
+        x.unassign(&[pin]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(s.save_harness_parts(&[id], true).unwrap().len(), 1);
+    s.harness_window.as_mut().unwrap().part_tab = crate::harness_library_ui::PartTab::Functions;
+    h.run_steps(3);
+    h.get_by_label("Assign default function definitions")
+        .click();
+    h.run_steps(3);
+    let s = &mut h.state_mut().state;
+    assert!(s.save_harness_parts(&[id], true).unwrap().is_empty());
+}
+
+#[test]
+fn categories_are_made_and_deleted_in_the_tree() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    part(s, ItemType::Connector, "PLUG-1", "Plugs");
+    // HLIB-034: a category with parts is not deleted, an empty one is.
+    assert!(s.delete_harness_category("Plugs").is_err());
+    s.add_harness_category(&[], "Spare", ItemType::Wire)
+        .unwrap();
+    h.run_steps(3);
+    h.get_by_label("Spare").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Delete category").click();
+    h.run_steps(3);
+    let s = &h.state().state;
+    let keys: Vec<String> = s
+        .harness_categories()
+        .iter()
+        .map(hl::Category::key)
+        .collect();
+    assert_eq!(keys, ["Plugs"]);
+}
+
+#[test]
+fn every_tab_of_every_kind_of_part_draws_with_named_fields() {
+    // `run` checks that no field is without a name for screen readers.
+    use crate::harness_library_ui::PartTab;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    library(s, tmp.path());
+    let mut made = Vec::new();
+    for t in ItemType::ALL {
+        let starters = match t {
+            ItemType::Wire => ("1 mm²", "2 mm"),
+            ItemType::PrefabricatedCable => ("1 m", ""),
+            ItemType::RibbonCable => ("20", "1"),
+            _ => ("", ""),
+        };
+        let data = seized_core::harness_part::NewItem {
+            number: format!("P-{}", t.key()),
+            category: t.label().into(),
+            starters: crate::harness_library_ui::starters(starters.0, starters.1, *t).unwrap(),
+            ..Default::default()
+        };
+        made.push(s.create_harness_item(*t, &data).unwrap());
+    }
+    for id in made {
+        for tab in [
+            PartTab::General,
+            PartTab::Specific,
+            PartTab::Functions,
+            PartTab::Additional,
+            PartTab::Master,
+        ] {
+            let w = h.state_mut().state.harness_window.as_mut().unwrap();
+            w.show_part(Some(id));
+            w.part_tab = tab;
+            h.run();
+        }
+    }
+}

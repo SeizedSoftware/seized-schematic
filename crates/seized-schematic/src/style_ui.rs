@@ -16,6 +16,7 @@ use seized_geom::view3d::Mesh;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 thread_local! {
     /// Decoded texture images by their embedded data's hash: decoding each frame would be
@@ -244,7 +245,7 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
             ui.strong(i.tr("Material"));
             egui::Grid::new("material_editor").show(ui, |ui| {
                 ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, egui::TextEdit::singleline(name));
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
                 ui.end_row();
                 rgb(ui, i.tr("Diffuse color"), &mut m.diffuse);
                 rgb(ui, i.tr("Ambient color"), &mut m.ambient);
@@ -277,7 +278,7 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
                 }
             }
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(texture_file).desired_width(160.0));
+                ui.add(text_field(texture_file, 160.0));
                 if ui.button(i.tr("Browse")).clicked() {
                     let path = std::path::PathBuf::from(texture_file.trim());
                     match std::fs::read(&path) {
@@ -370,7 +371,7 @@ pub fn editor(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut StylePanel, asks
             ui.strong(i.tr("Hatch"));
             ui.horizontal(|ui| {
                 ui.label(i.tr("Name"));
-                ui.add_enabled(*target == Target::New, egui::TextEdit::singleline(name));
+                ui.add_enabled(*target == Target::New, text_field(name, 180.0));
             });
             let mut on = h.outline.is_some();
             if ui.checkbox(&mut on, i.tr("Outline")).changed() {
