@@ -62,7 +62,7 @@ In the terminal strips navigator, **New terminals (devices)…** creates [unplac
 A pin belongs to the male end, the female end, or both. Reports can show the ends separately.
 
 <a id="draw-cable"></a>
-<!-- help: panel:Cables; Edit cable; #cable_type_chooser -->
+<!-- help: panel:Cables; Edit cable; #part_chooser -->
 ### Draw and edit a cable
 
 1. Choose {cmd:insert.cable} and draw the line across the connections.

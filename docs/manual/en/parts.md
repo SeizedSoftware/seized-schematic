@@ -52,7 +52,7 @@ A part can have variants with the same part number. For example, one enclosure c
 **Device selection…** offers only parts that suit the functions of the device. In the part selection you can filter, search and compare up to ten parts side by side.
 
 <a id="bill-of-materials"></a>
-<!-- help: panel:Bill of materials; #bom_chooser -->
+<!-- help: panel:Bill of materials -->
 ### Work with the bill of materials
 
 {cmd:data.parts} lists the parts of the whole project, by device or by part.

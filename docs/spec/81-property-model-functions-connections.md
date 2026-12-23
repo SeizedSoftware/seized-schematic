@@ -104,7 +104,7 @@ Every class exposes a flat set of named properties. The same keys are consumed b
 | `mounting_panel_identifying` | Mounting panel the device is placed on | text | - | - | computed |
 | `mounting_site_of_mounting_panel` | Mounting location of the panel the device is placed on | ml_text | - | - | computed |
 | `nominal_pressure_level` | Pressure rating of the line or device, such as PN 16 | text | - | - | - |
-| `number_of_connections_used_single_line_cables` | Number of conductors a single-line cable uses | integer | - | - | - |
+| `number_of_connections_used_single_line_cables` | Number of conductors a single-line cable uses | integer | - | - | computed |
 | `output_group` | Group reports sort or split their output by | text | - | - | - |
 | `overview_cross_reference` | Where the device appears on overview pages | text | - | - | computed |
 | `pipe_class` | Pipe class the line has to comply with | text | - | - | - |

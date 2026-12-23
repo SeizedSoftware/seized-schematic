@@ -31,12 +31,24 @@ On a page of the type **Schematic single-line** one line stands for a whole circ
 ### Draw a fluid schematic
 
 1. Create a page of the type **Fluid power schematic**.
-2. Place symbols from a fluid library. The program does not bring one: use the library of your company or of a manufacturer, or draw the symbols, see [symbol libraries](libraries.md). Lines connect by themselves, see [connections](connections.md).
+2. Place symbols from the delivered library `Fluid_Symbol`, or a finished circuit from the macros folder `Fluid power`. Lines connect by themselves, see [connections](connections.md).
 3. Enter the device tags, with the same circuit number for all devices of a circuit.
 4. If a part suits several trades, the program asks for the right one.
+5. {cmd:insert.cable} on a fluid page draws the line of a conduit, a piping or a hose line across the connections in it. The [filter](devices.md) **Hose lines** and its neighbours in the device navigator show only these.
+
+The basic project `Hydraulics` shows all this: device tags after ISO 1219-2, a power unit, two cylinders and configured hose lines.
+
+<a id="fluid-tags"></a>
+<!-- help: #fluid_dt_selection -->
+### Tag fluid devices after ISO 1219-2
+
+1. In the project settings, turn on **Use trade identifier as identifier (media code)**. A new valve on a hydraulics page then gets a tag such as `H1.3`: media code, circuit number and item number.
+2. In the properties of a device, **Select DT…** shows the circuits and items in use. Choose the number of an item, or click **Next** at a circuit for its next free one.
+3. {cmd:tools.numbering} has a table for fluid devices: a start value and an increment for the items of each circuit.
+4. {cmd:edit.edit_in_table} can show media code, circuit and item number in columns of their own.
 
 <a id="hoses"></a>
-<!-- help: Configure hose lines; Edit hose line; Hose line configurator; Format type code; Select manufacturer; Select fitting -->
+<!-- help: Configure hose lines; Edit hose line; Hose line configurator; Format type code; Select manufacturer; Select fitting; #hose_format_element; #hose_free_properties -->
 ### Configure hose lines
 
 1. Select hoses, or nothing for all, and choose {cmd:data.configure_hose_lines}.
@@ -65,6 +77,30 @@ On a page of the type **Schematic single-line** one line stands for a whole circ
 1. Create a page of the type **Schematic single-line** and place symbols from the delivered library `IEC_single_line`.
 2. Give a symbol the tag of an existing device. Both representations are then the same device.
 3. {cmd:edit.swap_representation} exchanges a symbol for its counterpart. {cmd:data.sync_representations} makes the data equal.
+
+The page decides which form a symbol gets: the insert center and the symbol selection take the single-line one here, and the multi-line one on multi-line pages. To take the other one all the same, choose the tile beside it.
+
+A single-line terminal stands for one terminal or for the whole strip: see **Stands for** in its properties.
+
+<a id="single-line-connections"></a>
+<!-- help: #interconnect_insulation -->
+### Say what a single line contains
+
+1. Place a {cmd:insert.connection_definition_point} on the line and open its properties.
+2. On the tab **Interconnect devices**, mark connection points of the device on the left and of the one on the right, and click **Generate connections**. Each pair is a multi-line connection with its own designation and colour.
+3. Enter a **Cable DT** and choose the **Cable type** to put them into a cable. The dialog says how many conductors are free.
+
+{cmd:data.interconnect_devices} does the same between any two devices, without a line. The context menu of a connection point has **Generate wire jumper**, **Add insulation…** for a wire that ends unconnected, and **Connection point logic…**. For a terminal strip you choose whether internal, external or both sides are listed.
+
+<a id="bundles"></a>
+<!-- help: Bundle connection point -->
+### Draw connections as a bundle
+
+1. Place a {cmd:insert.bundle_connection_point} where connections come together, and another where they part. The thick line between them is the bundle.
+2. Double-click a point and enter the **Designation** of the connection. Each one occurs twice: where the connection enters and where it leaves. With several points selected, the fields you change go to all of them.
+3. {cmd:edit.overwrite_bundle_points} replaces the designations by the colours or numbers of the selected cable's connections.
+
+A bundle that ends at an [interruption point](connections.md#interruption) goes on at its partner. The line there becomes thick when the connections are updated.
 
 <a id="sequence"></a>
 ### Draw operational sequences
