@@ -460,6 +460,7 @@ mod tests {
                 seized_core::page::pages(doc, &s.page_structure).len(),
                 sample.pages.len()
             );
+            s.update_connections(true).unwrap();
             s.run_check("Default", true).unwrap();
             let messages: Vec<String> = s
                 .session()
