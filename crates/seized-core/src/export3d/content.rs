@@ -199,7 +199,7 @@ pub(crate) fn auxiliary(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<
             .children(surface.id)
             .filter(|o| o.class == c3::LOCKED_CLASS)
         {
-            let Some([x, y, dx, dy]) = dr::rect(a) else {
+            let Some([x, y, dx, dy]) = c3::rect(a) else {
                 continue;
             };
             let name = if a.get(dr::RESTRICTED_KEY).is_some() {

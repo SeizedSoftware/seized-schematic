@@ -82,6 +82,8 @@ pub enum DisplayPart {
 pub enum Tab {
     #[default]
     Function,
+    /// A 3D item's placement (P3D-045).
+    Placement3d,
     SymbolData,
     Display,
     Format,
@@ -292,7 +294,11 @@ impl AppState {
         self.dialog = Some(crate::state::Dialog::Component(Box::new(ComponentDialog {
             id,
             subject: Subject::of(o),
-            tab: Tab::Function,
+            tab: if seized_core::placement3d::is_item(o) {
+                Tab::Placement3d
+            } else {
+                Tab::Function
+            },
             displayed,
             designations,
             descriptions,
@@ -1466,6 +1472,14 @@ impl AppState {
             filled.sort();
             keys.extend(filled);
         }
+        // P3D-045: what the placement tab shows is held here whatever the configuration.
+        if seized_core::placement3d::is_item(o) {
+            for k in crate::devices3d_ui::PLACEMENT_TAB_KEYS {
+                if o.get(k).is_some() && !keys.iter().any(|x| x == k) {
+                    keys.push(k.to_string());
+                }
+            }
+        }
         keys.into_iter()
             .map(|k| {
                 let text = cell_text(o.get(&k), &self.lang);
@@ -2211,6 +2225,48 @@ pub(crate) fn dt_rows(
     ui.end_row();
 }
 
+/// The function definition, with its selection (FUN-010).
+fn definition_row(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut ComponentDialog,
+    symbol: Option<&SymbolRef>,
+) {
+    let def = seized_core::function_definitions::library().get(&d.definition);
+    let l = ui.label(i.tr("Function definition"));
+    ui.horizontal(|ui| {
+        ui.label(def.map_or("?", |d| d.name()));
+        if ui
+            .button("…")
+            .labelled_by(l.id)
+            .on_hover_text(i.tr("Choose the function definition"))
+            .clicked()
+        {
+            // FUN-010: no definition with fewer points than the symbol.
+            let min_points = symbol.and_then(|r| {
+                let doc = &state.session()?.doc;
+                seized_core::component::symbol(doc, &r.library, r.number).map(|s| s.point_count())
+            });
+            d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
+                choosing: true,
+                offer: crate::function_definitions_ui::Offer {
+                    min_points,
+                    point_type: def.and_then(seized_core::plc::point_type),
+                    ..Default::default()
+                },
+                keep_logic: d.keep_logic,
+                selected: seized_core::function_definitions::library()
+                    .definitions
+                    .iter()
+                    .position(|x| x.key == d.definition),
+                ..Default::default()
+            });
+        }
+    });
+    ui.end_row();
+}
+
 /// Show the dialog; true when it closes.
 pub fn dialog_ui(
     state: &mut AppState,
@@ -2219,13 +2275,14 @@ pub fn dialog_ui(
     d: &mut ComponentDialog,
 ) -> bool {
     // What the frame shows of the function, read once; the document is not held.
-    let Some((symbol, ctx, blocks_now, defaults)) = state.session().and_then(|s| {
+    let Some((symbol, ctx, blocks_now, defaults, placement)) = state.session().and_then(|s| {
         let o = s.doc.get(d.id)?;
         Some((
             SymbolRef::of(o),
             seized_core::boxes::context(&s.doc, o, &state.completion()),
             device_tag::blocks_of(o),
             Function(o).default_logic(),
+            seized_core::placement3d::is_item(o),
         ))
     }) else {
         return true;
@@ -2240,6 +2297,9 @@ pub fn dialog_ui(
     }
     .to_string();
     ui.horizontal(|ui| {
+        if placement {
+            ui.selectable_value(&mut d.tab, Tab::Placement3d, i.tr("Part placement (3D)"));
+        }
         ui.selectable_value(&mut d.tab, Tab::Function, i.tr(&category));
         // GED-080: a placement has no symbol and one part, on its main tab; a mounting
         // panel's parts are its main function's.
@@ -2388,6 +2448,15 @@ pub fn dialog_ui(
         }
         Tab::Function if d.subject == Subject::MountingPanel => {
             crate::placement_ui::panel_tab(state, ui, i, d, &ctx, &blocks_now);
+        }
+        Tab::Placement3d => {
+            egui::Grid::new("placement3d")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    dt_rows(state, ui, i, d, &ctx, &blocks_now);
+                    definition_row(state, ui, i, d, symbol.as_ref());
+                });
+            crate::devices3d_ui::placement_tab(state, ui, i, d);
         }
         Tab::Function => {
             egui::Grid::new("component_function")
@@ -2627,38 +2696,7 @@ pub fn dialog_ui(
                         }
                     });
                     ui.end_row();
-                    let l = ui.label(i.tr("Function definition"));
-                    ui.horizontal(|ui| {
-                        ui.label(def.map_or("?", |d| d.name()));
-                        if ui
-                            .button("…")
-                            .labelled_by(l.id)
-                            .on_hover_text(i.tr("Choose the function definition"))
-                            .clicked()
-                        {
-                            // FUN-010: no definition with fewer points than the symbol.
-                            let min_points = symbol.as_ref().and_then(|r| {
-                                let doc = &state.session()?.doc;
-                                seized_core::component::symbol(doc, &r.library, r.number)
-                                    .map(|s| s.point_count())
-                            });
-                            d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
-                                choosing: true,
-                                offer: crate::function_definitions_ui::Offer {
-                                    min_points,
-                                    point_type: def.and_then(seized_core::plc::point_type),
-                                    ..Default::default()
-                                },
-                                keep_logic: d.keep_logic,
-                                selected: seized_core::function_definitions::library()
-                                    .definitions
-                                    .iter()
-                                    .position(|x| x.key == d.definition),
-                                ..Default::default()
-                            });
-                        }
-                    });
-                    ui.end_row();
+                    definition_row(state, ui, i, d, symbol.as_ref());
                     ui.label(i.tr("Number of connection points"));
                     ui.label(d.logic.len().to_string());
                     ui.end_row();

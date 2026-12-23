@@ -301,8 +301,12 @@ impl AppState {
                 let tag = devices[k].0.clone();
                 let run: Vec<&(String, ObjectId, (f64, f64, f64))> =
                     devices[k..].iter().take_while(|d| d.0 == tag).collect();
-                let height = run.iter().map(|d| d.2.1).fold(0.0, f64::max);
                 let ids: Vec<ObjectId> = run.iter().map(|d| d.1).collect();
+                // A part's 3D macro can be drawn larger than the part's dimensions say.
+                let bodies = self.device_bodies(&ids);
+                let sizes = run.iter().map(|d| bodies.get(&d.1).map_or(d.2, |b| b.size));
+                let (width, height) =
+                    sizes.fold((0.0, 0.0), |(w, h): (f64, f64), s| (w + s.0, h.max(s.1)));
                 // The run centred across the rail.
                 self.place_devices_3d(
                     surface,
@@ -311,7 +315,7 @@ impl AppState {
                     &Default::default(),
                     (0.0, 0.0, 0.0),
                 )?;
-                x += run.iter().map(|d| d.2.0).sum::<f64>() + l.spacing;
+                x += width + l.spacing;
                 k += run.len();
             }
         }

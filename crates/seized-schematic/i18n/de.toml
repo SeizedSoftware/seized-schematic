@@ -9065,6 +9065,17 @@
 "The 3D grid's lines on the mounting surface placed on or activated" = "Die Linien des 3D-Rasters auf der Montagefläche, auf der platziert wird oder die aktiviert ist"
 "Up to five grid sizes in mm, separated by semicolons, offered above the 3D view" = "Bis zu fünf Rasterweiten in mm, durch Semikolons getrennt, über der 3D-Ansicht angeboten"
 
+# Colours of the 3D view, part placement (3D), New device in the 3D mounting layout (T14.8)
+"Collision colour" = "Kollisionsfarbe"
+"Items that would collide" = "Objekte, die kollidieren würden"
+"Active mounting surface colour" = "Farbe der aktiven Montagefläche"
+"The outline of the mounting surface placed on" = "Der Umriss der Montagefläche, auf der platziert wird"
+"Part placement (3D)" = "Artikelplatzierung (3D)"
+"Used drilling pattern" = "Verwendetes Bohrbild"
+"Those of the part" = "Die des Artikels"
+"Immovably attached to superior item" = "Unverrückbar am übergeordneten Objekt befestigt"
+"Choose a part and place its device with the next click" = "Einen Artikel wählen und sein Gerät mit dem nächsten Klick platzieren"
+
 # Connection points and routing paths in the 3D view (T14.9)
 "Length (automatic)" = "Länge (automatisch)"
 "Connection point columns" = "Spalten der Anschlüsse"
