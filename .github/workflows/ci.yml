@@ -98,6 +98,13 @@ jobs:
       # Every test binary runs: a failure in one must not hide those after it on a system that
       # is not tested on every pull request.
       - run: cargo test --workspace --no-fail-fast
+      # SYS-013: the PLC exchange files against the published AutomationML schema (ADR-0268).
+      # Ignored elsewhere, as not every machine has xmllint.
+      - name: PLC files are valid AutomationML
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y libxml2-utils
+          cargo test -p seized-io --lib plc_aml -- --ignored
       # Ignored elsewhere, as not every machine allows loopback sockets (ADR-0194).
       - name: Servers over loopback sockets
         run: cargo test --workspace loopback -- --ignored

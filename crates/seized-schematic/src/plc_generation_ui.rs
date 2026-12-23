@@ -8,6 +8,7 @@ use std::path::Path;
 
 use eframe::egui;
 use seized_core::function::Representation;
+use seized_core::identifier::Block;
 use seized_core::object::ObjectId;
 use seized_core::plc_generation::{self as pg, Kind, Message, Status};
 use seized_core::value::Value;
@@ -28,7 +29,8 @@ pub struct Row {
     pub file: String,
     pub status: Status,
     pub messages: Vec<Message>,
-    /// The calculated first page per representation type (in [`KINDS`] order).
+    /// The first page per representation type (in [`Kind::ALL`] order): where the device is
+    /// placed already, else the calculated one.
     pub pages: [String; 4],
     /// The values of the variable columns (PLC-051), by variable name; empty ones unset.
     pub values: BTreeMap<String, String>,
@@ -36,15 +38,25 @@ pub struct Row {
     pub wiring: BTreeMap<String, String>,
 }
 
+/// A start page (PLC-055): its structure identifiers and its name.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StartPage {
+    pub structure: Vec<(Block, String)>,
+    pub name: String,
+}
+
 /// The Generate PLC schematic dialog (PLC-054).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GenerateDialog {
     pub rows: Vec<Row>,
     pub selected: Vec<usize>,
-    /// Generate single-line, multi-line, overviews (in [`KINDS`] order).
+    /// Generate single-line, multi-line, overviews (in [`Kind::ALL`] order).
     pub wanted: [bool; 4],
-    /// The first page's name per representation type (PLC-055).
-    pub start: [String; 4],
+    /// The first page per representation type (PLC-055).
+    pub start: [StartPage; 4],
+    /// The start page whose full name is being edited, by its index in `start`, with the
+    /// name as edited so far.
+    pub editing_start: Option<(usize, StartPage)>,
     /// The messages of the selected rows are shown (PLC-055).
     pub show_messages: bool,
     /// The variable columns (PLC-051): the variable names of the macros' placeholder
@@ -62,7 +74,10 @@ pub struct GenerateDialog {
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Configuration {
     pub wanted: [bool; 4],
+    /// The start pages' names, and their structure identifiers by block key.
     pub start: [String; 4],
+    #[serde(default)]
+    pub structure: [BTreeMap<String, String>; 4],
     #[serde(default)]
     pub variables: Vec<String>,
     #[serde(default)]
@@ -180,7 +195,14 @@ impl GenerateDialog {
     pub fn configuration(&self) -> Configuration {
         Configuration {
             wanted: self.wanted,
-            start: self.start.clone(),
+            start: self.start.each_ref().map(|p| p.name.clone()),
+            structure: self.start.each_ref().map(|p| {
+                p.structure
+                    .iter()
+                    .filter(|(_, v)| !v.trim().is_empty())
+                    .map(|(b, v)| (b.key().to_string(), v.clone()))
+                    .collect()
+            }),
             variables: self.variables.clone(),
             interruption: self.interruption.clone(),
             rows: self
@@ -256,8 +278,24 @@ impl AppState {
         pg::devices(doc, &ids, &c)
     }
 
-    /// A row for device `card`: its DT, function text and its part's macro (PLC-050).
-    fn plc_generation_row(&self, card: ObjectId, wanted: &[Kind]) -> Option<Row> {
+    /// The project's pages in their order, for [`Self::plc_generation_row`].
+    fn page_ids(&self) -> Vec<ObjectId> {
+        self.session().map_or_else(Vec::new, |s| {
+            seized_core::page::pages(&s.doc, &self.page_structure)
+                .iter()
+                .map(|p| p.id())
+                .collect()
+        })
+    }
+
+    /// A row for device `card`: its DT, function text and its part's macro (PLC-050), the
+    /// first of the project's `pages` it is on and the wiring macros its points have.
+    fn plc_generation_row(
+        &self,
+        card: ObjectId,
+        wanted: &[Kind],
+        pages: &[ObjectId],
+    ) -> Option<Row> {
         let doc = &self.session()?.doc;
         let c = self.completion();
         let o = doc.get(card)?;
@@ -278,9 +316,17 @@ impl AppState {
             file,
             status: Status::Red,
             messages: Vec::new(),
-            pages: Default::default(),
+            pages: pg::placed_pages(doc, card, pages, &c).map(|p| {
+                p.and_then(|p| doc.get(p)).map_or_else(String::new, |p| {
+                    seized_core::page::PageRef(p).full_name(&self.page_structure)
+                })
+            }),
             values: BTreeMap::new(),
-            wiring: BTreeMap::new(),
+            wiring: pg::placed_wiring(doc, card, &c, |name| {
+                let file =
+                    macro_file::path_of(&self.macros_dir, name, seized_core::macros::Kind::Window);
+                (!name.trim().is_empty() && file.is_file()).then(|| file.display().to_string())
+            }),
         };
         refresh(&mut row, wanted);
         Some(row)
@@ -304,19 +350,24 @@ impl AppState {
     /// type starting at "1", the macros' variables as columns.
     pub fn plc_generation_dialog(&self, devices: Vec<ObjectId>) -> GenerateDialog {
         let wanted = [Kind::MultiLine];
+        let pages = self.page_ids();
         let rows = devices
             .into_iter()
-            .filter_map(|d| self.plc_generation_row(d, &wanted))
+            .filter_map(|d| self.plc_generation_row(d, &wanted, &pages))
             .collect();
         let mut d = GenerateDialog {
             rows,
             selected: Vec::new(),
             wanted: [false, true, false, false],
-            start: ["1".into(), "1".into(), "1".into(), "1".into()],
+            start: std::array::from_fn(|_| StartPage {
+                structure: self.structure_of(None),
+                name: "1".into(),
+            }),
+            editing_start: None,
             show_messages: false,
             variables: Vec::new(),
             value_set: String::new(),
-            interruption: String::new(),
+            interruption: self.settings.text(pg::INTERRUPTION_SETTING),
             error: None,
         };
         d.add_variables();
@@ -361,7 +412,12 @@ impl AppState {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let c: Configuration = toml::from_str(&text).map_err(|e| e.to_string())?;
         d.wanted = c.wanted;
-        d.start = c.start;
+        for ((page, name), values) in d.start.iter_mut().zip(c.start).zip(c.structure) {
+            page.name = name;
+            for (block, v) in &mut page.structure {
+                *v = values.get(block.key()).cloned().unwrap_or_default();
+            }
+        }
         d.interruption = c.interruption;
         for v in c.variables {
             if !d.variables.contains(&v) {
@@ -369,11 +425,12 @@ impl AppState {
             }
         }
         let wanted = d.wanted();
+        let pages = self.page_ids();
         let mut missing = 0;
         for saved in c.rows {
             let k = match d.rows.iter().position(|r| r.card == saved.card) {
                 Some(k) => k,
-                None => match self.plc_generation_row(saved.card, &wanted) {
+                None => match self.plc_generation_row(saved.card, &wanted, &pages) {
                     Some(r) => {
                         d.rows.push(r);
                         d.rows.len() - 1
@@ -397,9 +454,10 @@ impl AppState {
     /// New (PLC-054): the devices of the current selection added to the dialog's rows.
     pub fn add_plc_generation_devices(&self, d: &mut GenerateDialog) {
         let wanted = d.wanted();
+        let pages = self.page_ids();
         for card in self.plc_generation_devices() {
             if d.rows.iter().all(|r| r.card != card)
-                && let Some(r) = self.plc_generation_row(card, &wanted)
+                && let Some(r) = self.plc_generation_row(card, &wanted, &pages)
             {
                 d.rows.push(r);
             }
@@ -408,18 +466,50 @@ impl AppState {
 
     /// Calculate pages (PLC-055): each row's first page per type, counted on from the
     /// start pages, a page per device as a first estimate.
-    pub fn calculate_plc_pages(d: &mut GenerateDialog) {
-        for (k, start) in d.start.clone().iter().enumerate() {
-            let mut name = start.trim().to_string();
+    pub fn calculate_plc_pages(&self, d: &mut GenerateDialog) -> Result<(), String> {
+        for (k, start) in d.start.iter().enumerate() {
+            let mut name = start.name.trim().to_string();
             for r in d.rows.iter_mut() {
                 if !d.wanted[k] || r.status == Status::Red || name.is_empty() {
                     r.pages[k].clear();
                     continue;
                 }
-                r.pages[k] = name.clone();
+                r.pages[k] =
+                    seized_core::page::full_name_for(&name, &start.structure, &self.page_structure)
+                        .map_err(|e| e.to_string())?;
                 name = next_name(&name);
             }
         }
+        Ok(())
+    }
+
+    /// Properties (global) of row `k`'s device (PLC-054). The generation dialog waits behind
+    /// the properties and comes back, its table kept, when they close.
+    fn edit_plc_generation_device(&mut self, d: &GenerateDialog, k: usize) {
+        let Some(row) = d.rows.get(k) else {
+            return;
+        };
+        self.open_properties(row.card, true);
+        if self.dialog.is_some() {
+            self.waiting_dialog = Some(Box::new(Dialog::GeneratePlc(d.clone())));
+        }
+    }
+
+    /// The rows of `d` with the device tags and function texts the project has now, those of
+    /// deleted devices gone.
+    pub fn resume_plc_generation(&self, d: &mut GenerateDialog) {
+        let wanted = d.wanted();
+        let pages = self.page_ids();
+        d.selected.clear();
+        d.rows.retain_mut(|r| {
+            let Some(now) = self.plc_generation_row(r.card, &wanted, &pages) else {
+                return false;
+            };
+            r.dt = now.dt;
+            r.function_text = now.function_text;
+            refresh(r, &wanted);
+            true
+        });
     }
 
     /// Generates the schematic of the dialog's rows (PLC-050…053, ADR-0099): for each
@@ -455,14 +545,15 @@ impl AppState {
                 continue;
             }
             self.give_up_generated_pages(&cards, *kind)?;
-            let mut name = d.start[k].trim().to_string();
-            if name.is_empty() {
+            let mut next = d.start[k].clone();
+            next.name = next.name.trim().to_string();
+            if next.name.is_empty() {
                 return Err("Enter the start page".into());
             }
             let mut page: Option<ObjectId> = None;
             let mut layout = pg::Layout::new((420.0, 297.0), true);
             if *kind == Kind::Rack {
-                self.generate_racks(d, &mut name, &mut out)?;
+                self.generate_racks(d, &mut next, &mut out)?;
                 continue;
             }
             for r in &d.rows {
@@ -486,7 +577,7 @@ impl AppState {
                     letter,
                     &mut page,
                     &mut layout,
-                    &mut name,
+                    &mut next,
                     &mut out,
                 )?;
             }
@@ -500,7 +591,7 @@ impl AppState {
     fn generate_racks(
         &mut self,
         d: &GenerateDialog,
-        name: &mut String,
+        next: &mut StartPage,
         out: &mut Generated,
     ) -> Result<(), String> {
         let racks: Vec<seized_core::plc::Rack> = {
@@ -562,7 +653,7 @@ impl AppState {
                     letter,
                     &mut page,
                     &mut layout,
-                    name,
+                    next,
                     out,
                 )?;
                 if full && let (Some(p), Some(f)) = (page, interruption) {
@@ -648,17 +739,9 @@ impl AppState {
                 .filter_map(|p| doc.get(*p))
                 .filter(|p| !p.text(pg::WIRING_KEY).is_empty())
                 .map(|p| {
-                    let kept: Vec<String> = pg::wiring_of(p)
-                        .into_iter()
-                        .filter(|(c, _)| !cards.iter().any(|d| d.to_string() == *c))
-                        .map(|(c, i)| format!("{c} {i}"))
-                        .collect();
-                    seized_core::command::Change::SetProp {
-                        id: p.id,
-                        key: pg::WIRING_KEY.into(),
-                        slot: 0,
-                        value: (!kept.is_empty()).then(|| Value::Text(kept.join("\n"))),
-                    }
+                    let mut kept = pg::wiring_of(p);
+                    kept.retain(|w| !cards.iter().any(|d| d.to_string() == w.card));
+                    pg::set_wiring(p.id, &kept)
                 })
                 .collect()
         };
@@ -681,19 +764,20 @@ impl AppState {
         Ok(())
     }
 
-    /// A new page `name` (or the next free name after it) for `rep`, flagged generated;
-    /// `name` moves on past it.
+    /// A new page `next` (or the next free name after it) for `kind`, flagged generated;
+    /// `next` moves on past it.
     fn new_generated_page(
         &mut self,
-        name: &mut String,
+        next: &mut StartPage,
         kind: Kind,
         page_type: seized_core::PageType,
     ) -> Result<ObjectId, String> {
         let mut last = String::new();
         for _ in 0..10_000 {
-            match self.create_page(name, page_type, "", "", "") {
+            let made = self.create_page_in(&next.name, page_type, "", &next.structure);
+            next.name = next_name(&next.name);
+            match made {
                 Ok(id) => {
-                    *name = next_name(name);
                     let p = self.project.as_mut().ok_or("no project is open")?;
                     p.session
                         .commit(
@@ -707,10 +791,7 @@ impl AppState {
                         .map_err(|e| e.to_string())?;
                     return Ok(id);
                 }
-                Err(e) => {
-                    last = e;
-                    *name = next_name(name);
-                }
+                Err(e) => last = e,
             }
         }
         Err(last)
@@ -728,7 +809,7 @@ impl AppState {
         letter: char,
         page: &mut Option<ObjectId>,
         layout: &mut pg::Layout,
-        name: &mut String,
+        next: &mut StartPage,
         out: &mut Generated,
     ) -> Result<(), String> {
         let rep = kind.representation();
@@ -792,7 +873,7 @@ impl AppState {
             let at = match (*page, (*page).and_then(|_| layout.place(extent))) {
                 (Some(p), Some(at)) => (p, at),
                 _ => {
-                    let p = self.new_generated_page(name, kind, page_type)?;
+                    let p = self.new_generated_page(next, kind, page_type)?;
                     out.pages.push(p);
                     let doc = &self.session().ok_or("no project is open")?.doc;
                     let pr = seized_core::page::PageRef(doc.get(p).ok_or("the page is gone")?);
@@ -898,11 +979,7 @@ impl AppState {
                     });
                 point.and_then(|o| {
                     let page = o.parent?;
-                    let grid = seized_core::page::PageRef(doc.get(page)?).grid_mm();
-                    let at = match seized_core::connection::object_points(doc, o).first() {
-                        Some(p) => pg::wiring_handle(p.at, p.direction, grid),
-                        None => seized_core::component::insertion_point(o)?,
-                    };
+                    let at = pg::wiring_spots(doc, o, doc.get(page)?).pop()?;
                     Some((page, at))
                 })
             };
@@ -939,15 +1016,21 @@ impl AppState {
                     .map(|o| o.text(seized_core::macros::INSTANCE_KEY).to_string())
                     .unwrap_or_default();
                 let p = doc.get(page).ok_or("the page is gone")?;
-                (!instance.is_empty()).then(|| pg::with_wiring(p, r.card, &instance))
+                (!instance.is_empty()).then(|| {
+                    let mut all = pg::wiring_of(p);
+                    all.push(pg::Wiring {
+                        card: r.card.to_string(),
+                        instance,
+                        point: designation.trim().to_string(),
+                        file: file.clone(),
+                    });
+                    pg::set_wiring(page, &all)
+                })
             };
-            if let Some(v) = record {
+            if let Some(change) = record {
                 let p = self.project.as_mut().ok_or("no project is open")?;
                 p.session
-                    .commit_system(
-                        "plc",
-                        vec![seized_core::command::Change::set(page, pg::WIRING_KEY, v)],
-                    )
+                    .commit_system("plc", vec![change])
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -991,6 +1074,51 @@ fn status_label(s: Status) -> (&'static str, egui::Color32) {
     }
 }
 
+/// The full page name of a start page (PLC-055): its structure identifiers, chosen among the
+/// project's or typed, and its name.
+fn start_page_window(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut GenerateDialog) {
+    let Some((k, mut page)) = d.editing_start.take() else {
+        return;
+    };
+    let mut done = None;
+    egui::Window::new(i.tr("Start page"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            let syntax = state.page_structure.syntax.clone();
+            if let Some(block) = crate::app::structure_editor(
+                ui,
+                i,
+                &mut page.structure,
+                &syntax,
+                &mut state.picked_identifier,
+            ) {
+                state.identifier_picker = Some(crate::filter_ui::IdentifierPicker::new(block));
+            }
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Page name"));
+                ui.text_edit_singleline(&mut page.name).labelled_by(l.id);
+            });
+            let full = seized_core::page::full_name_for(
+                &page.name,
+                &page.structure,
+                &state.page_structure,
+            );
+            match &full {
+                Ok(name) => ui.weak(format!("{}: {name}", i.tr("Full page name"))),
+                Err(e) => ui.colored_label(ui.visuals().error_fg_color, e.to_string()),
+            };
+            ui.separator();
+            done = crate::app::ok_cancel(ui, i, "OK").filter(|ok| !ok || full.is_ok());
+        });
+    match done {
+        Some(true) => d.start[k] = page,
+        Some(false) => {}
+        None => d.editing_start = Some((k, page)),
+    }
+}
+
 /// The dialog; returns true when it closes.
 pub fn generate_ui(
     state: &mut AppState,
@@ -1018,13 +1146,22 @@ pub fn generate_ui(
             d.selected.clear();
         }
         if ui.button(i.tr("Calculate pages")).clicked() {
-            AppState::calculate_plc_pages(d);
+            d.error = state.calculate_plc_pages(d).err();
         }
         if ui
             .add_enabled(any, egui::Button::new(i.tr("Show messages")))
             .clicked()
         {
             d.show_messages = true;
+        }
+        if ui
+            .add_enabled(
+                d.selected.len() == 1,
+                egui::Button::new(i.tr("Properties (global)")),
+            )
+            .clicked()
+        {
+            state.edit_plc_generation_device(d, d.selected[0]);
         }
         if ui.button(i.tr("Clean up variables")).clicked() {
             d.clean_up_variables();
@@ -1103,9 +1240,17 @@ pub fn generate_ui(
             let l = ui.label(i.tr(label));
             ui.add_enabled(
                 d.wanted[k],
-                egui::TextEdit::singleline(&mut d.start[k]).desired_width(80.0),
+                egui::TextEdit::singleline(&mut d.start[k].name).desired_width(60.0),
             )
             .labelled_by(l.id);
+            // PLC-055: the structure identifiers too.
+            if ui
+                .add_enabled(d.wanted[k], egui::Button::new("…"))
+                .on_hover_text(format!("{}: {}", i.tr(label), i.tr("Full page name")))
+                .clicked()
+            {
+                d.editing_start = Some((k, d.start[k].clone()));
+            }
         }
     });
     // PLC-051: the rack overviews' interruption macro.
@@ -1266,6 +1411,11 @@ pub fn generate_ui(
         });
     }
     crate::backstage::show_error(ui, &d.error);
+    if d.editing_start.is_some() {
+        // Its Enter and Escape are not this dialog's.
+        start_page_window(state, ui.ctx(), i, d);
+        return false;
+    }
     match crate::app::ok_cancel(ui, i, "Generate") {
         Some(true) => match state.generate_plc_schematic(d) {
             Ok(g) => {
@@ -1468,7 +1618,20 @@ mod tests {
         assert_eq!(d.rows[2].messages.len(), 1);
         assert!(d.rows[2].messages[0].object.ends_with("A3"));
         assert!(d.rows[2].messages[0].text.contains("Multi-line"));
-        d.start[1] = "10".into();
+        d.start[1].name = "10".into();
+        // PLC-055: the start page's structure identifiers.
+        let function = |p: &mut StartPage| {
+            p.structure
+                .iter_mut()
+                .find(|(b, _)| *b == Block::FunctionDesignation)
+                .unwrap()
+                .1 = "G1".into()
+        };
+        function(&mut d.start[1]);
+        s.calculate_plc_pages(&mut d).unwrap();
+        assert_eq!(d.rows[0].pages[1], "=G1/10");
+        assert_eq!(d.rows[1].pages[1], "=G1/11");
+        assert_eq!(d.rows[2].pages[1], "", "red rows get no page");
         // PLC-051: the macro's variable is a column; A1 gets a value, A2 none.
         d.add_variables();
         assert_eq!(d.variables, ["Slot"]);
@@ -1478,7 +1641,7 @@ mod tests {
             .insert("1".into(), dir.join("Wire.sschwm").display().to_string());
         // PLC-050: the I/O overviews too, after the multi-line pages.
         d.wanted[2] = true;
-        d.start[2] = "50".into();
+        d.start[2].name = "50".into();
         let wanted = d.wanted();
         for r in &mut d.rows {
             refresh(r, &wanted);
@@ -1512,6 +1675,15 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["10", "11", "12", "50"]);
+        for (p, function) in g.pages.iter().zip(["G1", "G1", "G1", ""]) {
+            let page = doc.get(*p).unwrap();
+            assert_eq!(page.text(Block::FunctionDesignation.key()), function);
+        }
+        // PLC-050, PLC-054: a fresh dialog has the pages and the wiring macro back.
+        let fresh = s.plc_generation_dialog(cards.clone());
+        assert_eq!(fresh.rows[0].pages, ["", "=G1/10", "/50", ""]);
+        assert_eq!(fresh.rows[0].wiring, d.rows[0].wiring);
+        assert!(fresh.rows[1].wiring.is_empty());
         // PLC-051: A1's value went through the placeholder onto its own (paired) box.
         let text = |id: ObjectId| {
             doc.get(id)
@@ -1540,10 +1712,10 @@ mod tests {
         assert_eq!(wired.len(), 1);
         let records = pg::wiring_of(doc.get(*wired[0]).unwrap());
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].0, cards[0].to_string());
+        assert_eq!(records[0].card, cards[0].to_string());
         assert!(doc.children(*wired[0]).any(|o| {
             o.class == seized_core::props::class::GRAPHICAL_ELEMENT
-                && o.text(seized_core::macros::INSTANCE_KEY) == records[0].1
+                && o.text(seized_core::macros::INSTANCE_KEY) == records[0].instance
         }));
         assert!(
             g.messages.iter().all(|m| !m.object.contains("A1")),
@@ -1763,7 +1935,7 @@ mod tests {
             panic!()
         };
         d.wanted = [false, false, false, true];
-        d.start[3] = "70".into();
+        d.start[3].name = "70".into();
         let file = dir.join("Rack.sschwm").display().to_string();
         let wanted = d.wanted();
         for r in &mut d.rows {
@@ -1823,7 +1995,7 @@ mod tests {
         );
         // Rack overviews do not count as I/O overviews: those are still drawn.
         d.wanted = [false, false, true, false];
-        d.start[2] = "80".into();
+        d.start[2].name = "80".into();
         let wanted = d.wanted();
         for r in &mut d.rows {
             refresh(r, &wanted);
