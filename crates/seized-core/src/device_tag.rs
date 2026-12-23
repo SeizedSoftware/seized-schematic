@@ -501,6 +501,14 @@ pub struct Rules {
 }
 
 impl Rules {
+    /// The character set and special characters under setting path `base`.
+    fn read(s: &Settings, base: &str) -> Rules {
+        Rules {
+            charset: Charset::of(&s.text(&format!("{base}.charset"))),
+            special: s.text(&format!("{base}.special")) + &s.text(&format!("{base}.text_chars")),
+        }
+    }
+
     /// Positions (in characters) of the characters these rules do not allow; `extra` holds
     /// characters allowed in this place (sub-identifier separators).
     fn invalid(&self, s: &str, extra: &str) -> Vec<usize> {
@@ -545,55 +553,66 @@ pub struct SyntaxCheck {
     pub identifiers: Rules,
     /// Functional assignment numbers hold digits only.
     pub numbers_only_assignment: bool,
-    /// Checks device identifiers of electrical devices (and the whole full DT).
-    pub devices_on: bool,
+    /// How device identifiers of electrical devices are checked (and the whole full DT).
+    pub electrical: DeviceRules,
+    /// The same for fluid devices, independent of the electrical ones (FLU-018).
+    pub fluid: DeviceRules,
+}
+
+/// How the device identifiers of one engineering discipline are checked (DEV-068, FLU-018).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceRules {
+    pub on: bool,
     pub device: Rules,
     pub prefix: PrefixRule,
     pub counter: Rules,
-    /// FLU-018: the project tags fluid devices after ISO 1219-2.
-    pub fluid_media_code: bool,
-    /// FLU-018: this check is a fluid device's under ISO 1219-2, which prohibits prefixes.
-    pub iso_fluid: bool,
+    /// Tagged after ISO 1219-2, which prohibits a prefix before the media code.
+    pub iso_1219: bool,
 }
 
-impl SyntaxCheck {
-    /// The check of object `o` (FLU-018): for a fluid device under ISO 1219-2 the fluid
-    /// check, its device identifier checked and a prefix before the media code prohibited;
-    /// else this one.
-    pub fn for_object(&self, o: &Object) -> SyntaxCheck {
-        if !(self.fluid_media_code && crate::fluid_tag::is_fluid(o)) {
-            return self.clone();
-        }
-        SyntaxCheck {
-            devices_on: true,
-            prefix: PrefixRule::Forbidden,
-            iso_fluid: true,
-            ..self.clone()
-        }
-    }
-
-    pub fn from_settings(s: &Settings) -> SyntaxCheck {
-        let rules = |base: &str| Rules {
-            charset: Charset::of(&s.text(&format!("{base}.charset"))),
-            special: s.text(&format!("{base}.special")) + &s.text(&format!("{base}.text_chars")),
-        };
-        SyntaxCheck {
-            identifiers_on: s.bool("project.dt_check.identifiers.enabled"),
-            identifiers: rules("project.dt_check.identifiers"),
-            numbers_only_assignment: s.bool("project.dt_check.identifiers.numbers_only_assignment"),
-            devices_on: s.bool("project.dt_check.devices.enabled"),
-            device: rules("project.dt_check.devices"),
-            prefix: match s.text("project.dt_check.devices.prefix").as_str() {
+impl DeviceRules {
+    /// The rules under setting paths `device` and `counter`.
+    fn read(s: &Settings, device: &str, counter: &str) -> DeviceRules {
+        DeviceRules {
+            on: s.bool(&format!("{device}.enabled")),
+            device: Rules::read(s, device),
+            prefix: match s.text(&format!("{device}.prefix")).as_str() {
                 "forbidden" => PrefixRule::Forbidden,
                 "compulsory" => PrefixRule::Compulsory,
                 _ => PrefixRule::Permitted,
             },
             counter: Rules {
-                charset: Charset::of(&s.text("project.dt_check.counter.charset")),
-                special: s.text("project.dt_check.counter.special"),
+                charset: Charset::of(&s.text(&format!("{counter}.charset"))),
+                special: s.text(&format!("{counter}.special")),
             },
-            fluid_media_code: s.bool(crate::fluid_tag::MEDIA_CODE_SETTING),
-            iso_fluid: false,
+            iso_1219: false,
+        }
+    }
+}
+
+impl SyntaxCheck {
+    pub fn from_settings(s: &Settings) -> SyntaxCheck {
+        let mut fluid = DeviceRules::read(
+            s,
+            "project.dt_check.fluid",
+            "project.dt_check.fluid.counter",
+        );
+        // FLU-018: the media code mode fixes the prefix rule and is always checked.
+        if s.bool(crate::fluid_tag::MEDIA_CODE_SETTING) {
+            fluid.on = true;
+            fluid.prefix = PrefixRule::Forbidden;
+            fluid.iso_1219 = true;
+        }
+        SyntaxCheck {
+            identifiers_on: s.bool("project.dt_check.identifiers.enabled"),
+            identifiers: Rules::read(s, "project.dt_check.identifiers"),
+            numbers_only_assignment: s.bool("project.dt_check.identifiers.numbers_only_assignment"),
+            electrical: DeviceRules::read(
+                s,
+                "project.dt_check.devices",
+                "project.dt_check.counter",
+            ),
+            fluid,
         }
     }
 
@@ -632,10 +651,20 @@ impl SyntaxCheck {
         out
     }
 
-    /// Violations in a full DT: its identifier blocks by the identifier rules and its
-    /// device identifier by the device rules, when the device check is on (DEV-068).
-    pub fn check_dt(&self, blocks: &[(Block, String)], syntax: &Syntax) -> Vec<Violation> {
-        if !self.devices_on {
+    /// Violations in the full DT of `o`: its identifier blocks by the identifier rules and its
+    /// device identifier by the rules of its discipline, when they are on (DEV-068, FLU-018).
+    pub fn check_dt(
+        &self,
+        o: Option<&Object>,
+        blocks: &[(Block, String)],
+        syntax: &Syntax,
+    ) -> Vec<Violation> {
+        let rules = if o.is_some_and(crate::fluid_tag::is_fluid) {
+            &self.fluid
+        } else {
+            &self.electrical
+        };
+        if !rules.on {
             return self.check_identifiers(blocks, syntax);
         }
         let mut out = self.structure(blocks, syntax);
@@ -646,10 +675,10 @@ impl SyntaxCheck {
         let mut positions = Vec::new();
         let mut message = Vec::new();
         let prefix_len = d.prefix.chars().count();
-        match self.prefix {
+        match rules.prefix {
             PrefixRule::Forbidden if prefix_len > 0 => {
                 positions.extend(0..prefix_len);
-                message.push(if self.iso_fluid {
+                message.push(if rules.iso_1219 {
                     "Wrong structure: no prefix may stand before the media code (ISO 1219-2)"
                 } else {
                     "Prefix digits are not permitted"
@@ -661,14 +690,14 @@ impl SyntaxCheck {
             _ => {}
         }
         let letters_at = prefix_len;
-        let bad_letters = self.device.invalid(&d.letters, "");
+        let bad_letters = rules.device.invalid(&d.letters, "");
         if !bad_letters.is_empty() {
             message.push("The identifier holds characters that are not permitted");
         }
         positions.extend(bad_letters.iter().map(|i| letters_at + i));
         let counter_at = letters_at + d.letters.chars().count();
         let rest = format!("{}{}{}", d.counter, d.separator, d.subcounter);
-        let bad_counter = self.counter.invalid(&rest, &d.separator);
+        let bad_counter = rules.counter.invalid(&rest, &d.separator);
         if !bad_counter.is_empty() {
             message.push("The counter holds characters that are not permitted");
         }
@@ -839,16 +868,19 @@ mod tests {
             charset,
             special: String::new(),
         };
+        let device = DeviceRules {
+            on: true,
+            device: rules(Charset::UpperAndDigits),
+            prefix: PrefixRule::Forbidden,
+            counter: rules(Charset::Digits),
+            iso_1219: false,
+        };
         SyntaxCheck {
             identifiers_on: false,
             identifiers: rules(Charset::UpperAndDigits),
             numbers_only_assignment: false,
-            devices_on: true,
-            device: rules(Charset::UpperAndDigits),
-            prefix: PrefixRule::Forbidden,
-            counter: rules(Charset::Digits),
-            fluid_media_code: false,
-            iso_fluid: false,
+            electrical: device.clone(),
+            fluid: device,
         }
     }
 
@@ -857,7 +889,7 @@ mod tests {
         // DEV-068 acceptance: upper case only, prefix forbidden: "3k1" is an error.
         let s = Syntax::default();
         let c = check();
-        let v = c.check_dt(&tag(&[(Block::Device, "3k1")]), &s);
+        let v = c.check_dt(None, &tag(&[(Block::Device, "3k1")]), &s);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].positions, vec![0, 1]);
         assert_eq!(
@@ -867,9 +899,13 @@ mod tests {
                 "The identifier holds characters that are not permitted"
             ]
         );
-        assert!(c.check_dt(&tag(&[(Block::Device, "K1.2")]), &s).is_empty());
+        assert!(
+            c.check_dt(None, &tag(&[(Block::Device, "K1.2")]), &s)
+                .is_empty()
+        );
         // With the device check on, the identifier blocks are checked too, by their rules.
         let v = c.check_dt(
+            None,
             &tag(&[(Block::LocationDesignation, "s1"), (Block::Device, "K1")]),
             &s,
         );
@@ -884,7 +920,7 @@ mod tests {
         );
         let mut on = c.clone();
         on.identifiers_on = true;
-        on.devices_on = false;
+        on.electrical.on = false;
         assert!(
             on.check_identifiers(&tag(&[(Block::LocationDesignation, "S1.A")]), &s)
                 .is_empty()

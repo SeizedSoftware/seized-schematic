@@ -51,6 +51,7 @@ fn assignment_label(c: &str) -> &'static str {
         class::PROJECT => "Project",
         class::PAGE => "Page",
         seized_core::interruption::CLASS => "Interruption point",
+        seized_core::bundle::CLASS => "Bundle connection point",
         seized_core::connection::CLASS => "Connection (with definition points)",
         _ => "Function",
     }

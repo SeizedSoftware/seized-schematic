@@ -160,7 +160,7 @@ pub fn mixed_devices(doc: &Document, c: &Completion) -> Vec<(String, ObjectId)> 
             let first = fluid.first()?;
             let differs = fluid.iter().any(|o| {
                 trade::of(o) != trade::of(first)
-                    || o.text(trade::SUBTRADE_KEY) != first.text(trade::SUBTRADE_KEY)
+                    || o.get(trade::SUBTRADE_KEY) != first.get(trade::SUBTRADE_KEY)
             });
             differs.then(|| (d.tag.clone(), first.id))
         })

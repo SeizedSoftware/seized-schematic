@@ -504,6 +504,14 @@ fn a_saved_view_is_renamed_and_replaced_or_deleted_only_after_asking() {
         .click();
     h.run_steps(3);
     assert_eq!(name(&h), None);
+
+    // A double click adds the view to an empty tile and uses the one of a filled tile.
+    let scale = h.state().state.view3d.camera.scale;
+    double_click(&mut h, "3 empty");
+    assert!(sv::on_tile(doc(&h), space, 3).is_some());
+    h.state_mut().state.view3d.camera.scale = scale * 2.0;
+    double_click(&mut h, "3 View 3");
+    assert_eq!(h.state().state.view3d.camera.scale, scale);
 }
 
 #[test]

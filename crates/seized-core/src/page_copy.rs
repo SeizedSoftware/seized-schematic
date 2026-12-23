@@ -388,6 +388,7 @@ pub fn paste_pages(
     for c in &mut inserts {
         if let Change::Insert(o) = c {
             crate::macro_box::remap_members(o, &all_ids);
+            crate::multi_line::remap_pairs(o, &all_ids);
             if crate::placeholder::is(o) {
                 let data = crate::placeholder::Data::of(o).remapped(&all_ids, |id| id == project);
                 o.props

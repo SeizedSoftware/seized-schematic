@@ -122,6 +122,8 @@ pub mod fluid_check;
 #[cfg(test)]
 mod fluid_devices_tests;
 pub mod fluid_line;
+pub mod fluid_parts;
+pub mod fluid_schemes;
 pub mod fluid_tag;
 pub mod form;
 pub mod form_fill;
@@ -246,6 +248,7 @@ pub mod jumper;
 pub mod labeling;
 pub mod layers;
 pub mod layout_space;
+pub mod line_id;
 pub mod list_import;
 pub mod logic3d;
 pub mod machining;

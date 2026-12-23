@@ -801,6 +801,7 @@ impl SeizedSchematicApp {
             Dialog::NewConnection(_) => "New connection",
             Dialog::PlaceDevice(_) => "Place device",
             Dialog::InterruptionPoint(_) => "Interruption point",
+            Dialog::BundlePoint(_) => "Bundle connection point",
             Dialog::PotentialPoint(_) => "Potential definition point",
             Dialog::BlockEdit(_) => "Properties",
             Dialog::ObjectSelection(_) => "Object selection",
@@ -1738,6 +1739,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::InterruptionPoint(d) => {
                     keep = !crate::interruption_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::BundlePoint(d) => {
+                    keep = !crate::bundle_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -2808,7 +2812,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);
         crate::hose_ui::window(&mut self.state, &ctx);
-        crate::hose_ui::settings_window(&mut self.state, &ctx);
+        crate::hose_settings_ui::window(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
@@ -2956,6 +2960,19 @@ mod ui_tests {
     mod routing3d;
     mod sequence;
     mod view3d_mouse;
+
+    /// Double-clicks `text`, apart from the clicks before: a third at once would make a
+    /// triple-click.
+    fn double_click(h: &mut Checked, text: &str) {
+        let t = h.ctx.input(|i| i.time) + 1.0;
+        h.input_mut().time = Some(t);
+        h.step();
+        for _ in 0..2 {
+            h.get_by_label(text).click();
+            h.step();
+        }
+        h.run_steps(3);
+    }
 
     #[test]
     fn the_production_client_covers_the_window_and_leaves() {
