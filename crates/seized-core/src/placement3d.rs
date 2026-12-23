@@ -4,6 +4,7 @@
 
 use crate::command::Change;
 use crate::function::{self, Representation};
+use crate::identifier::{Block, DEVICE_BLOCKS};
 use crate::layout_space;
 use crate::object::{Document, Object, ObjectId};
 use crate::protection::{self, Source};
@@ -171,6 +172,43 @@ pub fn items_in(doc: &Document, space: ObjectId) -> Vec<&Object> {
     let mut out = Vec::new();
     walk(doc, space, 0, &mut out);
     out
+}
+
+/// What holds the parts of 3D item `o`: the item, or the function of its device that has them.
+/// A device placed from the 3D mounting layout navigator is a second representation of the
+/// device, whose parts stay with the function in the schematic; giving the item parts of its
+/// own would count them twice in the lists. Both have the same tag in every block, so the
+/// project's device structure need not be known here.
+pub fn part_holder<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
+    let has = |f: &Object| !crate::part_reference::references(doc, f.id).is_empty();
+    let device = Block::Device.key();
+    if !is_item(o) || o.text(device).is_empty() || has(o) {
+        return o;
+    }
+    let mut same: Vec<&Object> = function::with_identifier(doc, o.text(device))
+        .into_iter()
+        .filter(|f| {
+            !is_item(f)
+                && DEVICE_BLOCKS
+                    .iter()
+                    .all(|b| f.text(b.key()) == o.text(b.key()))
+        })
+        .collect();
+    same.sort_by_key(|f| !function::Function(f).is_main());
+    same.into_iter().find(|f| has(f)).unwrap_or(o)
+}
+
+/// The part of item or function `o`, from the project's stored copies: the first one its
+/// [`part_holder`] names.
+pub fn part_of<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Object> {
+    let r = crate::part_reference::references(doc, part_holder(doc, o).id)
+        .into_iter()
+        .next()?;
+    crate::part_reference::stored(
+        doc,
+        r.text(crate::part_reference::NUMBER_KEY),
+        r.text(crate::part_reference::VARIANT_KEY),
+    )
 }
 
 /// The model hashes `objects` draw (ADR-0120): what a copy or a 3D macro carries into

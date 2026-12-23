@@ -6055,7 +6055,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.place_devices`
 
-Place devices: Place the devices ticked in the 3D mounting layout navigator with the mouse
+Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
 
 Channels: menus, command line, scripts.
 

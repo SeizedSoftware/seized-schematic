@@ -9225,7 +9225,7 @@
 "Place an enclosure with its mounting panel in the layout space" = "Ein Gehäuse mit seiner Montageplatte im Bauraum platzieren"
 "Place cut-outs on a mounting surface" = "Ausschnitte auf einer Montagefläche platzieren"
 "Place the cut-outs of a drilling pattern on a mounting surface" = "Die Ausschnitte eines Bohrbilds auf einer Montagefläche platzieren"
-"Place the devices ticked in the 3D mounting layout navigator with the mouse" = "Die im 3D-Montageaufbau-Navigator angehakten Betriebsmittel mit der Maus platzieren"
+"Place the devices selected in the 3D mounting layout navigator with the mouse" = "Die im 3D-Montageaufbau-Navigator markierten Betriebsmittel mit der Maus platzieren"
 "Placing mode" = "Platzierungsart"
 "Put the middles of the selected items on one horizontal line of their surface" = "Die Mitten der ausgewählten Elemente auf eine waagerechte Linie ihrer Fläche setzen"
 "Put the middles of the selected items on one vertical line of their surface" = "Die Mitten der ausgewählten Elemente auf eine senkrechte Linie ihrer Fläche setzen"
@@ -9287,6 +9287,16 @@
 "Those of the part" = "Die des Artikels"
 "Immovably attached to superior item" = "Unverrückbar am übergeordneten Objekt befestigt"
 "Choose a part and place its device with the next click" = "Einen Artikel wählen und sein Gerät mit dem nächsten Klick platzieren"
+
+# The 3D navigators (T14.8)
+"Placed in a layout space" = "In einem Bauraum platziert"
+"Placed in a layout space, not in the schematic" = "In einem Bauraum platziert, nicht im Schaltplan"
+"Only in the layout space, so deleted altogether: {0}" = "Nur im Bauraum vorhanden und damit ganz gelöscht: {0}"
+"Frame profile" = "Rahmenprofil"
+"Wall panel" = "Seitenwand"
+"Rail" = "Schiene"
+"Locked area for cut-outs" = "Sperrfläche für Ausbrüche"
+"Activated mounting surface" = "Aktivierte Montagefläche"
 
 # Connection points and routing paths in the 3D view (T14.9)
 "Length (automatic)" = "Länge (automatisch)"

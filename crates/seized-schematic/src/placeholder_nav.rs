@@ -157,7 +157,13 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, ids: Vec<ObjectId>, ask: 
         Ask::SelectObjects(first),
     );
     item(ui, true, "Go to (graphic)", Ask::GoTo(first));
-    let common = crate::nav_commands::menu(ui, i, &ids, false, Some(&state.placeholder_nav.mode));
+    let common = crate::nav_commands::menu(
+        ui,
+        i,
+        &ids,
+        crate::nav_commands::Rows::Other,
+        Some(&state.placeholder_nav.mode),
+    );
     item(ui, true, "Properties", Ask::Properties(first));
     if let Some(c) = common {
         *ask = Some(Ask::Common(c));
