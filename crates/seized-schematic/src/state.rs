@@ -705,6 +705,8 @@ pub struct AppState {
     /// The nailboard wizard and the open nailboard (ADR-0158).
     pub harness_new_nailboard: Option<crate::harness_nailboard_ui::NewNailboard>,
     pub harness_nailboard: Option<ObjectId>,
+    /// The display configurations being edited (HDOC-011).
+    pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -1370,6 +1372,7 @@ impl AppState {
             harness_hub_window: None,
             harness_new_nailboard: None,
             harness_nailboard: None,
+            harness_display: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,

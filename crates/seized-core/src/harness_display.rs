@@ -1,9 +1,8 @@
-//! Display configuration sets for nailboards (T10.70; spec HDOC-011, HDOC-012, HDOC-013,
+//! Display configuration sets for nailboards and cable drawings (T10.70, T14.24; spec HDOC-011, HDOC-012, HDOC-013,
 //! HDOC-018).
 //!
-//! A set is a name and values for a fixed schema of settings, per kind of drawn object:
-//! annotations, balloons, dimensions, control points, pins, fan points, and the place
-//! toggles of the symbols a drawing derives. The project keeps its sets and which one is
+//! A set is a name and values for the settings of [`crate::harness_display_schema`], per kind
+//! of drawn object. The project keeps its sets and which one is
 //! the default; a set is exported and imported as JSON. Editing a set changes no drawing.
 //! Applying one makes it the drawing's set, and Update then draws by it.
 //!
@@ -17,6 +16,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
+use crate::format::{Choice, LineType};
+use crate::harness_display_schema as schema;
+pub use crate::harness_display_schema::Def;
 use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
 use crate::value::Value;
@@ -43,104 +45,6 @@ pub enum Setting {
     Number(f64),
     Text(String),
 }
-
-/// One setting of the schema: its key (`item.setting`), label, default, and the boolean
-/// setting it shows only under (HDOC-012: the quantifier settings with aggregation on).
-#[derive(Debug, Clone, Copy)]
-pub struct Def {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub default: fn() -> Setting,
-    pub shown_when: Option<&'static str>,
-}
-
-const fn def(key: &'static str, label: &'static str, default: fn() -> Setting) -> Def {
-    Def {
-        key,
-        label,
-        default,
-        shown_when: None,
-    }
-}
-
-/// The schema: the settings every set has (HDOC-012, HDOC-013).
-pub const SCHEMA: &[Def] = &[
-    def("annotation.color", "Annotation colour", || {
-        Setting::Color(0)
-    }),
-    def("annotation.text_color", "Annotation text colour", || {
-        Setting::Color(0)
-    }),
-    def("balloon.color", "Balloon colour", || Setting::Color(0)),
-    def("balloon.distance", "Balloon distance", || {
-        Setting::Number(12.0)
-    }),
-    def("balloon.angle", "Leader line angle", || {
-        Setting::Number(45.0)
-    }),
-    def("balloon.show_accessory", "A balloon per accessory", || {
-        Setting::Bool(false)
-    }),
-    def("balloon.aggregate", "Aggregate accessories", || {
-        Setting::Bool(false)
-    }),
-    Def {
-        shown_when: Some("balloon.aggregate"),
-        ..def("balloon.quantifier_position", "Quantifier position", || {
-            Setting::Text("right".into())
-        })
-    },
-    Def {
-        shown_when: Some("balloon.aggregate"),
-        ..def("balloon.quantifier_color", "Quantifier colour", || {
-            Setting::Color(0)
-        })
-    },
-    def("dimension.color", "Dimension colour", || Setting::Color(0)),
-    def("dimension.prefix", "Dimension prefix", || {
-        Setting::Text(String::new())
-    }),
-    def("dimension.suffix", "Dimension suffix", || {
-        Setting::Text(String::new())
-    }),
-    def("control_point.color", "Control point colour", || {
-        Setting::Color(0)
-    }),
-    def("control_point.size", "Control point size", || {
-        Setting::Number(2.0)
-    }),
-    def("control_point.show", "Show control points", || {
-        Setting::Bool(true)
-    }),
-    def("control_point.round_radii", "Round bending radii", || {
-        Setting::Bool(true)
-    }),
-    def("pin.color", "Pin colour", || Setting::Color(0)),
-    def("pin.size", "Pin size", || Setting::Number(3.0)),
-    def("segment.color", "Bundle colour", || Setting::Color(0)),
-    def("fan_point.color", "Fan point colour", || Setting::Color(0)),
-    def("fan_point.fan_in", "Fan in", || Setting::Bool(false)),
-    def(
-        "connectable_symbol.place",
-        "Place connectable object symbols",
-        || Setting::Bool(true),
-    ),
-    def("label.place", "Place label symbols", || Setting::Bool(true)),
-    def("cable_tie.place", "Place cable tie symbols", || {
-        Setting::Bool(true)
-    }),
-    def("wire_symbol.place", "Place wire symbols", || {
-        Setting::Bool(true)
-    }),
-    def(
-        "special_diagram.place",
-        "Place special component diagrams",
-        || Setting::Bool(true),
-    ),
-    def("wire_harness.retain_positions", "Retain positions", || {
-        Setting::Bool(false)
-    }),
-];
 
 /// Where a decoration sits beside its object (HDOC-016).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -195,6 +99,83 @@ pub struct Decoration {
     /// Distance from the object (mm).
     pub margin: f64,
     pub color: i64,
+    /// When the external value shows; none: with the text.
+    #[serde(default)]
+    pub value_condition: Option<crate::formula::Formula>,
+    /// The part whose 2D symbol is shown; empty: none.
+    #[serde(default)]
+    pub symbol: String,
+    /// When the symbol shows; none: with the text.
+    #[serde(default)]
+    pub symbol_condition: Option<crate::formula::Formula>,
+    #[serde(default = "first_font")]
+    pub font: i64,
+    #[serde(default = "text_size")]
+    pub size: f64,
+    /// Degrees.
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default)]
+    pub alignment: Alignment,
+}
+
+fn first_font() -> i64 {
+    1
+}
+
+fn text_size() -> f64 {
+    3.5
+}
+
+/// Which side of its place a decoration's text starts at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Alignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl Alignment {
+    pub const ALL: [Alignment; 3] = [Alignment::Left, Alignment::Center, Alignment::Right];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Alignment::Left => "Left",
+            Alignment::Center => "Centered",
+            Alignment::Right => "Right",
+        }
+    }
+}
+
+impl Decoration {
+    /// A decoration `name` above its object, in the look a new one has.
+    pub fn new(name: &str) -> Decoration {
+        Decoration {
+            name: name.to_string(),
+            condition: None,
+            text: String::new(),
+            value: None,
+            orientation: Orientation::Above,
+            priority: 0,
+            margin: 5.0,
+            color: 0,
+            value_condition: None,
+            symbol: String::new(),
+            symbol_condition: None,
+            font: first_font(),
+            size: text_size(),
+            rotation: 0.0,
+            alignment: Alignment::Left,
+        }
+    }
+}
+
+/// What a decoration shows of one object: its text with the value, and whether its symbol.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shown {
+    pub text: String,
+    pub symbol: bool,
 }
 
 /// Item numbering of a part type (HDOC-015): its own counter, a prefix and a suffix, and a
@@ -213,7 +194,7 @@ pub struct DisplaySet {
     pub name: String,
     /// The values differing from the schema's defaults.
     pub values: BTreeMap<String, Setting>,
-    /// Decorations by object kind (HDOC-016): "connector" so far.
+    /// Decorations by object kind (HDOC-016), a key of [`DECORATED`].
     #[serde(default)]
     pub decorations: BTreeMap<String, Vec<Decoration>>,
     /// Item numbering by part type key (HDOC-015).
@@ -233,21 +214,19 @@ impl DisplaySet {
 
     /// The decorations of object kind `kind` that hold for the object `env` shows, ordered
     /// as they stack (HDOC-016): by orientation, then highest priority nearest, then name.
-    /// Each with the text it shows.
-    pub fn decorate(&self, kind: &str, env: &crate::formula::Env) -> Vec<(&Decoration, String)> {
+    /// Text, value and symbol each have their own condition.
+    pub fn decorate(&self, kind: &str, env: &crate::formula::Env) -> Vec<(&Decoration, Shown)> {
         use crate::formula::{Val, evaluate};
-        let mut v: Vec<(&Decoration, String)> = self
+        let holds = |f: &crate::formula::Formula| evaluate(f, env) == Val::Bool(true);
+        let mut v: Vec<(&Decoration, Shown)> = self
             .decorations
             .get(kind)
             .into_iter()
             .flatten()
-            .filter(|d| {
-                d.condition
-                    .as_ref()
-                    .is_none_or(|f| evaluate(f, env) == Val::Bool(true))
-            })
             .filter_map(|d| {
-                let value = match &d.value {
+                let text = d.condition.as_ref().is_none_or(holds);
+                let own = |c: &Option<crate::formula::Formula>| c.as_ref().map_or(text, holds);
+                let value = match d.value.as_ref().filter(|_| own(&d.value_condition)) {
                     Some(f) => match evaluate(f, env) {
                         Val::Text(t) => t,
                         Val::Value(x) => x.display(env.format),
@@ -255,8 +234,11 @@ impl DisplaySet {
                     },
                     None => String::new(),
                 };
-                let shown = format!("{}{value}", d.text);
-                (!shown.is_empty()).then_some((d, shown))
+                let shown = Shown {
+                    text: format!("{}{value}", if text { d.text.as_str() } else { "" }),
+                    symbol: !d.symbol.is_empty() && own(&d.symbol_condition),
+                };
+                (shown.symbol || !shown.text.is_empty()).then_some((d, shown))
             })
             .collect();
         v.sort_by(|a, b| {
@@ -271,12 +253,10 @@ impl DisplaySet {
 
     /// Setting `key`: its own value, else the schema's default.
     pub fn get(&self, key: &str) -> Setting {
-        self.values.get(key).cloned().unwrap_or_else(|| {
-            SCHEMA
-                .iter()
-                .find(|d| d.key == key)
-                .map_or(Setting::Bool(false), |d| (d.default)())
-        })
+        self.values
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| schema::def(key).map_or(Setting::Bool(false), |d| d.default.clone()))
     }
 
     pub fn flag(&self, key: &str) -> bool {
@@ -306,14 +286,17 @@ impl DisplaySet {
 
     /// Setting `key` set to `v`; the default is not stored.
     pub fn set(&mut self, key: &str, v: Setting) -> Result<(), String> {
-        let d = SCHEMA
-            .iter()
-            .find(|d| d.key == key)
-            .ok_or_else(|| format!("There is no setting {key}"))?;
-        if std::mem::discriminant(&(d.default)()) != std::mem::discriminant(&v) {
+        let d = schema::def(key).ok_or_else(|| format!("There is no setting {key}"))?;
+        if std::mem::discriminant(&d.default) != std::mem::discriminant(&v) {
             return Err(format!("{} takes another kind of value", d.label));
         }
-        if (d.default)() == v {
+        if let Setting::Text(t) = &v
+            && !d.choices.is_empty()
+            && !d.choices.contains(&t.as_str())
+        {
+            return Err(format!("{} does not take {t}", d.label));
+        }
+        if d.default == v {
             self.values.remove(key);
         } else {
             self.values.insert(key.to_string(), v);
@@ -321,10 +304,12 @@ impl DisplaySet {
         Ok(())
     }
 
-    /// The settings shown for this set (HDOC-012): those under a switch only while it is on.
-    pub fn shown(&self) -> Vec<&'static Def> {
-        SCHEMA
+    /// The settings of a cable drawing or a nailboard shown for this set (HDOC-012): those
+    /// under a switch only while it is on.
+    pub fn shown(&self, cable_drawing: bool) -> Vec<&'static Def> {
+        schema::SCHEMA
             .iter()
+            .filter(|d| d.on.applies(cable_drawing))
             .filter(|d| d.shown_when.is_none_or(|k| self.flag(k)))
             .collect()
     }
@@ -457,30 +442,115 @@ pub fn apply(doc: &Document, board: ObjectId, name: &str) -> Result<Change, Stri
     Ok(Change::set(board, SET_KEY, Value::Text(name.to_string())))
 }
 
-/// The colour and line type a role's elements take from set `s`, as properties.
-pub fn style(s: &DisplaySet, role: &str) -> Vec<(&'static str, Value)> {
-    let color = match role {
-        "segment" => Some("segment.color"),
-        "dimension" => Some("dimension.color"),
-        "control_point" => Some("control_point.color"),
-        "pin" | "pin_label" => Some("pin.color"),
-        "fan" => Some("fan_point.color"),
-        "balloon" => Some("balloon.color"),
-        _ => None,
+/// The object kinds a set's decorations can be for (HDOC-016): their key and label.
+pub const DECORATED: [(&str, &str); 11] = [
+    ("connector", "Connectable objects"),
+    ("bundle", "Bundles"),
+    ("cable", "Cables"),
+    ("wire", "Wires"),
+    ("protection", "Surface protections"),
+    ("cable_tie", "Cable ties"),
+    ("clip", "Clips"),
+    ("label", "Labels"),
+    ("special", "Special components"),
+    ("part", "Parts"),
+    ("loop", "Loops"),
+];
+
+/// The format a role's elements take from set `s`, as properties: the line settings of its
+/// kind on lines, its text settings on texts, and a dimension's texts.
+pub fn style(s: &DisplaySet, role: &str, class_of: &str) -> Vec<(&'static str, Value)> {
+    // A role is its kind, or a part of one.
+    let kind = match role {
+        "pin_label" => "pin",
+        "auto_dimension" => "dimension",
+        "fan" => "fan_point",
+        "symbol" => "connectable_symbol",
+        "spider" => "special",
+        r => r,
     };
+    let key = |setting: &str| format!("{kind}.{setting}");
+    let has = |setting: &str| schema::def(&key(setting)).is_some();
     let mut out = Vec::new();
-    if let Some(k) = color {
-        out.push((crate::format::COLOR_KEY, Value::Int(s.color(k))));
+    let mut size_and_font = || {
+        if has("text_size") {
+            out.push((
+                crate::text::SIZE_KEY,
+                Value::Coord(s.number(&key("text_size"))),
+            ));
+        }
+        if has("font") {
+            out.push((
+                crate::text::FONT_KEY,
+                Value::Int(s.number(&key("font")).round() as i64),
+            ));
+        }
+    };
+    if class_of == class::TEXT || class_of == class::DIMENSION {
+        size_and_font();
     }
-    if role == "dimension" {
+    if class_of == class::TEXT {
+        let color = if has("text_color") {
+            "text_color"
+        } else {
+            "color"
+        };
+        if has(color) {
+            out.push((crate::format::COLOR_KEY, Value::Int(s.color(&key(color)))));
+        }
+        if has("text_angle") && s.number(&key("text_angle")) != 0.0 {
+            out.push((
+                crate::text::ANGLE_KEY,
+                Value::Dec(s.number(&key("text_angle"))),
+            ));
+        }
+        return out;
+    }
+    if role == "spider" {
         out.push((
-            crate::dimension::PREFIX_KEY,
-            Value::Text(s.text("dimension.prefix")),
+            crate::format::COLOR_KEY,
+            Value::Int(s.color("special.diagram_color")),
         ));
+        return out;
+    }
+    if has("color") {
+        out.push((crate::format::COLOR_KEY, Value::Int(s.color(&key("color")))));
+    }
+    if has("line_type") {
+        let t = s.text(&key("line_type"));
+        let code = LineType::ALL
+            .iter()
+            .find(|x| x.name() == t)
+            .map_or(0, |x| x.code());
+        if code != 0 {
+            out.push((crate::format::LINE_TYPE_KEY, Value::Int(code)));
+        }
+    }
+    if has("thickness") && s.number(&key("thickness")) > 0.0 {
         out.push((
-            crate::dimension::SUFFIX_KEY,
-            Value::Text(s.text("dimension.suffix")),
+            crate::graphics::LINE_THICKNESS_KEY,
+            Value::Coord(s.number(&key("thickness"))),
         ));
+    }
+    if class_of == class::DIMENSION {
+        out.extend([
+            (
+                crate::dimension::PREFIX_KEY,
+                Value::Text(s.text("dimension.prefix")),
+            ),
+            (
+                crate::dimension::SUFFIX_KEY,
+                Value::Text(s.text("dimension.suffix")),
+            ),
+            (
+                crate::dimension::DISPLAY_UNITS_KEY,
+                Value::Bool(s.flag("dimension.show_units")),
+            ),
+            (
+                crate::dimension::TEXT_DISTANCE_KEY,
+                Value::Coord(s.number("dimension.text_distance")),
+            ),
+        ]);
     }
     out
 }
@@ -505,8 +575,18 @@ pub fn slots<'a>(elements: impl Iterator<Item = &'a Object>) -> Vec<(ObjectId, S
         .collect()
 }
 
-/// What avoided elements keep through Update (HDOC-018): per slot, their colour and line
-/// type, and the avoid flag itself.
+/// The properties of an element's look that avoiding the configuration keeps.
+const STYLED: [&str; 6] = [
+    crate::format::COLOR_KEY,
+    crate::format::LINE_TYPE_KEY,
+    crate::graphics::LINE_THICKNESS_KEY,
+    crate::text::SIZE_KEY,
+    crate::text::FONT_KEY,
+    crate::text::ANGLE_KEY,
+];
+
+/// What avoided elements keep through Update (HDOC-018): per slot, their look
+/// and the avoid flag itself.
 pub fn avoided(doc: &Document, page: ObjectId) -> BTreeMap<Slot, Vec<(&'static str, Value)>> {
     let elements = crate::graphics::elements(doc, page);
     let mut out = BTreeMap::new();
@@ -516,7 +596,7 @@ pub fn avoided(doc: &Document, page: ObjectId) -> BTreeMap<Slot, Vec<(&'static s
             continue;
         }
         let mut keep = vec![(AVOID_KEY, Value::Bool(true))];
-        for k in [crate::format::COLOR_KEY, crate::format::LINE_TYPE_KEY] {
+        for k in STYLED {
             if let Some(v) = e.get(k) {
                 keep.push((k, v.clone()));
             }
@@ -526,20 +606,29 @@ pub fn avoided(doc: &Document, page: ObjectId) -> BTreeMap<Slot, Vec<(&'static s
     out
 }
 
-/// The changes styling `page`'s derived elements by set `s`, avoided ones aside.
-pub fn restyle(doc: &Document, page: ObjectId, s: &DisplaySet) -> Vec<Change> {
-    let mut out = Vec::new();
-    for e in crate::graphics::elements(doc, page) {
-        if e.get(AVOID_KEY).and_then(Value::as_bool) == Some(true) {
-            continue;
-        }
-        for (k, v) in style(s, e.text(ROLE_KEY)) {
-            if e.get(k) != Some(&v) {
-                out.push(Change::set(e.id, k, v));
-            }
-        }
+/// Element `c` tagged as `role` of object `of`, in set `s`'s look with `own` values over it;
+/// a change that inserts nothing stays as it is.
+pub(crate) fn tagged(
+    c: Change,
+    of: ObjectId,
+    role: &str,
+    s: &DisplaySet,
+    own: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Change {
+    let Change::Insert(mut o) = c else { return c };
+    for (k, v) in style(s, role, &o.class) {
+        o.props.insert_raw(k, 0, v);
     }
-    out
+    o.props.insert_raw(
+        crate::harness_nailboard::OF_KEY,
+        0,
+        Value::Text(of.to_string()),
+    );
+    o.props.insert_raw(ROLE_KEY, 0, Value::Text(role.into()));
+    for (k, v) in own {
+        o.props.insert_raw(k, 0, v);
+    }
+    Change::Insert(o)
 }
 
 #[cfg(test)]
@@ -590,7 +679,9 @@ mod tests {
     fn balloon_aggregation_shows_the_quantifier_settings() {
         // T10.70 AC: aggregation on shows the quantifier settings; off hides them.
         let mut s = DisplaySet::new("A");
-        let keys = |s: &DisplaySet| -> Vec<&str> { s.shown().iter().map(|d| d.key).collect() };
+        let keys = |s: &DisplaySet| -> Vec<&str> {
+            s.shown(false).iter().map(|d| d.key.as_str()).collect()
+        };
         assert!(!keys(&s).contains(&"balloon.quantifier_position"));
         s.set("balloon.aggregate", Setting::Bool(true)).unwrap();
         assert!(keys(&s).contains(&"balloon.quantifier_position"));
@@ -677,10 +768,6 @@ mod tests {
             colors.iter().filter(|(a, _)| !a).all(|(_, c)| *c == 4),
             "{colors:?}"
         );
-        // Restyling in place leaves it too.
-        let s = named(&doc, "Blue").unwrap();
-        let cs = restyle(&doc, page, &s);
-        assert!(cs.is_empty(), "already styled");
     }
 
     #[test]
@@ -705,7 +792,6 @@ mod tests {
         set.decorations.insert(
             "connector".into(),
             vec![Decoration {
-                name: "Warning".into(),
                 condition: Some(Formula {
                     steps: vec![
                         Step::Free("Warning".into()),
@@ -716,10 +802,10 @@ mod tests {
                 value: Some(Formula {
                     steps: vec![Step::Free("Warning".into())],
                 }),
-                orientation: Orientation::Above,
                 priority: 1,
                 margin: 6.0,
                 color: 1,
+                ..Decoration::new("Warning")
             }],
         );
         let cs = put(&doc, set).unwrap();
@@ -733,10 +819,7 @@ mod tests {
             .map(|e| {
                 (
                     crate::harness_board::source_of(e).unwrap(),
-                    e.get(crate::text::CONTENT_KEY)
-                        .and_then(Value::as_text)
-                        .unwrap_or("")
-                        .to_string(),
+                    crate::harness_board_tables::tests::content(e),
                 )
             })
             .collect();

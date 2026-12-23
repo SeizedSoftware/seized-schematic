@@ -103,7 +103,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context, i: &crate::i18n::I18n, 
                                 ui.label(&e.number);
                                 ui.label(&e.variant);
                                 let mut text = e.id.clone();
-                                if ui.text_edit_singleline(&mut text).lost_focus() && text != e.id {
+                                let key = (&e.number, &e.variant);
+                                if crate::widgets::kept(ui, key, &mut text, |ui, t| {
+                                    ui.text_edit_singleline(t)
+                                }) {
                                     ask = Some(Ask::Id(e.number.clone(), e.variant.clone(), text));
                                 }
                                 ui.end_row();

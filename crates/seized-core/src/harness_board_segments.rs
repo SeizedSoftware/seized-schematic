@@ -280,9 +280,9 @@ pub fn move_part(nb: &Object, cp: ObjectId, d: [f64; 2]) -> Vec<Change> {
     a.store(nb.id)
 }
 
-/// Shrink segment (HDOC-046) between neighbouring control points `a` and `b` of nailboard
+/// Shrink segment (HDOC-046) between control points `a` and `b` of one part of nailboard
 /// `nb`: refused at a point with a board bending radius, for a gap longer than the shrinking
-/// or a shrinking not shorter than the segment.
+/// or a shrinking not shorter than the way between them.
 pub fn shrink(doc: &Document, nb: &Object, s: Shrink) -> Result<Vec<Change>, String> {
     if s.a == s.b {
         return Err("Pick two different control points".into());
@@ -297,20 +297,16 @@ pub fn shrink(doc: &Document, nb: &Object, s: Shrink) -> Result<Vec<Change>, Str
     if s.shrinking <= 0.0 || s.gap < 0.0 || s.gap > s.shrinking {
         return Err("The gap must lie between 0 and the shrinking length".into());
     }
-    let l = nb::flatten(doc, &nb::sources(nb), &Adjust::default());
-    let node = |cp: ObjectId| l.points.iter().find(|(_, c)| *c == cp).map(|(n, _)| *n);
-    let (Some(na), Some(nb_)) = (node(s.a), node(s.b)) else {
+    let l = nb::layout(doc, nb);
+    let (Some(na), Some(nb_)) = (l.node_of(s.a), l.node_of(s.b)) else {
         return Err("The control points are not on this board".into());
     };
-    let seg = l
-        .segments
-        .iter()
-        .find(|g| (g.a == na && g.b == nb_) || (g.a == nb_ && g.b == na))
-        .ok_or("The control points must be neighbours")?;
-    if s.shrinking >= seg.length {
+    let (length, _) = l
+        .way(na, nb_)
+        .ok_or("The control points lie in different parts")?;
+    if s.shrinking >= length {
         return Err(format!(
-            "The shrinking must be shorter than the segment's {:.1} mm",
-            seg.length
+            "The shrinking must be shorter than the {length:.1} mm between the points"
         ));
     }
     let mut a = Adjust::of(nb);
@@ -425,8 +421,7 @@ mod tests {
     }
 
     fn layout(doc: &Document, n: ObjectId) -> nb::Layout {
-        let o = doc.get(n).unwrap();
-        nb::flatten(doc, &nb::sources(o), &Adjust::of(o))
+        nb::layout(doc, doc.get(n).unwrap())
     }
 
     fn at(l: &nb::Layout, cp: ObjectId) -> [f64; 2] {

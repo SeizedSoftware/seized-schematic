@@ -196,11 +196,9 @@ pub fn section(
         ui.label(i.tr("Grid distance (mm)"));
         let step = wd::grid_distance(doc, document, state.settings.dec(wd::GRID_DISTANCE_SETTING));
         let mut t = step.to_string();
-        if ui
-            .add(egui::TextEdit::singleline(&mut t).desired_width(60.0))
-            .lost_focus()
-            && t != step.to_string()
-        {
+        if crate::widgets::kept(ui, document, &mut t, |ui, t| {
+            ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
+        }) {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.set_harness_object_text(document, wd::GRID_DISTANCE_KEY, &t)
             }));
@@ -274,11 +272,9 @@ pub fn section(
                 ui.label(format!("{} {}", i.tr("Segment"), k + 1));
                 ui.label(&text);
                 let mut len = format!("{:.1}", dim.distance);
-                if ui
-                    .add(egui::TextEdit::singleline(&mut len).desired_width(60.0))
-                    .lost_focus()
-                    && len != format!("{:.1}", dim.distance)
-                {
+                if crate::widgets::kept(ui, (path, k, "length"), &mut len, |ui, t| {
+                    ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
+                }) {
                     let anchor = d.anchor;
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.set_harness_segment_length(path, k, number(&len)?, anchor)
@@ -291,11 +287,9 @@ pub fn section(
                     }));
                 }
                 let mut space = dim.space.to_string();
-                if ui
-                    .add(egui::TextEdit::singleline(&mut space).desired_width(40.0))
-                    .lost_focus()
-                    && space != dim.space.to_string()
-                {
+                if crate::widgets::kept(ui, (path, k, "space"), &mut space, |ui, t| {
+                    ui.add(egui::TextEdit::singleline(t).desired_width(40.0))
+                }) {
                     asks.push(Box::new(move |s: &mut AppState| {
                         let v = number(&space)?;
                         s.edit_harness_dimension(path, |o| wd::set_space(o, k, v))
