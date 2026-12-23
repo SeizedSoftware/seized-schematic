@@ -41,15 +41,8 @@ impl SymbolRef {
     }
 }
 
-thread_local! {
-    /// Parsed symbol copies by the hash of their text: components are drawn every frame.
-    static PARSED: std::cell::RefCell<std::collections::HashMap<u64, Rc<Symbol>>> =
-        Default::default();
-}
-
 /// The project's copy of symbol `number` of `library`, parsed once per content.
 pub fn symbol(doc: &Document, library: &str, number: u32) -> Option<Rc<Symbol>> {
-    use std::hash::{Hash, Hasher};
     let lib = doc
         .of_class(crate::project_symbols::LIBRARY_CLASS)
         .find(|o| o.text(crate::project_symbols::NAME_KEY) == library)?;
@@ -57,18 +50,7 @@ pub fn symbol(doc: &Document, library: &str, number: u32) -> Option<Rc<Symbol>> 
         .children(lib.id)
         .filter(|o| o.class == crate::project_symbols::SYMBOL_CLASS)
         .find(|o| matches!(o.get(crate::project_symbols::NUMBER_KEY), Some(Value::Int(n)) if *n == i64::from(number)))?;
-    let text = copy.text(crate::project_symbols::DATA_KEY);
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    text.hash(&mut h);
-    let key = h.finish();
-    PARSED.with(|p| {
-        if let Some(s) = p.borrow().get(&key) {
-            return Some(s.clone());
-        }
-        let s = Rc::new(Symbol::from_toml(text).ok()?);
-        p.borrow_mut().insert(key, s.clone());
-        Some(s)
-    })
+    crate::project_symbols::parsed(copy)
 }
 
 /// The insertion point of a component.
@@ -459,18 +441,14 @@ pub fn numbered_tag(
         .filter(|b| **b != Block::Device)
         .map(|b| (*b, page.text(b.key()).to_string()))
         .collect();
-    let letters: String = symbol
-        .name
-        .chars()
-        .take_while(|c| c.is_alphabetic())
-        .collect();
+    let letters = symbol.letters();
     let definition = symbol.function.as_deref().unwrap_or("");
     let place = crate::numbering::Placement {
         blocks: &tag,
         page: Some(page),
         at: Some(at),
     };
-    let identifier = c.online.identifier(definition, &letters).to_string();
+    let identifier = c.online.identifier(definition, letters).to_string();
     // NUM-023: without "number nested components" a component placed in a device box takes
     // the box's DT (EDT-021) rather than a number of its own.
     if let Some(b) = crate::boxes::device_box_at(doc, page.id, at) {
@@ -499,7 +477,8 @@ pub fn numbered_tag(
 
 /// The DT proposed for a new device of `definition` created without placing it (NUM-026:
 /// New in the device navigator): `structure` (empty on the project root) and the next free
-/// identifier of online numbering. Nothing at all in the empty-field mode.
+/// identifier of online numbering, with the letters the project's symbol of the definition
+/// would give it placed. Nothing at all in the empty-field mode.
 pub fn proposed_unplaced(
     doc: &Document,
     structure: &[(Block, String)],
@@ -522,7 +501,12 @@ pub fn proposed_unplaced(
         page: None,
         at: None,
     };
-    let identifier = c.online.identifier(definition, "").to_string();
+    let mut identifier = c.online.identifier(definition, "").to_string();
+    if identifier.is_empty()
+        && let Some((_, symbol)) = crate::project_symbols::for_definition(doc, definition)
+    {
+        identifier = symbol.letters().to_string();
+    }
     match crate::numbering::device_identifier(
         doc,
         &place,
@@ -856,6 +840,8 @@ pub fn place_existing(
             Value::Int(r.code()),
         ));
     }
+    // FUN-021: an unplaced device group comes along with its first function placed.
+    changes.extend(crate::groups::place_device_group(doc, id, page));
     // EDT-049: the symbol's block property formats, where the function has none.
     changes.extend(
         crate::block_format::from_symbol(symbol, o)
@@ -1206,7 +1192,25 @@ mod tests {
                 .unwrap_or_default()
         };
         assert_eq!(value(Block::LocationDesignation), "S1");
-        assert!(!value(Block::Device).is_empty(), "{tag:?}");
+        assert_eq!(
+            value(Block::Device),
+            "K1",
+            "the letters of the coil's symbol"
+        );
+        // A power contactor's coil has no symbol of its own: the general coil's letters.
+        let power = crate::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|d| {
+                !d.general
+                    && d.key != coil
+                    && d.key.rsplit_once('/').map(|(g, _)| g)
+                        == coil.rsplit_once('/').map(|(g, _)| g)
+            })
+            .unwrap();
+        assert!(crate::project_symbols::showing(&doc, &power.key).is_none());
+        let tag = proposed_unplaced(&doc, &[], &power.key, &c);
+        assert!(tag.contains(&(Block::Device, "K1".into())), "{tag:?}");
         let root = proposed_unplaced(&doc, &[], &coil, &c);
         assert!(
             root.iter()

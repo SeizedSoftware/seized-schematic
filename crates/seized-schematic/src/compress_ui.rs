@@ -1,11 +1,15 @@
-//! Compress project (spec PRJ-040…043) and Clean up project (PRJ-044, PRJ-045): one dialog
+//! Compress project (spec PRJ-040…043) and Clean up project (PRJ-044…046): one dialog
 //! with the run's schemes, a tree of its rules, and the run reported as system messages.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
+use seized_core::command::Change;
 use seized_core::compress as cp;
+use seized_core::object::{Document, Object};
+use seized_core::props::class;
 use seized_core::scheme::DEFAULT_SCHEME;
+use seized_core::settings::Layer;
 use seized_core::value::Value;
 use seized_store::system_log::{Severity, modules};
 
@@ -140,10 +144,7 @@ impl AppState {
     ) -> Result<Report, String> {
         // PRJ-054: compressing and cleaning up need the project to themselves.
         self.lock_project()?;
-        let report = match run {
-            Run::Compress => self.compress_project(values)?,
-            Run::CleanUp => self.clean_up_project(values)?,
-        };
+        let report = self.carry_out(run, values)?;
         if self.settings.text(run.last_setting()) != scheme {
             self.set_setting(run.last_setting(), Value::Text(scheme.to_string()))?;
         }
@@ -159,77 +160,161 @@ impl AppState {
             let text = format!("{}: {n}", self.i18n.tr(l));
             self.log_message(modules::PROJECT, 2, Severity::Note, &text, parent);
         }
+        let ticked = |key: &str| matches!(values.get(key), Some(Value::Bool(true)));
+        if run == Run::Compress && ticked("reorganize.project") {
+            // PRJ-012: last, for it frees the room of what the other rules removed.
+            let path = self
+                .project
+                .as_ref()
+                .ok_or("no project is open")?
+                .path
+                .clone();
+            let text = self.reorganize_projects(&crate::project_data_ui::ReorganizeDialog {
+                projects: vec![path],
+                advanced: ticked(cp::ADVANCED_REORGANIZE),
+                result: None,
+            })?;
+            self.log_message(modules::PROJECT, 2, Severity::Note, &text, parent);
+        }
         Ok(report)
     }
 
-    /// Cleans up the project by `values` (PRJ-044, PRJ-045) as one step.
-    fn clean_up_project(&mut self, values: &BTreeMap<String, Value>) -> Result<Report, String> {
-        if !self.can_edit() {
-            return Err("the project is write-protected or open read-only".into());
-        }
-        let completion = self.completion();
-        let label = self.i18n.tr("Clean up project").to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        let (changes, done) = seized_core::cleanup::clean_up(
-            &p.session.doc,
-            p.root,
-            &cp::ticked(values),
-            &completion,
-        )?;
-        if !changes.is_empty() {
-            p.session
-                .commit_system(&label, changes)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(done.iter().map(|d| (d.rule.label, d.count)).collect())
+    /// Whether a run may touch an object (PRJ-040, PRJ-044, PRJ-076): its page passes the
+    /// scheme's filter and lies in the user's working section; an unplaced function passes
+    /// the filter by its own identifiers. Data of the project as a whole always may.
+    fn run_scope(
+        &self,
+        values: &BTreeMap<String, Value>,
+    ) -> Result<impl Fn(&Document, &Object) -> bool + use<>, String> {
+        let filter = match values.get(cp::FILTER_KEY).and_then(Value::as_text) {
+            None | Some("") => None,
+            Some(name) => {
+                let s = self
+                    .page_filter
+                    .schemes
+                    .get(name)
+                    .ok_or_else(|| format!("There is no page filter scheme '{name}'"))?;
+                Some(seized_core::filter::Filter::from_values(&s.values)?)
+            }
+        };
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let pages = filter.as_ref().map(|f| {
+            doc.of_class(class::PAGE)
+                .filter(|p| self.page_passes(f, p))
+                .map(|p| p.id)
+                .collect::<BTreeSet<_>>()
+        });
+        let section = self.section_cache.clone();
+        let fmt = self.display_format();
+        Ok(move |doc: &Document, o: &Object| {
+            let mut at = Some(o);
+            while let Some(x) = at {
+                if x.class == class::PAGE {
+                    return [&pages, &section]
+                        .iter()
+                        .all(|s| s.as_ref().is_none_or(|s| s.contains(&x.id)));
+                }
+                at = x.parent.and_then(|p| doc.get(p));
+            }
+            match &filter {
+                Some(f) if o.class == seized_core::function::CLASS => {
+                    f.matches(&seized_core::filter::function_object(o), &fmt)
+                }
+                _ => true,
+            }
+        })
     }
 
-    /// Compresses the project by `values` (PRJ-040): the document's rules as one step, then
-    /// the stored files and filter schemes nothing uses.
-    fn compress_project(&mut self, values: &BTreeMap<String, Value>) -> Result<Report, String> {
-        if !self.can_edit() {
-            return Err("the project is write-protected or open read-only".into());
-        }
+    /// The changes a run of the document's rules makes, and what each did.
+    fn document_run(
+        &self,
+        run: Run,
+        values: &BTreeMap<String, Value>,
+    ) -> Result<(Vec<Change>, Vec<cp::Done>), String> {
         let ticked = cp::ticked(values);
-        let completion = self.completion();
-        let connections = seized_core::connection::Options::from_settings(&self.settings);
+        let scope = self.run_scope(values)?;
         let languages = seized_core::translation::list(
             &self
                 .settings
                 .text(seized_core::translation::LANGUAGES_SETTING),
         );
-        let label = self.i18n.tr("Compress project").to_string();
+        let texts: Vec<String> = self
+            .settings
+            .layer_values(Layer::Project)
+            .into_values()
+            .filter_map(|v| v.as_text().map(str::to_string))
+            .collect();
+        let ctx = cp::Context {
+            completion: &self.completion(),
+            connections: &seized_core::connection::Options::from_settings(&self.settings),
+            translation_languages: &languages,
+            pages: &self.page_structure,
+            settings: &texts,
+            scope: &scope,
+        };
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        match run {
+            Run::Compress => Ok(cp::compress(&p.session.doc, &ticked, &ctx)),
+            Run::CleanUp => seized_core::cleanup::clean_up(&p.session.doc, p.root, &ticked, &ctx),
+        }
+    }
+
+    /// Compresses or cleans up the open project by `values` (PRJ-040…046): the document's
+    /// rules as one step, then what lies outside it.
+    fn carry_out(&mut self, run: Run, values: &BTreeMap<String, Value>) -> Result<Report, String> {
+        if !self.can_edit() {
+            return Err("the project is write-protected or open read-only".into());
+        }
+        let (changes, done) = self.document_run(run, values)?;
+        let label = self
+            .i18n
+            .tr(match run {
+                Run::Compress => "Compress project",
+                Run::CleanUp => "Clean up project",
+            })
+            .to_string();
         let p = self.project.as_mut().ok_or("no project is open")?;
-        let (changes, done) = cp::compress(
-            &p.session.doc,
-            &ticked,
-            &cp::Context {
-                completion: &completion,
-                connections: &connections,
-                translation_languages: &languages,
-            },
-        );
         if !changes.is_empty() {
             p.session
                 .commit_system(&label, changes)
                 .map_err(|e| e.to_string())?;
         }
         let mut report: Report = done.iter().map(|d| (d.rule.label, d.count)).collect();
-        if ticked.contains("general.stored_files") {
-            let p = self.project.as_ref().ok_or("no project is open")?;
-            let files = seized_store::referenced::unused_stored(&p.path, &p.session.doc);
-            let mut n = 0;
-            for f in files {
-                if std::fs::remove_file(&f).is_ok() {
-                    n += 1;
+        if run == Run::Compress {
+            for r in cp::APP_RULES
+                .iter()
+                .filter(|r| !r.key.starts_with("reorganize."))
+            {
+                if matches!(values.get(r.key), Some(Value::Bool(true))) {
+                    report.push((r.label, self.compress_outside(r.key)?));
                 }
             }
-            report.push((cp::APP_RULES[0].label, n));
-        }
-        if ticked.contains("general.filters") {
-            report.push((cp::APP_RULES[1].label, self.remove_project_filters()?));
         }
         Ok(report)
+    }
+
+    /// Carries out the compression rule `key` on what the document does not hold.
+    fn compress_outside(&mut self, key: &str) -> Result<usize, String> {
+        match key {
+            "general.stored_files" => {
+                let p = self.project.as_ref().ok_or("no project is open")?;
+                let files = seized_store::referenced::unused_stored(&p.path, &p.session.doc);
+                let mut n = 0;
+                for f in files {
+                    if std::fs::remove_file(&f).is_ok() {
+                        n += 1;
+                    }
+                }
+                Ok(n)
+            }
+            "general.filters" => self.remove_project_filters(),
+            "general.search_results" => {
+                self.results.selected.clear();
+                self.results.cursor = None;
+                Ok(std::mem::take(&mut self.results.hits).len())
+            }
+            _ => Ok(0),
+        }
     }
 
     /// Deletes the project's own navigator filter schemes (PRJ-041, UI-023). Returns how
@@ -309,6 +394,33 @@ pub fn ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut RulesDialog
             Err(e) => d.error = Some(e),
         }
     }
+    // PRJ-040, PRJ-044: a page filter scheme limits the run.
+    let mut filter = d
+        .values
+        .get(cp::FILTER_KEY)
+        .and_then(Value::as_text)
+        .unwrap_or("")
+        .to_string();
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Filter"));
+        let none = i.tr("Not activated");
+        let shown = if filter.is_empty() { none } else { &filter };
+        let before = filter.clone();
+        egui::ComboBox::from_id_salt("project_rule_filter")
+            .selected_text(shown.to_string())
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut filter, String::new(), none);
+                for name in state.page_filter.schemes.names() {
+                    ui.selectable_value(&mut filter, name.to_string(), name);
+                }
+            })
+            .response
+            .labelled_by(l.id);
+        if filter != before {
+            d.values
+                .insert(cp::FILTER_KEY.into(), Value::Text(filter.clone()));
+        }
+    });
     ui.separator();
     ui.strong(i.tr(match d.run {
         Run::Compress => "Data to be compressed",
@@ -328,11 +440,13 @@ pub fn ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut RulesDialog
                 let members: Vec<&cp::Rule> = rules.iter().filter(|r| r.group == g).collect();
                 let on =
                     |d: &RulesDialog, k: &str| matches!(d.values.get(k), Some(Value::Bool(true)));
-                let mut all = members.iter().all(|r| on(d, r.key));
+                // PRJ-040: the advanced mode is ticked by itself.
+                let with_node = |r: &&&cp::Rule| r.key != cp::ADVANCED_REORGANIZE;
+                let mut all = members.iter().filter(with_node).all(|r| on(d, r.key));
                 ui.horizontal(|ui| {
                     // Ticking a node ticks its children (PRJ-040).
                     if ui.checkbox(&mut all, "").changed() {
-                        for r in &members {
+                        for r in members.iter().filter(with_node) {
                             d.values.insert(r.key.into(), Value::Bool(all));
                         }
                     }

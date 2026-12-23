@@ -98,7 +98,15 @@ impl AppState {
             Vec::<Object>::new(),
         );
         let raise = |number, args: &[String], object, page| {
-            check::raised_message(root, number, Category::Warning, args, object, page)
+            check::raised_message(
+                root,
+                "Project verification",
+                number,
+                Category::Warning,
+                args,
+                object,
+                page,
+            )
         };
         let mut rows = Vec::new();
         let mut stopped = false;

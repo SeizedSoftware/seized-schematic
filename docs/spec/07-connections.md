@@ -286,6 +286,22 @@ This area covers how wiring is represented and evaluated in Seized Schematic sch
 - If the source connection point has "undefined" for a property, the target connection point's value is used.
 - A piping definition with only a name sits between potential and signal; with a state it ranks with signal; when both set a property, the value from the graphically first definition point wins.
 - Illustrative case: project cross-section 1.5, signal 0.75 -> connection 0.75; project length 20, potential 50, CDP 500 -> 500.
+- The layers each property may come from (a later column outranks an earlier one; "yes" where the layer may give it):
+
+  | Property | Connection points | Project defaults | Potential, signal, net, jumper generation | Connection definition point |
+  |---|---|---|---|---|
+  | Cross-section/diameter, alternative cross-section, length, each with its unit | no | yes | yes | yes |
+  | Type designation, part | no | yes | yes | yes |
+  | Wire termination processing, sleeve cross-section, stripping length (source and target) | no | yes | yes | yes |
+  | Designation, color/number, description, remark, pair index, number of functions | no | no | yes | yes |
+  | Shielded by, saddle jumper slot, connection point length and dimension, dual sleeve (source and target) | no | no | yes | yes |
+  | Line thickness, color, type, pattern length, layer | no | the layer of the autoconnecting lines | yes | yes, except the point of a cable when lines are colored by potential |
+  | Potential name, signal name, type, value, frequency, counter potentials | type only | no | yes | no |
+  | DT (cable, conduit), representation type, exchange source and target | no | no | no | yes |
+  | Function definition | yes | no | no | yes |
+
+- Every property is resolved by itself. Among several definition points of one connection the graphically first one giving the property wins; a designation of question marks counts only when no point gives a real one. A definition point's valid-data mode limits what it gives.
+- A value keeps the unit of the layer that gives it: a cross-section or length given without a unit takes none from a layer below.
 - Properties involved include: connection designation, cross-section/diameter (+unit), color/number, description, length, pair index, shielded-by, intrinsically safe, remark, function definition, cable connection, trade/subtrade, pressure/control line, potential name/type/value, frequency, counter potentials, line thickness/color/type/pattern length, invisible, layer, type, part, wire termination processing, sleeve cross-section, stripping length (source/target).
 **Acceptance:** Per example, a signal value overrides the project value.
 

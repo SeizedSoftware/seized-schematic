@@ -296,6 +296,7 @@ impl AppState {
             &s.connections,
             ignore,
         )?;
+        let changes = self.within_section(changes);
         let n = changes
             .iter()
             .filter(|ch| matches!(ch, Change::Insert(_)))
@@ -369,6 +370,7 @@ impl AppState {
             .filter(|p| p.new != p.old)
             .flat_map(|p| ca::rename(doc, &p.old, &p.device, &c))
             .collect();
+        let changes = self.within_section(changes);
         let n = proposals.iter().filter(|p| p.new != p.old).count();
         self.commit_connections("Number cables", changes)?;
         self.update_connections(true)?;
@@ -385,6 +387,7 @@ impl AppState {
             .flat_map(|k| seized_core::connection::ConnectionRef(k).pages())
             .collect();
         let changes = ca::delete_automatic(doc, (!project).then_some(&pages));
+        let changes = self.within_section(changes);
         let n = changes.len();
         self.commit_connections("Delete automatically generated cables", changes)?;
         self.update_connections(true)?;
@@ -506,6 +509,7 @@ where
     let names: Vec<String> = e.schemes.keys().cloned().collect();
     let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         id,
         &names,

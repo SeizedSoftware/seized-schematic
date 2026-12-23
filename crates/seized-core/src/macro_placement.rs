@@ -22,7 +22,7 @@ pub const TEMPLATE_GROUP_KEY: &str = "function_template_template_group_multi_lin
 pub struct Paired {
     /// (macro copy, existing function) pairs: the copy is no longer inserted, the existing
     /// function took its place.
-    pub placed: Vec<(ObjectId, ObjectId)>,
+    pub placed: Vec<Pair>,
     /// Unpaired macro functions that took a placed function's DT (the device not split).
     pub joined: Vec<ObjectId>,
     /// Inserted copies dropped: unplaced auxiliaries of a paired device, which it already
@@ -32,7 +32,9 @@ pub struct Paired {
 
 /// Keys the macro always gives (FUN-028: all graphical data come from the macro).
 fn graphical(key: &str) -> bool {
-    crate::component::PLACEMENT_KEYS.contains(&key) || key == crate::block_format::FORMAT_KEY
+    crate::component::PLACEMENT_KEYS.contains(&key)
+        || key == crate::block_format::FORMAT_KEY
+        || key == crate::groups::GROUP_KEY
 }
 
 fn is_empty(v: Option<&Value>) -> bool {
@@ -67,8 +69,6 @@ fn dt(o: &Object) -> Vec<String> {
         .collect()
 }
 
-/// The best unused candidate for `copy`: same definition, highest agreement, the first of
-/// equals.
 /// The connection point designations of `o`, by point, the empty ones left out.
 fn designations(o: &Object) -> Vec<(u16, String)> {
     let mut v: Vec<(u16, String)> = o
@@ -109,12 +109,167 @@ fn best<'a>(
     best.map(|(c, _)| c)
 }
 
+/// The placed functions among a macro's objects, top to bottom, left to right.
+fn in_graphical_order<'a>(objects: impl Iterator<Item = &'a Object>) -> Vec<&'a Object> {
+    let order = |o: &&Object| {
+        let at = crate::component::insertion_point(o).unwrap_or_default();
+        ((-at.y * 1000.0) as i64, (at.x * 1000.0) as i64)
+    };
+    let mut v: Vec<&Object> = objects
+        .filter(|o| {
+            o.class == crate::function::CLASS && crate::component::insertion_point(o).is_some()
+        })
+        .collect();
+    v.sort_by_key(order);
+    v
+}
+
+/// A copied function of the macro and the project function it stands for.
+type Pair = (ObjectId, ObjectId);
+
+/// The pairs of macro functions `copies` (in graphical order) and existing ones placing the
+/// unplaced functions `targets` makes (FUN-028). Device by device, in the order of the
+/// targets: each project device takes the device of the macro that covers most of its
+/// targets, then the one agreeing most in connection point designations, then the first
+/// graphically; the macro functions left there widen to the rest of the project device.
+fn pairs(
+    doc: &Document,
+    copies: &[&Object],
+    targets: &[ObjectId],
+    c: &Completion,
+    strict: bool,
+) -> Vec<Pair> {
+    let unplaced = |id: &ObjectId| {
+        doc.get(*id)
+            .filter(|o| o.class == crate::function::CLASS && !Function(o).is_placed(doc))
+    };
+    let mut in_macro: Vec<(Vec<String>, Vec<&Object>)> = Vec::new();
+    for o in copies {
+        let own = dt(o);
+        match in_macro.iter_mut().find(|(d, _)| *d == own) {
+            Some((_, v)) => v.push(o),
+            None => in_macro.push((own, vec![o])),
+        }
+    }
+    let mut in_project: Vec<(Vec<&Object>, Vec<&Object>)> = Vec::new();
+    for t in targets.iter().filter_map(unplaced) {
+        if in_project
+            .iter()
+            .any(|(wanted, _)| wanted.iter().any(|o| o.id == t.id))
+        {
+            continue;
+        }
+        let device = crate::function::device_of(doc, t.id, c);
+        let of_device = |id: &&ObjectId| **id == t.id || device.contains(id);
+        let wanted = targets
+            .iter()
+            .filter(of_device)
+            .filter_map(unplaced)
+            .collect();
+        let rest = device
+            .iter()
+            .filter(|f| !targets.contains(f))
+            .filter_map(unplaced)
+            .collect();
+        in_project.push((wanted, rest));
+    }
+    let walk = |copies: &[&Object], candidates: &[&Object]| {
+        let mut used: Vec<ObjectId> = Vec::new();
+        let mut found: Vec<Pair> = Vec::new();
+        let mut agreeing = 0;
+        for copy in copies {
+            if let Some(t) = best(copy, candidates, &used, strict) {
+                used.push(t.id);
+                found.push((copy.id, t.id));
+                agreeing += agreement(copy, t);
+            }
+        }
+        (found, agreeing)
+    };
+    let mut out: Vec<Pair> = Vec::new();
+    for (wanted, rest) in &in_project {
+        let mut chosen: Option<(usize, Vec<Pair>, usize)> = None;
+        for (k, (_, group)) in in_macro.iter().enumerate() {
+            let (found, agreeing) = walk(group, wanted);
+            let better = chosen
+                .as_ref()
+                .is_none_or(|(_, f, a)| (found.len(), agreeing) > (f.len(), *a));
+            if !found.is_empty() && better {
+                chosen = Some((k, found, agreeing));
+            }
+        }
+        let Some((k, found, _)) = chosen else {
+            continue;
+        };
+        // A device of the macro stands for one device of the project.
+        let (_, group) = in_macro.remove(k);
+        let left: Vec<&Object> = group
+            .into_iter()
+            .filter(|o| !found.iter().any(|(copy, _)| *copy == o.id))
+            .collect();
+        out.extend(found);
+        out.extend(walk(&left, rest).0);
+    }
+    out
+}
+
+/// The representation types of the macros placed on a page of type `t` (FUN-028), the one
+/// meant for it first; empty where any may go.
+pub fn representations_on(t: crate::PageType) -> &'static [crate::function::Representation] {
+    use crate::PageType as P;
+    use crate::function::Representation as R;
+    match t {
+        P::SchematicMultiLine => &[R::MultiLine],
+        // A macro drawn with plain functions is stored as multi-line, also on a fluid page.
+        P::FluidSchematic => &[R::FluidPower, R::MultiLine],
+        P::SchematicSingleLine => &[R::SingleLine],
+        P::ProcessInstrumentation => &[R::PAndI],
+        P::Overview => &[R::Overview],
+        P::Topology => &[R::Topology],
+        _ => &[],
+    }
+}
+
+/// How a macro suits functions to be placed (FUN-028): the better one covers more of them,
+/// then brings fewer functions besides.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Fit {
+    pub covered: usize,
+    pub others: usize,
+}
+
+impl Fit {
+    /// Sorts the best first.
+    pub fn rank(self) -> (std::cmp::Reverse<usize>, usize) {
+        (std::cmp::Reverse(self.covered), self.others)
+    }
+}
+
+/// How the macro with `objects` suits the unplaced functions `targets`.
+pub fn fit(
+    doc: &Document,
+    objects: &[Object],
+    targets: &[ObjectId],
+    c: &Completion,
+    strict: bool,
+) -> Fit {
+    let copies = in_graphical_order(objects.iter());
+    let found = pairs(doc, &copies, targets, c, strict);
+    let paired = |o: &Object| found.iter().any(|(copy, _)| *copy == o.id);
+    let devices: Vec<Vec<String>> = copies.iter().filter(|o| paired(o)).map(|o| dt(o)).collect();
+    let covered = found.iter().filter(|(_, t)| targets.contains(t)).count();
+    let of_devices = copies.iter().filter(|o| devices.contains(&dt(o))).count();
+    Fit {
+        covered,
+        others: of_devices - covered,
+    }
+}
+
 /// Pairs the macro's inserted function copies in `changes` with the unplaced functions
 /// `targets` and rewrites the changes accordingly (FUN-028):
-/// * pairing goes in graphical order of the copies (top to bottom, left to right), each to
-///   the unplaced target of its definition with the most agreeing connection point
-///   designations (with `strict`, DEV-061: identical ones only); copies left over widen to
-///   the rest of the paired targets' devices;
+/// * pairing goes device by device ([`pairs`]) in graphical order of the copies (top to
+///   bottom, left to right), each to the unplaced target of its definition with the most
+///   agreeing connection point designations (with `strict`, DEV-061: identical ones only);
 /// * a paired copy is not inserted: the target moves to the copy's parent with its
 ///   placement and property formats, takes the copy's other values where its own are empty
 ///   and keeps its DT; the copy's children and changes go to the target, its part
@@ -129,55 +284,14 @@ pub fn pair(
     c: &Completion,
     strict: bool,
 ) -> Paired {
-    let order = |o: &Object| {
-        let at = crate::component::insertion_point(o).unwrap_or_default();
-        ((-at.y * 1000.0) as i64, (at.x * 1000.0) as i64)
-    };
-    let mut copies: Vec<Object> = changes
-        .iter()
-        .filter_map(|ch| match ch {
-            Change::Insert(o)
-                if o.class == crate::function::CLASS
-                    && crate::component::insertion_point(o).is_some() =>
-            {
-                Some(o.clone())
-            }
-            _ => None,
-        })
-        .collect();
-    copies.sort_by_key(order);
-    let unplaced = |id: &ObjectId| {
-        doc.get(*id)
-            .filter(|o| o.class == crate::function::CLASS && !Function(o).is_placed(doc))
-    };
-    let first: Vec<&Object> = targets.iter().filter_map(unplaced).collect();
-    let mut used: Vec<ObjectId> = Vec::new();
-    let mut placed: Vec<(ObjectId, ObjectId)> = Vec::new();
-    for copy in &copies {
-        if let Some(t) = best(copy, &first, &used, strict) {
-            used.push(t.id);
-            placed.push((copy.id, t.id));
-        }
-    }
-    // Widen to the paired devices.
-    let mut wider: Vec<ObjectId> = Vec::new();
-    for (_, t) in &placed {
-        for f in crate::function::device_of(doc, *t, c) {
-            if !wider.contains(&f) && !targets.contains(&f) {
-                wider.push(f);
-            }
-        }
-    }
-    let wider: Vec<&Object> = wider.iter().filter_map(unplaced).collect();
-    for copy in &copies {
-        if placed.iter().any(|(p, _)| *p == copy.id) {
-            continue;
-        }
-        if let Some(t) = best(copy, &wider, &used, strict) {
-            used.push(t.id);
-            placed.push((copy.id, t.id));
-        }
-    }
+    let copies: Vec<Object> = in_graphical_order(changes.iter().filter_map(|ch| match ch {
+        Change::Insert(o) => Some(o),
+        _ => None,
+    }))
+    .into_iter()
+    .cloned()
+    .collect();
+    let placed = pairs(doc, &copies.iter().collect::<Vec<_>>(), targets, c, strict);
     if placed.is_empty() {
         return Paired::default();
     }
@@ -310,7 +424,49 @@ pub fn pair(
             ch @ Change::Remove(_) => rewritten.push(ch),
         }
     }
+    rewritten.extend(regrouped(doc, &rewritten, &placed));
     *changes = rewritten;
+    out
+}
+
+/// What placing the functions of `placed` by `changes` does to the unplaced device groups
+/// they were in (FUN-021): one whose functions all joined a group of the macro is no longer
+/// needed; one still holding a function comes to the page with the first of them.
+fn regrouped(doc: &Document, changes: &[Change], placed: &[(ObjectId, ObjectId)]) -> Vec<Change> {
+    use crate::groups;
+    let joins = |id: ObjectId| {
+        changes.iter().any(|c| {
+            matches!(c, Change::SetProp { id: x, key, value: Some(_), .. }
+                if *x == id && key == groups::GROUP_KEY)
+        })
+    };
+    let mut old: Vec<ObjectId> = placed
+        .iter()
+        .filter_map(|(_, t)| groups::device_group_of(doc, *t))
+        .collect();
+    old.sort();
+    old.dedup();
+    let mut out = Vec::new();
+    for g in old {
+        let functions = groups::device_group_functions(doc, g);
+        if functions.iter().all(|f| joins(*f)) {
+            out.push(Change::Remove(g));
+            continue;
+        }
+        let page = placed
+            .iter()
+            .map(|(_, t)| *t)
+            .find(|t| functions.contains(t) && !joins(*t))
+            .and_then(|t| {
+                changes.iter().find_map(|c| match c {
+                    Change::SetParent { id, parent } if *id == t => Some((t, (*parent)?)),
+                    _ => None,
+                })
+            });
+        if let Some((t, page)) = page {
+            out.extend(groups::place_device_group(doc, t, page));
+        }
+    }
     out
 }
 
@@ -435,6 +591,43 @@ mod tests {
         assert_eq!(doc.get(e).unwrap().text(Block::Device.key()), "K1");
         assert_eq!(doc.children(a).count(), 1, "the copy's child");
         assert!(doc.get(u).is_none() && doc.get(l).is_none());
+    }
+
+    #[test]
+    fn each_device_takes_the_macros_best_fitting_device() {
+        // FUN-028: device within the macro: best fit, ties: graphically first; macros
+        // compare by the functions covered, then by the fewest others.
+        let mut doc = Document::default();
+        let page = add(&mut doc, Object::new(crate::props::class::PAGE));
+        let (no, nc) = ("contact.no", "contact.nc");
+        let k1 = add(&mut doc, function(no, "K1", &[]));
+        let k1_nc = add(&mut doc, function(nc, "K1", &[]));
+        let k2 = add(&mut doc, function(no, "K2", &[]));
+        let c = Completion::default();
+        // Above, a device of one contact; below, one with both kinds.
+        let single = placed(function(no, "Q1", &[]), page, 0.0, 100.0);
+        let both = [
+            placed(function(no, "Q2", &[]), page, 0.0, 50.0),
+            placed(function(nc, "Q2", &[]), page, 0.0, 20.0),
+        ];
+        let ids = (single.id, both[0].id, both[1].id);
+        let objects = [single.clone(), both[0].clone(), both[1].clone()];
+        let mut changes: Vec<Change> = objects.iter().cloned().map(Change::Insert).collect();
+        let p = pair(&doc, &mut changes, &[k1, k1_nc, k2], &c, false);
+        assert_eq!(p.placed, vec![(ids.1, k1), (ids.2, k1_nc), (ids.0, k2)]);
+        // One contact alone: the graphically first device, and the smaller macro is better.
+        let mut changes: Vec<Change> = objects.iter().cloned().map(Change::Insert).collect();
+        assert_eq!(
+            pair(&doc, &mut changes, &[k2], &c, false).placed,
+            vec![(ids.0, k2)]
+        );
+        let small = fit(&doc, &objects[..1], &[k2], &c, false);
+        let large = fit(&doc, &objects[1..], &[k2], &c, false);
+        assert_eq!((small.covered, small.others), (1, 0));
+        assert_eq!((large.covered, large.others), (1, 1));
+        assert!(small.rank() < large.rank());
+        let more = fit(&doc, &objects[1..], &[k1, k1_nc], &c, false);
+        assert!(more.rank() < fit(&doc, &objects[..1], &[k1, k1_nc], &c, false).rank());
     }
 
     #[test]

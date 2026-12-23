@@ -147,10 +147,20 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     };
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
-    // TRM-022: placing a terminal tells which strip it joins.
-    let hint = view
-        .pick_point()
-        .and_then(|c| state.terminal_hint(id, state.constrain(geom(c))));
+    // TRM-022: placing a terminal tells which strip it joins; GED-074: placing parts, the
+    // position on their mounting panel.
+    let hint = view.pick_point().and_then(|c| {
+        let at = state.constrain(geom(c));
+        state.terminal_hint(id, at).or_else(|| {
+            let d = state.position_on_panel(id, at)?;
+            Some(format!(
+                "{}: X {}  Y {}",
+                state.i18n.tr("Mounting panel"),
+                state.fmt_length(d.x),
+                state.fmt_length(d.y)
+            ))
+        })
+    });
     let asked = egui::Panel::bottom(("editor_status", id))
         .resizable(false)
         .show(ui, |ui| {
@@ -159,6 +169,11 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         .inner;
     if let Some(g) = asked.grid
         && let Err(e) = state.set_page_grid(id, g)
+    {
+        state.status = e;
+    }
+    if let Some(g) = asked.store_grid
+        && let Err(e) = state.store_grid_size(g)
     {
         state.status = e;
     }
@@ -296,12 +311,16 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
             _ => &[],
         };
+        let grouping = state.settings.bool(seized_core::groups::GROUPING_SETTING);
+        let doc = state.session().map(|s| &s.doc);
+        let unit_of = |id| doc.map_or(id, |d| seized_core::groups::unit_of(d, id, grouping));
         let scene = crate::canvas::Scene {
             content: &content,
             overlay: &overlay,
             tracked: (&tracked, tracked_color),
             selected,
             agent_marked,
+            unit_of: &unit_of,
             window: view.window_from.zip(view.cursor_mm),
             base: facts
                 .coords
@@ -558,7 +577,13 @@ fn editor_input(
                     });
                 let shift = ui.input(|i| i.modifiers.shift);
                 state.select_at(page, geom(p), tol, ctrl, shift);
-                if let Some((id, placed)) = selected_text
+                // GED-089: Shift+click on the text of a GRAFCET element edits it.
+                if shift
+                    && !ctrl
+                    && let Some(text) = state.grafcet_text_at(page, geom(p), tol)
+                {
+                    state.start_direct_edit(text, None);
+                } else if let Some((id, placed)) = selected_text
                     && !ctrl
                 {
                     state.pending_direct_edit = Some((id, placed, ui.input(|i| i.time)));
@@ -852,7 +877,11 @@ fn editor_input(
                     }
                 } else if !d.approx_eq(seized_geom::Point::ORIGIN) {
                     let t = seized_geom::Transform::translate(d);
-                    result = state.transform_elements(page, &t, ctrl);
+                    result = if ctrl {
+                        state.duplicate(crate::element_edit::Copying::Transformed { page, by: t })
+                    } else {
+                        state.transform_elements(page, &t, false)
+                    };
                 }
             }
             if let (Some(from), Some(to)) = (view.window_from.take(), view.cursor_mm) {
@@ -939,28 +968,33 @@ fn editor_input(
         }
         if running && key(egui::Key::Space) {
             // FUN-027: inserting a device, Space starts the part's next device.
+            // FUN-029: placing functions through a macro, it starts over with the first.
+            let by_macro = state
+                .inserting
+                .as_ref()
+                .is_some_and(|i| !i.targets.is_empty());
             result = if state.inserting_device.is_some() {
                 state.insert_device_again()
+            } else if by_macro {
+                state.restart_macro_targets();
+                Ok(())
             } else {
                 state.complete_tool()
             };
         }
         // FUN-027: N passes to the device's next function.
-        if state.inserting_device.is_some() && key(egui::Key::N) {
-            state.next_device_function();
+        if running && key(egui::Key::N) {
+            if state.inserting_device.is_some() {
+                state.next_device_function();
+            } else {
+                state.next_macro_target();
+            }
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
-        if state.inserting_device.is_some()
-            && key(egui::Key::Backspace)
-            && let crate::tools::Tool::PlaceSymbol { existing, .. } = &state.tools.active
+        if key(egui::Key::Backspace)
+            && let Some(d) = state.insert_device_options()
         {
-            state.dialog = Some(crate::state::Dialog::PlaceDevice(
-                crate::device_nav::PlaceDeviceDialog {
-                    ids: existing.clone(),
-                    insert: state.inserting_device.clone(),
-                    ..Default::default()
-                },
-            ));
+            state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
         }
         // FUN-027: Shift+Tab gives the device's function in hand the next representation
         // type (before Tab, which it would otherwise also match).
@@ -970,6 +1004,22 @@ fn editor_input(
                 .input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab))
         {
             result = state.next_representation();
+        }
+        // GED-089: Tab steps through the variants of what the operational sequence commands
+        // place, Shift+Tab through a macro graphic's representation types.
+        if matches!(
+            state.tools.active,
+            crate::tools::Tool::PlaceFunctional { .. }
+                | crate::tools::Tool::PlaceGrafcet(_)
+                | crate::tools::Tool::PlaceSign { .. }
+        ) {
+            let tab = |m| ui.ctx().input_mut(|i| i.consume_key(m, egui::Key::Tab));
+            let shift = tab(egui::Modifiers::SHIFT);
+            if (shift || tab(egui::Modifiers::NONE))
+                && let Some(done) = state.sequence_tab(shift)
+            {
+                result = done;
+            }
         }
         // Placing a symbol: Tab turns its connection direction counter-clockwise; Ctrl and
         // moving the mouse steps through its variants (DEV-025).
@@ -1024,17 +1074,6 @@ fn editor_input(
             && key(egui::Key::Tab)
         {
             *direction = direction.turned();
-        }
-        // GED-089: Tab steps through the GRAFCET step variants while placing steps.
-        if let crate::tools::Tool::PlaceGrafcet {
-            element: seized_core::grafcet::Element::Step,
-            variant,
-            ..
-        } = &mut state.tools.active
-            && key(egui::Key::Tab)
-        {
-            *variant = variant.next();
-            state.status = state.i18n.tr(variant.label()).to_string();
         }
         // Highlighting an area: Tab switches to the other corner (GED-023).
         if let crate::tools::Tool::SelectArea { first: Some(a) } = &mut state.tools.active
@@ -1362,6 +1401,8 @@ fn edit_point(state: &mut AppState, page: ObjectId, p: seized_geom::Point) {
 struct StatusRequest {
     /// A grid size picked from the grid menu.
     grid: Option<f64>,
+    /// A grid size to keep in the user's list (GED-018).
+    store_grid: Option<f64>,
     /// The input box switch (GED-052: the same as the setting).
     toggle_input_box: bool,
     /// The design mode switch (GED-020).
@@ -1445,12 +1486,44 @@ fn editor_status_bar(
             on_off(view.show_grid)
         );
         ui.menu_button(grid, |ui| {
-            for g in crate::grid::grid_sizes(&state.settings, "user.graphics.grid_sizes") {
+            let sizes = crate::grid::grid_sizes(&state.settings, crate::grid::SIZES_SETTING);
+            for &g in &sizes {
                 let current = (g - f64::from(view.grid_mm)).abs() < 1e-6;
                 if ui.selectable_label(current, state.fmt_length(g)).clicked() {
                     asked.grid = Some(g);
                     ui.close();
                 }
+            }
+            ui.separator();
+            // Any other size is typed; Enter gives it to the page.
+            let current = f64::from(view.grid_mm);
+            let mut typed = current;
+            ui.horizontal(|ui| {
+                ui.label(i.tr("Grid size"));
+                ui.add(
+                    egui::DragValue::new(&mut typed)
+                        .speed(0.0)
+                        .range(0.01..=1000.0)
+                        .max_decimals(3)
+                        .suffix(" mm")
+                        .update_while_editing(false),
+                );
+            });
+            if (typed - current).abs() > 1e-6 {
+                asked.grid = Some(typed);
+            }
+            let stored = sizes.iter().any(|g| (g - current).abs() < 1e-6);
+            if ui
+                .add_enabled(
+                    !stored && sizes.len() < crate::grid::MAX_GRID_SIZES,
+                    egui::Button::new(i.tr("Store this grid size")),
+                )
+                .on_disabled_hover_text(
+                    i.tr("Up to five sizes are kept: change them in the settings"),
+                )
+                .clicked()
+            {
+                asked.store_grid = Some(current);
             }
             ui.separator();
             ui.checkbox(&mut view.show_grid, i.tr("Show grid"));

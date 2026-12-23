@@ -92,7 +92,7 @@ Alles, was dieselbe Spannung führt, zum Beispiel `L1`. Ein Potential endet an V
 <a id="scheme"></a>
 ### Schema
 
-Ein benannter Satz von Einstellungen, zum Beispiel für einen Filter, eine Nummerierung oder einen Export. Wählen Sie es, statt die Einstellungen neu vorzunehmen.
+Ein benannter Satz von Einstellungen, zum Beispiel für einen Filter, eine Nummerierung oder einen Export. Wählen Sie es, statt die Einstellungen neu vorzunehmen. Heißt ein importiertes Schema wie eines von Ihren und hat andere Einstellungen, übernimmt es **Überschreiben**, und **Meines behalten** lässt Ihres, wie es ist.
 
 <a id="segment"></a>
 ### Segment

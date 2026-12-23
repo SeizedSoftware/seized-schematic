@@ -4558,6 +4558,18 @@ dependencies = [
  "spade",
  "tempfile",
  "tiny-skia",
+ "uuid",
+]
+
+[[package]]
+name = "seized-remote"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -4588,6 +4600,7 @@ dependencies = [
  "seized-core",
  "seized-geom",
  "seized-io",
+ "seized-remote",
  "seized-server",
  "seized-store",
  "serde",

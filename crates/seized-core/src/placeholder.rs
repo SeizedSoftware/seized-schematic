@@ -24,6 +24,8 @@ pub const LAST_SET_KEY: &str = "placeholder.last_value_set";
 /// (on unless switched off), and it is removed after generation.
 pub const USE_IN_GENERATION_KEY: &str = "placeholder.use_in_generation";
 pub const REMOVE_AFTER_GENERATION_KEY: &str = "placeholder.remove_after_generation";
+/// The planning object of its macro shows the placeholder's values (on unless switched off).
+pub const IN_PRE_PLANNING_KEY: &str = "placeholder.in_pre_planning";
 
 /// The arrangement subject of placeholder objects (ADR-0103): they have no symbol, so their
 /// named arrangements are bound to this fixed one.
@@ -72,6 +74,12 @@ pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangement
 /// unless switched off.
 pub fn used_in_generation(o: &Object) -> bool {
     !matches!(o.get(USE_IN_GENERATION_KEY), Some(Value::Bool(false)))
+}
+
+/// Whether a planning object holding placeholder `o`'s macro offers its values and carries
+/// them to the detailed planning (MAC-022, PRE-015); on unless switched off.
+pub fn in_pre_planning(o: &Object) -> bool {
+    !matches!(o.get(IN_PRE_PLANNING_KEY), Some(Value::Bool(false)))
 }
 
 /// Whether placeholder `o` is removed after generation (MAC-022): only when it is used in
@@ -297,6 +305,44 @@ impl Data {
     /// The change storing this as placeholder `id`'s data.
     pub fn store(&self, id: ObjectId) -> Change {
         Change::set(id, DATA_KEY, Value::Text(self.to_text()))
+    }
+
+    /// Its texts in a fixed order (EDT-035): the variables' names, then each value set's
+    /// name and values.
+    pub fn texts(&self) -> Vec<String> {
+        let variables = self.variables.iter().map(|v| v.name.clone());
+        let sets = self
+            .sets
+            .iter()
+            .flat_map(|s| std::iter::once(&s.name).chain(s.values.values()).cloned());
+        variables.chain(sets).collect()
+    }
+
+    /// Sets text `index` of [`Self::texts`] in placeholder `o` to `text` (EDT-040). A value
+    /// set renamed stays the one assigned last. None for a variable, whose name the
+    /// expressions refer to, and for a set name already taken.
+    pub fn set_text(mut self, o: &Object, index: usize, text: &str) -> Option<Vec<Change>> {
+        let mut at = index.checked_sub(self.variables.len())?;
+        let taken = self.set(text).is_some();
+        for s in &mut self.sets {
+            if at == 0 {
+                if taken || text.is_empty() {
+                    return None;
+                }
+                let old = std::mem::replace(&mut s.name, text.to_string());
+                let mut out = vec![self.store(o.id)];
+                if o.text(LAST_SET_KEY) == old {
+                    out.push(Change::set(o.id, LAST_SET_KEY, Value::Text(text.into())));
+                }
+                return Some(out);
+            }
+            if let Some(v) = s.values.values_mut().nth(at - 1) {
+                *v = text.to_string();
+                return Some(vec![self.store(o.id)]);
+            }
+            at -= s.values.len() + 1;
+        }
+        None
     }
 
     pub fn set(&self, name: &str) -> Option<&ValueSet> {
@@ -742,5 +788,10 @@ mod tests {
         o.props
             .insert_raw(USE_IN_GENERATION_KEY, 0, Value::Bool(false));
         assert!(!used_in_generation(&o) && !removed_after_generation(&o));
+        // The pre-planning flag stands on its own.
+        assert!(in_pre_planning(&o));
+        o.props
+            .insert_raw(IN_PRE_PLANNING_KEY, 0, Value::Bool(false));
+        assert!(!in_pre_planning(&o));
     }
 }

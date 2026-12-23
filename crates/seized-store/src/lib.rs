@@ -150,7 +150,12 @@ pub fn downgrade(path: &Path, target: i64) -> Result<()> {
 pub enum StoreError {
     Sql(rusqlite::Error),
     Corrupt(String),
-    TooNew { found: i64, supported: i64 },
+    TooNew {
+        found: i64,
+        supported: i64,
+    },
+    /// What a server answered, or why nothing was done: said as it is.
+    Failed(String),
 }
 
 impl std::fmt::Display for StoreError {
@@ -158,6 +163,7 @@ impl std::fmt::Display for StoreError {
         match self {
             StoreError::Sql(e) => write!(f, "database error: {e}"),
             StoreError::Corrupt(e) => write!(f, "damaged project data: {e}"),
+            StoreError::Failed(e) => f.write_str(e),
             StoreError::TooNew { found, supported } => write!(
                 f,
                 "the project was saved by a newer Seized Schematic (schema {found}, this version supports {supported})"

@@ -244,6 +244,9 @@ pub enum Level {
     /// The `n`th (1 to 50) 3D part placement directly below a 3D placement, in mounting
     /// list order (NEWS-018: a rail showing the part number of the terminal on it).
     SubordinatePlacement3d(u8),
+    /// The `n`th (1 to 50) other function of the function's device group (FUN-021), its main
+    /// function first; 0: every other one, a line each.
+    DeviceGroup(u8),
 }
 
 /// The connection points a block format reaches connections through.
@@ -287,6 +290,7 @@ impl Level {
                 .chain([Level::SuperiorDevice])
                 .chain((1..=SUBORDINATE_LEVELS).map(Level::SubordinateDevice))
                 .chain((1..=SUBORDINATE_LEVELS).map(Level::SubordinatePlacement3d))
+                .chain((0..=SUBORDINATE_LEVELS).map(Level::DeviceGroup))
                 .chain(
                     [
                         R::MultiLine,
@@ -336,6 +340,7 @@ impl Level {
             | Level::SuperiorDevice
             | Level::SubordinateDevice(_)
             | Level::SubordinatePlacement3d(_)
+            | Level::DeviceGroup(_)
             | Level::Representation(_) => crate::function::CLASS,
         }
     }
@@ -356,12 +361,23 @@ impl Level {
             Level::SuperiorDevice => "Superior device".into(),
             Level::SubordinateDevice(n) => format!("Subordinate device {n}"),
             Level::SubordinatePlacement3d(n) => format!("Subordinate 3D part placement {n}"),
+            Level::DeviceGroup(0) => "Device group (further functions)".into(),
+            Level::DeviceGroup(n) => format!("Device group: further function {n}"),
             Level::Representation(r) => format!("Representation: {}", r.label()),
         }
     }
 
-    /// The object this level reaches from `o`; `None` when there is none (an unplaced
-    /// function's page), which reads as empty.
+    /// The objects this level reaches from `o`: one, except for the whole device group
+    /// (FUN-021).
+    fn reach_all<'a>(self, ctx: &Context<'a>, o: &'a Object) -> Vec<&'a Object> {
+        match self {
+            Level::DeviceGroup(0) => further_functions(ctx.doc, o),
+            l => l.reach(ctx, o).into_iter().collect(),
+        }
+    }
+
+    /// The object this level reaches from `o`, the first of several; `None` when there is
+    /// none (an unplaced function's page), which reads as empty.
     pub fn reach<'a>(self, ctx: &Context<'a>, o: &'a Object) -> Option<&'a Object> {
         let doc = ctx.doc;
         match self {
@@ -498,6 +514,9 @@ impl Level {
                     .into_iter()
                     .nth(usize::from(n).checked_sub(1)?)
             }
+            Level::DeviceGroup(n) => further_functions(doc, o)
+                .into_iter()
+                .nth(usize::from(n.max(1)) - 1),
             Level::Representation(r) => {
                 if o.class != crate::function::CLASS {
                     return None;
@@ -508,6 +527,18 @@ impl Level {
             }
         }
     }
+}
+
+/// The other functions of the device group function `o` is in (FUN-021), the group's main
+/// function first; none outside a group.
+fn further_functions<'a>(doc: &'a crate::object::Document, o: &Object) -> Vec<&'a Object> {
+    crate::groups::device_group_of(doc, o.id)
+        .map(|g| crate::groups::device_group_functions(doc, g))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| *id != o.id)
+        .filter_map(|id| doc.get(id))
+        .collect()
 }
 
 /// The main function of the device with `blocks`; its first function when it has none.
@@ -549,6 +580,7 @@ impl From<Level> for String {
             Level::SuperiorDevice => "superior_device".into(),
             Level::SubordinateDevice(n) => format!("subordinate_device:{n}"),
             Level::SubordinatePlacement3d(n) => format!("subordinate_placement3d:{n}"),
+            Level::DeviceGroup(n) => format!("device_group:{n}"),
             Level::Representation(r) => format!("representation:{}", r.code()),
         }
     }
@@ -601,6 +633,13 @@ impl TryFrom<String> for Level {
                         .and_then(|n| n.parse().ok())
                         .filter(|n| (1..=SUBORDINATE_LEVELS).contains(n))
                         .map(Level::SubordinatePlacement3d)
+                })
+                .or_else(|| {
+                    other
+                        .strip_prefix("device_group:")
+                        .and_then(|n| n.parse().ok())
+                        .filter(|n| *n <= SUBORDINATE_LEVELS)
+                        .map(Level::DeviceGroup)
                 })
                 .or_else(|| {
                     other
@@ -879,15 +918,23 @@ impl BlockFormat {
         previous_hidden: bool,
         form_tables: &BTreeMap<u16, Table>,
     ) -> (String, bool) {
-        let mut target = Some(o);
+        let mut targets = vec![o];
         for level in &p.path {
-            target = target.and_then(|t| level.reach(ctx, t));
+            targets = targets
+                .into_iter()
+                .flat_map(|t| level.reach_all(ctx, t))
+                .collect();
         }
         let opts = &p.options;
-        let raw = target
-            .and_then(|t| crate::derived::value(ctx, t, &p.key, p.slot))
-            .map(|v| text_of(ctx, &v, &p.key, target.map_or("", |t| &t.class), opts))
-            .unwrap_or_default();
+        let raw = targets
+            .iter()
+            .filter_map(|t| {
+                let v = crate::derived::value(ctx, t, &p.key, p.slot)?;
+                Some(text_of(ctx, &v, &p.key, &t.class, opts))
+            })
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         let hidden = match opts.hide {
             Hide::Never => false,
             Hide::Empty => raw.is_empty(),
@@ -896,7 +943,9 @@ impl BlockFormat {
             Hide::PreviousHidden => previous_hidden,
             Hide::PreviousShown => !previous_hidden,
         } || (opts.compare_to_parent
-            && target.is_some_and(|t| same_as_page(ctx, t, &p.key)));
+            && targets
+                .first()
+                .is_some_and(|t| same_as_page(ctx, t, &p.key)));
         if hidden {
             return (String::new(), true);
         }
@@ -1356,6 +1405,40 @@ mod tests {
                 .reach(&ctx, doc.get(a1).unwrap())
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_device_groups_further_functions_are_read_together_or_one_by_one() {
+        // FUN-021: the block format element "device group (further functions)".
+        let (mut doc, _, page) = project();
+        let ids: Vec<ObjectId> = ["K1", "K2", "K3"]
+            .into_iter()
+            .map(|dt| function(&mut doc, page, COIL, dt))
+            .collect();
+        let alone = function(&mut doc, page, COIL, "K4");
+        let (_, changes) = crate::groups::device_group(&doc, page, &ids);
+        crate::command::apply_raw(&mut doc, changes);
+        let s = settings();
+        let ctx = ctx(&doc, &s);
+        let text = |n, id: ObjectId| {
+            let f = BlockFormat {
+                elements: vec![prop(&[Level::DeviceGroup(n)], DT_FULL_KEY)],
+                ..Default::default()
+            };
+            f.evaluate(&ctx, doc.get(id).unwrap())
+        };
+        let all = text(0, ids[0]);
+        assert_eq!(
+            all.lines().collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["-K2", "-K3"])
+        );
+        assert_eq!(text(1, ids[0]), all.lines().next().unwrap());
+        assert_eq!(text(2, ids[0]), all.lines().nth(1).unwrap());
+        assert_eq!(text(3, ids[0]), "");
+        assert_eq!(text(0, alone), "", "outside a group");
+        for l in [Level::DeviceGroup(0), Level::DeviceGroup(50)] {
+            assert_eq!(Level::try_from(String::from(l)), Ok(l));
+        }
     }
 
     #[test]

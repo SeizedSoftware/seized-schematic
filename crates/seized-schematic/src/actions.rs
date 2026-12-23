@@ -1523,7 +1523,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     r.enabled_when("edit.paste", |s: &AppState| {
         s.can_edit()
             && ((s.editor_has_keys() && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
-                || s.page_clipboard.is_some())
+                || !s.page_clipboards.is_empty())
     });
     r.register(
         def(
@@ -1691,15 +1691,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             None,
         ),
         |s: &mut AppState, _| {
-            let files: Vec<std::path::PathBuf> = s
-                .picker
-                .open_files(&s.macros_dir, crate::picker::FileKind::Macro)
-                .into_iter()
-                .filter(|p| {
-                    seized_core::macros::Kind::of_path(p) == Some(seized_core::macros::Kind::Page)
-                })
-                .collect();
-            s.insert_page_macros(files).map_err(fail)
+            s.ask_insert_page_macros();
+            Ok(())
         },
     );
     r.enabled_when("page.insert_macro", AppState::can_edit);
@@ -2242,6 +2235,18 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, _| s.ask_deleted_pages().map_err(fail),
     );
     r.enabled_when("data.revision_deleted_pages", |s| s.project.is_some());
+    r.register(
+        def(
+            "data.revision_delete_permanently",
+            "Delete permanently",
+            "Delete the selected deletion markers with what they store; Delete puts them back",
+            None,
+        ),
+        |s: &mut AppState, _| s.delete_permanently().map_err(fail),
+    );
+    r.enabled_when("data.revision_delete_permanently", |s| {
+        s.can_edit() && !s.selected_deletion_markers().is_empty()
+    });
     // TRN-001…011 (ADR-0091): the dictionary.
     r.register(
         def(
@@ -3268,6 +3273,18 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, _| s.exchange_devices().map_err(fail),
     );
     r.enabled_when("data.exchange_devices", |s| s.exchange_pair().is_some());
+    r.register(
+        def(
+            "edit.properties",
+            "Object properties",
+            "Open the properties of the selected objects",
+            Some("Ctrl+D"),
+        ),
+        |s: &mut AppState, _| s.edit_selection_properties().map_err(fail),
+    );
+    r.enabled_when("edit.properties", |s| {
+        s.can_edit() && !s.element_selection.ids.is_empty()
+    });
     r.register(
         def(
             "edit.properties_global",
@@ -5448,6 +5465,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::plugin_contributions::register(&mut r);
     crate::addons::register(&mut r);
     crate::external_edit_ui::register(&mut r);
+    crate::management_database_ui::register(&mut r);
     crate::bld_ui::register(&mut r);
     crate::prod_order_ui::register(&mut r);
     crate::sql_server_ui::register(&mut r);
@@ -5515,6 +5533,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::updates_ui::register(&mut r);
     crate::model_vars_ui::register(&mut r);
     crate::mcp::register(&mut r);
+    crate::remote::register(&mut r);
     crate::harness_hub_ui::register(&mut r);
     crate::harness_group_ui::register(&mut r);
     crate::harness_nailboard_ui::register(&mut r);
@@ -5807,6 +5826,9 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.mounting_panel"),
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
+                            button("insert.window_legends"),
+                            button("edit.legend_items"),
+                            button("edit.update_main_elements"),
                             button("edit.swap_representation"),
                             button("insert.routing_point"),
                             button("insert.structure_routing_point"),
@@ -5982,6 +6004,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("edit.open_hyperlink"),
                             button("edit.direct_editing"),
                             button("edit.global_editing"),
+                            button("edit.properties"),
                             button("edit.properties_global"),
                             button("edit.dock_text"),
                             button("edit.undock_text"),
@@ -6234,6 +6257,7 @@ pub fn default_ribbon() -> Ribbon {
                                     Entry::new("data.revision_add_markers"),
                                     Entry::new("data.revision_delete_markers"),
                                     Entry::new("data.revision_deleted_pages"),
+                                    Entry::new("data.revision_delete_permanently"),
                                     Entry::new("tools.compress"),
                                     Entry::new("tools.clean_up"),
                                     Entry::new("data.revision_remove_protection"),

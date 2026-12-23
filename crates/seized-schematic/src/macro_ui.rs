@@ -60,6 +60,17 @@ pub struct Insertion {
     /// Placing existing functions through the macro (FUN-028): the unplaced functions still
     /// to place; each insertion pairs what it can and the command ends when none is left.
     pub targets: Vec<ObjectId>,
+    /// The functions placing began with, in their order (Space returns to it).
+    pub selected: Vec<ObjectId>,
+}
+
+/// A macro variant functions can be placed through (FUN-028).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MacroCandidate {
+    pub file: PathBuf,
+    pub letter: char,
+    /// How many of the functions to place it holds.
+    pub covered: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +95,7 @@ impl Insertion {
             parts_data: Default::default(),
             source_project: String::new(),
             targets: Vec::new(),
+            selected: Vec::new(),
         }
     }
 }
@@ -625,7 +637,8 @@ impl AppState {
         use crate::action_params::{failed, given, invalid, number};
         use seized_core::function::Representation;
         let Some(file) = given(c, "filename") else {
-            return self.ask_insert_macro().map_err(failed);
+            self.ask_insert_macro();
+            return Ok(());
         };
         // A file without a folder is one of the macros folder.
         let path = self.macros_dir.join(file);
@@ -652,43 +665,18 @@ impl AppState {
         self.insert_macro(&path, letter).map_err(failed)
     }
 
-    /// Insert > Macro: a macro file from the macros folder, its variant chosen when it has
-    /// several (MAC-001).
-    pub fn ask_insert_macro(&mut self) -> Result<(), String> {
-        let Some(path) = self
-            .picker
-            .open_file(&self.macros_dir, crate::picker::FileKind::Macro)
-        else {
-            return Ok(());
-        };
-        self.insert_macro_from(path)
-    }
-
-    /// The variant the selected page's type decides (FLU-036): fluid and electrical sections
-    /// of one macro file go by it, without asking.
-    fn variant_for_selected_page(&self, variants: &[seized_core::macros::Variant]) -> Option<char> {
-        let page = self.session()?.doc.get(self.selected_page?)?;
-        seized_core::macros::variant_for_page(
-            variants,
-            seized_core::page::PageRef(page).page_type(),
-        )
-    }
-
-    /// The variant of a part's macro `file` to place: the one for the selected page's type,
-    /// the part's own `letter`, else the first.
-    fn part_macro_letter(&self, file: &Path, letter: Option<char>) -> Result<char, String> {
-        let variants = macro_file::variants(file)?;
-        self.variant_for_selected_page(&variants)
-            .or(letter)
-            .or(variants.first().map(|v| v.letter))
-            .ok_or_else(|| format!("{} holds no variant", file.display()))
-    }
-
     /// Places the macro file at `path` (MAC-001): the variant for the page's type, the only
     /// one, or the one the user chooses when there are several.
     pub fn insert_macro_from(&mut self, path: PathBuf) -> Result<(), String> {
         let variants = macro_file::variants(&path)?;
-        if let Some(letter) = self.variant_for_selected_page(&variants) {
+        // FLU-036: fluid and electrical sections go by the page type, without asking.
+        let page_type = self
+            .selected_page
+            .and_then(|p| self.session()?.doc.get(p))
+            .map(|p| seized_core::page::PageRef(p).page_type());
+        if let Some(letter) =
+            page_type.and_then(|t| seized_core::macros::variant_for_page(&variants, t))
+        {
             return self.insert_macro(&path, letter);
         }
         match variants.as_slice() {
@@ -770,6 +758,7 @@ impl AppState {
             parts_data: loaded.variant.parts_data,
             source_project: loaded.variant.source_project,
             targets: Vec::new(),
+            selected: Vec::new(),
         })
     }
 
@@ -953,7 +942,7 @@ impl AppState {
     }
 
     /// The preview of variant `letter` of the macro at `path`, decoded once (MAC-015).
-    fn macro_preview(
+    pub(crate) fn macro_preview(
         &mut self,
         ctx: &egui::Context,
         path: &Path,
@@ -963,18 +952,9 @@ impl AppState {
         if let Some(t) = self.macro_previews.get(&key) {
             return t.as_ref().map(egui::TextureHandle::id);
         }
-        let texture = macro_file::preview(path, letter)
-            .and_then(|bytes| image::load_from_memory(&bytes).ok())
-            .map(|img| {
-                let rgba = img.to_rgba8();
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                ctx.load_texture(
-                    format!("macro:{}:{letter}", path.display()),
-                    pixels,
-                    egui::TextureOptions::LINEAR,
-                )
-            });
+        let texture = macro_file::preview(path, letter).and_then(|png| {
+            crate::image_ui::png_texture(ctx, &format!("macro:{}:{letter}", path.display()), &png)
+        });
         let id = texture.as_ref().map(egui::TextureHandle::id);
         self.macro_previews.insert(key, texture);
         id
@@ -995,6 +975,15 @@ impl AppState {
         use seized_core::part_macro as pm;
         let standard = pm::Standard::from_key(self.settings.text(pm::STANDARD_SETTING).trim());
         let m = pm::schematic(part, &self.settings.text(pm::COMPANY_SETTING), standard)?;
+        Some(self.macro_location(&m))
+    }
+
+    /// The file of macro reference `m` (a relative one below the macros folder) and the
+    /// letter of its preset variant.
+    pub(crate) fn macro_location(
+        &self,
+        m: &seized_core::part_macro::MacroRef,
+    ) -> (PathBuf, Option<char>) {
         let file = PathBuf::from(m.file.trim());
         let file = if file.is_absolute() {
             file
@@ -1006,7 +995,7 @@ impl AppState {
             .and_then(|v| u32::try_from(v).ok())
             .and_then(|v| char::from_u32('A' as u32 + v))
             .filter(char::is_ascii_uppercase);
-        Some((file, letter))
+        (file, letter)
     }
 
     /// Assign function templates (PART-021) to the part variants `ids` of the central parts
@@ -1081,7 +1070,8 @@ impl AppState {
         number: &str,
         variant: &str,
     ) -> Result<(), String> {
-        let letter = self.part_macro_letter(file, letter)?;
+        // FUN-026: the preset variant only when its representation type fits the page.
+        let letter = self.fitting_letters(file, letter)?[0];
         self.insert_macro(file, letter)?;
         if let Some(i) = self.inserting.as_mut() {
             i.part = Some((number.to_string(), variant.to_string()));
@@ -1098,12 +1088,263 @@ impl AppState {
         file: &Path,
         letter: Option<char>,
     ) -> Result<(), String> {
-        let letter = self.part_macro_letter(file, letter)?;
+        let letter = match letter {
+            Some(l) => l,
+            None => self
+                .rank_macros(&ids, &[(file.to_path_buf(), None)])?
+                .first()
+                .map(|c| c.letter)
+                .ok_or_else(|| format!("{} holds no variant", file.display()))?,
+        };
         self.insert_macro(file, letter)?;
         if let Some(i) = self.inserting.as_mut() {
+            i.selected = ids.clone();
             i.targets = ids;
         }
         Ok(())
+    }
+
+    /// The letters of the variants of macro `file` for the page shown, best first: those of the
+    /// representation type meant for the page (FLU-036: the fluid section on a fluid page),
+    /// among equals `preset` (FUN-026), then their order; all of them when none fits.
+    pub(crate) fn fitting_letters(
+        &self,
+        file: &Path,
+        preset: Option<char>,
+    ) -> Result<Vec<char>, String> {
+        let wanted = self
+            .selected_page
+            .and_then(|p| self.session()?.doc.get(p))
+            .map(|p| {
+                seized_core::macro_placement::representations_on(
+                    seized_core::page::PageRef(p).page_type(),
+                )
+            })
+            .unwrap_or_default();
+        let variants = macro_file::variants(file)?;
+        // How well a variant suits the page: its place among the types wanted.
+        let suits = |v: &Variant| match v.representation {
+            Some(r) if !wanted.is_empty() => wanted.iter().position(|w| w.code() == r),
+            _ => Some(0),
+        };
+        let mut found: Vec<(usize, char)> = variants
+            .iter()
+            .filter_map(|v| Some((suits(v)?, v.letter)))
+            .collect();
+        if found.is_empty() {
+            found = variants.iter().map(|v| (0, v.letter)).collect();
+        }
+        if found.is_empty() {
+            return Err(format!("{} holds no variant", file.display()));
+        }
+        found.sort_by_key(|(place, l)| (*place, Some(*l) != preset));
+        Ok(found.into_iter().map(|(_, l)| l).collect())
+    }
+
+    /// The variants of `macros` (files, each with a preset variant) that can place some of the
+    /// unplaced functions `ids`, the best first (FUN-028): the one covering most of them, then
+    /// the one bringing fewest functions besides, then a preset one.
+    pub fn rank_macros(
+        &self,
+        ids: &[ObjectId],
+        macros: &[(PathBuf, Option<char>)],
+    ) -> Result<Vec<MacroCandidate>, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let completion = self.completion();
+        let strict = self
+            .settings
+            .bool(seized_core::function::CONSIDER_DESIGNATIONS_SETTING);
+        let mut found = Vec::new();
+        for (file, preset) in macros {
+            for letter in self.fitting_letters(file, *preset)? {
+                let objects = macro_file::load(file, letter)?.objects;
+                let fit =
+                    seized_core::macro_placement::fit(doc, &objects, ids, &completion, strict);
+                found.push((
+                    (fit.rank(), Some(letter) != *preset),
+                    MacroCandidate {
+                        file: file.clone(),
+                        letter,
+                        covered: fit.covered,
+                    },
+                ));
+            }
+        }
+        found.sort_by_key(|(rank, _)| *rank);
+        Ok(found.into_iter().map(|(_, c)| c).collect())
+    }
+
+    /// The macros the functions `ids` can be placed through, the best first (FUN-028): those
+    /// of the parts at their devices that cover at least one of them.
+    pub fn part_macro_candidates(&self, ids: &[ObjectId]) -> Vec<MacroCandidate> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let completion = self.completion();
+        let mut macros: Vec<(PathBuf, Option<char>)> = Vec::new();
+        let mut seen: Vec<ObjectId> = Vec::new();
+        for id in ids {
+            if seen.contains(id) {
+                continue;
+            }
+            let device = seized_core::function::device_of(doc, *id, &completion);
+            for row in device
+                .iter()
+                .flat_map(|f| seized_core::part_reference::rows(doc, *f))
+            {
+                if let Some(m) = self.part_macro(&row.number, &row.variant)
+                    && m.0.is_file()
+                    && !macros.contains(&m)
+                {
+                    macros.push(m);
+                }
+            }
+            seen.extend(device);
+        }
+        let mut found = self.rank_macros(ids, &macros).unwrap_or_default();
+        found.retain(|c| c.covered > 0);
+        found
+    }
+
+    /// N while functions are placed through a macro (FUN-029): the next function still to
+    /// place goes first, the one in hand to the end.
+    pub fn next_macro_target(&mut self) {
+        let Some(i) = self.inserting.as_mut().filter(|i| i.targets.len() > 1) else {
+            return;
+        };
+        i.targets.rotate_left(1);
+        self.show_macro_target();
+    }
+
+    /// Space while functions are placed through a macro (FUN-029): the first of those still
+    /// to place is in hand again.
+    pub fn restart_macro_targets(&mut self) {
+        let Some(i) = self.inserting.as_mut() else {
+            return;
+        };
+        let selected = i.selected.clone();
+        i.targets
+            .sort_by_key(|t| selected.iter().position(|s| s == t));
+        self.show_macro_target();
+    }
+
+    /// Names the function in hand in the status bar.
+    fn show_macro_target(&mut self) {
+        let shown = self
+            .inserting
+            .as_ref()
+            .and_then(|i| i.targets.first())
+            .and_then(|t| self.session()?.doc.get(*t))
+            .map(|o| {
+                format!(
+                    "{} {}",
+                    seized_core::device_tag::shown(
+                        &self.session().expect("a project").doc,
+                        o,
+                        &self.completion()
+                    ),
+                    seized_core::device_tree::function_label(o)
+                )
+            });
+        if let Some(s) = shown {
+            self.status = s;
+        }
+    }
+
+    /// The functions the other variants of part `number`'s macro `file` give the device just
+    /// inserted by variant `letter` in `changes` (FUN-026, DEV-060), unplaced: with "Consider
+    /// macro when generating devices" on. With the device's main function, whose DT they
+    /// follow.
+    pub(crate) fn other_variant_functions(
+        &self,
+        changes: &[seized_core::command::Change],
+        (number, variant): (&str, &str),
+        file: &Path,
+        letter: char,
+    ) -> Result<Option<(ObjectId, Vec<Object>)>, String> {
+        use seized_core::command::Change;
+        use seized_core::function::{self, Function};
+        use seized_core::function_template as ft;
+        if !self
+            .settings
+            .bool(crate::device_insert_ui::CONSIDER_MACRO_SETTING)
+        {
+            return Ok(None);
+        }
+        let functions: Vec<&Object> = changes
+            .iter()
+            .filter_map(|c| match c {
+                Change::Insert(o)
+                    if o.class == function::CLASS
+                        && Function(o).is_logical()
+                        && !Function(o).is_part_definition() =>
+                {
+                    Some(o)
+                }
+                _ => None,
+            })
+            .collect();
+        let Some(main) = functions.iter().copied().find(|o| Function(o).is_main()) else {
+            return Ok(None);
+        };
+        let tag: Vec<(seized_core::identifier::Block, String)> =
+            seized_core::identifier::DEVICE_BLOCKS
+                .iter()
+                .map(|b| (*b, main.text(b.key()).to_string()))
+                .filter(|(_, v)| !v.is_empty())
+                .collect();
+        let placed: Vec<&Object> = functions
+            .into_iter()
+            .filter(|o| {
+                seized_core::identifier::DEVICE_BLOCKS
+                    .iter()
+                    .all(|b| o.text(b.key()) == main.text(b.key()))
+            })
+            .collect();
+        let central = &self
+            .parts
+            .as_ref()
+            .ok_or("no parts database is open")?
+            .session
+            .doc;
+        let part = seized_core::parts::find(central, number, variant)
+            .ok_or_else(|| format!("Part {number} is not in the parts database"))?;
+        let others = macro_file::variants(file)?
+            .iter()
+            .filter(|v| v.letter != letter)
+            .map(|v| macro_file::load(file, v.letter).map(|l| l.objects))
+            .collect::<Result<Vec<_>, _>>()?;
+        let others: Vec<&[Object]> = others.iter().map(Vec::as_slice).collect();
+        let templates = ft::templates(central, part.id);
+        let made = ft::of_other_variants(&templates, &placed, &others)?;
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        let c = self.completion();
+        let mut out = Vec::new();
+        for t in &made {
+            let (_, ch) =
+                function::create(&p.session.doc, p.root, t.text(ft::DEFINITION_KEY), &tag, &c)?;
+            for ch in ch {
+                let Change::Insert(mut o) = ch else { continue };
+                o.props.insert_raw(
+                    function::MAIN_KEY,
+                    0,
+                    seized_core::value::Value::Bool(false),
+                );
+                for d in seized_core::device_selection::overlay_one(&o.clone(), t, true) {
+                    if let Change::SetProp {
+                        key,
+                        slot,
+                        value: Some(v),
+                        ..
+                    } = d
+                    {
+                        o.props.insert_raw(&key, slot, v);
+                    }
+                }
+                out.push(o);
+            }
+        }
+        Ok(Some((main.id, out)))
     }
 
     /// The schematic macro of the part at the device of functions `ids` (FUN-029: placing
@@ -2940,5 +3181,259 @@ mod tests {
             "no copies"
         );
         assert!(s.inserting.is_none(), "the command ended");
+    }
+
+    /// Templates for part `part`: a coil and the contacts 13/14, 23/24 and 33/34; and macro
+    /// "Dev" with a variant B holding contact 23/24 and a variant C holding 33/34 and 43/44.
+    /// `b_fits` false draws B's contact as 93/94, which no template has.
+    fn templates_and_variants(s: &mut AppState, part: ObjectId, b_fits: bool) {
+        use seized_core::command::Change;
+        use seized_core::function_template as ft;
+        let contact = exact_definition("/no_contact/no_contact_2");
+        let db = s.parts.as_mut().unwrap();
+        for (key, points) in [
+            (exact_definition("/coil/coil_2"), ["", ""]),
+            (contact.clone(), ["13", "14"]),
+            (contact.clone(), ["23", "24"]),
+            (contact.clone(), ["33", "34"]),
+        ] {
+            let (t, c) = ft::add(&db.session.doc, part, &key).unwrap();
+            db.session.commit("t", vec![c]).unwrap();
+            for (n, d) in points.iter().enumerate().filter(|(_, d)| !d.is_empty()) {
+                db.session
+                    .commit(
+                        "d",
+                        vec![Change::SetProp {
+                            id: t,
+                            key: ft::DESIGNATIONS_KEY.into(),
+                            slot: n as u16 + 1,
+                            value: Some(Value::Text((*d).into())),
+                        }],
+                    )
+                    .unwrap();
+            }
+        }
+        let path = s.macros_dir.join("Dev.sschwm");
+        let a = macro_file::load(&path, 'A').unwrap();
+        let drawn = a
+            .objects
+            .iter()
+            .find(|o| o.text(seized_core::function::DEFINITION_KEY) == contact)
+            .unwrap();
+        let b = if b_fits { ["23", "24"] } else { ["93", "94"] };
+        for (letter, contacts) in [('B', vec![b]), ('C', vec![["33", "34"], ["43", "44"]])] {
+            let elements = contacts
+                .iter()
+                .map(|points| {
+                    let mut o = drawn.clone();
+                    o.id = ObjectId::new();
+                    for (n, d) in points.iter().enumerate() {
+                        o.props.insert_raw(
+                            seized_core::symbol::POINT_DESIGNATION,
+                            n as u16 + 1,
+                            Value::Text((*d).into()),
+                        );
+                    }
+                    o
+                })
+                .collect();
+            let mut variant = Variant::new(letter);
+            variant.representation = Some(seized_core::function::Representation::MultiLine.code());
+            macro_file::save(
+                &path,
+                NewVariant {
+                    name: "Dev",
+                    kind: Kind::Window,
+                    variant: &variant,
+                    elements,
+                    dts: &Default::default(),
+                    page: None,
+                    preview: None,
+                },
+                false,
+            )
+            .unwrap();
+        }
+    }
+
+    /// The first designations of the project's functions except the coils', placed or not.
+    fn contacts(s: &AppState, placed: bool) -> Vec<String> {
+        let doc = &s.session().unwrap().doc;
+        let mut out: Vec<String> = doc
+            .of_class(seized_core::function::CLASS)
+            .filter(|o| seized_core::function::Function(o).is_logical())
+            .filter(|o| !seized_core::function::Function(o).is_part_definition())
+            .filter(|o| !seized_core::function::Function(o).is_main())
+            .filter(|o| seized_core::device_insert::unplaced(doc, o.id) != placed)
+            .filter_map(|o| o.props.get(seized_core::symbol::POINT_DESIGNATION, 1))
+            .filter_map(Value::as_text)
+            .map(str::to_string)
+            .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn inserting_a_part_brings_its_other_variants_functions() {
+        // FUN-026, DEV-060: with "Consider macro when generating devices" on, variant A is
+        // placed and what B and C hold besides comes unplaced, one DT and one undo step;
+        // off, the device has what is drawn.
+        for on in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (mut s, part, _) = part_with_macro(tmp.path());
+            templates_and_variants(&mut s, part, true);
+            s.set_setting(
+                crate::device_insert_ui::CONSIDER_MACRO_SETTING,
+                Value::Bool(on),
+            )
+            .unwrap();
+            let page = s.selected_page.unwrap();
+            s.insert_device("K", "").unwrap();
+            assert!(s.inserting.is_some(), "the macro is in hand");
+            s.pick_point(page, pt(100.0, 100.0), false).unwrap();
+            assert_eq!(contacts(&s, true), ["13"]);
+            let more: &[&str] = if on { &["23", "33", "43"] } else { &[] };
+            assert_eq!(contacts(&s, false), more);
+            let doc = &s.session().unwrap().doc;
+            let mut dts: Vec<String> = doc
+                .of_class(seized_core::function::CLASS)
+                .map(|o| seized_core::function::Function(o).device_key(&s.completion()))
+                .map(|k| format!("{k:?}"))
+                .collect();
+            dts.dedup();
+            assert_eq!(dts.len(), 1, "one device: {dts:?}");
+            s.tools.cancel();
+            s.undo(1).unwrap();
+            assert!(contacts(&s, true).is_empty() && contacts(&s, false).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_variant_that_does_not_overlay_the_templates_ends_the_walk() {
+        // FUN-026 AC: variants A, B and C where B fails the overlay: A is placed, the
+        // extras of B and C are absent.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, part, _) = part_with_macro(tmp.path());
+        templates_and_variants(&mut s, part, false);
+        s.set_setting(
+            crate::device_insert_ui::CONSIDER_MACRO_SETTING,
+            Value::Bool(true),
+        )
+        .unwrap();
+        let page = s.selected_page.unwrap();
+        s.insert_device("K", "").unwrap();
+        s.pick_point(page, pt(100.0, 100.0), false).unwrap();
+        assert_eq!(contacts(&s, true), ["13"]);
+        assert!(contacts(&s, false).is_empty(), "{:?}", contacts(&s, false));
+    }
+
+    #[test]
+    fn functions_go_through_the_best_macro_of_their_device() {
+        // FUN-028: of the variants of the device's part macros, the one holding most of the
+        // functions chosen comes first; FUN-029: N takes the next function, Space starts
+        // over.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, part, _) = part_with_macro(tmp.path());
+        templates_and_variants(&mut s, part, true);
+        s.set_setting(
+            crate::device_insert_ui::CONSIDER_MACRO_SETTING,
+            Value::Bool(true),
+        )
+        .unwrap();
+        s.set_setting(
+            seized_core::function::CONSIDER_DESIGNATIONS_SETTING,
+            Value::Bool(true),
+        )
+        .unwrap();
+        let ids = s.generate_device("K", "", &[], false).unwrap();
+        let of = |s: &AppState, d: &str| {
+            let doc = &s.session().unwrap().doc;
+            *ids.iter()
+                .find(|f| {
+                    doc.get(**f)
+                        .unwrap()
+                        .props
+                        .get(seized_core::symbol::POINT_DESIGNATION, 1)
+                        .and_then(Value::as_text)
+                        == Some(d)
+                })
+                .unwrap()
+        };
+        let (c33, c43) = (of(&s, "33"), of(&s, "43"));
+        let dialog = s.place_device_dialog(vec![c33, c43]);
+        assert_eq!(dialog.macros[0].letter, 'C');
+        assert_eq!(dialog.macros[0].covered, 2);
+        s.place_device(&dialog).unwrap();
+        let in_hand = |s: &AppState| s.inserting.as_ref().unwrap().targets.clone();
+        assert_eq!(in_hand(&s), [c33, c43]);
+        s.next_macro_target();
+        assert_eq!(in_hand(&s), [c43, c33]);
+        s.restart_macro_targets();
+        assert_eq!(in_hand(&s), [c33, c43]);
+        let page = s.selected_page.unwrap();
+        s.pick_point(page, pt(100.0, 100.0), false).unwrap();
+        assert_eq!(contacts(&s, true), ["33", "43"]);
+        assert!(s.inserting.is_none());
+    }
+
+    #[test]
+    fn a_device_being_inserted_changes_between_its_macro_and_its_functions() {
+        // FUN-029: Backspace with the part's macro in hand offers "Individual functions";
+        // Backspace again offers the macro, which then places the functions generated.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, part, _) = part_with_macro(tmp.path());
+        templates_and_variants(&mut s, part, true);
+        let page = s.selected_page.unwrap();
+        s.insert_device("K", "").unwrap();
+        let mut d = s.insert_device_options().expect("the macro is in hand");
+        assert!(d.macro_file.is_some() && !d.individual && d.ids.is_empty());
+        d.individual = true;
+        s.place_device(&d).unwrap();
+        assert!(s.inserting.is_none());
+        assert!(s.inserting_device.is_some() && s.inserting_functions);
+        // The library draws only coils in general: its symbol shows the contactor's coil.
+        let mut d = s
+            .insert_device_options()
+            .expect("its functions are in hand");
+        assert!(d.individual && d.ids.len() == 4, "{d:?}");
+        d.individual = false;
+        s.place_device(&d).unwrap();
+        s.pick_point(page, pt(100.0, 100.0), false).unwrap();
+        assert_eq!(contacts(&s, true), ["13"]);
+        assert_eq!(contacts(&s, false), ["23", "33"], "no copies");
+    }
+
+    #[test]
+    fn a_device_shows_what_will_hang_on_the_cursor() {
+        // NEWS-007 AC: a device with a macro previews the section that is attached to the
+        // cursor; one with function templates only its DT and connection point designations.
+        use crate::device_insert_ui::DevicePreview;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _, without) = part_with_macro(tmp.path());
+        templates_and_variants(&mut s, without, true);
+        let Some(DevicePreview::Macro(file, letter)) = s.device_preview("K", "") else {
+            panic!("the part's macro");
+        };
+        s.insert_device("K", "").unwrap();
+        let InsertKind::Macro {
+            file: path,
+            letter: inserted,
+            ..
+        } = &s.inserting.as_ref().unwrap().kind
+        else {
+            panic!("the macro is in hand");
+        };
+        assert_eq!((path, *inserted), (&file, letter));
+        s.tools.cancel();
+        let Some(DevicePreview::Functions { dt, functions }) = s.device_preview("Q", "") else {
+            panic!("the part's functions");
+        };
+        assert_eq!(functions.len(), 4);
+        assert!(functions[1].1.ends_with("13¦14"), "{}", functions[1].1);
+        assert!(functions.iter().all(|(symbol, _)| symbol.is_some()));
+        let main = s.generate_device("Q", "", &[], true).unwrap()[0];
+        let doc = &s.session().unwrap().doc;
+        let made = seized_core::device_tag::shown(doc, doc.get(main).unwrap(), &s.completion());
+        assert_eq!(dt, made, "the DT the device gets");
     }
 }

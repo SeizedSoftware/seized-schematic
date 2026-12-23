@@ -244,7 +244,10 @@ fn template_of(f: &Object) -> Result<Object, String> {
 }
 
 /// What makes two templates the same function: definition and designations.
-fn identity(t: &Object) -> (String, Vec<(u16, String)>) {
+type Identity = (String, Vec<(u16, String)>);
+
+/// The [`Identity`] of template `t`.
+fn identity(t: &Object) -> Identity {
     (
         t.text(DEFINITION_KEY).to_string(),
         designations(t)
@@ -322,63 +325,48 @@ pub fn of_macro(variants: &[&[Object]]) -> Result<Vec<Object>, String> {
     Ok(out)
 }
 
-/// A PLC card's templates overlaid by its multi-line macro (PLC-016), for New device: the
-/// macro's variants in turn, each multi-line function of a variant taking the first free
-/// template of the same definition and designations, which becomes a function with the
-/// macro's data where its own are empty; the first variant without a matching function ends
-/// the walk. Returns the device to generate: the main template, the overlaid templates in
-/// their order, then the macro functions of the walked variants that matched none, after
-/// them. Templates not overlaid stay free.
-pub fn overlay_macro(templates: &[&Object], variants: &[&[Object]]) -> Result<Vec<Object>, String> {
+/// A part's templates overlaid by the variants of its macro (FUN-026, PLC-016), for New
+/// device: see [`overlay`]. Returns the device to generate: the main template, the overlaid
+/// templates in their order, then the macro functions that matched none, after them.
+/// Templates not overlaid stay free. A `card` (PLC) is overlaid by the multi-line functions
+/// of any device in the macro, and its templates without designations match nothing: only
+/// their designations tell its points apart.
+pub fn overlay_macro(
+    templates: &[&Object],
+    variants: &[&[Object]],
+    card: bool,
+) -> Result<Vec<Object>, String> {
     use crate::function::{self, Function, Representation};
-    let main = crate::device_insert::main_template(templates).map(|t| t.id);
-    let mut overlaid: Vec<(ObjectId, Object)> = Vec::new();
-    let mut leftovers: Vec<Object> = Vec::new();
-    for v in variants {
-        let mut matched = Vec::new();
-        let mut rest = Vec::new();
-        for f in v.iter().filter(|o| {
-            o.class == function::CLASS
-                && Function(o).representation() == Representation::MultiLine
-                && !Function(o).is_part_definition()
-        }) {
-            let made = template_of(f)?;
-            let free = templates.iter().find(|t| {
-                !designations(t).is_empty()
-                    && identity(t) == identity(&made)
-                    && !overlaid.iter().any(|(id, _)| *id == t.id)
-                    && !matched
-                        .iter()
-                        .any(|(id, _): &(ObjectId, Object)| *id == t.id)
-            });
-            match free {
-                Some(t) => {
-                    let mut o = (*t).clone();
-                    for (tk, _) in crate::device_selection::TEMPLATE_DATA {
-                        if o.text(tk).trim().is_empty()
-                            && let Some(val) = made.get(tk)
-                        {
-                            o.props.insert_raw(tk, 0, val.clone());
-                        }
-                    }
-                    matched.push((t.id, o));
-                }
-                None => rest.push(made),
-            }
-        }
-        if matched.is_empty() {
-            break;
-        }
-        overlaid.extend(matched);
-        leftovers.extend(rest);
-    }
-    let mut out: Vec<Object> = templates
+    let main = crate::device_insert::main_template(templates);
+    let made = variants
         .iter()
-        .filter_map(|t| match overlaid.iter().find(|(id, _)| *id == t.id) {
-            Some((_, o)) => Some(o.clone()),
-            None => (Some(t.id) == main).then(|| (*t).clone()),
+        .map(|v| {
+            if !card {
+                return in_order(v).into_iter().map(template_of).collect();
+            }
+            v.iter()
+                .filter(|o| {
+                    o.class == function::CLASS
+                        && Function(o).representation() == Representation::MultiLine
+                        && !Function(o).is_part_definition()
+                })
+                .map(template_of)
+                .collect()
         })
+        .collect::<Result<Vec<Vec<Object>>, String>>()?;
+    let free = templates
+        .iter()
+        .copied()
+        .filter(|t| !card || !designations(t).is_empty())
         .collect();
+    let known = main.filter(|_| card).map(identity).into_iter().collect();
+    let (mut out, leftovers) = overlay(free, known, made);
+    if let Some(m) = main
+        && !out.iter().any(|t| t.id == m.id)
+    {
+        out.push(m.clone());
+    }
+    out.sort_by_key(position);
     let mut next = templates.iter().map(|t| position(t)).max().unwrap_or(0);
     for mut t in leftovers {
         next += 1;
@@ -386,6 +374,120 @@ pub fn overlay_macro(templates: &[&Object], variants: &[&[Object]]) -> Result<Ve
         out.push(t);
     }
     Ok(out)
+}
+
+/// The functions the other variants of a part's macro add to the device its `placed` variant
+/// made (FUN-026, DEV-060), as templates: with templates those [`overlay`] gives; without,
+/// the functions of each variant until one repeats a function the device has.
+pub fn of_other_variants(
+    templates: &[&Object],
+    placed: &[&Object],
+    variants: &[&[Object]],
+) -> Result<Vec<Object>, String> {
+    let known = placed
+        .iter()
+        .map(|f| template_of(f).map(|t| identity(&t)))
+        .collect::<Result<Vec<_>, _>>()?;
+    let made = variants
+        .iter()
+        .map(|v| in_order(v).into_iter().map(template_of).collect())
+        .collect::<Result<Vec<Vec<Object>>, String>>()?;
+    if templates.is_empty() {
+        let mut out: Vec<Object> = Vec::new();
+        for v in made {
+            let repeats = |t: &Object| {
+                let i = identity(t);
+                known.contains(&i) || out.iter().any(|o| identity(o) == i)
+            };
+            if v.iter().any(repeats) {
+                break;
+            }
+            out.extend(v);
+        }
+        return Ok(out);
+    }
+    let mut free: Vec<&Object> = templates.to_vec();
+    for i in &known {
+        if let Some(k) = free.iter().position(|t| identity(t) == *i) {
+            free.remove(k);
+        }
+    }
+    let (mut out, leftovers) = overlay(free, known, made);
+    out.extend(leftovers);
+    Ok(out)
+}
+
+/// The walk of macro variants over function templates (FUN-026, PLC-016): each function of
+/// a variant (`variants`, as templates) takes the first `free` template of the same
+/// definition and designations, which gets the macro's data where its own are empty. The
+/// first variant matching none ends the walk. Returns the templates taken, and the functions
+/// of the walked variants that matched none; of those, one an earlier variant or the device
+/// so far (`known`) has is only another drawing of it and is left out.
+fn overlay(
+    mut free: Vec<&Object>,
+    mut known: Vec<Identity>,
+    variants: Vec<Vec<Object>>,
+) -> (Vec<Object>, Vec<Object>) {
+    let (mut taken, mut leftovers) = (Vec::new(), Vec::new());
+    for v in variants {
+        let before = taken.len();
+        let mut rest = Vec::new();
+        let here: Vec<Identity> = v.iter().map(identity).collect();
+        for (m, i) in v.into_iter().zip(&here) {
+            if let Some(k) = free.iter().position(|t| identity(t) == *i) {
+                taken.push(filled(free.remove(k), &m));
+            } else if !known.contains(i) {
+                rest.push(m);
+            }
+        }
+        if taken.len() == before {
+            break;
+        }
+        leftovers.extend(rest);
+        known.extend(here);
+    }
+    (taken, leftovers)
+}
+
+/// The functions of the device a macro variant's `objects` define, its main function first,
+/// then graphically: the device of the main function, or of the first function without one.
+fn in_order(objects: &[Object]) -> Vec<&Object> {
+    use crate::function::{self, Function};
+    let mut v: Vec<&Object> = objects
+        .iter()
+        .filter(|o| o.class == function::CLASS)
+        .filter(|o| Function(o).is_logical() && !Function(o).is_part_definition())
+        .collect();
+    v.sort_by(|a, b| {
+        let at = |o: &Object| crate::component::insertion_point(o).unwrap_or_default();
+        Function(b)
+            .is_main()
+            .cmp(&Function(a).is_main())
+            .then(at(b).y.total_cmp(&at(a).y))
+            .then(at(a).x.total_cmp(&at(b).x))
+    });
+    let Some(first) = v.first().copied() else {
+        return v;
+    };
+    v.retain(|o| {
+        crate::identifier::DEVICE_BLOCKS
+            .iter()
+            .all(|b| o.text(b.key()) == first.text(b.key()))
+    });
+    v
+}
+
+/// Template `t` with the data of `made`, a macro function's template, where its own are empty.
+fn filled(t: &Object, made: &Object) -> Object {
+    let mut o = t.clone();
+    for (key, _) in crate::device_selection::TEMPLATE_DATA {
+        if o.text(key).trim().is_empty()
+            && let Some(v) = made.get(key)
+        {
+            o.props.insert_raw(key, 0, v.clone());
+        }
+    }
+    o
 }
 
 /// Assign function templates (PART-021): the templates of part `part` made anew from its
@@ -667,7 +769,7 @@ mod tests {
         let c = vec![macro_function(&card, "A", false, (0.0, 0.0), &["7"])];
         let d = vec![macro_function(&point, "A", false, (0.0, 0.0), &["3"])];
         let list = templates(&s.doc, p);
-        let made = overlay_macro(&list, &[&a, &b, &c, &d]).unwrap();
+        let made = overlay_macro(&list, &[&a, &b, &c, &d], true).unwrap();
         let points: Vec<String> = made
             .iter()
             .map(|t| designations(t).first().map_or("", |(_, d)| *d).to_string())
@@ -676,6 +778,57 @@ mod tests {
         assert_eq!(made[1].text(PLC_ADDRESS_KEY), "%I0.0");
         assert_eq!(position(&made[1]), 2);
         assert_eq!(position(&made[3]), 5);
+    }
+
+    #[test]
+    fn a_parts_templates_are_overlaid_by_its_macro_variants() {
+        // FUN-026: templates coil, 13, 23, 33; variant A draws coil and 13, B the coil again
+        // and 23, C 53 only: A and B are taken, the coil once; C matches nothing and D after
+        // it is ignored. Without templates the walk ends at the variant repeating a function.
+        let (mut s, _, p) = db();
+        let coil = exact("/coil/coil_2");
+        let no = exact("/no_contact/no_contact_2");
+        for (key, d) in [(&coil, ""), (&no, "13"), (&no, "23"), (&no, "33")] {
+            let (id, c) = add(&s.doc, p, key).unwrap();
+            s.commit("t", vec![c]).unwrap();
+            if !d.is_empty() {
+                s.commit(
+                    "d",
+                    vec![Change::SetProp {
+                        id,
+                        key: DESIGNATIONS_KEY.into(),
+                        slot: 1,
+                        value: Some(Value::Text(d.into())),
+                    }],
+                )
+                .unwrap();
+            }
+        }
+        let main = || macro_function(&coil, "K", true, (0.0, 0.0), &[]);
+        let contact = |d| macro_function(&no, "K", false, (10.0, 0.0), &[d]);
+        let other = macro_function(&no, "Q", false, (90.0, 0.0), &["33"]);
+        let a = vec![main(), contact("13"), other];
+        let b = vec![main(), contact("23"), contact("43")];
+        let c = vec![contact("53")];
+        let d = vec![contact("33")];
+        let points = |made: &[Object]| -> Vec<String> {
+            made.iter()
+                .map(|t| designations(t).first().map_or("", |(_, d)| *d).to_string())
+                .collect()
+        };
+        let list = templates(&s.doc, p);
+        let made = overlay_macro(&list, &[&a, &b, &c, &d], false).unwrap();
+        assert_eq!(points(&made), ["", "13", "23", "43"]);
+        let placed: Vec<&Object> = a.iter().take(2).collect();
+        let made = of_other_variants(&list, &placed, &[&b, &c, &d]).unwrap();
+        assert_eq!(points(&made), ["23", "43"]);
+        assert!(
+            of_other_variants(&list, &placed, &[&c, &d])
+                .unwrap()
+                .is_empty()
+        );
+        let made = of_other_variants(&[], &placed, &[&d, &b, &c]).unwrap();
+        assert_eq!(points(&made), ["33"], "B repeats the coil");
     }
 
     #[test]

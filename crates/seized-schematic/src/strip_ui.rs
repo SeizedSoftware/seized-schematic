@@ -1674,6 +1674,7 @@ fn columns_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Columns
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = crate::numbering_ui::scheme_toolbar(
         ui,
+        state,
         i,
         "strip_columns",
         &names,

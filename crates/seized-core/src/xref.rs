@@ -24,6 +24,11 @@ use crate::value::Value;
 pub const KEY: &str = "cross_reference";
 /// A function's manual cross-reference, shown before the automatic one (EDT-013).
 pub const MANUAL_KEY: &str = "manual_cross_reference";
+/// The references a function or interruption point of a subproject has to counterparts left
+/// in the original project (PRJ-079), one a line; see [`with_external`].
+pub const EXTERNAL_KEY: &str = "cross_reference_external";
+/// The line of [`EXTERNAL_KEY`] standing for one of the project's own references.
+pub const OWN_MARK: &str = "@";
 /// A function's [`Display`] mode (EDT-002).
 pub const DISPLAY_KEY: &str = "cross_reference_display_display";
 /// A function's references per row (or column); 0 or none: the project's (EDT-002).
@@ -449,6 +454,27 @@ pub fn location(
         s.push_str(part);
     }
     if f.parentheses { format!("({s})") } else { s }
+}
+
+/// The references of the project's own, `own`, among the external ones of `external`
+/// (PRJ-079): each line `@` stands for the next own one, so a list keeps its order across
+/// projects; those left over follow.
+pub fn with_external(own: Vec<String>, external: &str) -> Vec<String> {
+    let mut own = own.into_iter();
+    let mut out: Vec<String> = external
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .filter_map(|l| {
+            if l == OWN_MARK {
+                own.next()
+            } else {
+                Some(l.to_string())
+            }
+        })
+        .collect();
+    out.extend(own);
+    out
 }
 
 /// `refs` laid out `per_line` to a row, or with `by_column` `per_line` to a column read
@@ -920,6 +946,7 @@ pub fn text(
             format!("{prefix}{}", location(doc, g, from, st, &s.format))
         })
         .collect();
+    let refs = with_external(refs, if listed { f.text(EXTERNAL_KEY) } else { "" });
     // EDT-010: the device tag list entries, marked (EDT-011).
     let refs: Vec<String> = refs
         .into_iter()
@@ -1260,7 +1287,7 @@ mod tests {
             pages[1],
             pt(220.0, 100.0),
             &crate::panel_layout::Item::new(&part, vec![(Block::Device, "K1".into())]),
-            0,
+            &Default::default(),
             &c,
         )
         .unwrap();

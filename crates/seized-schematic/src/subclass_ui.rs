@@ -91,6 +91,7 @@ pub fn dialog_ui(
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         "subclass_scheme",
         &names,

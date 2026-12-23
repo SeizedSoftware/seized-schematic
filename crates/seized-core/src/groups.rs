@@ -112,27 +112,110 @@ pub fn device_group_of(doc: &Document, id: ObjectId) -> Option<ObjectId> {
         .map(|g| g.id)
 }
 
+/// The functions of device group `group`, placed or not: its multi-line (or P&I) main
+/// function first, then the pair cross-reference one. Its graphical components and graphics
+/// are not among them.
+pub fn device_group_functions(doc: &Document, group: ObjectId) -> Vec<ObjectId> {
+    use crate::function::{Function, Representation as R};
+    let mut found: Vec<(u8, ObjectId)> = doc
+        .of_class(crate::function::CLASS)
+        .filter(|o| Function(o).is_logical() && chain(doc, o.id).iter().any(|g| g.id == group))
+        .map(|o| {
+            let rank = match Function(o).representation() {
+                R::MultiLine | R::PAndI => 0,
+                R::PairCrossReference => 1,
+                _ => 2,
+            };
+            (rank, o.id)
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, id)| id).collect()
+}
+
 /// The main functions of the device group `group`: its multi-line (or P&I) main function and
 /// its pair cross-reference one.
 pub fn device_group_mains(doc: &Document, group: ObjectId) -> Option<(ObjectId, ObjectId)> {
     use crate::function::{Function, Representation as R};
-    let mut schematic = None;
-    let mut pair = None;
-    for id in members(doc, group) {
-        let Some(o) = doc.get(id).filter(|o| o.class == crate::function::CLASS) else {
-            continue;
-        };
-        let f = Function(o);
-        if !f.is_main() {
-            continue;
-        }
-        match f.representation() {
-            R::MultiLine | R::PAndI => schematic = Some(id),
-            R::PairCrossReference => pair = Some(id),
-            _ => {}
+    let mains: Vec<Function<'_>> = device_group_functions(doc, group)
+        .into_iter()
+        .filter_map(|id| doc.get(id))
+        .map(Function)
+        .filter(Function::is_main)
+        .collect();
+    let of = |wanted: &[R]| {
+        mains
+            .iter()
+            .find(|f| wanted.contains(&f.representation()))
+            .map(|f| f.0.id)
+    };
+    Some((
+        of(&[R::MultiLine, R::PAndI])?,
+        of(&[R::PairCrossReference])?,
+    ))
+}
+
+/// `ids` with the other functions of the device groups they are in (FUN-021: a group's
+/// placement is removed, and an unplaced group placed, as a whole).
+pub fn with_device_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
+    let mut out = ids.to_vec();
+    for g in ids.iter().filter_map(|id| device_group_of(doc, *id)) {
+        for f in device_group_functions(doc, g) {
+            if !out.contains(&f) {
+                out.push(f);
+            }
         }
     }
-    Some((schematic?, pair?))
+    out
+}
+
+/// What removing the placement of functions `unplaced` does to their device groups
+/// (FUN-021): a group none of whose functions stays placed goes below `root` with them, so
+/// they remain one device, and its graphics go. A group keeping a placed function stays.
+pub fn unplace_device_groups(doc: &Document, root: ObjectId, unplaced: &[ObjectId]) -> Vec<Change> {
+    use crate::function::Function;
+    let mut groups: Vec<ObjectId> = unplaced
+        .iter()
+        .filter_map(|id| device_group_of(doc, *id))
+        .collect();
+    groups.sort();
+    groups.dedup();
+    let mut changes = Vec::new();
+    for g in groups {
+        let functions = device_group_functions(doc, g);
+        let stays = |id: &ObjectId| {
+            !unplaced.contains(id) && doc.get(*id).is_some_and(|o| Function(o).is_placed(doc))
+        };
+        if functions.iter().any(stays) {
+            continue;
+        }
+        changes.extend(
+            members(doc, g)
+                .into_iter()
+                .filter(|m| !functions.contains(m))
+                .map(Change::Remove),
+        );
+        changes.push(Change::SetParent {
+            id: g,
+            parent: Some(root),
+        });
+    }
+    changes
+}
+
+/// The change bringing the unplaced device group of function `id` to `page`, where the
+/// function is being placed (FUN-021).
+pub fn place_device_group(doc: &Document, id: ObjectId, page: ObjectId) -> Option<Change> {
+    let g = device_group_of(doc, id)?;
+    let on_page = doc
+        .get(g)?
+        .parent
+        .and_then(|p| doc.get(p))
+        .is_some_and(|p| p.class == class::PAGE);
+    (!on_page).then_some(Change::SetParent {
+        id: g,
+        parent: Some(page),
+    })
 }
 
 /// Whether `o` is a protected group (MAC-004).

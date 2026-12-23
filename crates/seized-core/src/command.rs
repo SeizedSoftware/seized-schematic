@@ -636,31 +636,24 @@ fn touches_user_properties(doc: &Document, applied: &[Change], inverse: &[Change
     })
 }
 
-/// Refuses `changes` touching an object on a page outside `scope` (ADR-0098: an object on
-/// no page, or a new one, is outside no section).
+/// Refuses `changes` touching an object on a page, in a layout space or below a segment
+/// outside `scope` (ADR-0098: an object of none of them, or a new one, is outside no
+/// section).
 fn out_of_scope(
     doc: &Document,
     scope: &std::collections::BTreeSet<ObjectId>,
     changes: &[Change],
 ) -> Result<(), String> {
-    for c in changes {
-        let start = match c {
+    let outside = |c: &Change| {
+        let at = match c {
             Change::Insert(o) => o.parent,
             other => Some(other.target()),
         };
-        let mut id = start;
-        for _ in 0..64 {
-            let Some(o) = id.and_then(|i| doc.get(i)) else {
-                break;
-            };
-            if o.class == crate::props::class::PAGE {
-                if !scope.contains(&o.id) {
-                    return Err("The change is outside your working section".into());
-                }
-                break;
-            }
-            id = o.parent;
-        }
+        at.and_then(|id| crate::working_section::member_of(doc, id))
+            .is_some_and(|m| !scope.contains(&m))
+    };
+    if changes.iter().any(outside) {
+        return Err("The change is outside your working section".into());
     }
     Ok(())
 }
@@ -676,6 +669,12 @@ pub struct Session {
     pub read_only: bool,
     /// Who makes the changes (ADR-0090: deletion markers record it); set by the app.
     pub author: String,
+    /// How changes in a revision project are tracked (ADR-0259); the app sets it from its
+    /// settings.
+    pub tracking: Option<crate::revision::Tracking>,
+    /// The tracked changes the user has still to describe (PDAT-052); the app asks and
+    /// empties it.
+    pub unexplained: crate::revision::Unexplained,
     /// How edits update connections (ADR-0037); the app sets it from its settings.
     pub connections: crate::connection::Options,
     sink: Option<Box<dyn ChangeSink>>,
@@ -698,6 +697,8 @@ impl Session {
             history: History::new(1000),
             read_only: false,
             author: String::new(),
+            tracking: None,
+            unexplained: Default::default(),
             connections: Default::default(),
             sink: None,
             rules: None,
@@ -773,6 +774,30 @@ impl Session {
     /// Commits system-originated changes (may write read-only properties).
     pub fn commit_system(&mut self, label: &str, changes: Vec<Change>) -> Result<(), CommitError> {
         self.commit_as(label, Writer::System, None, changes)
+    }
+
+    /// Commits system changes that leave no trace in a revision project (PDAT-049: deleting
+    /// markers for good). Nothing is derived from them.
+    pub fn commit_untracked(
+        &mut self,
+        label: &str,
+        changes: Vec<Change>,
+    ) -> Result<(), CommitError> {
+        if self.read_only {
+            return Err(CommitError::ReadOnlyProject);
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let undo = self.apply_persisted(Writer::System, changes.clone(), UnitKind::Edit)?;
+        self.history.push(Transaction {
+            label: label.into(),
+            redo: changes,
+            undo,
+            merge_key: None,
+            seq: 0,
+        });
+        Ok(())
     }
 
     /// Commits changes that cannot be undone (PDAT-012: identifier updates rewrite names
@@ -916,6 +941,7 @@ impl Session {
             }
         }
         let mut derived = Vec::new();
+        let mut unexplained = self.unexplained.clone();
         let mut then = Some(then);
         let options = self.connections.clone();
         for stage in 0..6 {
@@ -938,22 +964,32 @@ impl Session {
                 4 if edit => {
                     let mut v = crate::part_reference::orphaned(&self.doc, &applied);
                     v.extend(crate::harness_board_layers::assign_new(&self.doc, &applied));
+                    // ADR-0257: functional placements follow the functions they show.
+                    v.extend(crate::sequence::after_edit(&self.doc, &applied));
+                    // ADR-0257: the lines between GRAFCET elements follow the elements.
+                    v.extend(crate::grafcet::after_edit(&self.doc, &applied, &inverse));
                     v
                 }
                 // ADR-0090: in a revision project the pages an edit touched become drafts.
                 5 if edit => {
-                    let mut v = crate::revision::mark_drafts(&self.doc, &applied, &inverse);
+                    let mut v = crate::revision::keep_revision_data(&self.doc, &applied, &inverse);
+                    let mut marked = crate::revision::mark_drafts(&self.doc, &applied, &inverse);
                     let now = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
-                    v.extend(crate::revision::mark_changes(
+                    marked.extend(crate::revision::mark_changes(
                         &self.doc,
                         &applied,
                         &inverse,
                         &self.author,
                         now,
+                        self.tracking.as_ref(),
                     ));
+                    if let Some(t) = &self.tracking {
+                        unexplained.note(t, &marked);
+                    }
+                    v.extend(marked);
                     // PRJ-075: who changed a comment, what and when.
                     v.extend(crate::comment::record_history(
                         &self.doc,
@@ -1010,6 +1046,7 @@ impl Session {
             self.registry = crate::user_properties::registry(&self.base, &self.doc);
         }
         self.feed.record(touched_by(&applied));
+        self.unexplained = unexplained;
         Ok((inverse, derived))
     }
 

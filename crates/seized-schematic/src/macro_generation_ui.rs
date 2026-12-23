@@ -292,6 +292,13 @@ impl AppState {
                 groups.push((page, page, elements));
             }
             for (id, page, elements) in groups {
+                // MAC-008: a box holding what makes a device becomes a device group; its
+                // functions in one already, a plain group around it keeps them one.
+                let device = id != page
+                    && seized_core::groups::check_device_group(doc, &elements).is_ok()
+                    && elements
+                        .iter()
+                        .all(|e| seized_core::groups::device_group_of(doc, *e).is_none());
                 let mut units: Vec<ObjectId> = elements
                     .into_iter()
                     .map(|m| seized_core::groups::unit_of(doc, m, grouping))
@@ -302,7 +309,11 @@ impl AppState {
                 if units.len() < 2 {
                     continue;
                 }
-                let (_, c) = seized_core::groups::group(page, &units, None);
+                let (_, c) = if device {
+                    seized_core::groups::device_group(doc, page, &units)
+                } else {
+                    seized_core::groups::group(page, &units, None)
+                };
                 changes.extend(c);
                 touched.insert(id);
             }
@@ -433,6 +444,75 @@ mod tests {
     use crate::actions::tests::test_state;
     use seized_core::action::ActionContext;
     use seized_core::value::Value;
+
+    #[test]
+    fn a_box_holding_a_device_is_prepared_as_a_device_group() {
+        // MAC-008: "creates a device group when the content qualifies".
+        use seized_core::command::Change;
+        use seized_core::function::{MAIN_KEY, REPRESENTATION_KEY, Representation};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let page = s
+            .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
+            .unwrap();
+        s.open_page(page);
+        s.set_setting(
+            mb::PROJECT_TYPE_SETTING,
+            Value::Text(mb::MACRO_PROJECT.into()),
+        )
+        .unwrap();
+        let ids: Vec<ObjectId> = [60.0, 100.0, 260.0, 300.0]
+            .into_iter()
+            .map(|x| {
+                s.place_symbol(
+                    page,
+                    Point::new(x, 200.0),
+                    "IEC_Symbol",
+                    1,
+                    seized_core::symbol::VariantName::A,
+                )
+                .unwrap()
+            })
+            .collect();
+        let mut changes: Vec<Change> = ids
+            .iter()
+            .map(|id| Change::set(*id, MAIN_KEY, Value::Bool(true)))
+            .collect();
+        // The first box holds a device's two main functions, the second two devices.
+        changes.push(Change::set(
+            ids[1],
+            REPRESENTATION_KEY,
+            Value::Int(Representation::PairCrossReference.code()),
+        ));
+        for x in [40.0, 240.0] {
+            let shape = Shape::Rectangle {
+                corner: Point::new(x, 150.0),
+                width: 100.0,
+                height: 100.0,
+                angle: 0.0,
+            };
+            changes.push(mb::new(page, shape, mb::Usage::Defining).1);
+        }
+        let session = &mut s.project.as_mut().unwrap().session;
+        session.commit("content", changes).unwrap();
+        let what = Preparation {
+            group_boxes: true,
+            ..Default::default()
+        };
+        assert_eq!(s.prepare_macros(None, what).unwrap(), 2);
+        let doc = &s.session().unwrap().doc;
+        let device = |id| seized_core::groups::device_group_of(doc, id);
+        assert!(device(ids[0]).is_some());
+        assert_eq!(device(ids[0]), device(ids[1]));
+        assert_eq!(device(ids[2]), None);
+        assert_eq!(
+            seized_core::groups::unit_of(doc, ids[2], true),
+            seized_core::groups::unit_of(doc, ids[3], true),
+            "a plain group"
+        );
+        assert_eq!(s.prepare_macros(None, what).unwrap(), 0, "only once");
+    }
 
     #[test]
     fn ten_boxes_generate_ten_macros_and_a_second_run_keeps_them() {

@@ -21,6 +21,8 @@ pub struct SymbolDialog {
     pub focused: bool,
     /// Unplaced functions the chosen symbol places (FUN-029); none places new ones.
     pub existing: Vec<seized_core::object::ObjectId>,
+    /// The function whose functional placement the chosen symbol draws (GED-089).
+    pub functional_for: Option<seized_core::object::ObjectId>,
     /// The component whose symbol the chosen one replaces (DEV-024, FUN-011): the list
     /// offers what fits it, and OK swaps instead of placing.
     pub swap_for: Option<seized_core::object::ObjectId>,
@@ -239,12 +241,16 @@ impl AppState {
         self.symbol_for_definition(&definition)
     }
 
-    /// The first symbol of the project's libraries, in list order, showing `definition`.
+    /// [`seized_core::project_symbols::showing`] in the open project: library and number.
+    pub fn symbol_showing(&self, definition: &str) -> Option<(String, u32)> {
+        seized_core::project_symbols::showing(&self.session()?.doc, definition)
+            .map(|(library, s)| (library, s.number))
+    }
+
+    /// [`seized_core::project_symbols::for_definition`] in the open project.
     pub fn symbol_for_definition(&self, definition: &str) -> Option<(String, u32)> {
-        all_rows(self)
-            .into_iter()
-            .find(|r| r.symbol.function.as_deref() == Some(definition))
-            .map(|r| (r.library, r.symbol.number))
+        seized_core::project_symbols::for_definition(&self.session()?.doc, definition)
+            .map(|(library, s)| (library, s.number))
     }
 }
 
@@ -452,9 +458,17 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
             .map_or(VariantName::A, |r| {
                 r.symbol.default_variant(r.default_variant)
             });
-        if let Err(e) =
-            state.start_placing(library, number, variant, std::mem::take(&mut d.existing))
-        {
+        if let Err(e) = match d.functional_for {
+            Some(function) => state.start_place_functional_symbol(
+                function,
+                seized_core::component::SymbolRef {
+                    library,
+                    number,
+                    variant,
+                },
+            ),
+            None => state.start_placing(library, number, variant, std::mem::take(&mut d.existing)),
+        } {
             state.report_error(e);
         }
         return true;
