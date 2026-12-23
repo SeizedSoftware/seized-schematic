@@ -235,3 +235,89 @@ fn a_parts_scheme_takes_properties_of_the_function_templates() {
         "{columns:?}"
     );
 }
+
+#[test]
+fn copied_properties_are_pasted_in_the_property_overview() {
+    // UI-032: from one page to another by the pop-up menu of a property's name; the page
+    // keeps its own name, and one undo takes everything back.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    project_with_pages(&mut h, tmp.path(), &["1", "2"]);
+    let s = &mut h.state_mut().state;
+    let pages: Vec<ObjectId> = {
+        let doc = &s.session().unwrap().doc;
+        seized_core::page::pages(doc, &s.page_structure)
+            .iter()
+            .map(|p| p.id())
+            .collect()
+    };
+    let lang = s.lang.clone();
+    let text = seized_core::value::MlText::single(lang.clone(), "Motor control");
+    s.set_property(
+        &[pages[0]],
+        "page_description",
+        0,
+        Some(Value::MlText(text)),
+    )
+    .unwrap();
+    h.get_by_label("All").click();
+    h.run();
+    for (page, item) in [
+        (pages[0], "Copy properties"),
+        (pages[1], "Paste properties / values"),
+    ] {
+        h.state_mut().state.focus_page(page);
+        h.run();
+        h.get_all_by_role_and_label(Role::Button, "Page description")
+            .last()
+            .unwrap()
+            .click_secondary();
+        h.run();
+        h.get_by_label(item).click();
+        h.run();
+    }
+    let description = |h: &Checked| {
+        let doc = &h.state().state.session().unwrap().doc;
+        let v = doc.get(pages[1]).unwrap().get("page_description").cloned();
+        seized_core::external_edit::cell(v.as_ref(), &lang)
+    };
+    assert_eq!(description(&h), "Motor control");
+    assert_eq!(page_name(&h, pages[1]), "2");
+    h.state_mut().state.undo(1).unwrap();
+    assert_eq!(description(&h), "");
+}
+
+#[test]
+fn the_extended_log_is_marked_and_switched_off_in_the_status_bar() {
+    // UI-012: "+" while commands are logged; what they were given is not.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    h.run();
+    assert!(h.query_by_role_and_label(Role::Button, "+").is_none());
+    let s = &mut h.state_mut().state;
+    s.set_setting(crate::state::EXTENDED_LOG_SETTING, Value::Bool(true))
+        .unwrap();
+    let mut c = ActionContext::from([
+        ("DataSourceType", "1"),
+        ("SqlServer", "db01"),
+        ("SqlLogin", "1"),
+        ("SqlUserName", "u"),
+        ("SqlPassword", "secret"),
+    ]);
+    s.run_action(None, "SetPartsDataSource", &mut c).unwrap();
+    let log = s.system_log.as_ref().expect("the log is open");
+    let entries = log.entries(Some(log.session())).unwrap();
+    let texts: Vec<String> = entries.into_iter().map(|e| e.text).collect();
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("SetPartsDataSource (") && t.contains("SqlPassword")),
+        "{texts:?}"
+    );
+    assert!(!texts.concat().contains("secret"));
+    h.run();
+    h.get_by_role_and_label(Role::Button, "+").click();
+    h.run();
+    let s = &h.state().state;
+    assert!(!s.settings.bool(crate::state::EXTENDED_LOG_SETTING));
+}

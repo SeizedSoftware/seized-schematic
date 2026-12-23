@@ -1095,6 +1095,8 @@ pub struct AppState {
     pub(crate) content_cache: RefCell<ContentCache>,
     /// Pages with out-of-date connections, per document revision (UI-012).
     pub(crate) stale_cache: RefCell<crate::autoconnect::StaleCache>,
+    /// Layout spaces with an outdated routing path network (UI-012).
+    pub(crate) stale_networks: RefCell<crate::autoconnect::NetworkCache>,
     /// The page the connection update last saw open (CON-036: update on switching pages).
     pub(crate) connections_page: Option<ObjectId>,
     /// Page navigator state (T1.17).
@@ -1516,6 +1518,7 @@ impl AppState {
             page_index: RefCell::new(None),
             content_cache: RefCell::new(std::collections::HashMap::new()),
             stale_cache: Default::default(),
+            stale_networks: Default::default(),
             connections_page: None,
             session_saved_at: None,
             ribbon: crate::ribbon_ui::RibbonUi::default(),
@@ -1568,6 +1571,10 @@ impl AppState {
         context: &mut seized_core::action::ActionContext,
     ) -> seized_core::action::ActionResult {
         crate::crash::note_action(id);
+        let logged = self
+            .settings
+            .bool(EXTENDED_LOG_SETTING)
+            .then(std::time::Instant::now);
         let actions = Rc::clone(&self.actions);
         if let Some(def) = actions
             .get(id)
@@ -1582,6 +1589,23 @@ impl AppState {
         drop(actions);
         // Scripts loaded or unloaded by the action change the registry now that it is free.
         self.apply_registry_changes();
+        if let Some(from) = logged {
+            // Only the parameters' names: a value may be a password.
+            let names: Vec<&str> = context.params().map(|(k, _)| k).collect();
+            let how = if result.is_ok() { "done" } else { "failed" };
+            let text = format!(
+                "{id} ({}) {how} after {} ms",
+                names.join(", "),
+                from.elapsed().as_millis()
+            );
+            self.log_message(
+                seized_store::system_log::modules::APPLICATION,
+                4,
+                seized_store::system_log::Severity::Note,
+                &text,
+                None,
+            );
+        }
         result
     }
 
@@ -3704,6 +3728,8 @@ pub fn default_projects_dir() -> PathBuf {
         .join("Seized Schematic Projects")
 }
 
+/// Every command run is written to the system message log (UI-012).
+pub const EXTENDED_LOG_SETTING: &str = "user.gui.extended_log";
 /// The system message log's file in the system message folder (RPT-014).
 pub const SYSTEM_LOG_FILE: &str = "system_log.db";
 

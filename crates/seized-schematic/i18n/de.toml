@@ -8781,3 +8781,5 @@
 "Choose or create the file or SQL Server database project management keeps its lists in" = "Datei oder SQL-Server-Datenbank wählen oder anlegen, in der die Projektverwaltung ihre Listen führt"
 "Try again" = "Erneut versuchen"
 "Name the database on the server" = "Geben Sie die Datenbank auf dem Server an"
+"The routing path network is outdated (~: in a layout space of the project, *: in the open one); route the project's connections again" = "Das Verlegewegenetz ist veraltet (~: in einem Bauraum des Projekts, *: im geöffneten); verlegen Sie die Verbindungen des Projekts neu"
+"The extended log is on: every command is written to the system message log. Click to switch it off" = "Das erweiterte Protokoll ist an: Jeder Befehl wird in das Systemmeldungsprotokoll geschrieben. Klicken Sie, um es auszuschalten"

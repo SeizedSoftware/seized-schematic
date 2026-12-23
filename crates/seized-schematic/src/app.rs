@@ -551,6 +551,26 @@ impl SeizedSchematicApp {
                         "Connections are out of date (#: in the project, *: on this page); update them with Project data > Update connections",
                     ));
                 }
+                let markers = self.state.routing_markers();
+                if !markers.is_empty() {
+                    ui.label(RichText::new(markers).strong()).on_hover_text(i.tr(
+                        "The routing path network is outdated (~: in a layout space of the project, *: in the open one); route the project's connections again",
+                    ));
+                }
+                // UI-012: "+" while the extended log slows the program; a click ends it.
+                if self.state.settings.bool(crate::state::EXTENDED_LOG_SETTING)
+                    && ui
+                        .small_button(RichText::new("+").strong())
+                        .on_hover_text(i.tr(
+                            "The extended log is on: every command is written to the system message log. Click to switch it off",
+                        ))
+                        .clicked()
+                    && let Err(e) = self
+                        .state
+                        .set_setting(crate::state::EXTENDED_LOG_SETTING, seized_core::value::Value::Bool(false))
+                {
+                    self.state.report_error(e);
+                }
                 // UI-012: the direct-editing marker while a text is edited in place.
                 if self.state.direct_edit.is_some() {
                     crate::icons::badge(

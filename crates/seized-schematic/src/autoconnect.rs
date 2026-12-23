@@ -24,6 +24,14 @@ pub(crate) struct StaleCache {
     pages: BTreeSet<ObjectId>,
 }
 
+/// The layout spaces with an outdated routing path network, of one document revision and
+/// duct tolerance (UI-012).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NetworkCache {
+    key: Option<(ObjectId, u64, u64)>,
+    spaces: BTreeSet<ObjectId>,
+}
+
 impl AppState {
     /// The pages with out-of-date connections, computed once per document revision.
     pub(crate) fn stale_connection_pages(&self) -> BTreeSet<ObjectId> {
@@ -39,8 +47,8 @@ impl AppState {
         cache.pages.clone()
     }
 
-    /// The main status bar's markers (UI-012): "#" while the project has out-of-date
-    /// connections, "*" while the open page has.
+    /// The main status bar's markers for connections (UI-012): "#" while the project has
+    /// out-of-date ones, "*" while the open page has.
     pub(crate) fn connection_markers(&self) -> String {
         let stale = self.stale_connection_pages();
         let mut m = String::new();
@@ -48,6 +56,38 @@ impl AppState {
             m.push('#');
         }
         if self.selected_page.is_some_and(|p| stale.contains(&p)) {
+            m.push('*');
+        }
+        m
+    }
+
+    /// The markers for routing path networks (UI-012): "~" while one of the project's layout
+    /// spaces has an outdated one, "*" while the open layout space has.
+    pub(crate) fn routing_markers(&self) -> String {
+        let Some(p) = self.project.as_ref() else {
+            return String::new();
+        };
+        let tolerance = self.routing_tolerance();
+        let key = Some((p.root, p.session.doc.revision(), tolerance.to_bits()));
+        let mut cache = self.stale_networks.borrow_mut();
+        if cache.key != key {
+            let doc = &p.session.doc;
+            cache.spaces = doc
+                .of_class(seized_core::layout_space::CLASS)
+                .filter(|s| seized_core::routing3d::outdated(doc, s.id, tolerance))
+                .map(|s| s.id)
+                .collect();
+            cache.key = key;
+        }
+        let mut m = String::new();
+        if !cache.spaces.is_empty() {
+            m.push('~');
+        }
+        if self
+            .view3d
+            .layout_space
+            .is_some_and(|s| cache.spaces.contains(&s))
+        {
             m.push('*');
         }
         m

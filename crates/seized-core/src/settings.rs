@@ -1737,6 +1737,15 @@ impl SettingsRegistry {
                 "A notice appears for a few seconds when a new system message arrives",
             ),
             def(
+                "user.gui.extended_log",
+                Layer::User,
+                "User interface",
+                Bool,
+                Value::Bool(false),
+                "Extended log",
+                "Every command is written to the system message log with its parameters' names and how long it took, to find faults and slow commands; the status bar shows + while it is on (UI-012)",
+            ),
+            def(
                 "user.gui.preview_tile_width",
                 Layer::User,
                 "User interface",
