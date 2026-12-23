@@ -1,6 +1,6 @@
 //! The hose line configurator (T7.14, ADR-0109; spec FLU-041, FLU-045…047): configuration
 //! rows read from hose lines, the schemes that say what their choices offer, the
-//! identification and type code they produce, and writing them back.
+//! identification and type code they produce, and writing them back (ADR-0274).
 
 use crate::command::Change;
 use crate::connection_data::LengthUnit;
@@ -24,6 +24,90 @@ pub const IDENTIFICATION_KEY: &str = "hose_line_identification";
 pub const DATE_KEY: &str = "manufacturing_date";
 pub const PRESSURE_KEY: &str = "max_working_pressure";
 pub const TORSION_KEY: &str = "torsion_angle";
+/// What the hose line's own properties do not tell of its configuration, as JSON: the
+/// construction types and series of the fittings, the manufacturer, the pressure unit and the
+/// free properties.
+pub const CONFIGURATION_KEY: &str = "hose_line_configuration";
+
+/// A hose type, its standard, and its maximum working pressure by nominal diameter.
+type Rating = (&'static str, &'static str, &'static [(f64, f64)]);
+
+/// The maximum working pressures (bar) of the hose types the built-in scheme offers, by nominal
+/// diameter. EN 854, EN 853, EN 857, EN 856 and ISO 3862 give them.
+const RATINGS: [Rating; 12] = {
+    const DN: [f64; 11] = NOMINAL_DIAMETERS;
+    const fn wire(p: [f64; 11]) -> [(f64, f64); 11] {
+        let mut out = [(0.0, 0.0); 11];
+        let mut k = 0;
+        while k < 11 {
+            out[k] = (DN[k], p[k]);
+            k += 1;
+        }
+        out
+    }
+    // 0: not made in this nominal diameter.
+    const TE1: [(f64, f64); 11] = wire([25., 25., 20., 20., 16., 16., 0., 0., 0., 0., 0.]);
+    const TE2: [(f64, f64); 11] = wire([80., 75., 68., 63., 58., 50., 45., 40., 0., 0., 0.]);
+    const TE3: [(f64, f64); 11] = wire([160., 145., 130., 110., 93., 80., 70., 55., 45., 40., 33.]);
+    const SN1: [(f64, f64); 11] =
+        wire([250., 225., 215., 180., 160., 130., 105., 88., 63., 50., 40.]);
+    const SC1: [(f64, f64); 11] = wire([0., 225., 215., 180., 160., 130., 105., 88., 0., 0., 0.]);
+    const SN2: [(f64, f64); 11] = wire([
+        415., 400., 350., 330., 275., 250., 215., 165., 125., 90., 80.,
+    ]);
+    const SC2: [(f64, f64); 11] = wire([0., 400., 350., 330., 275., 250., 215., 165., 0., 0., 0.]);
+    const R12: [(f64, f64); 11] =
+        wire([0., 0., 0., 280., 280., 280., 280., 280., 210., 175., 175.]);
+    const SP4: [(f64, f64); 11] =
+        wire([0., 450., 0., 445., 415., 350., 350., 280., 210., 185., 165.]);
+    const SH4: [(f64, f64); 11] = wire([0., 0., 0., 0., 0., 0., 420., 380., 325., 290., 250.]);
+    const R13: [(f64, f64); 11] = wire([0., 0., 0., 0., 0., 0., 345., 345., 345., 345., 345.]);
+    const R15: [(f64, f64); 11] = wire([0., 0., 0., 0., 0., 0., 420., 420., 420., 420., 0.]);
+    [
+        ("1TE", "EN 854", &TE1),
+        ("2TE", "EN 854", &TE2),
+        ("3TE", "EN 854", &TE3),
+        ("1SN", "EN 853", &SN1),
+        ("1SC", "EN 857", &SC1),
+        ("2SN", "EN 853", &SN2),
+        ("2SC", "EN 857", &SC2),
+        ("R12", "EN 856", &R12),
+        ("4SP", "EN 856", &SP4),
+        ("4SH", "EN 856", &SH4),
+        ("R13", "EN 856", &R13),
+        ("R15", "ISO 3862", &R15),
+    ]
+};
+
+/// The nominal diameters of the built-in scheme, mm.
+const NOMINAL_DIAMETERS: [f64; 11] = [
+    5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 31.0, 38.0, 51.0,
+];
+
+/// The working pressures of the built-in scheme, bar.
+const PRESSURES: [f64; 14] = [
+    16.0, 25.0, 40.0, 63.0, 100.0, 125.0, 160.0, 200.0, 250.0, 280.0, 315.0, 350.0, 400.0, 420.0,
+];
+
+/// The hose groups the built-in scheme offers for `pressure`: a hose type for each run of
+/// nominal diameters in which it bears that pressure.
+fn rated_ranges(pressure: f64) -> Vec<GroupRange> {
+    let mut out = Vec::new();
+    for (group, (_, _, ratings)) in (1..).zip(RATINGS) {
+        for run in ratings.split(|(_, bar)| *bar < pressure) {
+            if let [(min, _), ..] = run
+                && let [.., (max, _)] = run
+            {
+                out.push(GroupRange {
+                    group,
+                    min: *min,
+                    max: *max,
+                });
+            }
+        }
+    }
+    out
+}
 
 /// Fittings a selection page shows (FLU-047): two columns of four rows.
 pub const PAGE_SIZE: usize = 8;
@@ -170,8 +254,8 @@ impl Default for Scheme {
 }
 
 impl Scheme {
-    /// The built-in scheme after DIN 20066 (2012-01). Its manufacturers are placeholders:
-    /// the scheme is a template, the user's manufacturers come from their parts data.
+    /// The built-in scheme after DIN 20066 (2012-01), with the hose types of the European
+    /// hose standards and the pressures those rate them for.
     pub fn din_20066() -> Scheme {
         use ElementKind as E;
         let fittings = ["L", "S"]
@@ -189,18 +273,10 @@ impl Scheme {
                 })
             })
             .collect();
-        let group = |number: u32, types: &[(&str, &str)]| HoseGroup {
-            number,
-            types: types
-                .iter()
-                .map(|(t, s)| HoseType {
-                    hose_type: (*t).into(),
-                    standard: (*s).into(),
-                    part: String::new(),
-                })
-                .collect(),
+        let manufacturer = |(short, long): (&str, &str)| Manufacturer {
+            short: short.into(),
+            long: long.into(),
         };
-        let range = |group: u32, min: f64, max: f64| GroupRange { group, min, max };
         Scheme {
             prefix: "H".into(),
             part_template: "Fluid-Hose-1".into(),
@@ -216,44 +292,37 @@ impl Scheme {
                 Element::of(E::TorsionAngle),
             ],
             length_unit: "mm".into(),
-            diameters: vec![
-                5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 31.0, 38.0, 51.0,
-            ],
-            manufacturers: vec![
-                Manufacturer {
-                    short: "MFR1".into(),
-                    long: "Manufacturer 1".into(),
-                },
-                Manufacturer {
-                    short: "MFR2".into(),
-                    long: "Manufacturer 2".into(),
-                },
-            ],
+            diameters: NOMINAL_DIAMETERS.to_vec(),
+            manufacturers: [
+                ("Alfagomma", "Alfagomma S.p.A."),
+                ("Danfoss", "Danfoss Power Solutions"),
+                ("Gates", "Gates Corporation"),
+                ("Hansa-Flex", "HANSA-FLEX AG"),
+                ("Manuli", "Manuli Hydraulics"),
+                ("Parker", "Parker Hannifin Corporation"),
+                ("Semperit", "Semperit AG"),
+            ]
+            .map(manufacturer)
+            .to_vec(),
             fittings,
-            groups: vec![
-                group(1, &[("1SN", "EN 853")]),
-                group(2, &[("2SN", "EN 853")]),
-                group(3, &[("4SP", "EN 856")]),
-                group(4, &[("4SH", "EN 856"), ("R13", "EN 856")]),
-            ],
-            assignments: vec![
-                Assignment {
-                    pressure: 100.0,
-                    groups: vec![range(1, 5.0, 51.0)],
-                },
-                Assignment {
-                    pressure: 250.0,
-                    groups: vec![range(2, 5.0, 51.0)],
-                },
-                Assignment {
-                    pressure: 350.0,
-                    groups: vec![range(3, 6.0, 51.0)],
-                },
-                Assignment {
-                    pressure: 420.0,
-                    groups: vec![range(4, 20.0, 51.0)],
-                },
-            ],
+            groups: (1..)
+                .zip(RATINGS)
+                .map(|(number, (hose_type, standard, _))| HoseGroup {
+                    number,
+                    types: vec![HoseType {
+                        hose_type: hose_type.into(),
+                        standard: standard.into(),
+                        part: String::new(),
+                    }],
+                })
+                .collect(),
+            assignments: PRESSURES
+                .iter()
+                .map(|p| Assignment {
+                    pressure: *p,
+                    groups: rated_ranges(*p),
+                })
+                .collect(),
             free: Vec::new(),
         }
     }
@@ -317,13 +386,20 @@ impl Scheme {
         (shown, pages)
     }
 
-    fn fitting(&self, construction_type: &str) -> Option<&Fitting> {
-        self.fittings
+    /// The fitting of `construction_type` in `series`; of any series where that one has none.
+    pub fn fitting(&self, construction_type: &str, series: &str) -> Option<&Fitting> {
+        let mut of_type = self
+            .fittings
             .iter()
-            .find(|f| f.construction_type == construction_type)
+            .filter(|f| f.construction_type == construction_type);
+        of_type
+            .clone()
+            .find(|f| f.series == series)
+            .or_else(|| of_type.next())
     }
 
-    fn hose_type(&self, name: &str) -> Option<&HoseType> {
+    /// Hose type `name` as the scheme's hose groups give it.
+    pub fn hose_type(&self, name: &str) -> Option<&HoseType> {
         self.groups
             .iter()
             .flat_map(|g| &g.types)
@@ -385,6 +461,9 @@ pub struct Row {
     /// The fittings' construction types.
     pub left: String,
     pub right: String,
+    /// The fittings' series.
+    pub left_series: String,
+    pub right_series: String,
     pub torsion: Option<f64>,
     /// Free property values by name.
     pub free: std::collections::BTreeMap<String, String>,
@@ -446,8 +525,8 @@ impl Field {
             Field::Manufacturer => a.manufacturer == b.manufacturer,
             Field::Date => a.date == b.date,
             Field::PressureUnit => a.pressure_unit == b.pressure_unit,
-            Field::Left => a.left == b.left,
-            Field::Right => a.right == b.right,
+            Field::Left => (&a.left, &a.left_series) == (&b.left, &b.left_series),
+            Field::Right => (&a.right, &a.right_series) == (&b.right, &b.right_series),
             Field::Torsion => a.torsion == b.torsion,
             Field::Free => a.free == b.free,
         }
@@ -462,8 +541,14 @@ impl Field {
             Field::Manufacturer => to.manufacturer.clone_from(&from.manufacturer),
             Field::Date => to.date = from.date,
             Field::PressureUnit => to.pressure_unit = from.pressure_unit,
-            Field::Left => to.left.clone_from(&from.left),
-            Field::Right => to.right.clone_from(&from.right),
+            Field::Left => {
+                to.left.clone_from(&from.left);
+                to.left_series.clone_from(&from.left_series);
+            }
+            Field::Right => {
+                to.right.clone_from(&from.right);
+                to.right_series.clone_from(&from.right_series);
+            }
             Field::Torsion => to.torsion = from.torsion,
             Field::Free => to.free.clone_from(&from.free),
         }
@@ -583,7 +668,7 @@ pub fn preview(scheme: &Scheme) -> String {
 }
 
 /// The fixed columns of the exchange file (FLU-042); the scheme's free properties follow.
-pub const EXCHANGE_COLUMNS: [&str; 12] = [
+pub const EXCHANGE_COLUMNS: [&str; 15] = [
     "Full DT",
     "Working pressure",
     "Nominal diameter",
@@ -596,10 +681,13 @@ pub const EXCHANGE_COLUMNS: [&str; 12] = [
     "Fitting right",
     "Torsion angle",
     "Type code",
+    "Hose type standard",
+    "Series left",
+    "Series right",
 ];
 
 /// The rows as the exchange file holds them (FLU-042): a header row, then a row per hose
-/// line. The type code is output for reading; import ignores it and computes it again.
+/// line. Type code and standard are output for reading; import finds them again.
 pub fn to_table(rows: &[Row], scheme: &Scheme) -> Vec<Vec<String>> {
     let n = |v: Option<f64>| v.map(number).unwrap_or_default();
     let mut header: Vec<String> = EXCHANGE_COLUMNS.iter().map(|c| c.to_string()).collect();
@@ -624,6 +712,12 @@ pub fn to_table(rows: &[Row], scheme: &Scheme) -> Vec<Vec<String>> {
             r.right.clone(),
             n(r.torsion),
             type_code(r, scheme).unwrap_or_default(),
+            scheme
+                .hose_type(&r.hose_type)
+                .map(|t| t.standard.clone())
+                .unwrap_or_default(),
+            r.left_series.clone(),
+            r.right_series.clone(),
         ];
         cells.extend(
             scheme
@@ -698,6 +792,8 @@ pub fn from_table(table: &[Vec<String>], scheme: &Scheme) -> Result<Vec<Row>, St
             },
             left: get("Fitting left").to_string(),
             right: get("Fitting right").to_string(),
+            left_series: get("Series left").to_string(),
+            right_series: get("Series right").to_string(),
             torsion: num("Torsion angle")?,
             free: scheme
                 .free
@@ -767,6 +863,42 @@ fn full_dt(o: &Object, c: &Completion) -> String {
     crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax)
 }
 
+/// What [`CONFIGURATION_KEY`] stores.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Configuration {
+    manufacturer: String,
+    mpa: bool,
+    left: String,
+    left_series: String,
+    right: String,
+    right_series: String,
+    free: std::collections::BTreeMap<String, String>,
+}
+
+/// The configuration of hose line `o`; for one written before it was stored, what its
+/// identification and its part rows tell.
+fn configuration(doc: &Document, o: &Object) -> Configuration {
+    if let Ok(c) = serde_json::from_str(o.text(CONFIGURATION_KEY)) {
+        return c;
+    }
+    let identification = o.text(IDENTIFICATION_KEY);
+    let parts = crate::part_reference::rows(doc, o.id);
+    let part = |k: usize| parts.get(k).map(|r| r.number.clone()).unwrap_or_default();
+    Configuration {
+        manufacturer: identification
+            .split(" / ")
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        mpa: identification.contains(" MPa"),
+        left: part(0),
+        right: part(1),
+        ..Default::default()
+    }
+}
+
 /// The rows of hose lines `ids` with a DT (FLU-042): their current data, in DT order.
 pub fn read(doc: &Document, ids: &[ObjectId], c: &Completion) -> Vec<Row> {
     let dec = |o: &Object, k: &str| o.get(k).and_then(Value::as_dec);
@@ -775,8 +907,7 @@ pub fn read(doc: &Document, ids: &[ObjectId], c: &Completion) -> Vec<Row> {
         .filter_map(|id| doc.get(*id))
         .filter(|o| is_hose_line(o) && !o.text(Block::Device.key()).is_empty())
         .map(|o| {
-            let parts = crate::part_reference::rows(doc, o.id);
-            let part = |k: usize| parts.get(k).map(|r| r.number.clone()).unwrap_or_default();
+            let configured = configuration(doc, o);
             let date = o.get(DATE_KEY).and_then(|v| match v {
                 Value::DateTime(t) => {
                     let (y, m, ..) = crate::datetime::utc(*t);
@@ -791,12 +922,19 @@ pub fn read(doc: &Document, ids: &[ObjectId], c: &Completion) -> Vec<Row> {
                 diameter: o.text(crate::cable::CROSS_SECTION_KEY).trim().parse().ok(),
                 hose_type: o.text(crate::cable::TYPE_KEY).to_string(),
                 length: dec(o, LENGTH_KEY),
-                manufacturer: identification_manufacturer(o.text(IDENTIFICATION_KEY)),
+                manufacturer: configured.manufacturer,
                 date,
-                left: part(0),
-                right: part(1),
+                pressure_unit: if configured.mpa {
+                    PressureUnit::MPa
+                } else {
+                    PressureUnit::Bar
+                },
+                left: configured.left,
+                right: configured.right,
+                left_series: configured.left_series,
+                right_series: configured.right_series,
                 torsion: o.text(TORSION_KEY).trim().parse().ok(),
-                ..Default::default()
+                free: configured.free,
             }
         })
         .collect();
@@ -804,11 +942,6 @@ pub fn read(doc: &Document, ids: &[ObjectId], c: &Completion) -> Vec<Row> {
         crate::page::NaturalKey::new(&a.full_dt).cmp(&crate::page::NaturalKey::new(&b.full_dt))
     });
     rows
-}
-
-/// The manufacturer an identification starts with.
-fn identification_manufacturer(id: &str) -> String {
-    id.split(" / ").next().unwrap_or("").trim().to_string()
 }
 
 /// The temporary DT of a new row (FLU-048): the prefix and the next number its rows lack.
@@ -821,80 +954,193 @@ pub fn new_dt(rows: &[Row], scheme: &Scheme) -> String {
 
 /// The changes writing `rows` back (FLU-043): each to its hose line, else to the hose line
 /// whose full DT matches. The data go to the conduit / line properties, the parts to four
-/// part rows: left fitting, right fitting, hose type, type code. Rows matching no hose line
-/// are skipped; their DTs are returned.
+/// part rows: left fitting, right fitting, hose type, type code. The parts the scheme names
+/// come into the project from `central`, the parts database; with a part template the type
+/// code becomes a part of the project (FLU-048). Rows matching no hose line are skipped;
+/// their DTs are returned.
 pub fn write_back(
     doc: &Document,
+    central: Option<&Document>,
     rows: &[Row],
     scheme: &Scheme,
     c: &Completion,
 ) -> Result<(Vec<Change>, Vec<String>), String> {
-    let lines: Vec<&Object> = doc
+    let lines: Vec<(ObjectId, String)> = doc
         .of_class(crate::function::CLASS)
         .filter(|o| is_hose_line(o))
+        .map(|o| (o.id, full_dt(o, c)))
         .collect();
-    let mut out = Vec::new();
+    let mut out = Written {
+        project: doc.clone(),
+        changes: Vec::new(),
+    };
     let mut missed = Vec::new();
     for row in rows {
         let target = row
             .function
-            .and_then(|id| doc.get(id))
-            .filter(|o| is_hose_line(o))
-            .or_else(|| lines.iter().copied().find(|o| full_dt(o, c) == row.full_dt));
-        let Some(o) = target else {
-            missed.push(row.full_dt.clone());
-            continue;
-        };
-        let text = |v: String| Value::Text(v);
-        let opt_dec = |v: Option<f64>| v.map(Value::Dec);
-        let set = |k: &str, v: Option<Value>| Change::SetProp {
-            id: o.id,
-            key: k.into(),
-            slot: 0,
-            value: v,
-        };
+            .filter(|id| lines.iter().any(|(line, _)| line == id))
+            .or_else(|| {
+                lines
+                    .iter()
+                    .find(|(_, dt)| *dt == row.full_dt)
+                    .map(|(id, _)| *id)
+            });
+        match target {
+            Some(line) => out.row(line, central, row, scheme)?,
+            None => missed.push(row.full_dt.clone()),
+        }
+    }
+    Ok((out.changes, missed))
+}
+
+/// The project as writing rows back makes it, and the changes so far: a part two hose lines
+/// share is made once.
+struct Written {
+    project: Document,
+    changes: Vec<Change>,
+}
+
+impl Written {
+    fn push(&mut self, changes: impl IntoIterator<Item = Change>) {
+        for c in changes {
+            crate::compress::apply_to(&mut self.project, &c);
+            self.changes.push(c);
+        }
+    }
+
+    fn row(
+        &mut self,
+        line: ObjectId,
+        central: Option<&Document>,
+        row: &Row,
+        scheme: &Scheme,
+    ) -> Result<(), String> {
+        let text = |v: String| Some(Value::Text(v)).filter(|v| v.as_text() != Some(""));
         let date = row.date.and_then(|(y, m)| {
             crate::datetime::parse_date(&format!("{y:04}-{m:02}-01")).map(Value::DateTime)
         });
-        out.extend([
-            set(crate::cable::TYPE_KEY, Some(text(row.hose_type.clone()))),
-            set(
-                crate::cable::CROSS_SECTION_KEY,
-                Some(text(row.diameter.map(number).unwrap_or_default())),
-            ),
-            set(LENGTH_KEY, opt_dec(row.length)),
-            set(IDENTIFICATION_KEY, Some(text(identification(row)))),
-            set(DATE_KEY, date),
-            set(
-                TORSION_KEY,
-                Some(text(row.torsion.map(number).unwrap_or_default())),
-            ),
-            set(PRESSURE_KEY, opt_dec(row.pressure)),
-        ]);
-        let fitting = |t: &str| {
-            scheme
-                .fitting(t)
-                .map(|f| f.part.clone())
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| t.to_string())
+        let configuration = Configuration {
+            manufacturer: row.manufacturer.clone(),
+            mpa: row.pressure_unit == PressureUnit::MPa,
+            left: row.left.clone(),
+            left_series: row.left_series.clone(),
+            right: row.right.clone(),
+            right_series: row.right_series.clone(),
+            free: row.free.clone(),
         };
-        let hose = scheme
-            .hose_type(&row.hose_type)
-            .map(|h| h.part.clone())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| row.hose_type.clone());
-        let parts: Vec<crate::part_reference::Row> = [
-            fitting(&row.left),
-            fitting(&row.right),
-            hose,
-            type_code(row, scheme).unwrap_or_default(),
-        ]
-        .iter()
-        .map(|n| crate::part_reference::Row::new(n, ""))
-        .collect();
-        out.extend(crate::part_reference::set_rows(doc, o.id, &parts)?);
+        let configuration = serde_json::to_string(&configuration).map_err(|e| e.to_string())?;
+        // A part number, or without one what the scheme calls the thing.
+        let or_name = |part: Option<&str>, name: &str| match part {
+            Some(p) if !p.is_empty() => p.to_string(),
+            _ => name.to_string(),
+        };
+        let fitting =
+            |t: &str, series: &str| or_name(scheme.fitting(t, series).map(|f| f.part.as_str()), t);
+        let left = fitting(&row.left, &row.left_series);
+        let right = fitting(&row.right, &row.right_series);
+        let hose = or_name(
+            scheme.hose_type(&row.hose_type).map(|h| h.part.as_str()),
+            &row.hose_type,
+        );
+        if let Some(central) = central {
+            let wanted: Vec<(String, String)> = [&left, &right, &hose]
+                .into_iter()
+                .filter(|n| crate::parts::find(central, n, "").is_some())
+                .map(|n| (n.clone(), String::new()))
+                .collect();
+            // Without a known part the project gets no empty parts store.
+            if !wanted.is_empty() {
+                let parts = crate::part_reference::store_parts(&self.project, central, &wanted)?;
+                self.push(parts);
+            }
+        }
+        let dimension = |number: &str| {
+            crate::part_reference::stored(&self.project, number, "")
+                .and_then(|p| crate::fluid_parts::fitting_dimension(&self.project, p))
+        };
+        let ends = [
+            (crate::fluid_check::SOURCE_KEY, dimension(&left)),
+            (crate::fluid_check::TARGET_KEY, dimension(&right)),
+        ];
+        let code = type_code(row, scheme).unwrap_or_default();
+        let mut data = vec![
+            (crate::cable::TYPE_KEY, text(row.hose_type.clone())),
+            (
+                crate::cable::CROSS_SECTION_KEY,
+                text(row.diameter.map(number).unwrap_or_default()),
+            ),
+            (LENGTH_KEY, row.length.map(Value::Dec)),
+            (IDENTIFICATION_KEY, text(identification(row))),
+            (DATE_KEY, date),
+            (
+                TORSION_KEY,
+                text(row.torsion.map(number).unwrap_or_default()),
+            ),
+            (PRESSURE_KEY, row.pressure.map(Value::Dec)),
+            (CONFIGURATION_KEY, Some(Value::Text(configuration))),
+        ];
+        // A dimension typed at the hose line stays where the fitting's part gives none.
+        data.extend(
+            ends.iter()
+                .filter_map(|(k, d)| Some((*k, Some(Value::Text(d.clone()?))))),
+        );
+        self.push(data.into_iter().map(|(key, value)| Change::SetProp {
+            id: line,
+            key: key.into(),
+            slot: 0,
+            value,
+        }));
+        if !code.is_empty() && !scheme.part_template.is_empty() {
+            self.project_part(central, &code, row, scheme, &ends)?;
+        }
+        let rows: Vec<_> = [left, right, hose, code]
+            .iter()
+            .filter(|n| !n.is_empty())
+            .map(|n| crate::part_reference::Row::new(n, ""))
+            .collect();
+        let references = crate::part_reference::set_rows(&self.project, line, &rows)?;
+        self.push(references);
+        Ok(())
     }
-    Ok((out, missed))
+
+    /// FLU-048: the project part of type code `code`, made from the scheme's part template
+    /// (without one of that number, from nothing), with the hose line's data.
+    fn project_part(
+        &mut self,
+        central: Option<&Document>,
+        code: &str,
+        row: &Row,
+        scheme: &Scheme,
+        ends: &[(&str, Option<String>)],
+    ) -> Result<(), String> {
+        use crate::{part_reference as pr, parts};
+        let (code, _) = parts::identity(code, "")?;
+        if pr::stored(&self.project, &code, "").is_none() {
+            let template = &scheme.part_template;
+            // The template from the parts database, unless the project has it.
+            let central = central.filter(|c| parts::find(c, template, "").is_some());
+            let store = match central {
+                Some(c) => pr::store_parts(&self.project, c, &[(template.clone(), String::new())])?,
+                None => pr::store_parts(&self.project, &Document::new(), &[])?,
+            };
+            self.push(store);
+            let made = pr::project_part(&self.project, &code, template)?;
+            self.push(made);
+        }
+        let part = pr::stored(&self.project, &code, "")
+            .ok_or("The project part was not made")?
+            .id;
+        let mut data = vec![(parts::MANUFACTURER_KEY, row.manufacturer.clone())];
+        for ((_, dimension), (key, _)) in ends.iter().zip(crate::fluid_parts::PART_ENDS) {
+            data.push((key, dimension.clone().unwrap_or_default()));
+        }
+        self.push(
+            data.into_iter()
+                .filter(|(_, v)| !v.is_empty())
+                .map(|(k, v)| Change::set(part, k, Value::Text(v))),
+        );
+        Ok(())
+    }
 }
 
 /// Hose lengths from 3D routing (FLU-044, ADR-0136): each hose line whose connections are
@@ -902,6 +1148,7 @@ pub fn write_back(
 /// written again. Hose lines whose length is already that are left alone.
 pub fn routed_lengths(
     doc: &Document,
+    central: Option<&Document>,
     scheme: &Scheme,
     c: &Completion,
 ) -> Result<Vec<Change>, String> {
@@ -934,7 +1181,7 @@ pub fn routed_lengths(
         row.length = Some(length);
         rows.push(row);
     }
-    write_back(doc, &rows, scheme, c).map(|(changes, _)| changes)
+    write_back(doc, central, &rows, scheme, c).map(|(changes, _)| changes)
 }
 
 #[cfg(test)]
@@ -994,11 +1241,32 @@ mod tests {
                 .map(|t| t.hose_type.clone())
                 .collect()
         };
-        assert_eq!(names(140.0, 10.0), ["2SN"]);
-        assert_eq!(names(80.0, 10.0), ["1SN"]);
-        assert_eq!(names(400.0, 25.0), ["4SH", "R13"]);
-        assert!(names(400.0, 10.0).is_empty(), "4SH starts at DN 20");
+        assert_eq!(
+            names(140.0, 10.0),
+            ["1SN", "1SC", "2SN", "2SC", "R12", "4SP"],
+            "3TE bears 110 bar there"
+        );
+        assert_eq!(names(400.0, 25.0), ["R15"]);
+        assert_eq!(names(100.0, 51.0), ["R12", "4SP", "4SH", "R13"]);
+        assert_eq!(names(400.0, 10.0), ["4SP"], "4SH starts at DN 20");
         assert!(names(500.0, 10.0).is_empty());
+    }
+
+    #[test]
+    fn no_hose_type_is_offered_above_its_rating() {
+        let s = Scheme::din_20066();
+        for p in s.pressures() {
+            for dn in &s.diameters {
+                for t in s.hose_types(p, *dn) {
+                    let (_, _, ratings) = RATINGS
+                        .iter()
+                        .find(|(name, ..)| *name == t.hose_type)
+                        .unwrap();
+                    let bar = ratings.iter().find(|(d, _)| d == dn).unwrap().1;
+                    assert!(bar >= p, "{} DN{dn} bears {bar}, not {p} bar", t.hose_type);
+                }
+            }
+        }
     }
 
     #[test]

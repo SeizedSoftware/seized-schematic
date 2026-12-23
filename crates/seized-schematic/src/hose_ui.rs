@@ -1,25 +1,29 @@
-//! The hose line configurator in the app (T7.14, ADR-0109; spec FLU-041, FLU-045…047): the
-//! Configure hose lines table, the Edit hose line dialog for one or many rows, and the
-//! manufacturer and fitting selection dialogs. Closing with OK writes the rows back.
+//! The hose line configurator in the app (T7.14, T14.21, ADR-0109, ADR-0274; spec FLU-041,
+//! FLU-045…047): the Configure hose lines table, the Edit hose line dialog for one or many
+//! rows, and the manufacturer and fitting selection dialogs. Closing with OK writes the rows
+//! back. Its settings are in `hose_settings_ui`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
 use seized_core::action::{ActionError, ActionRegistry};
-use seized_core::hose::{self, Field, PressureUnit, Row, Scheme};
+use seized_core::hose::{self, ElementKind, Field, Fitting, PressureUnit, Row, Scheme};
 
+use crate::i18n::I18n;
 use crate::picker::FileKind;
 use crate::state::AppState;
 
 /// What a selection dialog picks for the edit dialog (FLU-047).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pick {
-    Manufacturer,
-    /// The left fitting (`left`) or the right one, from `series`, showing `page`.
+    /// The manufacturer of this short name is marked.
+    Manufacturer(String),
+    /// The left fitting (`left`) or the right one, from `series`; `at` counts through its
+    /// fittings, the page shown is the one it is on.
     Fitting {
         left: bool,
         series: String,
-        page: usize,
+        at: usize,
     },
 }
 
@@ -33,7 +37,10 @@ pub struct Edit {
     /// Fields in which the rows differ, shown as "<<...>>" until set.
     pub mixed: Vec<Field>,
     pub length_text: String,
+    pub torsion_text: String,
     pub pick: Option<Pick>,
+    /// The free properties dialog's values, while it is open.
+    pub free: Option<BTreeMap<String, String>>,
 }
 
 /// The Configure hose lines dialog (FLU-045): a copy of the rows, written back on OK.
@@ -110,31 +117,62 @@ impl HoseConfig {
         self.edit = Some(Edit {
             mixed: hose::differing(&all),
             length_text: before.length.map(|l| l.to_string()).unwrap_or_default(),
+            torsion_text: before.torsion.map(|t| t.to_string()).unwrap_or_default(),
             draft: before.clone(),
             before,
             rows,
             pick: None,
+            free: None,
         });
         Ok(())
     }
 
-    /// OK of the edit dialog: what was changed set on each of its rows.
+    /// OK of the edit dialog: what was changed set on each of its rows. Refused, it stays
+    /// open.
     pub fn apply_edit(&mut self) -> Result<(), String> {
-        let mut e = self.edit.take().ok_or("No hose line is edited")?;
-        if e.length_text.trim().is_empty() {
-            e.draft.length = None;
-        } else {
-            e.draft.length = Some(
-                hose::parse_length(&e.length_text, &self.scheme)
-                    .ok_or_else(|| format!("{} is not a length", e.length_text))?,
-            );
-        }
+        let e = self.edit.as_ref().ok_or("No hose line is edited")?;
+        let after = e.values(&self.scheme)?;
+        let e = self.edit.take().expect("edited above");
         for k in &e.rows {
             if let Some(r) = self.rows.get_mut(*k) {
-                hose::apply_edits(&e.before, &e.draft, r);
+                hose::apply_edits(&e.before, &after, r);
             }
         }
         Ok(())
+    }
+}
+
+impl Edit {
+    /// The values as edited, the texts read.
+    fn values(&self, scheme: &Scheme) -> Result<Row, String> {
+        let mut row = self.draft.clone();
+        row.length = match self.length_text.trim() {
+            "" => None,
+            t => Some(hose::parse_length(t, scheme).ok_or(format!("{t} is not a length"))?),
+        };
+        row.torsion = match self.torsion_text.trim() {
+            "" => None,
+            t => Some(
+                t.replace(',', ".")
+                    .parse()
+                    .map_err(|_| format!("{t} is not an angle"))?,
+            ),
+        };
+        Ok(row)
+    }
+
+    /// Whether field `f` shows "<<...>>": the rows differ in it and it was not set.
+    fn is_mixed(&self, f: Field) -> bool {
+        self.mixed.contains(&f) && !hose::differing(&[&self.before, &self.draft]).contains(&f)
+    }
+
+    /// `text` as field `f` shows it.
+    fn shown(&self, f: Field, text: &str) -> String {
+        if self.is_mixed(f) {
+            MIXED.into()
+        } else {
+            text.into()
+        }
     }
 }
 
@@ -146,6 +184,10 @@ pub fn row_cells(row: &Row, scheme: &Scheme) -> Vec<String> {
         n(row.pressure),
         n(row.diameter),
         row.hose_type.clone(),
+        scheme
+            .hose_type(&row.hose_type)
+            .map(|t| t.standard.clone())
+            .unwrap_or_default(),
         n(row.length),
         row.manufacturer.clone(),
         row.date
@@ -159,19 +201,15 @@ pub fn row_cells(row: &Row, scheme: &Scheme) -> Vec<String> {
     ]
 }
 
-/// The Extras menu of the configurator (FLU-045).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Extra {
-    Import,
-    Export,
-    Settings,
-}
+/// The table's layout is remembered under this id (UI-031).
+const TABLE: &str = "hose_lines";
 
-const COLUMNS: [&str; 12] = [
+const COLUMNS: [&str; 13] = [
     "Full DT",
     "Working pressure",
     "Nominal diameter",
     "Hose type",
+    "Standard",
     "Hose line length",
     "Manufacturer",
     "Manufacturing date",
@@ -244,8 +282,13 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
+        // The scheme's parts and part template come from it; without one the line keeps the
+        // names, so not having any is no error here.
+        let _ = self.parts_database();
+        let central = self.parts.as_ref().map(|p| &p.session.doc);
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let (changes, missed) = hose::write_back(doc, &h.rows, &h.scheme, &self.completion())?;
+        let (changes, missed) =
+            hose::write_back(doc, central, &h.rows, &h.scheme, &self.completion())?;
         if !changes.is_empty() {
             let label = self.i18n.tr("Configure hose lines").to_string();
             let p = self.project.as_mut().ok_or("no project is open")?;
@@ -281,150 +324,6 @@ impl AppState {
         hose::merge_imported(&mut h.rows, rows);
         Ok(n)
     }
-
-    /// FLU-048: the settings dialog over the schemes, the current one selected.
-    pub fn open_hose_settings(&mut self) {
-        let (current, _) = hose::scheme(&self.settings);
-        self.hose_settings = Some(HoseSettings {
-            schemes: hose::schemes(&self.settings),
-            current,
-            tab: SettingsTab::General,
-            new_name: String::new(),
-            format: None,
-            error: None,
-        });
-    }
-
-    /// OK of the settings (FLU-048): every scheme valid, stored with the current one; an
-    /// open configurator takes the current scheme.
-    pub fn save_hose_settings(&mut self) -> Result<(), String> {
-        let d = self
-            .hose_settings
-            .clone()
-            .ok_or("The settings are not open")?;
-        for (name, s) in &d.schemes {
-            hose::validate(&s.value).map_err(|e| format!("{name}: {e}"))?;
-        }
-        self.set_setting(
-            hose::SCHEMES_SETTING,
-            seized_core::value::Value::Text(seized_core::numbering::write_schemes(&d.schemes)),
-        )?;
-        self.set_setting(
-            hose::CURRENT_SETTING,
-            seized_core::value::Value::Text(d.current.clone()),
-        )?;
-        if let Some(h) = self.hose.as_mut()
-            && let Some(s) = d.schemes.get(&d.current)
-        {
-            h.scheme_name.clone_from(&d.current);
-            h.scheme = s.value.clone();
-        }
-        self.hose_settings = None;
-        Ok(())
-    }
-}
-
-/// The tabs of the configurator settings (FLU-048).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsTab {
-    General,
-    Diameters,
-    Manufacturers,
-    Fittings,
-    Groups,
-    Assignments,
-    Free,
-}
-
-/// The Type code format dialog (FLU-049): the element selected in the format.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct FormatEdit {
-    pub selected: Option<usize>,
-    /// The separator text or free property name of an element being added.
-    pub text: String,
-}
-
-/// The configurator settings dialog (FLU-048).
-#[derive(Debug, Clone, PartialEq)]
-pub struct HoseSettings {
-    pub schemes: seized_core::numbering::Schemes<Scheme>,
-    pub current: String,
-    pub tab: SettingsTab,
-    pub new_name: String,
-    pub format: Option<FormatEdit>,
-    pub error: Option<String>,
-}
-
-impl HoseSettings {
-    fn scheme(&mut self) -> &mut Scheme {
-        let name = self.current.clone();
-        &mut self
-            .schemes
-            .entry(name)
-            .or_insert_with(|| seized_core::numbering::Scheme {
-                description: String::new(),
-                value: Scheme::din_20066(),
-            })
-            .value
-    }
-
-    /// FLU-049: adds element `kind` to the format, a separator or free property with
-    /// `text`.
-    pub fn add_element(&mut self, kind: hose::ElementKind, text: &str) -> Result<(), String> {
-        use hose::ElementKind as E;
-        if matches!(kind, E::Separator | E::Free) && text.is_empty() {
-            return Err("Enter the separator, or choose the free property".into());
-        }
-        if kind == E::Free && !self.scheme().free.iter().any(|f| f.name == text) {
-            return Err(format!("There is no free property {text}"));
-        }
-        self.scheme().format.push(hose::Element {
-            kind,
-            text: text.into(),
-        });
-        Ok(())
-    }
-
-    /// FLU-049: moves format element `k` by `by` places.
-    pub fn move_element(&mut self, k: usize, up: bool) {
-        let f = &mut self.scheme().format;
-        let j = if up { k.checked_sub(1) } else { Some(k + 1) };
-        if let Some(j) = j.filter(|j| *j < f.len())
-            && k < f.len()
-        {
-            f.swap(k, j);
-        }
-    }
-
-    /// FLU-048: a new scheme `name`, a copy of the current one.
-    pub fn new_scheme(&mut self, name: &str) -> Result<(), String> {
-        let name = name.trim();
-        if name.is_empty() || self.schemes.contains_key(name) {
-            return Err(format!("Enter a new scheme name; {name} exists"));
-        }
-        let copy = self.scheme().clone();
-        self.schemes.insert(
-            name.to_string(),
-            seized_core::numbering::Scheme {
-                description: String::new(),
-                value: copy,
-            },
-        );
-        self.current = name.to_string();
-        Ok(())
-    }
-
-    /// FLU-048: adds hose group `number`, rejected when it exists.
-    pub fn add_group(&mut self, number: u32) -> Result<(), String> {
-        if self.scheme().groups.iter().any(|g| g.number == number) {
-            return Err(format!("Hose group number {number} exists already"));
-        }
-        self.scheme().groups.push(hose::HoseGroup {
-            number,
-            types: Vec::new(),
-        });
-        Ok(())
-    }
 }
 
 pub fn register(r: &mut ActionRegistry<AppState>) {
@@ -433,8 +332,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             "data.configure_hose_lines",
             "Configure hose lines",
             "Configure the selected hose lines, or all, after DIN 20066: identification and type code",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
+        ),
         |s: &mut AppState, c| {
             let n = s.open_hose_config().map_err(ActionError::Failed)?;
             c.set("Read", n.to_string());
@@ -444,164 +342,194 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
     r.enabled_when("data.configure_hose_lines", |s| s.can_edit());
 }
 
+/// What the user asked of the table (FLU-045): from its toolbar or a row's menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Do {
+    SelectAll,
+    Edit,
+    New,
+    Copy,
+    PasteTechnical,
+    Update,
+    Delete,
+    Import,
+    Export,
+    Settings,
+}
+
+/// The commands of a row's menu (FLU-045), the toolbar's too; `copied`: a line's technical
+/// data can be pasted.
+fn row_commands(ui: &mut egui::Ui, i: &I18n, copied: bool) -> Option<Do> {
+    let mut picked = None;
+    for (label, what) in [
+        ("Select all", Do::SelectAll),
+        ("Edit…", Do::Edit),
+        ("New", Do::New),
+        ("Copy", Do::Copy),
+        ("Paste technical data", Do::PasteTechnical),
+        ("Update", Do::Update),
+        ("Delete", Do::Delete),
+    ] {
+        let on = what != Do::PasteTechnical || copied;
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+            picked = Some(what);
+        }
+    }
+    picked
+}
+
 /// The configurator windows (FLU-045…047).
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut h) = state.hose.take() else {
         return;
     };
     let i = state.i18n.clone();
-    let (mut ok, mut cancel, mut update) = (false, false, false);
-    let mut extra: Option<Extra> = None;
-    let mut open = true;
+    let mut answer = None;
+    let mut act: Option<Do> = None;
+    let mut clicked: Option<(usize, bool)> = None;
+    // Enter and Escape are the front window's.
+    let front = h.edit.is_none() && state.hose_settings.is_none();
     egui::Window::new(i.tr("Configure hose lines"))
-        .open(&mut open)
-        .default_width(900.0)
+        .default_size([1000.0, 420.0])
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            egui::Panel::bottom("hose_config_buttons").show(ui, |ui| {
+                if let Some(e) = &h.error {
+                    ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
+                }
+                answer = ui
+                    .add_enabled_ui(front, |ui| crate::app::ok_cancel(ui, &i, "OK"))
+                    .inner
+                    .filter(|_| front);
+            });
+            ui.horizontal_wrapped(|ui| {
                 ui.label(format!("{}: {}", i.tr("Scheme"), h.scheme_name));
-                if ui.button(i.tr("Select all")).clicked() {
-                    h.selected = (0..h.rows.len()).collect();
-                }
-                if ui.button(i.tr("Edit…")).clicked()
-                    && let Err(e) = h.open_edit()
-                {
-                    h.error = Some(e);
-                }
-                if ui.button(i.tr("New")).clicked() {
-                    h.new_row();
-                }
-                if ui.button(i.tr("Copy")).clicked() {
-                    let text = h.copy();
-                    ui.ctx().copy_text(text);
-                }
-                if ui
-                    .add_enabled(
-                        h.copied.is_some(),
-                        egui::Button::new(i.tr("Paste technical data")),
-                    )
-                    .clicked()
-                    && let Err(e) = h.paste_technical()
-                {
-                    h.error = Some(e);
-                }
-                update = ui.button(i.tr("Update")).clicked();
-                if ui.button(i.tr("Delete")).clicked() {
-                    h.delete();
-                }
+                act = row_commands(ui, &i, h.copied.is_some());
                 ui.menu_button(i.tr("Extras"), |ui| {
-                    if ui.button(i.tr("Import…")).clicked() {
-                        extra = Some(Extra::Import);
-                        ui.close();
-                    }
-                    if ui.button(i.tr("Export…")).clicked() {
-                        extra = Some(Extra::Export);
-                        ui.close();
-                    }
-                    if ui.button(i.tr("Settings…")).clicked() {
-                        extra = Some(Extra::Settings);
-                        ui.close();
+                    for (label, what) in [
+                        ("Import…", Do::Import),
+                        ("Export…", Do::Export),
+                        ("Settings…", Do::Settings),
+                    ] {
+                        if ui.button(i.tr(label)).clicked() {
+                            act = Some(what);
+                            ui.close();
+                        }
                     }
                 });
             });
-            egui::ScrollArea::both().max_height(360.0).show(ui, |ui| {
-                egui::Grid::new("hose_rows").striped(true).show(ui, |ui| {
-                    for c in COLUMNS {
-                        ui.strong(i.tr(c));
-                    }
-                    ui.end_row();
-                    let mut clicked: Option<(usize, bool, bool, bool)> = None;
-                    for (k, row) in h.rows.iter().enumerate() {
-                        let cells = row_cells(row, &h.scheme);
-                        let on = h.selected.contains(&k);
-                        let r = ui.selectable_label(on, &cells[0]);
-                        for c in &cells[1..] {
-                            ui.label(c);
-                        }
-                        ui.end_row();
-                        if r.clicked() || r.double_clicked() {
-                            let add = ui.input(|inp| inp.modifiers.command);
-                            clicked = Some((k, on, add, r.double_clicked()));
-                        }
-                    }
-                    match clicked {
-                        Some((k, _, _, true)) => {
-                            h.selected = BTreeSet::from([k]);
-                            if let Err(e) = h.open_edit() {
-                                h.error = Some(e);
-                            }
-                        }
-                        Some((k, on, add, false)) => {
-                            if !add {
-                                h.selected.clear();
-                            }
-                            if on && add {
-                                h.selected.remove(&k);
-                            } else {
-                                h.selected.insert(k);
-                            }
-                        }
-                        None => {}
-                    }
-                });
-            });
-            if let Some(e) = &h.error {
-                ui.colored_label(egui::Color32::RED, e);
+            ui.separator();
+            if h.rows.is_empty() {
+                ui.weak(i.tr("The project has no hose lines with a device tag."));
+                return;
             }
-            ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
-                cancel = ui.button(i.tr("Cancel")).clicked();
-            });
+            let titles: Vec<String> = COLUMNS.iter().map(|c| i.tr(c).to_string()).collect();
+            let mut memory = state.table_memory(TABLE);
+            let cells: Vec<Vec<String>> = h.rows.iter().map(|r| row_cells(r, &h.scheme)).collect();
+            let out = crate::table::show(
+                ui,
+                &i,
+                TABLE,
+                &titles,
+                None,
+                &mut memory,
+                cells.len(),
+                h.selected.first().copied(),
+                crate::table::Features::default(),
+                |ui, r, c| {
+                    let on = h.selected.contains(&r);
+                    let cell = ui.selectable_label(on, &cells[r][c]);
+                    if cell.clicked() || cell.double_clicked() || cell.secondary_clicked() && !on {
+                        clicked = Some((r, ui.input(|inp| inp.modifiers.command)));
+                    }
+                    if cell.double_clicked() {
+                        act = Some(Do::Edit);
+                    }
+                    cell.context_menu(|ui| {
+                        if let Some(a) = row_commands(ui, &i, h.copied.is_some()) {
+                            act = Some(a);
+                            ui.close();
+                        }
+                    });
+                },
+            );
+            if out.memory_changed {
+                state.set_table_memory(TABLE, memory);
+            }
         });
-    edit_window(&mut h, &i, ctx);
-    if !open || cancel {
+    if let Some((k, add)) = clicked {
+        if !add {
+            h.selected.clear();
+        }
+        if !h.selected.remove(&k) {
+            h.selected.insert(k);
+        }
+    }
+    let done = match act {
+        Some(Do::Copy) => {
+            ctx.copy_text(h.copy());
+            Ok(None)
+        }
+        Some(Do::SelectAll) => {
+            h.selected = (0..h.rows.len()).collect();
+            Ok(None)
+        }
+        Some(Do::Edit) => h.open_edit().map(|()| None),
+        Some(Do::New) => {
+            h.new_row();
+            Ok(None)
+        }
+        Some(Do::PasteTechnical) => h.paste_technical().map(|()| None),
+        Some(Do::Delete) => {
+            h.delete();
+            Ok(None)
+        }
+        Some(Do::Update | Do::Import | Do::Export | Do::Settings) | None => Ok(None),
+    };
+    edit_window(&mut h, state, &i, ctx);
+    if answer == Some(false) {
         return;
     }
-    state.hose = Some(h);
-    if update && let Err(e) = state.update_hose_rows() {
-        state.status = e;
+    if act.is_some() {
+        h.error = None;
     }
-    let done = match extra {
-        Some(Extra::Export) => state
+    state.hose = Some(h);
+    let done = done.and_then(|none| match act {
+        Some(Do::Update) => state.update_hose_rows().map(|()| None),
+        Some(Do::Settings) => {
+            state.open_hose_settings();
+            Ok(None)
+        }
+        Some(Do::Export) => state
             .picker
             .save_file(&state.projects_dir, "hose_lines.txt", FileKind::HoseLines)
-            .map(|f| {
-                state
-                    .export_hose_rows(&f)
-                    .map(|n| format!("{} {n}", i.tr("Hose lines exported:")))
-            }),
-        Some(Extra::Import) => state
+            .map(|f| state.export_hose_rows(&f))
+            .transpose()
+            .map(|n| n.map(|n| format!("{} {n}", i.tr("Hose lines exported:")))),
+        Some(Do::Import) => state
             .picker
             .open_file(&state.projects_dir, FileKind::HoseLines)
-            .map(|f| {
-                state
-                    .import_hose_rows(&f)
-                    .map(|n| format!("{} {n}", i.tr("Hose lines imported:")))
-            }),
-        Some(Extra::Settings) => {
-            state.open_hose_settings();
-            None
-        }
-        None => None,
-    };
-    match done {
-        Some(Ok(msg)) => state.status = msg,
-        Some(Err(e)) => {
-            if let Some(h) = state.hose.as_mut() {
-                h.error = Some(e);
-            }
-        }
-        None => {}
-    }
-    if ok {
-        match state.close_hose_config() {
-            Ok(missed) if !missed.is_empty() => {
-                state.status = format!(
+            .map(|f| state.import_hose_rows(&f))
+            .transpose()
+            .map(|n| n.map(|n| format!("{} {n}", i.tr("Hose lines imported:")))),
+        _ => Ok(none),
+    });
+    let closed = if answer == Some(true) {
+        state.close_hose_config().map(|missed| {
+            (!missed.is_empty()).then(|| {
+                format!(
                     "{}: {}",
                     i.tr("No hose line has the full DT"),
                     missed.join(", ")
-                );
-            }
-            Ok(_) => {}
+                )
+            })
+        })
+    } else {
+        Ok(None)
+    };
+    for result in [done, closed] {
+        match result {
+            Ok(Some(message)) => state.status = message,
+            Ok(None) => {}
             Err(e) => {
                 if let Some(h) = state.hose.as_mut() {
                     h.error = Some(e);
@@ -620,117 +548,263 @@ fn number_combo(
     choices: &[f64],
     mixed: bool,
     unit: &str,
-) {
+) -> egui::Response {
     let shown = match value {
-        Some(v) if !mixed => format!("{v} {unit}"),
         _ if mixed => MIXED.to_string(),
-        _ => String::new(),
+        Some(v) => format!("{v} {unit}"),
+        None => String::new(),
     };
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            for c in choices {
-                ui.selectable_value(value, Some(*c), format!("{c} {unit}"));
-            }
-        });
+    crate::widgets::choice(ui, id, &shown, |ui| {
+        for c in choices {
+            ui.selectable_value(value, Some(*c), format!("{c} {unit}"));
+        }
+    })
 }
 
-/// The Edit hose line window (FLU-046) and its selection dialogs (FLU-047).
-fn edit_window(h: &mut HoseConfig, i: &crate::i18n::I18n, ctx: &egui::Context) {
+/// The month `by` months after `date` (year, month).
+fn shifted(date: (i64, i64), by: i64) -> (i64, i64) {
+    let months = date.0 * 12 + date.1 - 1 + by;
+    (months.div_euclid(12), months.rem_euclid(12) + 1)
+}
+
+/// A month (FLU-046): MM / YYYY with arrows to the months beside it, and a calendar of the
+/// year's months. An empty one starts at `today`. `shown` stands in its place where given.
+fn month_field(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    date: &mut Option<(i64, i64)>,
+    today: (i64, i64),
+    shown: Option<&str>,
+) {
+    let arrow = |ui: &mut egui::Ui, sign: &str, tip: &str| {
+        ui.small_button(sign).on_hover_text(i.tr(tip)).clicked()
+    };
+    ui.horizontal(|ui| {
+        if arrow(ui, "⏴", "Previous month") {
+            *date = Some(date.map_or(today, |d| shifted(d, -1)));
+        }
+        let text = match (shown, *date) {
+            (Some(s), _) => s.to_string(),
+            (None, Some((y, m))) => format!("{m:02} / {y:04}"),
+            (None, None) => "–".into(),
+        };
+        // The year the calendar shows, until a month is picked.
+        let id = ui.scope_id().with("hose_calendar_year");
+        ui.menu_button(text, |ui| {
+            let own = date.map_or(today.0, |(y, _)| y);
+            let mut year = ui.data(|d| d.get_temp::<i64>(id)).unwrap_or(own);
+            ui.horizontal(|ui| {
+                if arrow(ui, "⏴", "Previous year") {
+                    year -= 1;
+                }
+                ui.strong(year.to_string());
+                if arrow(ui, "⏵", "Next year") {
+                    year += 1;
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(id, year));
+            egui::Grid::new("hose_months").show(ui, |ui| {
+                for m in 1..=12 {
+                    if ui
+                        .selectable_label(*date == Some((year, m)), format!("{m:02}"))
+                        .clicked()
+                    {
+                        *date = Some((year, m));
+                        ui.data_mut(|d| d.remove::<i64>(id));
+                        ui.close();
+                    }
+                    if m % 4 == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+            if ui.button(i.tr("No date")).clicked() {
+                *date = None;
+                ui.data_mut(|d| d.remove::<i64>(id));
+                ui.close();
+            }
+        });
+        if arrow(ui, "⏵", "Next month") {
+            *date = Some(date.map_or(today, |d| shifted(d, 1)));
+        }
+    });
+}
+
+/// The bend of a fitting's construction type, degrees: 0 for a straight one.
+fn bend(construction_type: &str) -> f32 {
+    [90.0, 45.0]
+        .into_iter()
+        .find(|a| construction_type.ends_with(&a.to_string()))
+        .unwrap_or(0.0)
+}
+
+/// Draws the outline of a hose end fitting of `construction_type` in `rect`: the hose from the
+/// left, its ferrule, the nut and the bend its name tells. Shown where the scheme has no image.
+fn sketch(ui: &egui::Ui, rect: egui::Rect, construction_type: &str) {
+    use egui::{Stroke, vec2};
+    let painter = ui.painter().with_clip_rect(rect);
+    let ink = ui.visuals().text_color();
+    let r = rect.shrink(4.0);
+    let unit = r.height().min(r.width()) / 10.0;
+    let start = r.left_center() + vec2(0.0, unit * 2.0);
+    let elbow = start + vec2(r.width() * 0.55, 0.0);
+    // The hose and its ferrule.
+    let ferrule = start + vec2(r.width() * 0.25, 0.0);
+    painter.line_segment(
+        [start, ferrule],
+        Stroke::new(unit * 2.4, ui.visuals().weak_text_color()),
+    );
+    painter.line_segment(
+        [ferrule, ferrule + vec2(unit * 2.5, 0.0)],
+        Stroke::new(unit * 3.0, ink),
+    );
+    // The pipe, bent up, and the nut across its end.
+    let angle = bend(construction_type).to_radians();
+    let along = vec2(angle.cos(), -angle.sin());
+    let nut = elbow + along * unit * 2.5;
+    painter.line_segment([ferrule, elbow], Stroke::new(unit * 1.2, ink));
+    painter.circle_filled(elbow, unit * 0.6, ink);
+    painter.line_segment([elbow, nut], Stroke::new(unit * 1.2, ink));
+    painter.line_segment(
+        [nut, nut + along * unit * 1.8],
+        Stroke::new(unit * 3.4, ink),
+    );
+}
+
+/// `fitting`'s picture in a box of `size` (FLU-047): its image, moving with `live`, else a
+/// sketch of its bend.
+fn picture(
+    ui: &mut egui::Ui,
+    images: &mut crate::image_ui::ImageCache,
+    fitting: &Fitting,
+    rect: egui::Rect,
+    live: bool,
+) {
+    let file = std::path::Path::new(&fitting.image);
+    let texture = if fitting.image.is_empty() {
+        None
+    } else if live {
+        images.animated(ui.ctx(), file)
+    } else {
+        images.texture(ui.ctx(), file)
+    };
+    let size = texture.and_then(|t| {
+        let [w, h] = ui.ctx().tex_manager().read().meta(t)?.size;
+        (w > 0 && h > 0).then_some(egui::vec2(w as f32, h as f32))
+    });
+    match (texture, size) {
+        (Some(t), Some(size)) => {
+            let scale = (rect.width() / size.x).min(rect.height() / size.y);
+            let at = egui::Rect::from_center_size(rect.center(), size * scale);
+            let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter().image(t, at, whole, egui::Color32::WHITE);
+        }
+        _ => sketch(ui, rect, &fitting.construction_type),
+    }
+}
+
+/// The torsion angle drawn (FLU-046): along the hose, the left fitting's elbow upwards and
+/// the right one's turned from it clockwise by `angle`.
+fn torsion_graphic(ui: &mut egui::Ui, i: &I18n, angle: f64) {
+    use egui::{Stroke, vec2};
+    let (rect, response) = ui.allocate_exact_size(vec2(72.0, 72.0), egui::Sense::hover());
+    response.on_hover_text(i.tr(
+        "Seen along the hose from its left end: the left fitting points up, the right one is turned clockwise by the torsion angle",
+    ));
+    let painter = ui.painter();
+    let (weak, ink) = (ui.visuals().weak_text_color(), ui.visuals().hyperlink_color);
+    let (c, r) = (rect.center(), 30.0);
+    painter.circle_stroke(c, r, Stroke::new(1.0, weak));
+    painter.circle_filled(c, 6.0, weak);
+    let towards = |degrees: f64| {
+        let a = degrees.to_radians() as f32;
+        vec2(a.sin(), -a.cos())
+    };
+    painter.line_segment([c, c + towards(0.0) * r], Stroke::new(5.0, weak));
+    painter.line_segment([c, c + towards(angle) * r], Stroke::new(3.0, ink));
+    let steps = 24;
+    let arc: Vec<egui::Pos2> = (0..=steps)
+        .map(|k| c + towards(angle.rem_euclid(360.0) * f64::from(k) / f64::from(steps)) * r * 0.6)
+        .collect();
+    painter.line(arc, Stroke::new(1.5, ink));
+}
+
+/// Whether the scheme's free properties can be entered (FLU-046): some have values and the
+/// type code names them.
+fn free_offered(scheme: &Scheme) -> bool {
+    scheme.free.iter().any(|f| {
+        !f.values.is_empty()
+            && scheme
+                .format
+                .iter()
+                .any(|e| e.kind == ElementKind::Free && e.text == f.name)
+    })
+}
+
+/// The Edit hose line window (FLU-046) and what it opens: the selection dialogs (FLU-047)
+/// and the free properties.
+fn edit_window(h: &mut HoseConfig, state: &mut AppState, i: &I18n, ctx: &egui::Context) {
     let Some(mut e) = h.edit.take() else {
         return;
     };
     let scheme = h.scheme.clone();
-    let (mut ok, mut cancel) = (false, false);
-    let is_mixed = |e: &Edit, f: Field| e.mixed.contains(&f) && hose_field_untouched(e, f);
+    let mut answer = None;
+    let front = e.pick.is_none() && e.free.is_none();
+    let (y, m, ..) = seized_core::datetime::utc(state.env.now());
     egui::Window::new(i.tr("Edit hose line"))
         .collapsible(false)
         .show(ctx, |ui| {
             egui::Grid::new("hose_edit").num_columns(2).show(ui, |ui| {
                 ui.strong(i.tr("Hose group"));
                 ui.end_row();
-                ui.label(i.tr("Working pressure"));
-                let m = is_mixed(&e, Field::Pressure);
+                let l = ui.label(i.tr("Working pressure"));
+                let mixed = e.is_mixed(Field::Pressure);
                 number_combo(
                     ui,
                     "hose_p",
                     &mut e.draft.pressure,
                     &scheme.pressures(),
-                    m,
+                    mixed,
                     "bar",
-                );
+                )
+                .labelled_by(l.id);
                 ui.end_row();
-                ui.label(i.tr("Nominal diameter"));
-                let m = is_mixed(&e, Field::Diameter);
+                let l = ui.label(i.tr("Nominal diameter"));
+                let mixed = e.is_mixed(Field::Diameter);
                 number_combo(
                     ui,
                     "hose_dn",
                     &mut e.draft.diameter,
                     &scheme.diameters,
-                    m,
+                    mixed,
                     "mm",
-                );
+                )
+                .labelled_by(l.id);
                 ui.end_row();
-                ui.label(i.tr("Hose type"));
-                let types: Vec<String> = match (e.draft.pressure, e.draft.diameter) {
-                    (Some(p), Some(dn)) => scheme
-                        .hose_types(p, dn)
-                        .into_iter()
-                        .map(|t| t.hose_type.clone())
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                if e.draft.hose_type.is_empty()
-                    && let Some(first) = types.first()
-                {
-                    e.draft.hose_type = first.clone();
-                }
-                let shown = if is_mixed(&e, Field::HoseType) {
-                    MIXED.to_string()
-                } else {
-                    e.draft.hose_type.clone()
-                };
-                egui::ComboBox::from_id_salt("hose_type")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        for t in &types {
-                            ui.selectable_value(&mut e.draft.hose_type, t.clone(), t);
-                        }
-                    });
-                ui.end_row();
-                ui.label(i.tr("Hose line length"));
-                let hint = if is_mixed(&e, Field::Length) {
-                    MIXED
-                } else {
-                    ""
-                };
-                ui.add(egui::TextEdit::singleline(&mut e.length_text).hint_text(hint));
+                hose_type_row(ui, i, &mut e, &scheme);
+                let l = ui.label(i.tr("Hose line length"));
+                let hint = e.shown(Field::Length, "");
+                ui.add(egui::TextEdit::singleline(&mut e.length_text).hint_text(hint))
+                    .on_hover_text(i.tr(
+                        "With or without a unit; between the sealing heads, at elbows between their centre points",
+                    ))
+                    .labelled_by(l.id);
                 ui.end_row();
                 ui.strong(i.tr("Further specifications"));
                 ui.end_row();
-                ui.label(i.tr("Manufacturer"));
-                let shown = if is_mixed(&e, Field::Manufacturer) {
-                    MIXED.to_string()
-                } else {
-                    e.draft.manufacturer.clone()
-                };
-                if ui.button(format!("{shown} …")).clicked() {
-                    e.pick = Some(Pick::Manufacturer);
+                let l = ui.label(i.tr("Manufacturer"));
+                let shown = e.shown(Field::Manufacturer, &e.draft.manufacturer);
+                if ui
+                    .button(format!("{shown} …"))
+                    .labelled_by(l.id)
+                    .clicked()
+                {
+                    e.pick = Some(Pick::Manufacturer(e.draft.manufacturer.clone()));
                 }
                 ui.end_row();
                 ui.label(i.tr("Manufacturing date"));
-                ui.horizontal(|ui| {
-                    let (mut y, mut m) = e.draft.date.unwrap_or((2026, 1));
-                    let before = (y, m);
-                    ui.add(egui::DragValue::new(&mut m).range(1..=12));
-                    ui.label("/");
-                    ui.add(egui::DragValue::new(&mut y).range(1950..=2100));
-                    if (y, m) != before
-                        || e.draft.date.is_none() && ui.button(i.tr("Set")).clicked()
-                    {
-                        e.draft.date = Some((y, m));
-                    }
-                });
+                let mixed = e.is_mixed(Field::Date).then_some(MIXED);
+                month_field(ui, i, &mut e.draft.date, (y, m), mixed);
                 ui.end_row();
                 ui.label(i.tr("Pressure indication"));
                 ui.horizontal(|ui| {
@@ -741,70 +815,186 @@ fn edit_window(h: &mut HoseConfig, i: &crate::i18n::I18n, ctx: &egui::Context) {
                 ui.label(i.tr("Identification"));
                 ui.label(hose::identification(&e.draft));
                 ui.end_row();
-                for (left, field, label) in [
-                    (true, Field::Left, "Fitting left"),
-                    (false, Field::Right, "Fitting right"),
-                ] {
-                    ui.label(i.tr(label));
-                    let value = if left { &e.draft.left } else { &e.draft.right };
-                    let shown = if is_mixed(&e, field) {
-                        MIXED.to_string()
-                    } else {
-                        value.clone()
-                    };
-                    if ui.button(format!("{shown} …")).clicked() {
-                        e.pick = Some(Pick::Fitting {
-                            left,
-                            series: scheme
-                                .series()
-                                .first()
-                                .map(|s| s.to_string())
-                                .unwrap_or_default(),
-                            page: 0,
-                        });
+                fitting_rows(ui, i, &mut e, &scheme, &mut state.images);
+                let l = ui.label(i.tr("Torsion angle"));
+                picture_cell(ui, 72.0, |ui| {
+                    let hint = e.shown(Field::Torsion, "");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut e.torsion_text)
+                            .desired_width(80.0)
+                            .hint_text(hint),
+                    )
+                    .labelled_by(l.id);
+                    if let Ok(Row { torsion: Some(t), .. }) = e.values(&scheme) {
+                        torsion_graphic(ui, i, t);
                     }
-                    ui.end_row();
-                }
-                ui.label(i.tr("Torsion angle"));
-                let mut t = e.draft.torsion.map(|v| v.to_string()).unwrap_or_default();
-                if ui.text_edit_singleline(&mut t).changed() {
-                    e.draft.torsion = t.trim().parse().ok();
+                });
+                ui.end_row();
+                ui.label("");
+                if ui
+                    .add_enabled(
+                        free_offered(&scheme),
+                        egui::Button::new(i.tr("Free properties…")),
+                    )
+                    .on_disabled_hover_text(i.tr(
+                        "The scheme has no free property with values in its type code format",
+                    ))
+                    .clicked()
+                {
+                    e.free = Some(e.draft.free.clone());
                 }
                 ui.end_row();
                 ui.label(i.tr("Type code"));
-                let mut preview = e.draft.clone();
-                preview.length = hose::parse_length(&e.length_text, &scheme);
-                ui.label(hose::type_code(&preview, &scheme).unwrap_or_default());
+                let code = e
+                    .values(&scheme)
+                    .ok()
+                    .and_then(|row| hose::type_code(&row, &scheme));
+                match code {
+                    Some(code) => ui.monospace(code),
+                    None => ui.weak(i.tr("Needs the hose line length")),
+                };
                 ui.end_row();
             });
-            ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
-                cancel = ui.button(i.tr("Cancel")).clicked();
-            });
+            if let Some(e) = &h.error {
+                ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
+            }
+            answer = ui
+                .add_enabled_ui(front, |ui| crate::app::ok_cancel(ui, i, "OK"))
+                .inner
+                .filter(|_| front);
         });
-    pick_window(&mut e, &scheme, i, ctx);
-    if cancel {
+    pick_window(&mut e, &scheme, &mut state.images, i, ctx);
+    free_window(&mut e, &scheme, i, ctx);
+    if answer == Some(false) {
+        h.error = None;
         return;
     }
     h.edit = Some(e);
-    if ok && let Err(err) = h.apply_edit() {
-        h.error = Some(err);
+    if answer == Some(true) {
+        h.error = h.apply_edit().err();
     }
 }
 
-/// Whether field `f` still shows the opening value (a mixed field shows "<<...>>").
-fn hose_field_untouched(e: &Edit, f: Field) -> bool {
-    !hose::differing(&[&e.before, &e.draft]).contains(&f)
+/// The hose types pressure and diameter offer, with their standards (FLU-046).
+fn hose_type_row(ui: &mut egui::Ui, i: &I18n, e: &mut Edit, scheme: &Scheme) {
+    let l = ui.label(i.tr("Hose type"));
+    let types: Vec<&hose::HoseType> = match (e.draft.pressure, e.draft.diameter) {
+        (Some(p), Some(dn)) => scheme.hose_types(p, dn),
+        _ => Vec::new(),
+    };
+    let label = |t: &hose::HoseType| match t.standard.as_str() {
+        "" => t.hose_type.clone(),
+        standard => format!("{} ({standard})", t.hose_type),
+    };
+    let own = scheme
+        .hose_type(&e.draft.hose_type)
+        .map_or_else(|| e.draft.hose_type.clone(), label);
+    let shown = e.shown(Field::HoseType, &own);
+    ui.horizontal(|ui| {
+        crate::widgets::choice(ui, "hose_type", &shown, |ui| {
+            for t in &types {
+                ui.selectable_value(&mut e.draft.hose_type, t.hose_type.clone(), label(t));
+            }
+        })
+        .labelled_by(l.id);
+        // A type chosen for another pressure or diameter stays, and says that it does not
+        // bear them: the choice is the designer's.
+        let own = &e.draft.hose_type;
+        if !e.is_mixed(Field::HoseType)
+            && e.draft.pressure.is_some()
+            && e.draft.diameter.is_some()
+            && !own.is_empty()
+            && !types.iter().any(|t| t.hose_type == *own)
+        {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                i.tr("Not offered for this pressure and diameter"),
+            );
+        }
+    });
+    ui.end_row();
+}
+
+/// A grid cell with a picture `height` high beside its field: a plain row starts out as high
+/// as a field, so the picture would hang into the next row.
+fn picture_cell(ui: &mut egui::Ui, height: f32, content: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        content,
+    );
+}
+
+/// The two fittings with their pictures (FLU-046).
+fn fitting_rows(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    e: &mut Edit,
+    scheme: &Scheme,
+    images: &mut crate::image_ui::ImageCache,
+) {
+    for (left, field, label) in [
+        (true, Field::Left, "Fitting left"),
+        (false, Field::Right, "Fitting right"),
+    ] {
+        let l = ui.label(i.tr(label));
+        let (kind, series) = if left {
+            (&e.draft.left, &e.draft.left_series)
+        } else {
+            (&e.draft.right, &e.draft.right_series)
+        };
+        let text = if kind.is_empty() || series.is_empty() {
+            kind.clone()
+        } else {
+            format!("{kind} ({series})")
+        };
+        let shown = e.shown(field, &text);
+        let fitting = scheme.fitting(kind, series);
+        let first = scheme.series().first().map(|s| s.to_string());
+        // The selection opens on the fitting there is.
+        let pick = Pick::Fitting {
+            left,
+            series: fitting
+                .map(|f| f.series.clone())
+                .or(first)
+                .unwrap_or_default(),
+            at: fitting.map_or(0, |f| {
+                scheme
+                    .fittings
+                    .iter()
+                    .filter(|x| x.series == f.series)
+                    .position(|x| x == f)
+                    .unwrap_or(0)
+            }),
+        };
+        let mixed = e.is_mixed(field);
+        let mut open = false;
+        picture_cell(ui, 48.0, |ui| {
+            open = ui.button(format!("{shown} …")).labelled_by(l.id).clicked();
+            if let Some(f) = fitting.filter(|_| !mixed) {
+                let (rect, r) =
+                    ui.allocate_exact_size(egui::vec2(90.0, 48.0), egui::Sense::hover());
+                picture(ui, images, f, rect, r.hovered());
+            }
+        });
+        if open {
+            e.pick = Some(pick);
+        }
+        ui.end_row();
+    }
 }
 
 /// The manufacturer and fitting selection windows (FLU-047).
-fn pick_window(e: &mut Edit, scheme: &Scheme, i: &crate::i18n::I18n, ctx: &egui::Context) {
-    let Some(pick) = e.pick.clone() else {
-        return;
-    };
-    let mut close = false;
-    match pick {
-        Pick::Manufacturer => {
+fn pick_window(
+    e: &mut Edit,
+    scheme: &Scheme,
+    images: &mut crate::image_ui::ImageCache,
+    i: &I18n,
+    ctx: &egui::Context,
+) {
+    match e.pick.take() {
+        Some(Pick::Manufacturer(mut marked)) => {
+            let mut answer = None;
             egui::Window::new(i.tr("Select manufacturer"))
                 .collapsible(false)
                 .show(ctx, |ui| {
@@ -813,476 +1003,214 @@ fn pick_window(e: &mut Edit, scheme: &Scheme, i: &crate::i18n::I18n, ctx: &egui:
                         ui.strong(i.tr("Name"));
                         ui.end_row();
                         for m in &scheme.manufacturers {
-                            if ui.selectable_label(false, &m.short).double_clicked() {
-                                e.draft.manufacturer.clone_from(&m.short);
-                                close = true;
+                            let r = ui.selectable_label(marked == m.short, &m.short);
+                            if r.clicked() {
+                                marked.clone_from(&m.short);
+                            }
+                            if r.double_clicked() {
+                                answer = Some(true);
                             }
                             ui.label(&m.long);
                             ui.end_row();
                         }
                     });
-                    close |= ui.button(i.tr("Cancel")).clicked();
+                    answer = answer.or(crate::app::ok_cancel(ui, i, "OK"));
                 });
+            match answer {
+                Some(true) => e.draft.manufacturer = marked,
+                Some(false) => {}
+                None => e.pick = Some(Pick::Manufacturer(marked)),
+            }
         }
-        Pick::Fitting {
+        Some(Pick::Fitting {
             left,
             mut series,
-            mut page,
-        } => {
-            let (shown, pages) = scheme.fittings_page(&series, page);
-            let mut chosen: Option<String> = None;
-            egui::Window::new(i.tr("Select fitting"))
-                .collapsible(false)
-                .show(ctx, |ui| {
-                    egui::ComboBox::from_label(i.tr("Series"))
-                        .selected_text(series.clone())
-                        .show_ui(ui, |ui| {
-                            for s in scheme.series() {
-                                if ui.selectable_value(&mut series, s.to_string(), s).changed() {
-                                    page = 0;
-                                }
-                            }
-                        });
-                    egui::Grid::new("hose_fittings").show(ui, |ui| {
-                        for pair in shown.chunks(2) {
-                            for f in pair {
-                                let image = std::path::Path::new(&f.image);
-                                let text = if !f.image.is_empty() && image.exists() {
-                                    format!("{}\n({})", f.construction_type, f.image)
-                                } else {
-                                    f.construction_type.clone()
-                                };
-                                let b = ui.add_sized([120.0, 48.0], egui::Button::new(text));
-                                if b.double_clicked()
-                                    || b.clicked() && ui.input(|inp| inp.key_down(egui::Key::Enter))
-                                {
-                                    chosen = Some(f.construction_type.clone());
-                                }
-                            }
+            mut at,
+        }) => {
+            let count = |series: &str| {
+                scheme
+                    .fittings
+                    .iter()
+                    .filter(|f| f.series == series)
+                    .count()
+            };
+            let mut answer = None;
+            let window = egui::Window::new(i.tr("Select fitting")).collapsible(false);
+            window.show(ctx, |ui| {
+                let l = ui.label(i.tr("Series"));
+                crate::widgets::choice(ui, "hose_series", &series.clone(), |ui| {
+                    for s in scheme.series() {
+                        if ui.selectable_value(&mut series, s.to_string(), s).changed() {
+                            at = 0;
+                        }
+                    }
+                })
+                .labelled_by(l.id);
+                at = fitting_cursor(ui, at, count(&series));
+                let page = at / hose::PAGE_SIZE;
+                let (shown, pages) = scheme.fittings_page(&series, page);
+                egui::Grid::new("hose_fittings").show(ui, |ui| {
+                    for (k, f) in shown.iter().enumerate() {
+                        let k = page * hose::PAGE_SIZE + k;
+                        let r = fitting_tile(ui, images, f, k == at);
+                        if r.clicked() {
+                            at = k;
+                        }
+                        if r.double_clicked() {
+                            answer = Some(true);
+                        }
+                        if k % 2 == 1 {
                             ui.end_row();
                         }
-                    });
-                    ui.horizontal(|ui| {
-                        let prev = ui
-                            .add_enabled(page > 0, egui::Button::new(i.tr("Previous page")))
-                            .clicked()
-                            || ui.input(|inp| inp.key_pressed(egui::Key::PageUp));
-                        if prev {
-                            page = page.saturating_sub(1);
-                        }
-                        ui.label(format!("{} {} / {}", i.tr("Page"), page + 1, pages));
-                        let next = ui
-                            .add_enabled(page + 1 < pages, egui::Button::new(i.tr("Next page")))
-                            .clicked()
-                            || ui.input(|inp| inp.key_pressed(egui::Key::PageDown));
-                        if next && page + 1 < pages {
-                            page += 1;
-                        }
-                    });
-                    close |= ui.button(i.tr("Cancel")).clicked();
+                    }
                 });
-            if let Some(t) = chosen {
-                if left {
-                    e.draft.left = t;
-                } else {
-                    e.draft.right = t;
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(page > 0, egui::Button::new("⏴"))
+                        .on_hover_text(i.tr("Previous page"))
+                        .clicked()
+                    {
+                        at = (page - 1) * hose::PAGE_SIZE;
+                    }
+                    ui.label(format!(
+                        "{} {} {} {pages}",
+                        i.tr("Page"),
+                        page + 1,
+                        i.tr("of")
+                    ));
+                    if ui
+                        .add_enabled(page + 1 < pages, egui::Button::new("⏵"))
+                        .on_hover_text(i.tr("Next page"))
+                        .clicked()
+                    {
+                        at = (page + 1) * hose::PAGE_SIZE;
+                    }
+                });
+                answer = answer.or(crate::app::ok_cancel(ui, i, "OK"));
+            });
+            let picked = scheme
+                .fittings
+                .iter()
+                .filter(|f| f.series == series)
+                .nth(at);
+            match (answer, picked) {
+                (Some(true), Some(f)) => {
+                    let (kind, of) = if left {
+                        (&mut e.draft.left, &mut e.draft.left_series)
+                    } else {
+                        (&mut e.draft.right, &mut e.draft.right_series)
+                    };
+                    kind.clone_from(&f.construction_type);
+                    of.clone_from(&f.series);
                 }
-                close = true;
-            }
-            if !close {
-                e.pick = Some(Pick::Fitting { left, series, page });
+                (Some(_), _) => {}
+                (None, _) => e.pick = Some(Pick::Fitting { left, series, at }),
             }
         }
-    }
-    if close {
-        e.pick = None;
+        None => {}
     }
 }
 
-/// Text fields of a list row with a delete button; true when it is deleted.
-fn text_row(ui: &mut egui::Ui, fields: &mut [&mut String], i: &crate::i18n::I18n) -> bool {
-    for f in fields.iter_mut() {
-        ui.add(egui::TextEdit::singleline(*f).desired_width(110.0));
+/// The fitting the cursor keys move to from `at` among `count` (FLU-047): in two columns,
+/// a page at a time with Page up and Page down.
+fn fitting_cursor(ui: &egui::Ui, at: usize, count: usize) -> usize {
+    use egui::Key;
+    let by = [
+        (Key::ArrowLeft, -1),
+        (Key::ArrowRight, 1),
+        (Key::ArrowUp, -2),
+        (Key::ArrowDown, 2),
+        (Key::PageUp, -(hose::PAGE_SIZE as isize)),
+        (Key::PageDown, hose::PAGE_SIZE as isize),
+    ]
+    .into_iter()
+    .find(|(k, _)| ui.input(|inp| inp.key_pressed(*k)))
+    .map_or(0, |(_, by)| by);
+    let last = count.saturating_sub(1);
+    match at.checked_add_signed(by) {
+        Some(to) if to <= last => to,
+        // Paging onto a last page that is not full stops at its last fitting.
+        Some(_) if by == hose::PAGE_SIZE as isize => last,
+        _ => at.min(last),
     }
-    ui.button(i.tr("Delete")).clicked()
 }
 
-/// The configurator settings window (FLU-048) and its type code format dialog (FLU-049).
-pub fn settings_window(state: &mut AppState, ctx: &egui::Context) {
-    use hose::ElementKind as E;
-    let Some(mut d) = state.hose_settings.take() else {
+/// A fitting of the selection (FLU-047): its picture, moving under the pointer or when
+/// chosen, and its construction type.
+fn fitting_tile(
+    ui: &mut egui::Ui,
+    images: &mut crate::image_ui::ImageCache,
+    f: &Fitting,
+    on: bool,
+) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(egui::vec2(150.0, 84.0), egui::Sense::click());
+    r.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, on, &f.construction_type)
+    });
+    let visuals = ui.style().interact_selectable(&r, on);
+    ui.painter().rect(
+        rect.shrink(1.0),
+        visuals.corner_radius,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let text = egui::Align2::CENTER_BOTTOM;
+    ui.painter().text(
+        rect.center_bottom() - egui::vec2(0.0, 4.0),
+        text,
+        &f.construction_type,
+        egui::TextStyle::Body.resolve(ui.style()),
+        visuals.text_color(),
+    );
+    let above = egui::Rect::from_min_max(
+        rect.min + egui::vec2(6.0, 4.0),
+        rect.max - egui::vec2(6.0, 22.0),
+    );
+    picture(ui, images, f, above, on || r.hovered());
+    r
+}
+
+/// The free properties of the line (FLU-046): each with the values the scheme offers.
+fn free_window(e: &mut Edit, scheme: &Scheme, i: &I18n, ctx: &egui::Context) {
+    let Some(mut free) = e.free.take() else {
         return;
     };
-    let i = state.i18n.clone();
-    let (mut ok, mut cancel) = (false, false);
-    egui::Window::new(i.tr("Hose line configurator"))
-        .default_width(560.0)
+    let mut answer = None;
+    egui::Window::new(i.tr("Free properties"))
+        .id(egui::Id::unique("hose_free_properties"))
+        .collapsible(false)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label(i.tr("Scheme"))
-                    .selected_text(d.current.clone())
-                    .show_ui(ui, |ui| {
-                        for name in d.schemes.keys().cloned().collect::<Vec<_>>() {
-                            ui.selectable_value(&mut d.current, name.clone(), name);
-                        }
-                    });
-                ui.text_edit_singleline(&mut d.new_name);
-                if ui.button(i.tr("New")).clicked() {
-                    let name = d.new_name.clone();
-                    if let Err(e) = d.new_scheme(&name) {
-                        d.error = Some(e);
-                    }
-                }
-                if ui
-                    .add_enabled(
-                        d.current != hose::DEFAULT_SCHEME,
-                        egui::Button::new(i.tr("Delete")),
-                    )
-                    .clicked()
-                {
-                    d.schemes.remove(&d.current);
-                    d.current = hose::DEFAULT_SCHEME.into();
-                }
-            });
-            ui.horizontal(|ui| {
-                for (t, label) in [
-                    (SettingsTab::General, "General"),
-                    (SettingsTab::Diameters, "Nominal diameter"),
-                    (SettingsTab::Manufacturers, "Manufacturer"),
-                    (SettingsTab::Fittings, "Fittings"),
-                    (SettingsTab::Groups, "Hose groups"),
-                    (SettingsTab::Assignments, "Hose assignments"),
-                    (SettingsTab::Free, "Further properties"),
-                ] {
-                    ui.selectable_value(&mut d.tab, t, i.tr(label));
-                }
-            });
-            ui.separator();
-            let tab = d.tab;
-            let mut group_to_add: Option<u32> = None;
-            let mut open_format = false;
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
+            egui::Grid::new("hose_free_values")
+                .num_columns(2)
                 .show(ui, |ui| {
-                    let sc = d.scheme();
-                    match tab {
-                        SettingsTab::General => {
-                            egui::Grid::new("hose_general")
-                                .num_columns(2)
-                                .show(ui, |ui| {
-                                    ui.label(i.tr("Prefix"));
-                                    ui.text_edit_singleline(&mut sc.prefix);
-                                    ui.end_row();
-                                    ui.label(i.tr("Part template"));
-                                    ui.text_edit_singleline(&mut sc.part_template);
-                                    ui.end_row();
-                                    ui.label(i.tr("Measuring unit for hose line length"));
-                                    egui::ComboBox::from_id_salt("hose_unit")
-                                        .selected_text(sc.length_unit.clone())
-                                        .show_ui(ui, |ui| {
-                                            for u in seized_core::cable::LENGTH_UNITS {
-                                                ui.selectable_value(
-                                                    &mut sc.length_unit,
-                                                    u.to_string(),
-                                                    u,
-                                                );
-                                            }
-                                        });
-                                    ui.end_row();
-                                    ui.label(i.tr("Format type code"));
-                                    ui.horizontal(|ui| {
-                                        ui.monospace(hose::preview(sc));
-                                        open_format = ui.button("…").clicked();
-                                    });
-                                    ui.end_row();
-                                });
+                    ui.strong(i.tr("Name"));
+                    ui.strong(i.tr("Value"));
+                    ui.end_row();
+                    for f in &scheme.free {
+                        let l = ui.label(&f.name);
+                        let mut value = free.get(&f.name).cloned().unwrap_or_default();
+                        crate::widgets::choice(ui, ("hose_free", &f.name), &value.clone(), |ui| {
+                            ui.selectable_value(&mut value, String::new(), "–");
+                            for v in &f.values {
+                                ui.selectable_value(&mut value, v.clone(), v);
+                            }
+                        })
+                        .labelled_by(l.id);
+                        if value.is_empty() {
+                            free.remove(&f.name);
+                        } else {
+                            free.insert(f.name.clone(), value);
                         }
-                        SettingsTab::Diameters => {
-                            let mut gone = None;
-                            for (k, dn) in sc.diameters.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(dn).range(0.0..=1000.0));
-                                    if ui.button(i.tr("Delete")).clicked() {
-                                        gone = Some(k);
-                                    }
-                                });
-                            }
-                            if let Some(k) = gone {
-                                sc.diameters.remove(k);
-                            }
-                            if ui.button(i.tr("Add")).clicked() {
-                                sc.diameters
-                                    .push(sc.diameters.last().copied().unwrap_or(0.0) + 1.0);
-                            }
-                        }
-                        SettingsTab::Manufacturers => {
-                            let mut gone = None;
-                            egui::Grid::new("hose_mfrs").show(ui, |ui| {
-                                ui.strong(i.tr("Short name"));
-                                ui.strong(i.tr("Name"));
-                                ui.end_row();
-                                for (k, m) in sc.manufacturers.iter_mut().enumerate() {
-                                    if text_row(ui, &mut [&mut m.short, &mut m.long], &i) {
-                                        gone = Some(k);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                            if let Some(k) = gone {
-                                sc.manufacturers.remove(k);
-                            }
-                            if ui.button(i.tr("Add")).clicked() {
-                                sc.manufacturers.push(hose::Manufacturer::default());
-                            }
-                        }
-                        SettingsTab::Fittings => {
-                            let mut gone = None;
-                            egui::Grid::new("hose_fit").show(ui, |ui| {
-                                for h in
-                                    ["Construction type", "Series", "Part number", "Image file"]
-                                {
-                                    ui.strong(i.tr(h));
-                                }
-                                ui.end_row();
-                                for (k, f) in sc.fittings.iter_mut().enumerate() {
-                                    if text_row(
-                                        ui,
-                                        &mut [
-                                            &mut f.construction_type,
-                                            &mut f.series,
-                                            &mut f.part,
-                                            &mut f.image,
-                                        ],
-                                        &i,
-                                    ) {
-                                        gone = Some(k);
-                                    }
-                                    ui.end_row();
-                                }
-                            });
-                            if let Some(k) = gone {
-                                sc.fittings.remove(k);
-                            }
-                            if ui.button(i.tr("Add")).clicked() {
-                                sc.fittings.push(hose::Fitting::default());
-                            }
-                        }
-                        SettingsTab::Groups => {
-                            let mut gone = None;
-                            for (k, g) in sc.groups.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.strong(format!("{} {}", i.tr("Hose group"), g.number));
-                                    if ui.button(i.tr("Delete")).clicked() {
-                                        gone = Some(k);
-                                    }
-                                });
-                                let mut type_gone = None;
-                                egui::Grid::new(("hose_group", g.number)).show(ui, |ui| {
-                                    for (j, t) in g.types.iter_mut().enumerate() {
-                                        if text_row(
-                                            ui,
-                                            &mut [&mut t.hose_type, &mut t.standard, &mut t.part],
-                                            &i,
-                                        ) {
-                                            type_gone = Some(j);
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                                if let Some(j) = type_gone {
-                                    g.types.remove(j);
-                                }
-                                if ui.button(i.tr("Add hose type")).clicked() {
-                                    g.types.push(hose::HoseType::default());
-                                }
-                            }
-                            if let Some(k) = gone {
-                                sc.groups.remove(k);
-                            }
-                            if ui.button(i.tr("Add hose group")).clicked() {
-                                group_to_add =
-                                    Some(sc.groups.iter().map(|g| g.number).max().unwrap_or(0) + 1);
-                            }
-                        }
-                        SettingsTab::Assignments => {
-                            let mut gone = None;
-                            for (k, a) in sc.assignments.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(&mut a.pressure).suffix(" bar"));
-                                    if ui.button(i.tr("Delete")).clicked() {
-                                        gone = Some(k);
-                                    }
-                                });
-                                let mut range_gone = None;
-                                for (j, r) in a.groups.iter_mut().enumerate() {
-                                    ui.horizontal(|ui| {
-                                        ui.label(i.tr("Hose group"));
-                                        ui.add(egui::DragValue::new(&mut r.group));
-                                        ui.label(i.tr("Nominal diameter"));
-                                        ui.add(egui::DragValue::new(&mut r.min));
-                                        ui.label("-");
-                                        ui.add(egui::DragValue::new(&mut r.max));
-                                        if ui.button(i.tr("Delete")).clicked() {
-                                            range_gone = Some(j);
-                                        }
-                                    });
-                                }
-                                if let Some(j) = range_gone {
-                                    a.groups.remove(j);
-                                }
-                                if ui.button(i.tr("Add hose group")).clicked() {
-                                    a.groups.push(hose::GroupRange::default());
-                                }
-                                ui.separator();
-                            }
-                            if let Some(k) = gone {
-                                sc.assignments.remove(k);
-                            }
-                            if ui.button(i.tr("Add working pressure")).clicked() {
-                                sc.assignments.push(hose::Assignment::default());
-                            }
-                        }
-                        SettingsTab::Free => {
-                            let mut gone = None;
-                            for (k, f) in sc.free.iter_mut().enumerate() {
-                                ui.horizontal(|ui| {
-                                    ui.text_edit_singleline(&mut f.name);
-                                    let mut values = f.values.join("; ");
-                                    if ui.text_edit_singleline(&mut values).changed() {
-                                        f.values = values
-                                            .split(';')
-                                            .map(|v| v.trim().to_string())
-                                            .filter(|v| !v.is_empty())
-                                            .collect();
-                                    }
-                                    if ui.button(i.tr("Delete")).clicked() {
-                                        gone = Some(k);
-                                    }
-                                });
-                            }
-                            if let Some(k) = gone {
-                                sc.free.remove(k);
-                            }
-                            if sc.free.len() < hose::MAX_FREE && ui.button(i.tr("Add")).clicked() {
-                                sc.free.push(hose::FreeProperty::default());
-                            }
-                        }
+                        ui.end_row();
                     }
                 });
-            if open_format {
-                d.format = Some(FormatEdit::default());
-            }
-            if let Some(n) = group_to_add
-                && let Err(e) = d.add_group(n)
-            {
-                d.error = Some(e);
-            }
-            if let Some(e) = &d.error {
-                ui.colored_label(egui::Color32::RED, e);
-            }
-            ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
-                cancel = ui.button(i.tr("Cancel")).clicked();
-            });
+            answer = crate::app::ok_cancel(ui, i, "OK");
         });
-    // FLU-049: the format dialog.
-    if let Some(mut f) = d.format.take() {
-        let mut close = false;
-        let mut add: Option<E> = None;
-        let mut moved: Option<(usize, bool)> = None;
-        let mut deleted: Option<usize> = None;
-        let free: Vec<String> = d.scheme().free.iter().map(|p| p.name.clone()).collect();
-        let format = d.scheme().format.clone();
-        let preview = hose::preview(d.scheme());
-        egui::Window::new(i.tr("Format type code"))
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.strong(i.tr("Available format elements"));
-                        for (kind, label) in [
-                            (E::Diameter, "Nominal diameter"),
-                            (E::HoseType, "Hose type"),
-                            (E::Length, "Hose line length"),
-                            (E::PartGroup1, "Part group 1"),
-                            (E::PartGroup2, "Part group 2"),
-                            (E::TorsionAngle, "Torsion angle"),
-                            (E::Separator, "Separator"),
-                            (E::Free, "Free property"),
-                        ] {
-                            if ui.button(format!("{} >", i.tr(label))).clicked() {
-                                add = Some(kind);
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(i.tr("Separator / free property"));
-                            egui::ComboBox::from_id_salt("hose_free")
-                                .selected_text(f.text.clone())
-                                .show_ui(ui, |ui| {
-                                    for n in &free {
-                                        ui.selectable_value(&mut f.text, n.clone(), n);
-                                    }
-                                });
-                            ui.add(egui::TextEdit::singleline(&mut f.text).desired_width(60.0));
-                        });
-                    });
-                    ui.vertical(|ui| {
-                        ui.strong(i.tr("Selected format elements"));
-                        for (k, e) in format.iter().enumerate() {
-                            let text = match e.kind {
-                                E::Separator => format!("\"{}\"", e.text),
-                                E::Free => e.text.clone(),
-                                kind => format!("{kind:?}"),
-                            };
-                            if ui.selectable_label(f.selected == Some(k), text).clicked() {
-                                f.selected = Some(k);
-                            }
-                        }
-                        ui.horizontal(|ui| {
-                            if let Some(k) = f.selected {
-                                if ui.button(i.tr("Move up")).clicked() {
-                                    moved = Some((k, true));
-                                }
-                                if ui.button(i.tr("Move down")).clicked() {
-                                    moved = Some((k, false));
-                                }
-                                if ui.button(i.tr("Delete")).clicked() {
-                                    deleted = Some(k);
-                                }
-                            }
-                        });
-                    });
-                });
-                ui.label(format!("{}: {preview}", i.tr("Preview")));
-                close = ui.button(i.tr("OK")).clicked();
-            });
-        if let Some(kind) = add {
-            let text = f.text.clone();
-            if let Err(e) = d.add_element(kind, &text) {
-                d.error = Some(e);
-            }
-        }
-        if let Some((k, up)) = moved {
-            d.move_element(k, up);
-            f.selected = Some(if up { k.saturating_sub(1) } else { k + 1 });
-        }
-        if let Some(k) = deleted {
-            d.scheme().format.remove(k);
-            f.selected = None;
-        }
-        if !close {
-            d.format = Some(f);
-        }
-    }
-    if cancel {
-        return;
-    }
-    state.hose_settings = Some(d);
-    if ok
-        && let Err(e) = state.save_hose_settings()
-        && let Some(d) = state.hose_settings.as_mut()
-    {
-        d.error = Some(e);
+    match answer {
+        Some(true) => e.draft.free = free,
+        Some(false) => {}
+        None => e.free = Some(free),
     }
 }
 
@@ -1329,7 +1257,7 @@ mod tests {
         e.draft.date = Some((2016, 8));
         e.draft.left = "N".into();
         e.draft.right = "N90".into();
-        e.draft.torsion = Some(90.0);
+        e.torsion_text = "90".into();
         h.apply_edit().unwrap();
         // Copy it, paste its technical data onto the others.
         h.copy();
@@ -1423,47 +1351,5 @@ mod tests {
             .map(|r| r.number)
             .collect();
         assert_eq!(parts, ["N", "N90", "2SN", "2SN/10NN90/800/90"]);
-    }
-
-    #[test]
-    fn settings_reject_a_duplicate_group_and_show_the_format() {
-        // FLU-048 acceptance: a duplicate group number is rejected; FLU-049 acceptance: the
-        // preview shows an added separator and free property.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        s.open_hose_settings();
-        let d = s.hose_settings.as_mut().unwrap();
-        d.new_scheme("Mine").unwrap();
-        assert_eq!(
-            d.add_group(2).unwrap_err(),
-            "Hose group number 2 exists already"
-        );
-        d.add_group(9).unwrap();
-        d.scheme().free.push(hose::FreeProperty {
-            name: "Protection".into(),
-            values: vec!["SG".into()],
-        });
-        d.add_element(hose::ElementKind::Separator, "-").unwrap();
-        assert!(d.add_element(hose::ElementKind::Free, "Nope").is_err());
-        d.add_element(hose::ElementKind::Free, "Protection")
-            .unwrap();
-        assert!(hose::preview(d.scheme()).ends_with("-<Protection>"));
-        s.save_hose_settings().unwrap();
-        let (name, scheme) = hose::scheme(&s.settings);
-        assert_eq!(name, "Mine");
-        assert!(scheme.groups.iter().any(|g| g.number == 9));
-        // A scheme with a duplicate typed in another way does not save.
-        s.open_hose_settings();
-        let d = s.hose_settings.as_mut().unwrap();
-        d.scheme().groups.push(hose::HoseGroup {
-            number: 9,
-            types: Vec::new(),
-        });
-        assert!(
-            s.save_hose_settings()
-                .unwrap_err()
-                .contains("exists already")
-        );
     }
 }

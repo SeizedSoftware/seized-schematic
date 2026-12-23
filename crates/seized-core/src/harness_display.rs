@@ -784,6 +784,8 @@ mod tests {
                 name: "Warning".into(),
                 kind: FreeType::Text,
                 value: "Flammable!".into(),
+                unit: String::new(),
+                edited: false,
             }],
         )
         .unwrap();

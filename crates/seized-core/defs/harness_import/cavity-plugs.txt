@@ -1,0 +1,16 @@
+[head]
+CavityPlug
+
+[columns]
+Part number = PartNumber
+Category = Category
+Order number = Number
+Supplier = Company
+Cavity size /mm/ = CavitySize
+Variant = Variant
+
+[data]
+#Part number;Category;Order number;Supplier;Cavity size;Variant
+PLUG-1.5;Cavity plugs;100-15;Example Ltd;1.5;1
+PLUG-2.8;Cavity plugs;100-28;Example Ltd;2.8;1
+PLUG-4.8;Cavity plugs;100-48;Example Ltd;4.8;1

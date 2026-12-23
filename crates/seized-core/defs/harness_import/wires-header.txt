@@ -1,0 +1,10 @@
+[head]
+Wire
+
+[columns]
+Part number = PartNumber
+Category = Category
+Cross-section /mm²/ = CrossSection
+Outside diameter /mm/ = OutsideDiameter
+Color = Color
+Max. voltage /V/ = MaxVoltage

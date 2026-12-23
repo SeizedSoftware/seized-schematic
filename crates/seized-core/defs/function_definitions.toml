@@ -42,6 +42,7 @@ definitions = [
   { name = "Process engineering" },
   { name = "Switching jumper" },
   { name = "Phase busbar connection" },
+  { name = "Hose" },
 ]
 
 [[area.group]]

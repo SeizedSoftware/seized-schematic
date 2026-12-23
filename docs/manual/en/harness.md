@@ -95,14 +95,45 @@ A drawing changes when you choose the configuration in its nailboard window and 
 {cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Choose the columns and their order, then **Export**. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
 
 <a id="harness-library"></a>
-<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_window2d; #harness_window3d -->
+<!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_library_statistics; #harness_library_save; #harness_library_batch; #harness_library_import; #harness_library_import_result; #harness_awg_chart; #harness_window2d; #harness_window3d -->
 ### Maintain the harness library
 
 1. {cmd:harness.library_new} creates a library, {cmd:harness.library_open} opens one.
 2. **New part…** creates a part of a type, for example a connector with its pins. **Import external data…** reads parts from tables and exchange files.
 3. The 2D window of a part holds its drawing for nailboards. The 3D window holds its model, its pins and the points where wires leave.
 
+The window shows the categories on the left, the parts of the chosen category in the middle and their data on the right. Click a category with the right mouse button to rename, export or delete it. The keys + and - open and close the chosen category, * and / all of them. A double click on a part opens it in its own tab.
+
+A new part is a draft until you save it. **Save** shows which parts have errors; a part with an error is not saved. Closing the tab of a draft asks the same.
+
+**Export library…** and **Import library…** carry parts to another library. When a part is already there, choose whether to overwrite it, to keep both or to skip it. **Batch actions…** change all parts at once, **Statistics** counts them, and **AWG chart** lists the wire sizes in millimetres.
+
 A library from an older version is upgraded when you open it. A backup is made first.
+
+<a id="harness-library-search"></a>
+### Find parts in the library
+
+Choose a saved query above the list and it starts at once. **Quick search** looks in part numbers, designations, descriptions, families and free properties. **Stop** shows everything again.
+
+Under **Query** you make your own: click **Add condition**, choose a property, a comparison and a value. **Update/save** keeps the query under its name. The search field at the top of the program finds library parts and placed objects too.
+
+<a id="harness-part-links"></a>
+<!-- help: #harness_part_chooser -->
+### Choose accessories and other linked parts
+
+Open the part and go to **Additional info**. **Add…** under **Accessories** or **Alternative parts** opens the component navigator. It lists only parts that fit; choose several with Ctrl. An accessory has a count or a length, and may be placed graphically. The Del key removes the selected row.
+
+The same navigator chooses the crimp applicators of a wire terminal and the connectors of a cable.
+
+<a id="harness-functions"></a>
+<!-- help: #harness_function_chooser -->
+### Assign pins to function definitions
+
+A part with pins has the tab **Function definitions**. Its number says how many pins still need one; until then the part is not saved.
+
+1. **Assign default function definitions** makes fitting definitions for all pins.
+2. Drag a pin onto another definition, or to **Unassigned pins** to take it out.
+3. **Generate pins based on function definition** makes the pins a definition still lacks.
 
 ## Reference
 

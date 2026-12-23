@@ -16,6 +16,7 @@ use seized_geom::primitives::{Placement, keypad_view, wire};
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 /// The render modes (HLIB-056).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -291,7 +292,7 @@ fn aux_fields(
         Aux::Annotation { text } => {
             ui.label(i.tr("Text"));
             done |= crate::widgets::kept(ui, (id, "annotation"), text, |ui, t| {
-                ui.text_edit_singleline(t)
+                ui.add(text_field(t, 180.0))
             });
             ui.end_row();
         }
@@ -397,7 +398,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
                     ui.label(*a);
-                    ui.add(egui::TextEdit::singleline(&mut w.typed[k]).desired_width(40.0));
+                    ui.add(text_field(&mut w.typed[k], 40.0));
                 }
                 if ui.button(i.tr("Move")).clicked() {
                     let d = [0, 1, 2].map(|k| num(&w.typed[k]).unwrap_or(0.0));
@@ -411,7 +412,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
                     ui.radio_value(&mut w.axis, k, *a);
                 }
-                ui.add(egui::TextEdit::singleline(&mut w.angle).desired_width(40.0));
+                ui.add(text_field(&mut w.angle, 40.0));
                 if ui.button(i.tr("Rotate")).clicked() {
                     let axis =
                         [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)][w.axis.min(2)];
@@ -420,7 +421,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         s.rotate_window3d(axis, deg, local)
                     }));
                 }
-                ui.add(egui::TextEdit::singleline(&mut w.scale).desired_width(40.0));
+                ui.add(text_field(&mut w.scale, 40.0));
                 if ui.button(i.tr("Scale")).clicked() {
                     let f = num(&w.scale).unwrap_or(1.0);
                     ask = Some(Box::new(move |s: &mut AppState| s.scale_window3d(f)));
@@ -448,7 +449,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             ui.label(i.tr(name));
                             let mut t = format!("{v}");
                             if crate::widgets::kept(ui, (o.id, k), &mut t, |ui, t| {
-                                ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
+                                ui.add(text_field(t, 60.0))
                             }) && let Some(x) = num(&t)
                             {
                                 let id = o.id;

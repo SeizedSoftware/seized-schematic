@@ -115,6 +115,15 @@ impl Scene {
             bounds,
         }
     }
+
+    /// Half the depth range that holds the scene, mm: its extent about `camera`'s target, with
+    /// room.
+    pub fn depth(&self, camera: &Camera) -> f64 {
+        self.bounds.map_or(1000.0, |(lo, hi)| {
+            let centre = (lo + hi) * 0.5;
+            ((hi - lo).length() + (centre - camera.target).length()) * 1.5 + 1.0
+        })
+    }
 }
 
 /// One frame of a viewport, handed to the paint callback.

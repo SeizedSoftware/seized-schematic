@@ -47,6 +47,9 @@ fn definition(name: &str) -> Option<String> {
     if name == "cable_definition" {
         return crate::cable::definition_key(false);
     }
+    if name == "hose_line_definition" {
+        return Some(crate::cable::ConduitKind::HoseLine.definition_key());
+    }
     static STARTERS: LazyLock<Vec<String>> = LazyLock::new(|| {
         crate::symbol_starter::library()
             .symbols
@@ -154,6 +157,10 @@ pub fn assign(doc: &Document, central: &Document, c: &Completion) -> Result<Vec<
         let Some(main) = d.main.and_then(|id| doc.get(id)) else {
             continue;
         };
+        // A hose line has the parts its configuration names.
+        if crate::hose::is_hose_line(main) {
+            continue;
+        }
         let mut members: Vec<&Object> = d.functions.iter().filter_map(|id| doc.get(*id)).collect();
         members.sort_by_key(|f| f.id != main.id);
         // Each terminal of a strip is a part of its own.

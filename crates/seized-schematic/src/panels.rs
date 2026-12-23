@@ -708,6 +708,20 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_interruption_point(id);
     }
+    // CON-015: a double-click on a bundle connection point opens its properties.
+    let bundle_hit = view.cursor_mm.and_then(|p| {
+        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+        let doc = &state.session()?.doc;
+        seized_core::bundle::is(doc.get(id)?).then_some(id)
+    });
+    if !running
+        && !on_block
+        && response.double_clicked()
+        && let Some(id) = bundle_hit
+    {
+        state.pending_direct_edit = None;
+        state.open_bundle_points(&[id]);
+    }
     // CON-027: a double-click on a connection definition point opens its properties.
     let definition_point_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
