@@ -682,9 +682,13 @@ impl SeizedSchematicApp {
         if self.state.dialog.is_none() && std::mem::take(&mut self.state.paths_prompt) {
             self.state.dialog = Some(Dialog::UpdatePaths);
         }
+        // PRJ-054, PRJ-055: what a properties dialog edits is locked while it is open. Held
+        // by another user it shows for viewing, until a refresh finds it free again.
+        self.state.lock_dialog_shown();
         let Some(mut dialog) = self.state.dialog.take() else {
             return;
         };
+        crate::multi_user_ui::set_held_by(ctx, self.state.dialog_held_by());
         let mut keep = true;
         let mut next = None;
         let title = match &dialog {
@@ -2051,6 +2055,7 @@ impl SeizedSchematicApp {
                     error,
                 } => {
                     let single = ids.len() == 1;
+                    crate::multi_user_ui::fields(ui, &i, |ui| {
                     if single {
                         let syntax = self.state.page_structure.syntax.clone();
                         if let Some(block) = structure_editor(
@@ -2102,6 +2107,7 @@ impl SeizedSchematicApp {
                             preview_full_name(structure, name, &self.state.page_structure)
                         ));
                     }
+                    });
                     show_error(ui, error);
                     let mut answer = ok_cancel(ui, &i, "OK");
                     if self.state.syntax_ignored.is_some() {
@@ -2133,6 +2139,8 @@ impl SeizedSchematicApp {
         if !keep && matches!(dialog, Dialog::DeviceList(_)) {
             self.state.part_preview.clear();
         }
+        crate::multi_user_ui::set_held_by(ctx, None);
+        self.state.dialog_refresh |= crate::multi_user_ui::refresh_pressed(ctx);
         // A dialog opened from this one (or one it returns to) takes its place.
         if let Some(paste) = next {
             self.state.dialog = Some(Dialog::PastePages(*paste));
@@ -2359,7 +2367,9 @@ pub(crate) fn ok_cancel(ui: &mut egui::Ui, i: &I18n, ok: &str) -> Option<bool> {
                 )
             })
         });
-        if ui.button(i.tr(ok)).clicked() || enter {
+        // PRJ-054: nothing to confirm in a dialog on data another user holds.
+        let may = !crate::multi_user_ui::view_only(ui.ctx());
+        if ui.add_enabled(may, egui::Button::new(i.tr(ok))).clicked() || (enter && may) {
             r = Some(true);
         }
         if ui.button(i.tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2901,6 +2911,7 @@ mod ui_tests {
     mod large_project;
     mod manual;
     mod pilot_cabinet;
+    mod projects;
     mod property_model;
 
     #[test]

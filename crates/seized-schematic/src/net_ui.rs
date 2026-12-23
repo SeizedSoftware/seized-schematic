@@ -213,6 +213,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     };
     let i = state.i18n.clone();
     let (mut ok, mut cancel) = (false, false);
+    crate::multi_user_ui::set_held_by(ctx, state.dialog_held_by());
     egui::Window::new(i.tr("Net definition point"))
         .default_width(520.0)
         .show(ctx, |ui| {
@@ -221,59 +222,64 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.selectable_value(&mut d.connections_tab, true, i.tr("Net connections"));
             });
             ui.separator();
-            if d.connections_tab {
-                ui.strong(i.tr("Connection points"));
-                egui::Grid::new("net_points").striped(true).show(ui, |ui| {
-                    ui.strong(i.tr("Connection point"));
-                    ui.strong(i.tr("Net ID"));
-                    ui.end_row();
-                    for r in &mut d.points {
-                        ui.label(&r.name);
-                        ui.add(egui::TextEdit::singleline(&mut r.id).desired_width(50.0));
+            crate::multi_user_ui::fields(ui, &i, |ui| {
+                if d.connections_tab {
+                    ui.strong(i.tr("Connection points"));
+                    egui::Grid::new("net_points").striped(true).show(ui, |ui| {
+                        ui.strong(i.tr("Connection point"));
+                        ui.strong(i.tr("Net ID"));
                         ui.end_row();
-                    }
-                });
-                ui.strong(i.tr("Daisy chains"));
-                ui.label(i.tr("One chain per line: net IDs separated by commas"));
-                ui.add(crate::widgets::multiline(&mut d.chains));
-                if !d.invalid.is_empty() {
-                    let ids: Vec<String> = d.invalid.iter().map(u32::to_string).collect();
-                    ui.colored_label(
-                        egui::Color32::RED,
-                        format!("{}: {}", i.tr("Invalid net IDs"), ids.join(", ")),
-                    );
-                }
-                ui.strong(i.tr("Stored connections"));
-                for k in &d.stored {
-                    ui.label(k);
-                }
-                ui.strong(i.tr("Other connections"));
-                for k in &d.others {
-                    ui.label(k);
-                }
-            } else {
-                egui::Grid::new("net_definition")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        ui.label(i.tr("Net name"));
-                        ui.text_edit_singleline(&mut d.name);
-                        ui.end_row();
-                        ui.label(i.tr("Cross-section / diameter"));
-                        ui.text_edit_singleline(&mut d.cross_section);
-                        ui.end_row();
-                        ui.label(i.tr("Color / number"));
-                        ui.text_edit_singleline(&mut d.color);
-                        ui.end_row();
+                        for r in &mut d.points {
+                            ui.label(&r.name);
+                            ui.add(egui::TextEdit::singleline(&mut r.id).desired_width(50.0));
+                            ui.end_row();
+                        }
                     });
-            }
+                    ui.strong(i.tr("Daisy chains"));
+                    ui.label(i.tr("One chain per line: net IDs separated by commas"));
+                    ui.add(crate::widgets::multiline(&mut d.chains));
+                    if !d.invalid.is_empty() {
+                        let ids: Vec<String> = d.invalid.iter().map(u32::to_string).collect();
+                        ui.colored_label(
+                            egui::Color32::RED,
+                            format!("{}: {}", i.tr("Invalid net IDs"), ids.join(", ")),
+                        );
+                    }
+                    ui.strong(i.tr("Stored connections"));
+                    for k in &d.stored {
+                        ui.label(k);
+                    }
+                    ui.strong(i.tr("Other connections"));
+                    for k in &d.others {
+                        ui.label(k);
+                    }
+                } else {
+                    egui::Grid::new("net_definition")
+                        .num_columns(2)
+                        .show(ui, |ui| {
+                            ui.label(i.tr("Net name"));
+                            ui.text_edit_singleline(&mut d.name);
+                            ui.end_row();
+                            ui.label(i.tr("Cross-section / diameter"));
+                            ui.text_edit_singleline(&mut d.cross_section);
+                            ui.end_row();
+                            ui.label(i.tr("Color / number"));
+                            ui.text_edit_singleline(&mut d.color);
+                            ui.end_row();
+                        });
+                }
+            });
             if let Some(e) = &d.error {
                 ui.colored_label(egui::Color32::RED, e);
             }
             ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
+                let may = !crate::multi_user_ui::view_only(ui.ctx());
+                ok = ui.add_enabled(may, egui::Button::new(i.tr("OK"))).clicked();
                 cancel = ui.button(i.tr("Cancel")).clicked();
             });
         });
+    crate::multi_user_ui::set_held_by(ctx, None);
+    state.dialog_refresh |= crate::multi_user_ui::refresh_pressed(ctx);
     if cancel {
         return;
     }

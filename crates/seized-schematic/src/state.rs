@@ -423,6 +423,44 @@ pub enum Dialog {
     },
 }
 
+impl Dialog {
+    /// The project's objects this dialog shows the properties of (PRJ-054): they are locked
+    /// while it is open. None for dialogs that edit no given object.
+    pub fn edited(&self) -> Vec<ObjectId> {
+        use crate::{comment_ui, text_ui};
+        match self {
+            Dialog::Component(d) => vec![d.id],
+            Dialog::DefinitionPoint(d) => vec![d.id],
+            Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::InterruptionPoint(d) => std::iter::once(d.id)
+                .chain(d.others.iter().copied())
+                .collect(),
+            Dialog::BlockEdit(d) => d.ids.clone(),
+            Dialog::PageProperties { ids, .. } => ids.clone(),
+            Dialog::Text(d) => match d.target {
+                text_ui::TextTarget::Edit(id) => vec![id],
+                text_ui::TextTarget::Insert => Vec::new(),
+            },
+            Dialog::Comment(d) => match d.target {
+                comment_ui::Target::Edit(id) => vec![id],
+                comment_ui::Target::New { .. } => Vec::new(),
+            },
+            Dialog::Hyperlink(d) => d.id.into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the dialog is Properties (global) (EDT-059).
+    pub fn is_global(&self) -> bool {
+        match self {
+            Dialog::Component(d) => d.global,
+            Dialog::DefinitionPoint(d) => d.global,
+            Dialog::InterruptionPoint(d) => d.global,
+            _ => false,
+        }
+    }
+}
+
 /// State of the page numbering dialog (PAGE-020, PAGE-021).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NumberDialog {
@@ -906,6 +944,12 @@ pub struct AppState {
     pub identifier_editor: Option<crate::identifier_ui::Editor>,
     /// The conflict window (PRJ-054).
     pub conflict: Option<crate::multi_user_ui::ConflictWindow>,
+    /// What the open properties dialog edits, locked or held by another user (PRJ-054).
+    pub dialog_lock: Option<crate::multi_user_ui::DialogLock>,
+    /// Refresh was asked for while a properties dialog shows held data: it asks again.
+    pub dialog_refresh: bool,
+    /// The objects other users hold in the current project, as of the last refresh.
+    pub held: std::collections::HashSet<ObjectId>,
     /// Copied or cut pages (PAGE-017).
     pub page_clipboard: Option<crate::page_copy_ui::PageClipboard>,
     /// The format taken by "Copy format" (GED-032).
@@ -1397,6 +1441,9 @@ impl AppState {
             property_clipboard: Vec::new(),
             identifier_editor: None,
             conflict: None,
+            dialog_lock: None,
+            dialog_refresh: false,
+            held: Default::default(),
             page_clipboard: None,
             clipboards: Default::default(),
             system_clipboard: Rc::new(crate::clipboard::NoClipboard),

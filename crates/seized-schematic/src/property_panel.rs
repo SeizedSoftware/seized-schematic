@@ -767,6 +767,8 @@ pub fn property_grid(
             .filter_map(|id| s.doc.get(*id))
             .any(|o| seized_core::protection::protected(&s.doc, o))
     });
+    // PRJ-054: so do objects another user is editing.
+    let held = src == GridDoc::Project && state.held_by_others(objs);
     let mut text_action: Option<(Vec<ObjectId>, String, u16, TextAction)> = None;
     // API-032: the custom editor to run once the grid is drawn.
     let mut editor_request: Option<GridEdit> = None;
@@ -775,7 +777,8 @@ pub fn property_grid(
     let read_only_project = match src {
         GridDoc::Project => !state.can_edit(),
         GridDoc::Parts | GridDoc::Library => state.grid_session(src).is_none_or(|s| s.read_only),
-    } || protected;
+    } || protected
+        || held;
     let mut edit = None;
     let translation = state.part_translation();
     let values = common_values(

@@ -1015,53 +1015,55 @@ fn pattern_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentD
     };
     let local = p.local;
     let mut remove = None;
-    egui::ScrollArea::both().show(ui, |ui| {
-        egui::Grid::new("component_pattern")
-            .striped(true)
-            .num_columns(10)
-            .show(ui, |ui| {
-                for h in [
-                    "Status",
-                    "Connection point designation",
-                    "Plug designation",
-                    "Level",
-                    "Internal / external index",
-                    "X",
-                    "Y",
-                    "Z",
-                    "Additional length",
-                    "",
-                ] {
-                    ui.strong(i.tr(h));
-                }
-                ui.end_row();
-                for (k, (row, status)) in p.rows.iter_mut().enumerate() {
-                    ui.label(i.tr(match status {
-                        Status::Unchanged => "As the part",
-                        Status::PartOnly => "On the part only",
-                        Status::FunctionOnly => "On the function only",
-                    }));
-                    ui.add_enabled_ui(local, |ui| {
-                        ui.text_edit_singleline(&mut row.designation);
-                    });
-                    ui.add_enabled_ui(local, |ui| {
-                        ui.text_edit_singleline(&mut row.plug);
-                    });
-                    ui.add_enabled(local, egui::DragValue::new(&mut row.level));
-                    ui.add_enabled(local, egui::DragValue::new(&mut row.index));
-                    for v in [&mut row.x, &mut row.y, &mut row.z, &mut row.extra] {
-                        ui.add_enabled(local, egui::DragValue::new(v).speed(1.0));
-                    }
-                    if ui
-                        .add_enabled(local, egui::Button::new(i.tr("Remove")))
-                        .clicked()
-                    {
-                        remove = Some(k);
+    egui::ScrollArea::both()
+        .vscroll(crate::multi_user_ui::scrolls(ui))
+        .show(ui, |ui| {
+            egui::Grid::new("component_pattern")
+                .striped(true)
+                .num_columns(10)
+                .show(ui, |ui| {
+                    for h in [
+                        "Status",
+                        "Connection point designation",
+                        "Plug designation",
+                        "Level",
+                        "Internal / external index",
+                        "X",
+                        "Y",
+                        "Z",
+                        "Additional length",
+                        "",
+                    ] {
+                        ui.strong(i.tr(h));
                     }
                     ui.end_row();
-                }
-            });
-    });
+                    for (k, (row, status)) in p.rows.iter_mut().enumerate() {
+                        ui.label(i.tr(match status {
+                            Status::Unchanged => "As the part",
+                            Status::PartOnly => "On the part only",
+                            Status::FunctionOnly => "On the function only",
+                        }));
+                        ui.add_enabled_ui(local, |ui| {
+                            ui.text_edit_singleline(&mut row.designation);
+                        });
+                        ui.add_enabled_ui(local, |ui| {
+                            ui.text_edit_singleline(&mut row.plug);
+                        });
+                        ui.add_enabled(local, egui::DragValue::new(&mut row.level));
+                        ui.add_enabled(local, egui::DragValue::new(&mut row.index));
+                        for v in [&mut row.x, &mut row.y, &mut row.z, &mut row.extra] {
+                            ui.add_enabled(local, egui::DragValue::new(v).speed(1.0));
+                        }
+                        if ui
+                            .add_enabled(local, egui::Button::new(i.tr("Remove")))
+                            .clicked()
+                        {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
     if let Some(k) = remove {
         p.rows.remove(k);
     }
@@ -2099,7 +2101,7 @@ pub fn dialog_ui(
         ui.selectable_value(&mut d.tab, Tab::Format, i.tr("Format"));
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Terminal => crate::terminal_ui::terminal_tab(ui, i, d),
         Tab::Strip => crate::terminal_ui::strip_tab(ui, i, d),
         Tab::Pin => crate::plug_ui::pin_tab(ui, i, d),
@@ -2478,7 +2480,7 @@ pub fn dialog_ui(
                 d.logic_open = Some(Vec::new());
             }
         }
-    }
+    });
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }

@@ -703,7 +703,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Comm
     ui.separator();
     let fmt = state.display_format();
     let date = |t: i64| Value::DateTime(t).display(&fmt);
-    match (d.tab, editing) {
+    crate::multi_user_ui::fields(ui, i, |ui| match (d.tab, editing) {
         (Tab::History, Some(id)) => {
             let rows: Vec<[String; 6]> = state
                 .session()
@@ -845,7 +845,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Comm
                 ui.text_edit_singleline(&mut d.reply).labelled_by(l.id);
             }
         }
-    }
+    });
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "OK") {
         Some(true) => match state.apply_comment(d) {
