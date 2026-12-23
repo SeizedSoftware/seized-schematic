@@ -14,7 +14,11 @@ fn server() -> (tempfile::TempDir, std::path::PathBuf, Client) {
     let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
         .unwrap()
         .secret;
-    let server: Arc<dyn Transport> = Arc::new(InProcess::new(&data).unwrap());
+    let options = seized_server::Options {
+        callbacks: vec![seized_server::Origin::parse("http://127.0.0.1:9").unwrap()],
+        ..Default::default()
+    };
+    let server: Arc<dyn Transport> = Arc::new(InProcess::with(&data, options).unwrap());
     (tmp, data, Client::with(server, &token))
 }
 
@@ -317,7 +321,10 @@ fn web_requests_forms_downloads_and_callbacks() {
     // ECS-043 AC: the sample form's 5 inputs give 5 keys (a repeated one merged with a tab).
     // ECS-046 AC: the callback receives one POST. ECS-047 AC: two marked files are listed
     // with working links.
-    let r = raw_server(seized_server::Options::default());
+    let r = raw_server(seized_server::Options {
+        callbacks: vec![seized_server::Origin::parse("http://hooks.example").unwrap()],
+        ..Default::default()
+    });
     let c = &r.c;
     let w = worker(
         c,

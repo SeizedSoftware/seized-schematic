@@ -24,7 +24,7 @@ use seized_core::config_job::{self as cj, Priority, Queued, Running};
 
 use seized_core::cloud_access::Role;
 
-use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
+use crate::{ApiError, AppState, Caller, Origin, forbidden, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS job_workers (
@@ -141,7 +141,7 @@ async fn anonymous<T: Send + 'static>(
     f: impl FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         f(&c)
     })
     .await
@@ -470,8 +470,12 @@ pub(crate) async fn submit(
 }
 
 /// A REST request's input (ECS-042, ECS-044): `params` (texts), the JSON under the
-/// definition's alias, and a callback under one of [`CALLBACK_KEYS`].
-fn rest_input(body: &serde_json::Value, info: &JobDefinitionInfo) -> Result<Input, ApiError> {
+/// definition's alias, and a callback under one of [`CALLBACK_KEYS`] to one of `callbacks`.
+fn rest_input(
+    body: &serde_json::Value,
+    info: &JobDefinitionInfo,
+    callbacks: &[Origin],
+) -> Result<Input, ApiError> {
     let params = match body.get("params") {
         None | Some(serde_json::Value::Null) => BTreeMap::new(),
         Some(serde_json::Value::Object(o)) => o
@@ -494,11 +498,18 @@ fn rest_input(body: &serde_json::Value, info: &JobDefinitionInfo) -> Result<Inpu
         .iter()
         .find_map(|k| body.get(*k))
         .map(|c| {
-            c.get("href")
-                .and_then(serde_json::Value::as_str)
-                .filter(|h| h.starts_with("http://") || h.starts_with("https://"))
-                .map(str::to_string)
-                .ok_or_else(|| bad("A callback is {\"href\": \"http(s)://…\"}"))
+            let href = c.get("href").and_then(serde_json::Value::as_str);
+            let (href, origin) = href
+                .and_then(|h| Some((h, Origin::of_href(h)?)))
+                .ok_or_else(|| bad("A callback is {\"href\": \"http(s)://…\"}"))?;
+            if callbacks.contains(&origin) {
+                Ok(href.to_string())
+            } else {
+                Err(ApiError(
+                    StatusCode::FORBIDDEN,
+                    "This server sends no callbacks to that address (--callback)".into(),
+                ))
+            }
         })
         .transpose()?;
     Ok(Input {
@@ -517,9 +528,10 @@ pub(crate) async fn api_request(
     UrlPath(definition): UrlPath<String>,
     axum::Json(body): axum::Json<serde_json::Value>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
+    let callbacks = s.callbacks.clone();
     with(s, h, move |c, who| {
         let (org, info) = find_definition(c, Some(&who.organization), &definition)?;
-        let input = rest_input(&body, &info)?;
+        let input = rest_input(&body, &info, &callbacks)?;
         queue(c, &org, &info, input).map(axum::Json)
     })
     .await
@@ -563,10 +575,11 @@ pub(crate) async fn web_request(
     } else {
         None
     };
+    let callbacks = s.callbacks.clone();
     let j = anonymous(s, move |c| {
         let (org, info) = find_definition(c, None, &definition)?;
         let input = match &json {
-            Some(b) => rest_input(b, &info)?,
+            Some(b) => rest_input(b, &info, &callbacks)?,
             None => Input {
                 // URL parameters count for a GET; a POST takes its form (ECS-043, ECS-044).
                 params: merged(if form.is_empty() { query } else { form }),
@@ -625,11 +638,16 @@ fn status_html(j: &JobInfo) -> Html<String> {
     ))
 }
 
+/// Gives a definition's own status page an origin of its own: its scripts run, but cannot read
+/// the token the administration page keeps for the session on the server's (ADR-0311).
+const CUSTOM_PAGE_POLICY: &str = "sandbox allow-scripts allow-forms allow-popups \
+                                  allow-popups-to-escape-sandbox allow-modals allow-downloads";
+
 /// `GET /jobs/status/{id}`: the progress page; the job's id is the key to it.
 pub(crate) async fn status_page(
     State(s): State<AppState>,
     UrlPath(id): UrlPath<String>,
-) -> Result<Html<String>, ApiError> {
+) -> Result<Response, ApiError> {
     anonymous(s, move |c| {
         let j = job(c, None, &id)?;
         let org: String = c
@@ -644,8 +662,12 @@ pub(crate) async fn status_page(
             .ok()
             .and_then(|(_, d)| d.status_page);
         Ok(match template {
-            Some(t) => custom_status_html(&t, &j),
-            None => status_html(&j),
+            Some(t) => (
+                [(header::CONTENT_SECURITY_POLICY, CUSTOM_PAGE_POLICY)],
+                custom_status_html(&t, &j),
+            )
+                .into_response(),
+            None => status_html(&j).into_response(),
         })
     })
     .await
@@ -966,6 +988,7 @@ pub(crate) async fn finish(
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     let days = s.cleanup_days;
     let callback = std::sync::Arc::clone(&s.callback);
+    let callbacks = s.callbacks.clone();
     let mails = s.mail.clone();
     let results = s.results.clone();
     let j = with(s, h, move |c, who| {
@@ -1066,7 +1089,11 @@ pub(crate) async fn finish(
     })
     .await?;
     let (j, finished) = j;
-    if finished && let Some(href) = j.callback.clone() {
+    // Checked again: the job may have been queued when the server was started with others.
+    if finished
+        && let Some(href) = j.callback.clone()
+        && Origin::of_href(&href).is_some_and(|o| callbacks.contains(&o))
+    {
         let body = serde_json::to_vec(&j).map_err(internal)?;
         (callback)(&href, body);
     }
