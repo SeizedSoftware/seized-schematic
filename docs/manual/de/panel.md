@@ -62,7 +62,7 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. **Fenst
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
@@ -94,6 +94,7 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 |---|---|
 | {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
+| {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
 | {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante. Das näher angeklickte Ende bestimmt die Richtung |
 | {cmd:view3d.change_length} | Verschiebt das nähere Ende einer Schiene oder eines Kanals. Eine eingegebene Zahl ist die Längenänderung |
@@ -104,6 +105,10 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 | {cmd:view3d.line_up_left} | Schließt die Lücken |
 | {cmd:view3d.measure} | Misst zwischen zwei Punkten |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
+
+Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
+
+Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 
 <a id="models-3d"></a>
 ### 3D-Modelle verwenden

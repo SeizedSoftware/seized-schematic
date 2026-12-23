@@ -324,10 +324,7 @@ pub fn fields(doc: &Document, items: &[ObjectId], zero: Zero) -> List {
 fn length_field(doc: &Document, item: &Object, name: &str, zero: Zero, list: &mut List) {
     let length = dec(item, m3::LENGTH_KEY);
     let width = dec(item, m3::PROFILE_WIDTH_KEY);
-    let Some(part) = dr::part_of(doc, item) else {
-        return;
-    };
-    let holes = dr::part_holes(doc, part, Some(length));
+    let holes = dr::item_holes(doc, item, Some(length));
     if holes.is_empty() {
         return;
     }
@@ -404,15 +401,14 @@ pub fn mounting_check(doc: &Document, items: &[ObjectId]) -> Vec<(ObjectId, Stri
                     continue;
                 }
                 let label = crate::devices3d::label(doc, placed);
-                let refs = dr::part_of(doc, placed)
-                    .map(|p| dr::REFS.of(doc, p.id))
-                    .unwrap_or_default();
-                let why = if refs.is_empty() {
+                let patterns = dr::patterns_of(doc, placed);
+                let why = if patterns.is_empty() {
                     Some(format!("{label} has no drilling pattern"))
                 } else {
-                    refs.iter()
-                        .map(|r| r.text(dr::REF_NAME_KEY))
-                        .find(|n| dr::pattern(doc, n).is_none())
+                    patterns
+                        .iter()
+                        .find(|(n, _)| dr::pattern(doc, n).is_none())
+                        .map(|(n, _)| n)
                         .map(|n| format!("{label}: the drilling pattern {n} does not exist"))
                 };
                 if let Some(why) = why {

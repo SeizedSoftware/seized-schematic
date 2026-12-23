@@ -62,7 +62,6 @@ pub enum Command {
 const QUARTER: f64 = 90.0;
 
 impl Command {
-    /// What it picks, in order, with the prompt of each step.
     /// Whether `options_ui` has fields for it.
     fn has_options(self) -> bool {
         matches!(
@@ -83,6 +82,7 @@ impl Command {
         )
     }
 
+    /// What it picks, in order, with the prompt of each step.
     fn steps(self) -> &'static [(Want, &'static str)] {
         use Want::*;
         match self {
@@ -197,6 +197,13 @@ pub struct Running {
     held: Held,
     /// What the mouse is over.
     under: Option<Pick>,
+}
+
+#[cfg(test)]
+impl Running {
+    pub fn items(&self) -> &[ObjectId] {
+        &self.items
+    }
 }
 
 /// The mouse commands' state and options.
@@ -568,18 +575,23 @@ const MENUS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The items a move of `ids` takes along: the body and the door of an enclosure stand for
-/// the enclosure, and what is mounted on a moved item goes with it.
+/// The items a move of `ids` takes along: an item immovably attached to another, like the
+/// door of an enclosure, stands for that one, and what is mounted on a moved item goes with
+/// it.
 fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     for id in ids {
         let Some(o) = doc.get(*id) else { continue };
-        let d = o.text(seized_core::function::DEFINITION_KEY);
-        let shell = d == m3::BODY_DEFINITION || d == m3::DOOR_DEFINITION;
-        let id = o
+        let mut o = o;
+        while let Some(above) = o
             .parent
-            .filter(|p| shell && doc.get(*p).is_some_and(p3::is_item))
-            .unwrap_or(*id);
+            .filter(|_| p3::attached(o))
+            .and_then(|p| doc.get(p))
+            .filter(|p| p3::is_item(p))
+        {
+            o = above;
+        }
+        let id = o.id;
         if !out.contains(&id) {
             out.push(id);
         }
@@ -633,7 +645,14 @@ impl AppState {
         } else {
             Vec::new()
         };
+        // P3D-028: a group with a handle of its own is picked up by it.
+        let handle = matches!(command, Command::Move | Command::Copy)
+            .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
+            .flatten();
         self.run_tool3d(command, items, devices, Held::Not);
+        if let (Some(at), Some(r)) = (handle, &mut self.tools3d.running) {
+            r.picks.push(Pick::at(at));
+        }
         Ok(())
     }
 
@@ -1087,7 +1106,12 @@ impl AppState {
         }
         let Some(p) = p else { return out };
         if let Some(s) = p.surface.and_then(|(id, _)| doc.get(id)) {
-            out.extend(surface_marks(doc, s, HOVER_COLOR));
+            let [r, g, b] = seized_core::config_prefs::parse_colour(
+                &self.settings.text(vs::ACTIVE_SURFACE_COLOR_SETTING),
+            )
+            .unwrap_or_default();
+            let color = egui::Color32::from_rgb(r, g, b);
+            out.extend(surface_marks(doc, s, color));
         }
         if let Some((a, b)) = p.edge {
             out.push(line(vec![a, b], SNAP_COLOR, 4.0));

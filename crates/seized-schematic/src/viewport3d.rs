@@ -460,17 +460,9 @@ impl Viewport3d {
 
 /// `#rrggbb` as RGBA 0..1; grey when it does not read.
 pub fn parse_color(text: &str) -> [f32; 4] {
-    let t = text.trim().trim_start_matches('#');
-    let byte = |i: usize| {
-        t.get(i..i + 2)
-            .and_then(|h| u8::from_str_radix(h, 16).ok())
-            .map_or(0.5, |b| f32::from(b) / 255.0)
-    };
-    if t.len() == 6 {
-        [byte(0), byte(2), byte(4), 1.0]
-    } else {
-        [0.5, 0.5, 0.5, 1.0]
-    }
+    let [r, g, b] = seized_core::config_prefs::parse_colour(text)
+        .map_or([0.5; 3], |c| c.map(|b| f32::from(b) / 255.0));
+    [r, g, b, 1.0]
 }
 
 /// The background's top and bottom colour (P3D-008): a gradient when they differ.

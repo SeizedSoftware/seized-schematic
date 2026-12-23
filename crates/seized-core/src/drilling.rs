@@ -236,20 +236,40 @@ pub fn holes(
     out
 }
 
-/// The cut-outs of part variant `part` on an item of `length` (length-variable items):
-/// every Manufacturing tab row's pattern at its offset (PART-027).
-pub fn part_holes(doc: &Document, part: &Object, length: Option<f64>) -> Vec<Cutout> {
-    REFS.of(doc, part.id)
+/// On a 3D item: the one drilling pattern used for it (P3D-045); empty takes all of its
+/// part's.
+pub const USED_PATTERN_KEY: &str = "used_drilling_pattern3d";
+
+/// The drilling patterns of item `o`, by name with their offsets: its part's Manufacturing
+/// tab rows (PART-027), or the one chosen for it (P3D-045), at its part's offset when the
+/// part has it too.
+pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
+    let mut rows: Vec<(String, (f64, f64))> = part_of(doc, o)
+        .map(|p| REFS.of(doc, p.id))
+        .unwrap_or_default()
         .into_iter()
-        .filter_map(|r| {
-            let p = pattern(doc, r.text(REF_NAME_KEY))?;
-            Some(holes(
-                doc,
-                p,
+        .map(|r| {
+            (
+                r.text(REF_NAME_KEY).to_string(),
                 (dec(r, REF_X_KEY), dec(r, REF_Y_KEY)),
-                length,
-            ))
+            )
         })
+        .collect();
+    let used = o.text(USED_PATTERN_KEY);
+    if !used.is_empty() {
+        rows.retain(|(n, _)| n == used);
+        if rows.is_empty() {
+            rows.push((used.to_string(), (0.0, 0.0)));
+        }
+    }
+    rows
+}
+
+/// The cut-outs item `o` needs, `length` long when its length varies.
+pub fn item_holes(doc: &Document, o: &Object, length: Option<f64>) -> Vec<Cutout> {
+    patterns_of(doc, o)
+        .into_iter()
+        .filter_map(|(name, offset)| Some(holes(doc, pattern(doc, &name)?, offset, length)))
         .flatten()
         .collect()
 }
@@ -450,22 +470,20 @@ pub fn surface_holes(doc: &Document, surface: &Object) -> Vec<SurfaceHole> {
         let Some(item) = doc.get(id) else { continue };
         let length = crate::mechanics3d::length_kind(item)
             .map(|_| dec(item, crate::mechanics3d::LENGTH_KEY));
-        if let Some(part) = part_of(doc, item) {
-            let w = p3::world(doc, item);
-            for c in part_holes(doc, part, length) {
-                if !direct && !c.always {
-                    continue;
-                }
-                let p = to_local.apply(w.apply(v3(c.at.0, c.at.1, 0.0)));
-                let at = (p.x, p.y);
-                if restricted(doc, surface.id, at) {
-                    continue;
-                }
-                out.push(SurfaceHole {
-                    item: id,
-                    cutout: Cutout { at, ..c },
-                });
+        let w = p3::world(doc, item);
+        for c in item_holes(doc, item, length) {
+            if !direct && !c.always {
+                continue;
             }
+            let p = to_local.apply(w.apply(v3(c.at.0, c.at.1, 0.0)));
+            let at = (p.x, p.y);
+            if restricted(doc, surface.id, at) {
+                continue;
+            }
+            out.push(SurfaceHole {
+                item: id,
+                cutout: Cutout { at, ..c },
+            });
         }
         stack.extend(
             doc.children(id)
@@ -661,6 +679,32 @@ mod tests {
         .unwrap();
         s.commit_system("part", refs).unwrap();
         (s, surface, item, pat_id)
+    }
+
+    #[test]
+    fn a_placement_uses_the_drilling_pattern_chosen_for_it() {
+        // P3D-045: another pattern than the part's, for this item alone.
+        let (mut s, surface, item, pat) = panel_with_device();
+        let holes = |s: &Session| surface_holes(&s.doc, s.doc.get(surface).unwrap()).len();
+        assert_eq!(holes(&s), 4);
+        let mut one = Object::new(PATTERN_CLASS);
+        one.parent = s.doc.get(pat).unwrap().parent;
+        one.props.insert_raw(NAME_KEY, 0, Value::Text("ONE".into()));
+        let (_, hole) = ITEMS.add(
+            &s.doc,
+            one.id,
+            &[
+                (DRILL_TYPE_KEY, Value::Int(DrillType::Drill.code())),
+                (DIMENSION_KEYS[0], Value::Dec(4.5)),
+            ],
+        );
+        s.commit_system("one", vec![Change::Insert(one), hole])
+            .unwrap();
+        for (name, n) in [("ONE", 1), ("GONE", 0), ("FOUR", 4)] {
+            let c = Change::set(item, USED_PATTERN_KEY, Value::Text(name.into()));
+            s.commit("used", vec![c]).unwrap();
+            assert_eq!(holes(&s), n, "{name}");
+        }
     }
 
     #[test]

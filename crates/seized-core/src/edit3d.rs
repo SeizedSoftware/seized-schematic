@@ -3,7 +3,7 @@
 //! length-variable items to a common edge, auxiliary lines and measuring.
 
 use crate::command::Change;
-use crate::logic3d as lg;
+use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d::{self as m3, Store};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
@@ -11,7 +11,8 @@ use crate::value::Value;
 use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::view3d::{Vec3, v3};
 
-/// An item's element group (P3D-023): the group's id, shared by its members.
+/// An item's element group (P3D-022): the group's id, shared by its members and by its
+/// superior handle (P3D-028).
 pub const GROUP_KEY: &str = "group3d";
 /// Auxiliary lines (P3D-039): objects of the layout space with their ends.
 pub const AUX_CLASS: &str = "auxiliary_line3d";
@@ -23,6 +24,11 @@ pub const AUX_KEYS: [&str; 6] = [
 /// `t` (P3D-022).
 pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec<Change> {
     let mut copies = doc.copy_subtree(id, Some(parent));
+    // A copy is in no group, so a group's handle has nothing to hold there.
+    copies.retain(|c| !is_group_handle(c));
+    for c in &mut copies {
+        c.props.remove(GROUP_KEY, 0);
+    }
     if let Some(c) = copies.first_mut() {
         for ch in p3::set_placement(c.id, t) {
             if let Change::SetProp {
@@ -34,7 +40,6 @@ pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec
                 c.props.insert_raw(&key, 0, v);
             }
         }
-        c.props.remove(GROUP_KEY, 0);
     }
     copies.into_iter().map(Change::Insert).collect()
 }
@@ -154,9 +159,55 @@ pub fn group_members(doc: &Document, o: &Object) -> Vec<ObjectId> {
         .collect()
 }
 
-/// Ungroup (P3D-023).
+fn is_group_handle(o: &Object) -> bool {
+    lg::kind(o) == Some(Kind::Handle) && !o.text(GROUP_KEY).is_empty()
+}
+
+/// The superior handles of `o`'s group (P3D-028): one at most, unless a file brought more.
+fn group_handles<'d>(doc: &'d Document, o: &Object) -> Vec<&'d Object> {
+    let g = o.text(GROUP_KEY);
+    if g.is_empty() {
+        return Vec::new();
+    }
+    doc.of_class(lg::CLASS)
+        .filter(|x| is_group_handle(x) && x.text(GROUP_KEY) == g)
+        .collect()
+}
+
+/// A superior handle (P3D-028) for the group of item `o`, at `frame` in the item's
+/// coordinates; it replaces the one the group had.
+pub fn set_group_handle(doc: &Document, o: &Object, name: &str, frame: &Rigid) -> Vec<Change> {
+    let mut handle = lg::handle(o.id, name, frame);
+    handle
+        .props
+        .insert_raw(GROUP_KEY, 0, Value::Text(o.text(GROUP_KEY).into()));
+    let mut out: Vec<Change> = group_handles(doc, o)
+        .into_iter()
+        .map(|h| Change::Remove(h.id))
+        .collect();
+    out.push(Change::Insert(handle));
+    out
+}
+
+/// The point items `ids` are held by (P3D-028): their group's superior handle, when they are
+/// one group and it has one.
+pub fn held_by(doc: &Document, ids: &[ObjectId]) -> Option<Vec3> {
+    let first = doc.get(*ids.first()?)?;
+    let members = group_members(doc, first);
+    if !ids.iter().all(|id| members.contains(id)) {
+        return None;
+    }
+    group_handles(doc, first)
+        .first()
+        .map(|h| lg::world(doc, h).translation)
+}
+
+/// Ungroup (P3D-022): the superior handle goes with the group (P3D-028).
 pub fn ungroup(doc: &Document, o: &Object) -> Vec<Change> {
-    group_members(doc, o)
+    let handles = group_handles(doc, o)
+        .into_iter()
+        .map(|h| Change::Remove(h.id));
+    let members = group_members(doc, o)
         .into_iter()
         .filter(|id| doc.get(*id).is_some_and(|x| x.get(GROUP_KEY).is_some()))
         .map(|id| Change::SetProp {
@@ -164,8 +215,8 @@ pub fn ungroup(doc: &Document, o: &Object) -> Vec<Change> {
             key: GROUP_KEY.into(),
             slot: 0,
             value: None,
-        })
-        .collect()
+        });
+    handles.chain(members).collect()
 }
 
 /// The rotation of `degrees` about the axis from `a` to `b` (right-handed: counter-clockwise
@@ -477,6 +528,43 @@ mod tests {
         .unwrap();
         assert!((length(&s, r) - 350.0).abs() < 1e-9);
         assert_eq!(lg::of_item(&s.doc, r).len(), 2);
+    }
+
+    #[test]
+    fn a_group_is_held_by_one_handle_until_it_is_ungrouped() {
+        // P3D-028: the superior handle; P3D-022: copies are in no group.
+        let (mut s, _, _, surface) = panel();
+        let a = rail(&mut s, surface, 100.0, 400.0);
+        let b = rail(&mut s, surface, 300.0, 400.0);
+        let c = rail(&mut s, surface, 500.0, 400.0);
+        s.commit("group", group(&[a, b]).unwrap()).unwrap();
+        assert_eq!(held_by(&s.doc, &[a, b]), None);
+        for (item, x) in [(a, 10.0), (b, 20.0)] {
+            let at = Rigid {
+                translation: v3(x, 0.0, 0.0),
+                rotation: Quat::IDENTITY,
+            };
+            let c = set_group_handle(&s.doc, s.doc.get(item).unwrap(), "", &at);
+            s.commit("handle", c).unwrap();
+        }
+        let want = p3::world(&s.doc, s.doc.get(b).unwrap()).apply(v3(20.0, 0.0, 0.0));
+        assert!(close(held_by(&s.doc, &[a, b]).unwrap(), want), "the last");
+        assert_eq!(held_by(&s.doc, &[a, c]), None, "not one group");
+        let handles = |s: &Session| {
+            s.doc
+                .of_class(lg::CLASS)
+                .filter(|o| is_group_handle(o))
+                .count()
+        };
+        assert_eq!(handles(&s), 1);
+        let up = crate::arrange3d::Target::By(v3(0.0, 40.0, 0.0));
+        let copies = crate::arrange3d::copy_items(&s.doc, &[a, b], Vec3::default(), up, 2);
+        s.commit("copy", copies.unwrap()).unwrap();
+        assert_eq!(handles(&s), 1);
+        assert_eq!(group_members(&s.doc, s.doc.get(a).unwrap()).len(), 2);
+        let c = ungroup(&s.doc, s.doc.get(a).unwrap());
+        s.commit("ungroup", c).unwrap();
+        assert_eq!((handles(&s), held_by(&s.doc, &[a])), (0, None));
     }
 
     #[test]
