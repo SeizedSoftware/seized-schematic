@@ -5076,6 +5076,24 @@ impl SettingsRegistry {
                 "Retain leading zeros during numbering",
                 "Numbering keeps the width of numbers written with leading zeros",
             ),
+            def(
+                crate::segment_import::SCHEMES_SETTING,
+                Layer::User,
+                "Pre-planning import",
+                Text,
+                Value::Text(String::new()),
+                "Field assignment schemes",
+                "Which column of a list fills which property of which segment, managed in the import of pre-planning data (PRE-037)",
+            ),
+            def(
+                crate::segment_import::CURRENT_SETTING,
+                Layer::User,
+                "Pre-planning import",
+                Text,
+                Value::Text(String::new()),
+                "Field assignment scheme",
+                "The scheme the import of pre-planning data used last (PRE-037)",
+            ),
             // PRE-011: what the pre-planning navigator's tree shows below segments.
             def(
                 "user.pre_planning.tree.plc",

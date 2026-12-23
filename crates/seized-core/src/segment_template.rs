@@ -933,6 +933,13 @@ fn is_generated(o: &Object) -> bool {
         == Some(AUTO_TEMPLATE)
 }
 
+/// Whether an import made segment `o`: its nested segments come with the next update
+/// (PRE-037).
+fn is_imported(o: &Object) -> bool {
+    use crate::segment_import::{AUTO_IMPORT, AUTO_KEY};
+    o.get(AUTO_KEY).and_then(Value::as_int) == Some(AUTO_IMPORT)
+}
+
 /// How a nested segment differs from its template (PRE-030).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Nesting {
@@ -948,7 +955,9 @@ pub struct Nesting {
 pub fn nesting_differences(doc: &Document, template: Option<&str>) -> Vec<Nesting> {
     let mut out: Vec<Nesting> = doc
         .of_class(sg::CLASS)
-        .filter(|s| is_generated(s) && template.is_none_or(|t| s.text(SEGMENT_KEY) == t))
+        .filter(|s| {
+            (is_generated(s) || is_imported(s)) && template.is_none_or(|t| s.text(SEGMENT_KEY) == t)
+        })
         .filter_map(|s| {
             let mut missing = children_names(segment_template(doc, s)?);
             let mut superfluous = Vec::new();

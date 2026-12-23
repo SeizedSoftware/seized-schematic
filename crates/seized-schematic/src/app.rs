@@ -2962,6 +2962,7 @@ mod ui_tests {
     mod plc;
     mod preplanning;
     mod preplanning_graphics;
+    mod preplanning_import;
     mod preplanning_placing;
     mod preplanning_settings;
     mod preplanning_templates;

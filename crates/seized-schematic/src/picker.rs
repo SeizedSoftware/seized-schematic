@@ -72,6 +72,8 @@ pub enum FileKind {
     SystemLog,
     /// A table: a workbook or CSV (P3D-047: IFC property sets).
     Table,
+    /// A table as delimited text (PRE-037).
+    TextTable,
     /// A CSV file.
     Csv,
     /// A window, symbol or page macro (MAC-001, ADR-0086).
@@ -139,6 +141,7 @@ impl FileKind {
             FileKind::Workbook => ("Workbook", &["xlsx", "xlsm"]),
             FileKind::SystemLog => ("System message log", &["db"]),
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
+            FileKind::TextTable => ("Text file", &["txt", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
             FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
