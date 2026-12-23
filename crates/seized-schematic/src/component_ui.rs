@@ -156,17 +156,6 @@ impl Subject {
     }
 }
 
-/// The connection point pattern tab as edited (CAB-060).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PatternEdit {
-    /// A local pattern, stored on the function and editable.
-    pub local: bool,
-    pub rows: Vec<(
-        seized_core::topology::PatternPoint,
-        seized_core::topology::Status,
-    )>,
-}
-
 /// The dialog's state: the function's values as edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentDialog {
@@ -224,17 +213,10 @@ pub struct ComponentDialog {
     pub property_pick: Option<PropertyPick>,
     /// A PLC box's CPU names, one per line (PLC-036).
     pub cpu_names: String,
-    /// A routing path's or point's manual routing length in mm, as typed; empty: computed
-    /// (CAB-059).
-    pub routing_length: String,
-    /// CAB-061: a structure routing point's connected-structures filter.
-    pub structures_filter: Option<seized_core::filter::Filter>,
-    /// CAB-075: a wire harness or cable unit definition's kind and name.
-    pub harness: Option<(seized_core::harness::Kind, String)>,
-    /// A routing path's type in the dialog's language (CAB-048).
-    pub path_type: String,
-    /// A topology function's connection point pattern (CAB-060); none for others.
-    pub pattern: Option<PatternEdit>,
+    /// What the topology tabs edit (CAB-047, CAB-054, CAB-059…CAB-061).
+    pub topology: crate::topology_tabs::TopologyEdit,
+    /// CAB-075: a wire harness or cable unit definition's own fields.
+    pub harness: Option<crate::harness_nav::HarnessEdit>,
     /// A 3D placement's connection points (P3D-035); none for others.
     pub points3d: Option<crate::connection_points3d_ui::PointsTab>,
     /// The configure-properties window, open.
@@ -337,20 +319,8 @@ impl AppState {
             deleted: Vec::new(),
             property_pick: None,
             cpu_names: seized_core::plc::cpu_names(o).join("\n"),
-            routing_length: o
-                .get(seized_core::topology::LENGTH_KEY)
-                .and_then(Value::as_dec)
-                .map(|l| l.to_string())
-                .unwrap_or_default(),
-            path_type: seized_core::topology::path_type(o, &self.lang, &self.lang).to_string(),
-            structures_filter: seized_core::topology::is_structure_routing_point(o)
-                .then(|| seized_core::topology_structures::filter_of(o)),
-            harness: seized_core::harness::definition_kind(o)
-                .map(|k| (k, o.text(k.name_key()).to_string())),
-            pattern: seized_core::topology::is_topology_function(o).then(|| PatternEdit {
-                local: seized_core::topology::local_pattern(o).is_some(),
-                rows: seized_core::topology::pattern(&s.doc, o, &self.completion()),
-            }),
+            topology: crate::topology_tabs::TopologyEdit::of(self, o),
+            harness: crate::harness_nav::HarnessEdit::of(self, o),
             points3d: self.points_tab(o),
             configure: None,
             display: self.component_display(o),
@@ -707,81 +677,14 @@ impl AppState {
                 usize::from(seized_core::plc::CPU_NAMES),
             ));
         }
+        // CAB-047, CAB-054, CAB-059…CAB-061: the topology tabs.
+        changes.extend(d.topology.changes(self, o)?);
+        // CAB-075: a definition's name, engraving text and mounting site.
+        if let Some(h) = &d.harness {
+            changes.extend(h.changes(self, o)?);
+        }
         if let Some(t) = &d.points3d {
             changes.extend(self.point_table_changes(o, t)?);
-        }
-        // CAB-060: a topology function's local pattern, stored or removed.
-        if let Some(p) = &d.pattern {
-            use seized_core::topology as tp;
-            let rows: Vec<tp::PatternPoint> = p
-                .rows
-                .iter()
-                .filter(|(_, s)| *s != tp::Status::PartOnly)
-                .map(|(r, _)| r.clone())
-                .collect();
-            let stored = tp::local_pattern(o);
-            if p.local && stored.as_ref() != Some(&rows) {
-                changes.push(tp::set_local_pattern(d.id, Some(&rows)));
-            } else if !p.local && stored.is_some() {
-                changes.push(tp::set_local_pattern(d.id, None));
-            }
-        }
-        // CAB-075: a definition's harness or cable unit name.
-        if let Some((k, name)) = &d.harness
-            && o.text(k.name_key()) != name.trim()
-        {
-            changes.push(seized_core::command::Change::set(
-                d.id,
-                k.name_key(),
-                Value::Text(name.trim().to_string()),
-            ));
-        }
-        // CAB-061: a structure routing point's connected-structures filter.
-        if let Some(f) = &d.structures_filter
-            && seized_core::topology_structures::filter_of(o) != *f
-        {
-            changes.push(seized_core::topology_structures::set_filter(d.id, f));
-        }
-        // CAB-059: a routing path's or point's routing length; CAB-048: a path's type.
-        if role == Some(ReportRole::Topology) {
-            use seized_core::topology as tp;
-            let typed = d.routing_length.trim().replace(',', ".");
-            let length = if typed.is_empty() {
-                None
-            } else {
-                Some(
-                    typed
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|l| *l >= 0.0)
-                        .ok_or("The routing length is a length in mm")?,
-                )
-            };
-            if o.get(tp::LENGTH_KEY).and_then(Value::as_dec) != length {
-                changes.push(match length {
-                    Some(l) => {
-                        seized_core::command::Change::set(d.id, tp::LENGTH_KEY, Value::Dec(l))
-                    }
-                    None => seized_core::command::Change::SetProp {
-                        id: d.id,
-                        key: tp::LENGTH_KEY.into(),
-                        slot: 0,
-                        value: None,
-                    },
-                });
-            }
-            if tp::is_path(o) && tp::path_type(o, &self.lang, &self.lang) != d.path_type.trim() {
-                let mut ml = match o.get(tp::PATH_TYPE_KEY) {
-                    Some(Value::MlText(m)) => m.clone(),
-                    _ => MlText::new(),
-                };
-                ml.set(self.lang.clone(), d.path_type.trim());
-                changes.push(seized_core::command::Change::set(
-                    d.id,
-                    tp::PATH_TYPE_KEY,
-                    Value::MlText(ml),
-                ));
-            }
         }
         for (key, text) in &table {
             let Some(def) = reg.get(function::CLASS, key) else {
@@ -1010,6 +913,14 @@ impl AppState {
                 },
                 |doc| {
                     let mut derived = seized_core::adoption::refresh(doc, &before, &completion);
+                    // CAB-047: a partial routing path's arrow follows its direction.
+                    if edited
+                        .iter()
+                        .any(|k| k == seized_core::routing::DIRECTION_KEY)
+                    {
+                        derived
+                            .extend(seized_core::routing::turned_arrows(doc).unwrap_or_default());
+                    }
                     // PLC-010, PLC-013: a PLC point's data goes to its other representations.
                     if let Some(o) = doc.get(d.id) {
                         let edited: Vec<&str> = edited.iter().map(String::as_str).collect();
@@ -1031,268 +942,6 @@ impl AppState {
 
 /// The device tab (DEV-050): the device's DT, whose change renames every function of the
 /// device, and its main function's function text.
-/// The routing path / routing point tab (CAB-059): the routing length, empty for the one
-/// computed from the drawing and the page scale; a path's type (CAB-048).
-fn topology_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
-    use seized_core::topology as tp;
-    let o = state
-        .session()
-        .and_then(|s| s.doc.get(d.id).map(|o| (s, o)));
-    let path = o.is_some_and(|(_, o)| tp::is_path(o));
-    egui::Grid::new("component_topology")
-        .num_columns(2)
-        .show(ui, |ui| {
-            let l = ui.label(i.tr("Routing length (mm)"));
-            ui.text_edit_singleline(&mut d.routing_length)
-                .labelled_by(l.id);
-            ui.end_row();
-            if let Some((s, o)) = o.filter(|_| path) {
-                ui.label(i.tr("Routing length (automatic)"));
-                ui.label(
-                    tp::automatic_length(&s.doc, o)
-                        .map(|l| format!("{l:.1}"))
-                        .unwrap_or_default(),
-                );
-                ui.end_row();
-                let l = ui.label(i.tr("Routing path type"));
-                ui.text_edit_singleline(&mut d.path_type).labelled_by(l.id);
-                ui.end_row();
-                let end = |id: Option<ObjectId>| {
-                    id.and_then(|id| s.doc.get(id))
-                        .map(|e| device_tag::shown(&s.doc, e, &state.completion()))
-                        .unwrap_or_default()
-                };
-                let ends = tp::ends(o);
-                ui.label(i.tr("Source"));
-                ui.label(end(ends.map(|e| e.0)));
-                ui.end_row();
-                ui.label(i.tr("Target"));
-                ui.label(end(ends.map(|e| e.1)));
-                ui.end_row();
-            }
-        });
-}
-
-impl AppState {
-    /// "Update connection point pattern" (CAB-060): the part's pattern with the points of
-    /// the device's functions becomes the dialog's local pattern.
-    pub fn update_dialog_pattern(&self, d: &mut ComponentDialog) {
-        use seized_core::topology as tp;
-        let Some(s) = self.session() else {
-            return;
-        };
-        let Some(o) = s.doc.get(d.id) else {
-            return;
-        };
-        let rows = tp::updated_pattern(&s.doc, o, &self.completion());
-        d.pattern = Some(PatternEdit {
-            local: true,
-            rows: rows
-                .into_iter()
-                .map(|r| (r, tp::Status::Unchanged))
-                .collect(),
-        });
-    }
-}
-
-/// The connection point pattern tab (CAB-060): local or the part's; a local pattern's rows
-/// are edited, with their status against the part's.
-fn pattern_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
-    use seized_core::topology::Status;
-    let mut update = false;
-    ui.horizontal(|ui| {
-        if let Some(p) = d.pattern.as_mut() {
-            ui.checkbox(&mut p.local, i.tr("Local connection point pattern"));
-        }
-        update = ui.button(i.tr("Update connection point pattern")).clicked();
-    });
-    if update {
-        state.update_dialog_pattern(d);
-    }
-    let Some(p) = d.pattern.as_mut() else {
-        return;
-    };
-    let local = p.local;
-    let mut remove = None;
-    egui::ScrollArea::both()
-        .vscroll(crate::multi_user_ui::scrolls(ui))
-        .show(ui, |ui| {
-            egui::Grid::new("component_pattern")
-                .striped(true)
-                .num_columns(10)
-                .show(ui, |ui| {
-                    for h in [
-                        "Status",
-                        "Connection point designation",
-                        "Plug designation",
-                        "Level",
-                        "Internal / external index",
-                        "X",
-                        "Y",
-                        "Z",
-                        "Additional length",
-                        "",
-                    ] {
-                        ui.strong(i.tr(h));
-                    }
-                    ui.end_row();
-                    for (k, (row, status)) in p.rows.iter_mut().enumerate() {
-                        ui.label(i.tr(match status {
-                            Status::Unchanged => "As the part",
-                            Status::PartOnly => "On the part only",
-                            Status::FunctionOnly => "On the function only",
-                        }));
-                        ui.add_enabled_ui(local, |ui| {
-                            ui.text_edit_singleline(&mut row.designation);
-                        });
-                        ui.add_enabled_ui(local, |ui| {
-                            ui.text_edit_singleline(&mut row.plug);
-                        });
-                        ui.add_enabled(local, egui::DragValue::new(&mut row.level));
-                        ui.add_enabled(local, egui::DragValue::new(&mut row.index));
-                        for v in [&mut row.x, &mut row.y, &mut row.z, &mut row.extra] {
-                            ui.add_enabled(local, egui::DragValue::new(v).speed(1.0));
-                        }
-                        if ui
-                            .add_enabled(local, egui::Button::new(i.tr("Remove")))
-                            .clicked()
-                        {
-                            remove = Some(k);
-                        }
-                        ui.end_row();
-                    }
-                });
-        });
-    if let Some(k) = remove {
-        p.rows.remove(k);
-    }
-    if local && ui.button(i.tr("Add point")).clicked() {
-        p.rows.push((Default::default(), Status::FunctionOnly));
-    }
-}
-
-/// CAB-075: the Wire harness / Cable unit tab: the name, offered from the names in use.
-fn harness_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
-    let Some((kind, name)) = d.harness.as_mut() else {
-        return;
-    };
-    let used: Vec<String> = state
-        .session()
-        .map(|s| {
-            seized_core::harness::harnesses(&s.doc)
-                .into_iter()
-                .filter(|h| h.kind == *kind && !h.name.is_empty())
-                .map(|h| h.name)
-                .collect()
-        })
-        .unwrap_or_default();
-    ui.horizontal(|ui| {
-        ui.label(i.tr(match kind {
-            seized_core::harness::Kind::Harness => "Wire harness name",
-            seized_core::harness::Kind::CableUnit => "Cable unit name",
-        }));
-        ui.text_edit_singleline(name);
-        egui::ComboBox::from_id_salt("harness_names")
-            .selected_text("")
-            .show_ui(ui, |ui| {
-                for n in used {
-                    if ui.selectable_label(false, &n).clicked() {
-                        *name = n;
-                    }
-                }
-            });
-    });
-}
-
-/// CAB-061: the connected-structures filter: criteria AND-combined, each active or not,
-/// negated or not, a property, an operator and a value.
-fn structures_filter_ui(ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
-    use seized_core::filter::{Criterion, Operator, Row};
-    let Some(f) = d.structures_filter.as_mut() else {
-        return;
-    };
-    ui.strong(i.tr("Connected structures"));
-    let mut remove = None;
-    egui::Grid::new("structures_filter")
-        .striped(true)
-        .show(ui, |ui| {
-            for h in ["Active", "Negated", "Criterion", "Operator", "Value"] {
-                ui.strong(i.tr(h));
-            }
-            ui.end_row();
-            for (k, row) in f.rows.iter_mut().enumerate() {
-                let Row::Criterion(c) = row else { continue };
-                ui.checkbox(&mut c.active, "");
-                ui.checkbox(&mut c.negated, "");
-                ui.text_edit_singleline(&mut c.key);
-                egui::ComboBox::from_id_salt(("structures_op", k))
-                    .selected_text(format!("{:?}", c.op))
-                    .show_ui(ui, |ui| {
-                        for op in Operator::ALL {
-                            ui.selectable_value(&mut c.op, op, format!("{op:?}"));
-                        }
-                    });
-                ui.text_edit_singleline(&mut c.value);
-                if ui.button(i.tr("Remove")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
-        });
-    if let Some(k) = remove {
-        f.rows.remove(k);
-    }
-    if ui.button(i.tr("Add criterion")).clicked() {
-        f.rows.push(Row::Criterion(Criterion::new(
-            seized_core::identifier::Block::LocationDesignation.key(),
-            Operator::Equal,
-            "",
-        )));
-    }
-    ui.separator();
-}
-
-/// A structure routing point's connected structures (CAB-042): its structure and the
-/// topology functions of that structure.
-fn connected_structures_tab(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &mut ComponentDialog,
-) {
-    structures_filter_ui(ui, i, d);
-    use seized_core::identifier::{Block, DEVICE_BLOCKS};
-    let Some(s) = state.session() else {
-        return;
-    };
-    let Some(o) = s.doc.get(d.id) else {
-        return;
-    };
-    let structure = |f: &seized_core::object::Object| -> Vec<String> {
-        DEVICE_BLOCKS
-            .iter()
-            .filter(|b| **b != Block::Device)
-            .map(|b| Function(f).block(*b).to_string())
-            .collect()
-    };
-    let mine = structure(o);
-    let c = state.completion();
-    let functions: Vec<String> = s
-        .doc
-        .of_class(function::CLASS)
-        .filter(|f| f.id != o.id && seized_core::topology::is_topology_function(f))
-        .filter(|f| structure(f) == mine)
-        .map(|f| device_tag::shown(&s.doc, f, &c))
-        .collect();
-    ui.label(i.tr("Topology functions of this structure"));
-    if functions.is_empty() {
-        ui.weak(i.tr("None"));
-    }
-    for f in functions {
-        ui.label(f);
-    }
-}
-
 fn device_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
     let main = state.session().and_then(|s| {
         let o = s.doc.get(d.id)?;
@@ -2426,7 +2075,7 @@ pub fn dialog_ui(
             }
             Some(ReportRole::Harness) => {
                 use seized_core::format::Choice;
-                let title = d.harness.as_ref().map_or("Wire harness", |(k, _)| k.name());
+                let title = d.harness.as_ref().map_or("Wire harness", |h| h.kind.name());
                 ui.selectable_value(&mut d.tab, Tab::Harness, i.tr(title));
             }
             Some(ReportRole::TerminalStrip) => {
@@ -2467,7 +2116,7 @@ pub fn dialog_ui(
         if d.parts.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Parts, i.tr("Parts"));
         }
-        if d.pattern.is_some() {
+        if d.topology.pattern.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Pattern, i.tr("Connection point pattern"));
         }
         if d.points3d.is_some() {
@@ -2491,10 +2140,12 @@ pub fn dialog_ui(
         }
         Tab::Shield => crate::cable_ui::shield_tab(ui, i, d),
         Tab::PlcStructure => crate::plc_ui::structure_tab(ui, i, d),
-        Tab::Topology => topology_tab(state, ui, i, d),
-        Tab::ConnectedStructures => connected_structures_tab(state, ui, i, d),
-        Tab::Harness => harness_tab(state, ui, i, d),
-        Tab::Pattern => pattern_tab(state, ui, i, d),
+        Tab::Topology => crate::topology_tabs::topology_tab(state, ui, i, d.id, &mut d.topology),
+        Tab::ConnectedStructures => {
+            crate::topology_tabs::connected_structures_tab(state, ui, i, d.id, &mut d.topology)
+        }
+        Tab::Harness => crate::harness_nav::harness_tab(state, ui, i, d),
+        Tab::Pattern => crate::topology_tabs::pattern_tab(state, ui, i, d.id, &mut d.topology),
         Tab::Points3d => {
             if let Some(t) = d.points3d.as_mut() {
                 crate::connection_points3d_ui::tab_ui(state, ui, i, d.id, t);

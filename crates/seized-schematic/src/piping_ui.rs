@@ -52,8 +52,8 @@ impl AppState {
             .filter(|o| piping::is(o))
             .ok_or("Select a piping definition point")?;
         self.highlight = Some(crate::potential_ui::Highlight {
-            signal: true,
-            key: piping::PDP_KEY,
+            tracked: crate::potential_ui::Tracked::Signal,
+            marked: crate::potential_ui::Marked::By(piping::PDP_KEY),
             name: pdp.to_string(),
         });
         self.start_tool(Tool::EditPipingRoute { pdp });
@@ -91,8 +91,8 @@ impl AppState {
         self.update_pipings(&label)?;
         // The highlight follows the piping as it is now.
         self.highlight = Some(crate::potential_ui::Highlight {
-            signal: true,
-            key: piping::PDP_KEY,
+            tracked: crate::potential_ui::Tracked::Signal,
+            marked: crate::potential_ui::Marked::By(piping::PDP_KEY),
             name: pdp.to_string(),
         });
         Ok(())

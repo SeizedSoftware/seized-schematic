@@ -44,15 +44,33 @@ impl AppState {
                 self.after_topology_insert(id);
                 Ok(())
             }
+            Tool::PartialPath { up } => {
+                let doc = &self.session().ok_or("no project is open")?.doc;
+                let at = end_position(doc, page, p, tol).unwrap_or(p);
+                let (id, changes) = seized_core::routing::next_partial_path(doc, page, at, up, &c)?;
+                let label = self.i18n.tr("Insert partial routing path").to_string();
+                self.commit_on_page(page, label, changes)?;
+                self.tools.on_page(page);
+                self.after_topology_insert(id);
+                Ok(())
+            }
             Tool::TopologyFunction { queue } => {
                 let Some(source) = queue.first().copied() else {
                     self.tools.cancel();
                     return Ok(());
                 };
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let (id, changes) = tp::new_topology_function(doc, page, source, p, &c)?;
+                let own = doc.get(source).is_some_and(|o| {
+                    tp::nav_kind(o).is_some() && !seized_core::function::Function(o).is_placed(doc)
+                });
+                let (id, changes) = if own {
+                    (source, tp::place(doc, source, page, p)?)
+                } else {
+                    tp::new_topology_function(doc, page, source, p, &c)?
+                };
                 let label = self.i18n.tr("Insert topology function").to_string();
-                self.commit_on_page(page, label, changes)?;
+                // The symbol reference is Seized Schematic's to write.
+                self.commit_on_page_with(page, label, Vec::new(), changes)?;
                 self.tools.on_page(page);
                 if let Tool::TopologyFunction { queue } = &mut self.tools.active {
                     queue.remove(0);
@@ -63,20 +81,13 @@ impl AppState {
                 self.after_topology_insert(id);
                 Ok(())
             }
-            Tool::RoutingPath { points } => {
+            Tool::RoutingPath { points, .. } => {
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 // The ends snap to the end object under the click.
-                let end = tp::end_at(doc, page, p, tol).and_then(|id| {
-                    doc.get(id)
-                        .and_then(seized_core::graphics::shape_of)
-                        .and_then(|s| match s {
-                            seized_geom::Shape::Point { at } => Some(*at),
-                            _ => None,
-                        })
-                });
+                let end = end_position(doc, page, p, tol);
                 let at = end.unwrap_or(p);
                 self.tools.on_page(page);
-                if let Tool::RoutingPath { points } = &mut self.tools.active {
+                if let Tool::RoutingPath { points, .. } = &mut self.tools.active {
                     points.push(at);
                 }
                 // An end object after the start ends the path.
@@ -92,18 +103,38 @@ impl AppState {
     /// Completes the routing path being drawn on `page` (CAB-041, CAB-053): refused unless
     /// both ends lie on end objects, the points kept to finish it otherwise.
     pub fn complete_routing_path(&mut self, page: ObjectId) -> Result<(), String> {
-        let Tool::RoutingPath { points } = self.tools.active.clone() else {
+        let Tool::RoutingPath { points, existing } = self.tools.active.clone() else {
             return Ok(());
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let (id, changes) = tp::new_path(doc, page, &points, &[], &self.completion())?;
+        let c = self.completion();
+        let (id, changes) = match existing {
+            Some(id) => (id, tp::place_path(doc, id, page, &points, &c)?),
+            None => tp::new_path(doc, page, &points, &[], &c)?,
+        };
         let label = self.i18n.tr("Insert routing path").to_string();
         self.commit_on_page(page, label, changes)?;
-        if let Tool::RoutingPath { points } = &mut self.tools.active {
+        if existing.is_some() {
+            self.tools.cancel();
+        } else if let Tool::RoutingPath { points, .. } = &mut self.tools.active {
             points.clear();
         }
         self.after_topology_insert(id);
         Ok(())
+    }
+}
+
+/// Where the end object within `tol` of `p` is, for a click to snap to.
+fn end_position(
+    doc: &seized_core::object::Document,
+    page: ObjectId,
+    p: Point,
+    tol: f64,
+) -> Option<Point> {
+    let end = tp::end_at(doc, page, p, tol)?;
+    match seized_core::graphics::shape_of(doc.get(end)?)? {
+        seized_geom::Shape::Point { at } => Some(*at),
+        _ => None,
     }
 }
 
@@ -124,6 +155,104 @@ impl AppState {
         }
         self.open_page(page);
         self.start_tool(Tool::TopologyFunction { queue: ids });
+    }
+
+    /// A device of part `number` inserted on the topology page in focus (CAB-044): through
+    /// the variant of its macro drawn for the topology, when it has one, else generated
+    /// with its topology function on the cursor.
+    pub fn insert_topology_device(&mut self, number: &str, variant: &str) -> Result<(), String> {
+        let code = seized_core::function::Representation::Topology.code();
+        if let Some((file, _)) = self.part_macro(number, variant)
+            && file.is_file()
+            && let Some(v) = seized_store::macro_file::variants(&file)?
+                .into_iter()
+                .find(|v| v.representation == Some(code))
+        {
+            return self.insert_part_macro(&file, Some(v.letter), number, variant);
+        }
+        let functions = self.generate_device(number, variant, &[], true)?;
+        let main = *functions.first().ok_or("The device has no functions")?;
+        self.start_tool(Tool::TopologyFunction { queue: vec![main] });
+        Ok(())
+    }
+
+    /// The unplaced topology function of multi-line function `main` (CAB-058).
+    pub fn new_unplaced_target(&mut self, main: ObjectId) -> Result<(), String> {
+        let p = self.project.as_ref().ok_or("no project is open")?;
+        let (_, changes) =
+            tp::new_unplaced_topology_function(&p.session.doc, p.root, main, &self.completion())?;
+        self.topology_step("Insert topology function", changes)
+    }
+
+    /// Backspace in the routing path command before its first point (CAB-047): the partial
+    /// routing path upwards, then downwards, then the path again.
+    pub fn next_path_kind(&mut self) -> bool {
+        let next = match &self.tools.active {
+            Tool::RoutingPath {
+                points,
+                existing: None,
+            } if points.is_empty() => Tool::PartialPath { up: true },
+            Tool::PartialPath { up: true } => Tool::PartialPath { up: false },
+            Tool::PartialPath { up: false } => Tool::RoutingPath {
+                points: Vec::new(),
+                existing: None,
+            },
+            _ => return false,
+        };
+        self.start_tool(next);
+        true
+    }
+
+    /// Place > topology (CAB-058, CAB-063): the unplaced ones of `ids` on the topology page
+    /// in focus, points and functions one per click, a single path by drawing it.
+    pub fn place_topology(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let unplaced: Vec<ObjectId> = ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                doc.get(*id)
+                    .is_some_and(|o| !seized_core::function::Function(o).is_placed(doc))
+            })
+            .collect();
+        let (paths, points): (Vec<ObjectId>, Vec<ObjectId>) = unplaced
+            .into_iter()
+            .partition(|id| doc.get(*id).is_some_and(tp::is_path));
+        if points.is_empty() && paths.is_empty() {
+            return Err("Select unplaced topology objects".into());
+        }
+        if !self.on_topology_page() {
+            return Err("Open the topology page to place them on".into());
+        }
+        // Generated paths follow the functions they join.
+        self.start_tool(match (points.is_empty(), paths.first()) {
+            (true, Some(path)) => Tool::RoutingPath {
+                points: Vec::new(),
+                existing: Some(*path),
+            },
+            _ => Tool::TopologyFunction { queue: points },
+        });
+        Ok(())
+    }
+
+    /// Place > automatic (CAB-055, CAB-063): what was generated for structure routing point
+    /// `point`, beside it.
+    pub fn place_topology_automatically(&mut self, point: ObjectId) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let page = doc.get(point).and_then(|o| o.parent);
+        let changes =
+            seized_core::topology_structures::place_automatically(doc, point, &self.completion())?;
+        if changes.is_empty() {
+            return Err("There is nothing to place".into());
+        }
+        let label = self.i18n.tr("Place topology functions").to_string();
+        // The symbol references are Seized Schematic's to write.
+        self.commit_on_page_with(
+            page.ok_or("Place the structure routing point first")?,
+            label,
+            Vec::new(),
+            changes,
+        )
     }
 }
 
@@ -167,7 +296,22 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             "insert.routing_path",
             "Routing path",
             "Draw a routing path from a routing point or topology function to another; Space completes it",
-            Tool::RoutingPath { points: Vec::new() },
+            Tool::RoutingPath {
+                points: Vec::new(),
+                existing: None,
+            },
+        ),
+        (
+            "insert.partial_routing_path_up",
+            "Partial routing path upwards",
+            "Continue the network on another level: place the path up on a routing point",
+            Tool::PartialPath { up: true },
+        ),
+        (
+            "insert.partial_routing_path_down",
+            "Partial routing path downwards",
+            "Continue the network on another level: place the path down on a routing point",
+            Tool::PartialPath { up: false },
         ),
     ] {
         r.register(
@@ -316,8 +460,8 @@ mod tests {
             let Some(crate::state::Dialog::Component(mut d)) = s.dialog.take() else {
                 panic!("the dialog")
             };
-            d.path_type = kind.into();
-            d.routing_length = if kind == "duct" {
+            d.topology.path_type = kind.into();
+            d.topology.routing_length = if kind == "duct" {
                 "3000".into()
             } else {
                 String::new()
@@ -325,8 +469,8 @@ mod tests {
             s.apply_component(&d).unwrap();
         }
         let doc = &s.session().unwrap().doc;
-        assert_eq!(tp::length(doc, doc.get(paths[0]).unwrap()), Some(3000.0));
-        assert_eq!(tp::length(doc, doc.get(paths[1]).unwrap()), Some(100.0));
+        assert_eq!(tp::length(doc.get(paths[0]).unwrap()), Some(3000.0));
+        assert_eq!(tp::length(doc.get(paths[1]).unwrap()), Some(100.0));
         let mut wire = seized_core::object::Object::new(seized_core::connection::CLASS);
         wire.parent = Some(page);
         let w = wire.id;
@@ -404,12 +548,13 @@ mod tests {
             panic!("the dialog")
         };
         let p = d
+            .topology
             .pattern
             .as_ref()
             .expect("a topology function has the pattern tab");
         assert!(!p.local);
-        s.update_dialog_pattern(&mut d);
-        let p = d.pattern.as_mut().unwrap();
+        s.update_pattern(tid, d.topology.pattern.as_mut().unwrap());
+        let p = d.topology.pattern.as_mut().unwrap();
         assert!(p.local && !p.rows.is_empty());
         p.rows[0].0.x = 12.0;
         let first = p.rows[0].0.designation.clone();
@@ -417,9 +562,11 @@ mod tests {
         let doc = &s.session().unwrap().doc;
         let o = doc.get(tid).unwrap();
         assert!(tp::local_pattern(o).is_some());
-        assert_eq!(
-            tp::point_position(doc, o, &first, &s.completion()),
-            [12.0, 0.0, 0.0]
-        );
+        let rows = tp::pattern(doc, o, &s.completion());
+        let wanted = tp::Wanted {
+            designation: first,
+            ..Default::default()
+        };
+        assert_eq!(wanted.find(&rows).map(|p| p.x), Some(12.0));
     }
 }
