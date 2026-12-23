@@ -17,8 +17,6 @@ use crate::value::Value;
 pub const FILTER_KEY: &str = "topology_connected_structures_filter";
 /// The structure routing point an unplaced topology function or path was generated for.
 pub const GENERATED_FOR_KEY: &str = "topology_generated_for";
-/// Marks an automatically generated path (fill capacities leave it out).
-pub const AUTOMATIC_PATH_KEY: &str = "topology_automatically_generated_routing_path";
 
 /// The identification structure of `o`: its non-device identifier blocks.
 pub fn structure_of(o: &Object) -> Vec<(Block, String)> {
@@ -72,10 +70,8 @@ pub fn generated(doc: &Document, srp: ObjectId) -> Vec<(&Object, Option<&Object>
         .collect()
 }
 
-/// The main functions of `srp`'s structure without a topology function (CAB-063: "main
-/// functions without topology"), by DT.
-pub fn candidates<'a>(doc: &'a Document, srp: &Object, c: &Completion) -> Vec<&'a Object> {
-    let structure = structure_of(srp);
+/// The project's main functions without a topology function (CAB-063), by DT.
+pub fn without_topology<'a>(doc: &'a Document, c: &Completion) -> Vec<&'a Object> {
     let with_topology: std::collections::BTreeSet<String> = doc
         .of_class(function::CLASS)
         .filter(|o| tp::is_topology_function(o))
@@ -83,12 +79,21 @@ pub fn candidates<'a>(doc: &'a Document, srp: &Object, c: &Completion) -> Vec<&'
         .collect();
     let mut v: Vec<(String, &Object)> = doc
         .of_class(function::CLASS)
-        .filter(|o| is_candidate(o) && structure_of(o) == structure)
+        .filter(|o| is_candidate(o))
         .filter(|o| !with_topology.contains(&Function(o).device_key(c)))
         .map(|o| (crate::device_tag::shown(doc, o, c), o))
         .collect();
     v.sort_by(|a, b| crate::page::NaturalKey::new(&a.0).cmp(&crate::page::NaturalKey::new(&b.0)));
     v.into_iter().map(|(_, o)| o).collect()
+}
+
+/// Those of `srp`'s structure, which the automatic procedure takes (CAB-055).
+pub fn candidates<'a>(doc: &'a Document, srp: &Object, c: &Completion) -> Vec<&'a Object> {
+    let structure = structure_of(srp);
+    without_topology(doc, c)
+        .into_iter()
+        .filter(|o| structure_of(o) == structure)
+        .collect()
 }
 
 /// Whether function `f` of structure routing point `srp`'s structure passes the filters of
@@ -130,16 +135,8 @@ pub fn generate(
     let mark = Value::Text(srp.to_string());
     let mut out = Vec::new();
     for id in functions {
-        let f = doc.get(*id).ok_or("the function no longer exists")?;
-        let definition = tp::topology_definition(f);
-        let tag = crate::device_tag::blocks_of(f);
-        let (t, mut ch) = function::create(doc, root, &definition, &tag, c)?;
+        let (t, mut ch) = tp::new_unplaced_topology_function(doc, root, *id, c)?;
         if let Some(Change::Insert(o)) = ch.first_mut() {
-            o.props.insert_raw(
-                function::REPRESENTATION_KEY,
-                0,
-                Value::Int(Representation::Topology.code()),
-            );
             o.props.insert_raw(GENERATED_FOR_KEY, 0, mark.clone());
         }
         out.extend(ch);
@@ -154,7 +151,7 @@ pub fn generate(
                 (tp::SOURCE_KEY, Value::Text(t.to_string())),
                 (tp::TARGET_KEY, Value::Text(srp.to_string())),
                 (tp::LENGTH_KEY, Value::Dec(0.0)),
-                (AUTOMATIC_PATH_KEY, Value::Bool(true)),
+                (tp::AUTOMATIC_PATH_KEY, Value::Bool(true)),
                 (GENERATED_FOR_KEY, mark.clone()),
             ] {
                 o.props.insert_raw(k, 0, v);
@@ -198,6 +195,61 @@ pub fn set_connected(
     Ok(out)
 }
 
+/// The unplaced topology functions generated for structure routing point `srp`, in the
+/// order they are placed (CAB-063).
+pub fn unplaced(doc: &Document, srp: ObjectId, c: &Completion) -> Vec<ObjectId> {
+    let mut v: Vec<(String, ObjectId)> = generated(doc, srp)
+        .into_iter()
+        .filter(|(t, _)| !Function(t).is_placed(doc))
+        .map(|(t, _)| (crate::device_tag::shown(doc, t, c), t.id))
+        .collect();
+    v.sort_by(|a, b| crate::page::NaturalKey::new(&a.0).cmp(&crate::page::NaturalKey::new(&b.0)));
+    v.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Place > automatic (CAB-055, CAB-063): the unplaced functions generated for placed
+/// structure routing point `srp` in columns of ten to its right, each joined to it.
+pub fn place_automatically(
+    doc: &Document,
+    srp: ObjectId,
+    c: &Completion,
+) -> Result<Vec<Change>, String> {
+    let point = doc
+        .get(srp)
+        .ok_or("the structure routing point no longer exists")?;
+    let (Some(page), Some(at)) = (
+        point.parent.filter(|_| Function(point).is_placed(doc)),
+        tp::anchor(point),
+    ) else {
+        return Err("Place the structure routing point first".into());
+    };
+    // As far apart on paper at every scale, like the symbols.
+    let scale = doc
+        .get(page)
+        .map_or(1.0, |p| crate::page::PageRef(p).scale());
+    // Rows already taken by an earlier run are left out.
+    let taken = |p: seized_geom::Point| {
+        doc.children(page)
+            .filter_map(tp::anchor)
+            .any(|q| q.distance(p) < 1.0)
+    };
+    let mut places = (0..).map(|k| {
+        let (column, row) = (k / 10, k % 10);
+        at + seized_geom::Point::new(
+            20.0 * scale * f64::from(column + 1),
+            -15.0 * scale * f64::from(row),
+        )
+    });
+    let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
+    let mut out = Vec::new();
+    for id in unplaced(doc, srp, c) {
+        let to = places.find(|p| !taken(*p)).expect("the places have no end");
+        out.extend(tp::place_showing(doc, id, page, to, &mut symbols)?);
+    }
+    out.extend(symbols.library_changes(doc)?);
+    Ok(out)
+}
+
 /// CAB-055 automatic: at each of `points` (every structure routing point when empty), the
 /// candidates passing the connected points' filters generated.
 pub fn generate_automatic(
@@ -227,9 +279,7 @@ pub fn generate_automatic(
             .map(|f| f.id)
             .collect();
         let ch = generate(&scratch, srp, &chosen, c)?;
-        for change in &ch {
-            crate::compress::apply_to(&mut scratch, change);
-        }
+        crate::compress::apply_all(&mut scratch, &ch);
         out.extend(ch);
     }
     Ok(out)
@@ -325,6 +375,21 @@ mod tests {
             generate_automatic(&n.s.doc, &[], &n.c, &fmt())
                 .unwrap()
                 .is_empty()
+        );
+        // Place > automatic puts the function beside its point, its path a line between
+        // them; nothing is left to place.
+        let ch = place_automatically(&n.s.doc, a, &n.c).unwrap();
+        n.commit(ch);
+        assert!(unplaced(&n.s.doc, a, &n.c).is_empty());
+        let (t, path) = generated(&n.s.doc, a)[0];
+        assert_eq!(t.parent, Some(page));
+        assert_eq!(
+            crate::graphics::shape_of(path.unwrap()),
+            Some(&seized_geom::Shape::Polyline {
+                points: vec![pt(20.0, 0.0), pt(0.0, 0.0)],
+                closed: false,
+                bulges: Vec::new()
+            })
         );
         // The dialog's OK with nothing connected removes them.
         let ch = set_connected(&n.s.doc, a, &[], &n.c).unwrap();

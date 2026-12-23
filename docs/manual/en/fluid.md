@@ -58,18 +58,21 @@ The basic project `Hydraulics` shows all this: device tags after ISO 1219-2, a p
 **Settings…** opens the hose line configurator. It holds manufacturers, hose types, fittings and which of them go together. **Format type code** says how the type code is built from the data.
 
 <a id="topology"></a>
-<!-- help: panel:Topology; Generate topology functions; Change route; #path_contents_window; Order lengths -->
+<!-- help: panel:Topology; Generate topology functions; Change route; #path_contents_window; Order lengths; Connection filter -->
 ### Route cables through the plant
 
 1. Create a page of the type **Topology**, with a plan of the building in the background if you have one.
 2. Place {cmd:insert.routing_point} at corners and branches, and connect them with {cmd:insert.routing_path}. Enter the length of each path.
-3. Select devices in the device navigator and place them with {cmd:insert.topology_function}.
-4. {cmd:topology.route} finds the shortest way for each connection and stores path and length.
+3. Select devices in the device navigator and place them with {cmd:insert.topology_function}. Each gets a symbol made for the scale of the page.
+4. {cmd:topology.route} finds the shortest way for each selected connection, or for all when none is selected, and stores path and length. Routed connections are drawn along their paths, the others as direct lines.
+5. For another floor, place {cmd:insert.partial_routing_path_up} on a routing point, then {cmd:insert.partial_routing_path_down} on the point of the other floor. The two belong together, and cables pass from one to the other.
 
 * {cmd:data.topology_navigator} lists paths, points and targets. **Cables / connections…** shows what lies in a path.
-* {cmd:topology.change_route} moves cables to another path.
-* {cmd:insert.structure_routing_point} places a point that stands for a whole location, for example a cabinet. **Generate topology functions…** in its context menu in the navigator joins the devices of that location to it.
-* **Order lengths…** adds up what you must order, in the lengths the supplier delivers.
+* {cmd:topology.change_route} moves cables to another path. With the mouse, drag the middle of a path onto another path.
+* **Connection filter…** in the context menu of a path chooses which connections may use it. The project settings hold the list of values. **Connection filter off** lets all pass without losing the choice.
+* {cmd:insert.structure_routing_point} places a point that stands for a whole location, for example a cabinet. **Generate topology functions…** in its context menu in the navigator joins the devices of that location to it. With **Place the generated functions automatically** they are put in columns beside the point.
+* To place a topology symbol before you know the device, load the library made for the page's scale with {cmd:master.symbol_libraries}: `Topology_1`, `Topology_20`, `Topology_50` or `Topology_100`. The insert center then offers its symbols. A cable line drawn on a topology page is a topology cable.
+* **Order lengths…** adds up what you must order, in the lengths the supplier delivers. A summarized parts list can show the same quantities.
 
 <a id="single-line"></a>
 ### Work with single-line schematics

@@ -741,7 +741,7 @@ impl AppState {
             ),
             "UniteNetPoints" => (
                 "Unite net definition points",
-                tidy::unite_net_points(&s.doc, options),
+                tidy::unite_net_points(&s.doc),
             ),
             _ => (
                 "Remove superfluous net definition points",
