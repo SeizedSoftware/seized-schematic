@@ -148,9 +148,9 @@ pub enum Tool {
         /// the insert commands, which open the properties instead.
         data: Vec<(String, seized_core::value::Value)>,
     },
-    /// Potential or signal tracking: a click picks the connection whose potential or signal
+    /// Potential, signal or net tracking: a click picks the connection whose potential or signal
     /// is highlighted (CON-050).
-    TrackPotential { signal: bool },
+    Track(crate::potential_ui::Tracked),
     /// Net definition points on lines, one per click (CON-047, ADR-0112).
     PlaceNetPoint,
     /// Function `function` placed functionally, one per click (GED-089, ADR-0116).
@@ -223,8 +223,15 @@ pub enum Tool {
     RoutingPoint { structure: bool },
     /// A routing path through the points clicked (CAB-053): it starts and ends on an end
     /// object; clicking one after the start ends it, as does Space.
-    RoutingPath { points: Vec<Point> },
-    /// Topology functions of the functions queued, one per click (CAB-044).
+    RoutingPath {
+        points: Vec<Point>,
+        /// The unplaced path drawn, instead of a new one (CAB-058).
+        existing: Option<ObjectId>,
+    },
+    /// Partial routing paths on routing points, running up or down (CAB-047).
+    PartialPath { up: bool },
+    /// The topology functions of the functions queued, or the unplaced topology functions
+    /// and routing points queued themselves, one per click (CAB-044, CAB-063).
     TopologyFunction { queue: Vec<ObjectId> },
     /// A device, PLC or structure box, drawn as a rectangle from two corners (EDT-024,
     /// EDT-029, PLC-011); its properties follow. With `existing`, that unplaced box is
@@ -302,10 +309,24 @@ pub enum BoxKind {
     PrePlanningObject,
     /// MFG-037: a drilling pattern frame, in macro projects.
     DrillingFrame,
+    /// CAB-071: a wire harness or cable unit definition.
+    Harness(seized_core::harness::Kind),
 }
 
 impl BoxKind {
+    /// The kind unplaced function `o` is drawn as; none for one placed as a symbol.
+    pub fn of(o: &seized_core::object::Object) -> Option<BoxKind> {
+        if seized_core::plc::is_box(o) {
+            Some(BoxKind::Plc)
+        } else if seized_core::boxes::is_device_box(o) {
+            Some(BoxKind::Device)
+        } else {
+            seized_core::harness::definition_kind(o).map(BoxKind::Harness)
+        }
+    }
+
     pub fn label(self) -> &'static str {
+        use seized_core::harness::Kind;
         match self {
             BoxKind::Device => "Device box",
             BoxKind::Plc => "PLC box",
@@ -316,6 +337,8 @@ impl BoxKind {
             BoxKind::PrePlanningStructure => "Structure segment box",
             BoxKind::PrePlanningObject => "Planning object box",
             BoxKind::DrillingFrame => "Drilling pattern frame",
+            BoxKind::Harness(Kind::Harness) => "Wire harness definition",
+            BoxKind::Harness(Kind::CableUnit) => "Cable unit definition",
         }
     }
 
@@ -330,6 +353,7 @@ impl BoxKind {
             BoxKind::PrePlanningStructure => "Insert structure segment box",
             BoxKind::PrePlanningObject => "Insert planning object box",
             BoxKind::DrillingFrame => "Insert drilling pattern frame",
+            BoxKind::Harness(_) => "Insert wire harness definition",
         }
     }
 
@@ -338,6 +362,7 @@ impl BoxKind {
         match self {
             BoxKind::Device => Some(seized_core::boxes::DEVICE_BOX_KEY),
             BoxKind::Plc => Some(seized_core::plc::BOX_DEFINITION),
+            BoxKind::Harness(kind) => Some(kind.definition_key()),
             BoxKind::Structure
             | BoxKind::Macro
             | BoxKind::MountingPanel
@@ -541,8 +566,9 @@ impl Tool {
                 ..
             } => "Potential definition point",
             Tool::PlacePotentialPoint { .. } => "Potential connection point",
-            Tool::TrackPotential { signal: false } => "Potential tracking",
-            Tool::TrackPotential { signal: true } => "Signal tracking",
+            Tool::Track(crate::potential_ui::Tracked::Potential) => "Potential tracking",
+            Tool::Track(crate::potential_ui::Tracked::Signal) => "Signal tracking",
+            Tool::Track(crate::potential_ui::Tracked::Net) => "Net tracking",
             Tool::PlaceNetPoint => "Net definition point",
             Tool::PlaceFunctional { .. } => "Place functional",
             Tool::PlaceGrafcet(place) => place.label(),
@@ -558,6 +584,8 @@ impl Tool {
             Tool::RoutingPoint { structure: false } => "Routing point",
             Tool::RoutingPoint { structure: true } => "Structure routing point",
             Tool::RoutingPath { .. } => "Routing path",
+            Tool::PartialPath { up: true } => "Partial routing path upwards",
+            Tool::PartialPath { up: false } => "Partial routing path downwards",
             Tool::TopologyFunction { .. } => "Topology function",
             Tool::PlaceBox { kind, .. } => kind.label(),
             Tool::CutOff => "Cut off",
@@ -644,7 +672,10 @@ impl Tool {
             Tool::PlacePotentialPoint { .. } => {
                 "Place the potential connection point; Ctrl and mouse movement turn it"
             }
-            Tool::TrackPotential { .. } => "Click a connection to highlight its potential",
+            Tool::Track(crate::potential_ui::Tracked::Net) => {
+                "Click a connection line to highlight its net"
+            }
+            Tool::Track(_) => "Click a connection to highlight its potential",
             Tool::PlaceNetPoint => "Click a connection line of the net",
             Tool::PlaceFunctional { .. } => {
                 "Click the top left of a table row to place the function's property texts"
@@ -674,7 +705,8 @@ impl Tool {
             Tool::PlacePart { .. } => "Click where the part's handle goes on the mounting panel",
             Tool::RoutingPoint { .. } => "Click where the routing point goes",
             Tool::TopologyFunction { .. } => "Click where the topology function goes",
-            Tool::RoutingPath { points } if points.is_empty() => {
+            Tool::PartialPath { .. } => "Click the routing point the partial path starts at",
+            Tool::RoutingPath { points, .. } if points.is_empty() => {
                 "Click the routing point or topology function the path starts at"
             }
             Tool::RoutingPath { .. } => {
@@ -783,7 +815,7 @@ impl Tool {
             | Tool::PlaceInterruptionPoint { .. }
             | Tool::PlaceBundlePoint { .. }
             | Tool::PlacePotentialPoint { .. }
-            | Tool::TrackPotential { .. }
+            | Tool::Track(_)
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
             | Tool::PlaceGrafcet(_)
@@ -796,6 +828,7 @@ impl Tool {
             | Tool::AssignPart { .. }
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
+            | Tool::PartialPath { .. }
             | Tool::TopologyFunction { .. }
             | Tool::CutOff
             | Tool::SymbolPoint { .. }
@@ -803,7 +836,7 @@ impl Tool {
             | Tool::FormElement(_)
             | Tool::ChangeLength { .. } => None,
             Tool::Round { corner, .. } => *corner,
-            Tool::RoutingPath { points } | Tool::Contributed { points, .. } => {
+            Tool::RoutingPath { points, .. } | Tool::Contributed { points, .. } => {
                 points.last().copied()
             }
             Tool::Dimension(d) => d.points.last().copied(),
@@ -831,7 +864,7 @@ impl Tool {
             | Tool::PlaceInterruptionPoint { .. }
             | Tool::PlaceBundlePoint { .. }
             | Tool::PlacePotentialPoint { .. }
-            | Tool::TrackPotential { .. }
+            | Tool::Track(_)
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
             | Tool::PlaceSign { .. }
@@ -851,13 +884,16 @@ impl Tool {
             | Tool::AssignPart { .. }
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
+            | Tool::PartialPath { .. }
             | Tool::TopologyFunction { .. }
             | Tool::CutOff
             | Tool::SymbolPoint { .. }
             | Tool::SymbolProperty { .. }
             | Tool::FormElement(_) => false,
             Tool::ChangeLength { target } => target.is_some(),
-            Tool::RoutingPath { points } | Tool::Contributed { points, .. } => !points.is_empty(),
+            Tool::RoutingPath { points, .. } | Tool::Contributed { points, .. } => {
+                !points.is_empty()
+            }
             Tool::Round { corner, .. } => corner.is_some(),
             Tool::Dimension(d) => d.in_progress(),
             Tool::PlaceImage { first, .. } | Tool::PlaceQr { first, .. } => first.is_some(),
@@ -921,7 +957,11 @@ impl Tool {
             Tool::RoutingPoint { structure } => Tool::RoutingPoint {
                 structure: *structure,
             },
-            Tool::RoutingPath { .. } => Tool::RoutingPath { points: Vec::new() },
+            Tool::RoutingPath { existing, .. } => Tool::RoutingPath {
+                points: Vec::new(),
+                existing: *existing,
+            },
+            Tool::PartialPath { up } => Tool::PartialPath { up: *up },
             Tool::Contributed { interaction, .. } => Tool::Contributed {
                 interaction,
                 points: Vec::new(),
@@ -970,7 +1010,7 @@ impl Tool {
                 ctrl_travel: 0.0,
                 data: data.clone(),
             },
-            Tool::TrackPotential { signal } => Tool::TrackPotential { signal: *signal },
+            Tool::Track(tracked) => Tool::Track(*tracked),
             Tool::PlaceNetPoint => Tool::PlaceNetPoint,
             Tool::PlaceFunctional { .. } | Tool::PlaceSign { .. } => self.clone(),
             Tool::PlaceGrafcet(place) => Tool::PlaceGrafcet(place.fresh()),
@@ -1209,7 +1249,7 @@ impl Tool {
             | Tool::PlaceInterruptionPoint { .. }
             | Tool::PlaceBundlePoint { .. }
             | Tool::PlacePotentialPoint { .. }
-            | Tool::TrackPotential { .. }
+            | Tool::Track(_)
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
             | Tool::PlaceGrafcet(_)
@@ -1459,6 +1499,7 @@ impl Tool {
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
             | Tool::RoutingPath { .. }
+            | Tool::PartialPath { .. }
             | Tool::TopologyFunction { .. }
             | Tool::CutOff
             | Tool::ChangeLength { .. }
@@ -1686,7 +1727,10 @@ impl AppState {
         }
         if matches!(
             self.tools.active,
-            Tool::RoutingPoint { .. } | Tool::RoutingPath { .. } | Tool::TopologyFunction { .. }
+            Tool::RoutingPoint { .. }
+                | Tool::RoutingPath { .. }
+                | Tool::PartialPath { .. }
+                | Tool::TopologyFunction { .. }
         ) {
             return self.topology_pick(page, p, tol);
         }
