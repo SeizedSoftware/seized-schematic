@@ -9,6 +9,7 @@ pub mod basic_project;
 pub mod bld_store;
 pub mod config_model_store;
 pub mod data_source;
+pub mod definitions_store;
 pub mod device_list_xml;
 pub mod dictionary_exchange;
 pub mod dictionary_store;

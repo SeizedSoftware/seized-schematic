@@ -1144,8 +1144,15 @@ fn logic_edit(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut Inter
         return;
     };
     let f = seized_core::function::Function(&o);
-    let open =
-        crate::component_ui::logic_window(ctx, i, &mut e.logic, &f.default_logic(), &mut e.cells);
+    let open = crate::component_ui::logic_window(
+        ctx,
+        i,
+        &mut e.logic,
+        &f.default_logic(),
+        &mut e.cells,
+        &seized_core::point_logic::Field::ALL,
+        None,
+    );
     if open {
         d.logic = Some(e);
         return;
