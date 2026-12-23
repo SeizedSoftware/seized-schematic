@@ -13,12 +13,14 @@ use crate::connection::{self, ConnectionRepresentation};
 use crate::connection_data as cd;
 use crate::device_tag::Completion;
 use crate::function::Function;
+use crate::network_entry3d as entry3d;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
 use crate::routing;
-use crate::routing3d::{self as r3, Network};
+use crate::routing3d::{self as r3, Edge, Entry, Network, RoutingDirection};
 use crate::topology as tp;
 use crate::value::Value;
+use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 /// The layout space a routing connection was routed in.
@@ -39,6 +41,12 @@ pub const DIRECTION_KEY: &str = "routing3d_direction";
 /// The global extra length (RTE-028): absolute (mm) and percent of each length.
 pub const EXTRA_ABSOLUTE_SETTING: &str = "project.routing3d.extra_length";
 pub const EXTRA_PERCENT_SETTING: &str = "project.routing3d.extra_percent";
+/// Perpendicular bends take the minimum bending radius of the connection's part off its
+/// length (RTE-027).
+pub const BENDING_RADIUS_SETTING: &str = "project.routing3d.bending_radius";
+/// The cross-section, mm², from which electrical connections enter the network diagonally
+/// (RTE-027); 0: none do.
+pub const DIAGONAL_SETTING: &str = "project.routing3d.diagonal_from";
 
 /// How far a connection point without a pattern lies outside its placement when its
 /// position is derived from its designation (RTE-027, "by connection point position").
@@ -54,6 +62,10 @@ pub struct Options {
     pub cutout_extra: f64,
     /// Routing ranges are crossed along their axes (RTE-016).
     pub orthogonal_ranges: bool,
+    /// Bends shorten connections by their minimum bending radius (RTE-027).
+    pub bending_radius: bool,
+    /// Entering diagonally from this cross-section on, mm² (RTE-027); 0: never.
+    pub diagonal_from: f64,
     /// The connection property connection filters compare (RTE-018).
     pub filter_property: &'static str,
     /// The legacy terminations of points whose pattern names none (RTE-005).
@@ -68,6 +80,8 @@ impl Default for Options {
             extra_percent: 0.0,
             cutout_extra: 2.0,
             orthogonal_ranges: false,
+            bending_radius: false,
+            diagonal_from: 0.0,
             filter_property: cd::COLOR_KEY,
             legacy: Default::default(),
         }
@@ -82,6 +96,8 @@ impl Options {
             extra_percent: s.dec(EXTRA_PERCENT_SETTING),
             cutout_extra: s.dec(crate::routing_aids3d::CUTOUT_EXTRA_SETTING),
             orthogonal_ranges: s.bool(crate::routing_aids3d::ORTHOGONAL_RANGES_SETTING),
+            bending_radius: s.bool(BENDING_RADIUS_SETTING),
+            diagonal_from: s.dec(DIAGONAL_SETTING),
             filter_property: filter_property(&s.text(FILTER_PROPERTY_SETTING)),
             legacy: crate::wirefab_machine::Legacy::from_settings(s),
         }
@@ -113,11 +129,11 @@ fn filtered(doc: &Document, net: &Network, value: &str) -> Option<Network> {
             !f.trim().is_empty() && !f.split(',').any(|v| v.trim() == value.trim())
         })
     };
-    if !net.edges.iter().any(|e| refused(e.3)) {
+    if !net.edges.iter().any(|e| refused(e.source)) {
         return None;
     }
     let mut out = net.clone();
-    out.edges.retain(|e| !refused(e.3));
+    out.edges.retain(|e| !refused(e.source));
     Some(out)
 }
 
@@ -136,33 +152,100 @@ pub fn placement_of<'d>(
         .find_map(|o| Some((o, p3::layout_space_of(doc, o)?)))
 }
 
+/// Where a connection leaves a placement.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct EndPoint {
+    pub(crate) position: Vec3,
+    /// The unit direction it leaves in.
+    pub(crate) direction: Vec3,
+    /// The point's routing direction; none without a point in the pattern.
+    routing: Option<RoutingDirection>,
+    /// The unit direction it looks for the network in (RTE-025).
+    search: Vec3,
+    /// The wire length reserved at the point.
+    extra: f64,
+}
+
+impl EndPoint {
+    /// The routing direction as a routing connection stores it (RTE-025).
+    pub(crate) fn routing_label(&self) -> String {
+        self.routing
+            .map(|r| r.label().to_string())
+            .unwrap_or_default()
+    }
+}
+
+/// Whether connection point `designation` lies at the top of its device: by its last digit,
+/// odd ones do, even ones lie at the bottom (RTE-025's automatic rule).
+fn at_top(designation: &str) -> bool {
+    designation
+        .chars()
+        .rev()
+        .find_map(|ch| ch.to_digit(10))
+        .is_none_or(|d| d % 2 == 1)
+}
+
+/// The unit direction point `p` of a placement in `frame` looks for the network in
+/// (RTE-025): its routing direction, seen from the device's front; an automatic one is the
+/// direction the wire leaves in, or up or down by its designation when that is out of the
+/// front.
+fn search_direction(frame: &Rigid, p: &r3::Point) -> Vec3 {
+    let up = frame.apply_direction(v3(0.0, 1.0, 0.0));
+    let right = frame.apply_direction(v3(1.0, 0.0, 0.0));
+    match p.routing {
+        RoutingDirection::Up => up,
+        RoutingDirection::Down => up * -1.0,
+        RoutingDirection::Left => right * -1.0,
+        RoutingDirection::Right => right,
+        RoutingDirection::Automatic => {
+            let front = up.cross(right).dot(p.direction).abs();
+            if front < std::f64::consts::FRAC_1_SQRT_2 {
+                p.direction
+            } else if at_top(&p.designation) {
+                up
+            } else {
+                up * -1.0
+            }
+        }
+    }
+}
+
 /// Where a connection leaves placement `item` at point `designation` (P3D-035, RTE-027):
 /// the pattern's point, else a point derived from the designation: odd ones at the top
 /// centre, even ones at the bottom centre, a safety amount outside.
-pub(crate) fn end_point(doc: &Document, item: &Object, designation: &str) -> (Vec3, Vec3) {
-    if let Some(p) = r3::points(doc, item)
+pub(crate) fn end_point(
+    doc: &Document,
+    item: &Object,
+    designation: &str,
+    c: &Completion,
+) -> EndPoint {
+    let w = p3::world(doc, item);
+    if let Some(p) = r3::points(doc, item, c)
         .into_iter()
         .find(|p| p.designation == designation)
     {
-        return (p.position, p.direction);
+        return EndPoint {
+            position: p.position,
+            direction: p.direction,
+            routing: Some(p.routing),
+            search: search_direction(&w, &p),
+            extra: p.extra,
+        };
     }
-    let w = p3::world(doc, item);
     let size = item_size(doc, item).unwrap_or((40.0, 80.0, 60.0));
-    let odd = designation
-        .chars()
-        .rev()
-        .find(|ch| ch.is_ascii_digit())
-        .and_then(|ch| ch.to_digit(10))
-        .is_none_or(|d| d % 2 == 1);
-    let (y, dir) = if odd {
-        (size.1 + SAFETY_AMOUNT, v3(0.0, 1.0, 0.0))
+    let (y, up) = if at_top(designation) {
+        (size.1 + SAFETY_AMOUNT, 1.0)
     } else {
-        (-SAFETY_AMOUNT, v3(0.0, -1.0, 0.0))
+        (-SAFETY_AMOUNT, -1.0)
     };
-    (
-        w.apply(v3(size.0 / 2.0, y, size.2 / 2.0)),
-        w.apply_direction(dir),
-    )
+    let direction = w.apply_direction(v3(0.0, up, 0.0));
+    EndPoint {
+        position: w.apply(v3(size.0 / 2.0, y, size.2 / 2.0)),
+        direction,
+        routing: None,
+        search: direction,
+        extra: 0.0,
+    }
 }
 
 /// A cuboid placement's width, height and depth (P3D-018): its placement area's size and
@@ -207,27 +290,17 @@ fn with_ranges(
             .collect();
         for (k, &a) in inside.iter().enumerate() {
             for &b in &inside[k + 1..] {
-                let l = c.distance(out.nodes[a], out.nodes[b], o.orthogonal_ranges);
-                out.edges.push((a, b, l, *id));
+                out.edges.push(Edge {
+                    a,
+                    b,
+                    length: c.distance(out.nodes[a], out.nodes[b], o.orthogonal_ranges),
+                    source: *id,
+                    entry: Entry::Ends,
+                });
             }
         }
     }
     out
-}
-
-/// The node of `net` nearest `p` that still has an edge (a filter may have removed every
-/// edge of a node, RTE-018).
-fn nearest_linked(net: &Network, p: Vec3) -> Option<usize> {
-    let mut linked = vec![false; net.nodes.len()];
-    for (a, b, ..) in &net.edges {
-        linked[*a] = true;
-        linked[*b] = true;
-    }
-    (0..net.nodes.len()).filter(|i| linked[*i]).min_by(|x, y| {
-        (net.nodes[*x] - p)
-            .length()
-            .total_cmp(&(net.nodes[*y] - p).length())
-    })
 }
 
 /// The shortest track between nodes `from` and `to`: the node sequence and its length.
@@ -248,15 +321,15 @@ pub(crate) fn shortest(net: &Network, from: usize, to: usize) -> Option<(Vec<usi
             break;
         }
         done.insert(node);
-        for (a, b, l, _) in &net.edges {
-            let next = if *a == node {
-                *b
-            } else if *b == node {
-                *a
+        for e in &net.edges {
+            let next = if e.a == node {
+                e.b
+            } else if e.b == node {
+                e.a
             } else {
                 continue;
             };
-            let nd = d + l;
+            let nd = d + e.length;
             if dist.get(&next).is_none_or(|old| nd < *old) {
                 dist.insert(next, nd);
                 prev.insert(next, node);
@@ -273,15 +346,22 @@ pub(crate) fn shortest(net: &Network, from: usize, to: usize) -> Option<(Vec<usi
     Some((nodes, dist[&to]))
 }
 
-/// The end nodes of path `source`: those nearest its main line's ends (a duct's centre
-/// line, not its transverse end paths; a manual path's ends).
+/// The end nodes of path `source`: of a duct's centre line, not its transverse end paths; of
+/// a manual path or a curve. None for an aid without a path, a routing range.
 fn path_ends(net: &Network, lines: &[r3::Path], source: ObjectId) -> Option<(usize, usize)> {
-    let line = lines.iter().find(|p| p.source == source)?;
-    Some((net.nearest(line.a)?, net.nearest(line.b)?))
+    let mut of = lines.iter().filter(|p| p.source == source);
+    let first = of.next()?;
+    let last = if first.automatic {
+        first
+    } else {
+        of.next_back().unwrap_or(first)
+    };
+    Some((net.nearest(first.a)?, net.nearest(last.b)?))
 }
 
 /// The track from `from` to `to` through paths `via` in order (RTE-024: a routing track
-/// specification), each entered from its nearer end.
+/// specification). A path is passed from end to end, except that the connection joins it
+/// where it already is on it, and leaves it where the next one or `to` lies on it.
 fn through(
     net: &Network,
     lines: &[r3::Path],
@@ -289,39 +369,81 @@ fn through(
     to: usize,
     via: &[ObjectId],
 ) -> Option<(Vec<usize>, f64)> {
-    let mut nodes = vec![from];
-    let mut total = 0.0;
-    let mut at = from;
-    for p in via {
-        let (a, b) = path_ends(net, lines, *p)?;
-        let (seg, l, leave) = [(a, b), (b, a)]
-            .into_iter()
-            .filter_map(|(enter, leave)| {
-                let (n1, l1) = shortest(net, at, enter)?;
-                let (n2, l2) = shortest(net, enter, leave)?;
-                Some(([n1, n2[1..].to_vec()].concat(), l1 + l2, leave))
-            })
-            .min_by(|x, y| x.1.total_cmp(&y.1))?;
-        nodes.extend(&seg[1..]);
-        total += l;
-        at = leave;
+    let on = |p: ObjectId| -> BTreeSet<usize> {
+        net.edges
+            .iter()
+            .filter(|e| e.source == p)
+            .flat_map(|e| [e.a, e.b])
+            .collect()
+    };
+    // The best way to each node the paths so far can be left at.
+    let mut ways: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::from([(from, (vec![from], 0.0))]);
+    for (k, p) in via.iter().enumerate() {
+        let nodes = on(*p);
+        let ends = match path_ends(net, lines, *p) {
+            Some((a, b)) => BTreeSet::from([a, b]),
+            None => nodes.clone(),
+        };
+        let mut leaves = ends.clone();
+        match via.get(k + 1) {
+            Some(next) => leaves.extend(nodes.intersection(&on(*next))),
+            None => leaves.extend(nodes.get(&to)),
+        }
+        let along = Network {
+            nodes: net.nodes.clone(),
+            edges: net
+                .edges
+                .iter()
+                .filter(|e| e.source == *p)
+                .copied()
+                .collect(),
+        };
+        let mut next: BTreeMap<usize, (Vec<usize>, f64)> = BTreeMap::new();
+        for (at, (way, length)) in &ways {
+            for enter in ends
+                .iter()
+                .chain(nodes.get(at).filter(|n| !ends.contains(n)))
+            {
+                let Some((n1, l1)) = shortest(net, *at, *enter) else {
+                    continue;
+                };
+                for leave in &leaves {
+                    // Both ends opposite the same place of the only path.
+                    let across = via.len() == 1 && *leave == to && *at == from;
+                    if leave == enter && !across {
+                        continue;
+                    }
+                    let Some((n2, l2)) = shortest(&along, *enter, *leave) else {
+                        continue;
+                    };
+                    let total = length + l1 + l2;
+                    if next.get(leave).is_none_or(|(_, old)| total < *old) {
+                        next.insert(*leave, ([&way[..], &n1[1..], &n2[1..]].concat(), total));
+                    }
+                }
+            }
+        }
+        ways = next;
     }
-    let (rest, l) = shortest(net, at, to)?;
-    nodes.extend(&rest[1..]);
-    Some((nodes, total + l))
+    ways.into_iter()
+        .filter_map(|(at, (way, length))| {
+            let (rest, l) = shortest(net, at, to)?;
+            Some(([&way[..], &rest[1..]].concat(), length + l))
+        })
+        .min_by(|x, y| x.1.total_cmp(&y.1))
 }
 
 /// The paths a node sequence runs along, consecutive repeats once.
 fn track_of(net: &Network, nodes: &[usize]) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     for w in nodes.windows(2) {
-        if let Some((.., s)) = net
+        if let Some(e) = net
             .edges
             .iter()
-            .find(|(a, b, ..)| (*a == w[0] && *b == w[1]) || (*a == w[1] && *b == w[0]))
-            && out.last() != Some(s)
+            .find(|e| (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0]))
+            && out.last() != Some(&e.source)
         {
-            out.push(*s);
+            out.push(e.source);
         }
     }
     out
@@ -376,15 +498,17 @@ fn route_one(
     if space != space_t {
         return None;
     }
-    let (ps, _) = end_point(
+    let from = end_point(
         doc,
         si,
         &routing::designation(doc.get(s.function)?, s.point),
+        c,
     );
-    let (pt, _) = end_point(
+    let to = end_point(
         doc,
         ti,
         &routing::designation(doc.get(t.function)?, t.point),
+        c,
     );
     let net = networks
         .entry(space)
@@ -427,46 +551,93 @@ fn route_one(
     let net: &Network = if ranges.is_empty() {
         net
     } else {
-        ranged = with_ranges(net, &ranges, &[ps, pt], o);
+        ranged = with_ranges(net, &ranges, &[from.position, to.position], o);
         &ranged
     };
-    let end_node = |p: Vec3| {
-        if in_range(p) {
-            net.nodes.iter().position(|n| (*n - p).length() < 1e-9)
-        } else {
-            nearest_linked(net, p)
-        }
-    };
-    // RTE-023: a forced entry point enters at that source's node nearest the source point.
-    let entry = ObjectId::parse(k.0.text(ENTRY_KEY));
-    let entry_node = entry.and_then(|e| {
+    // RTE-023: a forced entry point is entered whatever the direction.
+    let forced = ObjectId::parse(k.0.text(ENTRY_KEY)).filter(|e| {
         net.edges
             .iter()
-            .filter(|x| x.3 == e)
-            .flat_map(|x| [x.0, x.1])
-            .min_by(|a, b| {
-                (net.nodes[*a] - ps)
-                    .length()
-                    .total_cmp(&(net.nodes[*b] - ps).length())
-            })
+            .any(|x| x.source == *e && x.entry != Entry::Closed)
     });
-    let (Some(ns), Some(nt)) = (entry_node.or_else(|| end_node(ps)), end_node(pt)) else {
-        return Some(empty);
-    };
-    let found = if spec.is_empty() {
-        shortest(net, ns, nt)
+    let lines = if spec.is_empty() {
+        Vec::new()
     } else {
-        let lines = r3::all_paths(doc, space, o.tolerance);
-        through(net, &lines, ns, nt, &spec)
+        r3::all_paths(doc, space, o.tolerance)
     };
-    let Some((nodes, inside)) = found else {
+    // What lies ahead of a point is preferred; what does not lead to the other end gives way
+    // to the nearest path (RTE-003: no connection stays unrouted for it).
+    let found = [(true, true), (true, false), (false, true), (false, false)]
+        .into_iter()
+        .find_map(|(ahead_s, ahead_t)| {
+            let mut net = net.clone();
+            let mut enter = |p: &EndPoint, ahead: bool, only: Option<ObjectId>| {
+                if only.is_none() && in_range(p.position) {
+                    let own = net
+                        .nodes
+                        .iter()
+                        .position(|n| (*n - p.position).length() < 1e-9)?;
+                    return Some((own, None));
+                }
+                let ahead = (ahead && only.is_none()).then_some(p.search);
+                let place = entry3d::nearest(&net, p.position, ahead, only)?;
+                Some((entry3d::enter(&mut net, &place), Some(place)))
+            };
+            let (ns, ps) = enter(&from, ahead_s, forced)?;
+            let (nt, pt) = enter(&to, ahead_t, None)?;
+            let (nodes, inside) = if spec.is_empty() {
+                shortest(&net, ns, nt)?
+            } else {
+                through(&net, &lines, ns, nt, &spec)?
+            };
+            Some((net, [ps, pt], nodes, inside))
+        });
+    let Some((net, places, nodes, inside)) = found else {
         return Some(empty);
     };
-    let entry_length = (net.nodes[ns] - ps).length() + (net.nodes[nt] - pt).length();
-    let mut points = vec![ps];
+    let min_radius = crate::free_route3d::min_radius(doc, k.0);
+    let diagonal = o.diagonal_from > 0.0
+        && !crate::free_route3d::is_pipe(k.0)
+        && crate::wiring3d::cross_section(k.0).is_some_and(|cs| cs >= o.diagonal_from);
+    let diameter = wire_diameter(doc, k.0).unwrap_or(0.0);
+    // The way from a connection point to its place on the network, both included.
+    let way = |p: &EndPoint, place: Option<entry3d::Place>| -> Vec<Vec3> {
+        let Some(place) = place else {
+            return vec![p.position];
+        };
+        let mut way = vec![p.position];
+        if !diagonal {
+            let clearance = r3::clearance(doc, place.source, p.position)
+                .unwrap_or_else(|| (place.at - p.position).length());
+            let distance = entry3d::entry_distance(clearance, diameter, min_radius);
+            way.extend(entry3d::corners(
+                p.position,
+                p.direction,
+                place.at,
+                distance,
+            ));
+        }
+        way.push(place.at);
+        way
+    };
+    let mut points = way(&from, places[0]);
+    let mut exit = way(&to, places[1]);
+    let outside = entry3d::length(&points) + entry3d::length(&exit);
     points.extend(nodes.iter().map(|n| net.nodes[*n]));
-    points.push(pt);
-    let track = track_of(net, &nodes);
+    exit.reverse();
+    points.extend(exit);
+    points.dedup_by(|a, b| (*a - *b).length() < 1e-9);
+    let mut track = track_of(&net, &nodes);
+    // A connection crossing a duct uses it, though it runs along none of it.
+    if track.is_empty() {
+        track.extend(places.iter().flatten().map(|p| p.source));
+        track.dedup();
+    }
+    if let Some(entry) = forced
+        && track.first() != Some(&entry)
+    {
+        track.insert(0, entry);
+    }
     // RTE-017: each wiring cut-out passed adds its extra length once.
     let cutouts: f64 = track
         .iter()
@@ -474,18 +645,17 @@ fn route_one(
         .filter(|a| a.class == crate::routing_aids3d::CUTOUT_CLASS)
         .map(|a| crate::routing_aids3d::extra_length(a, o.cutout_extra))
         .sum();
-    // RTE-025: the source point's routing direction goes with the route.
-    let source_designation = routing::designation(doc.get(s.function)?, s.point);
-    let direction = r3::points(doc, si)
-        .into_iter()
-        .find(|p| p.designation == source_designation)
-        .map(|p| p.routing.label().to_string())
-        .unwrap_or_default();
+    // RTE-027: only a part with a minimum bending radius is shortened.
+    let bends = min_radius
+        .filter(|_| o.bending_radius)
+        .map_or(0.0, |r| entry3d::bend_reduction(&points, r));
+    let length = outside + inside + cutouts + from.extra + to.extra - bends;
     Some(Route {
         track,
         points,
-        length: o.with_extra(inside + entry_length + cutouts).round(),
-        direction,
+        length: o.with_extra(length).round(),
+        // RTE-025: the source point's routing direction goes with the route.
+        direction: from.routing_label(),
         ..empty
     })
 }
@@ -510,8 +680,7 @@ pub fn route_points(o: &Object) -> Vec<Vec3> {
 }
 
 /// Whether routing connection `r` has a 3D route: it was routed in a layout space and found
-/// its way. Its track may still be empty: two devices beside the same point of the network
-/// are wired through that point, along no path.
+/// its way.
 pub fn is_routed(r: &Object) -> bool {
     !r.text(SPACE_KEY).is_empty() && !r.text(POINTS_KEY).is_empty()
 }
@@ -656,13 +825,13 @@ pub fn tracked(
     let groups: BTreeSet<usize> = net
         .edges
         .iter()
-        .filter(|e| e.3 == from)
-        .map(|e| comp[e.0])
+        .filter(|e| e.source == from)
+        .map(|e| comp[e.a])
         .collect();
     net.edges
         .iter()
-        .filter(|e| groups.contains(&comp[e.0]))
-        .map(|e| e.3)
+        .filter(|e| groups.contains(&comp[e.a]))
+        .map(|e| e.source)
         .collect()
 }
 
@@ -715,7 +884,7 @@ pub(crate) mod tests {
     use crate::logic3d::{self as lg, Kind};
     use crate::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
     use crate::props::{PropertyRegistry, class};
-    use seized_geom::model3d::{Model, Rigid};
+    use seized_geom::model3d::Model;
 
     /// A layout space with a mounting panel, shared by the 3D wiring modules' tests.
     pub(crate) struct P {
@@ -904,16 +1073,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn devices_beside_the_same_network_point_are_routed_through_it() {
-        // RTE-006: the wire has a length and no path along a duct; it is routed, in the
-        // wiring manager and for wire fabrication.
+    fn a_wire_between_neighbours_counts_as_routed_everywhere() {
+        // RTE-006: in the wiring manager and for wire fabrication.
         let mut p = P::new();
-        p.duct((0.0, 500.0), (800.0, 500.0));
+        let duct = p.duct((0.0, 500.0), (800.0, 500.0));
         let a = p.device("-K1", (340.0, 600.0));
         let b = p.device("-K2", (420.0, 600.0));
         let k = p.wire(a, b, "BK");
         assert_eq!(p.route(None, &Options::default()).routed, 1);
-        assert!(tp::track(p.routed(k)).is_empty());
+        assert_eq!(tp::track(p.routed(k)), [duct]);
         assert!(p.length(k) > 0.0);
         let c = Completion::default();
         let rows = crate::wiring3d::rows(&p.s.doc, None, &c);
@@ -979,9 +1147,11 @@ pub(crate) mod tests {
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 0.0, 60.0),
+            &Completion::default(),
         );
         p.s.commit("point", c).unwrap();
-        let point = r3::point_objects(&p.s.doc, p.s.doc.get(item).unwrap())[0].id;
+        let point =
+            r3::point_objects(&p.s.doc, p.s.doc.get(item).unwrap(), &Completion::default())[0].id;
         p.s.commit(
             "crimp",
             vec![
@@ -1155,7 +1325,7 @@ pub(crate) mod tests {
         assert_eq!(dual(&p, DualSleeves::WhenPrescribed), [false, false]);
         assert_eq!(dual(&p, DualSleeves::Always), [true, true]);
         let item = placement_of(&p.s.doc, a, &c).unwrap().0;
-        let point = r3::point_objects(&p.s.doc, item)[0].id;
+        let point = r3::point_objects(&p.s.doc, item, &c)[0].id;
         p.s.commit(
             "flag",
             vec![Change::set(
@@ -1208,9 +1378,11 @@ pub(crate) mod tests {
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 0.0, 60.0),
+            &Completion::default(),
         );
         p.s.commit("point", ch).unwrap();
-        let point = r3::point_objects(&p.s.doc, p.s.doc.get(item).unwrap())[0].id;
+        let point =
+            r3::point_objects(&p.s.doc, p.s.doc.get(item).unwrap(), &Completion::default())[0].id;
         p.s.commit(
             "category",
             vec![Change::set(point, POINT_CATEGORY_KEY, Value::Int(3))],
@@ -1641,7 +1813,8 @@ pub(crate) mod tests {
         let b = p.device("-K2", (650.0, 100.0));
         let k = p.wire(a, b, "BK");
         p.route(None, &Options::default());
-        assert_eq!(track(&p, k), [right.to_string()]);
+        // Beside the right duct, and just below the bottom one.
+        assert_eq!(track(&p, k), [right.to_string(), bottom.to_string()]);
         p.s.commit(
             "entry",
             vec![crate::route_control3d::set_entry(k, Some(left))],
@@ -1661,9 +1834,15 @@ pub(crate) mod tests {
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 90.0, 30.0),
+            &Completion::default(),
         );
         p.s.commit("point", c).unwrap();
-        let c = r3::set_routing_direction(&p.s.doc, &[item], r3::RoutingDirection::Right);
+        let c = r3::set_routing_direction(
+            &p.s.doc,
+            &[item],
+            r3::RoutingDirection::Right,
+            &Completion::default(),
+        );
         p.s.commit("dir", c).unwrap();
         p.route(None, &Options::default());
         assert_eq!(p.routed(k).text(DIRECTION_KEY), "Right");
@@ -1757,5 +1936,349 @@ pub(crate) mod tests {
         let f = add(&mut p, 3);
         assert!(f.percent.unwrap() > 85.0, "{f:?}");
         assert_eq!(f.state, Some(FillState::Red));
+    }
+
+    // T14.9: lengths worked out by hand. A duct drawn at y is 40 mm wide about it and its
+    // centre line is 33 mm off the panel's back, as is the point A1 the devices have at
+    // their top: 90 mm above their lower edge, 20 mm from their left one, directed up.
+
+    /// The placement of function `f`.
+    fn item_of(p: &P, f: ObjectId) -> ObjectId {
+        placement_of(&p.s.doc, f, &Completion::default())
+            .unwrap()
+            .0
+            .id
+    }
+
+    /// Gives `f`'s placement the point A1 at `at` on it, directed along `vector`.
+    fn point_at(p: &mut P, f: ObjectId, at: (f64, f64, f64), vector: (f64, f64, f64)) -> ObjectId {
+        let c = Completion::default();
+        let item = item_of(p, f);
+        let ch = r3::define_point(
+            &p.s.doc,
+            p.s.doc.get(item).unwrap(),
+            "A1",
+            v3(at.0, at.1, at.2),
+            &c,
+        );
+        p.s.commit("point", ch).unwrap();
+        let point = r3::point_objects(&p.s.doc, p.s.doc.get(item).unwrap(), &c)[0].id;
+        let ch = r3::VECTOR_KEYS
+            .iter()
+            .zip([vector.0, vector.1, vector.2])
+            .map(|(k, v)| Change::set(point, k, Value::Coord(v)))
+            .collect();
+        p.s.commit("vector", ch).unwrap();
+        point
+    }
+
+    /// The length of the only wire from `a` to `b`, routed with `o`.
+    fn routed_length(p: &mut P, k: ObjectId, o: &Options) -> f64 {
+        assert_eq!(p.route(Some(&[k]), o).routed, 1);
+        p.length(k)
+    }
+
+    #[test]
+    fn two_devices_10_mm_apart_get_the_wire_between_them() {
+        let mut p = P::new();
+        let duct = p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (150.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        // 40 up into the duct, 50 along it, 40 down.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 130.0);
+        assert_eq!(tp::track(p.routed(k)), [duct]);
+        assert_eq!(
+            route_points(p.routed(k)),
+            [
+                v3(120.0, 690.0, 33.0),
+                v3(120.0, 730.0, 33.0),
+                v3(170.0, 730.0, 33.0),
+                v3(170.0, 690.0, 33.0),
+            ]
+        );
+        // RTE-024: specified through the duct it is in, the way stays the same.
+        let ch = change_route(&p.s.doc, &[k], &[duct]);
+        p.s.commit_system("spec", ch).unwrap();
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 130.0);
+    }
+
+    #[test]
+    fn devices_on_opposite_sides_of_a_duct_are_wired_across_it() {
+        let mut p = P::new();
+        let duct = p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let opposite = p.device("-K2", (100.0, 770.0));
+        let beside = p.device("-K3", (200.0, 770.0));
+        for f in [opposite, beside] {
+            point_at(&mut p, f, (20.0, 0.0, 30.0), (0.0, -1.0, 0.0));
+        }
+        let ks = [p.wire(a, opposite, "BK"), p.wire(a, beside, "BK")];
+        // 40 to the centre line from either side; the second also 100 along the duct.
+        assert_eq!(routed_length(&mut p, ks[0], &Options::default()), 80.0);
+        assert_eq!(routed_length(&mut p, ks[1], &Options::default()), 180.0);
+        // Both fill the duct (RTE-026), though the first runs along none of it.
+        for k in ks {
+            assert_eq!(tp::track(p.routed(k)), [duct]);
+        }
+    }
+
+    #[test]
+    fn a_wire_across_two_junctions_takes_the_upright_between_them() {
+        let mut p = P::new();
+        let upright = p.duct((40.0, 200.0), (40.0, 800.0));
+        let upper = p.duct((60.0, 730.0), (700.0, 730.0));
+        let lower = p.duct((60.0, 300.0), (700.0, 300.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 360.0));
+        point_at(&mut p, b, (20.0, 0.0, 30.0), (0.0, -1.0, 0.0));
+        let k = p.wire(a, b, "BK");
+        // 40 up; 80 left to the upright's centre; 430 down; 180 right; 60 up to the device.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 790.0);
+        assert_eq!(tp::track(p.routed(k)), [upper, upright, lower]);
+        // RTE-024: each path is left where the next one lies, not at its far end.
+        let ch = change_route(&p.s.doc, &[k], &[upper, upright, lower]);
+        p.s.commit_system("spec", ch).unwrap();
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 790.0);
+    }
+
+    #[test]
+    fn a_specified_duct_away_from_both_devices_is_passed_from_end_to_end() {
+        let mut p = P::new();
+        p.duct((40.0, 200.0), (40.0, 800.0));
+        p.duct((760.0, 200.0), (760.0, 800.0));
+        p.duct((60.0, 730.0), (740.0, 730.0));
+        let lower = p.duct((60.0, 300.0), (740.0, 300.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (600.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 580.0);
+        let ch = change_route(&p.s.doc, &[k], &[lower]);
+        p.s.commit_system("spec", ch).unwrap();
+        // 40 + 80 left, 430 down, 720 right, 430 up, 140 left + 40.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 1880.0);
+    }
+
+    #[test]
+    fn a_wire_leaving_the_front_goes_out_before_it_turns() {
+        // RTE-003: 30 mm from the point to the duct's side, so 10 mm out; 8 mm: 4 mm out.
+        let mut p = P::new();
+        p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        for f in [a, b] {
+            point_at(&mut p, f, (20.0, 80.0, 60.0), (0.0, 0.0, 1.0));
+        }
+        let k = p.wire(a, b, "BK");
+        // At either end 10 out, 50 up, 40 back to the centre line; 100 along the duct.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 300.0);
+        let mut p = P::new();
+        p.duct((0.0, 708.0), (800.0, 708.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        for f in [a, b] {
+            point_at(&mut p, f, (20.0, 80.0, 60.0), (0.0, 0.0, 1.0));
+        }
+        let k = p.wire(a, b, "BK");
+        // 4 out, 28 up, 34 back, twice, and 100.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 232.0);
+    }
+
+    #[test]
+    fn a_point_looks_for_a_duct_in_its_routing_direction() {
+        // P3D-035's case: the upper duct is nearer, the wiring runs down.
+        let mut p = P::new();
+        let upper = p.duct((0.0, 730.0), (800.0, 730.0));
+        let lower = p.duct((0.0, 500.0), (800.0, 500.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        for f in [a, b] {
+            point_at(&mut p, f, (20.0, 80.0, 60.0), (0.0, 0.0, 1.0));
+        }
+        let k = p.wire(a, b, "BK");
+        p.route(None, &Options::default());
+        assert_eq!(tp::track(p.routed(k)), [upper]);
+        let items = [item_of(&p, a), item_of(&p, b)];
+        let c = Completion::default();
+        let ch = r3::set_routing_direction(&p.s.doc, &items, RoutingDirection::Down, &c);
+        p.s.commit("down", ch).unwrap();
+        p.route(None, &Options::default());
+        assert_eq!(tp::track(p.routed(k)), [lower]);
+    }
+
+    #[test]
+    fn a_path_ahead_that_leads_nowhere_gives_way_to_the_nearest() {
+        // RTE-003: no connection stays unrouted for the preferred direction.
+        let mut p = P::new();
+        p.duct((0.0, 900.0), (300.0, 900.0));
+        let below = p.duct((0.0, 560.0), (800.0, 560.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (600.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        assert_eq!(p.route(None, &Options::default()).routed, 1);
+        assert_eq!(tp::track(p.routed(k)), [below]);
+    }
+
+    /// Gives connection `k` a new wire part with `props`.
+    fn wire_part(p: &mut P, k: ObjectId, props: &[(&str, f64)]) {
+        let mut store = Object::new(crate::parts::DATABASE_CLASS);
+        store.parent = Some(p.root);
+        let sid = store.id;
+        p.s.commit_system("store", vec![Change::Insert(store)])
+            .unwrap();
+        let (part, c) = crate::parts::new_part(&p.s.doc, sid, "W", "").unwrap();
+        p.s.commit_system("part", vec![c]).unwrap();
+        let set = props
+            .iter()
+            .map(|(key, mm)| {
+                let q = crate::units::Quantity::in_base(crate::units::UnitGroup::Length, *mm);
+                Change::set(part, key, Value::Quantity(q))
+            })
+            .collect();
+        p.s.commit_system("props", set).unwrap();
+        let refs =
+            crate::part_reference::new_references(k, &[crate::part_reference::Row::new("W", "")])
+                .unwrap();
+        p.s.commit_system("ref", refs).unwrap();
+    }
+
+    #[test]
+    fn bends_shorten_a_wire_by_its_minimum_bending_radius_when_the_project_says_so() {
+        // RTE-027: two bends of 10 mm radius take 2 × (20 − 5π) = 8.6 mm off 130.
+        let mut p = P::new();
+        p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (150.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        let on = Options {
+            bending_radius: true,
+            ..Options::default()
+        };
+        assert_eq!(routed_length(&mut p, k, &on), 130.0, "no part, no radius");
+        wire_part(&mut p, k, &[(crate::free_route3d::MIN_RADIUS_KEY, 10.0)]);
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 130.0);
+        assert_eq!(routed_length(&mut p, k, &on), 121.0);
+    }
+
+    #[test]
+    fn a_thick_wire_enters_diagonally() {
+        // RTE-027: from the front, 30 above and 50 below the duct's centre line: √(30² + 50²)
+        // = 58.3 at either end instead of 10 + 50 + 40.
+        let mut p = P::new();
+        p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        for f in [a, b] {
+            point_at(&mut p, f, (20.0, 80.0, 60.0), (0.0, 0.0, 1.0));
+        }
+        let ks = [p.wire(a, b, "BK"), p.wire(a, b, "BK")];
+        p.s.commit_system(
+            "cs",
+            vec![
+                Change::set(ks[0], cd::CROSS_SECTION_KEY, Value::Text("10".into())),
+                Change::set(ks[1], cd::CROSS_SECTION_KEY, Value::Text("16".into())),
+            ],
+        )
+        .unwrap();
+        let o = Options {
+            diagonal_from: 16.0,
+            ..Options::default()
+        };
+        assert_eq!(routed_length(&mut p, ks[0], &o), 300.0);
+        assert_eq!(routed_length(&mut p, ks[1], &o), 217.0);
+    }
+
+    #[test]
+    fn a_given_path_length_and_additional_lengths_count() {
+        // RTE-013: slack reserved on a path, here half as much again; P3D-035: 15 mm
+        // reserved at one point.
+        let mut p = P::new();
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        let door = path(&mut p, (0.0, 730.0, 33.0), (400.0, 730.0, 33.0));
+        let k = p.wire(a, b, "BK");
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 180.0);
+        p.s.commit(
+            "slack",
+            vec![Change::set(door, r3::PATH_LENGTH_KEY, Value::Dec(600.0))],
+        )
+        .unwrap();
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 230.0);
+        let point = point_at(&mut p, a, (20.0, 90.0, 30.0), (0.0, 1.0, 0.0));
+        p.s.commit(
+            "extra",
+            vec![Change::set(
+                point,
+                "cpp_point.additional_length",
+                Value::Coord(15.0),
+            )],
+        )
+        .unwrap();
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 245.0);
+    }
+
+    #[test]
+    fn a_placed_device_uses_the_pattern_of_its_schematic_functions_part() {
+        // P3D-035: the 3D item has no part reference of its own.
+        let mut p = P::new();
+        p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (200.0, 600.0));
+        let mut store = Object::new(crate::parts::DATABASE_CLASS);
+        store.parent = Some(p.root);
+        let sid = store.id;
+        p.s.commit_system("store", vec![Change::Insert(store)])
+            .unwrap();
+        let (part, c) = crate::parts::new_part(&p.s.doc, sid, "RELAY", "").unwrap();
+        p.s.commit_system("part", vec![c]).unwrap();
+        let (pattern, c) = crate::part_data::new_pattern(&p.s.doc, sid);
+        p.s.commit_system("pattern", vec![c]).unwrap();
+        let (point, c) = crate::part_data::add_point(&p.s.doc, pattern, "A1");
+        p.s.commit_system("point", vec![c]).unwrap();
+        let mut ch = vec![Change::set(
+            part,
+            crate::part_data::PATTERN_KEY,
+            Value::Text("New(1)".into()),
+        )];
+        for (k, v) in r3::POSITION_KEYS.iter().zip([5.0, 80.0, 30.0]) {
+            ch.push(Change::set(point, k, Value::Coord(v)));
+        }
+        ch.push(Change::set(point, r3::VECTOR_KEYS[1], Value::Coord(1.0)));
+        p.s.commit_system("data", ch).unwrap();
+        let row = crate::part_reference::Row::new("RELAY", "");
+        let refs = crate::part_reference::new_references(a, &[row]).unwrap();
+        p.s.commit_system("ref", refs).unwrap();
+        let k = p.wire(a, b, "BK");
+        // From 5 mm beside the left edge, 50 below the centre line: 50 + 115 + 40.
+        assert_eq!(routed_length(&mut p, k, &Options::default()), 205.0);
+    }
+
+    #[test]
+    fn a_network_recorded_by_the_earlier_rule_is_outdated_until_routed() {
+        let mut p = P::new();
+        p.duct((0.0, 730.0), (800.0, 730.0));
+        let a = p.device("-K1", (100.0, 600.0));
+        let b = p.device("-K2", (150.0, 600.0));
+        let k = p.wire(a, b, "BK");
+        p.route(None, &Options::default());
+        // As the version before left it: its record and the length of 613 mm.
+        let r = p.routed(k).id;
+        p.s.commit_system(
+            "old",
+            vec![
+                Change::set(
+                    p.space,
+                    r3::SIGNATURE_KEY,
+                    Value::Text("0123456789abcdef".into()),
+                ),
+                Change::set(r, routing::LENGTH_KEY, Value::Dec(613.0)),
+            ],
+        )
+        .unwrap();
+        assert!(r3::outdated(&p.s.doc, p.space, r3::DEFAULT_TOLERANCE));
+        assert_eq!(p.length(k), 613.0, "nothing changes before Route");
+        p.route(None, &Options::default());
+        assert!(!r3::outdated(&p.s.doc, p.space, r3::DEFAULT_TOLERANCE));
+        assert_eq!(p.length(k), 130.0);
     }
 }

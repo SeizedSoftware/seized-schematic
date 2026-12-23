@@ -3,16 +3,13 @@
 //! selected ones one after another onto a mounting surface, the layout space navigator's
 //! Hide, Show and Delete, and busbar systems.
 
-use std::sync::Arc;
-
-use seized_core::command::Change;
+use seized_core::arrange3d::Arrangement;
 use seized_core::devices3d::{self as d3, Busbars, ToPlace};
 use seized_core::logic3d::{self as lg, Kind};
-use seized_core::mechanics3d::DistanceReference;
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
-use seized_geom::model3d::Model;
 
+use crate::filter_ui::NavList;
 use crate::state::AppState;
 
 /// The 3D mounting layout navigator's inputs.
@@ -20,11 +17,6 @@ use crate::state::AppState;
 pub struct PlaceUi {
     /// The devices ticked for placing, by their main function.
     pub chosen: Vec<ObjectId>,
-    /// The mounting surface they go onto.
-    pub surface: Option<ObjectId>,
-    pub start: (f64, f64),
-    pub gap: f64,
-    pub centres: bool,
     /// The Dimensions dialog's values for devices whose part has none (P3D-018).
     pub dimensions: (f64, f64, f64),
     /// Busbar systems (P3D-017).
@@ -36,10 +28,6 @@ impl Default for PlaceUi {
     fn default() -> Self {
         PlaceUi {
             chosen: Vec::new(),
-            surface: None,
-            start: (20.0, 20.0),
-            gap: 10.0,
-            centres: false,
             dimensions: (45.0, 90.0, 70.0),
             busbars: Busbars {
                 poles: 3,
@@ -97,57 +85,36 @@ pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
 }
 
 impl AppState {
-    /// Runs `build` with a store writing to the project's model folder, keeps the models
-    /// loaded and commits the changes as `label`.
-    fn commit_built<T>(
-        &mut self,
-        label: &str,
-        build: impl FnOnce(
-            &Document,
-            &mut seized_core::mechanics3d::Store<'_>,
-        ) -> Result<(T, Vec<Change>), String>,
-    ) -> Result<T, String> {
-        let project = self
-            .project
-            .as_ref()
-            .ok_or("no project is open")?
-            .path
-            .clone();
-        let mut stored: Vec<(String, Model)> = Vec::new();
-        let mut store = |m: &Model| -> Result<String, String> {
-            let hash = seized_store::models::store(&project, m)?;
-            stored.push((hash.clone(), m.clone()));
-            Ok(hash)
+    /// The devices functions `ids` belong to, each once, as [`devices`] lists them.
+    pub fn devices_of(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let Some(s) = self.session() else {
+            return Vec::new();
         };
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let (out, changes) = build(doc, &mut store)?;
-        for (hash, m) in stored {
-            self.models3d.insert(hash, Arc::new(m));
-        }
-        // P3D-037: refused where items would overlap.
-        self.refuse_collisions(&changes)?;
-        let label = self.i18n.tr(label).to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())?;
-        Ok(out)
+        let c = self.completion();
+        let tags: std::collections::HashSet<String> = ids
+            .iter()
+            .filter_map(|id| s.doc.get(*id))
+            .map(|o| seized_core::function::Function(o).device_key(&c))
+            .collect();
+        devices(&s.doc, &c)
+            .into_iter()
+            .filter(|(_, tag, _)| tags.contains(tag))
+            .map(|(id, _, _)| id)
+            .collect()
     }
 
-    /// Place (P3D-006): devices `functions` onto mounting surface `surface` one after
-    /// another, each a cuboid of its part's dimensions or of `fallback`, the Dimensions
-    /// dialog's values (P3D-018).
+    /// Place (P3D-006): devices `functions` onto mounting surface `surface` as `a` arranges
+    /// them, the first one's handle at `at`, each a cuboid of its part's dimensions or of
+    /// `fallback`, the Dimensions dialog's values (P3D-018).
     pub fn place_devices_3d(
         &mut self,
         surface: ObjectId,
         functions: &[ObjectId],
-        start: (f64, f64),
-        gap: (f64, DistanceReference),
+        at: (f64, f64),
+        a: &Arrangement,
         fallback: (f64, f64, f64),
     ) -> Result<Vec<ObjectId>, String> {
-        self.commit_built("Place devices", |doc, store| {
+        self.place_built("Place devices", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
@@ -158,7 +125,9 @@ impl AppState {
                     size: d3::part_dimensions(doc, *f).unwrap_or(fallback),
                 })
                 .collect();
-            d3::place_devices(doc, s, start, &devices, gap, store)
+            let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+            let frames = seized_core::arrange3d::row(&sizes, at, a);
+            d3::place_devices_at(doc, s, &devices, &frames, store)
         })
     }
 
@@ -170,7 +139,7 @@ impl AppState {
         b: Busbars,
         supports: u32,
     ) -> Result<ObjectId, String> {
-        self.commit_built("Busbar system", |doc, store| {
+        self.place_built("Busbar system", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
@@ -180,29 +149,19 @@ impl AppState {
 
     /// Changes busbar system `system`'s supports to `count` (P3D-017).
     pub fn set_busbar_supports(&mut self, system: ObjectId, count: u32) -> Result<(), String> {
-        self.commit_built("Supports", |doc, store| {
+        self.place_built("Supports", |doc, store| {
             d3::set_supports(doc, system, count, store).map(|c| ((), c))
         })
     }
 
-    fn commit_3d(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
-        if changes.is_empty() {
-            return Ok(());
-        }
-        let label = self.i18n.tr(label).to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
-    }
-
-    /// Delete (P3D-004): item `id` with everything beneath it.
-    pub fn delete_item_3d(&mut self, id: ObjectId) -> Result<(), String> {
+    /// Delete (P3D-004): items `ids`, none mounted on another of them, with everything
+    /// beneath them.
+    pub fn delete_items_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = d3::delete_with_subordinates(doc, id);
-        self.selection3d.retain(|s| *s != id);
+        let changes = ids
+            .iter()
+            .flat_map(|id| d3::delete_with_subordinates(doc, *id))
+            .collect();
         self.commit_3d("Delete", changes)
     }
 
@@ -219,6 +178,19 @@ impl AppState {
         let changes = d3::show_selection(doc, id);
         self.commit_3d("Show", changes)
     }
+
+    /// Show > All (P3D-004): the open layout space with nothing left out.
+    pub fn show_all_3d(&mut self) -> Result<(), String> {
+        let space = self.mouse_space().ok_or("Open a layout space")?;
+        self.view3d.active_surface = None;
+        self.view3d.only = None;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let changes = d3::show_selection(doc, space);
+        if changes.is_empty() || !self.can_edit() {
+            return Ok(());
+        }
+        self.commit_3d("Show", changes)
+    }
 }
 
 /// The 3D mounting layout navigator (P3D-006): the project's devices, placed ones marked;
@@ -226,26 +198,25 @@ impl AppState {
 pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     use eframe::egui;
     let i = state.i18n.clone();
-    let Some(space) = state.view3d.layout_space else {
+    if state.view3d.layout_space.is_none() {
         ui.label(i.tr("Open a layout space in the layout space navigator"));
         return;
-    };
+    }
+    crate::filter_ui::nav_selector(state, ui, NavList::MountingLayout);
     let c = state.completion();
     let edit = state.can_edit();
     let Some(s) = state.session() else {
         return;
     };
-    let list = devices(&s.doc, &c);
-    let targets = surfaces(&s.doc, space);
+    let mut list = devices(&s.doc, &c);
+    list.retain(|(id, _, _)| {
+        s.doc
+            .get(*id)
+            .is_some_and(|o| state.nav_passes(NavList::MountingLayout, o))
+    });
     let mut p = std::mem::take(&mut state.place_ui);
     p.chosen.retain(|id| list.iter().any(|(f, _, _)| f == id));
-    if p.surface
-        .is_none_or(|t| !targets.iter().any(|(id, _)| *id == t))
-    {
-        p.surface = targets.first().map(|(id, _)| *id);
-    }
     let mut place = false;
-    let mut busbars = false;
     // MFG-034: devices and connections from lists, for placing here afterwards.
     let mut import = None;
     ui.horizontal(|ui| {
@@ -267,37 +238,24 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             }
         }
     });
-    egui::ComboBox::from_label(i.tr("Mounting surface"))
-        .selected_text(
-            p.surface
-                .and_then(|t| targets.iter().find(|(id, _)| *id == t))
-                .map_or_else(|| i.tr("(none)").to_string(), |(_, l)| l.clone()),
-        )
-        .show_ui(ui, |ui| {
-            for (id, l) in &targets {
-                ui.selectable_value(&mut p.surface, Some(*id), l);
-            }
-        });
-    ui.horizontal(|ui| {
-        ui.label(i.tr("From"));
-        ui.add(egui::DragValue::new(&mut p.start.0));
-        ui.add(egui::DragValue::new(&mut p.start.1));
-        ui.label(i.tr("Distance"));
-        ui.add(egui::DragValue::new(&mut p.gap).range(0.0..=1000.0));
-        ui.checkbox(&mut p.centres, i.tr("Centre to centre"));
-    });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(i.tr("Dimensions"));
-        ui.add(egui::DragValue::new(&mut p.dimensions.0).range(1.0..=5000.0));
-        ui.add(egui::DragValue::new(&mut p.dimensions.1).range(1.0..=5000.0));
-        ui.add(egui::DragValue::new(&mut p.dimensions.2).range(1.0..=5000.0));
+        for (label, v) in [
+            ("Width", &mut p.dimensions.0),
+            ("Height", &mut p.dimensions.1),
+            ("Depth", &mut p.dimensions.2),
+        ] {
+            let l = ui.label(i.tr(label));
+            ui.add(egui::DragValue::new(v).range(1.0..=5000.0))
+                .labelled_by(l.id);
+        }
     })
     .response
     .on_hover_text(i.tr("Width, height and depth of devices whose part has none"));
     if ui
         .add_enabled(
-            edit && p.surface.is_some() && !p.chosen.is_empty(),
-            egui::Button::new(i.tr("Place")),
+            edit && !p.chosen.is_empty(),
+            egui::Button::new(i.tr("Place devices")),
         )
         .clicked()
     {
@@ -317,7 +275,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 } else {
                     tag.clone()
                 };
-                if ui.checkbox(&mut on, text).changed() {
+                let row = ui.checkbox(&mut on, text);
+                // P3D-006: dragged onto a surface of the 3D view, with the ticked ones when it
+                // is one of them.
+                let ids = if p.chosen.contains(id) {
+                    p.chosen.clone()
+                } else {
+                    vec![*id]
+                };
+                row.interact(egui::Sense::drag())
+                    .dnd_set_drag_payload(crate::device_nav::DraggedFunctions(ids));
+                if row.changed() {
                     if on {
                         p.chosen.push(*id);
                     } else {
@@ -326,48 +294,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 }
             }
         });
-    ui.separator();
-    ui.label(i.tr("Busbar system"));
-    ui.horizontal(|ui| {
-        ui.label(i.tr("Poles"));
-        ui.add(egui::DragValue::new(&mut p.busbars.poles).range(1..=8));
-        ui.label(i.tr("Length"));
-        ui.add(egui::DragValue::new(&mut p.busbars.length).range(10.0..=5000.0));
-        ui.label(i.tr("Supports"));
-        ui.add(egui::DragValue::new(&mut p.supports).range(0..=20));
-    });
-    if ui
-        .add_enabled(
-            edit && p.surface.is_some(),
-            egui::Button::new(i.tr("Busbar system")),
-        )
-        .clicked()
-    {
-        busbars = true;
-    }
-    let r = match (place, busbars, p.surface) {
-        (true, _, Some(t)) => {
-            let reference = if p.centres {
-                DistanceReference::Centers
-            } else {
-                DistanceReference::Edges
-            };
-            let chosen = p.chosen.clone();
-            state
-                .place_devices_3d(t, &chosen, p.start, (p.gap, reference), p.dimensions)
-                .map(|_| p.chosen.clear())
-        }
-        (_, true, Some(t)) => state
-            .place_busbar_system(t, p.start, p.busbars, p.supports)
-            .map(|_| ()),
-        _ => Ok(()),
-    };
     state.place_ui = p;
+    if place && let Err(e) = state.start_tool3d(crate::tools3d_ui::Command::Devices) {
+        state.status = e;
+    }
     if let Some(kind) = import {
         state.open_list_import(kind);
-    }
-    if let Err(e) = r {
-        state.status = e;
     }
 }
 
@@ -392,6 +324,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use seized_core::command::Change;
     use seized_core::identifier::Block;
     use seized_core::object::Object;
     use seized_core::value::Value;
@@ -437,7 +370,10 @@ mod tests {
                 surface,
                 &chosen,
                 (20.0, 20.0),
-                (10.0, DistanceReference::Edges),
+                &Arrangement {
+                    distance: 10.0,
+                    ..Default::default()
+                },
                 (45.0, 90.0, 70.0),
             )
             .unwrap();
@@ -460,7 +396,7 @@ mod tests {
         s.show_selection_3d(panel).unwrap();
         s.sync_view3d();
         assert_eq!(s.view3d.scene.models.len(), drawn);
-        s.delete_item_3d(panel).unwrap();
+        s.delete_items_3d(&[panel]).unwrap();
         assert!(p3::items_in(&s.session().unwrap().doc, space).is_empty());
     }
 }

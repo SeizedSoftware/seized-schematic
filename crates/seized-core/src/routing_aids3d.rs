@@ -7,7 +7,7 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
-use crate::routing3d::Path;
+use crate::routing3d::{Entry, Path};
 use crate::value::Value;
 
 /// A curve (RTE-014): its points, start to end.
@@ -229,6 +229,8 @@ pub fn curve_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
                     b: w[1],
                     source: o.id,
                     automatic: false,
+                    entry: Entry::Along,
+                    fixed_length: None,
                 })
                 .collect::<Vec<_>>()
         })
@@ -411,6 +413,9 @@ pub fn cuboid_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
                 b,
                 source: o.id,
                 automatic: false,
+                // Wires go through a cut-out or clamp, not into its side.
+                entry: Entry::Ends,
+                fixed_length: None,
             })
         })
         .collect()

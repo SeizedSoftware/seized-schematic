@@ -213,7 +213,7 @@ pub fn terminate_routed(
             continue;
         };
         let designation = routing::designation(f, e.point);
-        if let Some(p) = r3::point_objects(doc, item)
+        if let Some(p) = r3::point_objects(doc, item, c)
             .into_iter()
             .find(|p| p.text(pd::POINT_DESIGNATION_KEY) == designation)
         {

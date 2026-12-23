@@ -31,7 +31,6 @@ counts them. Seized Draft and the repository split (ADR-0033) stay parked; they 
   delivered, 825 in part and 218 not started. In part can mean one missing detail or most of the requirement: the row says.
 * KNOWN-GAPS is also out of date the other way: several actions refuse because "layout spaces come with the 3D phase",
   which is finished (T14.3).
-* Layout spaces have no picking in the 3D view: only the harness modules read clicks (T14.8).
 * There is no user documentation (the Help page says so), no licence, no installer, no release workflow, no application
   icon, no crash handler, no changelog and no tag.
 * New projects get about 50 IEC symbols and a few forms; no macros, parts or sample projects are delivered.
@@ -89,7 +88,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | | Question | Recommendation | Blocks |
 |---|---|---|---|
 | D1 | Which licence? | AGPL-3.0-or-later, as the website uses. The licence fields of all 710 or so dependencies are permissive, MPL-2.0 or font licences; T14.33 checks this properly | Publishing in T14.5, T14.36. Building installers can start |
-| D2 | May ADR-0121 change so that wires enter a duct opposite the device? Lengths of existing projects change when they are routed again | Yes. A length of 613 mm for devices 10 mm apart is unusable for fabrication | T14.9, then T14.10 |
+| D2 | May ADR-0121 change so that wires enter a duct opposite the device? Lengths of existing projects change when they are routed again | **Decided 2026-12-23: enter opposite the device** (ADR-0238) | T14.9, then T14.10 |
 | D3 | Three requirements ask for licensing (ECA-017, HWS-044, CLD-015), but SYS-017 `[core]` forbids activation and licence keys. Which holds? | SYS-017. Amend the three to the optional seat server | T14.32 |
 | D4 | Can you supply the outside material: JT files from two CAD systems and a reader, SAP's connector and a test system, RiTherm, documentation of the Komax, Rittal, Perforex and Steinhauer formats, a TIA Portal trial? | Supply what you have. For the rest, amend the requirement, otherwise the page can never truthfully show 100 % | T14.35 |
 | D5 | Will you get a Windows code-signing certificate and an Apple Developer account? | Yes, before 1.0. Test builds go out unsigned until then | Signing in T14.5 |
@@ -676,10 +675,10 @@ T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 
 T14.6: UI-004 UI-005
 T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
-  NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-025~ P3D-027..033~
-  P3D-036~ P3D-038..042~ P3D-045~ P3D-048~ PART-022~ PART-023~ PART-031~ PDAT-018~
+  NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
+  P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
 T14.9: P3D-035~ PART-028~ RTE-012~ RTE-013~ RTE-019~ UI-012~
-T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-003..007~ RTE-009..011~
+T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-004..007~ RTE-009..011~
   RTE-014..018~ RTE-020..024~ RTE-026..039~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
 T14.12: API-044~ AUTO-045~ GED-065~ MFG-034~ MFG-035~ P3D-005~ P3D-034~ P3D-044~ P3D-046~ P3D-049..051~ P3D-053~
