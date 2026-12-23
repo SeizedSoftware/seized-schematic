@@ -152,7 +152,7 @@ You can add definitions of your own beside the delivered ones, which stay as the
 
 The user library is a file in the folder of the symbol libraries. You find its definitions in every project, and so does everyone who uses that folder. A project keeps the definitions it uses, and so do macros, symbols and exported parts. You can pass them on without your library.
 
-**Edit…** changes a definition everywhere in the open project. The number of connection points stays while the definition is in use. **Delete** takes away a definition that the project does not use.
+**Edit…** changes a definition everywhere in the open project. The number of connection points stays while the definition is in use. **Delete** takes a definition that the project does not use out of the project and the user library.
 
 ## Reference
 

@@ -140,7 +140,7 @@ Neben den mitgelieferten Definitionen, die bleiben, wie sie sind, können Sie ei
 
 Die Benutzerbibliothek ist eine Datei im Ordner der Symbolbibliotheken. Ihre Definitionen finden Sie in jedem Projekt, und ebenso alle, die diesen Ordner benutzen. Ein Projekt behält die Definitionen, die es benutzt, ebenso Makros, Symbole und exportierte Artikel. Sie können sie ohne Ihre Bibliothek weitergeben.
 
-**Bearbeiten…** ändert eine Definition überall im geöffneten Projekt. Die Zahl der Anschlüsse bleibt, solange die Definition benutzt wird. **Löschen** entfernt eine Definition, die das Projekt nicht benutzt.
+**Bearbeiten…** ändert eine Definition überall im geöffneten Projekt. Die Zahl der Anschlüsse bleibt, solange die Definition benutzt wird. **Löschen** entfernt eine Definition, die das Projekt nicht benutzt, aus dem Projekt und der Benutzerbibliothek.
 
 ## Referenz
 
