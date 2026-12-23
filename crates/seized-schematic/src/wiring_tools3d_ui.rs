@@ -99,6 +99,8 @@ pub struct WiringToolsUi {
     pub schemes_loaded: bool,
     pub bundling: wb::Settings,
     pub bundle_preview: Vec<wb::Row>,
+    /// The Bundle dialog of the connections navigator (CON-039), open on these connections.
+    pub bundle_only: Option<Vec<ObjectId>>,
 }
 
 impl Default for WiringToolsUi {
@@ -120,6 +122,7 @@ impl Default for WiringToolsUi {
             schemes_loaded: false,
             bundling: wb::Settings::default(),
             bundle_preview: Vec::new(),
+            bundle_only: None,
         }
     }
 }
@@ -208,6 +211,15 @@ impl AppState {
         )
         .map_err(|e| e.to_string())?;
         self.save_user_schemes(&set)
+    }
+
+    /// Opens the Bundle dialog on connections `ids` (CON-039).
+    pub fn open_bundling(&mut self, ids: Vec<ObjectId>) {
+        if !self.wiring_tools.schemes_loaded {
+            self.wiring_tools.schemes = self.bundling_schemes();
+            self.wiring_tools.schemes_loaded = true;
+        }
+        self.wiring_tools.bundle_only = Some(ids);
     }
 
     /// Runs a command of the section.
@@ -345,7 +357,10 @@ impl AppState {
                     .iter()
                     .map(SchemeRow::scheme)
                     .collect::<Result<Vec<_>, String>>()?;
-                let selected = self.connections_of_selection();
+                let selected = ui
+                    .bundle_only
+                    .clone()
+                    .unwrap_or_else(|| self.connections_of_selection());
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let routed = wb::routed(doc);
                 // RTE-031: the entire project when asked or when nothing is selected.
@@ -501,105 +516,152 @@ pub fn section(
             button(ui, edit, "Manual", WiringAsk::ManualNets);
         });
         ui.separator();
-        // RTE-031, RTE-032.
-        ui.label(i.tr("Bundle routing connections"));
-        let count = w.schemes.len();
-        for (k, row) in w.schemes.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut row.name).desired_width(80.0));
-                ui.add(
-                    egui::TextEdit::singleline(&mut row.description)
-                        .hint_text(i.tr("Description"))
-                        .desired_width(100.0),
-                );
-                if ui
-                    .add_enabled(k > 0, egui::Button::new(i.tr("Up")))
-                    .clicked()
-                {
-                    ask.set(Some(WiringAsk::MoveScheme(k, true)));
-                }
-                if ui
-                    .add_enabled(k + 1 < count, egui::Button::new(i.tr("Down")))
-                    .clicked()
-                {
-                    ask.set(Some(WiringAsk::MoveScheme(k, false)));
-                }
-                if ui.small_button(i.tr("Delete")).clicked() {
-                    ask.set(Some(WiringAsk::RemoveScheme(k)));
-                }
-            });
-            for (label, text, hint) in [
-                ("Filter", &mut row.filter, "color_number=RD"),
-                (
-                    "Sorting",
-                    &mut row.sorting,
-                    "source:dt, connection:cross_section",
-                ),
-                (
-                    "New bundle if property value has changed",
-                    &mut row.new_bundle,
-                    "connection:color_number",
-                ),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr(label));
-                    ui.add(egui::TextEdit::singleline(text).hint_text(hint));
-                });
-            }
-        }
-        ui.horizontal(|ui| {
-            if ui.button(i.tr("New")).clicked() {
-                ask.set(Some(WiringAsk::AddScheme));
-            }
-            if ui.button(i.tr("Save")).clicked() {
-                ask.set(Some(WiringAsk::SaveSchemes));
-            }
-        });
-        let b = &mut w.bundling;
-        ui.horizontal(|ui| {
-            ui.label(i.tr("Start value"));
-            ui.add(egui::DragValue::new(&mut b.start).range(0..=1_000_000));
-            ui.label(i.tr("Increment"));
-            ui.add(egui::DragValue::new(&mut b.increment).range(1..=1000));
-        });
-        ui.horizontal(|ui| {
-            let mut wires = b.max_wires.unwrap_or(0);
-            ui.label(i.tr("Max. number of wires"));
-            if ui
-                .add(egui::DragValue::new(&mut wires).range(0..=1000))
-                .changed()
-            {
-                b.max_wires = (wires > 0).then_some(wires);
-            }
-            let mut section = b.max_cross_section.unwrap_or(0.0);
-            ui.label(i.tr("Max. total cross-section"));
-            if ui
-                .add(egui::DragValue::new(&mut section).range(0.0..=10_000.0))
-                .changed()
-            {
-                b.max_cross_section = (section > 0.0).then_some(section);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(
-                &mut b.chains_first,
-                i.tr("Bundle daisy chains with priority"),
-            );
-            ui.label(i.tr("Beginning at number of wires"));
-            ui.add(egui::DragValue::new(&mut b.chains_from).range(0..=1000));
-        });
-        button(ui, edit, "Bundle", WiringAsk::Bundle);
-        for row in &mut w.bundle_preview {
-            ui.horizontal(|ui| {
-                ui.label(format!("{} - {}  {}", row.source, row.target, row.existing));
-                ui.add(egui::TextEdit::singleline(&mut row.new).desired_width(40.0));
-            });
-        }
-        if !w.bundle_preview.is_empty() {
-            button(ui, edit, "OK", WiringAsk::ApplyBundles);
+        if let Some(a) = bundling_ui(ui, w, i, edit) {
+            ask.set(Some(a));
         }
     });
     ask.into_inner()
+}
+
+/// The bundling schemes and preview (RTE-031, RTE-032), in the layout space navigator and
+/// the connections navigator's Bundle dialog.
+fn bundling_ui(
+    ui: &mut egui::Ui,
+    w: &mut WiringToolsUi,
+    i: &I18n,
+    edit: bool,
+) -> Option<WiringAsk> {
+    let ask = std::cell::Cell::new(None);
+    let button = |ui: &mut egui::Ui, on: bool, label: &str, a: WiringAsk| {
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+            ask.set(Some(a));
+        }
+    };
+    // RTE-031, RTE-032.
+    ui.label(i.tr("Bundle routing connections"));
+    let count = w.schemes.len();
+    for (k, row) in w.schemes.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut row.name).desired_width(80.0));
+            ui.add(
+                egui::TextEdit::singleline(&mut row.description)
+                    .hint_text(i.tr("Description"))
+                    .desired_width(100.0),
+            );
+            if ui
+                .add_enabled(k > 0, egui::Button::new(i.tr("Up")))
+                .clicked()
+            {
+                ask.set(Some(WiringAsk::MoveScheme(k, true)));
+            }
+            if ui
+                .add_enabled(k + 1 < count, egui::Button::new(i.tr("Down")))
+                .clicked()
+            {
+                ask.set(Some(WiringAsk::MoveScheme(k, false)));
+            }
+            if ui.small_button(i.tr("Delete")).clicked() {
+                ask.set(Some(WiringAsk::RemoveScheme(k)));
+            }
+        });
+        for (label, text, hint) in [
+            ("Filter", &mut row.filter, "color_number=RD"),
+            (
+                "Sorting",
+                &mut row.sorting,
+                "source:dt, connection:cross_section",
+            ),
+            (
+                "New bundle if property value has changed",
+                &mut row.new_bundle,
+                "connection:color_number",
+            ),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(i.tr(label));
+                ui.add(egui::TextEdit::singleline(text).hint_text(hint));
+            });
+        }
+    }
+    ui.horizontal(|ui| {
+        if ui.button(i.tr("New")).clicked() {
+            ask.set(Some(WiringAsk::AddScheme));
+        }
+        if ui.button(i.tr("Save")).clicked() {
+            ask.set(Some(WiringAsk::SaveSchemes));
+        }
+    });
+    let b = &mut w.bundling;
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Start value"));
+        ui.add(egui::DragValue::new(&mut b.start).range(0..=1_000_000));
+        ui.label(i.tr("Increment"));
+        ui.add(egui::DragValue::new(&mut b.increment).range(1..=1000));
+    });
+    ui.horizontal(|ui| {
+        let mut wires = b.max_wires.unwrap_or(0);
+        ui.label(i.tr("Max. number of wires"));
+        if ui
+            .add(egui::DragValue::new(&mut wires).range(0..=1000))
+            .changed()
+        {
+            b.max_wires = (wires > 0).then_some(wires);
+        }
+        let mut section = b.max_cross_section.unwrap_or(0.0);
+        ui.label(i.tr("Max. total cross-section"));
+        if ui
+            .add(egui::DragValue::new(&mut section).range(0.0..=10_000.0))
+            .changed()
+        {
+            b.max_cross_section = (section > 0.0).then_some(section);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.checkbox(
+            &mut b.chains_first,
+            i.tr("Bundle daisy chains with priority"),
+        );
+        ui.label(i.tr("Beginning at number of wires"));
+        ui.add(egui::DragValue::new(&mut b.chains_from).range(0..=1000));
+    });
+    button(ui, edit, "Bundle", WiringAsk::Bundle);
+    for row in &mut w.bundle_preview {
+        ui.horizontal(|ui| {
+            ui.label(format!("{} - {}  {}", row.source, row.target, row.existing));
+            ui.add(egui::TextEdit::singleline(&mut row.new).desired_width(40.0));
+        });
+    }
+    if !w.bundle_preview.is_empty() {
+        button(ui, edit, "OK", WiringAsk::ApplyBundles);
+    }
+    ask.into_inner()
+}
+
+/// The Bundle dialog of the connections navigator, while open (CON-039).
+pub fn bundle_window(state: &mut AppState, ctx: &egui::Context) {
+    if state.wiring_tools.bundle_only.is_none() {
+        return;
+    }
+    let i = state.i18n.clone();
+    let edit = state.can_edit();
+    let mut open = true;
+    let mut w = std::mem::take(&mut state.wiring_tools);
+    let mut ask = None;
+    egui::Window::new(i.tr("Bundle routing connections"))
+        .open(&mut open)
+        .show(ctx, |ui| ask = bundling_ui(ui, &mut w, &i, edit));
+    state.wiring_tools = w;
+    if let Some(ask) = ask {
+        let done = ask == WiringAsk::ApplyBundles;
+        match state.run_wiring_tool(ask) {
+            Ok(()) => open &= !done,
+            Err(e) => state.status = e,
+        }
+    }
+    if !open {
+        state.wiring_tools.bundle_only = None;
+        state.wiring_tools.bundle_preview.clear();
+    }
 }
 
 #[cfg(test)]

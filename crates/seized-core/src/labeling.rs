@@ -572,6 +572,10 @@ pub struct PartsSettings {
     pub combine: bool,
     /// The part categories output (PDAT-029 categories by key); empty: all.
     pub include: Vec<String>,
+    /// CAB-070: wire harness assembly parts and component parts, AND-combined with the
+    /// categories.
+    pub harness_assembly: bool,
+    pub harness_components: bool,
 }
 
 impl Default for PartsSettings {
@@ -582,6 +586,8 @@ impl Default for PartsSettings {
             level: 1,
             combine: false,
             include: Vec::new(),
+            harness_assembly: true,
+            harness_components: true,
         }
     }
 }
@@ -609,6 +615,8 @@ impl PartsSettings {
             include: crate::bom::Include {
                 categories,
                 combine: self.combine,
+                harness_assembly: self.harness_assembly,
+                harness_components: self.harness_components,
                 ..crate::bom::Include::default()
             },
             ..base.clone()

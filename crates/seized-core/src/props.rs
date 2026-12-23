@@ -3722,8 +3722,35 @@ impl PropertyRegistry {
     /// are function properties; connections are routed like cables, with a track and its
     /// path types.
     fn mirror_topology(&mut self) {
+        // CAB-075: a harness definition's descriptive mounting site, which its part
+        // references read as they read a structure box's.
+        if let Some(d) = self
+            .get(
+                crate::boxes::STRUCTURE_BOX_CLASS,
+                "mounting_site_describing",
+            )
+            .cloned()
+        {
+            self.define(crate::function::CLASS, d);
+        }
         use crate::routing as rt;
         use crate::topology as t;
+        // CAB-050: the order of the part, for the placeholders of a summarized parts list.
+        for (key, name, ty) in [
+            (
+                rt::ORDER_UNITS_KEY,
+                "Order quantity in delivery units",
+                ValueType::Int,
+            ),
+            (rt::ORDER_LENGTH_KEY, "Order length (m)", ValueType::Dec),
+        ] {
+            self.define(
+                crate::part_reference::CLASS,
+                PropertyDef::new(key, name, ty)
+                    .read_only()
+                    .category("Placement, quantities and assignment"),
+            );
+        }
         for key in [
             t::SOURCE_KEY,
             t::TARGET_KEY,
@@ -3734,7 +3761,7 @@ impl PropertyRegistry {
             rt::FILL_KEY,
             rt::PATH_CROSS_SECTION_KEY,
             rt::FILTER_KEY,
-            "topology_automatically_generated_routing_path",
+            t::AUTOMATIC_PATH_KEY,
         ] {
             if let Some(d) = self.get("routing_path_topology", key).cloned() {
                 self.define(crate::function::CLASS, d);
@@ -3777,6 +3804,11 @@ impl PropertyRegistry {
             rt::POINT_LENGTH_TARGET_KEY,
             rt::SPECIFICATION_KEY,
             rt::PROTECTED_KEY,
+            // CAB-045: what the ends' connection points ask for.
+            crate::wiring3d::SOURCE_TERMINATION_KEY,
+            crate::wiring3d::TARGET_TERMINATION_KEY,
+            crate::fluid_check::SOURCE_KEY,
+            crate::fluid_check::TARGET_KEY,
             t::TRACK_KEY,
             t::PATH_TYPES_KEY,
             // CAB-052: the splicers passed.
@@ -3788,6 +3820,19 @@ impl PropertyRegistry {
             if let Some(d) = self.get(crate::connection::CLASS, key).cloned() {
                 self.define(rt::CLASS, d);
             }
+        }
+        if let Some(d) = self
+            .get("routing_connection_topology", rt::SINGLE_LINE_KEY)
+            .cloned()
+        {
+            self.define(rt::CLASS, d);
+        }
+        // CAB-045: a cable is protected at its functions.
+        if let Some(d) = self
+            .get(crate::connection::CLASS, rt::PROTECTED_KEY)
+            .cloned()
+        {
+            self.define(crate::function::CLASS, d);
         }
         for (key, name) in [
             (rt::ROUTED_KEY, "Routed connection"),
@@ -3809,6 +3854,21 @@ impl PropertyRegistry {
                 ValueType::Text,
             )
             .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                t::RENAMED_POINTS_KEY,
+                "Identities of the part's connection points",
+                ValueType::Text,
+            )
+            .internal(),
+        );
+        // CAB-054: the general switch of a path's connection filter.
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(rt::FILTER_OFF_KEY, "Connection filter off", ValueType::Bool)
+                .internal(),
         );
     }
 
@@ -5974,6 +6034,22 @@ impl PropertyRegistry {
                     PropertyDef::new(n::CHAINS_KEY, "Daisy chains", Text)
                         .category("Net connections"),
                 );
+                for (key, name) in [
+                    (crate::potential::NAME_KEY, "Potential name"),
+                    (crate::potential::SIGNAL_KEY, "Signal name"),
+                ] {
+                    r.define(
+                        n::CLASS,
+                        PropertyDef::new(key, name, Text).category("Net definition"),
+                    );
+                }
+                for (key, name) in [
+                    (n::MEMBERS_KEY, "Connection points of the net"),
+                    (n::DATA_KEY, "Data of the net's connections"),
+                    (n::TARGET_ORDER_KEY, "Target order"),
+                ] {
+                    r.define(n::CLASS, PropertyDef::new(key, name, Text).internal());
+                }
                 r.define(
                     crate::function::CLASS,
                     PropertyDef::new(n::IDS_KEY, "Net IDs", Text)

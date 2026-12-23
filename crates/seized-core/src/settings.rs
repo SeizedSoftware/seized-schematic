@@ -6,6 +6,11 @@ use std::fmt;
 
 use crate::value::Value;
 
+/// The columns of the connection point pattern tab as shipped: all of them (CAB-060).
+pub const PATTERN_COLUMNS: &str = "designation,plug,bus,level,index,x,y,z,direction,\
+    vector_x,vector_y,vector_z,extra,category,dimension,min_cross_section,max_cross_section,\
+    max_connections,dual_sleeve,min_awg,max_awg,termination";
+
 /// The columns the connection point table of 3D placements shows as delivered (P3D-035).
 pub const CONNECTION_POINT_COLUMNS: &str = "cpp_point.connection_point_designation,\
     cpp_point.plug_designation,cpp_point.level,cpp_point.internal_external_index,\
@@ -1163,6 +1168,15 @@ impl SettingsRegistry {
                 "Palette colour a tracked signal is highlighted in",
             ),
             def(
+                crate::net::TRACKING_COLOR_SETTING,
+                Layer::User,
+                "Graphical editing",
+                Int { min: 0, max: 255 },
+                Value::Int(6),
+                "Net tracking colour",
+                "Palette colour a tracked net is highlighted in",
+            ),
+            def(
                 "user.graphics.background",
                 Layer::User,
                 "Graphical editing",
@@ -1226,6 +1240,45 @@ impl SettingsRegistry {
                 Value::Text(crate::connection_data::COLOR_KEY.into()),
                 "Connection filter criterion",
                 "The connection property whose values the connection filters of routing paths allow",
+            ),
+            // CAB-054: the values offered on the routing paths.
+            def(
+                crate::routing::FILTER_VALUES_SETTING,
+                Layer::Project,
+                "Routing connections",
+                Text,
+                Value::Text(String::new()),
+                "Connection filter values",
+                "Up to 100 values the connection filters of routing paths choose from, separated by semicolons",
+            ),
+            // CON-043: what the routing track lists.
+            def(
+                crate::topology::SUPPRESS_UNPLACED_SETTING,
+                Layer::Project,
+                "Routing connections",
+                Bool,
+                Value::Bool(false),
+                "Suppress unplaced topology routing paths in the routing track",
+                "Routing paths that are not placed on a page are left out of the shown routing track",
+            ),
+            def(
+                crate::topology::POINTS_IN_TRACK_SETTING,
+                Layer::Project,
+                "Routing connections",
+                Bool,
+                Value::Bool(false),
+                "Output routing points with length in the routing track",
+                "Routing points with a routing length are listed between the paths of the shown routing track",
+            ),
+            // CON-039, CAB-045: the routing connections on topology pages.
+            def(
+                crate::routing::SHOW_SETTING,
+                Layer::User,
+                "Graphical editing",
+                Bool,
+                Value::Bool(true),
+                "Show routing connections",
+                "Topology pages draw routed connections along their paths and the others as direct lines",
             ),
             // GED-051: the property dialog after inserting topology objects.
             def(
@@ -2002,6 +2055,24 @@ impl SettingsRegistry {
                 Value::Bool(false),
                 "Show external targets",
                 "Mark the external connection points with an arrow (GED-022)",
+            ),
+            def(
+                "user.topology.pattern_columns",
+                Layer::User,
+                "",
+                Text,
+                t(PATTERN_COLUMNS),
+                "Connection point pattern columns",
+                "The columns of the connection point pattern tab, separated by commas (CAB-060)",
+            ),
+            def(
+                "user.topology.pattern_column_scheme",
+                Layer::User,
+                "",
+                Text,
+                t("Default"),
+                "Connection point pattern column scheme",
+                "The column scheme the connection point pattern tab shows (CAB-060)",
             ),
             def(
                 "user.plug_editor.column_scheme",
@@ -4175,6 +4246,24 @@ impl SettingsRegistry {
                 "PE terminals with rail contact are joined by direct connections in strip order on the connection update (CON-043)",
             ),
             def(
+                crate::net::MANAGE_ALL_SETTING,
+                Layer::Project,
+                "Connections",
+                Bool,
+                Value::Bool(false),
+                "Manage all net connections in the net definition point",
+                "A net definition point with daisy chains also takes over the net's straight lines, which then connect nothing by themselves (CON-043)",
+            ),
+            def(
+                crate::net::MANAGE_SADDLE_SETTING,
+                Layer::Project,
+                "Connections",
+                Bool,
+                Value::Bool(false),
+                "Manage saddle jumper connection points in the net definition point",
+                "The saddle jumper points of a net are listed at its net definition point, whose daisy chains then say which are joined (CON-043). Not together with the jumper optimization of distributed terminals",
+            ),
+            def(
                 crate::jumper::DIRECT_PINS_SETTING,
                 Layer::Project,
                 "Connections",
@@ -4416,13 +4505,22 @@ impl SettingsRegistry {
                 "The properties open right after a splicer or line connector is placed (GED-051)",
             ),
             def(
+                crate::net::DEACTIVATE_TARGETS_SETTING,
+                Layer::User,
+                "Connection symbols",
+                Bool,
+                Value::Bool(false),
+                "Deactivate \"Specify targets\" when inserting a net definition point",
+                "The junctions of the net lose their targets and are drawn as points; the net definition point keeps the connections as daisy chains (CON-009)",
+            ),
+            def(
                 "user.connection_symbols.carry_designations",
                 Layer::User,
                 "Connection symbols",
                 Bool,
                 Value::Bool(false),
                 "Carry over connection designations",
-                "A connection designation changed by hand is offered to the other connections of its signal or potential (CON-009)",
+                "A connection designation changed by hand is offered to the other connections of its net, signal or potential (CON-009)",
             ),
             def(
                 crate::connection::AUTO_UPDATE_SETTING,
@@ -7640,6 +7738,15 @@ impl SettingsRegistry {
                 t(cd::MATCHING_THE_LINE),
                 "Potential definition point",
                 "The variant of the potential definition points placed by hand, on any page (CON-044)",
+            ),
+            def(
+                cd::NET_VARIANT_SETTING,
+                Layer::Project,
+                "Connections/Default symbols",
+                Choice(&[cd::MATCHING_THE_LINE, "A", "B"]),
+                t(cd::MATCHING_THE_LINE),
+                "Net definition point",
+                "The variant of the net definition points placed by hand, on any page (CON-044)",
             ),
             def(
                 cd::COLOR_TABLE_SETTING,
