@@ -640,9 +640,7 @@ mod tests {
         );
         let ch = overwrite_from(&doc, &k, false);
         assert_eq!(ch.len(), 2);
-        for c in &ch {
-            crate::compress::apply_to(&mut doc, c);
-        }
+        crate::compress::apply_all(&mut doc, &ch);
         for id in [entry, exit] {
             assert_eq!(doc.get(id).unwrap().text(DESIGNATION_KEY), "BK");
         }

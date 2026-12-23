@@ -6,18 +6,22 @@
 //!
 //! The results are routing connections: objects of their own, one per routed multi-line
 //! connection, recomputed by Route. The multi-line connection's own data stay its
-//! definition points' (ADR-0037), so a connection update never erases a route.
+//! definition points' (ADR-0037), so a connection update never erases a route. The network
+//! itself is [`crate::topology_network`]'s.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::command::Change;
 use crate::connection::{self, ConnectionRef};
 use crate::connection_data as cd;
 use crate::device_tag::Completion;
+use crate::format::Choice;
 use crate::function::{self, Function};
 use crate::object::{Document, Object, ObjectId};
 use crate::topology as tp;
+use crate::topology_network::{Network, Way};
 use crate::value::Value;
+use crate::wiring3d::{SOURCE_TERMINATION_KEY, TARGET_TERMINATION_KEY, Termination};
 
 /// Routing connections (CAB-045): a routed multi-line connection's route and lengths.
 pub const CLASS: &str = "routing_connection";
@@ -39,8 +43,15 @@ pub const PROTECTED_KEY: &str = "protected_routing";
 /// A path's connection filter (CAB-054): the criterion values allowed, semicolon-separated.
 pub const FILTER_KEY: &str = "topology_connection_filter";
 /// A partial path's height difference and direction (CAB-047).
+/// Whether the path's filter is switched off, its values kept (CAB-054).
+pub const FILTER_OFF_KEY: &str = "topology_connection_filter_off";
+/// The height difference of a partial routing path (CAB-047), derived from its routing
+/// length and direction.
 pub const HEIGHT_KEY: &str = "topology_height_difference";
 pub const DIRECTION_KEY: &str = "topology_direction_for_height_difference";
+/// The values of [`DIRECTION_KEY`]; 0: no height difference.
+pub const UP: i64 = 1;
+pub const DOWN: i64 = 2;
 /// A path's fill capacity in percent and cross-section in mm² (AUTO-042).
 pub const FILL_KEY: &str = "topology_fill_capacity";
 pub const PATH_CROSS_SECTION_KEY: &str = "topology_routing_path_cross_section";
@@ -50,11 +61,34 @@ pub const FUNCTION_EXTRA_KEY: &str = "topology_connection_point_extra_length";
 pub const CABLE_LENGTH_KEY: &str = "cable_conduit_length";
 pub const CABLE_POINT_LENGTH_SOURCE_KEY: &str = "cables_connection_point_length_source";
 pub const CABLE_POINT_LENGTH_TARGET_KEY: &str = "cables_connection_point_length_target";
+/// How far a cable is stripped at each end (CAB-049).
+pub const CABLE_STRIPPING_SOURCE_KEY: &str = "cable_conduit_source_stripping_length";
+pub const CABLE_STRIPPING_TARGET_KEY: &str = "cable_conduit_target_stripping_length";
+/// Marks a routing connection made from a single-line cable (CAB-045).
+pub const SINGLE_LINE_KEY: &str = "topology_generated_single_line";
 
 /// Project settings (CAB-045, CAB-054): the global extra length in mm and the connection
 /// property connection filters compare.
 pub const EXTRA_SETTING: &str = "project.topology.global_extra_length";
 pub const FILTER_PROPERTY_SETTING: &str = "project.topology.filter_property";
+/// The user setting drawing the routing connections on topology pages (CON-039: show / hide
+/// routing connections).
+pub const SHOW_SETTING: &str = "user.topology.show_routing_connections";
+/// CAB-054: the project's values for connection filters, semicolon-separated.
+pub const FILTER_VALUES_SETTING: &str = "project.topology.filter_values";
+/// How many of them there may be.
+pub const MAX_FILTER_VALUES: usize = 100;
+
+/// The values the project offers for connection filters (CAB-054).
+pub fn offered_filter_values(s: &crate::settings::Settings) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for t in s.text(FILTER_VALUES_SETTING).split(';').map(str::trim) {
+        if !t.is_empty() && !v.iter().any(|x| x == t) && v.len() < MAX_FILTER_VALUES {
+            v.push(t.to_string());
+        }
+    }
+    v
+}
 
 /// The partial routing path definition (CAB-047).
 pub const PARTIAL_PATH: &str = "general/general_special_functions/topology_routing_track/topology_partial_routing_path/topology_partial_routing_path";
@@ -108,12 +142,57 @@ pub fn new_partial_path(
     o.props
         .insert_raw(function::MAIN_KEY, 0, Value::Bool(height.is_some()));
     if let Some(h) = height {
-        o.props
-            .insert_raw(HEIGHT_KEY, 0, Value::Text(format!("{h}")));
-        o.props
-            .insert_raw(DIRECTION_KEY, 0, Value::Int(if h >= 0.0 { 1 } else { 2 }));
+        o.props.insert_raw(tp::LENGTH_KEY, 0, Value::Dec(h.abs()));
+        o.props.insert_raw(
+            DIRECTION_KEY,
+            0,
+            Value::Int(if h >= 0.0 { UP } else { DOWN }),
+        );
     }
     Ok((id, changes))
+}
+
+/// The changes of the partial routing path command (CAB-047) at `at` on `page`, running up
+/// or down: the counterpart of a partial path still alone runs the other way, takes its DT
+/// and leaves the length to it, the pair's main function; without one a new pair starts.
+pub fn next_partial_path(
+    doc: &Document,
+    page: ObjectId,
+    at: seized_geom::Point,
+    up: bool,
+    c: &Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let direction = if up { UP } else { DOWN };
+    let alone = doc.of_class(function::CLASS).find(|p| {
+        is_partial(p)
+            && matches!(p.get(DIRECTION_KEY), Some(Value::Int(d)) if *d != 0 && *d != direction)
+            && !Function(p).device_key(c).is_empty()
+            && doc
+                .of_class(function::CLASS)
+                .filter(|q| is_partial(q) && Function(q).device_key(c) == Function(p).device_key(c))
+                .count()
+                == 1
+    });
+    let tag = alone.map_or_else(Vec::new, crate::device_tag::blocks_of);
+    let (id, mut changes) = new_partial_path(doc, page, at, &tag, None, c)?;
+    let Some(Change::Insert(o)) = changes.first_mut() else {
+        unreachable!("insert_topology inserts the function first");
+    };
+    o.props
+        .insert_raw(function::MAIN_KEY, 0, Value::Bool(alone.is_none()));
+    o.props.insert_raw(DIRECTION_KEY, 0, Value::Int(direction));
+    Ok((id, changes))
+}
+
+/// A partial path's height difference, signed: up positive (CAB-047); none without
+/// a direction.
+pub fn height_difference(o: &Object) -> Option<f64> {
+    let length = tp::manual_length(o)?.abs();
+    match o.get(DIRECTION_KEY) {
+        Some(Value::Int(UP)) => Some(length),
+        Some(Value::Int(DOWN)) => Some(-length),
+        _ => None,
+    }
 }
 
 /// Routing options from the project settings.
@@ -148,7 +227,7 @@ impl Options {
     }
 }
 
-fn number(o: &Object, key: &str) -> f64 {
+pub(crate) fn number(o: &Object, key: &str) -> f64 {
     match o.get(key) {
         Some(Value::Dec(d) | Value::Coord(d)) => *d,
         Some(Value::Int(i)) => *i as f64,
@@ -157,229 +236,50 @@ fn number(o: &Object, key: &str) -> f64 {
     }
 }
 
-/// One edge of the network: a path (or a pair of partial paths) between two nodes.
-#[derive(Debug, Clone, PartialEq)]
-struct Edge {
-    path: ObjectId,
-    a: ObjectId,
-    b: ObjectId,
+/// The project's connections and topology as Route reads them, each looked up once.
+struct Router<'a> {
+    doc: &'a Document,
+    c: &'a Completion,
+    options: &'a Options,
+    network: Network,
+    /// The topology functions of each device.
+    functions: HashMap<String, Vec<&'a Object>>,
+    /// The patterns read, and the points Route adds to local ones (CAB-046).
+    patterns: BTreeMap<ObjectId, Vec<(tp::PatternPoint, tp::Status)>>,
+    added: BTreeMap<ObjectId, Vec<tp::PatternPoint>>,
+    /// The routing connection of each multi-line connection, by its id as text.
+    routed: HashMap<&'a str, &'a Object>,
+    /// The topology functions of splicers that continue connections (CAB-052).
+    splicers: BTreeSet<ObjectId>,
+}
+
+/// Where a connection's end lies in its topology function's pattern.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct EndPoint {
+    /// From the device's entry point to the connection point, its additional length in
+    /// (CAB-049): what a cable is stripped to reach it.
+    stripping: f64,
+    /// With the topology function's extra length: the connection point length.
     length: f64,
-    /// The criterion values allowed; empty: every connection.
-    filter: Vec<String>,
-}
-
-/// The network's edges (ADR-0110): every routing path between its ends, and every pair of
-/// partial paths of one DT between the routing points they sit on, counted once at the
-/// main one's height (CAB-047).
-fn edges(doc: &Document, c: &Completion) -> Vec<Edge> {
-    let filter = |o: &Object| -> Vec<String> {
-        o.text(FILTER_KEY)
-            .split(';')
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-            .collect()
-    };
-    let mut out: Vec<Edge> = doc
-        .of_class(function::CLASS)
-        .filter(|o| tp::is_path(o) && !is_partial(o))
-        .filter_map(|o| {
-            let (a, b) = tp::ends(o)?;
-            Some(Edge {
-                path: o.id,
-                a,
-                b,
-                length: tp::length(doc, o).unwrap_or(0.0),
-                filter: filter(o),
-            })
-        })
-        .collect();
-    let mut partial: BTreeMap<String, Vec<&Object>> = BTreeMap::new();
-    for o in doc.of_class(function::CLASS).filter(|o| is_partial(o)) {
-        partial
-            .entry(Function(o).device_key(c))
-            .or_default()
-            .push(o);
-    }
-    for (key, pair) in partial {
-        let [x, y] = pair.as_slice() else {
-            continue;
-        };
-        if key.is_empty() {
-            continue;
-        }
-        // The routing point each sits on.
-        let at = |o: &Object| {
-            let p = o.parent?;
-            let seized_geom::Shape::Point { at } = crate::graphics::shape_of(o)? else {
-                return None;
-            };
-            doc.children(p)
-                .filter(|r| tp::is_routing_point(r))
-                .find(|r| {
-                    matches!(crate::graphics::shape_of(r), Some(seized_geom::Shape::Point { at: q }) if q.distance(*at) < 1e-6)
-                })
-                .map(|r| r.id)
-        };
-        let (Some(a), Some(b)) = (at(x), at(y)) else {
-            continue;
-        };
-        let main = if Function(x).is_main() { x } else { y };
-        let height = number(main, HEIGHT_KEY).abs();
-        let length = if height > 0.0 {
-            height
-        } else {
-            tp::length(doc, main).unwrap_or(0.0)
-        };
-        out.push(Edge {
-            path: main.id,
-            a,
-            b,
-            length,
-            filter: filter(main),
-        });
-    }
-    out
-}
-
-/// The shortest track from `from` to `to` over the edges `allowed` lets pass: its edges
-/// in order and its length. Dijkstra over the small network.
-fn shortest(
-    edges: &[Edge],
-    from: ObjectId,
-    to: ObjectId,
-    allowed: &dyn Fn(&Edge) -> bool,
-) -> Option<(Vec<ObjectId>, f64)> {
-    if from == to {
-        return Some((Vec::new(), 0.0));
-    }
-    let mut dist: BTreeMap<ObjectId, f64> = BTreeMap::from([(from, 0.0)]);
-    let mut prev: BTreeMap<ObjectId, (ObjectId, usize)> = BTreeMap::new();
-    let mut done: std::collections::BTreeSet<ObjectId> = Default::default();
-    loop {
-        let (node, d) = dist
-            .iter()
-            .filter(|(n, _)| !done.contains(n))
-            .min_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(n, d)| (*n, *d))?;
-        if node == to {
-            break;
-        }
-        done.insert(node);
-        for (k, e) in edges.iter().enumerate().filter(|(_, e)| allowed(e)) {
-            let next = if e.a == node {
-                e.b
-            } else if e.b == node {
-                e.a
-            } else {
-                continue;
-            };
-            let nd = d + e.length;
-            if dist.get(&next).is_none_or(|old| nd < *old) {
-                dist.insert(next, nd);
-                prev.insert(next, (node, k));
-            }
-        }
-    }
-    let mut track = Vec::new();
-    let mut at = to;
-    while at != from {
-        let (p, k) = prev.get(&at)?;
-        track.push(edges[*k].path);
-        at = *p;
-    }
-    track.reverse();
-    Some((track, dist[&to]))
-}
-
-/// The shortest track from `from` to `to` passing the paths of `via` in order (CAB-056):
-/// each path entered from whichever end is nearer.
-fn through(
-    edges: &[Edge],
-    from: ObjectId,
-    to: ObjectId,
-    via: &[ObjectId],
-) -> Option<(Vec<ObjectId>, f64)> {
-    let all = |_: &Edge| true;
-    let mut track = Vec::new();
-    let mut total = 0.0;
-    let mut at = from;
-    for p in via {
-        let e = edges.iter().find(|e| e.path == *p)?;
-        let options = [(e.a, e.b), (e.b, e.a)]
-            .map(|(enter, leave)| shortest(edges, at, enter, &all).map(|(t, l)| (t, l, leave)));
-        let (t, l, leave) = options
-            .into_iter()
-            .flatten()
-            .min_by(|x, y| x.1.total_cmp(&y.1))?;
-        track.extend(t);
-        track.push(e.path);
-        total += l + e.length;
-        at = leave;
-    }
-    let (t, l) = shortest(edges, at, to, &all)?;
-    track.extend(t);
-    Some((track, total + l))
-}
-
-/// The topology function of function `f`'s device (CAB-043): its placed one, else an
-/// unplaced one (CAB-055).
-pub fn topology_function_of(doc: &Document, f: ObjectId, c: &Completion) -> Option<ObjectId> {
-    let key = Function(doc.get(f)?).device_key(c);
-    if key.is_empty() {
-        return None;
-    }
-    // CAB-055: a placed one, else one generated unplaced at a structure routing point.
-    let mine = || {
-        doc.of_class(function::CLASS)
-            .filter(|o| tp::is_topology_function(o) && Function(o).device_key(c) == key)
-    };
-    mine()
-        .find(|o| Function(o).is_placed(doc))
-        .or_else(|| mine().next())
-        .map(|o| o.id)
-}
-
-/// The designation connection point `point` of function `f` routes by: a terminal's own
-/// designation, else the point's designation.
-pub(crate) fn designation(f: &Object, point: usize) -> String {
-    if crate::terminal::is_terminal(f) {
-        return crate::terminal::designation(f).to_string();
-    }
-    f.props
-        .get(crate::symbol::POINT_DESIGNATION, point as u16)
-        .and_then(Value::as_text)
-        .unwrap_or("")
-        .to_string()
-}
-
-/// The connection point length at topology function `t` for `designation` (CAB-049): the
-/// pattern point's X + Y + Z (rectangular wiring) plus its additional length, plus the
-/// function's own extra length.
-pub fn point_length(doc: &Document, t: &Object, designation: &str, c: &Completion) -> f64 {
-    let point = tp::pattern(doc, t, c)
-        .into_iter()
-        .find(|(p, s)| p.designation == designation && *s != tp::Status::PartOnly)
-        .map(|(p, _)| p.x.abs() + p.y.abs() + p.z.abs() + p.extra)
-        .unwrap_or(0.0);
-    point + number(t, FUNCTION_EXTRA_KEY)
+    dimension: String,
+    /// The name of the wire termination processing the point asks for.
+    termination: &'static str,
 }
 
 /// One connection's route (CAB-045, CAB-049).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Route {
-    pub connection: ObjectId,
-    pub source: ObjectId,
-    pub target: ObjectId,
-    /// The paths passed, in order; empty when no track was found.
-    pub track: Vec<ObjectId>,
-    /// Whole mm.
-    pub length: i64,
-    pub point_source: f64,
-    pub point_target: f64,
+struct Route {
+    connection: ObjectId,
+    source: ObjectId,
+    target: ObjectId,
+    /// None when no track joins the ends.
+    way: Option<Way>,
+    ends: [EndPoint; 2],
     /// The splicers passed, source to target, with their distances from the source
     /// (CAB-052).
-    pub splicers: Vec<(String, f64)>,
+    splicers: Vec<(ObjectId, f64)>,
+    /// It comes from a single-line cable (CAB-045).
+    single_line: bool,
 }
 
 /// What a Route run did.
@@ -390,6 +290,35 @@ pub struct Summary {
     pub unrouted: usize,
     /// Left as they are: protected (CAB-045).
     pub protected: usize,
+    /// What the user has to correct, as text and the tag it is about: cables whose
+    /// connections cannot be told apart, splicers off the track, ends without a clear
+    /// topology function.
+    pub messages: Vec<(Problem, String)>,
+}
+
+/// Why Route left something out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Problem {
+    /// CAB-046: two connections of the cable share colour and pair index.
+    AmbiguousCable,
+    /// CAB-051: several topology functions of the device could hold the connection point.
+    AmbiguousTarget,
+    /// CAB-052: the splicer has no topology function beside the connection's track.
+    SplicerOffTrack,
+}
+
+impl Problem {
+    pub fn text(self) -> &'static str {
+        match self {
+            Problem::AmbiguousCable => "Not routed, connections share colour and pair index: cable",
+            Problem::AmbiguousTarget => {
+                "Not routed, several topology functions could hold the connection point:"
+            }
+            Problem::SplicerOffTrack => {
+                "The connection splicer is not beside the routing track of its connections:"
+            }
+        }
+    }
 }
 
 /// Whether connection `k` is one Route considers (CAB-045): of a routed definition.
@@ -406,107 +335,348 @@ pub fn routing_connection_of(doc: &Document, id: ObjectId) -> Option<&Object> {
     doc.of_class(CLASS).find(|o| o.text(ROUTED_KEY) == text)
 }
 
-/// The route of multi-line connection `k`: none when an end lacks a topology function.
-fn route_one(
-    doc: &Document,
-    edges: &[Edge],
-    k: &ConnectionRef<'_>,
-    o: &Options,
-    c: &Completion,
-) -> Option<Route> {
-    let (s, t) = (k.source()?, k.target()?);
-    let (ts, tt) = (
-        topology_function_of(doc, s.function, c)?,
-        topology_function_of(doc, t.function, c)?,
-    );
-    let spec: Vec<ObjectId> = routing_connection_of(doc, k.0.id)
-        .map(|r| {
-            r.text(SPECIFICATION_KEY)
-                .split_whitespace()
-                .filter_map(|t| t.parse().ok().map(ObjectId))
-                .collect()
-        })
-        .unwrap_or_default();
-    let value = k.0.text(&o.filter_property).trim().to_string();
-    let allowed = |e: &Edge| e.filter.is_empty() || e.filter.contains(&value);
-    let found = if spec.is_empty() {
-        shortest(edges, ts, tt, &allowed)
-    } else {
-        // CAB-056: a manual specification wins over every filter.
-        through(edges, ts, tt, &spec)
-    };
-    let fs = doc.get(s.function)?;
-    let ft = doc.get(t.function)?;
-    let point_source = point_length(doc, doc.get(ts)?, &designation(fs, s.point), c);
-    let point_target = point_length(doc, doc.get(tt)?, &designation(ft, t.point), c);
-    let (track, paths) = found.unwrap_or_default();
-    let length = if track.is_empty() && ts != tt {
-        0
-    } else {
-        (paths + point_source + point_target + o.extra).round() as i64
-    };
-    Some(Route {
-        connection: k.0.id,
-        source: ts,
-        target: tt,
-        track,
-        length,
-        point_source,
-        point_target,
-        splicers: Vec::new(),
-    })
+/// Whether routing connection `r` belongs to the topology network, not to a layout space.
+pub fn is_topology(r: &Object) -> bool {
+    r.text(crate::route3d::SPACE_KEY).is_empty()
 }
 
-/// CAB-052: whether topology function `t` stands for a connection splicer: its device has
-/// a function of the "Connection splicer / line connector" category.
-fn is_splicer(doc: &Document, t: &Object, c: &Completion) -> bool {
-    const CATEGORY: &str = "Connection splicer / line connector";
-    let key = Function(t).device_key(c);
-    !key.is_empty()
-        && doc.of_class(function::CLASS).any(|f| {
-            !tp::is_topology_function(f)
-                && Function(f).device_key(c) == key
-                && Function(f)
-                    .definition()
-                    .is_some_and(|d| d.path[2] == CATEGORY)
-        })
+/// The multi-line connection routing connection `r` routes.
+pub fn routed_connection(r: &Object) -> Option<ObjectId> {
+    r.text(ROUTED_KEY).parse().ok().map(ObjectId)
 }
 
-/// The splicers a track from topology function `source` passes (CAB-052), source to
-/// target: those attached by one path to a routing point of the track, each with its DT
-/// and its distance from the source (the track up to the point plus the attaching path).
-fn splicers_on(
-    doc: &Document,
-    edges: &[Edge],
-    source: ObjectId,
-    track: &[ObjectId],
-    c: &Completion,
-) -> Vec<(String, f64)> {
-    let mut out = Vec::new();
-    let (mut at, mut dist) = (source, 0.0);
-    for p in track {
-        let Some(e) = edges.iter().find(|e| e.path == *p) else {
-            break;
-        };
-        at = if e.a == at { e.b } else { e.a };
-        dist += e.length;
-        if !doc.get(at).is_some_and(tp::is_routing_point) {
-            continue;
-        }
-        for side in edges.iter().filter(|x| !track.contains(&x.path)) {
-            let other = if side.a == at {
-                side.b
-            } else if side.b == at {
-                side.a
-            } else {
+fn is_single_line(k: &Object) -> bool {
+    ConnectionRef(k).representation() == connection::ConnectionRepresentation::SingleLine
+}
+
+fn is_protected(o: &Object) -> bool {
+    matches!(o.get(PROTECTED_KEY), Some(Value::Bool(true)))
+}
+
+impl<'a> Router<'a> {
+    fn new(doc: &'a Document, options: &'a Options, c: &'a Completion) -> Router<'a> {
+        // CAB-052: splicers that continue their connections; others are ends like any.
+        let continuing: BTreeSet<String> = doc
+            .of_class(function::CLASS)
+            .filter(|f| is_continuing_splicer(f))
+            .map(|f| Function(f).device_key(c))
+            .collect();
+        let mut functions: HashMap<String, Vec<&Object>> = HashMap::new();
+        let mut splicers = BTreeSet::new();
+        for t in doc
+            .of_class(function::CLASS)
+            .filter(|o| tp::is_topology_function(o))
+        {
+            let key = Function(t).device_key(c);
+            if key.is_empty() {
                 continue;
+            }
+            if continuing.contains(&key) {
+                splicers.insert(t.id);
+            }
+            functions.entry(key).or_default().push(t);
+        }
+        Router {
+            doc,
+            c,
+            options,
+            network: Network::of(doc, c),
+            functions,
+            patterns: BTreeMap::new(),
+            added: BTreeMap::new(),
+            routed: doc
+                .of_class(CLASS)
+                .map(|r| (r.text(ROUTED_KEY), r))
+                .collect(),
+            splicers,
+        }
+    }
+
+    fn routing_connection(&self, k: ObjectId) -> Option<&'a Object> {
+        self.routed.get(k.to_string().as_str()).copied()
+    }
+
+    fn pattern(&mut self, t: &Object) -> &[(tp::PatternPoint, tp::Status)] {
+        let (doc, c) = (self.doc, self.c);
+        self.patterns
+            .entry(t.id)
+            .or_insert_with(|| tp::pattern(doc, t, c))
+    }
+
+    /// The topology functions the end at function `f` may be routed to (CAB-043, CAB-051):
+    /// the placed ones of its device, else the unplaced ones (CAB-055). A terminal strip
+    /// may have one per network; of any other device it must be clear which is meant, by
+    /// the only one or the only one with the point. None: it is not.
+    fn candidates(&mut self, f: &Object, wanted: &tp::Wanted) -> Option<Vec<&'a Object>> {
+        let key = Function(f).device_key(self.c);
+        let mut v: Vec<&Object> = self
+            .functions
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|t| tp::stands_for(t, f))
+            .collect();
+        if v.iter().any(|t| Function(t).is_placed(self.doc)) {
+            v.retain(|t| Function(t).is_placed(self.doc));
+        }
+        if v.len() > 1 && !v.iter().all(|t| tp::is_strip(t)) {
+            v.retain(|t| wanted.find(self.pattern(t)).is_some());
+            if v.len() != 1 {
+                return None;
+            }
+        }
+        Some(v)
+    }
+
+    /// What end `wanted` finds at topology function `t`. A local pattern without the point
+    /// gets it at (0,0,0) (CAB-046, CAB-051), and a terminal strip keeps the points its
+    /// network uses, read from the parts and terminals the first time (CAB-043).
+    fn end_point(&mut self, t: &Object, wanted: &tp::Wanted) -> EndPoint {
+        let (strip, local) = (tp::is_strip(t), tp::local_pattern(t).is_some());
+        let mut found = wanted.find(self.pattern(t)).cloned();
+        let named = !wanted.designation.is_empty() || wanted.index != 0;
+        if named && ((strip && !local) || (local && found.is_none())) {
+            let known = self.added.get(&t.id).and_then(|a| {
+                let rows: Vec<_> = a
+                    .iter()
+                    .map(|p| (p.clone(), tp::Status::Unchanged))
+                    .collect();
+                wanted.find(&rows).cloned()
+            });
+            let point = known.clone().unwrap_or_else(|| {
+                let rows: Vec<_> = if strip {
+                    tp::updated_pattern(self.doc, t, self.c)
+                        .into_iter()
+                        .map(|p| (p, tp::Status::Unchanged))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                wanted
+                    .find(&rows)
+                    .cloned()
+                    .unwrap_or_else(|| wanted.point())
+            });
+            if known.is_none() {
+                self.added.entry(t.id).or_default().push(point.clone());
+            }
+            found = Some(point);
+        }
+        // CAB-051: a point the part does not define takes the pattern's default length.
+        let point = found.unwrap_or_else(|| tp::PatternPoint {
+            extra: if local {
+                0.0
+            } else {
+                tp::default_extra(self.doc, t, self.c)
+            },
+            ..wanted.point()
+        });
+        let stripping = point.offset() + point.extra;
+        let termination = Termination::from_code(point.termination);
+        EndPoint {
+            stripping: if point.offset() > 0.0 { stripping } else { 0.0 },
+            length: stripping + number(t, FUNCTION_EXTRA_KEY),
+            dimension: point.dimension,
+            termination: if termination == Termination::Undefined {
+                ""
+            } else {
+                termination.name()
+            },
+        }
+    }
+
+    /// The way connection `k` takes from `s` to `t`: through its track specification
+    /// (CAB-056: whatever the filters), else the shortest the filters allow, along
+    /// `joint` where that leads there (CAB-049).
+    fn way(&self, k: &Object, s: ObjectId, t: ObjectId, joint: &[ObjectId]) -> Option<Way> {
+        let specification: Vec<ObjectId> = self
+            .routing_connection(k.id)
+            .map(|r| tp::ids(r.text(SPECIFICATION_KEY)))
+            .unwrap_or_default();
+        if !specification.is_empty() {
+            return self.network.through(s, t, &specification);
+        }
+        let value = k.text(&self.options.filter_property).trim();
+        self.network.way(s, t, &|e| {
+            if e.path.is_some_and(|p| joint.contains(&p)) {
+                return Some(0.0);
+            }
+            (e.filter.is_empty() || e.filter.iter().any(|v| v == value)).then_some(e.length)
+        })
+    }
+
+    /// The route of connection `k`: none when an end has no topology function.
+    fn route(&mut self, k: &ConnectionRef<'_>, summary: &mut Summary) -> Option<Route> {
+        let mut ends = Vec::new();
+        for e in [k.source()?, k.target()?] {
+            let f = self.doc.get(e.function)?;
+            let wanted = tp::Wanted::of(self.doc, f, e.point);
+            let Some(v) = self.candidates(f, &wanted) else {
+                summary.problem(
+                    Problem::AmbiguousTarget,
+                    crate::device_tag::shown(self.doc, f, self.c),
+                );
+                return None;
             };
-            if let Some(t) = doc.get(other).filter(|t| is_splicer(doc, t, c)) {
-                out.push((crate::device_tag::shown(doc, t, c), dist + side.length));
+            ends.push((v, wanted));
+        }
+        let [(sources, from), (targets, to)] = ends.as_slice() else {
+            return None;
+        };
+        // CAB-043: a strip in several networks is routed in the one that joins the ends.
+        let mut best: Option<(&Object, &Object, Option<Way>)> = None;
+        for s in sources {
+            for t in targets {
+                let way = self.way(k.0, s.id, t.id, &[]);
+                let better = match (&best, &way) {
+                    (None, _) | (Some((_, _, None)), Some(_)) => true,
+                    (Some((_, _, Some(old))), Some(new)) => {
+                        self.network.length(new) < self.network.length(old)
+                    }
+                    _ => false,
+                };
+                if better {
+                    best = Some((s, t, way));
+                }
+            }
+        }
+        let (s, t, way) = best?;
+        Some(Route {
+            connection: k.0.id,
+            source: s.id,
+            target: t.id,
+            way,
+            ends: [self.end_point(s, from), self.end_point(t, to)],
+            splicers: Vec::new(),
+            single_line: is_single_line(k.0),
+        })
+    }
+
+    /// Leads route `r` through the splicers beside its track (CAB-052).
+    fn pass_splicers(&self, r: &mut Route) {
+        if let Some(way) = &r.way {
+            let (way, passed) = self
+                .network
+                .through_splicers(way, &|id| self.splicers.contains(&id));
+            r.way = Some(way);
+            r.splicers = passed;
+        }
+    }
+
+    /// The length of route `r` in whole mm (CAB-049); 0 without a track.
+    fn length(&self, r: &Route) -> f64 {
+        r.way.as_ref().map_or(0.0, |w| {
+            (self.network.length(w) + r.ends[0].length + r.ends[1].length + self.options.extra)
+                .round()
+        })
+    }
+
+    /// The local patterns with the points Route added.
+    fn pattern_changes(&self) -> impl Iterator<Item = Change> {
+        self.added.iter().map(|(t, points)| {
+            let mut rows = self
+                .doc
+                .get(*t)
+                .and_then(tp::local_pattern)
+                .unwrap_or_default();
+            rows.extend(points.iter().cloned());
+            tp::set_local_pattern(*t, Some(&rows))
+        })
+    }
+}
+
+impl Summary {
+    fn problem(&mut self, p: Problem, of: String) {
+        if !self.messages.contains(&(p, of.clone())) {
+            self.messages.push((p, of));
+        }
+    }
+}
+
+/// Whether function `f` is a connection splicer that continues its connections (CAB-052).
+fn is_continuing_splicer(f: &Object) -> bool {
+    const CATEGORY: &str = "Connection splicer / line connector";
+    !tp::is_topology_function(f)
+        && !connection::continuous_pairs(f).is_empty()
+        && Function(f)
+            .definition()
+            .is_some_and(|d| d.path[2] == CATEGORY)
+}
+
+/// The continuing splicers each placed connection runs through in the schematic (CAB-052).
+fn drawn_splicers(doc: &Document) -> Vec<(ObjectId, ObjectId)> {
+    let mut pages: BTreeMap<ObjectId, Vec<(ObjectId, seized_geom::Point)>> = BTreeMap::new();
+    for f in doc
+        .of_class(function::CLASS)
+        .filter(|f| is_continuing_splicer(f))
+    {
+        if let Some(page) = f.parent {
+            pages.entry(page).or_default().extend(
+                connection::object_points(doc, f)
+                    .into_iter()
+                    .map(|p| (f.id, p.at)),
+            );
+        }
+    }
+    let mut out = Vec::new();
+    for (page, points) in pages {
+        for (k, lines) in connection::page_courses(doc, page) {
+            for (f, at) in &points {
+                let on = lines
+                    .iter()
+                    .any(|(a, b)| a.distance(*at) < 1e-6 || b.distance(*at) < 1e-6);
+                if on && !out.contains(&(k.id, *f)) {
+                    out.push((k.id, *f));
+                }
             }
         }
     }
     out
+}
+
+/// CAB-041: a placed topology function without a path is joined to the closest routing
+/// point of its page by a generated path, which stays for later runs; one whose function
+/// got a path of its own, or whose end is gone, goes.
+fn automatic_paths(doc: &Document, c: &Completion) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut joined: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut automatic = Vec::new();
+    for p in doc.of_class(function::CLASS).filter(|o| tp::is_path(o)) {
+        let Some((a, b)) = tp::ends(p) else { continue };
+        if tp::is_automatic(p) && Function(p).is_placed(doc) {
+            automatic.push((p.id, a, b));
+        } else {
+            joined.extend([a, b]);
+        }
+    }
+    for (id, a, b) in automatic {
+        if joined.contains(&a) || doc.get(a).is_none() || doc.get(b).is_none() {
+            out.push(Change::Remove(id));
+        } else {
+            joined.insert(a);
+        }
+    }
+    for t in doc
+        .of_class(function::CLASS)
+        .filter(|o| tp::is_topology_function(o) && !joined.contains(&o.id))
+    {
+        out.extend(tp::automatic_path(doc, t, c));
+    }
+    out
+}
+
+/// The designation connection point `point` of function `f` routes by: a terminal's own
+/// designation, else the point's designation.
+pub(crate) fn designation(f: &Object, point: usize) -> String {
+    if crate::terminal::is_terminal(f) {
+        return crate::terminal::designation(f).to_string();
+    }
+    f.props
+        .get(crate::symbol::POINT_DESIGNATION, point as u16)
+        .and_then(Value::as_text)
+        .unwrap_or("")
+        .to_string()
 }
 
 /// A connection's splicers (CAB-052): whether it passes any.
@@ -520,6 +690,12 @@ pub const SPLICER_DISTANCE_KEY: &str = "topology_distance_between_connection_spl
 
 /// A part's delivery length, mm (CAB-050).
 pub const DELIVERY_KEY: &str = "part.delivery_length";
+/// What a part reference shows of its part's order over the project (CAB-050): delivery
+/// units, and their length in metres. The placeholders of a summarized parts list.
+pub const ORDER_UNITS_KEY: &str = "part_ref.order_units";
+pub const ORDER_LENGTH_KEY: &str = "part_ref.order_length";
+/// The length one part reference adds to its part's total, in the project's unit.
+pub const TOTAL_LENGTH_KEY: &str = "part_ref_sum.total_length_with_unit_of_the_project";
 
 /// What to order of one part (CAB-050).
 #[derive(Debug, Clone, PartialEq)]
@@ -545,17 +721,38 @@ impl OrderLength {
     }
 }
 
+/// The length in mm part reference `r` stands for (CAB-050): a routing path's routing
+/// length, which its "subset / length" follows, else the subset entered there (a busbar's,
+/// say), else the unfolded length of a 3D busbar or its cable's length.
+pub fn reference_length(doc: &Document, r: &Object, project: cd::LengthUnit) -> Option<f64> {
+    use crate::part_reference as pr;
+    let owner = doc.get(r.parent?)?;
+    if tp::is_path(owner) {
+        // The pair of a partial path is one path: the main one's.
+        return tp::length(doc, owner).map(f64::abs);
+    }
+    if let Some(v) = r.get(pr::SUBSET_KEY).and_then(Value::as_dec) {
+        let unit = cd::LengthUnit::from_code(
+            r.get(pr::SUBSET_UNIT_KEY)
+                .and_then(Value::as_int)
+                .unwrap_or(0),
+        );
+        return Some(unit.convert(v, cd::LengthUnit::Mm, project));
+    }
+    crate::copper::Rail::of(owner)
+        .map(|rail| rail.unfolded_length())
+        .or_else(|| crate::cable_parts::counted_length(doc, r))
+}
+
 /// The order lengths of the parts of routing paths and routed connections (CAB-050), by
 /// part number.
-pub fn order_lengths(doc: &Document) -> Vec<OrderLength> {
+pub fn order_lengths(doc: &Document, project: cd::LengthUnit) -> Vec<OrderLength> {
     let mut totals: BTreeMap<String, f64> = BTreeMap::new();
-    for p in doc
-        .of_class(function::CLASS)
-        .filter(|o| tp::is_path(o) && !is_partial(o))
-    {
-        let length = tp::length(doc, p).unwrap_or(0.0);
-        for r in crate::part_reference::rows(doc, p.id) {
-            *totals.entry(r.number).or_default() += length;
+    for r in doc.of_class(crate::part_reference::CLASS) {
+        if let Some(length) = reference_length(doc, r, project) {
+            *totals
+                .entry(r.text(crate::part_reference::NUMBER_KEY).to_string())
+                .or_default() += length;
         }
     }
     for r in doc.of_class(CLASS) {
@@ -590,91 +787,151 @@ pub fn order_lengths(doc: &Document) -> Vec<OrderLength> {
         .collect()
 }
 
-/// The changes giving `r` its routing connection under `root`: the existing one updated,
-/// else a new one.
-fn write(doc: &Document, root: ObjectId, r: &Route, o: &Options) -> Vec<Change> {
-    let mut values: Vec<(&str, Value)> = vec![
-        (ROUTED_KEY, Value::Text(r.connection.to_string())),
-        (SOURCE_KEY, Value::Text(r.source.to_string())),
-        (TARGET_KEY, Value::Text(r.target.to_string())),
-        (LENGTH_KEY, Value::Dec(r.length as f64)),
-        (
-            POINT_LENGTH_SOURCE_KEY,
-            Value::Dec(r.point_source + o.extra / 4.0),
-        ),
-        (
-            POINT_LENGTH_TARGET_KEY,
-            Value::Dec(r.point_target + o.extra / 4.0),
-        ),
-    ];
-    let ids = r
-        .track
-        .iter()
-        .map(ObjectId::to_string)
-        .collect::<Vec<_>>()
-        .join(" ");
-    values.push((tp::TRACK_IDS_KEY, Value::Text(ids)));
-    // CAB-052: the splicers passed.
-    let mut names: Vec<&str> = r.splicers.iter().map(|(n, _)| n.as_str()).collect();
-    names.sort_by(|a, b| crate::page::NaturalKey::new(a).cmp(&crate::page::NaturalKey::new(b)));
-    values.push((SPLICERS_EXIST_KEY, Value::Bool(!r.splicers.is_empty())));
-    values.push((SPLICERS_KEY, Value::Text(names.join(";"))));
-    // Slot k + 1 of the sorted splicers and their distances; stale slots cleared.
-    let mut indexed: Vec<(&str, u16, Option<Value>)> = Vec::new();
-    let old = routing_connection_of(doc, r.connection).map_or(0, |e| {
-        e.props
+impl Router<'_> {
+    /// Route `r`'s routing connection under `root`: the existing one updated, else a new one.
+    fn write(&self, root: ObjectId, r: &Route) -> Vec<Change> {
+        let quarter = self.options.extra / 4.0;
+        let track = r
+            .way
+            .as_ref()
+            .map(|w| self.network.track(w))
+            .unwrap_or_default();
+        // CAB-052: the splicers passed, alphabetically and in order.
+        let passed: Vec<(String, f64)> = r
+            .splicers
             .iter()
-            .filter(|(k, ..)| *k == SPLICERS_SORTED_KEY)
-            .count()
-    });
-    for k in 0..old.max(r.splicers.len()) {
-        let slot = u16::try_from(k + 1).unwrap_or(u16::MAX);
-        let (name, dist) = match r.splicers.get(k) {
-            Some((n, d)) => (
-                Some(Value::Text(n.clone())),
-                Some(Value::Text(format!("{}", d.round()))),
+            .filter_map(|(id, d)| {
+                let t = self.doc.get(*id)?;
+                Some((crate::device_tag::shown(self.doc, t, self.c), *d))
+            })
+            .collect();
+        let mut names: Vec<&str> = passed.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort_by(|a, b| crate::page::NaturalKey::new(a).cmp(&crate::page::NaturalKey::new(b)));
+        let text = |t: &str| Value::Text(t.into());
+        let mut values: Vec<(&str, u16, Option<Value>)> = vec![
+            (ROUTED_KEY, 0, Some(Value::Text(r.connection.to_string()))),
+            (SOURCE_KEY, 0, Some(Value::Text(r.source.to_string()))),
+            (TARGET_KEY, 0, Some(Value::Text(r.target.to_string()))),
+            (LENGTH_KEY, 0, Some(Value::Dec(self.length(r)))),
+            (
+                POINT_LENGTH_SOURCE_KEY,
+                0,
+                Some(Value::Dec(r.ends[0].length + quarter)),
             ),
-            None => (None, None),
-        };
-        indexed.push((SPLICERS_SORTED_KEY, slot, name));
-        indexed.push((SPLICER_DISTANCE_KEY, slot, dist));
-    }
-    match routing_connection_of(doc, r.connection) {
-        Some(existing) => values
-            .into_iter()
-            .filter(|(k, v)| existing.get(k) != Some(v))
-            .map(|(k, v)| Change::set(existing.id, k, v))
-            .chain(
-                indexed
-                    .into_iter()
-                    .filter(|(k, slot, v)| existing.props.get(k, *slot) != v.as_ref())
-                    .map(|(k, slot, v)| Change::SetProp {
-                        id: existing.id,
-                        key: k.into(),
-                        slot,
-                        value: v,
-                    }),
-            )
-            .collect(),
-        None => {
-            let mut n = Object::new(CLASS);
-            n.parent = Some(root);
-            for (k, v) in values {
-                n.props.insert_raw(k, 0, v);
+            (
+                POINT_LENGTH_TARGET_KEY,
+                0,
+                Some(Value::Dec(r.ends[1].length + quarter)),
+            ),
+            (tp::TRACK_IDS_KEY, 0, Some(Value::Text(tp::id_text(&track)))),
+            (SPLICERS_EXIST_KEY, 0, Some(Value::Bool(!passed.is_empty()))),
+            (SPLICERS_KEY, 0, Some(Value::Text(names.join(";")))),
+            (SINGLE_LINE_KEY, 0, Some(Value::Bool(r.single_line))),
+        ];
+        // CAB-045: what the pattern says about the wire's ends.
+        for (e, [termination, dimension]) in r.ends.iter().zip([
+            [SOURCE_TERMINATION_KEY, crate::fluid_check::SOURCE_KEY],
+            [TARGET_TERMINATION_KEY, crate::fluid_check::TARGET_KEY],
+        ]) {
+            for (key, v) in [(termination, e.termination), (dimension, &e.dimension)] {
+                values.push((key, 0, (!v.is_empty()).then(|| text(v))));
             }
-            for (k, slot, v) in indexed {
-                if let Some(v) = v {
-                    n.props.insert_raw(k, slot, v);
+        }
+        // Slot k + 1 of the sorted splicers and their distances; stale slots cleared.
+        let existing = self.routing_connection(r.connection);
+        let old = existing.map_or(0, |e| {
+            e.props
+                .iter()
+                .filter(|(k, ..)| *k == SPLICERS_SORTED_KEY)
+                .count()
+        });
+        for k in 0..old.max(passed.len()) {
+            let slot = u16::try_from(k + 1).unwrap_or(u16::MAX);
+            let p = passed.get(k);
+            values.push((SPLICERS_SORTED_KEY, slot, p.map(|(n, _)| text(n))));
+            values.push((
+                SPLICER_DISTANCE_KEY,
+                slot,
+                p.map(|(_, d)| Value::Text(format!("{}", d.round()))),
+            ));
+        }
+        match existing {
+            Some(e) => values
+                .into_iter()
+                .filter(|(k, slot, v)| e.props.get(k, *slot) != v.as_ref())
+                .map(|(k, slot, value)| Change::SetProp {
+                    id: e.id,
+                    key: k.into(),
+                    slot,
+                    value,
+                })
+                .collect(),
+            None => {
+                let mut n = Object::new(CLASS);
+                n.parent = Some(root);
+                for (k, slot, v) in values {
+                    if let Some(v) = v {
+                        n.props.insert_raw(k, slot, v);
+                    }
                 }
+                vec![Change::Insert(n)]
             }
-            vec![Change::Insert(n)]
         }
     }
 }
 
+/// How a cable is routed: which of its connections count, and why it is not.
+enum CablePlan {
+    /// Its connections, those of the multi-line representation when it has any (CAB-045).
+    Route(Vec<ObjectId>),
+    Protected,
+    Ambiguous,
+}
+
+fn cable_plan(doc: &Document, cable: &crate::cable::Cable) -> CablePlan {
+    let all: Vec<&Object> = cable
+        .connections
+        .iter()
+        .filter_map(|k| doc.get(*k))
+        .collect();
+    let single = all.iter().all(|k| is_single_line(k));
+    let mine: Vec<&Object> = all
+        .into_iter()
+        .filter(|k| routable(&ConnectionRef(k)) && is_single_line(k) == single)
+        .collect();
+    let protected = mine.iter().any(|k| {
+        is_protected(k)
+            || routing_connection_of(doc, k.id).is_some_and(|r| is_topology(r) && is_protected(r))
+    }) || cable
+        .functions
+        .iter()
+        .filter_map(|f| doc.get(*f))
+        .any(is_protected);
+    if protected {
+        return CablePlan::Protected;
+    }
+    // CAB-046: every connection must be told apart by colour or number and pair index.
+    let mut seen = BTreeSet::new();
+    let unique = mine.iter().all(|k| {
+        let pair = k.get(cd::PAIR_INDEX_KEY).map(|v| format!("{v:?}"));
+        seen.insert((k.text(cd::COLOR_KEY).trim().to_string(), pair))
+    });
+    if !unique {
+        return CablePlan::Ambiguous;
+    }
+    CablePlan::Route(mine.iter().map(|k| k.id).collect())
+}
+
 /// Route (CAB-046): the connections of `only` (every one when none) whose ends have
-/// topology functions routed through the network, their routing connections written;
-/// protected ones left (CAB-045); then each cable's joint path and length (CAB-049).
+/// topology functions routed through the network and their routing connections written.
+///
+/// * Topology functions without a path are joined to the closest routing point first
+///   (CAB-041).
+/// * A cable is routed as a whole (CAB-049): its connections once, then again along the
+///   track most of them took, its joint path. Protected cables and connections stay as
+///   they are (CAB-045); a cable whose connections cannot be told apart is left out.
+/// * A single-line cable is routed when it has no multi-line connections (CAB-045);
+///   individual single-line connections never are.
 pub fn route(
     doc: &Document,
     root: ObjectId,
@@ -682,83 +939,293 @@ pub fn route(
     o: &Options,
     c: &Completion,
 ) -> (Vec<Change>, Summary) {
-    let edges = edges(doc, c);
-    let mut out = Vec::new();
+    let mut out = automatic_paths(doc, c);
+    let mut with_paths;
+    let doc = if out.is_empty() {
+        doc
+    } else {
+        with_paths = doc.clone();
+        crate::compress::apply_all(&mut with_paths, &out);
+        &with_paths
+    };
+    let mut router = Router::new(doc, o, c);
     let mut summary = Summary::default();
+    let wanted: Option<BTreeSet<ObjectId>> = only.map(|ids| ids.iter().copied().collect());
+    let is_wanted = |id: &ObjectId| wanted.as_ref().is_none_or(|w| w.contains(id));
     let mut routes: BTreeMap<ObjectId, Route> = BTreeMap::new();
-    for k in connection::connections(doc) {
-        if only.is_some_and(|ids| !ids.contains(&k.0.id)) || !routable(&k) {
-            continue;
-        }
-        let protected = |x: Option<&Object>| {
-            x.is_some_and(|x| matches!(x.get(PROTECTED_KEY), Some(Value::Bool(true))))
-        };
-        if protected(Some(k.0)) || protected(routing_connection_of(doc, k.0.id)) {
-            summary.protected += 1;
-            continue;
-        }
-        let Some(mut r) = route_one(doc, &edges, &k, o, c) else {
-            continue;
-        };
-        r.splicers = splicers_on(doc, &edges, r.source, &r.track, c);
-        if r.track.is_empty() && r.source != r.target {
-            summary.unrouted += 1;
-        } else {
-            summary.routed += 1;
-        }
-        out.extend(write(doc, root, &r, o));
-        routes.insert(r.connection, r);
-    }
-    // CAB-049: a cable's joint path is the track most of its routed connections take; its
-    // length that track's plus its longest connection point lengths.
+    let mut of_cables: BTreeSet<ObjectId> = BTreeSet::new();
+    // The routing connections that stay whatever this run finds.
+    let mut kept: BTreeSet<ObjectId> = BTreeSet::new();
     for cable in crate::cable::cables(doc, c) {
-        let mine: Vec<&Route> = cable
-            .connections
+        of_cables.extend(&cable.connections);
+        if !cable.connections.iter().any(is_wanted) {
+            continue;
+        }
+        let mine = match cable_plan(doc, &cable) {
+            CablePlan::Route(mine) => mine,
+            CablePlan::Protected => {
+                summary.protected += cable.connections.len();
+                kept.extend(&cable.connections);
+                continue;
+            }
+            CablePlan::Ambiguous => {
+                summary.problem(Problem::AmbiguousCable, cable.dt.clone());
+                continue;
+            }
+        };
+        let mut found: Vec<Route> = mine
             .iter()
-            .filter_map(|k| routes.get(k))
-            .filter(|r| !r.track.is_empty())
+            .filter_map(|k| connection::ConnectionRef::of(doc.get(*k)?))
+            .filter_map(|k| router.route(&k, &mut summary))
             .collect();
-        let Some(f) = cable.functions.first().copied() else {
-            continue;
-        };
-        if mine.is_empty() {
-            continue;
-        }
-        let mut counts: BTreeMap<&Vec<ObjectId>, usize> = BTreeMap::new();
-        for r in &mine {
-            *counts.entry(&r.track).or_default() += 1;
-        }
-        let Some((joint, _)) = counts.into_iter().max_by_key(|(_, n)| *n) else {
-            continue;
-        };
-        let paths: f64 = joint
-            .iter()
-            .filter_map(|id| edges.iter().find(|e| e.path == *id))
-            .map(|e| e.length)
-            .sum();
-        let max = |g: fn(&Route) -> f64| mine.iter().map(|r| g(r)).fold(0.0, f64::max);
-        let (ps, pt) = (
-            max(|r| r.point_source) + o.extra / 4.0,
-            max(|r| r.point_target) + o.extra / 4.0,
-        );
-        out.push(tp::set_track(f, joint));
-        out.push(Change::set(
-            f,
-            CABLE_LENGTH_KEY,
-            Value::Dec((paths + ps + pt).round()),
-        ));
-        out.push(Change::set(
-            f,
-            CABLE_POINT_LENGTH_SOURCE_KEY,
-            Value::Dec(ps),
-        ));
-        out.push(Change::set(
-            f,
-            CABLE_POINT_LENGTH_TARGET_KEY,
-            Value::Dec(pt),
-        ));
+        out.extend(router.route_cable(&cable, &mut found));
+        routes.extend(found.into_iter().map(|r| (r.connection, r)));
     }
+    for k in connection::connections(doc) {
+        if !is_wanted(&k.0.id) || of_cables.contains(&k.0.id) || !routable(&k) {
+            continue;
+        }
+        if is_single_line(k.0) {
+            continue;
+        }
+        if is_protected(k.0) || router.routing_connection(k.0.id).is_some_and(is_protected) {
+            summary.protected += 1;
+            kept.insert(k.0.id);
+            continue;
+        }
+        if let Some(mut r) = router.route(&k, &mut summary) {
+            router.pass_splicers(&mut r);
+            routes.insert(r.connection, r);
+        }
+    }
+    for r in routes.values() {
+        if r.way.is_some() {
+            summary.routed += 1;
+        } else {
+            summary.unrouted += 1;
+        }
+        out.extend(router.write(root, r));
+    }
+    // CAB-052: a splicer drawn in a connection must be beside its track.
+    for (k, f) in drawn_splicers(doc) {
+        let (Some(r), Some(f)) = (routes.get(&k), doc.get(f)) else {
+            continue;
+        };
+        let key = Function(f).device_key(c);
+        let passed = r.splicers.iter().any(|(t, _)| {
+            doc.get(*t)
+                .is_some_and(|t| Function(t).device_key(c) == key)
+        });
+        if r.way.is_some() && !passed {
+            summary.problem(
+                Problem::SplicerOffTrack,
+                crate::device_tag::shown(doc, f, c),
+            );
+        }
+    }
+    // CAB-045: a routing connection goes when its connection or topology functions did.
+    for r in doc.of_class(CLASS).filter(|r| is_topology(r)) {
+        let stale = routed_connection(r).is_none_or(|k| {
+            doc.get(k).is_none()
+                || (is_wanted(&k) && !kept.contains(&k) && !routes.contains_key(&k))
+        });
+        if stale {
+            out.push(Change::Remove(r.id));
+        }
+    }
+    out.extend(router.pattern_changes());
     (out, summary)
+}
+
+impl Router<'_> {
+    /// Cable `cable` routed as a whole (CAB-049), `routes` those of its connections: the
+    /// track most of them took is its joint path, along which all are routed again. The
+    /// changes give the cable its track, length and stripping lengths.
+    fn route_cable(&self, cable: &crate::cable::Cable, routes: &mut [Route]) -> Vec<Change> {
+        let mut counts: BTreeMap<Vec<ObjectId>, usize> = BTreeMap::new();
+        for r in routes.iter() {
+            if let Some(w) = &r.way {
+                *counts.entry(self.network.track(w)).or_default() += 1;
+            }
+        }
+        let joint = counts
+            .into_iter()
+            .max_by_key(|(_, n)| *n)
+            .map(|(t, _)| t)
+            .unwrap_or_default();
+        for r in routes.iter_mut() {
+            if r.way.is_some()
+                && let Some(k) = self.doc.get(r.connection)
+            {
+                r.way = self.way(k, r.source, r.target, &joint);
+            }
+            self.pass_splicers(r);
+        }
+        let Some(f) = cable.functions.first().copied() else {
+            return Vec::new();
+        };
+        let routed: Vec<&Route> = routes.iter().filter(|r| r.way.is_some()).collect();
+        let Some(way) = routed.iter().filter_map(|r| r.way.as_ref()).find(|w| {
+            let mut t = self.network.track(w);
+            t.retain(|p| joint.contains(p));
+            t == joint
+        }) else {
+            return Vec::new();
+        };
+        let longest = |end: usize, g: fn(&EndPoint) -> f64| {
+            routed.iter().map(|r| g(&r.ends[end])).fold(0.0, f64::max)
+        };
+        let quarter = self.options.extra / 4.0;
+        let (source, target) = (
+            longest(0, |e| e.length) + quarter,
+            longest(1, |e| e.length) + quarter,
+        );
+        let mut out = vec![tp::set_track(f, &self.network.track(way))];
+        out.extend(
+            [
+                (
+                    CABLE_LENGTH_KEY,
+                    (self.network.length(way) + self.options.extra / 2.0 + source + target).round(),
+                ),
+                (CABLE_POINT_LENGTH_SOURCE_KEY, source),
+                (CABLE_POINT_LENGTH_TARGET_KEY, target),
+                (CABLE_STRIPPING_SOURCE_KEY, longest(0, |e| e.stripping)),
+                (CABLE_STRIPPING_TARGET_KEY, longest(1, |e| e.stripping)),
+            ]
+            .into_iter()
+            .map(|(k, v)| Change::set(f, k, Value::Dec(v))),
+        );
+        out
+    }
+}
+
+/// The multi-line connections a selection stands for (CAB-046): connections themselves,
+/// those of the cables, devices and pages in it, those through its routing paths, and those
+/// its routing connections route. The project stands for all of them.
+pub fn connections_in(doc: &Document, selection: &[ObjectId], c: &Completion) -> Vec<ObjectId> {
+    let mut out: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut pages: BTreeSet<ObjectId> = BTreeSet::new();
+    let mut devices: BTreeSet<String> = BTreeSet::new();
+    let mut cables: BTreeSet<ObjectId> = BTreeSet::new();
+    for o in selection.iter().filter_map(|id| doc.get(*id)) {
+        match o.class.as_str() {
+            crate::props::class::PROJECT => {
+                return connection::connections(doc).map(|k| k.0.id).collect();
+            }
+            crate::props::class::PAGE => {
+                pages.insert(o.id);
+            }
+            connection::CLASS => {
+                out.insert(o.id);
+            }
+            CLASS => out.extend(routed_connection(o)),
+            function::CLASS if tp::is_path(o) => {
+                out.extend(
+                    through_path(doc, o.id)
+                        .into_iter()
+                        .filter_map(routed_connection),
+                );
+            }
+            function::CLASS if crate::cable::is_cable(o) => {
+                cables.insert(o.id);
+            }
+            function::CLASS => {
+                devices.insert(Function(o).device_key(c));
+            }
+            _ => {}
+        }
+    }
+    devices.remove("");
+    if !cables.is_empty() {
+        for cable in crate::cable::cables(doc, c) {
+            if cable.functions.iter().any(|f| cables.contains(f)) {
+                out.extend(cable.connections);
+            }
+        }
+    }
+    // A topology page stands for the devices placed on it.
+    for t in pages.iter().flat_map(|p| doc.children(*p)) {
+        if tp::is_topology_function(t) {
+            devices.insert(Function(t).device_key(c));
+        }
+    }
+    for k in connection::connections(doc) {
+        let of_device = |e: Option<connection::End>| {
+            e.and_then(|e| doc.get(e.function))
+                .is_some_and(|f| devices.contains(&Function(f).device_key(c)))
+        };
+        if k.pages().iter().any(|p| pages.contains(p))
+            || (!devices.is_empty() && (of_device(k.source()) || of_device(k.target())))
+        {
+            out.insert(k.0.id);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// How routing connections run over a page (CAB-045).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Course {
+    /// None for a path routed connections pass, however many.
+    pub routing_connection: Option<ObjectId>,
+    pub points: Vec<seized_geom::Point>,
+    /// Along its track; otherwise the direct line between its ends.
+    pub routed: bool,
+}
+
+/// The routing connections on topology page `page` (CAB-045): along each path of their
+/// track drawn there, or directly from end to end when they found none.
+pub fn page_courses(doc: &Document, page: ObjectId) -> Vec<Course> {
+    use seized_geom::Shape;
+    let on_page = |id: ObjectId| doc.get(id).filter(|o| o.parent == Some(page));
+    let mut out = Vec::new();
+    let mut passed = BTreeSet::new();
+    for r in doc.of_class(CLASS).filter(|r| is_topology(r)) {
+        let track = tp::track(r);
+        if !track.is_empty() {
+            passed.extend(track);
+            continue;
+        }
+        let end = |k: &str| {
+            let id = r.text(k).parse().ok().map(ObjectId)?;
+            on_page(id).and_then(tp::anchor)
+        };
+        if let (Some(a), Some(b)) = (end(SOURCE_KEY), end(TARGET_KEY))
+            && a != b
+        {
+            out.push(Course {
+                routing_connection: Some(r.id),
+                points: vec![a, b],
+                routed: false,
+            });
+        }
+    }
+    for p in passed {
+        if let Some(Shape::Polyline { points, .. }) = on_page(p).and_then(crate::graphics::shape_of)
+        {
+            out.push(Course {
+                routing_connection: None,
+                points: points.clone(),
+                routed: true,
+            });
+        }
+    }
+    out
+}
+
+/// The changes giving connections `ids` back to the filters and the shortest track
+/// (CAB-056: the specification deleted).
+pub fn clear_specifications(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
+    ids.iter()
+        .filter_map(|id| routing_connection_of(doc, *id))
+        .filter(|r| !r.text(SPECIFICATION_KEY).is_empty())
+        .map(|r| Change::SetProp {
+            id: r.id,
+            key: SPECIFICATION_KEY.into(),
+            slot: 0,
+            value: None,
+        })
+        .collect()
 }
 
 /// The changes rerouting multi-line connections `ids` through path `path` (CAB-056): their
@@ -784,12 +1251,7 @@ pub fn fill_capacities(doc: &Document) -> Vec<Change> {
     for p in doc
         .of_class(function::CLASS)
         .filter(|o| tp::is_path(o) && !is_partial(o))
-        .filter(|o| {
-            !matches!(
-                o.get("topology_automatically_generated_routing_path"),
-                Some(Value::Bool(true))
-            )
-        })
+        .filter(|o| !tp::is_automatic(o))
     {
         let own = number(p, PATH_CROSS_SECTION_KEY);
         let used: f64 = through_path(doc, p.id)
@@ -942,6 +1404,23 @@ pub(crate) mod tests {
             summary
         }
 
+        pub(crate) fn track(&self, r: &Object) -> String {
+            tp::track_text(&self.s.doc, r, &self.c, tp::TrackOutput::default())
+        }
+
+        pub(crate) fn set(&mut self, id: ObjectId, key: &str, v: Value) {
+            self.commit(vec![Change::set(id, key, v)]);
+        }
+
+        /// A cable definition line of DT `dt` on `page`.
+        pub(crate) fn cable(&mut self, page: ObjectId, dt: &str) -> ObjectId {
+            let (a, b) = (pt(0.0, 50.0), pt(50.0, 50.0));
+            let (id, ch) = crate::cable::new_line(&self.s.doc, page, a, b, false, &self.c).unwrap();
+            self.commit(ch);
+            self.set(id, Block::Device.key(), Value::Text(dt.into()));
+            id
+        }
+
         pub(crate) fn routed(&self, k: ObjectId) -> &Object {
             routing_connection_of(&self.s.doc, k).expect("a routing connection")
         }
@@ -966,7 +1445,7 @@ pub(crate) mod tests {
         assert_eq!(n.route(&o).routed, 1);
         let r = n.routed(w);
         assert_eq!(r.get(LENGTH_KEY), Some(&Value::Dec(3750.0)));
-        assert_eq!(tp::track_text(&n.s.doc, r, &n.c), "-P1;-P2");
+        assert_eq!(n.track(r), "-P1;-P2");
         assert_eq!(r.get(POINT_LENGTH_SOURCE_KEY), Some(&Value::Dec(300.0)));
         let id = r.id;
         // Route again: the same routing connection, updated.
@@ -993,19 +1472,15 @@ pub(crate) mod tests {
         let (up, ch) =
             new_partial_path(&n.s.doc, f1, pt(100.0, 0.0), &tag("V1"), Some(3000.0), &n.c).unwrap();
         n.commit(ch);
-        let (_, ch) = new_partial_path(&n.s.doc, f2, pt(0.0, 0.0), &tag("V1"), None, &n.c).unwrap();
+        // The counterpart, running down, takes the DT of the one still alone.
+        let (down, ch) = next_partial_path(&n.s.doc, f2, pt(0.0, 0.0), false, &n.c).unwrap();
         n.commit(ch);
+        let main = |id| Function(n.s.doc.get(id).unwrap()).is_main();
+        assert!(main(up) && !main(down));
+        assert_eq!(height_difference(n.s.doc.get(up).unwrap()), Some(3000.0));
         assert!(new_partial_path(&n.s.doc, f2, pt(50.0, 50.0), &tag("V2"), None, &n.c).is_err());
         // Cable W1 with two wires.
-        let (cable, ch) =
-            crate::cable::new_line(&n.s.doc, f1, pt(0.0, 50.0), pt(50.0, 50.0), false, &n.c)
-                .unwrap();
-        n.commit(ch);
-        n.commit(vec![Change::set(
-            cable,
-            Block::Device.key(),
-            Value::Text("W1".into()),
-        )]);
+        let cable = n.cable(f1, "W1");
         let w1 = n.wire(k1, k2, "BK", "W1");
         n.wire(k1, k2, "BN", "W1");
         assert_eq!(n.route(&Options::default()).routed, 2);
@@ -1071,10 +1546,9 @@ pub(crate) mod tests {
         assert_eq!(n.s.doc.get(short).unwrap().text(FILL_KEY), "30.0");
     }
 
-    #[test]
-    fn two_splicers_are_listed_source_to_target_with_distances() {
-        // CAB-052 acceptance (T7.20): a connection passing two splicers lists them in
-        // source-to-target order with their distances from the source.
+    /// K1 to K2 along three paths of 3500 mm, splicers X1 and X2 of `continuous` point
+    /// pairs beside its two routing points, 100 and 50 mm off; routed.
+    fn beside_two_splicers(continuous: &str) -> (Net, ObjectId) {
         let mut n = Net::new();
         let page = n.page();
         let k1 = n.device(page, "K1", pt(0.0, 0.0), 0.0, 0.0);
@@ -1100,6 +1574,11 @@ pub(crate) mod tests {
         ] {
             let (f, ch) = function::create(&n.s.doc, n.root, &splicer, &tag(dt), &n.c).unwrap();
             n.commit(ch);
+            n.set(
+                f,
+                connection::CONTINUOUS_KEY,
+                Value::Text(continuous.into()),
+            );
             let (_, ch) = tp::new_topology_function(&n.s.doc, page, f, at, &n.c).unwrap();
             n.commit(ch);
             let rp = if dt == "X1" {
@@ -1111,6 +1590,14 @@ pub(crate) mod tests {
         }
         let w = n.wire(k1, k2, "BK", "");
         n.route(&Options::default());
+        (n, w)
+    }
+
+    #[test]
+    fn two_splicers_are_listed_source_to_target_with_distances() {
+        // CAB-052 acceptance (T7.20): a connection passing two splicers lists them in
+        // source-to-target order with their distances from the source.
+        let (n, w) = beside_two_splicers("1-2");
         let r = n.routed(w);
         assert_eq!(r.get(SPLICERS_EXIST_KEY), Some(&Value::Bool(true)));
         assert_eq!(r.text(SPLICERS_KEY), "-X1;-X2");
@@ -1127,8 +1614,225 @@ pub(crate) mod tests {
         );
         assert_eq!(
             (slot(SPLICER_DISTANCE_KEY, 1), slot(SPLICER_DISTANCE_KEY, 2)),
-            ("1100".to_string(), "3050".to_string())
+            ("1100".to_string(), "3250".to_string())
         );
+        // It runs to each splicer and back, which the shown track names once.
+        assert_eq!(r.get(LENGTH_KEY), Some(&Value::Dec(3800.0)));
+        assert_eq!(n.track(r), "-P1;-SX1;-P2;-SX2;-P3");
+    }
+
+    #[test]
+    fn splicers_without_continuous_connections_are_not_passed() {
+        // CAB-052: they are handled like normal devices.
+        let (n, w) = beside_two_splicers("");
+        let r = n.routed(w);
+        assert_eq!(r.get(SPLICERS_EXIST_KEY), Some(&Value::Bool(false)));
+        assert_eq!(r.get(LENGTH_KEY), Some(&Value::Dec(3500.0)));
+    }
+
+    #[test]
+    fn a_single_line_cable_is_routed_until_it_has_multi_line_connections() {
+        // CAB-045: single-line cables give routing connections marked as such; multi-line
+        // ones take precedence; an individual single-line connection is never routed.
+        let mut n = Net::new();
+        let page = n.page();
+        let k1 = n.device(page, "K1", pt(0.0, 0.0), 0.0, 0.0);
+        let k2 = n.device(page, "K2", pt(100.0, 0.0), 0.0, 0.0);
+        n.path(page, pt(0.0, 0.0), pt(100.0, 0.0), "P1", 700.0);
+        n.cable(page, "W1");
+        let single = |n: &mut Net, dt: &str| {
+            let w = n.wire(k1, k2, "", dt);
+            let code = connection::ConnectionRepresentation::SingleLine.code();
+            let change = Change::set(w, connection::REPRESENTATION_KEY, Value::Int(code));
+            n.s.commit_system("t", vec![change]).unwrap();
+            w
+        };
+        let of_cable = single(&mut n, "W1");
+        let alone = single(&mut n, "");
+        assert_eq!(n.route(&Options::default()).routed, 1);
+        assert!(routing_connection_of(&n.s.doc, alone).is_none());
+        let r = n.routed(of_cable);
+        assert_eq!(r.get(SINGLE_LINE_KEY), Some(&Value::Bool(true)));
+        assert_eq!(r.get(LENGTH_KEY), Some(&Value::Dec(700.0)));
+        let core = n.wire(k1, k2, "BK", "W1");
+        assert_eq!(n.route(&Options::default()).routed, 1);
+        assert!(routing_connection_of(&n.s.doc, of_cable).is_none());
+        assert_eq!(
+            n.routed(core).get(SINGLE_LINE_KEY),
+            Some(&Value::Bool(false))
+        );
+    }
+
+    #[test]
+    fn a_cable_is_routed_whole_or_not_at_all() {
+        // CAB-046: its connections must be told apart; CAB-045: protected anywhere, it
+        // keeps its track; CAB-049: routing one connection routes them all.
+        let mut n = Net::new();
+        let page = n.page();
+        let k1 = n.device(page, "K1", pt(0.0, 0.0), 120.0, 30.0);
+        let k2 = n.device(page, "K2", pt(100.0, 0.0), 0.0, 0.0);
+        n.path(page, pt(0.0, 0.0), pt(100.0, 0.0), "P1", 700.0);
+        let cable = n.cable(page, "W1");
+        let a = n.wire(k1, k2, "BN", "W1");
+        let b = n.wire(k1, k2, "BN", "W1");
+        let s = n.route(&Options::default());
+        assert_eq!((s.routed, s.messages.len()), (0, 1));
+        assert_eq!(s.messages[0], (Problem::AmbiguousCable, "-W1".into()));
+        n.set(b, cd::COLOR_KEY, Value::Text("BU".into()));
+        let (ch, s) = route(&n.s.doc, n.root, Some(&[a]), &Options::default(), &n.c);
+        n.commit(ch);
+        assert_eq!(s.routed, 2);
+        let c = n.s.doc.get(cable).unwrap();
+        assert_eq!(c.get(CABLE_LENGTH_KEY), Some(&Value::Dec(850.0)));
+        assert_eq!(c.get(CABLE_STRIPPING_SOURCE_KEY), Some(&Value::Dec(150.0)));
+        // CAB-051 acceptance: without coordinates the stripping length is 0.
+        assert_eq!(c.get(CABLE_STRIPPING_TARGET_KEY), Some(&Value::Dec(0.0)));
+        n.set(cable, PROTECTED_KEY, Value::Bool(true));
+        let s = n.route(&Options {
+            extra: 400.0,
+            ..Options::default()
+        });
+        assert_eq!((s.routed, s.protected), (0, 2));
+        assert_eq!(n.routed(a).get(LENGTH_KEY), Some(&Value::Dec(850.0)));
+    }
+
+    #[test]
+    fn a_strip_keeps_in_each_network_the_points_used_there() {
+        // CAB-043 acceptance: a terminal strip in two networks gets two partial patterns.
+        const TERMINAL: &str = "electrical_engineering/terminals_and_plugs/terminal/terminals_2_connection_points/terminal_general_2_connection_points";
+        let mut n = Net::new();
+        let (p1, p2) = (n.page(), n.page());
+        let k1 = n.device(p1, "K1", pt(0.0, 0.0), 0.0, 0.0);
+        let k2 = n.device(p2, "K2", pt(0.0, 0.0), 0.0, 0.0);
+        let mut terminals = Vec::new();
+        for d in ["1", "2", "3"] {
+            let (t, mut ch) =
+                function::create(&n.s.doc, n.root, TERMINAL, &tag("X1"), &n.c).unwrap();
+            if let Some(Change::Insert(o)) = ch.first_mut() {
+                o.props
+                    .insert_raw(crate::terminal::DESIGNATION_KEY, 0, Value::Text(d.into()));
+            }
+            n.commit(ch);
+            terminals.push(t);
+        }
+        let mut strips = Vec::new();
+        for page in [p1, p2] {
+            let (t, ch) =
+                tp::new_topology_function(&n.s.doc, page, terminals[0], pt(100.0, 0.0), &n.c)
+                    .unwrap();
+            n.commit(ch);
+            strips.push(t);
+        }
+        n.path(p1, pt(0.0, 0.0), pt(100.0, 0.0), "P1", 100.0);
+        n.path(p2, pt(0.0, 0.0), pt(100.0, 0.0), "P2", 200.0);
+        let w1 = n.wire(k1, terminals[0], "BK", "");
+        let w2 = n.wire(k2, terminals[1], "BK", "");
+        assert_eq!(n.route(&Options::default()).routed, 2);
+        assert_eq!(n.routed(w1).text(TARGET_KEY), strips[0].to_string());
+        assert_eq!(n.routed(w2).text(TARGET_KEY), strips[1].to_string());
+        let points = |n: &Net, t: ObjectId| -> Vec<String> {
+            tp::local_pattern(n.s.doc.get(t).unwrap())
+                .unwrap()
+                .into_iter()
+                .map(|p| p.designation)
+                .collect()
+        };
+        assert_eq!(points(&n, strips[0]), ["1"]);
+        assert_eq!(points(&n, strips[1]), ["2"]);
+        // It grows with what is routed later.
+        n.wire(k1, terminals[2], "BK", "");
+        n.route(&Options::default());
+        assert_eq!(points(&n, strips[0]), ["1", "3"]);
+    }
+
+    #[test]
+    fn a_function_without_a_path_joins_the_closest_routing_point() {
+        // CAB-041: by a generated path that stays, costs nothing and gives way to one drawn.
+        let mut n = Net::new();
+        let page = n.page();
+        let k1 = n.device(page, "K1", pt(0.0, 30.0), 0.0, 0.0);
+        let k2 = n.device(page, "K2", pt(300.0, 0.0), 0.0, 0.0);
+        n.point(page, pt(0.0, 0.0), "RP1");
+        n.point(page, pt(200.0, 0.0), "RP2");
+        n.path(page, pt(0.0, 0.0), pt(200.0, 0.0), "P1", 900.0);
+        n.path(page, pt(200.0, 0.0), pt(300.0, 0.0), "P2", 100.0);
+        let w = n.wire(k1, k2, "BK", "");
+        assert_eq!(n.route(&Options::default()).routed, 1);
+        assert_eq!(n.routed(w).get(LENGTH_KEY), Some(&Value::Dec(1000.0)));
+        let automatic = |n: &Net| -> Vec<ObjectId> {
+            n.s.doc
+                .of_class(function::CLASS)
+                .filter(|o| tp::is_path(o) && tp::is_automatic(o))
+                .map(|o| o.id)
+                .collect()
+        };
+        let first = automatic(&n);
+        assert_eq!(first.len(), 1);
+        n.route(&Options::default());
+        assert_eq!(automatic(&n), first, "it persists");
+        n.path(page, pt(0.0, 30.0), pt(200.0, 0.0), "P3", 400.0);
+        n.route(&Options::default());
+        assert!(automatic(&n).is_empty());
+        assert_eq!(n.routed(w).get(LENGTH_KEY), Some(&Value::Dec(500.0)));
+    }
+
+    #[test]
+    fn a_three_level_topology_routes_and_reports_its_lengths() {
+        // Three floors: risers of 3000 mm as partial paths, the second floor's network
+        // continued on another page by interruption points, a routing point with a length.
+        let mut n = Net::new();
+        let floors: Vec<ObjectId> = (0..3).map(|_| n.page()).collect();
+        let annex = n.page();
+        let k1 = n.device(floors[0], "K1", pt(0.0, 0.0), 0.0, 0.0);
+        let k2 = n.device(annex, "K2", pt(100.0, 0.0), 0.0, 0.0);
+        n.point(floors[0], pt(100.0, 0.0), "RP0");
+        n.path(floors[0], pt(0.0, 0.0), pt(100.0, 0.0), "P0", 1000.0);
+        let middle = n.point(floors[1], pt(0.0, 0.0), "RP1");
+        n.set(middle, tp::LENGTH_KEY, Value::Dec(250.0));
+        n.point(floors[2], pt(0.0, 0.0), "RP2");
+        for (name, low, high, at) in [
+            ("V1", floors[0], floors[1], pt(100.0, 0.0)),
+            ("V2", floors[1], floors[2], pt(0.0, 0.0)),
+        ] {
+            for (page, at, height) in [(low, at, Some(3000.0)), (high, pt(0.0, 0.0), None)] {
+                let (_, ch) =
+                    new_partial_path(&n.s.doc, page, at, &tag(name), height, &n.c).unwrap();
+                n.commit(ch);
+            }
+        }
+        for (page, at) in [(floors[2], pt(50.0, 0.0)), (annex, pt(0.0, 0.0))] {
+            let mut o = Object::new(crate::interruption::CLASS);
+            o.parent = Some(page);
+            o.props
+                .insert_raw(Block::Device.key(), 0, Value::Text("I1".into()));
+            o.props.insert_raw(
+                crate::graphics::GEOMETRY_KEY,
+                0,
+                Value::Shape(seized_geom::Shape::Point { at }),
+            );
+            n.commit(vec![Change::Insert(o)]);
+        }
+        n.path(floors[2], pt(0.0, 0.0), pt(50.0, 0.0), "P2", 600.0);
+        n.path(annex, pt(0.0, 0.0), pt(100.0, 0.0), "P3", 400.0);
+        let w = n.wire(k1, k2, "BK", "");
+        assert_eq!(n.route(&Options::default()).routed, 1);
+        let r = n.routed(w);
+        assert_eq!(n.track(r), "-P0;-V1;-V2;-P2;-P3");
+        assert_eq!(r.get(LENGTH_KEY), Some(&Value::Dec(8250.0)));
+        // CON-043: routing points with a length in the track, unplaced paths left out.
+        let shown = |points| {
+            let out = tp::TrackOutput {
+                suppress_unplaced: true,
+                points,
+            };
+            tp::track_text(&n.s.doc, r, &n.c, out)
+        };
+        assert_eq!(shown(true), "-P0;-V1;-RP1;-V2;-P2;-P3");
+        assert_eq!(shown(false), "-P0;-V1;-V2;-P2;-P3");
+        // The report of routed connections and the path list give the same lengths.
+        let passing = crate::report_topology::passing(&n.s.doc, None, &n.c);
+        assert_eq!(passing.len(), 1);
+        assert_eq!(passing[0].track.len(), 5);
     }
 
     #[test]
@@ -1160,10 +1864,54 @@ pub(crate) mod tests {
             )]);
         }
         n.route(&Options::default());
-        let all = order_lengths(&n.s.doc);
+        let all = order_lengths(&n.s.doc, cd::LengthUnit::Mm);
         assert_eq!(all.len(), 1);
         assert_eq!((all[0].part.as_str(), all[0].total), ("WIRE", 10_500.0));
         assert_eq!(all[0].units(), None, "no delivery length known");
+        // A path's part reference stands for its routing length, and a summarized parts list
+        // shows the project's order for its part.
+        let path =
+            n.s.doc
+                .of_class(function::CLASS)
+                .find(|o| tp::is_path(o))
+                .unwrap()
+                .id;
+        let root =
+            n.s.doc
+                .of_class(crate::props::class::PROJECT)
+                .next()
+                .unwrap();
+        let mut store = Object::new(crate::parts::DATABASE_CLASS);
+        store.parent = Some(root.id);
+        let store_id = store.id;
+        n.commit(vec![Change::Insert(store)]);
+        let (part, change) = crate::parts::new_part(&n.s.doc, store_id, "DUCT", "").unwrap();
+        n.commit(vec![change]);
+        n.commit(vec![Change::set(part, DELIVERY_KEY, Value::Dec(2000.0))]);
+        n.commit(vec![Change::set(
+            path,
+            function::MAIN_KEY,
+            Value::Bool(true),
+        )]);
+        let ch = crate::part_reference::set_rows(
+            &n.s.doc,
+            path,
+            &[crate::part_reference::Row::new("DUCT", "")],
+        )
+        .unwrap();
+        n.commit(ch);
+        let r = crate::part_reference::references(&n.s.doc, path)[0];
+        let settings = crate::settings::Settings::default();
+        let en = crate::value::Lang::new("en");
+        let display = crate::value::DisplayFormat::new(en.clone(), en);
+        let ctx = crate::derived::Context::new(&n.s.doc, &settings, display);
+        let shown = |key: &str| crate::derived::value(&ctx, r, key, 0);
+        assert_eq!(shown(ORDER_UNITS_KEY), Some(Value::Int(3)));
+        assert_eq!(shown(ORDER_LENGTH_KEY), Some(Value::Dec(6.0)));
+        assert_eq!(
+            shown(TOTAL_LENGTH_KEY),
+            shown("part_ref.subset_length_in_unit_of_project")
+        );
     }
 
     #[test]

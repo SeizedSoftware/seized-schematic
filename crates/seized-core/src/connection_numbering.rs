@@ -12,7 +12,7 @@ use seized_geom::Point;
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
-use crate::connection::{self, Administration, ConnectionRef, End, Segment};
+use crate::connection::{self, ConnectionRef, End, Segment};
 use crate::connection_data::{self as cd, ValidData};
 use crate::device_structure::DeviceCategory;
 use crate::format::Choice;
@@ -641,9 +641,8 @@ pub fn selection<'a>(
             }
         })
         .filter(|i| {
-            doc.get(i.id).is_some_and(|o| {
-                ConnectionRef(o).administration() == Administration::Placed && filter.passes(o)
-            })
+            doc.get(i.id)
+                .is_some_and(|o| ConnectionRef(o).on_pages() && filter.passes(o))
         })
         .collect()
 }

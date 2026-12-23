@@ -455,9 +455,7 @@ pub fn place_multiple(
         }
         match place(&scratch, page, next, item, how.quarter_turns, c) {
             Ok((id, changes)) => {
-                for ch in &changes {
-                    crate::compress::apply_to(&mut scratch, ch);
-                }
+                crate::compress::apply_all(&mut scratch, &changes);
                 out.extend(changes);
                 ids.push(id);
                 let body = fp.body_at(next);

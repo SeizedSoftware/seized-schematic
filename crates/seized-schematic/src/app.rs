@@ -2761,7 +2761,11 @@ impl eframe::App for SeizedSchematicApp {
         crate::hose_ui::settings_window(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
+        crate::topology_tabs::filter_window(&mut self.state, &ctx);
+        crate::wiring_tools3d_ui::bundle_window(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
+        crate::harness_sync_ui::windows(&mut self.state, &ctx);
+        crate::nav_commands::marker_window(&mut self.state, &ctx);
         crate::segment_template_ui::window(&mut self.state, &ctx);
         crate::preplanning_ui::planning_deletion_window(&mut self.state, &ctx);
         crate::standard_change_ui::window(&mut self.state, &ctx);
@@ -2895,6 +2899,7 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod manual;
+    mod networks;
     mod pilot_cabinet;
     mod property_model;
 
@@ -9482,7 +9487,9 @@ mod ui_tests {
         let d = doc(&h);
         assert!(connection::connections(&d).all(|c| c.0.text(pt::NAME_KEY) == "L1"));
         // Tracking: a click on a line highlights L1.
-        h.state_mut().state.start_tracking(false);
+        h.state_mut()
+            .state
+            .start_tracking(crate::potential_ui::Tracked::Potential);
         h.run();
         click_page_at(&mut h, 100.0, 185.0);
         assert_eq!(

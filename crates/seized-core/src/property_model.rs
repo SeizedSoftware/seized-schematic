@@ -103,7 +103,6 @@ const STORED: &[(&str, &[&str])] = &[
         ],
     ),
     ("property_arrangement", &["type"]),
-    ("routing_path_topology", &["topology_height_difference"]),
     (
         "segment_pre_planning",
         &[
@@ -304,7 +303,10 @@ const OPEN: &[(&str, &[&str])] = &[
     ),
     (
         "routing_path_topology",
-        &["topology_routing_length_automatic"],
+        &[
+            "topology_height_difference",
+            "topology_routing_length_automatic",
+        ],
     ),
     ("symbol", &["symbol_representation_type", "symbol_type"]),
     (

@@ -362,6 +362,7 @@ pub mod terminal_numbering;
 pub mod text;
 pub mod thermal;
 pub mod topology;
+pub mod topology_network;
 pub mod topology_structures;
 pub mod trade;
 pub mod translation;

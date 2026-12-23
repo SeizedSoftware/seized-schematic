@@ -829,7 +829,12 @@ fn editor_input(
                             && state.element_selection.contains(*id)
                     })
             });
-            if let Some((_, placed)) = hit {
+            // CAB-056: a route is taken by its path's middle or its unrouted line.
+            view.route_from = from
+                .filter(|_| !ctrl)
+                .and_then(|p| state.route_handle(page, geom(p), tol));
+            if view.route_from.is_some() {
+            } else if let Some((_, placed)) = hit {
                 // A property text of the one selected component moves alone (DEV-040).
                 view.move_placed = placed.filter(|_| state.element_selection.ids.len() == 1);
                 view.move_from = from;
@@ -838,6 +843,9 @@ fn editor_input(
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
+            if let (Some(handle), Some(to)) = (view.route_from.take(), view.cursor_mm) {
+                result = state.drop_route(page, handle, geom(to), tol);
+            }
             let placed = view.move_placed.take();
             if let (Some(from), Some(to)) = (view.move_from.take(), view.cursor_mm) {
                 // With snap to grid on, elements on the grid stay on it (GED-018).
@@ -862,7 +870,8 @@ fn editor_input(
     if running
         && (state.can_multi_connect()
             || state.drags_definition_points()
-            || state.drags_potential_points())
+            || state.drags_potential_points()
+            || state.drags_net_points())
     {
         if response.drag_started_by(egui::PointerButton::Primary) {
             state.multi_connect = view
@@ -877,6 +886,8 @@ fn editor_input(
                 state.place_definition_points_across(page, from, to)
             } else if state.drags_potential_points() {
                 state.place_potential_points_across(page, from, to)
+            } else if state.drags_net_points() {
+                state.place_net_points_across(page, from, to)
             } else {
                 state.place_multi_connect(page, from, to)
             };
@@ -944,6 +955,10 @@ fn editor_input(
         // FUN-027: N passes to the device's next function.
         if state.inserting_device.is_some() && key(egui::Key::N) {
             state.next_device_function();
+        }
+        // CAB-047: Backspace turns the routing path into a partial one.
+        if key(egui::Key::Backspace) {
+            state.next_path_kind();
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
         if state.inserting_device.is_some()

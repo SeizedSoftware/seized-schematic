@@ -12,7 +12,7 @@ use seized_core::value::Value;
 use crate::filter_ui::NavList;
 use crate::i18n::I18n;
 use crate::parts_editor::PartsEditor;
-use crate::state::{AppState, Dialog};
+use crate::state::AppState;
 
 /// How the navigator shows the entries (PDAT-023).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -184,20 +184,8 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let ids: Vec<ObjectId> = seized_core::function::device_of(doc, device, &c)
             .into_iter()
-            .filter(|id| {
-                doc.get(*id)
-                    .is_some_and(|o| !seized_core::function::Function(o).is_placed(doc))
-            })
             .collect();
-        if ids.is_empty() {
-            return Err("The device is placed".into());
-        }
-        if self.open_pages().is_empty() {
-            return Err("Open a page to place functions on".into());
-        }
-        // CON-022: the Place device options come first.
-        self.dialog = Some(Dialog::PlaceDevice(self.place_device_dialog(ids)));
-        Ok(())
+        self.place_functions(ids)
     }
 
     /// Device selection for the devices of `keys` (PDAT-028, FUN-037): on all parts of
@@ -1331,7 +1319,7 @@ mod tests {
         assert_eq!(s.bom_synchronize(&[]).unwrap(), 1);
         assert_eq!(s.bom_synchronize(&[]).unwrap(), 0);
         // The device is placed already.
-        assert_eq!(s.bom_place(&[e]).unwrap_err(), "The device is placed");
+        assert_eq!(s.bom_place(&[e]).unwrap_err(), "Select unplaced functions");
         // PDAT-034 acceptance: Go to opens the device's page with the device selected there,
         // and the preview marks it.
         s.selected_page = None;

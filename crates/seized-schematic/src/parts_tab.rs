@@ -5,10 +5,12 @@
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::format::Choice as _;
 use seized_core::function::Function;
 use seized_core::object::ObjectId;
 use seized_core::part_reference::{self as pr, Resolution, Row, Transfer};
 use seized_core::parts::{self, Part};
+use seized_core::value::Value;
 
 use crate::i18n::I18n;
 use crate::parts_editor::PartsEditor;
@@ -58,12 +60,59 @@ impl AppState {
         if !Function(o).takes_parts() {
             return None;
         }
-        let rows = pr::rows(doc, id);
+        let mut rows = pr::rows(doc, id);
+        // CAB-050: a routing path's subset is its routing length.
+        if seized_core::topology::is_path(o)
+            && let Some(length) = self.path_subset(o)
+        {
+            for r in &mut rows {
+                r.data.insert(pr::SUBSET_KEY.into(), Value::Dec(length));
+            }
+        }
         Some(PartsTab {
             selected: rows.len(),
             rows,
             ..Default::default()
         })
+    }
+
+    /// The routing length of path `o` in the project's length unit, as its part references
+    /// show it (CAB-050).
+    fn path_subset(&self, o: &seized_core::object::Object) -> Option<f64> {
+        use seized_core::connection_data::LengthUnit;
+        let mm = seized_core::topology::length(&self.session()?.doc, o)?;
+        let unit = seized_core::cable::project_length_unit(&self.settings);
+        Some(LengthUnit::Mm.convert(mm, unit, unit))
+    }
+
+    /// Takes the "subset / length" out of the `rows` of path `o`: one entered there becomes
+    /// the manual routing length, which the rows follow (CAB-050).
+    fn take_path_subset(
+        &self,
+        o: &seized_core::object::Object,
+        rows: &mut [Row],
+    ) -> Option<Change> {
+        use seized_core::connection_data::LengthUnit;
+        let shown = self.path_subset(o);
+        let unit = seized_core::cable::project_length_unit(&self.settings);
+        let mut entered = None;
+        for r in rows {
+            let own = LengthUnit::from_code(
+                r.data
+                    .remove(pr::SUBSET_UNIT_KEY)
+                    .and_then(|v| v.as_int())
+                    .unwrap_or(0),
+            );
+            let typed = r.data.remove(pr::SUBSET_KEY).and_then(|v| v.as_dec());
+            if let Some(v) = typed.filter(|v| Some(*v) != shown) {
+                entered = Some(own.convert(v, LengthUnit::Mm, unit));
+            }
+        }
+        Some(Change::set(
+            o.id,
+            seized_core::topology::LENGTH_KEY,
+            Value::Dec(entered?),
+        ))
     }
 
     /// `f` of part variant `number` (`variant`) as the project or, failing that, the central
@@ -182,7 +231,14 @@ impl AppState {
             .collect::<Result<_, _>>()?;
         let mut out = self.store_missing_parts(&wanted)?;
         let project = &self.session().ok_or("no project is open")?.doc;
-        out.extend(pr::set_rows(project, function, &tab.rows)?);
+        let mut rows = tab.rows.clone();
+        if let Some(o) = project
+            .get(function)
+            .filter(|o| seized_core::topology::is_path(o))
+        {
+            out.extend(self.take_path_subset(o, &mut rows));
+        }
+        out.extend(pr::set_rows(project, function, &rows)?);
         // FUN-037: the device selection's templates and new functions.
         if let Some(fit) = &tab.fit {
             out.extend(self.device_changes(function, fit)?);

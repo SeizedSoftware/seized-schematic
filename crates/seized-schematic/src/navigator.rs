@@ -1085,6 +1085,19 @@ fn page_row(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId, text: &str, c
             state.dialog = state.page_properties_dialog();
             ui.close();
         }
+        // CAB-046: the connections of the selected pages.
+        if ui
+            .add_enabled(
+                state.can_edit(),
+                egui::Button::new(i.tr("Route (topology)")),
+            )
+            .clicked()
+        {
+            if let Err(e) = state.route_selection(&state.selection()) {
+                state.status = e;
+            }
+            ui.close();
+        }
         if ui.button(i.tr("Select all")).clicked() {
             state.extra_selection = cx.order.iter().copied().collect();
             ui.close();

@@ -584,6 +584,8 @@
 "electrical_engineering/connection_splicer_line_connector/connection_splicer_line_connector/connection_splicer_3_connection_points/connection_splicer_3_connection_points" = 676
 "electrical_engineering/connection_splicer_line_connector/connection_splicer_line_connector/connection_splicer_4_connection_points/connection_splicer_4_connection_points" = 677
 "electrical_engineering/connection_splicer_line_connector/connection_splicer_line_connector/connection_splicer_variable/connection_splicer_variable" = 678
+"general/general_special_functions/wire_harness/wire_harness/wire_harness_definition" = 679
+"general/general_special_functions/cable_unit/cable_unit/cable_unit_definition" = 680
 
 [fluid]
 "fluid_power/pump_and_pressure_intensifier/pump/pump_1_connection_point/pump_1_connection_point" = 1

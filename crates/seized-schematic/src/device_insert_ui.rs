@@ -36,6 +36,9 @@ pub fn drag_part(ui: &egui::Ui, r: &egui::Response, number: &str, variant: &str)
 pub struct NewDevice {
     pub structure: Vec<(Block, String)>,
     pub chooser: PartsEditor,
+    /// The device gets its topology function too (CAB-058: New device in the topology
+    /// navigator).
+    pub topology: bool,
     pub error: Option<String>,
 }
 
@@ -194,6 +197,7 @@ impl AppState {
                 prop_tree: true,
                 ..Default::default()
             },
+            topology: false,
             error: None,
         })
     }
@@ -209,6 +213,11 @@ impl AppState {
         };
         if is_cable {
             return self.insert_cable_part(number, variant);
+        }
+        // CAB-044: on a topology page the device goes in by its topology macro, else as
+        // the topology function of its main function.
+        if self.on_topology_page() {
+            return self.insert_topology_device(number, variant);
         }
         // MAC-012, PART-014: a part with a schematic macro goes in as that macro.
         if let Some((file, letter)) = self.part_macro(number, variant)
@@ -372,8 +381,14 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
                 d.error = Some(i.tr("Choose a part").to_string());
                 return false;
             };
-            match state.generate_device(&part.0, &part.1, &d.structure, false) {
-                Ok(_) => true,
+            let made = state
+                .generate_device(&part.0, &part.1, &d.structure, false)
+                .and_then(|functions| match functions.first() {
+                    Some(main) if d.topology => state.new_unplaced_target(*main),
+                    _ => Ok(()),
+                });
+            match made {
+                Ok(()) => true,
                 Err(e) => {
                     d.error = Some(e);
                     false

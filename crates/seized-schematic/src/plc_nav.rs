@@ -1022,7 +1022,11 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                 },
             ));
         }
-        Some(Ask::Place(ids)) => place(state, ids),
+        Some(Ask::Place(ids)) => {
+            if let Err(e) = state.place_functions(ids) {
+                state.status = e;
+            }
+        }
         Some(Ask::Common(c)) => crate::nav_commands::run(state, c, Some(view)),
         Some(Ask::GoTo(id)) => {
             if let Err(e) = state.go_to_function(id) {
@@ -1055,44 +1059,6 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
         }
         None => {}
     }
-}
-
-/// Place (PLC-012): an unplaced box is drawn as a rectangle, unplaced points are placed with
-/// symbols through the Place device options.
-fn place(state: &mut AppState, ids: Vec<ObjectId>) {
-    if state.open_pages().is_empty() {
-        state.status = state
-            .i18n
-            .tr("Open a page to place functions on")
-            .to_string();
-        return;
-    }
-    let Some(doc) = state.session().map(|s| &s.doc) else {
-        return;
-    };
-    let unplaced: Vec<ObjectId> = ids
-        .into_iter()
-        .filter(|id| {
-            doc.get(*id)
-                .is_some_and(|o| !seized_core::function::Function(o).is_placed(doc))
-        })
-        .collect();
-    if let Some(b) = unplaced
-        .iter()
-        .copied()
-        .find(|id| doc.get(*id).is_some_and(plc::is_box))
-    {
-        state.start_tool(crate::tools::Tool::PlaceBox {
-            kind: crate::tools::BoxKind::Plc,
-            first: None,
-            existing: Some(b),
-        });
-        return;
-    }
-    if unplaced.is_empty() {
-        return;
-    }
-    state.dialog = Some(Dialog::PlaceDevice(state.place_device_dialog(unplaced)));
 }
 
 #[cfg(test)]
@@ -1203,7 +1169,7 @@ mod tests {
             !seized_core::function::Function(doc.get(b).unwrap()).is_placed(doc)
         };
         assert!(unplaced(&s));
-        place(&mut s, vec![b]);
+        s.place_functions(vec![b]).unwrap();
         assert!(matches!(
             s.tools.active,
             crate::tools::Tool::PlaceBox {

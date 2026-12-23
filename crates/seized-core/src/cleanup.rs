@@ -53,9 +53,7 @@ pub fn clean_up(
     let mut done = Vec::new();
     for r in RULES.iter().filter(|r| ticked.contains(r.key)) {
         let (changes, count) = run(r.key, &scratch, root, completion)?;
-        for c in &changes {
-            crate::compress::apply_to(&mut scratch, c);
-        }
+        crate::compress::apply_all(&mut scratch, &changes);
         all.extend(changes);
         done.push(Done { rule: *r, count });
     }

@@ -50,6 +50,8 @@ pub const MULTI_LINE_VARIANT_SETTING: &str = "project.connections.definition_poi
 pub const SINGLE_LINE_VARIANT_SETTING: &str = "project.connections.definition_point.single_line";
 /// CON-044: the variant of potential definition points placed by hand, whatever the page.
 pub const POTENTIAL_VARIANT_SETTING: &str = "project.connections.potential_point";
+/// CON-044: the variant of net definition points placed by hand, whatever the page.
+pub const NET_VARIANT_SETTING: &str = "project.connections.net_point";
 pub const MATCHING_THE_LINE: &str = "Matching the line";
 
 /// The variant a definition point placed by hand on a page of `page_type` takes (CON-044);
@@ -69,6 +71,12 @@ pub fn manual_variant(
 /// matching its line.
 pub fn potential_variant(s: &Settings) -> Option<crate::symbol::VariantName> {
     crate::symbol::VariantName::parse(&s.text(POTENTIAL_VARIANT_SETTING))
+}
+
+/// The variant a net definition point placed by hand takes (CON-044); none: the one matching
+/// its line.
+pub fn net_variant(s: &Settings) -> Option<crate::symbol::VariantName> {
+    crate::symbol::VariantName::parse(&s.text(NET_VARIANT_SETTING))
 }
 
 /// CON-030: the colour table, one row per line (`code`, names, display colour).

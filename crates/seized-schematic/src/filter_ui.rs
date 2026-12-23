@@ -104,10 +104,14 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The topology navigator (CAB-058): routing paths, routing points and targets.
+    Topology,
+    /// The wire harness navigator (CAB-075): definitions and components.
+    Harness,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 11] = [
+    pub const ALL: [NavList; 13] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -119,6 +123,8 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::Topology,
+        NavList::Harness,
     ];
 
     /// The scheme group of its filters.
@@ -135,6 +141,8 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::Topology => "filter.topology",
+            NavList::Harness => "filter.wire_harnesses",
         }
     }
 
@@ -154,7 +162,8 @@ impl NavList {
     /// Whether `o` is one of the objects this navigator lists.
     pub fn lists(self, o: &Object) -> bool {
         use seized_core::{cable, plc, plug, terminal};
-        if o.class != self.class() {
+        // A harness holds connections besides functions.
+        if o.class != self.class() && self != NavList::Harness {
             return false;
         }
         match self {
@@ -166,6 +175,8 @@ impl NavList {
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
             NavList::Bom => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::Topology => seized_core::topology::nav_kind(o).is_some(),
+            NavList::Harness => seized_core::harness::is_listed(o),
         }
     }
 
@@ -854,7 +865,7 @@ pub fn dialog(state: &mut AppState, ctx: &egui::Context) {
             });
             scheme_command(state, &i, &mut d, cmd);
             ui.separator();
-            rows_table(state, ui, &i, &mut d, &criteria);
+            rows_table(state, ui, &i, &mut d);
             ui.horizontal(|ui| {
                 if ui.button(i.tr("Add criterion")).clicked() {
                     let key = criteria.first().map(|c| c.key.as_str()).unwrap_or("");
@@ -975,13 +986,9 @@ fn scheme_command(state: &mut AppState, i: &I18n, d: &mut FilterDialog, cmd: Opt
     }
 }
 
-fn rows_table(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &mut FilterDialog,
-    criteria: &[Choice],
-) {
+/// The rows of a filter being edited: criteria picked from the target's properties.
+pub fn rows_table(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut FilterDialog) {
+    let criteria = &state.filter_criteria(d.target);
     let mut remove = None;
     egui::ScrollArea::vertical()
         .max_height(320.0)

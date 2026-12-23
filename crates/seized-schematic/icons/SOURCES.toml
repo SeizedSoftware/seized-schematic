@@ -376,6 +376,7 @@
 "view.reset_layout" = { kind = "tabler", from = "layout-off" }
 "view.rotated_placements" = { kind = "own", from = "rotated-placements" }
 "view.signal_tracking" = { kind = "own", from = "signal-tracking" }
+"view.net_tracking" = { kind = "own", from = "junction in a frame" }
 "view.synchronize_selection" = { kind = "own", from = "synchronize-selection" }
 "view.system_messages" = { kind = "tabler", from = "alert-triangle" }
 "view.workspaces" = { kind = "tabler", from = "layout-grid" }
@@ -504,6 +505,8 @@
 "insert.routing_point" = { kind = "own", from = "circle on a crossing" }
 "insert.structure_routing_point" = { kind = "own", from = "circle on a crossing + box" }
 "insert.routing_path" = { kind = "own", from = "two points joined by a polyline" }
+"insert.partial_routing_path_up" = { kind = "own", from = "routing point + arrow up" }
+"insert.partial_routing_path_down" = { kind = "own", from = "routing point + arrow down" }
 "insert.topology_function" = { kind = "own", from = "square on a crossing" }
 "topology.route" = { kind = "own", from = "two points + route + arrow" }
 "topology.change_route" = { kind = "own", from = "two points + route + dashed alternative" }

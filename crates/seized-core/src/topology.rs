@@ -42,9 +42,19 @@ pub const TRACK_KEY: &str = "topology_routing_track";
 /// derived.
 pub const PATH_TYPES_KEY: &str = "topology_routing_path_types";
 
+/// Marks a generated path (CAB-041; fill capacities leave it out).
+pub const AUTOMATIC_PATH_KEY: &str = "topology_automatically_generated_routing_path";
+
+/// The project options of the routing track output (CON-043).
+pub const SUPPRESS_UNPLACED_SETTING: &str = "project.topology.suppress_unplaced_paths";
+pub const POINTS_IN_TRACK_SETTING: &str = "project.topology.points_in_track";
+
 /// The user setting opening the property dialog after inserting routing points and paths
 /// (GED-051).
 pub const DIALOG_SETTING: &str = "user.graphics.dialog_on_topology_insert";
+
+/// The identities a topology function gives points of its part's pattern (CAB-060), as JSON.
+pub const RENAMED_POINTS_KEY: &str = "topology_connection_point_pattern_identities";
 
 /// How near (mm) a path's end must be to its end object.
 const REACH: f64 = 1e-6;
@@ -71,12 +81,15 @@ pub fn is_path(o: &Object) -> bool {
 }
 
 /// Whether `o` is a topology function: a placed function of the topology representation
-/// that is no routing point or path (CAB-043 refines this in T7.17).
+/// that is no routing point or path. A cable definition line on a topology page has no
+/// topology connection point (CAB-043), so it is none either.
 pub fn is_topology_function(o: &Object) -> bool {
     o.class == function::CLASS
         && Function(o).representation() == Representation::Topology
         && !is_routing_point(o)
         && !is_path(o)
+        && !crate::cable::is_cable(o)
+        && !crate::cable::is_shield(o)
 }
 
 /// What the topology navigator lists an object as (CAB-058).
@@ -123,7 +136,7 @@ pub fn navigator<'a>(
 }
 
 /// Where end object `o` is: its insertion point.
-fn anchor(o: &Object) -> Option<Point> {
+pub(crate) fn anchor(o: &Object) -> Option<Point> {
     match crate::graphics::shape_of(o)? {
         Shape::Point { at } => Some(*at),
         _ => None,
@@ -141,6 +154,18 @@ pub fn end_at(doc: &Document, page: ObjectId, p: Point, reach: f64) -> Option<Ob
         .map(|(id, _)| id)
 }
 
+/// Gives new function `o` the topology representation (CAB-043), fixed once it is
+/// inserted.
+pub fn make_topology(o: &mut Object) {
+    if o.class == function::CLASS {
+        o.props.insert_raw(
+            function::REPRESENTATION_KEY,
+            0,
+            Value::Int(Representation::Topology.code()),
+        );
+    }
+}
+
 pub(crate) fn insert_topology(
     doc: &Document,
     page: ObjectId,
@@ -153,11 +178,7 @@ pub(crate) fn insert_topology(
     let Some(Change::Insert(o)) = changes.first_mut() else {
         unreachable!("function::create inserts the function first");
     };
-    o.props.insert_raw(
-        function::REPRESENTATION_KEY,
-        0,
-        Value::Int(Representation::Topology.code()),
-    );
+    make_topology(o);
     o.props
         .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(shape));
     Ok((id, changes))
@@ -181,15 +202,14 @@ pub fn new_routing_point(
     insert_topology(doc, page, key, Shape::Point { at }, tag, c)
 }
 
-/// The changes drawing a routing path through `points` on `page` (CAB-041): both ends on
-/// end objects (refused otherwise), never closed, at least two points; its ends are stored.
-pub fn new_path(
+/// The end objects of a path drawn through `points` on `page` (CAB-041), refused without
+/// one at each end, closed, or joining two networks one strip is in.
+fn path_ends(
     doc: &Document,
     page: ObjectId,
     points: &[Point],
-    tag: &[(Block, String)],
     c: &Completion,
-) -> Result<(ObjectId, Vec<Change>), String> {
+) -> Result<(ObjectId, ObjectId), String> {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return Err("A routing path needs a start and an end".into());
     };
@@ -205,9 +225,22 @@ pub fn new_path(
     if source == target {
         return Err("A routing path cannot be closed".into());
     }
-    if let Some(problem) = joined_network_problem(doc, source, target, c) {
-        return Err(problem);
+    match joined_network_problem(doc, source, target, c) {
+        Some(problem) => Err(problem),
+        None => Ok((source, target)),
     }
+}
+
+/// The changes drawing a routing path through `points` on `page` (CAB-041): both ends on
+/// end objects (refused otherwise), never closed, at least two points; its ends are stored.
+pub fn new_path(
+    doc: &Document,
+    page: ObjectId,
+    points: &[Point],
+    tag: &[(Block, String)],
+    c: &Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let (source, target) = path_ends(doc, page, points, c)?;
     let shape = Shape::Polyline {
         points: points.to_vec(),
         closed: false,
@@ -222,6 +255,152 @@ pub fn new_path(
     o.props
         .insert_raw(TARGET_KEY, 0, Value::Text(target.to_string()));
     Ok((id, changes))
+}
+
+/// The change of parent and geometry placing `id` on `page` as `shape`.
+fn placed_as(id: ObjectId, page: ObjectId, shape: Shape) -> [Change; 2] {
+    [
+        Change::SetParent {
+            id,
+            parent: Some(page),
+        },
+        Change::set(id, crate::graphics::GEOMETRY_KEY, Value::Shape(shape)),
+    ]
+}
+
+/// The changes placing unplaced routing point or topology function `id` at `at` on `page`
+/// (CAB-058, CAB-063: place > topology). The unplaced paths joining it to objects on that
+/// page come with it as straight lines: a generated path has no course of its own.
+pub fn place(
+    doc: &Document,
+    id: ObjectId,
+    page: ObjectId,
+    at: Point,
+) -> Result<Vec<Change>, String> {
+    let o = doc.get(id).ok_or("the function no longer exists")?;
+    if is_path(o) || nav_kind(o).is_none() {
+        return Err("Not a routing point or topology function".into());
+    }
+    if Function(o).is_placed(doc) {
+        return Err("The function is placed already".into());
+    }
+    let mut out = placed_as(id, page, Shape::Point { at }).to_vec();
+    for p in doc
+        .of_class(function::CLASS)
+        .filter(|p| is_path(p) && !Function(p).is_placed(doc))
+    {
+        let other = match ends(p) {
+            Some((a, b)) if a == id => b,
+            Some((a, b)) if b == id => a,
+            _ => continue,
+        };
+        let Some(end) = doc
+            .get(other)
+            .filter(|q| q.parent == Some(page))
+            .and_then(anchor)
+        else {
+            continue;
+        };
+        let points = if ends(p).is_some_and(|(a, _)| a == id) {
+            vec![at, end]
+        } else {
+            vec![end, at]
+        };
+        let shape = Shape::Polyline {
+            points,
+            closed: false,
+            bulges: Vec::new(),
+        };
+        out.extend(placed_as(p.id, page, shape));
+    }
+    Ok(out)
+}
+
+/// The changes placing unplaced routing path `id` through `points` on `page` (CAB-058); it
+/// joins the end objects it is drawn between.
+pub fn place_path(
+    doc: &Document,
+    id: ObjectId,
+    page: ObjectId,
+    points: &[Point],
+    c: &Completion,
+) -> Result<Vec<Change>, String> {
+    let (source, target) = path_ends(doc, page, points, c)?;
+    let shape = Shape::Polyline {
+        points: points.to_vec(),
+        closed: false,
+        bulges: Vec::new(),
+    };
+    let mut out = placed_as(id, page, shape).to_vec();
+    out.push(Change::set(id, SOURCE_KEY, Value::Text(source.to_string())));
+    out.push(Change::set(id, TARGET_KEY, Value::Text(target.to_string())));
+    Ok(out)
+}
+
+/// The changes joining placed topology function `t` to the closest routing point of its
+/// page by a generated path (CAB-041), if there is one it may join.
+pub(crate) fn automatic_path(doc: &Document, t: &Object, c: &Completion) -> Vec<Change> {
+    let (Some(page), Some(at)) = (t.parent, anchor(t)) else {
+        return Vec::new();
+    };
+    let nearest = doc
+        .children(page)
+        .filter(|o| is_routing_point(o))
+        .filter_map(|o| Some((anchor(o)?, o.id)))
+        .min_by(|(a, x), (b, y)| {
+            a.distance(at)
+                .total_cmp(&b.distance(at))
+                .then_with(|| x.cmp(y))
+        });
+    let Some((end, point)) = nearest else {
+        return Vec::new();
+    };
+    if joined_network_problem(doc, t.id, point, c).is_some() {
+        return Vec::new();
+    }
+    let shape = Shape::Polyline {
+        points: vec![at, end],
+        closed: false,
+        bulges: Vec::new(),
+    };
+    let Ok((_, mut changes)) = insert_topology(doc, page, ROUTING_PATH, shape, &[], c) else {
+        return Vec::new();
+    };
+    if let Some(Change::Insert(o)) = changes.first_mut() {
+        for (k, v) in [
+            (SOURCE_KEY, Value::Text(t.id.to_string())),
+            (TARGET_KEY, Value::Text(point.to_string())),
+            (AUTOMATIC_PATH_KEY, Value::Bool(true)),
+        ] {
+            o.props.insert_raw(k, 0, v);
+        }
+    }
+    changes
+}
+
+/// The snap point at the middle of path `o`'s course (CAB-041), where a drag takes hold of
+/// its routing connections (CAB-056).
+pub fn middle(o: &Object) -> Option<Point> {
+    let Some(Shape::Polyline { points, .. }) = crate::graphics::shape_of(o) else {
+        return None;
+    };
+    let mut left = points.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() / 2.0;
+    for w in points.windows(2) {
+        let length = w[0].distance(w[1]);
+        if left <= length && length > 0.0 {
+            return Some(w[0] + (w[1] - w[0]) * (left / length));
+        }
+        left -= length;
+    }
+    None
+}
+
+/// The routing path within `tol` of `p` on `page`.
+pub fn path_at(doc: &Document, page: ObjectId, p: Point, tol: f64) -> Option<ObjectId> {
+    doc.children(page)
+        .filter(|o| is_path(o))
+        .find(|o| crate::graphics::shape_of(o).is_some_and(|s| s.hit(p, tol, false)))
+        .map(|o| o.id)
 }
 
 /// A path's end objects (CAB-041).
@@ -243,40 +422,155 @@ pub fn automatic_length(doc: &Document, o: &Object) -> Option<f64> {
     Some(points.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() * scale)
 }
 
-/// The routing length of path `o` (CAB-041): the manual one, else the automatic one.
-pub fn length(doc: &Document, o: &Object) -> Option<f64> {
+/// Whether path `o` was generated (CAB-041, CAB-055): it joins a topology function without
+/// a path of its own to a routing point.
+pub fn is_automatic(o: &Object) -> bool {
+    matches!(o.get(AUTOMATIC_PATH_KEY), Some(Value::Bool(true)))
+}
+
+/// The manual routing length of path or routing point `o` (CAB-059); none when empty.
+pub fn manual_length(o: &Object) -> Option<f64> {
     o.get(LENGTH_KEY)
         .and_then(Value::as_dec)
         .filter(|l| *l > 0.0)
-        .or_else(|| automatic_length(doc, o))
 }
 
-/// The track of routed object `o`: the paths it passes, in order.
-pub fn track(o: &Object) -> Vec<ObjectId> {
-    o.text(TRACK_IDS_KEY)
-        .split_whitespace()
+/// The routing length of path `o` (CAB-041): the manual one, else the automatic one. A
+/// generated path only stands for being near its routing point: nothing is computed for it.
+pub fn length(doc: &Document, o: &Object) -> Option<f64> {
+    manual_length(o).or_else(|| {
+        if is_automatic(o) {
+            Some(0.0)
+        } else {
+            automatic_length(doc, o)
+        }
+    })
+}
+
+/// Object ids stored as text, separated by blanks.
+pub(crate) fn ids(text: &str) -> Vec<ObjectId> {
+    text.split_whitespace()
         .filter_map(|t| t.parse().ok().map(ObjectId))
         .collect()
 }
 
-/// The change giving routed object `id` the track `paths`.
-pub fn set_track(id: ObjectId, paths: &[ObjectId]) -> Change {
-    let text = paths
-        .iter()
+pub(crate) fn id_text(ids: &[ObjectId]) -> String {
+    ids.iter()
         .map(ObjectId::to_string)
         .collect::<Vec<_>>()
-        .join(" ");
-    Change::set(id, TRACK_IDS_KEY, Value::Text(text))
+        .join(" ")
 }
 
-/// The track of routed object `o` as shown (CAB-045): its paths' DTs, semicolon-separated.
-pub fn track_text(doc: &Document, o: &Object, c: &Completion) -> String {
-    track(o)
+/// The track of routed object `o`: the paths it passes, in order.
+pub fn track(o: &Object) -> Vec<ObjectId> {
+    ids(o.text(TRACK_IDS_KEY))
+}
+
+/// The change giving routed object `id` the track `paths`.
+pub fn set_track(id: ObjectId, paths: &[ObjectId]) -> Change {
+    Change::set(id, TRACK_IDS_KEY, Value::Text(id_text(paths)))
+}
+
+/// What the shown routing track holds (CON-043).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrackOutput {
+    /// Unplaced routing paths are left out.
+    pub suppress_unplaced: bool,
+    /// Routing points with a length of their own are shown between the paths.
+    pub points: bool,
+}
+
+impl TrackOutput {
+    pub fn from_settings(s: &crate::settings::Settings) -> TrackOutput {
+        TrackOutput {
+            suppress_unplaced: s.bool(SUPPRESS_UNPLACED_SETTING),
+            points: s.bool(POINTS_IN_TRACK_SETTING),
+        }
+    }
+}
+
+/// The routing point a partial routing path sits on (CAB-047).
+pub(crate) fn point_under(doc: &Document, partial: &Object) -> Option<ObjectId> {
+    let at = anchor(partial)?;
+    doc.children(partial.parent?)
+        .filter(|r| is_routing_point(r))
+        .find(|r| anchor(r).is_some_and(|q| q.distance(at) < REACH))
+        .map(|r| r.id)
+}
+
+/// The other partial routing path of `o`'s pair (CAB-047): exactly two share a DT.
+pub(crate) fn partial_partner<'a>(
+    doc: &'a Document,
+    o: &Object,
+    c: &Completion,
+) -> Option<&'a Object> {
+    let key = Function(o).device_key(c);
+    if key.is_empty() {
+        return None;
+    }
+    let mut others = doc.of_class(function::CLASS).filter(|p| {
+        p.id != o.id && crate::routing::is_partial(p) && Function(p).device_key(c) == key
+    });
+    let first = others.next()?;
+    others.next().is_none().then_some(first)
+}
+
+/// The two objects path `o` joins: its ends, or the routing points its pair of partial
+/// paths sits on.
+fn joins(doc: &Document, o: &Object, c: &Completion) -> Vec<ObjectId> {
+    if crate::routing::is_partial(o) {
+        return [Some(o), partial_partner(doc, o, c)]
+            .into_iter()
+            .flatten()
+            .filter_map(|p| point_under(doc, p))
+            .collect();
+    }
+    ends(o).map_or_else(Vec::new, |(a, b)| vec![a, b])
+}
+
+/// The track of routed object `o` as shown (CAB-045): its paths' DTs, semicolon-separated,
+/// with what `out` leaves out and adds (CON-043). A path passed there and back, to a
+/// splicer beside the track, is named once.
+pub fn track_text(doc: &Document, o: &Object, c: &Completion, out: TrackOutput) -> String {
+    let paths: Vec<&Object> = track(o).into_iter().filter_map(|id| doc.get(id)).collect();
+    let mut shown: Vec<ObjectId> = Vec::new();
+    for (k, p) in paths.iter().enumerate() {
+        if shown.last() != Some(&p.id) && !(out.suppress_unplaced && !Function(p).is_placed(doc)) {
+            shown.push(p.id);
+        }
+        let Some(next) = paths.get(k + 1).filter(|n| out.points && n.id != p.id) else {
+            continue;
+        };
+        let following = joins(doc, next, c);
+        shown.extend(joins(doc, p, c).into_iter().find(|n| {
+            following.contains(n)
+                && doc
+                    .get(*n)
+                    .is_some_and(|q| is_routing_point(q) && manual_length(q).is_some())
+        }));
+    }
+    shown
         .into_iter()
         .filter_map(|id| doc.get(id))
         .map(|p| crate::device_tag::shown(doc, p, c))
+        // Generated paths have no DT of their own.
+        .filter(|t| !t.is_empty())
         .collect::<Vec<_>>()
         .join(";")
+}
+
+/// The path types entered on the project's paths in `lang` (CAB-048: a type entered once
+/// is offered on the others), in natural order.
+pub fn path_types_in_use(doc: &Document, lang: &Lang, source: &Lang) -> Vec<String> {
+    let mut v: Vec<String> = doc
+        .of_class(function::CLASS)
+        .filter(|o| is_path(o))
+        .map(|o| path_type(o, lang, source).to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
+    v.sort_by(|a, b| crate::page::NaturalKey::new(a).cmp(&crate::page::NaturalKey::new(b)));
+    v.dedup();
+    v
 }
 
 /// The type of path `o` in `lang` (CAB-048: multilingual), its source language `source`
@@ -314,31 +608,144 @@ const STRIP_DEFINITION: &str = "electrical_engineering/terminals_and_plugs/termi
 pub const LOCAL_PATTERN_KEY: &str = "topology_local_connection_point_pattern";
 
 /// One point of a connection point pattern (CAB-051, CAB-060). Designation, plug
-/// designation, level and internal/external index identify it; the rest locates it.
+/// designation, bus interface name, level and internal/external index identify it; the rest
+/// locates and describes it.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct PatternPoint {
     pub designation: String,
-    #[serde(default)]
     pub plug: String,
-    #[serde(default)]
+    pub bus: String,
     pub level: i64,
-    #[serde(default)]
+    /// 1 internal, 2 external; 0 for either.
     pub index: i64,
-    #[serde(default)]
     pub x: f64,
-    #[serde(default)]
     pub y: f64,
-    #[serde(default)]
     pub z: f64,
     /// The additional length (mm) this point adds to a routed connection.
-    #[serde(default)]
     pub extra: f64,
+    /// The routing direction, by the code of [`crate::routing3d::RoutingDirection`].
+    pub direction: i64,
+    /// The direction a wire leaves the point in.
+    pub vector: [f64; 3],
+    /// The connection category, by its code.
+    pub category: i64,
+    /// The connection dimension: a bolt diameter or a thread, such as M3 or G1/8.
+    pub dimension: String,
+    /// Cross-sections (mm²) and AWG sizes the point takes; empty: any.
+    pub min_cross_section: Option<f64>,
+    pub max_cross_section: Option<f64>,
+    pub min_awg: String,
+    pub max_awg: String,
+    pub max_connections: i64,
+    pub dual_sleeve: bool,
+    /// The wire termination processing, by the code of [`crate::wiring3d::Termination`].
+    pub termination: i64,
 }
 
 impl PatternPoint {
+    fn owned_identity(&self) -> Identity {
+        let (d, p, b, l, i) = self.identity();
+        (d.into(), p.into(), b.into(), l, i)
+    }
+
+    fn set_identity(&mut self, to: Identity) {
+        (
+            self.designation,
+            self.plug,
+            self.bus,
+            self.level,
+            self.index,
+        ) = to;
+    }
+
     /// What identifies the point: equal identities are the same point (CAB-060).
-    pub fn identity(&self) -> (&str, &str, i64, i64) {
-        (&self.designation, &self.plug, self.level, self.index)
+    pub fn identity(&self) -> (&str, &str, &str, i64, i64) {
+        (
+            &self.designation,
+            &self.plug,
+            &self.bus,
+            self.level,
+            self.index,
+        )
+    }
+
+    /// The distance from the device's entry point: X + Y + Z, rectangular wiring (CAB-049).
+    pub fn offset(&self) -> f64 {
+        self.x.abs() + self.y.abs() + self.z.abs()
+    }
+}
+
+/// Which pattern point a connection's end wants (CAB-051): a function's connection point,
+/// or a terminal's side.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Wanted {
+    pub designation: String,
+    pub plug: String,
+    pub level: i64,
+    pub index: i64,
+}
+
+impl Wanted {
+    /// Connection point `point` of function `f`. A terminal is wanted by its designation,
+    /// level and side; without a designation its side alone tells its points apart (CAB-043).
+    pub fn of(doc: &Document, f: &Object, point: usize) -> Wanted {
+        let terminal = crate::terminal::is_terminal(f);
+        let index = if terminal {
+            crate::terminal::internal_sides(doc, f)
+                .get(point.wrapping_sub(1))
+                .map_or(0, |internal| if *internal { 1 } else { 2 })
+        } else {
+            0
+        };
+        Wanted {
+            designation: crate::routing::designation(f, point),
+            plug: String::new(),
+            level: if terminal {
+                crate::terminal::level(f)
+            } else {
+                0
+            },
+            index,
+        }
+    }
+
+    /// How well `p` is the wanted point: none when it is another one. What a pattern point
+    /// leaves open (level or side 0) fits any.
+    fn fit(&self, p: &PatternPoint) -> Option<usize> {
+        if p.designation != self.designation {
+            return None;
+        }
+        [(p.level, self.level), (p.index, self.index)]
+            .into_iter()
+            .map(|(a, b)| match (a, b) {
+                _ if a == b => Some(1),
+                (0, _) | (_, 0) => Some(0),
+                _ => None,
+            })
+            .sum()
+    }
+
+    /// The point of `rows` this asks for: the best fitting one the function has.
+    pub fn find<'a>(&self, rows: &'a [(PatternPoint, Status)]) -> Option<&'a PatternPoint> {
+        rows.iter()
+            .filter(|(_, s)| *s != Status::PartOnly)
+            .filter_map(|(p, _)| Some((self.fit(p)?, p)))
+            // The first of equal ones: a pattern's order is the user's.
+            .rev()
+            .max_by_key(|(k, _)| *k)
+            .map(|(_, p)| p)
+    }
+
+    /// The point made for it where the pattern has none (CAB-046, CAB-051): at (0,0,0).
+    pub fn point(&self) -> PatternPoint {
+        PatternPoint {
+            designation: self.designation.clone(),
+            plug: self.plug.clone(),
+            level: self.level,
+            index: self.index,
+            ..Default::default()
+        }
     }
 }
 
@@ -406,7 +813,9 @@ fn joined_network_problem(
         .collect();
     // The new path, by a placeholder id of its own.
     edges.push((ObjectId::new(), a, b));
-    let mut seen: std::collections::BTreeMap<String, ObjectId> = Default::default();
+    // Each plug definition of a plug has a topology function of its own (CAB-043).
+    let mut seen: std::collections::BTreeSet<(String, Option<crate::plug::PinEnd>)> =
+        Default::default();
     for id in network_over(&edges, a) {
         let Some(o) = doc.get(id).filter(|o| is_topology_function(o)) else {
             continue;
@@ -415,7 +824,8 @@ fn joined_network_problem(
         if key.is_empty() {
             continue;
         }
-        if seen.insert(key, id).is_some() {
+        let end = crate::plug::is_plug_definition(o).then(|| crate::plug::gender(o));
+        if !seen.insert((key, end)) {
             return Some(format!(
                 "{} is placed in this network already: a device appears once per network",
                 crate::device_tag::shown(doc, o, c)
@@ -426,13 +836,40 @@ fn joined_network_problem(
 }
 
 /// The definition of the topology function standing for function `o` (CAB-043): a
-/// terminal's strip for a terminal, its own otherwise.
+/// terminal's strip for a terminal, a pin's plug definition for a pin, its own otherwise.
 pub fn topology_definition(o: &Object) -> String {
     if crate::terminal::is_terminal(o) {
         STRIP_DEFINITION.into()
+    } else if let Some(d) = crate::plug::is_pin(o)
+        .then(|| crate::plug::plug_definition_of(crate::plug::end(o)))
+        .flatten()
+    {
+        d
     } else {
         Function(o).definition_key().to_string()
     }
+}
+
+/// Whether topology function `t` is a terminal strip's: a strip may stand in several
+/// networks (CAB-043).
+pub fn is_strip(t: &Object) -> bool {
+    crate::terminal::is_strip_definition(t)
+}
+
+/// Whether topology function `t` stands for function `f` of its device (CAB-043): of a
+/// plug, only the one of the plug definition whose pins it holds.
+pub fn stands_for(t: &Object, f: &Object) -> bool {
+    use crate::plug;
+    if !plug::is_plug_definition(t) || !(plug::is_pin(f) || plug::is_plug_definition(f)) {
+        return true;
+    }
+    let end = if plug::is_pin(f) {
+        plug::end(f)
+    } else {
+        plug::gender(f)
+    };
+    let mine = plug::gender(t);
+    mine == end || mine == plug::PinEnd::Combined || end == plug::PinEnd::Combined
 }
 
 /// The changes making function `source`'s topology function at `at` on `page` (CAB-044):
@@ -456,7 +893,7 @@ pub fn new_topology_function(
     let key = Function(o).device_key(c);
     let taken = doc
         .of_class(function::CLASS)
-        .filter(|f| is_topology_function(f))
+        .filter(|f| is_topology_function(f) && stands_for(f, o))
         .any(|f| !key.is_empty() && Function(f).device_key(c) == key);
     if taken && !strip {
         return Err(format!(
@@ -466,6 +903,22 @@ pub fn new_topology_function(
     }
     let tag = crate::device_tag::blocks_of(o);
     insert_topology(doc, page, &definition, Shape::Point { at }, &tag, c)
+}
+
+/// The changes giving function `f` an unplaced topology function (CAB-055, CAB-058).
+pub fn new_unplaced_topology_function(
+    doc: &Document,
+    root: ObjectId,
+    f: ObjectId,
+    c: &Completion,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let f = doc.get(f).ok_or("the function no longer exists")?;
+    let tag = crate::device_tag::blocks_of(f);
+    let (id, mut changes) = function::create(doc, root, &topology_definition(f), &tag, c)?;
+    if let Some(Change::Insert(o)) = changes.first_mut() {
+        make_topology(o);
+    }
+    Ok((id, changes))
 }
 
 /// The local pattern stored on topology function `o`, if it has one (CAB-060).
@@ -487,12 +940,95 @@ pub fn set_local_pattern(id: ObjectId, points: Option<&[PatternPoint]>) -> Chang
     }
 }
 
-/// The pattern of the part of topology function `o`'s device (CAB-051): the connection
-/// point pattern named at the first part of the device that has one in the project.
-pub fn part_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<PatternPoint> {
+/// What tells a pattern point from another: its designation, plug designation, bus
+/// interface, level and internal/external index (CAB-060).
+type Identity = (String, String, String, i64, i64);
+
+/// The changed identities of the part's points at `o` (CAB-060: with the part's pattern
+/// only the identifying fields are edited): the part's own and what stands for it here.
+fn renamed_points(o: &Object) -> Vec<(Identity, Identity)> {
+    serde_json::from_str(o.text(RENAMED_POINTS_KEY)).unwrap_or_default()
+}
+
+/// The change storing the identities `rows` have that differ from the part's points, taken
+/// in the part's order.
+pub fn set_renamed_points(
+    doc: &Document,
+    o: &Object,
+    rows: &[PatternPoint],
+    c: &Completion,
+) -> Option<Change> {
+    let renamed: Vec<(Identity, Identity)> = part_pattern(doc, o, c)
+        .iter()
+        .zip(rows)
+        .filter(|(part, row)| part.identity() != row.identity())
+        .map(|(part, row)| (part.owned_identity(), row.owned_identity()))
+        .collect();
+    (renamed != renamed_points(o)).then(|| Change::SetProp {
+        id: o.id,
+        key: RENAMED_POINTS_KEY.into(),
+        slot: 0,
+        value: (!renamed.is_empty())
+            .then(|| Value::Text(serde_json::to_string(&renamed).expect("texts serialize"))),
+    })
+}
+
+fn num(o: &Object, k: &str) -> f64 {
+    match o.get(k) {
+        Some(Value::Dec(d) | Value::Coord(d)) => *d,
+        Some(Value::Int(i)) => *i as f64,
+        Some(Value::Text(t)) => t.replace(',', ".").trim().parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Pattern point `p` of the parts, with the pattern's default additional length standing in
+/// for its own (CAB-051: only one additional length counts, the point's own first).
+fn point_of(p: &Object, default_extra: f64) -> PatternPoint {
     use crate::part_data as pd;
-    let functions = function::device_of(doc, o.id, c);
-    let parts = functions
+    let n = |k: &str| num(p, k);
+    let limit = |k: &str| p.get(k).map(|_| n(k)).filter(|v| *v > 0.0);
+    let own = n("cpp_point.additional_length");
+    PatternPoint {
+        designation: p.text(pd::POINT_DESIGNATION_KEY).to_string(),
+        plug: p.text("cpp_point.plug_designation").to_string(),
+        bus: p.text("cpp_point.bus_interface_name").to_string(),
+        level: n("cpp_point.level") as i64,
+        index: n("cpp_point.internal_external_index") as i64,
+        x: n("cpp_point.x_position"),
+        y: n("cpp_point.y_position"),
+        z: n("cpp_point.z_position"),
+        extra: if own > 0.0 { own } else { default_extra },
+        direction: n(crate::routing3d::ROUTING_DIRECTION_KEY) as i64,
+        vector: [
+            n("cpp_point.x_vector"),
+            n("cpp_point.y_vector"),
+            n("cpp_point.z_vector"),
+        ],
+        category: n("cpp_point.connection_category") as i64,
+        dimension: match p.get("cpp_point.connection_dimension") {
+            Some(Value::Text(t)) => t.clone(),
+            Some(_) if n("cpp_point.connection_dimension") > 0.0 => {
+                format!("{}", n("cpp_point.connection_dimension"))
+            }
+            _ => String::new(),
+        },
+        min_cross_section: limit(crate::wiring3d::POINT_MIN_KEY),
+        max_cross_section: limit(crate::wiring3d::POINT_MAX_KEY),
+        min_awg: p.text("cpp_point.min_awg").to_string(),
+        max_awg: p.text("cpp_point.max_awg").to_string(),
+        max_connections: n("cpp_point.max_number_of_connections") as i64,
+        dual_sleeve: matches!(
+            p.get("cpp_point.dual_sleeve_prescribed"),
+            Some(Value::Bool(true))
+        ),
+        termination: n(crate::wiring3d::POINT_TERMINATION_KEY) as i64,
+    }
+}
+
+/// The parts of topology function `o`'s device in the project.
+fn parts_of<'a>(doc: &'a Document, o: &Object, c: &Completion) -> Vec<&'a Object> {
+    function::device_of(doc, o.id, c)
         .iter()
         .flat_map(|f| crate::part_reference::references(doc, *f))
         .filter_map(|r| {
@@ -501,37 +1037,53 @@ pub fn part_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<PatternPo
                 r.text(crate::part_reference::NUMBER_KEY),
                 r.text(crate::part_reference::VARIANT_KEY),
             )
-        });
-    for part in parts {
-        let Some(pattern) = pd::pattern(doc, part.text(pd::PATTERN_KEY)) else {
-            continue;
-        };
-        let num = |p: &Object, k: &str| match p.get(k) {
-            Some(Value::Dec(d) | Value::Coord(d)) => *d,
-            Some(Value::Int(i)) => *i as f64,
-            Some(Value::Text(t)) => t.trim().parse().unwrap_or(0.0),
-            _ => 0.0,
-        };
+        })
+        .collect()
+}
+
+/// The pattern of the part of topology function `o`'s device (CAB-051): the connection
+/// point pattern named at the first part of the device that has one in the project, else
+/// the connection points of the parts' function templates, which have no positions.
+pub fn part_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<PatternPoint> {
+    use crate::part_data as pd;
+    let parts = parts_of(doc, o, c);
+    if let Some(pattern) = parts
+        .iter()
+        .find_map(|part| pd::pattern(doc, part.text(pd::PATTERN_KEY)))
+    {
         let default_extra = num(pattern, "cpp.additional_length");
         return pd::points(doc, pattern.id)
             .into_iter()
-            .map(|p| {
-                let own = num(p, "cpp_point.additional_length");
-                PatternPoint {
-                    designation: p.text(pd::POINT_DESIGNATION_KEY).to_string(),
-                    plug: p.text("cpp_point.plug_designation").to_string(),
-                    level: num(p, "cpp_point.level") as i64,
-                    index: num(p, "cpp_point.internal_external_index") as i64,
-                    x: num(p, "cpp_point.x_position"),
-                    y: num(p, "cpp_point.y_position"),
-                    z: num(p, "cpp_point.z_position"),
-                    // CAB-051: only one additional length counts, the point's own first.
-                    extra: if own > 0.0 { own } else { default_extra },
-                }
-            })
+            .map(|p| point_of(p, default_extra))
             .collect();
     }
-    Vec::new()
+    let mut out: Vec<PatternPoint> = Vec::new();
+    for t in parts
+        .iter()
+        .flat_map(|part| crate::function_template::templates(doc, part.id))
+    {
+        for (_, designation) in crate::function_template::designations(t) {
+            let p = PatternPoint {
+                designation: designation.to_string(),
+                level: num(t, crate::function_template::LEVEL_KEY) as i64,
+                ..Default::default()
+            };
+            if !out.iter().any(|q| q.identity() == p.identity()) {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// The additional length a point has that the part's pattern does not define (CAB-051):
+/// the pattern's default.
+pub fn default_extra(doc: &Document, o: &Object, c: &Completion) -> f64 {
+    use crate::part_data as pd;
+    parts_of(doc, o, c)
+        .iter()
+        .find_map(|part| pd::pattern(doc, part.text(pd::PATTERN_KEY)))
+        .map_or(0.0, |p| num(p, "cpp.additional_length"))
 }
 
 /// Points generated from the device's other functions (CAB-051): one per connection point
@@ -542,6 +1094,8 @@ pub fn generated_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<Patt
         .into_iter()
         .filter(|f| *f != o.id)
         .filter_map(|f| doc.get(f))
+        // The pins of a plug are in the pattern of their plug definition (CAB-043).
+        .filter(|f| !is_topology_function(f) && stands_for(o, f))
     {
         // A strip's terminals by their designations and levels; other functions by their
         // connection point designations.
@@ -577,12 +1131,29 @@ pub fn generated_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<Patt
 pub fn pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<(PatternPoint, Status)> {
     let part = part_pattern(doc, o, c);
     let Some(local) = local_pattern(o) else {
-        let rows = if part.is_empty() {
-            generated_pattern(doc, o, c)
-        } else {
-            part
-        };
-        return rows.into_iter().map(|p| (p, Status::Unchanged)).collect();
+        if part.is_empty() {
+            return generated_pattern(doc, o, c)
+                .into_iter()
+                .map(|p| (p, Status::Unchanged))
+                .collect();
+        }
+        let renamed = renamed_points(o);
+        // A renamed point is one of the function's own, and the part's stays unmatched.
+        let (mut out, mut left) = (Vec::new(), Vec::new());
+        for p in part {
+            let own = p.owned_identity();
+            match renamed.iter().find(|(from, _)| *from == own) {
+                Some((_, to)) => {
+                    let mut here = p.clone();
+                    here.set_identity(to.clone());
+                    out.push((here, Status::FunctionOnly));
+                    left.push((p, Status::PartOnly));
+                }
+                None => out.push((p, Status::Unchanged)),
+            }
+        }
+        out.extend(left);
+        return out;
     };
     let mut out: Vec<(PatternPoint, Status)> = local
         .into_iter()
@@ -615,19 +1186,20 @@ pub fn updated_pattern(doc: &Document, o: &Object, c: &Completion) -> Vec<Patter
     out
 }
 
-/// Where the connection point `designation` of topology function `o` lies for routing
-/// (CAB-051): its pattern point's position, (0,0,0) for a point the pattern does not place
-/// or does not have.
-pub fn point_position(doc: &Document, o: &Object, designation: &str, c: &Completion) -> [f64; 3] {
-    pattern(doc, o, c)
-        .into_iter()
-        .find(|(p, s)| p.designation == designation && *s != Status::PartOnly)
-        .map_or([0.0; 3], |(p, _)| [p.x, p.y, p.z])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where the pattern of `o` places connection point `designation`.
+    fn point_position(doc: &Document, o: &Object, designation: &str, c: &Completion) -> [f64; 3] {
+        let wanted = Wanted {
+            designation: designation.into(),
+            ..Default::default()
+        };
+        wanted
+            .find(&pattern(doc, o, c))
+            .map_or([0.0; 3], |p| [p.x, p.y, p.z])
+    }
     use crate::command::Session;
     use crate::props::{PropertyRegistry, class};
     use crate::value::MlText;
@@ -968,5 +1540,22 @@ mod tests {
         assert_eq!(a1, [Status::FunctionOnly, Status::PartOnly]);
         s.commit("off", vec![set_local_pattern(t, None)]).unwrap();
         assert!(local_pattern(s.doc.get(t).unwrap()).is_none());
+        // The same with the part's pattern in use: only the identity is kept here, the
+        // position stays the part's.
+        let mut rows = part_pattern(&s.doc, s.doc.get(t).unwrap(), &c);
+        rows[0].plug = "Y".into();
+        let ch = set_renamed_points(&s.doc, s.doc.get(t).unwrap(), &rows, &c).unwrap();
+        s.commit("identity", vec![ch]).unwrap();
+        let shown: Vec<(String, f64, Status)> = pattern(&s.doc, s.doc.get(t).unwrap(), &c)
+            .into_iter()
+            .map(|(p, st)| (p.plug, p.x, st))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Y".to_string(), 10.0, Status::FunctionOnly),
+                ("X".to_string(), 10.0, Status::PartOnly)
+            ]
+        );
     }
 }

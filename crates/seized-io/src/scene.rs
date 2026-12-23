@@ -269,6 +269,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
         items.into_iter().partition(|it| it.format.background);
     let mut connections = connection_lines(doc, page, o, &layers);
     connections.extend(form_paths(doc, page, &layers, o.settings));
+    connections.extend(routing_connections(doc, page, o, &layers));
     let mut watermark: Vec<Item> = watermark(doc, page, o.settings).into_iter().collect();
     watermark.extend(revision_clouds(doc, page, o.settings, &front));
     Some(if o.edit_background {
@@ -706,6 +707,62 @@ fn connection_lines(
                 handle: false,
                 jump: None,
             }
+        })
+        .collect()
+}
+
+/// CAB-041, CAB-045: the colours of drawn and generated routing paths and of routing
+/// connections along a track and without one.
+const PATH_COLOR: u8 = 14;
+const UNROUTED_COLOR: u8 = 30;
+const ROUTED_COLOR: u8 = 221;
+
+/// The routing connections of a topology page (CAB-045), beneath its paths and points:
+/// routed ones along their paths, the others as a thin direct line.
+fn routing_connections(
+    doc: &Document,
+    page: ObjectId,
+    o: &SceneOptions<'_>,
+    layers: &seized_core::layers::Layers,
+) -> Vec<Item> {
+    use seized_core::routing;
+    let is_topology = doc
+        .get(page)
+        .is_some_and(|p| PageRef(p).page_type() == seized_core::page::PageType::Topology);
+    if !is_topology || !o.settings.bool(routing::SHOW_SETTING) {
+        return Vec::new();
+    }
+    let Some(layer) = layers.get(seized_core::layers::CONNECTIONS) else {
+        return Vec::new();
+    };
+    let format = Format::of(&seized_core::object::Object::new(routing::CLASS), layer);
+    if format.invisible && !o.show_invisible {
+        return Vec::new();
+    }
+    routing::page_courses(doc, page)
+        .into_iter()
+        .map(|c| Item {
+            id: c.routing_connection.unwrap_or(page),
+            shape: Shape::polyline(c.points, false),
+            format: Format {
+                color: if c.routed {
+                    ROUTED_COLOR
+                } else {
+                    UNROUTED_COLOR
+                },
+                // Wider than the path drawn over it, which would hide it.
+                thickness: if c.routed { 1.0 } else { 0.0 },
+                ..format.clone()
+            },
+            text: None,
+            dim: None,
+            image: None,
+            qr: None,
+            link: None,
+            layer: layer.id,
+            placed: None,
+            handle: false,
+            jump: None,
         })
         .collect()
 }
@@ -1365,6 +1422,19 @@ fn expand_components(
             out.extend(label);
             continue;
         };
+        let mut it = it;
+        // CAB-041: a routing path without a colour of its own is dark red, a generated
+        // one orange.
+        if seized_core::topology::is_path(f)
+            && f.get(seized_core::format::COLOR_KEY).is_none()
+            && it.text.is_none()
+        {
+            it.format.color = if seized_core::topology::is_automatic(f) {
+                UNROUTED_COLOR
+            } else {
+                PATH_COLOR
+            };
+        }
         let Some((_, v)) = seized_core::component::placed_variant(doc, f) else {
             // A device box, mounting panel or part placement (ADR-0106): its outline and
             // its displayed DT.
@@ -1404,7 +1474,8 @@ fn expand_components(
                 || seized_core::topology::is_path(f)
                 || seized_core::topology::is_topology_function(f)
                 // ADR-0111: a placed wire harness or cable unit definition.
-                || seized_core::harness::definition_kind(f).is_some())
+                || (seized_core::harness::definition_kind(f).is_some()
+                    && seized_core::component::SymbolRef::of(f).is_none()))
             .then(|| {
                 // GED-082: a numbered placement shows its legend item, the enclosure
                 // legend saying what it is.

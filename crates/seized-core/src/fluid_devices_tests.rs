@@ -495,9 +495,7 @@ fn connection_dimensions_compare_case_but_not_blanks() {
         ),
     ];
     let mut doc = s.doc.clone();
-    for c in &ch {
-        crate::compress::apply_to(&mut doc, c);
-    }
+    crate::compress::apply_all(&mut doc, &ch);
     let d = fc::direct_mismatches(&doc, doc.get(k).into_iter());
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(

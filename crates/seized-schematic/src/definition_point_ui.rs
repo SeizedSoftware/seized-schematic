@@ -523,7 +523,7 @@ impl AppState {
         if ids.is_empty() {
             return Err("Select connection definition points, or pages with connections".into());
         }
-        let changes = dp::exchange(&s.doc, &ids, &options)?;
+        let changes = seized_core::unplaced::exchange(&s.doc, &ids, &options)?;
         self.commit_connections("Exchange source and target", changes)
     }
 
@@ -638,7 +638,7 @@ fn end_picker(
 }
 
 /// A choice from `C`, labelled by `label` for accessibility.
-fn unit_combo<C: Choice + PartialEq>(
+pub(crate) fn unit_combo<C: Choice + PartialEq>(
     ui: &mut egui::Ui,
     i: &I18n,
     id: &str,

@@ -297,12 +297,23 @@ enum Ask {
     Exchange(Vec<ObjectId>),
     /// The protection dialog on these connections (DEV-067).
     Protect(Vec<ObjectId>),
-    /// Route these connections through the topology (CON-039, CAB-045).
-    Route(Vec<ObjectId>),
+    /// Route these connections through the topology (CON-039, CAB-045), in the layout
+    /// space or freely there.
+    Route(RouteIn, Vec<ObjectId>),
+    /// The automatic bundling dialog on these connections (CON-039).
+    Bundle(Vec<ObjectId>),
     /// A connection numbering command on these connections (NUM-015).
     Numbering(crate::connection_numbering_ui::Command, Vec<ObjectId>),
     /// A command the navigators share.
     Common(crate::nav_commands::Common),
+}
+
+/// Where the connections navigator routes (CON-039).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RouteIn {
+    Topology,
+    LayoutSpace,
+    Freely,
 }
 
 fn row_menu(
@@ -345,8 +356,18 @@ fn row_menu(
         *ask = Some(Ask::Protect(these.clone()));
         ui.close();
     }
-    if ui.button(i.tr("Route (topology)")).clicked() {
-        *ask = Some(Ask::Route(these.clone()));
+    for (label, how) in [
+        ("Route (topology)", RouteIn::Topology),
+        ("Route (layout space)", RouteIn::LayoutSpace),
+        ("Free routing (layout space)", RouteIn::Freely),
+    ] {
+        if ui.button(i.tr(label)).clicked() {
+            *ask = Some(Ask::Route(how, these.clone()));
+            ui.close();
+        }
+    }
+    if ui.button(i.tr("Bundle…")).clicked() {
+        *ask = Some(Ask::Bundle(these.clone()));
         ui.close();
     }
     // NUM-015: numbering from the connections navigator.
@@ -424,6 +445,19 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
             .clicked()
         {
             ask = Some(Ask::New);
+        }
+        // CON-039: Show / Hide routing connections.
+        let mut shown = state.settings.bool(seized_core::routing::SHOW_SETTING);
+        if ui
+            .checkbox(&mut shown, i.tr("Routing connections"))
+            .on_hover_text(i.tr("Show the routing connections on topology pages"))
+            .changed()
+            && let Err(e) = state.set_setting(
+                seized_core::routing::SHOW_SETTING,
+                seized_core::value::Value::Bool(shown),
+            )
+        {
+            state.status = e;
         }
         let l = ui.label(i.tr("Find"));
         ui.text_edit_singleline(&mut state.connection_nav.find)
@@ -546,9 +580,17 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
             Ok(())
         }
         Some(Ask::Protect(ids)) => state.open_protection(ids),
-        Some(Ask::Route(ids)) => state.route(Some(&ids)).map(|s| {
-            state.status = format!("{} {}", state.i18n.tr("Connections routed:"), s.routed);
-        }),
+        Some(Ask::Route(how, ids)) => match how {
+            RouteIn::Topology => state.route(Some(&ids)).map(|_| ()),
+            RouteIn::LayoutSpace => state.route_3d(Some(&ids)).map(|_| ()),
+            RouteIn::Freely => state.free_route_connections_3d(&ids).map(|s| {
+                state.status = format!("{} {}", state.i18n.tr("Connections routed:"), s.routed);
+            }),
+        },
+        Some(Ask::Bundle(ids)) => {
+            state.open_bundling(ids);
+            Ok(())
+        }
         Some(Ask::Numbering(command, ids)) => {
             let mut d = state.connection_numbering_dialog(command);
             d.pages = Vec::new();

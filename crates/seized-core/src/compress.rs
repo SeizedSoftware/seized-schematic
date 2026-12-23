@@ -32,7 +32,7 @@ const fn rule(key: &'static str, group: &'static str, label: &'static str) -> Ru
 }
 
 /// The rules the core carries out, in the order they run (PRJ-041…043).
-pub const RULES: [Rule; 28] = [
+pub const RULES: [Rule; 29] = [
     // PRJ-041: project data.
     rule(
         "general.messages",
@@ -130,6 +130,11 @@ pub const RULES: [Rule; 28] = [
         "All unplaced connections",
     ),
     rule(
+        "connections.net_ids",
+        "Remove unplaced connections",
+        "Net-based connections of missing connection points",
+    ),
+    rule(
         "placed.placeholders",
         "Remove placed functions",
         "Placeholder objects",
@@ -213,13 +218,18 @@ pub fn compress(
     let mut done = Vec::new();
     for r in RULES.iter().filter(|r| ticked.contains(r.key)) {
         let (changes, count) = run(r.key, &scratch, ctx);
-        for c in &changes {
-            apply_to(&mut scratch, c);
-        }
+        apply_all(&mut scratch, &changes);
         all.extend(changes);
         done.push(Done { rule: *r, count });
     }
     (all, done)
+}
+
+/// [`apply_to`] for each of `changes`, in order.
+pub(crate) fn apply_all(doc: &mut Document, changes: &[Change]) {
+    for c in changes {
+        apply_to(doc, c);
+    }
 }
 
 /// Applies `c` to the scratch copy, as the session would.
@@ -478,6 +488,7 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
                 .collect();
             removed(ids)
         }
+        "connections.net_ids" => crate::net::remove_invalid(doc),
         "placed.placeholders" => removed(of_class(crate::placeholder::CLASS)),
         "placed.macro_boxes" => removed(of_class(crate::macro_box::CLASS)),
         "comments.all" => {

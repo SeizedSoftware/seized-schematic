@@ -1024,6 +1024,12 @@ fn parts_tab(ui: &mut egui::Ui, i: &I18n, d: &mut LabelingDialog) {
             }
         }
     }
+    // CAB-070: both apply on top of the categories.
+    ui.checkbox(&mut p.harness_assembly, i.tr("Wire harness assembly parts"));
+    ui.checkbox(
+        &mut p.harness_components,
+        i.tr("Wire harness component parts"),
+    );
 }
 
 /// Language, repetitions and the output type (RPT-044).

@@ -1,15 +1,20 @@
-//! The wire harness navigator (T7.21, ADR-0111; spec CAB-070, CAB-071, CAB-075): wire
-//! harnesses and cable units with their definitions and components, new definitions,
-//! renaming with the components, deleting and placing definitions.
+//! The wire harness navigator (T7.21, ADR-0111, ADR-0266; spec CAB-070, CAB-071, CAB-075):
+//! wire harnesses and cable units with their parts and components as a tree or a list, new
+//! definitions, renaming with the components, deleting and placing definitions, and the
+//! Wire harness / Cable unit tab of a definition.
+
+use std::collections::BTreeMap;
 
 use eframe::egui;
 use seized_core::action::ActionRegistry;
+use seized_core::command::Change;
 use seized_core::format::Choice;
-use seized_core::harness::{self, Kind};
-use seized_core::object::ObjectId;
+use seized_core::function::{self, Function};
+use seized_core::harness::{self, Harness, Kind};
+use seized_core::object::{Object, ObjectId};
+use seized_core::value::Value;
 
-use seized_core::harness_exchange as hx;
-
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The New definition dialog (CAB-075).
@@ -31,52 +36,91 @@ pub struct Rename {
 /// The navigator's state.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HarnessNav {
-    pub selected: Option<ObjectId>,
+    pub selected: Vec<ObjectId>,
+    /// Tree or list, with the list's preselection and sorting.
+    pub mode: crate::nav_commands::ListMode,
+    /// The quick input.
+    pub find: String,
     pub new: Option<NewDefinition>,
     pub rename: Option<Rename>,
     /// Definitions asked to be deleted, awaiting the prompt's answer.
     pub delete: Option<Vec<ObjectId>>,
     /// The Synchronize wire harness data dialog (CAB-073).
-    pub sync: Option<SyncDialog>,
+    pub sync: Option<crate::harness_sync_ui::SyncDialog>,
     /// The export dialog (CAB-074).
-    pub export: Option<ExportDialog>,
+    pub export: Option<crate::harness_sync_ui::ExportDialog>,
 }
 
-/// The Synchronize wire harness data dialog (CAB-073).
+/// The descriptive mounting site of a definition (CAB-075).
+const MOUNTING_SITE_KEY: &str = "mounting_site_describing";
+
+/// The Wire harness / Cable unit tab's own fields (CAB-075); the definition's DT, function
+/// text and technical characteristics are on the main tab.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SyncDialog {
-    pub rows: Vec<hx::Row>,
-    pub functions_tab: bool,
-    /// Shown statuses; none: all.
-    pub status: Option<seized_core::sync::Status>,
-    /// Only the full DT, status, action and changed columns.
-    pub relevant_only: bool,
+pub struct HarnessEdit {
+    pub kind: Kind,
+    pub name: String,
+    pub engraving_text: String,
+    pub mounting_site: String,
 }
 
-/// The export dialog (CAB-074).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ExportDialog {
-    pub definitions: Vec<ObjectId>,
-    pub entire: bool,
-    pub file: String,
-    /// The file exists: supplement (true) or overwrite (false) once asked.
-    pub asked: bool,
-}
+impl HarnessEdit {
+    pub fn of(state: &AppState, o: &Object) -> Option<HarnessEdit> {
+        let text = |key: &str| {
+            o.get(key)
+                .map(|v| v.display(&state.display_format()))
+                .unwrap_or_default()
+        };
+        harness::definition_kind(o).map(|kind| HarnessEdit {
+            kind,
+            name: o.text(kind.name_key()).to_string(),
+            engraving_text: text(seized_core::cable::ENGRAVING_KEY),
+            mounting_site: text(MOUNTING_SITE_KEY),
+        })
+    }
 
-/// What an export did, or that it asks first (CAB-074).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExportOutcome {
-    Written,
-    /// The file exists: supplement or overwrite.
-    Ask,
+    /// The changes the tab makes to definition `o`.
+    pub fn changes(&self, state: &AppState, o: &Object) -> Result<Vec<Change>, String> {
+        let before = HarnessEdit::of(state, o);
+        let mut out = Vec::new();
+        if o.text(self.kind.name_key()) != self.name.trim() {
+            out.push(Change::set(
+                o.id,
+                self.kind.name_key(),
+                Value::Text(self.name.trim().to_string()),
+            ));
+        }
+        for (key, text, was) in [
+            (
+                seized_core::cable::ENGRAVING_KEY,
+                &self.engraving_text,
+                before.as_ref().map(|b| &b.engraving_text),
+            ),
+            (
+                MOUNTING_SITE_KEY,
+                &self.mounting_site,
+                before.as_ref().map(|b| &b.mounting_site),
+            ),
+        ] {
+            if was == Some(text) {
+                continue;
+            }
+            let def = seized_core::props::PropertyRegistry::shared()
+                .get(function::CLASS, key)
+                .ok_or("unknown property")?;
+            out.push(Change::SetProp {
+                id: o.id,
+                key: key.into(),
+                slot: 0,
+                value: seized_core::props::parse_value(def, text, o.get(key), &state.lang)?,
+            });
+        }
+        Ok(out)
+    }
 }
 
 impl AppState {
-    fn harness_step(
-        &mut self,
-        label: &str,
-        changes: Vec<seized_core::command::Change>,
-    ) -> Result<(), String> {
+    pub(crate) fn harness_step(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
         if changes.is_empty() {
             return Ok(());
         }
@@ -107,106 +151,180 @@ impl AppState {
         self.harness_step("Rename wire harness", changes)
     }
 
-    /// CAB-071: definition `id` placed on the page in focus at its lower left.
-    pub fn place_harness_definition(&mut self, id: ObjectId) -> Result<(), String> {
-        let page = self
-            .element_selection
-            .page
-            .or_else(|| crate::dock::page_tabs(&self.dock).first().copied())
-            .ok_or("Open the page to place it on")?;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = harness::place(doc, id, page, seized_geom::Point::new(20.0, 20.0))?;
-        self.harness_step("Place wire harness definition", changes)
-    }
-
-    /// CAB-072: the synchronisation of exchange file `path` with the project.
-    pub fn open_harness_import(&mut self, path: &std::path::Path) -> Result<usize, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let file = hx::File::read(&text)?;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let rows = hx::compare(
-            doc,
-            &file,
-            &self.completion(),
-            &self.display_format(),
-            hx::Scope::Harnesses,
-        );
-        let n = rows.len();
-        self.harness_nav.sync = Some(SyncDialog {
-            rows,
-            functions_tab: false,
-            status: None,
-            relevant_only: false,
-        });
-        Ok(n)
-    }
-
-    /// OK of the synchronisation (CAB-072): every row's action, whatever is shown.
-    pub fn apply_harness_sync(&mut self) -> Result<(), String> {
-        let d = self
-            .harness_nav
-            .sync
-            .clone()
-            .ok_or("The dialog is not open")?;
-        let s = self.session().ok_or("no project is open")?;
-        let changes = hx::apply(
-            &s.doc,
-            &d.rows,
-            &self.completion(),
-            &s.connections,
-            &self.lang,
-        )?;
-        self.harness_step("Import wire harness data", changes)?;
-        self.harness_nav.sync = None;
-        Ok(())
-    }
-
-    /// CAB-074: export with `d`; an existing file asks first unless `supplement` answers.
-    pub fn export_harness(
-        &mut self,
-        d: &ExportDialog,
-        supplement: Option<bool>,
-    ) -> Result<ExportOutcome, String> {
-        let path = std::path::Path::new(d.file.trim());
-        if d.file.trim().is_empty() {
-            return Err("Enter the file".into());
-        }
-        let exists = path.exists();
-        if exists && supplement.is_none() {
-            return Ok(ExportOutcome::Ask);
-        }
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let name = self.project.as_ref().map(|p| p.name()).unwrap_or_default();
-        let mut file = hx::export(
-            doc,
-            &d.definitions,
-            d.entire,
-            &name,
-            &self.completion(),
-            &self.display_format(),
-        );
-        if exists && supplement == Some(true) {
-            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let mut old = hx::File::read(&text)?;
-            old.supplement(file);
-            file = old;
-        }
-        std::fs::write(path, file.write()).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(ExportOutcome::Written)
-    }
-
     /// CAB-075 Delete: definitions with their placements.
     pub fn delete_harness_definitions(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes: Vec<_> = ids
-            .iter()
-            .filter(|id| {
-                doc.get(**id)
-                    .is_some_and(|o| harness::definition_kind(o).is_some())
-            })
-            .map(|id| seized_core::command::Change::Remove(*id))
+        let changes: Vec<_> = definitions_of(doc, ids)
+            .into_iter()
+            .map(Change::Remove)
             .collect();
         self.harness_step("Delete wire harness definition", changes)
+    }
+
+    /// The texts property `key` has on other functions, for its history list (CAB-075).
+    fn texts_in_use(&self, key: &str) -> Vec<String> {
+        let fmt = self.display_format();
+        let used: std::collections::BTreeSet<String> = self
+            .session()
+            .into_iter()
+            .flat_map(|s| s.doc.of_class(function::CLASS))
+            .filter_map(|o| o.get(key))
+            .map(|v| v.display(&fmt))
+            .filter(|t| !t.is_empty())
+            .collect();
+        used.into_iter().collect()
+    }
+
+    /// The harnesses and cable units with what the filter and the quick input leave of them:
+    /// a harness whose name matches keeps all, one with nothing left is not shown.
+    fn harness_rows(&self) -> Vec<Harness> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        let find = self.harness_nav.find.to_lowercase();
+        harness::harnesses(doc)
+            .into_iter()
+            .filter_map(|mut h| {
+                let named = find.is_empty() || h.name.to_lowercase().contains(&find);
+                let shown = |id: &ObjectId| {
+                    doc.get(*id).is_some_and(|o| {
+                        self.nav_passes(crate::filter_ui::NavList::Harness, o)
+                            && (named || self.harness_row_text(*id).to_lowercase().contains(&find))
+                    })
+                };
+                h.definitions.retain(shown);
+                h.components.retain(shown);
+                (!h.definitions.is_empty() || !h.components.is_empty()).then_some(h)
+            })
+            .collect()
+    }
+
+    /// Definition `id` by kind and name, as the export dialog lists its sources.
+    pub fn harness_label(&self, id: ObjectId) -> String {
+        self.session()
+            .and_then(|s| {
+                let o = s.doc.get(id)?;
+                let kind = harness::definition_kind(o)?;
+                let kind_name = self.i18n.tr(kind.name());
+                Some(format!("{kind_name}: {}", o.text(kind.name_key())))
+            })
+            .unwrap_or_default()
+    }
+
+    /// How a row names `id`: a function by its DT, a connection by its ends with an arrow
+    /// between, a part by its number.
+    fn harness_row_text(&self, id: ObjectId) -> String {
+        use seized_core::part_reference as pr;
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return String::new();
+        };
+        let Some(o) = doc.get(id) else {
+            return String::new();
+        };
+        let c = self.completion();
+        if o.class == pr::CLASS {
+            return o.text(pr::NUMBER_KEY).to_string();
+        }
+        let Some(k) = seized_core::connection::ConnectionRef::of(o) else {
+            return seized_core::device_tag::shown(doc, o, &c);
+        };
+        let end = |e: Option<seized_core::connection::End>| {
+            e.and_then(|e| doc.get(e.function))
+                .map(|f| seized_core::device_tag::shown(doc, f, &c))
+                .unwrap_or_default()
+        };
+        format!("{} → {}", end(k.source()), end(k.target()))
+    }
+}
+
+/// The wire harness and cable unit definitions among `ids`.
+pub fn definitions_of(doc: &seized_core::object::Document, ids: &[ObjectId]) -> Vec<ObjectId> {
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            doc.get(*id)
+                .is_some_and(|o| harness::definition_kind(o).is_some())
+        })
+        .collect()
+}
+
+/// A text field with a drop-down of the values in use.
+fn field_with_history(
+    ui: &mut egui::Ui,
+    label: &str,
+    id: &'static str,
+    text: &mut String,
+    used: Vec<String>,
+) {
+    let l = ui.label(label);
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(text).labelled_by(l.id);
+        egui::ComboBox::from_id_salt(id)
+            .selected_text("")
+            .width(20.0)
+            .show_ui(ui, |ui| {
+                for n in used {
+                    if ui.selectable_label(false, &n).clicked() {
+                        *text = n;
+                    }
+                }
+            });
+    });
+    ui.end_row();
+}
+
+/// CAB-075: the Wire harness / Cable unit tab: the name, the engraving text and the mounting
+/// site, each offered from the values in use.
+pub fn harness_tab(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut crate::component_ui::ComponentDialog,
+) {
+    let Some(h) = d.harness.as_mut() else {
+        return;
+    };
+    let names: Vec<String> = state
+        .session()
+        .map(|s| {
+            harness::harnesses(&s.doc)
+                .into_iter()
+                .filter(|x| x.kind == h.kind && !x.name.is_empty())
+                .map(|x| x.name)
+                .collect()
+        })
+        .unwrap_or_default();
+    egui::Grid::new("harness_tab")
+        .num_columns(2)
+        .show(ui, |ui| {
+            field_with_history(
+                ui,
+                i.tr(name_label(h.kind)),
+                "harness_names",
+                &mut h.name,
+                names,
+            );
+            field_with_history(
+                ui,
+                i.tr("Engraving text"),
+                "harness_engravings",
+                &mut h.engraving_text,
+                state.texts_in_use(seized_core::cable::ENGRAVING_KEY),
+            );
+            field_with_history(
+                ui,
+                i.tr("Mounting site (describing)"),
+                "harness_mounting_sites",
+                &mut h.mounting_site,
+                state.texts_in_use(MOUNTING_SITE_KEY),
+            );
+        });
+}
+
+fn name_label(k: Kind) -> &'static str {
+    match k {
+        Kind::Harness => "Wire harness name",
+        Kind::CableUnit => "Cable unit name",
     }
 }
 
@@ -214,26 +332,34 @@ impl AppState {
 enum Ask {
     Import,
     Export,
-    Select(ObjectId),
+    Select(ObjectId, bool),
     New(Kind),
     Rename(Kind, String),
     Delete(Vec<ObjectId>),
-    Place(ObjectId),
+    Place(Vec<ObjectId>),
     GoTo(ObjectId),
-    Properties(ObjectId),
+    Properties(ObjectId, bool),
+    Common(crate::nav_commands::Common),
+}
+
+/// The list's own columns (CAB-075), then the configured ones.
+const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
+    id: "harness_nav_list",
+    class: function::CLASS,
+    titles: &["Name", "Wire harness / cable unit", "Category", "Page"],
+};
+
+fn view(s: &mut AppState) -> (&mut crate::nav_commands::ListMode, &mut Vec<ObjectId>) {
+    (&mut s.harness_nav.mode, &mut s.harness_nav.selected)
 }
 
 /// The navigator panel (CAB-075).
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
-    let Some(s) = state.session() else {
+    if state.session().is_none() {
         ui.label(i.tr("No project is open."));
         return;
-    };
-    let doc = &s.doc;
-    let c = state.completion();
-    let all = harness::harnesses(doc);
-    let selected = state.harness_nav.selected;
+    }
     let mut ask: Option<Ask> = None;
     ui.horizontal(|ui| {
         for k in Kind::ALL {
@@ -251,309 +377,299 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             ask = Some(Ask::Export);
         }
     });
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for h in &all {
-            let title = format!("{}: {}", i.tr(h.kind.name()), h.name);
-            let r = egui::CollapsingHeader::new(title)
-                .id_salt(("harness", h.kind.code(), &h.name))
-                .default_open(true)
-                .show(ui, |ui| {
-                    let row =
-                        |ui: &mut egui::Ui, id: ObjectId, text: String, ask: &mut Option<Ask>| {
-                            let r = ui.selectable_label(selected == Some(id), text);
-                            if r.clicked() {
-                                *ask = Some(Ask::Select(id));
-                            }
-                            if r.double_clicked() {
-                                *ask = Some(Ask::GoTo(id));
-                            }
-                            let definition =
-                                doc.get(id).and_then(harness::definition_kind).is_some();
-                            r.context_menu(|ui| {
-                                if definition && ui.button(i.tr("Place")).clicked() {
-                                    *ask = Some(Ask::Place(id));
-                                    ui.close();
-                                }
-                                if definition && ui.button(i.tr("Delete")).clicked() {
-                                    *ask = Some(Ask::Delete(vec![id]));
-                                    ui.close();
-                                }
-                                if ui.button(i.tr("Go to (graphic)")).clicked() {
-                                    *ask = Some(Ask::GoTo(id));
-                                    ui.close();
-                                }
-                                if ui.button(i.tr("Properties")).clicked() {
-                                    *ask = Some(Ask::Properties(id));
-                                    ui.close();
-                                }
-                            });
-                        };
-                    for id in &h.definitions {
-                        let Some(o) = doc.get(*id) else { continue };
-                        let placed = seized_core::function::Function(o).is_placed(doc);
-                        let dt = seized_core::device_tag::shown(doc, o, &c);
-                        let text = if placed { dt } else { format!("({dt})") };
-                        row(ui, *id, text, &mut ask);
-                    }
-                    // Components by the category of their function definition.
-                    let mut groups: std::collections::BTreeMap<String, Vec<ObjectId>> =
-                        Default::default();
-                    for id in &h.components {
-                        let Some(o) = doc.get(*id) else { continue };
-                        let group = if o.class == seized_core::connection::CLASS {
-                            i.tr("Connections").to_string()
-                        } else {
-                            seized_core::function::Function(o)
-                                .definition()
-                                .map(|d| d.path[2].clone())
-                                .unwrap_or_default()
-                        };
-                        groups.entry(group).or_default().push(*id);
-                    }
-                    for (group, ids) in groups {
-                        ui.collapsing(group, |ui| {
-                            for id in ids {
-                                let Some(o) = doc.get(id) else { continue };
-                                let text = match seized_core::connection::ConnectionRef::of(o) {
-                                    Some(k) => {
-                                        let end = |e: Option<seized_core::connection::End>| {
-                                            e.and_then(|e| doc.get(e.function))
-                                                .map(|f| seized_core::device_tag::shown(doc, f, &c))
-                                                .unwrap_or_default()
-                                        };
-                                        format!("{} -> {}", end(k.source()), end(k.target()))
-                                    }
-                                    None => seized_core::device_tag::shown(doc, o, &c),
-                                };
-                                row(ui, id, text, &mut ask);
-                            }
-                        });
-                    }
-                });
-            r.header_response.context_menu(|ui| {
-                if ui.button(i.tr("Rename…")).clicked() {
-                    ask = Some(Ask::Rename(h.kind, h.name.clone()));
-                    ui.close();
-                }
+    crate::filter_ui::nav_selector(state, ui, crate::filter_ui::NavList::Harness);
+    ui.horizontal(|ui| {
+        state.harness_nav.mode.bar(ui, &i);
+        let l = ui.label(i.tr("Find"));
+        ui.text_edit_singleline(&mut state.harness_nav.find)
+            .labelled_by(l.id);
+    });
+    let before = state.harness_nav.selected.clone();
+    let rows = state.harness_rows();
+    if state.harness_nav.mode.list {
+        list(state, ui, &i, &rows, &mut ask);
+    } else {
+        tree(state, ui, &i, &rows, &mut ask);
+    }
+    if let Some(ask) = ask
+        && let Err(e) = state.run_harness_ask(ask)
+    {
+        state.status = e;
+    }
+    // UI-040: the graphical preview shows what a navigator selected last.
+    if state.harness_nav.selected != before {
+        state.preview_ids = state.harness_nav.selected.clone();
+    }
+}
+
+/// A row of tree or list: the object's text, marked when unplaced or revised, with its menu.
+fn row(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    id: ObjectId,
+    text: String,
+    ask: &mut Option<Ask>,
+) {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    let Some(o) = doc.get(id) else { return };
+    let nav = &state.harness_nav;
+    // A part's row stands for the function holding it.
+    let part = o.class == seized_core::part_reference::CLASS;
+    let id = if part { o.parent.unwrap_or(id) } else { id };
+    let placed = o.class != function::CLASS || Function(o).is_placed(doc);
+    ui.horizontal(|ui| {
+        if !placed {
+            crate::icons::badge(ui, crate::icons::ui::UNPLACED, i.tr("Unplaced"));
+        }
+        // The list marks revised rows itself.
+        if !part && !nav.mode.list {
+            crate::nav_list::revision_badge(ui, doc, i, id);
+        }
+        let selected = !part && nav.selected.contains(&id);
+        let text = if text.is_empty() { "–".into() } else { text };
+        let r = ui.selectable_label(selected, text);
+        if r.clicked() {
+            *ask = Some(Ask::Select(id, ui.input(|x| x.modifiers.command)));
+        }
+        if r.double_clicked() {
+            *ask = Some(if placed {
+                Ask::GoTo(id)
+            } else {
+                Ask::Properties(id, false)
             });
+        }
+        r.context_menu(|ui| {
+            let these = if nav.selected.contains(&id) {
+                nav.selected.clone()
+            } else {
+                vec![id]
+            };
+            row_menu(state, ui, i, id, these, ask);
+        });
+    });
+}
+
+fn row_menu(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    id: ObjectId,
+    these: Vec<ObjectId>,
+    ask: &mut Option<Ask>,
+) {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    let mut item = |ui: &mut egui::Ui, label: &str, a: Ask| {
+        if ui.button(i.tr(label)).clicked() {
+            *ask = Some(a);
+            ui.close();
+        }
+    };
+    item(ui, "Properties", Ask::Properties(id, false));
+    item(ui, "Properties (global)", Ask::Properties(id, true));
+    item(ui, "Go to (graphic)", Ask::GoTo(id));
+    let functions = these
+        .iter()
+        .all(|id| doc.get(*id).is_some_and(|o| o.class == function::CLASS));
+    if functions {
+        item(ui, "Place", Ask::Place(these.clone()));
+    }
+    let definitions = definitions_of(doc, &these);
+    if !definitions.is_empty() {
+        item(ui, "Delete", Ask::Delete(definitions));
+    }
+    if let Some(c) =
+        crate::nav_commands::menu(ui, i, &these, functions, Some(&state.harness_nav.mode))
+    {
+        *ask = Some(Ask::Common(c));
+    }
+}
+
+/// CAB-075: the project when several are open, harnesses and cable units, then the assembly
+/// part, the components by category and the parts without a function.
+fn tree(state: &AppState, ui: &mut egui::Ui, i: &I18n, rows: &[Harness], ask: &mut Option<Ask>) {
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        if rows.is_empty() {
+            ui.weak(i.tr("No wire harnesses yet."));
+        }
+        let mut harnesses = |ui: &mut egui::Ui| {
+            for h in rows {
+                harness_node(state, ui, i, h, ask);
+            }
+        };
+        match state.project.as_ref().filter(|_| !state.others.is_empty()) {
+            Some(p) => {
+                egui::CollapsingHeader::new(p.name())
+                    .id_salt("harness_project")
+                    .default_open(true)
+                    .show(ui, harnesses);
+            }
+            None => harnesses(ui),
         }
     });
-    match ask {
-        Some(Ask::Import) => {
-            if let Some(f) = state.picker.open_file(
-                &state.projects_dir,
-                crate::picker::FileKind::HarnessExchange,
-            ) && let Err(e) = state.open_harness_import(&f)
-            {
-                state.status = e;
-            }
-        }
-        Some(Ask::Export) => {
-            let definitions = state
-                .harness_nav
-                .selected
-                .into_iter()
-                .filter(|id| {
-                    state
-                        .session()
-                        .and_then(|s| s.doc.get(*id))
-                        .and_then(harness::definition_kind)
-                        .is_some()
-                })
-                .collect();
-            state.harness_nav.export = Some(ExportDialog {
-                definitions,
-                ..Default::default()
-            });
-        }
-        Some(Ask::Select(id)) => state.harness_nav.selected = Some(id),
-        Some(Ask::New(kind)) => {
-            state.harness_nav.new = Some(NewDefinition {
-                kind,
-                name: String::new(),
-                dt: String::new(),
-            });
-        }
-        Some(Ask::Rename(kind, old)) => {
-            state.harness_nav.rename = Some(Rename {
-                kind,
-                new: old.clone(),
-                old,
-            });
-        }
-        Some(Ask::Delete(ids)) => state.harness_nav.delete = Some(ids),
-        Some(Ask::Place(id)) => {
-            if let Err(e) = state.place_harness_definition(id) {
-                state.status = e;
-            }
-        }
-        Some(Ask::GoTo(id)) => {
-            if let Err(e) = state.go_to_function(id) {
-                state.status = e;
-            }
-        }
-        Some(Ask::Properties(id)) => state.open_properties(id, false),
-        None => {}
-    }
 }
 
-fn status_name(s: seized_core::sync::Status) -> &'static str {
-    match s {
-        seized_core::sync::Status::New => "New",
-        seized_core::sync::Status::Identical => "Identical",
-        seized_core::sync::Status::Changed => "Changed",
-        seized_core::sync::Status::Invalid => "Invalid",
-        seized_core::sync::Status::Deleted => "Deleted",
-    }
-}
-
-fn action_name(a: seized_core::sync::Action) -> &'static str {
-    match a {
-        seized_core::sync::Action::None => "None",
-        seized_core::sync::Action::Import => "Import",
-        seized_core::sync::Action::Change => "Change",
-        seized_core::sync::Action::Delete => "Delete",
-    }
-}
-
-/// The synchronisation (CAB-073) and export (CAB-074) windows.
-fn exchange_windows(state: &mut AppState, ctx: &egui::Context) {
-    let i = state.i18n.clone();
-    if let Some(mut d) = state.harness_nav.sync.take() {
-        let (mut ok, mut cancel) = (false, false);
-        egui::Window::new(i.tr("Synchronize wire harness data"))
-            .default_width(760.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut d.functions_tab, true, i.tr("Functions"));
-                    ui.selectable_value(&mut d.functions_tab, false, i.tr("Connections"));
-                    let shown = d.status.map_or_else(
-                        || i.tr("All").to_string(),
-                        |s| i.tr(status_name(s)).to_string(),
-                    );
-                    egui::ComboBox::from_label(i.tr("Status"))
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut d.status, None, i.tr("All"));
-                            for s in [
-                                seized_core::sync::Status::Changed,
-                                seized_core::sync::Status::Deleted,
-                                seized_core::sync::Status::Identical,
-                                seized_core::sync::Status::New,
-                                seized_core::sync::Status::Invalid,
-                            ] {
-                                ui.selectable_value(&mut d.status, Some(s), i.tr(status_name(s)));
-                            }
-                        });
-                    ui.checkbox(&mut d.relevant_only, i.tr("Only relevant columns"));
-                });
-                ui.label(
-                    i.tr("Filters do not limit the import: every row is applied with its action."),
-                );
-                egui::ScrollArea::both().max_height(380.0).show(ui, |ui| {
-                    egui::Grid::new("harness_sync")
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for h in ["Row", "Status", "Action", "Name", "Changed"] {
-                                ui.strong(i.tr(h));
-                            }
-                            ui.end_row();
-                            let tab = d.functions_tab;
-                            let filter = d.status;
-                            let relevant = d.relevant_only;
-                            for (k, r) in d.rows.iter_mut().enumerate() {
-                                if r.is_function() != tab || filter.is_some_and(|s| s != r.status) {
-                                    continue;
-                                }
-                                if relevant && r.status == seized_core::sync::Status::Identical {
-                                    continue;
-                                }
-                                ui.label((k + 1).to_string());
-                                ui.label(i.tr(status_name(r.status)));
-                                let choices = r.status.actions(r.marked_delete());
-                                egui::ComboBox::from_id_salt(("harness_action", k))
-                                    .selected_text(i.tr(action_name(r.action)))
-                                    .show_ui(ui, |ui| {
-                                        for a in choices {
-                                            ui.selectable_value(
-                                                &mut r.action,
-                                                a,
-                                                i.tr(action_name(a)),
-                                            );
-                                        }
-                                    });
-                                ui.label(&r.name);
-                                let changed = r
-                                    .changed
-                                    .iter()
-                                    .map(|(key, file, mine)| format!("{key}: {file} ({mine})"))
-                                    .collect::<Vec<_>>()
-                                    .join("; ");
-                                ui.label(changed);
-                                ui.end_row();
-                            }
-                        });
-                });
-                ui.horizontal(|ui| {
-                    ok = ui.button(i.tr("OK")).clicked();
-                    cancel = ui.button(i.tr("Cancel")).clicked();
-                });
-            });
-        if !cancel {
-            state.harness_nav.sync = Some(d);
-        }
-        if ok && let Err(e) = state.apply_harness_sync() {
-            state.status = e;
-        }
-    }
-    if let Some(mut d) = state.harness_nav.export.take() {
-        let (mut ok, mut cancel) = (false, false);
-        let mut answer: Option<bool> = None;
-        egui::Window::new(i.tr("Export wire harness data"))
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.label(format!("{}: {}", i.tr("Definitions"), d.definitions.len()));
-                ui.checkbox(&mut d.entire, i.tr("Apply to entire project"));
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("File"));
-                    ui.text_edit_singleline(&mut d.file);
-                });
-                if d.asked {
-                    ui.label(i.tr("The file exists. Supplement it, or overwrite it?"));
-                    ui.horizontal(|ui| {
-                        if ui.button(i.tr("Supplement")).clicked() {
-                            answer = Some(true);
-                        }
-                        if ui.button(i.tr("Overwrite")).clicked() {
-                            answer = Some(false);
+fn harness_node(state: &AppState, ui: &mut egui::Ui, i: &I18n, h: &Harness, ask: &mut Option<Ask>) {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    let contents = harness::contents(doc, h);
+    let title = format!("{}: {}", i.tr(h.kind.name()), h.name);
+    let r = egui::CollapsingHeader::new(title)
+        .id_salt(("harness", h.kind.code(), &h.name))
+        .default_open(true)
+        .show(ui, |ui| {
+            for id in h.definitions.iter().chain(&contents.assembly) {
+                row(state, ui, i, *id, state.harness_row_text(*id), ask);
+            }
+            for (category, ids) in &contents.categories {
+                egui::CollapsingHeader::new(i.tr(category))
+                    .id_salt(("harness_category", category))
+                    .show(ui, |ui| {
+                        for id in ids {
+                            component(state, ui, i, *id, ask);
                         }
                     });
-                }
-                ui.horizontal(|ui| {
-                    ok = ui.button(i.tr("OK")).clicked();
-                    cancel = ui.button(i.tr("Cancel")).clicked();
-                });
-            });
-        if cancel {
-            return;
-        }
-        if ok || answer.is_some() {
-            match state.export_harness(&d, answer) {
-                Ok(ExportOutcome::Written) => {
-                    state.status = i.tr("Wire harness data exported").to_string();
-                    return;
-                }
-                Ok(ExportOutcome::Ask) => d.asked = true,
-                Err(e) => state.status = e,
             }
+            if !contents.others.is_empty() {
+                ui.collapsing(i.tr("Other wire harness components"), |ui| {
+                    for id in &contents.others {
+                        row(state, ui, i, *id, state.harness_row_text(*id), ask);
+                    }
+                });
+            }
+        });
+    r.header_response.context_menu(|ui| {
+        if ui.button(i.tr("Rename…")).clicked() {
+            *ask = Some(Ask::Rename(h.kind, h.name.clone()));
+            ui.close();
         }
-        state.harness_nav.export = Some(d);
+    });
+}
+
+/// A component, with its accessories and its source and target parts below it.
+fn component(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, ask: &mut Option<Ask>) {
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    row(state, ui, i, id, state.harness_row_text(id), ask);
+    let mut levels: BTreeMap<&str, Vec<ObjectId>> = BTreeMap::new();
+    for (level, r) in harness::accessories(doc, id) {
+        levels.entry(level).or_default().push(r);
+    }
+    for (level, parts) in levels {
+        egui::CollapsingHeader::new(i.tr(level))
+            .id_salt(("harness_level", id, level))
+            .show(ui, |ui| {
+                for r in parts {
+                    row(state, ui, i, r, state.harness_row_text(r), ask);
+                }
+            });
     }
 }
 
-/// The New, Rename and Delete windows (CAB-075), and the exchange windows.
+fn list(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    rows: &[Harness],
+    ask: &mut Option<Ask>,
+) {
+    let mode = state.harness_nav.mode.clone();
+    let of: BTreeMap<ObjectId, &Harness> = rows
+        .iter()
+        .flat_map(|h| {
+            h.definitions
+                .iter()
+                .chain(&h.components)
+                .map(move |id| (*id, h))
+        })
+        .filter(|(id, _)| mode.shows(*id))
+        .collect();
+    let ids: Vec<ObjectId> = rows
+        .iter()
+        .flat_map(|h| h.definitions.iter().chain(&h.components))
+        .copied()
+        .filter(|id| of.contains_key(id))
+        .collect();
+    let s: &AppState = state;
+    let own = |id: ObjectId, column: usize| {
+        let Some(doc) = s.session().map(|s| &s.doc) else {
+            return String::new();
+        };
+        let (Some(o), Some(h)) = (doc.get(id), of.get(&id)) else {
+            return String::new();
+        };
+        match column {
+            0 => s.harness_row_text(id),
+            1 => format!("{}: {}", i.tr(h.kind.name()), h.name),
+            2 => i.tr(&harness::category(o)).to_string(),
+            _ => o
+                .parent
+                .and_then(|p| doc.get(p))
+                .filter(|p| p.class == seized_core::props::class::PAGE)
+                .map(|p| seized_core::page::PageRef(p).full_name(&s.page_structure))
+                .unwrap_or_default(),
+        }
+    };
+    let out = LIST.show(s, ui, i, &mode, &ids, own, |ui, id, text| {
+        row(s, ui, i, id, text, ask)
+    });
+    out.apply(state, &LIST, |s| &mut s.harness_nav.mode);
+}
+
+impl AppState {
+    fn run_harness_ask(&mut self, ask: Ask) -> Result<(), String> {
+        match ask {
+            Ask::Import => {
+                if let Some(f) = self
+                    .picker
+                    .open_file(&self.projects_dir, crate::picker::FileKind::HarnessExchange)
+                {
+                    self.open_harness_import(&f)?;
+                }
+            }
+            Ask::Export => self.open_harness_export(),
+            Ask::Select(id, add) => {
+                let sel = &mut self.harness_nav.selected;
+                if !add {
+                    *sel = vec![id];
+                } else if sel.contains(&id) {
+                    sel.retain(|x| *x != id);
+                } else {
+                    sel.push(id);
+                }
+            }
+            Ask::New(kind) => {
+                self.harness_nav.new = Some(NewDefinition {
+                    kind,
+                    name: String::new(),
+                    dt: String::new(),
+                });
+            }
+            Ask::Rename(kind, old) => {
+                self.harness_nav.rename = Some(Rename {
+                    kind,
+                    new: old.clone(),
+                    old,
+                });
+            }
+            Ask::Delete(ids) => self.harness_nav.delete = Some(ids),
+            Ask::Place(ids) => self.place_functions(ids)?,
+            Ask::GoTo(id) => self.go_to_function(id)?,
+            Ask::Properties(id, global) => self.open_properties(id, global),
+            Ask::Common(c) => crate::nav_commands::run(self, c, Some(view)),
+        }
+        Ok(())
+    }
+}
+
+/// The New, Rename and Delete windows (CAB-075).
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
-    exchange_windows(state, ctx);
     let i = state.i18n.clone();
     if let Some(mut d) = state.harness_nav.new.take() {
         let (mut ok, mut cancel) = (false, false);
@@ -564,14 +680,11 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
                 egui::Grid::new("harness_new")
                     .num_columns(2)
                     .show(ui, |ui| {
-                        ui.label(i.tr(match d.kind {
-                            Kind::Harness => "Wire harness name",
-                            Kind::CableUnit => "Cable unit name",
-                        }));
-                        ui.text_edit_singleline(&mut d.name);
+                        let l = ui.label(i.tr(name_label(d.kind)));
+                        ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
                         ui.end_row();
-                        ui.label(i.tr("Displayed DT"));
-                        ui.text_edit_singleline(&mut d.dt);
+                        let l = ui.label(i.tr("Displayed DT"));
+                        ui.text_edit_singleline(&mut d.dt).labelled_by(l.id);
                         ui.end_row();
                     });
                 ui.horizontal(|ui| {
@@ -581,7 +694,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
             });
         if ok {
             match state.new_harness_definition(&d) {
-                Ok(id) => state.harness_nav.selected = Some(id),
+                Ok(id) => state.harness_nav.selected = vec![id],
                 Err(e) => {
                     state.status = e;
                     state.harness_nav.new = Some(d);
@@ -596,7 +709,8 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
         egui::Window::new(i.tr("Rename"))
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.text_edit_singleline(&mut r.new);
+                let l = ui.label(i.tr(name_label(r.kind)));
+                ui.text_edit_singleline(&mut r.new).labelled_by(l.id);
                 ui.horizontal(|ui| {
                     ok = ui.button(i.tr("OK")).clicked();
                     cancel = ui.button(i.tr("Cancel")).clicked();
@@ -670,7 +784,23 @@ mod tests {
                 dt: "WH1".into(),
             })
             .unwrap();
-        s.place_harness_definition(id).unwrap();
+        // Drawn as a box between two clicks (ADR-0266).
+        s.place_functions(vec![id]).unwrap();
+        assert!(matches!(
+            s.tools.active,
+            crate::tools::Tool::PlaceBox {
+                kind: crate::tools::BoxKind::Harness(Kind::Harness),
+                existing: Some(x),
+                ..
+            } if x == id
+        ));
+        let shape = seized_geom::Shape::Rectangle {
+            corner: seized_geom::pt(20.0, 20.0),
+            width: 30.0,
+            height: 8.0,
+            angle: 0.0,
+        };
+        s.place_existing_box(page, id, shape).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(doc.get(id).unwrap().parent, Some(page));
         let all = harness::harnesses(doc);
@@ -685,28 +815,5 @@ mod tests {
         assert_eq!(harness::harnesses(doc)[0].name, "H2");
         s.delete_harness_definitions(&[id]).unwrap();
         assert!(s.session().unwrap().doc.get(id).is_none());
-    }
-
-    #[test]
-    fn exporting_into_an_existing_file_asks_first() {
-        // CAB-074 acceptance.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        let file = tmp.path().join("harness.json");
-        let d = ExportDialog {
-            entire: true,
-            file: file.to_string_lossy().into(),
-            ..Default::default()
-        };
-        assert_eq!(s.export_harness(&d, None).unwrap(), ExportOutcome::Written);
-        assert_eq!(s.export_harness(&d, None).unwrap(), ExportOutcome::Ask);
-        assert_eq!(
-            s.export_harness(&d, Some(true)).unwrap(),
-            ExportOutcome::Written
-        );
-        // Read back through the import: nothing to do.
-        assert_eq!(s.open_harness_import(&file).unwrap(), 0);
-        s.apply_harness_sync().unwrap();
     }
 }

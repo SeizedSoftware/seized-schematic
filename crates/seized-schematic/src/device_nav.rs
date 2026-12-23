@@ -437,6 +437,9 @@ pub struct GenerateDialog {
     /// A new device (NUM-026): its structure identifiers; the DT is proposed once a definition
     /// is chosen.
     pub structure: Option<Vec<(seized_core::identifier::Block, String)>>,
+    /// The functions are of the topology: routing points, paths and targets of a network
+    /// (CAB-058).
+    pub topology: bool,
     pub error: Option<String>,
 }
 
@@ -494,6 +497,13 @@ impl AppState {
             &designations,
             &self.completion(),
         )?;
+        if d.topology {
+            for c in &mut changes {
+                if let seized_core::command::Change::Insert(o) = c {
+                    seized_core::topology::make_topology(o);
+                }
+            }
+        }
         // TRM-004: generated terminals go to the end of a sorted strip.
         changes.extend(seized_core::terminal::positions_for_new(
             &p.session.doc,
@@ -977,24 +987,8 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
             }))
         }
         Some(Ask::Place(ids)) => {
-            // Only unplaced functions are placed.
-            let ids: Vec<ObjectId> = state.session().map_or_else(Vec::new, |s| {
-                ids.into_iter()
-                    .filter(|id| {
-                        s.doc
-                            .get(*id)
-                            .is_some_and(|o| !seized_core::function::Function(o).is_placed(&s.doc))
-                    })
-                    .collect()
-            });
-            if state.open_pages().is_empty() {
-                state.status = state
-                    .i18n
-                    .tr("Open a page to place functions on")
-                    .to_string();
-            } else {
-                // CON-022: the Place device options come first.
-                state.dialog = Some(Dialog::PlaceDevice(state.place_device_dialog(ids)));
+            if let Err(e) = state.place_functions(ids) {
+                state.status = e;
             }
         }
         Some(Ask::GeneratePart(f)) => match state.generate_part(f) {
@@ -1461,6 +1455,39 @@ pub struct PlaceDeviceDialog {
 }
 
 impl AppState {
+    /// Place from a navigator (PLC-012, CAB-071): a box among the unplaced ones of `ids` is
+    /// drawn as a rectangle, the others are placed with symbols through the Place device
+    /// options (CON-022).
+    pub fn place_functions(&mut self, ids: Vec<ObjectId>) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let unplaced: Vec<ObjectId> = ids
+            .into_iter()
+            .filter(|id| {
+                doc.get(*id)
+                    .is_some_and(|o| !seized_core::function::Function(o).is_placed(doc))
+            })
+            .collect();
+        if unplaced.is_empty() {
+            return Err("Select unplaced functions".into());
+        }
+        if self.open_pages().is_empty() {
+            return Err("Open a page to place functions on".into());
+        }
+        let drawn = unplaced
+            .iter()
+            .find_map(|id| Some((*id, crate::tools::BoxKind::of(doc.get(*id)?)?)));
+        if let Some((id, kind)) = drawn {
+            self.start_tool(crate::tools::Tool::PlaceBox {
+                kind,
+                first: None,
+                existing: Some(id),
+            });
+        } else {
+            self.dialog = Some(Dialog::PlaceDevice(self.place_device_dialog(unplaced)));
+        }
+        Ok(())
+    }
+
     /// The Place device options for unplaced functions `ids` (CON-022, FUN-029): with the
     /// macro of their device's part preselected (MAC-012).
     pub fn place_device_dialog(&self, ids: Vec<ObjectId>) -> PlaceDeviceDialog {

@@ -314,9 +314,7 @@ pub fn place_step_with_transition(
     let (step, mut changes) = place(doc, page, Element::Step, variant, at, after)?;
     // The transition is checked against the step just made: apply it to a scratch copy.
     let mut scratch = doc.clone();
-    for c in &changes {
-        crate::compress::apply_to(&mut scratch, c);
-    }
+    crate::compress::apply_all(&mut scratch, &changes);
     let (transition, c) = place(
         &scratch,
         page,

@@ -366,9 +366,7 @@ pub fn number(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Change> {
         if o.text(NUMBER_KEY) != value {
             steps.push(Change::set(o.id, NUMBER_KEY, Value::Text(value)));
         }
-        for c in &steps {
-            crate::compress::apply_to(&mut scratch, c);
-        }
+        crate::compress::apply_all(&mut scratch, &steps);
         if let Some(c) = scratch.get(o.id).and_then(designation_change) {
             crate::compress::apply_to(&mut scratch, &c);
             steps.push(c);
@@ -395,9 +393,7 @@ pub fn number_branch(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Cha
     functions.sort();
     let mut scratch = doc.clone();
     let mut out = number(&scratch, &loops, n);
-    for c in &out {
-        crate::compress::apply_to(&mut scratch, c);
-    }
+    crate::compress::apply_all(&mut scratch, &out);
     out.extend(number(&scratch, &functions, n));
     out
 }

@@ -270,9 +270,9 @@ impl AppState {
                 };
                 Some(self.place_potential_point(page, p, tol, connection_point, variant, &data))
             }
-            Tool::TrackPotential { signal } => {
+            Tool::Track(tracked) => {
                 self.tools.on_page(page);
-                Some(self.track_at(page, p, tol, signal))
+                Some(self.track_at(page, p, tol, tracked))
             }
             Tool::PlaceInterruptionPoint { variant, name, .. } => {
                 self.tools.on_page(page);
