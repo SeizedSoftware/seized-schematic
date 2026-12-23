@@ -14,6 +14,7 @@ pub mod harness_path;
 pub mod leading;
 pub mod model3d;
 mod path;
+pub mod pick3d;
 pub mod primitives;
 pub mod projection;
 mod shape;
