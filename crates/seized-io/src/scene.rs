@@ -1485,9 +1485,32 @@ fn expand_components(
                     Some(n) => n.to_string(),
                     None => seized_core::device_tag::shown(doc, f, &derived.completion),
                 };
-                box_label(&it, f, dt)
+                let mut label = box_label(&it, f, dt)?;
+                // ADR-0256: a turned part's label turns with it, inside its own top left
+                // corner; it stays readable from below or the right.
+                if let Some(body) = seized_core::panel_layout::Body::of(f)
+                    && let Some(look) = label.text.as_mut()
+                {
+                    let turn = body.angle.rem_euclid(360.0);
+                    let over = turn > 90.0 + 1e-6 && turn <= 270.0 + 1e-6;
+                    let corner = if over {
+                        seized_core::panel_layout::Handle::BottomRight
+                    } else {
+                        seized_core::panel_layout::Handle::TopLeft
+                    };
+                    look.angle = if over { turn - 180.0 } else { turn };
+                    let inward = seized_geom::Transform::rotate(look.angle, Point::ORIGIN)
+                        .apply(Point::new(1.0, -1.0));
+                    look.at = body.handle(corner) + inward;
+                    label.shape = Shape::Point { at: look.at };
+                }
+                Some(label)
             })
             .flatten();
+            // GED-072: a placement with its part's macro shows that instead of its outline.
+            let drawn = seized_core::panel_layout::is_placement(f)
+                .then(|| seized_core::panel_layout::drawn(f))
+                .flatten();
             // CAB-003: a cable definition line's or shield's cross-references below its
             // start.
             let xref = seized_core::cable::line_of(f).and_then(|(a, _)| {
@@ -1585,7 +1608,37 @@ fn expand_components(
                     });
                 }
             }
-            out.push(it);
+            match drawn {
+                None => out.push(it),
+                Some((v, angle)) => {
+                    let text_layer = layers
+                        .get(l::SYMBOL_GRAPHIC)
+                        .unwrap_or(layers.of_element(f));
+                    out.extend(v.labels.into_iter().map(|text| Item {
+                        shape: Shape::Point { at: text.at },
+                        format: it.format.clone(),
+                        text: Some(TextLook {
+                            lines: vec![text.text],
+                            at: text.at,
+                            size: text.size,
+                            font: 1,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                            alignment: Alignment::from_code(text.align),
+                            angle,
+                            row_spacing: text_layer.row_spacing,
+                            text_box: seized_core::layers::TextBox::None,
+                            align_box: None,
+                        }),
+                        ..it.clone()
+                    }));
+                    out.extend(v.shapes.into_iter().map(|shape| Item {
+                        shape,
+                        ..it.clone()
+                    }));
+                }
+            }
             out.extend(label);
             out.extend(xref);
             continue;

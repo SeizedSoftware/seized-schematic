@@ -830,7 +830,9 @@ fn records_of<'a>(
             placeholder_overview(doc, &pages)
         }
         FORMS_DOCUMENTATION => forms_documentation(doc),
-        crate::report_panel::ENCLOSURE_LEGEND => crate::report_panel::records(doc, c),
+        crate::report_panel::ENCLOSURE_LEGEND => {
+            crate::report_panel::records(doc, c, &break_up(0, settings.break_up))
+        }
         crate::drilling_view::CUT_OUT_LEGEND => crate::drilling_view::records(doc),
         crate::mounting_list::MOUNTING_LIST => crate::mounting_list::records(doc, c),
         PLOT_FRAME_DOCUMENTATION => plot_frame_documentation(doc),
@@ -1342,7 +1344,7 @@ impl BreakUp {
     /// What `part` is output as: itself, or, broken up, its positions' parts down to the
     /// level its setting gives, each with the position row naming it. A position whose part
     /// the project lacks is left out, like a reference whose part it lacks.
-    fn expand<'a>(
+    pub(crate) fn expand<'a>(
         &self,
         doc: &'a Document,
         part: &'a Object,

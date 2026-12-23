@@ -339,11 +339,20 @@ pub fn specify_targets_outside_nets(
 
 /// The break points placed on `page`.
 pub fn break_point_objects(doc: &Document, page: ObjectId) -> impl Iterator<Item = &Object> {
-    doc.children(page).filter(|o| {
-        o.class == CLASS
-            && crate::component::SymbolRef::of(o)
-                .is_some_and(|r| r.library == LIBRARY && r.number == BREAK_POINT)
-    })
+    doc.children(page).filter(|o| is_break_point(o))
+}
+
+fn is_break_point(o: &Object) -> bool {
+    o.class == CLASS
+        && crate::component::SymbolRef::of(o)
+            .is_some_and(|r| r.library == LIBRARY && r.number == BREAK_POINT)
+}
+
+/// Where `o` cuts autoconnect lines, when it is a break point (CON-008).
+pub fn break_point(o: &Object) -> Option<Point> {
+    ConnectionSymbol(o)
+        .insertion_point()
+        .filter(|_| is_break_point(o))
 }
 
 /// The break points of `page`: where autoconnect lines are cut (CON-008).

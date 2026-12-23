@@ -140,7 +140,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.1 | The gap ledger and honest numbers | see mapping | – | 1 |
 | [ ] T14.2 | The property model, verified | PRPA-001..039 PRPB-001..042 PRPC-001..055 | – | 1 |
 | [x] T14.3 | Actions and API: remove the outdated refusals | AUTO-009~ API-010~, 36 gap rows | – | 1 |
-| [ ] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
+| [x] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
 | [ ] T14.5 | Installers, releases and updates | see mapping | – (publishing: D1, D5) | 1 |
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
@@ -151,7 +151,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
 | [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [ ] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
-| [ ] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
+| [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
 | [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
@@ -669,7 +669,7 @@ T14.2: PRPA-001..039 PRPB-001..042 PRPC-001..055
 T14.3: API-002~ API-010~ API-035~ API-047~ AUTO-002~ AUTO-014~ AUTO-018~ AUTO-021~ AUTO-022~ AUTO-024~
   AUTO-025~ AUTO-027~ AUTO-030~ AUTO-032~ AUTO-033~ AUTO-035~ AUTO-038~ AUTO-039~ AUTO-041~ AUTO-043~ AUTO-044~
   AUTO-051~ UI-054~
-T14.4: API-017 API-018 ECA-054 UI-052 AUTO-009~
+T14.4: API-017 API-018 ECA-054 UI-052 AUTO-009
 T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 UI-002 ECA-002~ ECA-007~ ECA-016~
   ECA-052~
 T14.6: UI-004 UI-005
@@ -688,7 +688,7 @@ T14.13: AUTO-036~ MD-054..056~ MD-058~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..
   PART-027~
 T14.14: AUTO-052~ CON-038~ FUN-021~ FUN-026~ FUN-028~ FUN-029~ FUN-053~ MAC-002~ MAC-008~ MAC-015~ MAC-022~ MAC-025~
   NEWS-007..009~ NEWS-011~ NEWS-015~ TRM-038~ UI-047~
-T14.15: GED-072~ GED-073~ GED-075~ GED-078~ GED-080..084~ GED-086..089~ PDAT-025~
+T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~
 T14.17: TRN-001~ TRN-004~ TRN-014~ TRN-031..038~

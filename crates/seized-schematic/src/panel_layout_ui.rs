@@ -5,10 +5,12 @@
 //! input; the placement check; updating main elements and part dimensions.
 
 use seized_core::action::{ActionContext, ActionError, ActionRegistry, Param};
+use seized_core::command::Change;
+use seized_core::function::Representation;
 use seized_core::identifier::DEVICE_BLOCKS;
 use seized_core::object::ObjectId;
 use seized_core::page::{PageRef, PageType};
-use seized_core::panel_layout::{self as pl, Direction, Item, Placing};
+use seized_core::panel_layout::{self as pl, Apply, Direction, Item, Placing};
 use seized_geom::{Point, Shape};
 
 use crate::state::AppState;
@@ -23,15 +25,17 @@ pub struct ToPlace {
     pub manual: Option<pl::Footprint>,
     /// GED-081: a new device, taking the panel's structure where its DT names none.
     pub inherit: bool,
+    /// The graphic of its macro, when parts are drawn by theirs (GED-072).
+    pub graphic: Option<seized_core::symbol::Variant>,
 }
 
 /// The Extension and distance dialog (GED-086): asked before each placement of manual
-/// input, for the part placed at `at` by `handle` on `page`.
+/// input, for the part pointed to `at` on `page`, along `rail` or free.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Extension {
     pub page: ObjectId,
     pub at: Point,
-    pub handle: pl::Handle,
+    pub rail: Option<ObjectId>,
     pub part: ToPlace,
     pub width: f64,
     pub height: f64,
@@ -44,7 +48,7 @@ pub struct Extension {
 /// A placement waiting for its click (GED-076): a part, or a whole terminal strip.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
-    Part(ToPlace),
+    Part(Box<ToPlace>),
     Strip {
         tag: String,
         footprint: pl::Footprint,
@@ -70,6 +74,11 @@ fn parse_tag(
         .parse_tag(tag.trim(), &DEVICE_BLOCKS)
         .map_err(|e| e.to_string())?
         .blocks)
+}
+
+/// A whole terminal strip of footprint `fp` with its handle at `at`.
+fn strip_body(fp: &pl::Footprint, at: Point, how: &Placing) -> pl::Body {
+    pl::Body::new(*fp, how.handle.on(fp), how.angle, at)
 }
 
 impl AppState {
@@ -107,8 +116,8 @@ impl AppState {
     /// Places `parts` on the panel layout `page`, the first with its handle at `at`, the
     /// others abutting it (GED-074, GED-086). The parts come from the parts database and are
     /// copied into the project. Returns how many were placed and why the rest were not, if
-    /// any were left; nothing placed is an error. A placement on a panel of another
-    /// structure is kept, and its message shown (GED-081).
+    /// any were left; nothing placed is an error. A placement on a panel it does not belong
+    /// to is kept, and its message shown (GED-081).
     pub fn place_parts_on_panel(
         &mut self,
         page: ObjectId,
@@ -117,55 +126,188 @@ impl AppState {
         how: &Placing,
     ) -> Result<(usize, Option<String>), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let central = self.parts.as_ref().map(|p| &p.session.doc);
-        let syntax = self.completion().syntax.clone();
-        let mut items = Vec::new();
-        // Parts the project holds already, else from the parts database (copied in).
-        let mut wanted = Vec::new();
-        for p in parts {
-            let part = match seized_core::part_reference::stored(doc, &p.number, &p.variant) {
-                Some(part) => part,
-                None => {
-                    wanted.push((p.number.clone(), p.variant.clone()));
-                    central
-                        .and_then(|c| seized_core::parts::find(c, &p.number, &p.variant))
-                        .ok_or_else(|| format!("Part {} is not in the parts database", p.number))?
-                }
-            };
-            items.push(Item {
-                manual: p.manual,
-                inherit: p.inherit,
-                ..Item::new(part, parse_tag(&syntax, &p.tag)?)
-            });
-        }
+        let items = self.panel_items(parts)?;
         let (ids, placed, stop) =
             pl::place_multiple(doc, page, at, &items, how, &self.completion());
         if ids.is_empty() {
             return Err(stop.unwrap_or_else(|| "Nothing to place".into()));
         }
-        let mut changes = match central {
+        self.commit_placed(page, &ids, placed, parts)?;
+        Ok((ids.len(), stop))
+    }
+
+    /// The items placing `parts` makes, each part the project's copy, else the parts
+    /// database's.
+    fn panel_items(&self, parts: &[ToPlace]) -> Result<Vec<Item<'_>>, String> {
+        let syntax = self.completion().syntax.clone();
+        let macro_size = Apply::from_settings(&self.settings) == Apply::Macro;
+        parts
+            .iter()
+            .map(|p| {
+                let part = self
+                    .master_part(&p.number, &p.variant)
+                    .ok_or_else(|| format!("Part {} is not in the parts database", p.number))?;
+                Ok(Item {
+                    manual: p.manual,
+                    inherit: p.inherit,
+                    graphic: p.graphic.clone(),
+                    macro_size,
+                    ..Item::new(part, parse_tag(&syntax, &p.tag)?)
+                })
+            })
+            .collect()
+    }
+
+    /// Commits what placed `ids` for `parts`, the parts new to the project copied into it.
+    fn commit_placed(
+        &mut self,
+        page: ObjectId,
+        ids: &[ObjectId],
+        placed: Vec<Change>,
+        parts: &[ToPlace],
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        for p in parts {
+            let part = (p.number.clone(), p.variant.clone());
+            if !wanted.contains(&part)
+                && seized_core::part_reference::stored(doc, &p.number, &p.variant).is_none()
+            {
+                wanted.push(part);
+            }
+        }
+        let mut changes = match &self.parts {
             Some(central) if !wanted.is_empty() => {
-                seized_core::part_reference::store_parts(doc, central, &wanted)?
+                seized_core::part_reference::store_parts(doc, &central.session.doc, &wanted)?
             }
             _ => Vec::new(),
         };
         changes.extend(placed);
         let label = self.i18n.tr("Place on mounting panel").to_string();
         self.commit_on_page(page, label, changes)?;
-        self.report_locations(&ids);
-        Ok((ids.len(), stop))
+        self.report_locations(ids);
+        Ok(())
     }
 
-    /// GED-081: the message of the first of `ids` placed on a panel of another structure.
+    /// GED-081: the message of the first of `ids` placed on a panel it does not belong to,
+    /// as the project's check scheme gives it; none when the scheme leaves that check out.
     fn report_locations(&mut self, ids: &[ObjectId]) {
-        let Some(s) = self.session() else { return };
-        let c = self.completion();
-        if let Some(m) = ids
-            .iter()
-            .find_map(|id| pl::location_problem(&s.doc, *id, &c))
-        {
-            self.status = m;
+        use seized_core::check;
+        let Some(rule) = check::rule(check::numbers::PLACEMENT_WRONG_PANEL) else {
+            return;
+        };
+        let scheme = self.check_scheme();
+        let values = self
+            .check_schemes
+            .get(&scheme)
+            .map(|s| s.values.clone())
+            .unwrap_or_default();
+        let setting = check::settings_of(&values, rule);
+        if setting.check_type == check::CheckType::No {
+            return;
         }
+        let Some(s) = self.session() else { return };
+        let completion = self.completion();
+        let found = rule.check(&check::CheckContext {
+            doc: &s.doc,
+            completion: &completion,
+            settings: &self.settings,
+            pages: None,
+            objects: None,
+        });
+        let issue = found
+            .iter()
+            .find(|f| f.object.is_some_and(|o| ids.contains(&o)));
+        if let Some(issue) = issue {
+            let text = check::render(self.i18n.tr(rule.text()), &issue.args);
+            let category = self
+                .i18n
+                .tr(seized_core::format::Choice::name(setting.category))
+                .to_string();
+            self.status = format!("{category}: {text}");
+        }
+    }
+
+    /// The 2D graphic of part `part` for the panel layout (GED-072): its graphical macro's
+    /// preset variant, else that macro's variant for panel layouts, else its schematic
+    /// macro's; none when neither draws anything in 2D.
+    pub(crate) fn part_graphic(
+        &mut self,
+        number: &str,
+        variant: &str,
+    ) -> Option<seized_core::symbol::Variant> {
+        let part = self.master_part(number, variant)?;
+        let graphical =
+            seized_core::part_macro::graphical(part).map(|m| (self.macro_location(&m), true));
+        let schematic = self.macro_of_part(part).map(|m| (m, false));
+        for ((file, preset), graphical) in graphical.into_iter().chain(schematic) {
+            let Ok(variants) = seized_store::macro_file::variants(&file) else {
+                continue;
+            };
+            let code = Representation::PanelLayout.code();
+            let letter = preset
+                .filter(|l| graphical && variants.iter().any(|v| v.letter == *l))
+                .or_else(|| {
+                    variants
+                        .iter()
+                        .find(|v| v.representation == Some(code))
+                        .map(|v| v.letter)
+                });
+            if let Some(v) = letter.and_then(|l| self.macro_drawing(&file, l).ok()) {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    /// Gives `parts` the graphics of their macros when the settings draw parts by them.
+    fn draw_parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a mut ToPlace>) {
+        if !Apply::from_settings(&self.settings).draws_macro() {
+            return;
+        }
+        let mut known = std::collections::HashMap::new();
+        for p in parts {
+            p.graphic = known
+                .entry((p.number.clone(), p.variant.clone()))
+                .or_insert_with(|| self.part_graphic(&p.number, &p.variant))
+                .clone();
+        }
+    }
+
+    /// What hangs on the cursor while parts are placed: the next one, about its handle.
+    pub(crate) fn panel_outline(&self) -> Vec<Shape> {
+        let crate::tools::Tool::PlacePart { queue, rail } = &self.tools.active else {
+            return Vec::new();
+        };
+        if *rail == Some(None) {
+            return Vec::new();
+        }
+        let how = self.panel_placing();
+        match queue.first() {
+            Some(Pending::Part(p)) => self
+                .panel_items(std::slice::from_ref(&**p))
+                .and_then(|items| items[0].body(Point::ORIGIN, &how))
+                .map(|b| pl::outline_of(&b, p.graphic.as_ref()))
+                .unwrap_or_default(),
+            Some(Pending::Strip { footprint, .. }) => {
+                vec![strip_body(footprint, Point::ORIGIN, &how).shape()]
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// While parts are placed: `p` of `page` from the lower left corner of the mounting panel
+    /// it lies on (GED-074).
+    pub(crate) fn position_on_panel(&self, page: ObjectId, p: Point) -> Option<Point> {
+        if !matches!(self.tools.active, crate::tools::Tool::PlacePart { .. }) {
+            return None;
+        }
+        let doc = &self.session()?.doc;
+        doc.children(page)
+            .filter(|o| pl::is_panel(o))
+            .filter_map(|o| Some(seized_core::graphics::shape_of(o)?.bounds()))
+            .find(|r| (r.min.x..=r.max.x).contains(&p.x) && (r.min.y..=r.max.y).contains(&p.y))
+            .map(|r| Point::new(p.x - r.min.x, p.y - r.min.y))
     }
 
     /// The placing defaults of the user settings (GED-086).
@@ -175,10 +317,14 @@ impl AppState {
 
     /// Starts placing `queue` one per click (GED-076), along a rail picked first with
     /// `rail` (GED-078).
-    pub fn start_placing_parts(&mut self, queue: Vec<Pending>, rail: bool) {
+    pub fn start_placing_parts(&mut self, mut queue: Vec<Pending>, rail: bool) {
         if queue.is_empty() {
             return;
         }
+        self.draw_parts(queue.iter_mut().filter_map(|p| match p {
+            Pending::Part(p) => Some(&mut **p),
+            Pending::Strip { .. } => None,
+        }));
         self.start_tool(crate::tools::Tool::PlacePart {
             queue,
             rail: rail.then_some(None),
@@ -210,42 +356,31 @@ impl AppState {
                 .filter(|id| {
                     doc.get(*id)
                         .and_then(seized_core::graphics::shape_of)
-                        .and_then(pl::rail_segments)
+                        .and_then(pl::rail_runs)
                         .is_some()
                 })
-                .ok_or("Pick a line, polyline, polygon or rectangle as the rail")?;
+                .ok_or("Pick a line, polyline, polygon, rectangle or spline")?;
             if let crate::tools::Tool::PlacePart { rail, .. } = &mut self.tools.active {
                 *rail = Some(Some(picked));
             }
             return Ok(());
         }
-        // Along a rail, the rail gives the handle's place: the middle of the left edge.
-        let handle = match rail {
-            Some(_) => pl::Handle::MiddleLeft,
-            None => self.panel_placing().handle,
-        };
-        let at = match rail.flatten() {
-            None => p,
-            Some(r) => {
-                let doc = &self.session().ok_or("no project is open")?.doc;
-                let shape = doc
-                    .get(r)
-                    .and_then(seized_core::graphics::shape_of)
-                    .ok_or("The rail is gone")?;
-                let fp = self.pending_footprint(&next)?;
-                pl::rail_position(doc, page, shape, p, &fp)?
-            }
-        };
+        let rail = rail.flatten();
         match &next {
             // GED-086: manual input asks the extension and distances first.
-            Pending::Part(part) if part.manual.is_none() && pl::manual_input(&self.settings) => {
+            Pending::Part(part)
+                if part.manual.is_none() && Apply::from_settings(&self.settings).is_manual() =>
+            {
                 // Defaults from master data where it has them.
-                let fp = self.part_footprint(part).unwrap_or_default();
+                let fp = self
+                    .master_part(&part.number, &part.variant)
+                    .and_then(pl::Footprint::of_part)
+                    .unwrap_or_default();
                 self.panel_layout_nav.extension = Some(Extension {
                     page,
-                    at,
-                    handle,
-                    part: part.clone(),
+                    at: p,
+                    rail,
+                    part: (**part).clone(),
                     width: fp.width,
                     height: fp.height,
                     horizontal: fp.right,
@@ -253,33 +388,69 @@ impl AppState {
                 });
                 return Ok(());
             }
-            Pending::Part(part) => {
-                let how = Placing {
-                    direction: Direction::Horizontal,
-                    handle,
-                    ..self.panel_placing()
+            Pending::Part(part) => self.place_part_at(page, p, rail, part)?,
+            Pending::Strip { tag, footprint } => {
+                let how = self.panel_placing();
+                let body = match rail {
+                    Some(r) => self.on_rail(page, r, p, footprint, &how)?,
+                    None => strip_body(footprint, p, &how),
                 };
-                self.place_parts_on_panel(page, at, std::slice::from_ref(part), &how)?;
-            }
-            Pending::Strip { tag, .. } => {
-                let fp = self.pending_footprint(&next)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let syntax = self.completion().syntax.clone();
-                let (id, changes) = pl::place_strip(
-                    doc,
-                    page,
-                    pl::anchor(&fp, at, handle),
-                    &fp,
-                    &parse_tag(&syntax, tag)?,
-                    &self.completion(),
-                )?;
-                let label = self.i18n.tr("Place on mounting panel").to_string();
-                self.commit_on_page(page, label, changes)?;
-                self.report_locations(&[id]);
+                let c = self.completion();
+                let (id, changes) =
+                    pl::place_strip(doc, page, &body, &parse_tag(&c.syntax, tag)?, &c)?;
+                self.commit_placed(page, &[id], changes, &[])?;
             }
         }
         self.next_pending();
         Ok(())
+    }
+
+    /// Where footprint `fp` goes on rail element `rail` when the user points at `p`
+    /// (GED-078).
+    fn on_rail(
+        &self,
+        page: ObjectId,
+        rail: ObjectId,
+        p: Point,
+        fp: &pl::Footprint,
+        how: &Placing,
+    ) -> Result<pl::Body, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let shape = doc
+            .get(rail)
+            .and_then(seized_core::graphics::shape_of)
+            .ok_or("The rail is gone")?;
+        pl::rail_position(doc, page, shape, p, fp, how.angle)
+    }
+
+    /// Places `part` with its handle at `p`, or on `rail` near it. A mounting panel's part
+    /// becomes a panel with its lower left corner there (GED-074, GED-075).
+    fn place_part_at(
+        &mut self,
+        page: ObjectId,
+        p: Point,
+        rail: Option<ObjectId>,
+        part: &ToPlace,
+    ) -> Result<(), String> {
+        let how = self.panel_placing();
+        let parts = std::slice::from_ref(part);
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let c = self.completion();
+        let mut item = self.panel_items(parts)?.remove(0);
+        if pl::is_panel_part(item.part) {
+            let (id, changes) = pl::new_panel_of_part(doc, page, p, item.part, &item.tag, &c)?;
+            self.commit_placed(page, &[id], changes, parts)?;
+            self.open_component(id);
+            return Ok(());
+        }
+        let Some(rail) = rail else {
+            return self.place_parts_on_panel(page, p, parts, &how).map(|_| ());
+        };
+        item.rail = Some(rail);
+        let body = self.on_rail(page, rail, p, &item.footprint()?, &how)?;
+        let (id, changes) = pl::place_body(doc, page, &item, &body, &c)?;
+        self.commit_placed(page, &[id], changes, parts)
     }
 
     /// The placing tool's queue after a placement: the next part, or the tool ends.
@@ -318,12 +489,7 @@ impl AppState {
             }),
             ..e.part.clone()
         };
-        let how = Placing {
-            direction: Direction::Horizontal,
-            handle: e.handle,
-            ..self.panel_placing()
-        };
-        self.place_parts_on_panel(e.page, e.at, std::slice::from_ref(&part), &how)?;
+        self.place_part_at(e.page, e.at, e.rail, &part)?;
         self.panel_layout_nav.extension = None;
         self.next_pending();
         Ok(())
@@ -339,34 +505,17 @@ impl AppState {
     }
 
     /// The master data of part `t`: the project's copy, else the parts database's.
-    fn master_part(&self, number: &str, variant: &str) -> Option<&seized_core::object::Object> {
+    pub(crate) fn master_part(
+        &self,
+        number: &str,
+        variant: &str,
+    ) -> Option<&seized_core::object::Object> {
         let doc = &self.session()?.doc;
         seized_core::part_reference::stored(doc, number, variant).or_else(|| {
             self.parts
                 .as_ref()
                 .and_then(|db| seized_core::parts::find(&db.session.doc, number, variant))
         })
-    }
-
-    /// The unturned footprint of part `t`: its manual one, else its master data's.
-    fn part_footprint(&self, t: &ToPlace) -> Result<pl::Footprint, String> {
-        if let Some(m) = t.manual {
-            return Ok(m);
-        }
-        let part = self
-            .master_part(&t.number, &t.variant)
-            .ok_or_else(|| format!("Part {} is not in the parts database", t.number))?;
-        pl::Footprint::of_part(part)
-            .ok_or_else(|| format!("Part {} has no width and height", t.number))
-    }
-
-    /// The footprint pending placement `p` takes, turned as the settings say (GED-086).
-    fn pending_footprint(&self, p: &Pending) -> Result<pl::Footprint, String> {
-        let turns = self.panel_placing().quarter_turns;
-        match p {
-            Pending::Strip { footprint, .. } => Ok(footprint.rotated(turns)),
-            Pending::Part(t) => Ok(self.part_footprint(t)?.rotated(turns)),
-        }
     }
 
     /// GED-084 Update main elements for placements `ids`: asks first, as the main
@@ -422,10 +571,10 @@ impl AppState {
     }
 
     /// Commits `changes` to the project as one undoable step.
-    fn commit_project(
+    pub(crate) fn commit_project(
         &mut self,
         label: String,
-        changes: Vec<seized_core::command::Change>,
+        changes: Vec<Change>,
     ) -> Result<(), String> {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
@@ -493,12 +642,12 @@ impl AppState {
                 }
             }
             for _ in 0..r.unplaced() {
-                out.push(Pending::Part(ToPlace {
+                out.push(Pending::Part(Box::new(ToPlace {
                     number: r.number.clone(),
                     variant: r.variant.clone(),
                     tag: r.dt.clone(),
                     ..ToPlace::default()
-                }));
+                })));
             }
         }
         Ok(out)
@@ -524,7 +673,7 @@ impl AppState {
             "horizontal" => how.direction = Direction::Horizontal,
             _ => {}
         }
-        let parts: Vec<ToPlace> = c
+        let mut parts: Vec<ToPlace> = c
             .get("Parts")
             .unwrap_or_default()
             .split(';')
@@ -544,6 +693,7 @@ impl AppState {
         if parts.is_empty() {
             return Err(invalid("Parts is needed"));
         }
+        self.draw_parts(&mut parts);
         let (placed, stop) = self
             .place_parts_on_panel(page, at, &parts, &how)
             .map_err(ActionError::Failed)?;
@@ -579,6 +729,40 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| s.place_parts_action(c),
     );
+    // GED-082…084: the navigator's commands for what is selected in the editor.
+    for (id, name, tip, run) in [
+        (
+            "edit.update_main_elements",
+            "Update main elements",
+            "Give the main functions of the selected part placements' devices the parts of their placements",
+            (|s| {
+                let ids = s.selected_placements();
+                if ids.is_empty() {
+                    return Err("Select part placements first".into());
+                }
+                s.ask_update_main_elements(ids);
+                Ok(())
+            }) as fn(&mut AppState) -> Result<(), String>,
+        ),
+        (
+            "edit.legend_items",
+            "Edit legend item…",
+            "Order and number the legend items of the selected mounting panel",
+            AppState::edit_selected_legend,
+        ),
+        (
+            "insert.window_legends",
+            "Generate window legends",
+            "Place the legend of each mounting panel of the page, one after the other",
+            AppState::start_window_legends,
+        ),
+    ] {
+        r.register(
+            seized_core::action::ActionDef::new(id, name, tip),
+            move |s: &mut AppState, _| run(s).map_err(crate::action_params::failed),
+        );
+        r.enabled_when(id, |s| s.can_edit() && s.on_panel_layout());
+    }
 }
 
 #[cfg(test)]
@@ -717,7 +901,11 @@ mod tests {
         let mut c = ActionContext::from([("Parts", "ACME.K==A1+O2-K1"), ("X", "10"), ("Y", "100")]);
         s.run_action(Some(Channel::Script), "PlacePartsOnPanel", &mut c)
             .unwrap();
-        assert!(s.status.contains("does not belong"), "{}", s.status);
+        assert!(
+            s.status.starts_with("Error: ") && s.status.contains("does not belong"),
+            "{}",
+            s.status
+        );
         s.status.clear();
         let mut c =
             ActionContext::from([("Parts", "ACME.K==A1+O1-K2"), ("X", "100"), ("Y", "100")]);
@@ -729,11 +917,11 @@ mod tests {
             .set(pl::APPLY_SETTING, Value::Text("manual".into()))
             .unwrap();
         let one = |dt: &str| {
-            Pending::Part(ToPlace {
+            Pending::Part(Box::new(ToPlace {
                 number: "ACME.K".into(),
                 tag: dt.into(),
                 ..ToPlace::default()
-            })
+            }))
         };
         s.start_placing_parts(vec![one("=A1+O1-K3"), one("=A1+O1-K4")], false);
         let count = |s: &AppState| {
@@ -772,7 +960,7 @@ mod tests {
         let mut widths: Vec<f64> = doc
             .children(page)
             .filter(|o| pl::is_placement(o))
-            .map(|o| pl::Footprint::of_placement(o).unwrap().width)
+            .map(|o| pl::Body::of(o).unwrap().footprint.width)
             .collect();
         widths.sort_by(f64::total_cmp);
         assert_eq!(widths, [30.0, 60.0, 60.0]);

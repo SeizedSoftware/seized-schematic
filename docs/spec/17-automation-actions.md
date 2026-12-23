@@ -143,7 +143,7 @@ This area covers everything that lets users and external tools drive Seized Sche
 | `/Station:<name>` | Workstation settings to use. |
 | `/Company:<name>` | Company settings to use. |
 | `/SystemConfiguration:<name>` | Scheme name of the system configuration. |
-| `/NoRemoting:<0/1>` | 1 = do not start the remote (automation) server; default 0 = start it. |
+| `/NoRemoting:<0/1>` | 1 = do not start the remote control server; default 0 = start it if the settings allow it (UI-052). |
 | `/License:<file>` | Path of a license pre-definition file (with extension). |
 | `/UseLastOpenedProjects:<0/1/2>` | 0 never reopen recent projects; 1 reopen them; 2 reopen them only when no action is on the command line. When an action is given, previous projects are not reopened by default. |
 **Acceptance:** `/Frame:2 /UseLastOpenedProjects:0` starts minimized with no project loaded.
