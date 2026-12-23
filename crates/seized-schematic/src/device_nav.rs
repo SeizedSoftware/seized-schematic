@@ -730,7 +730,13 @@ fn list_ui(
                 *ask = Some(Ask::Number(these.clone()));
                 ui.close();
             }
-            if let Some(c) = crate::nav_commands::menu(ui, i, &these, true, Some(&mode)) {
+            if let Some(c) = crate::nav_commands::menu(
+                ui,
+                i,
+                &these,
+                crate::nav_commands::Rows::Functions,
+                Some(&mode),
+            ) {
                 *ask = Some(Ask::Common(c));
             }
         });

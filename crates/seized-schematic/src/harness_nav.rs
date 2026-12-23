@@ -482,9 +482,12 @@ fn row_menu(
     if !definitions.is_empty() {
         item(ui, "Delete", Ask::Delete(definitions));
     }
-    if let Some(c) =
-        crate::nav_commands::menu(ui, i, &these, functions, Some(&state.harness_nav.mode))
-    {
+    let rows = if functions {
+        crate::nav_commands::Rows::Functions
+    } else {
+        crate::nav_commands::Rows::Other
+    };
+    if let Some(c) = crate::nav_commands::menu(ui, i, &these, rows, Some(&state.harness_nav.mode)) {
         *ask = Some(Ask::Common(c));
     }
 }

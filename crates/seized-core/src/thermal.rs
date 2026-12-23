@@ -91,7 +91,7 @@ fn length_of(o: &Object) -> Option<f64> {
 /// The power dissipation of placement `o` (MFG-042): a busbar's from its current, else a
 /// device's maximum dissipation times the simultaneity factor (its own, else `project`).
 pub fn loss(doc: &Document, o: &Object, project: f64) -> Option<f64> {
-    let part = crate::drilling::part_of(doc, o)?;
+    let part = crate::placement3d::part_of(doc, o)?;
     if let Some(i) = number(o, CURRENT_KEY).filter(|i| *i > 0.0)
         && let (Some(a), Some(sigma), Some(l)) = (
             number(part, PART_SECTION_KEY),
@@ -233,7 +233,7 @@ pub fn distribution(doc: &Document) -> Vec<String> {
 /// The power density of placement `o` (MFG-041): its part's maximum dissipation over its
 /// footprint (the larger two extents of its bounds), W/dm².
 pub fn density(doc: &Document, o: &Object) -> Option<f64> {
-    let max = number(crate::drilling::part_of(doc, o)?, PART_MAX_KEY)?;
+    let max = number(crate::placement3d::part_of(doc, o)?, PART_MAX_KEY)?;
     let (a, b) = crate::collision3d::stored_bounds(doc, o)?;
     let mut d = [(b.x - a.x).abs(), (b.y - a.y).abs(), (b.z - a.z).abs()];
     d.sort_by(|x, y| y.total_cmp(x));

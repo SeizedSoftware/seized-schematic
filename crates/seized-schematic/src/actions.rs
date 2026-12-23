@@ -5495,7 +5495,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
-    crate::devices3d_ui::register(&mut r);
+    crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);
     crate::routing3d_ui::register(&mut r);
     crate::routing3d_ui::register_routing(&mut r);
@@ -5525,6 +5525,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_draw_ui::register(&mut r);
     crate::harness_cutting_ui::register(&mut r);
     crate::harness_translation_ui::register(&mut r);
+    crate::harness_display_ui::register(&mut r);
     crate::config_workbench_ui::register(&mut r);
     crate::config_tools_ui::register(&mut r);
     crate::config_exchange_ui::register(&mut r);

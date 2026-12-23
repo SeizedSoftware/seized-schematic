@@ -103,6 +103,7 @@ pub const ENCLOSURE_DEFINITION: &str = "mechanics/enclosure_system/enclosure/enc
 pub const ENCLOSURE_SIZE_KEY: &str = "enclosure3d_size";
 pub const BODY_DEFINITION: &str = "mechanics/enclosure_system/enclosure/body/body";
 pub const DOOR_DEFINITION: &str = "mechanics/system_accessories/housings/door/door";
+pub const WALL_PANEL_DEFINITION: &str = "mechanics/system_accessories/housings/panel/panel";
 pub const MOUNTING_PANEL_DEFINITION: &str =
     "mechanics/system_accessories/housings/mounting_panel/mounting_panel";
 const RAILS: &str = "mechanics/system_accessories/housing_accessories_for_internal_extension/rail";

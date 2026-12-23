@@ -825,9 +825,9 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                             Some(Value::MlText(m)) => m.get(&lang, &lang).unwrap_or("").to_string(),
                             _ => o.text(key).to_string(),
                         };
-                        let before = text.clone();
-                        let e = ui.text_edit_singleline(&mut text);
-                        if e.lost_focus() && text != before {
+                        if crate::widgets::kept(ui, (id, key), &mut text, |ui, t| {
+                            ui.text_edit_singleline(t)
+                        }) {
                             edits.push((id, key, text));
                         }
                     }

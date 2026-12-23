@@ -773,9 +773,13 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                                     ask = Some(Ask::Place(id));
                                     ui.close();
                                 }
-                                if let Some(c) =
-                                    crate::nav_commands::menu(ui, &i, &[id], false, None)
-                                {
+                                if let Some(c) = crate::nav_commands::menu(
+                                    ui,
+                                    &i,
+                                    &[id],
+                                    crate::nav_commands::Rows::Other,
+                                    None,
+                                ) {
                                     ask = Some(Ask::Common(c));
                                 }
                             });

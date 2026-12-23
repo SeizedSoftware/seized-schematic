@@ -189,6 +189,7 @@ mod tests {
                 function: *f,
                 size: (6.0, 45.0, 40.0),
                 body: None,
+                pattern: None,
             })
             .collect();
         let (_, c) = crate::devices3d::place_devices(

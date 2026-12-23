@@ -60,6 +60,29 @@ pub mod ui {
     pub const FUNCTION_DETAILED_PANEL_LAYOUT: &str = "ui/function-detailed-panel-layout";
     pub const MAIN_FUNCTION: &str = "ui/main-function";
     pub const UNPLACED: &str = "ui/unplaced";
+    /// A device in a layout space, and one that is only there (P3D-006).
+    pub const IN_LAYOUT_SPACE: &str = "ui/in-layout-space";
+    pub const ONLY_IN_LAYOUT_SPACE: &str = "ui/only-in-layout-space";
+    /// The layout space navigator's entries (P3D-003).
+    pub const LAYOUT_SPACE: &str = "ui/layout-space";
+    pub const ENCLOSURE: &str = "ui/enclosure";
+    pub const FRAME_PROFILE: &str = "ui/frame-profile";
+    pub const WALL_PANEL: &str = "ui/wall-panel";
+    pub const ENCLOSURE_DOOR: &str = "ui/enclosure-door";
+    pub const MOUNTING_PANEL: &str = "ui/mounting-panel";
+    pub const RAIL: &str = "ui/rail";
+    pub const WIRE_DUCT: &str = "ui/wire-duct";
+    pub const LOCKED_AREA: &str = "ui/locked-area";
+    pub const LOCKED_AREA_CUTOUTS: &str = "ui/locked-area-cutouts";
+    pub const CUTOUT: &str = "ui/cutout";
+    pub const PLACEMENT_AREA: &str = "ui/placement-area";
+    pub const HANDLE_3D: &str = "ui/handle-3d";
+    pub const MOUNTING_SURFACE: &str = "ui/mounting-surface";
+    pub const MOUNTING_SURFACE_ACTIVE: &str = "ui/mounting-surface-active";
+    pub const MOUNTING_POINT: &str = "ui/mounting-point";
+    pub const MOUNTING_LINE: &str = "ui/mounting-line";
+    pub const MOUNTING_GRID: &str = "ui/mounting-grid";
+    pub const BASE_POINT: &str = "ui/base-point";
     pub const SAFETY: &str = "ui/safety";
     pub const DEVICE_PROTECTION: &str = "ui/device-protection";
     pub const CHANGE_PROTECTION: &str = "ui/change-protection";
@@ -90,6 +113,32 @@ pub mod ui {
     use seized_core::PageType;
     use seized_core::function::Representation;
     use seized_core::identifier::Block;
+
+    /// The icon of an entry of the layout space navigator (P3D-003).
+    pub fn layout_entry(e: seized_core::devices3d::Entry) -> &'static str {
+        use seized_core::devices3d::Entry;
+        use seized_core::logic3d::Kind;
+        match e {
+            Entry::Enclosure => ENCLOSURE,
+            Entry::FrameProfile => FRAME_PROFILE,
+            Entry::WallPanel => WALL_PANEL,
+            Entry::Door => ENCLOSURE_DOOR,
+            Entry::MountingPanel => MOUNTING_PANEL,
+            Entry::Rail => RAIL,
+            Entry::WireDuct => WIRE_DUCT,
+            Entry::PartPlacement => DEVICE,
+            Entry::LockedArea => LOCKED_AREA,
+            Entry::LockedForCutouts => LOCKED_AREA_CUTOUTS,
+            Entry::Cutout => CUTOUT,
+            Entry::Logic(Kind::PlacementArea) => PLACEMENT_AREA,
+            Entry::Logic(Kind::Handle) => HANDLE_3D,
+            Entry::Logic(Kind::MountingSurface) => MOUNTING_SURFACE,
+            Entry::Logic(Kind::MountingPoint) => MOUNTING_POINT,
+            Entry::Logic(Kind::MountingLine) => MOUNTING_LINE,
+            Entry::Logic(Kind::MountingGrid) => MOUNTING_GRID,
+            Entry::Logic(Kind::BasePoint) => BASE_POINT,
+        }
+    }
 
     /// The icon of a page type (page navigator).
     pub fn page_type(t: PageType) -> &'static str {
@@ -375,6 +424,27 @@ mod tests {
             ui::FUNCTION_FUNCTIONAL,
             ui::FUNCTION_PANEL_LAYOUT,
             ui::FUNCTION_DETAILED_PANEL_LAYOUT,
+            ui::IN_LAYOUT_SPACE,
+            ui::ONLY_IN_LAYOUT_SPACE,
+            ui::LAYOUT_SPACE,
+            ui::ENCLOSURE,
+            ui::FRAME_PROFILE,
+            ui::WALL_PANEL,
+            ui::ENCLOSURE_DOOR,
+            ui::MOUNTING_PANEL,
+            ui::RAIL,
+            ui::WIRE_DUCT,
+            ui::LOCKED_AREA,
+            ui::LOCKED_AREA_CUTOUTS,
+            ui::CUTOUT,
+            ui::PLACEMENT_AREA,
+            ui::HANDLE_3D,
+            ui::MOUNTING_SURFACE,
+            ui::MOUNTING_SURFACE_ACTIVE,
+            ui::MOUNTING_POINT,
+            ui::MOUNTING_LINE,
+            ui::MOUNTING_GRID,
+            ui::BASE_POINT,
             ui::MAIN_FUNCTION,
             ui::UNPLACED,
             ui::SAFETY,

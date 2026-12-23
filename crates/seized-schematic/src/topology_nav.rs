@@ -476,7 +476,13 @@ fn row_menu(
         );
     }
     item(ui, "Delete", Ask::Delete(these.clone()));
-    if let Some(c) = crate::nav_commands::menu(ui, i, &these, true, Some(mode)) {
+    if let Some(c) = crate::nav_commands::menu(
+        ui,
+        i,
+        &these,
+        crate::nav_commands::Rows::Functions,
+        Some(mode),
+    ) {
         *ask = Some(Ask::Common(c));
     }
 }

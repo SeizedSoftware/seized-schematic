@@ -837,7 +837,7 @@ thread_local! {
 /// The functions whose device identifier is `identifier`, in id order. Drawing a page asks
 /// this for each of its components; scanning all functions each time took 0.3 s a page in a
 /// project of 500 (SYS-003).
-fn with_identifier<'a>(doc: &'a Document, identifier: &str) -> Vec<&'a Object> {
+pub(crate) fn with_identifier<'a>(doc: &'a Document, identifier: &str) -> Vec<&'a Object> {
     BY_IDENTIFIER.with_borrow_mut(|by| {
         if by.revision != doc.revision() {
             *by = ByIdentifier {

@@ -1107,7 +1107,13 @@ fn page_row(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId, text: &str, c
         // PAGE-008: the shared commands; List with preselection restricts the list to the
         // tree's selection, Select in tree shows the list's page in the tree.
         let these = state.selection();
-        if let Some(c) = crate::nav_commands::menu(ui, &i, &these, false, Some(&state.nav.mode)) {
+        if let Some(c) = crate::nav_commands::menu(
+            ui,
+            &i,
+            &these,
+            crate::nav_commands::Rows::Other,
+            Some(&state.nav.mode),
+        ) {
             let mut selected = Vec::new();
             match state.nav.mode.apply(&mut selected, c) {
                 Some(other) => crate::nav_commands::run(state, other, None),

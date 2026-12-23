@@ -3343,6 +3343,12 @@ Create cable drawing: Derive a cable drawing from the cable units of the project
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.display_configurations`
+
+Display configurations…: How nailboards and cable drawings show each kind of object
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.draw_bundle`
 
 Bundle: Draw a bundle through points of the open 3D document
@@ -6067,7 +6073,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.place_devices`
 
-Place devices: Place the devices ticked in the 3D mounting layout navigator with the mouse
+Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
 
 Channels: menus, command line, scripts.
 

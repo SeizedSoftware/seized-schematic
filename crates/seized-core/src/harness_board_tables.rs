@@ -452,16 +452,15 @@ fn rows<'a>(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<(&'a str, St
             }
         }
         Some(Kind::WireList) => {
-            use crate::harness_board_segments::Adjust;
             // HDOC-028: where each end lies on the board, in the raster's cells.
             let raster = crate::harness_board_raster::of_board(doc, board.id)
                 .map(crate::harness_board_raster::Raster::of);
-            let l = nb::flatten(doc, &nb::sources(board), &Adjust::of(board));
-            let at = |label: &str| {
+            let l = nb::layout(doc, board);
+            let at = |wire: ObjectId, side: EndSide| {
                 l.pins
                     .iter()
-                    .find(|(_, x)| x == label)
-                    .map(|(n, _)| pt(l.nodes[*n][0], l.nodes[*n][1]))
+                    .find(|p| p.wire == wire && p.side == side)
+                    .map(|p| l.point(p.node))
             };
             for w in objects(doc, board)
                 .into_iter()
@@ -473,8 +472,8 @@ fn rows<'a>(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<(&'a str, St
                     .map(|r| {
                         crate::harness_board_raster::span(
                             &r,
-                            at(&format!("{fo}:{fp}")),
-                            at(&format!("{to}:{tp}")),
+                            at(w.id, EndSide::A),
+                            at(w.id, EndSide::B),
                         )
                     })
                     .unwrap_or_default();
@@ -810,13 +809,12 @@ pub fn balloons(
     board: &Object,
     only: Option<&[ObjectId]>,
 ) -> Result<Vec<Change>, String> {
-    use crate::harness_board_segments::Adjust;
     let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
     let have: Vec<ObjectId> = crate::graphics::elements(doc, page)
         .into_iter()
         .filter_map(|e| ObjectId::parse(e.text(BALLOON_KEY)))
         .collect();
-    let l = nb::flatten(doc, &nb::sources(board), &Adjust::of(board));
+    let l = nb::layout(doc, board);
     let lines = bom(doc, board);
     let mut out = Vec::new();
     for (pl, n, _) in &l.symbols {
@@ -986,6 +984,14 @@ pub(crate) mod tests {
         apply_raw(doc, cs);
     }
 
+    /// Text element `e`'s content.
+    pub(crate) fn content(e: &Object) -> String {
+        match e.get(crate::text::CONTENT_KEY) {
+            Some(Value::MlText(m)) => m.0.values().next().cloned().unwrap_or_default(),
+            v => v.and_then(Value::as_text).unwrap_or_default().to_string(),
+        }
+    }
+
     fn header(doc: &Document, g: ObjectId) -> Vec<String> {
         ht::of(doc, g).unwrap().cells[0].clone()
     }
@@ -1095,11 +1101,7 @@ pub(crate) mod tests {
         // second raster is refused.
         use crate::harness_board_raster::{self as br, Raster};
         let (mut doc, n, page, _) = board();
-        let l = nb::flatten(
-            &doc,
-            &nb::sources(doc.get(n).unwrap()),
-            &crate::harness_board_segments::Adjust::of(doc.get(n).unwrap()),
-        );
+        let l = nb::layout(&doc, doc.get(n).unwrap());
         // A raster round the board's lower left quarter only.
         let xs: Vec<f64> = l.nodes.iter().map(|p| p[0]).collect();
         let (lo, hi) = (

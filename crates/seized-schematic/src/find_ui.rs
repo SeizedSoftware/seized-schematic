@@ -171,10 +171,8 @@ impl AppState {
     pub fn go_to_object(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the object no longer exists")?;
-        if let Some(space) = seized_core::placement3d::layout_space_of(doc, o) {
-            self.open_layout_space(space)?;
-            self.selection3d = vec![id];
-            return Ok(());
+        if seized_core::placement3d::layout_space_of(doc, o).is_some() {
+            return self.go_to_items_3d(&[id]);
         }
         if o.class == seized_core::function::CLASS {
             return self.go_to_function(id);
