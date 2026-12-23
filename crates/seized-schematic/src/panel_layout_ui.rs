@@ -81,6 +81,30 @@ fn strip_body(fp: &pl::Footprint, at: Point, how: &Placing) -> pl::Body {
     pl::Body::new(*fp, how.handle.on(fp), how.angle, at)
 }
 
+/// The marks of the handle a part hangs on, here the origin, and of its insertion point at
+/// `corner`, when they differ (GED-074): a cross and a small square.
+fn marks(corner: Point) -> Vec<Shape> {
+    const ARM: f64 = 2.0;
+    if corner.approx_eq(Point::ORIGIN) {
+        return Vec::new();
+    }
+    let line = |dx: f64, dy: f64| Shape::Line {
+        a: Point::new(-dx, -dy),
+        b: Point::new(dx, dy),
+    };
+    let half = ARM / 2.0;
+    vec![
+        line(ARM, ARM),
+        line(ARM, -ARM),
+        Shape::Rectangle {
+            corner: Point::new(corner.x - half, corner.y - half),
+            width: ARM,
+            height: ARM,
+            angle: 0.0,
+        },
+    ]
+}
+
 impl AppState {
     /// Whether the selected page is a panel layout page: panels, locked areas and
     /// placements go there only (GED-072).
@@ -98,11 +122,25 @@ impl AppState {
     /// properties open for its DT.
     pub fn insert_mounting_panel(&mut self, page: ObjectId, shape: &Shape) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let (id, changes) = pl::new_panel(doc, page, shape.bounds(), &[], &self.completion())?;
+        let c = self.completion();
+        let r = shape.bounds();
+        let tag = self.panel_tag(page, Point::new(r.min.x, r.max.y))?;
+        let (id, changes) = pl::new_panel(doc, page, r, &tag, &c)?;
         let label = self.i18n.tr("Insert mounting panel").to_string();
         self.commit_on_page(page, label, changes)?;
         self.open_component(id);
         Ok(())
+    }
+
+    /// The DT online numbering suggests for a mounting panel at `at` of `page` (GED-080).
+    fn panel_tag(
+        &self,
+        page: ObjectId,
+        at: Point,
+    ) -> Result<Vec<(seized_core::identifier::Block, String)>, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let c = self.completion();
+        seized_core::boxes::suggested_tag(doc, page, pl::MOUNTING_PANEL, "MP", at, &c)
     }
 
     /// Inserts a locked area with outline `shape` on `page` (GED-079).
@@ -260,13 +298,15 @@ impl AppState {
         None
     }
 
-    /// Gives `parts` the graphics of their macros when the settings draw parts by them.
+    /// Gives `parts` the graphics of their macros when the settings draw parts by them;
+    /// mounting panels always (GED-074).
     fn draw_parts<'a>(&mut self, parts: impl IntoIterator<Item = &'a mut ToPlace>) {
-        if !Apply::from_settings(&self.settings).draws_macro() {
-            return;
-        }
+        let macros = Apply::from_settings(&self.settings).draws_macro();
         let mut known = std::collections::HashMap::new();
         for p in parts {
+            if !macros && !self.is_panel_part(p) {
+                continue;
+            }
             p.graphic = known
                 .entry((p.number.clone(), p.variant.clone()))
                 .or_insert_with(|| self.part_graphic(&p.number, &p.variant))
@@ -286,8 +326,20 @@ impl AppState {
         match queue.first() {
             Some(Pending::Part(p)) => self
                 .panel_items(std::slice::from_ref(&**p))
-                .and_then(|items| items[0].body(Point::ORIGIN, &how))
-                .map(|b| pl::outline_of(&b, p.graphic.as_ref()))
+                .and_then(|items| {
+                    let graphic = p.graphic.as_ref();
+                    let body = if pl::is_panel_part(items[0].part) {
+                        // A panel hangs by its lower left corner.
+                        pl::panel_body(items[0].part, graphic, Point::ORIGIN)?
+                    } else {
+                        items[0].body(Point::ORIGIN, &how)?
+                    };
+                    let mut shapes = pl::outline_of(&body, graphic);
+                    if self.settings.bool("user.graphics.show_insertion_points") {
+                        shapes.extend(marks(body.corner));
+                    }
+                    Ok(shapes)
+                })
                 .unwrap_or_default(),
             Some(Pending::Strip { footprint, .. }) => {
                 vec![strip_body(footprint, Point::ORIGIN, &how).shape()]
@@ -325,10 +377,43 @@ impl AppState {
             Pending::Part(p) => Some(&mut **p),
             Pending::Strip { .. } => None,
         }));
+        // GED-074: a mounting panel is its macro, else its part's dimensions if the user
+        // wants them; without either it cannot be placed.
+        let bare: Vec<&ToPlace> = queue
+            .iter()
+            .filter_map(|p| match p {
+                Pending::Part(p) => Some(&**p),
+                Pending::Strip { .. } => None,
+            })
+            .filter(|p| p.graphic.is_none() && self.is_panel_part(p))
+            .collect();
+        if let Some(p) = bare.iter().find(|p| {
+            self.master_part(&p.number, &p.variant)
+                .and_then(pl::Footprint::of_part)
+                .is_none()
+        }) {
+            self.status = format!(
+                "Mounting panel {} has no macro, and no width and height: it cannot be placed",
+                p.number
+            );
+        } else if bare.is_empty() {
+            self.hang_parts(queue, rail);
+        } else {
+            self.panel_layout_nav.panel_dimensions = Some((queue, rail));
+        }
+    }
+
+    /// Hangs the first of `queue` on the cursor.
+    pub(crate) fn hang_parts(&mut self, queue: Vec<Pending>, rail: bool) {
         self.start_tool(crate::tools::Tool::PlacePart {
             queue,
             rail: rail.then_some(None),
         });
+    }
+
+    fn is_panel_part(&self, p: &ToPlace) -> bool {
+        self.master_part(&p.number, &p.variant)
+            .is_some_and(pl::is_panel_part)
     }
 
     /// A click of the placing tool on `page` (GED-076, GED-078): picks the rail first when
@@ -439,18 +524,28 @@ impl AppState {
         let c = self.completion();
         let mut item = self.panel_items(parts)?.remove(0);
         if pl::is_panel_part(item.part) {
-            let (id, changes) = pl::new_panel_of_part(doc, page, p, item.part, &item.tag, &c)?;
+            let graphic = part.graphic.as_ref();
+            if item.tag.is_empty() {
+                item.tag = self.panel_tag(page, p)?;
+            }
+            let (id, changes) =
+                pl::new_panel_of_part(doc, page, p, item.part, graphic, &item.tag, &c)?;
             self.commit_placed(page, &[id], changes, parts)?;
             self.open_component(id);
             return Ok(());
         }
-        let Some(rail) = rail else {
-            return self.place_parts_on_panel(page, p, parts, &how).map(|_| ());
+        item.rail = rail;
+        let body = match rail {
+            Some(rail) => self.on_rail(page, rail, p, &item.footprint()?, &how)?,
+            None => item.body(p, &how)?,
         };
-        item.rail = Some(rail);
-        let body = self.on_rail(page, rail, p, &item.footprint()?, &how)?;
         let (id, changes) = pl::place_body(doc, page, &item, &body, &c)?;
-        self.commit_placed(page, &[id], changes, parts)
+        self.commit_placed(page, &[id], changes, parts)?;
+        // GED-077: a new device's tag and other properties are given at once.
+        if part.inherit {
+            self.open_component(id);
+        }
+        Ok(())
     }
 
     /// The placing tool's queue after a placement: the next part, or the tool ends.

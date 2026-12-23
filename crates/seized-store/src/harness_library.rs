@@ -360,10 +360,10 @@ pub fn open_library(
         }
         Location::SqlServer { .. } => {
             let server = c.server(password).expect("a database location");
-            crate::sql_server::open_parts(&server).map(|db| {
+            crate::sql_server::open_parts(&server).map(|(db, _)| {
                 Ok(Opened {
+                    read_only: db.session.read_only,
                     db,
-                    read_only: false,
                     guard: None,
                 })
             })

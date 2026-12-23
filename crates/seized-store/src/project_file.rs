@@ -1,5 +1,6 @@
 //! Project files on disk: `<Name>.ssch` + `<Name>.sschdata/` (T1.6, ADR-0001, PRJ-001/002/005).
 
+use crate::os_directory::Identity;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,14 @@ const FORMAT_VERSION: u32 = 1;
 /// OS-dependent services, behind a trait so tests are deterministic.
 pub trait Environment {
     fn user(&self) -> String;
+    /// The account the operating system signed in, with its groups (PART-040): what rights
+    /// follow, whatever other user [`Self::user`] stands for.
+    fn identity(&self) -> std::result::Result<Identity, String> {
+        Ok(Identity {
+            name: self.user(),
+            groups: Vec::new(),
+        })
+    }
     fn host(&self) -> String;
     fn pid(&self) -> u32;
     /// Seconds since the Unix epoch.
@@ -36,6 +45,17 @@ pub struct SystemEnv;
 impl Environment for SystemEnv {
     fn user(&self) -> String {
         whoami::username().unwrap_or_else(|_| "unknown".into())
+    }
+    fn identity(&self) -> std::result::Result<Identity, String> {
+        // Without the system's tool the name alone remains: rights through groups are missing
+        // then, never added.
+        crate::os_directory::identity().or_else(|e| match whoami::username() {
+            Ok(name) => Ok(Identity {
+                name,
+                groups: Vec::new(),
+            }),
+            Err(_) => Err(e),
+        })
     }
     fn host(&self) -> String {
         whoami::hostname().unwrap_or_else(|_| "unknown".into())

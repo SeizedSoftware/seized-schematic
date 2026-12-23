@@ -75,6 +75,9 @@ impl DualSleeves {
 pub struct Legacy {
     pub by_category: Vec<(String, String)>,
     pub default: String,
+    /// The company's own processing types (NEWS-025), by number, with the text a connection
+    /// gets for one.
+    pub own_types: Vec<(i64, String)>,
 }
 
 impl Legacy {
@@ -88,6 +91,10 @@ impl Legacy {
                 .filter(|(c, t)| !c.is_empty() && !t.is_empty())
                 .collect(),
             default: s.text(DEFAULT_TERMINATION_SETTING).trim().to_string(),
+            own_types: crate::part_lists::own_types(
+                &s.text(crate::part_lists::PROCESSING_SETTING),
+                &crate::value::Lang::new(s.text("user.gui.language")),
+            ),
         }
     }
 
@@ -824,6 +831,7 @@ mod tests {
         let legacy = Legacy {
             by_category: vec![("3".into(), "Crimp".into())],
             default: "Stripped".into(),
+            ..Legacy::default()
         };
         let mut p = Object::new("cpp_point");
         assert_eq!(legacy.termination(&p), Some("Stripped"));

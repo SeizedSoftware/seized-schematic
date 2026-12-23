@@ -21,6 +21,8 @@ use seized_core::props::PropertyDef;
 use seized_core::scheme::SchemeSet;
 use seized_core::value::{Lang, MlText, Value, ValueType};
 
+use seized_store::parts_store::Format;
+
 use crate::filter_ui::FilterTarget;
 use crate::i18n::I18n;
 use crate::property_panel::{GridDoc, Mode};
@@ -285,6 +287,12 @@ pub struct PartsEditor {
     pub preselections: Option<PreselectionDialog>,
     /// The connection categories dialog, open (PART-029).
     pub categories: Option<CategoriesDialog>,
+    pub processing: Option<crate::part_lists_ui::ProcessingDialog>,
+    /// The editor fills the window (NEWS-006).
+    pub maximized: bool,
+    /// How high the editor's window lets the tree, the list and the properties be; none in
+    /// a chooser.
+    pub window_height: Option<f32>,
     /// Multilingual input of a part text, open (PART-035).
     pub multilingual: Option<MultilingualInput>,
     /// The parts translation settings dialog, open (PART-035).
@@ -314,6 +322,18 @@ pub struct PartsEditor {
     pub faulty: std::collections::BTreeSet<ObjectId>,
     /// Assign function templates asking for confirmation (PART-021): the part variants.
     pub assign_templates: Option<Vec<ObjectId>>,
+}
+
+impl PartsEditor {
+    /// A part chooser, without the right to change parts (FUN-049).
+    pub fn chooser() -> PartsEditor {
+        PartsEditor {
+            read_only: true,
+            choosing: true,
+            prop_tree: true,
+            ..PartsEditor::default()
+        }
+    }
 }
 
 /// Multilingual input (PART-035): a part's translatable text, per slot one row per language.
@@ -495,10 +515,15 @@ impl AppState {
 
     /// Opens the parts editor on the central parts database (PART-004).
     pub fn open_parts_editor(&mut self) -> Result<(), String> {
+        if self.parts.is_none() && self.parts_server_incomplete() {
+            // PART-003: a server login's password is asked for again after a restart.
+            self.dialog = Some(crate::state::Dialog::SqlServer(self.sql_server_dialog()));
+            return Ok(());
+        }
         self.parts_database()?;
         if self.parts_editor.is_none() {
             // NEWS-001: an older database asks to be upgraded first.
-            if self.parts_outdated {
+            if self.parts_format == Format::Older {
                 self.parts_upgrade_prompt = true;
             } else {
                 self.show_parts_editor();
@@ -512,10 +537,11 @@ impl AppState {
         self.parts_editor = Some(PartsEditor {
             prop_tree: true,
             // ADR-0117: parts are master data; without the right they are only looked at.
-            // NEWS-001: so is an older database not upgraded.
+            // NEWS-001: so is a database of another format.
             // CLD-065: and so is a library collection.
             read_only: !self.may(seized_core::rights::EDIT_MASTER_DATA)
-                || self.parts_outdated
+                || !self.may(&seized_core::rights::window(crate::rights_ui::PARTS_WINDOW))
+                || self.parts_format != Format::Current
                 || self.parts_from_library(),
             ..Default::default()
         });
@@ -526,13 +552,7 @@ impl AppState {
     pub fn answer_parts_upgrade(&mut self, upgrade: bool) -> Result<(), String> {
         self.parts_upgrade_prompt = false;
         if upgrade {
-            let path = self
-                .settings
-                .text(crate::parts_ui::DATABASE_SETTING)
-                .to_string();
-            self.parts = None;
-            let backup = seized_store::parts_store::PartsDb::upgrade(std::path::Path::new(&path))
-                .map_err(|e| e.to_string())?;
+            let backup = self.upgrade_parts_database()?;
             self.status = format!(
                 "{} {}",
                 self.i18n
@@ -600,16 +620,20 @@ impl AppState {
         if t.is_empty() || !self.parts_list(ed).is_empty() {
             return Ok(None);
         }
-        let offered = if ed.choosing {
+        if !self.portal_offered(ed) {
+            return Ok(None);
+        }
+        self.open_portal_search(t).map(Some)
+    }
+
+    /// Whether the editor or chooser `ed` offers the catalog portal (PART-034, NEWS-006).
+    fn portal_offered(&self, ed: &PartsEditor) -> bool {
+        if ed.choosing {
             self.part_selection_portal_icon()
         } else {
             self.portal_allowed == Some(true)
                 && crate::cloud_ui::load_connection(&self.config.root).is_some()
-        };
-        if !offered {
-            return Ok(None);
         }
-        self.open_portal_search(t).map(Some)
     }
 
     /// The parts of the project's active preselection list (FUN-042); none when no list is
@@ -1355,6 +1379,20 @@ fn count_records(n: &Node) -> usize {
     }
 }
 
+/// The least height of the tree, the list and the properties, and theirs in a chooser.
+const PANE_HEIGHT: f32 = 440.0;
+/// What the editor keeps free below them for its buttons and a message.
+const FOOTER_HEIGHT: f32 = 60.0;
+/// The room the maximized editor's frame takes at each side.
+const MAXIMIZED_MARGIN: f32 = 16.0;
+
+impl PartsEditor {
+    /// How high the tree, the list and the properties may be.
+    fn pane_height(&self) -> f32 {
+        self.window_height.unwrap_or(PANE_HEIGHT)
+    }
+}
+
 /// The parts editor window (PART-004).
 pub fn show(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut ed) = state.parts_editor.take() else {
@@ -1365,47 +1403,60 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     let mut close = false;
     ed.faulty = state.faulty_parts();
     let mut title = format!("{} - {}", i.tr("Parts management"), state.parts_title(&ed));
-    if state.parts_outdated {
-        // NEWS-001: the read-only indication in the title.
-        title = format!("{title} ({})", i.tr("older format, read-only"));
+    // NEWS-001: the read-only indication in the title.
+    match state.parts_format {
+        Format::Older => title = format!("{title} ({})", i.tr("older format, read-only")),
+        Format::Newer => title = format!("{title} ({})", i.tr("newer format, read-only")),
+        Format::Current => {}
     }
-    egui::Window::new(title)
-        .id(egui::Id::unique("parts_editor"))
-        .open(&mut open)
-        .default_size([960.0, 600.0])
-        .show(ctx, |ui| {
-            if state.parts.is_none() {
-                ui.label(i.tr("Choose a parts database first (Parts database…)"));
-                return;
-            }
-            toolbar(state, ui, &i, &mut ed);
-            ui.separator();
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(340.0);
-                    navigation(state, ui, &i, &mut ed);
-                });
-                ui.separator();
-                ui.vertical(|ui| detail(state, ui, &i, &mut ed));
+    // Maximized it is a window of its own, so that Restore finds the size and place it had.
+    let window = if ed.maximized {
+        egui::Window::new(title)
+            .id(egui::Id::unique("parts_editor_maximized"))
+            .fixed_rect(ctx.content_rect().shrink(MAXIMIZED_MARGIN))
+            .collapsible(false)
+    } else {
+        egui::Window::new(title)
+            .id(egui::Id::unique("parts_editor"))
+            .default_size([960.0, 600.0])
+    };
+    window.open(&mut open).show(ctx, |ui| {
+        if state.parts.is_none() {
+            ui.label(i.tr("Choose a parts database first (Parts database…)"));
+            return;
+        }
+        toolbar(state, ui, &i, &mut ed);
+        ui.separator();
+        let height = (ui.available_height() - FOOTER_HEIGHT).max(PANE_HEIGHT);
+        ed.window_height = Some(height);
+        // The line between the panes takes all the height there is: not the buttons' too.
+        let panes = egui::vec2(ui.available_width(), height);
+        ui.allocate_ui_with_layout(panes, egui::Layout::left_to_right(egui::Align::TOP), |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(340.0);
+                navigation(state, ui, &i, &mut ed);
             });
             ui.separator();
-            if let Some(m) = &ed.message {
-                ui.colored_label(ui.visuals().warn_fg_color, m);
-            }
-            ui.horizontal(|ui| {
-                // Every edit is already stored: Apply confirms, Close closes (PART-004).
-                if ui
-                    .button(i.tr("Apply"))
-                    .on_hover_text(i.tr("The changes are saved as they are made"))
-                    .clicked()
-                {
-                    ed.message = None;
-                }
-                if ui.button(i.tr("Close")).clicked() {
-                    close = true;
-                }
-            });
+            ui.vertical(|ui| detail(state, ui, &i, &mut ed));
         });
+        ui.separator();
+        if let Some(m) = &ed.message {
+            ui.colored_label(ui.visuals().warn_fg_color, m);
+        }
+        ui.horizontal(|ui| {
+            // Every edit is already stored: Apply confirms, Close closes (PART-004).
+            if ui
+                .button(i.tr("Apply"))
+                .on_hover_text(i.tr("The changes are saved as they are made"))
+                .clicked()
+            {
+                ed.message = None;
+            }
+            if ui.button(i.tr("Close")).clicked() {
+                close = true;
+            }
+        });
+    });
     dialogs(state, ctx, &i, &mut ed);
     // UI-040: the graphical preview shows the parts selected here.
     state.part_preview = if open && !close {
@@ -1447,6 +1498,62 @@ pub(crate) fn chooser_ok_cancel(ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEdito
     }
 }
 
+/// The window of the part chooser open in `slot` (FUN-049): the parts editor's views. OK
+/// returns the chosen parts; OK and Cancel close it.
+pub(crate) fn chooser_window(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    title: &str,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<Vec<ObjectId>> {
+    let ed = slot.as_deref_mut()?;
+    let mut answer = None;
+    egui::Window::new(title)
+        .id(egui::Id::unique(id))
+        .default_size([520.0, 520.0])
+        .show(ctx, |ui| {
+            toolbar(state, ui, i, ed);
+            ui.separator();
+            navigation(state, ui, i, ed);
+            ui.separator();
+            answer = chooser_ok_cancel(ui, i, ed);
+        });
+    let ok = answer?;
+    let chosen = ok.then(|| state.parts_chosen(ed));
+    *slot = None;
+    chosen
+}
+
+/// [`chooser_window`] for one part: the number and variant of the first chosen.
+pub(crate) fn choose_part(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<(String, String)> {
+    let chosen = chooser_window(state, ctx, i, i.tr("Part selection"), id, slot)?;
+    state.part_names(&chosen).into_iter().next()
+}
+
+impl AppState {
+    /// The numbers and variants of parts `ids` of the open parts database.
+    pub(crate) fn part_names(&self, ids: &[ObjectId]) -> Vec<(String, String)> {
+        let Some(db) = &self.parts else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| db.session.doc.get(*id))
+            .map(|o| {
+                let p = seized_core::parts::Part(o);
+                (p.number().to_string(), p.variant().to_string())
+            })
+            .collect()
+    }
+}
+
 /// Views, filter, Find and Extras (PART-004, PART-005, PART-007).
 pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEditor) {
     // PART-032: the comparison, opened from here in the editor and every chooser.
@@ -1462,6 +1569,27 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
             .clicked()
         {
             ed.message = state.toggle_parts_filter().err();
+        }
+        // NEWS-006: maximize and restore; a chooser is a dialog of its own size.
+        if !ed.choosing {
+            let (label, hint) = if ed.maximized {
+                ("Restore", "Back to the size before")
+            } else {
+                ("Maximize", "Fill the program window")
+            };
+            if ui.button(i.tr(label)).on_hover_text(i.tr(hint)).clicked() {
+                ed.maximized = !ed.maximized;
+            }
+        }
+        // NEWS-006: the catalog portal, pre-filtering or not.
+        if state.portal_offered(ed)
+            && ui
+                .button(i.tr("Parts catalog portal"))
+                .on_hover_text(i.tr("Search the portal for the text in Find"))
+                .clicked()
+        {
+            let text = ed.find.trim().to_string();
+            ed.message = state.open_portal_search(&text).err();
         }
         // PART-007: the criterion "check run messages available".
         ui.checkbox(&mut ed.only_faulty, i.tr("Check run messages available"));
@@ -1597,6 +1725,10 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                 ed.categories = Some(CategoriesDialog::default());
                 ui.close();
             }
+            if ui.button(i.tr("Termination processing types…")).clicked() {
+                ed.processing = Some(state.processing_dialog());
+                ui.close();
+            }
             if state.project.is_some() && ui.button(i.tr("Preselection lists…")).clicked() {
                 let scheme = match state.settings.text(PRESELECTION_SETTING) {
                     n if n.is_empty() => seized_core::scheme::DEFAULT_SCHEME.to_string(),
@@ -1694,7 +1826,7 @@ pub(crate) fn navigation(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: 
         View::Tree => {
             egui::ScrollArea::vertical()
                 .id_salt("parts_tree")
-                .max_height(440.0)
+                .max_height(ed.pane_height())
                 .show(ui, |ui| tree(state, ui, i, ed));
         }
         View::List => {
@@ -1707,7 +1839,8 @@ pub(crate) fn navigation(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: 
                 });
             }
             let ids = state.parts_list(ed);
-            list(state, ui, i, ed, &ids, 440.0);
+            let height = ed.pane_height();
+            list(state, ui, i, ed, &ids, height);
         }
         View::Combination => {
             egui::ScrollArea::vertical()
@@ -1729,7 +1862,8 @@ pub(crate) fn navigation(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: 
                         .is_some_and(|o| o.class == parts::CLASS)
                 })
                 .collect();
-            list(state, ui, i, ed, &ids, 180.0);
+            let height = ed.pane_height() - 260.0;
+            list(state, ui, i, ed, &ids, height);
         }
     }
 }
@@ -2358,7 +2492,7 @@ fn points_tab(
             let mut edit = None;
             egui::ScrollArea::vertical()
                 .id_salt("parts_point_props")
-                .max_height(380.0)
+                .max_height(ed.pane_height() - 60.0)
                 .show(ui, |ui| {
                     edit = crate::property_panel::property_grid(
                         state,
@@ -2456,7 +2590,7 @@ fn templates_tab(
             ui.set_width(240.0);
             egui::ScrollArea::vertical()
                 .id_salt("parts_templates")
-                .max_height(380.0)
+                .max_height(ed.pane_height() - 60.0)
                 .show(ui, |ui| {
                     if rows.is_empty() {
                         ui.weak(i.tr("No function templates"));
@@ -2492,7 +2626,7 @@ fn templates_tab(
             let mut edit = None;
             egui::ScrollArea::vertical()
                 .id_salt("parts_template_props")
-                .max_height(380.0)
+                .max_height(ed.pane_height() - 60.0)
                 .show(ui, |ui| {
                     edit = crate::property_panel::property_grid(
                         state,
@@ -2758,7 +2892,7 @@ fn properties(
     let mut edit = None;
     egui::ScrollArea::vertical()
         .id_salt("parts_props")
-        .max_height(420.0)
+        .max_height(ed.pane_height() - 20.0)
         .show(ui, |ui| {
             if ed.prop_tree {
                 let mut categories: Vec<&str> =
@@ -3142,6 +3276,17 @@ fn dialogs(state: &mut AppState, ctx: &egui::Context, i: &I18n, ed: &mut PartsEd
             ed.categories = Some(d);
         }
     }
+    if let Some(mut d) = ed.processing.take() {
+        let mut keep = true;
+        egui::Window::new(i.tr("Termination processing types"))
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                keep = crate::part_lists_ui::dialog_ui(state, ui, i, &mut d);
+            });
+        if keep {
+            ed.processing = Some(d);
+        }
+    }
     if let Some((part, mut d)) = ed.defining.take() {
         let mut keep = true;
         egui::Window::new(i.tr("Function definition"))
@@ -3469,6 +3614,7 @@ fn categories_dialog(
         d.error = r
             .and_then(|v| state.set_setting(part_data::CATEGORIES_SETTING, Value::Text(v)))
             .err();
+        state.apply_part_lists();
         if d.error.is_none() {
             d.name.clear();
         }

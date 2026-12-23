@@ -13,14 +13,14 @@ use seized_core::{graphics, part_data, part_macro, parts};
 use seized_geom::{Point, Shape, pt};
 
 /// Commits `changes` as `s`'s project sees them.
-fn commit(s: &mut AppState, changes: Vec<Change>) {
+pub(super) fn commit(s: &mut AppState, changes: Vec<Change>) {
     let p = s.project.as_mut().unwrap();
     p.session.commit("t", changes).unwrap();
 }
 
 /// A project with a parts database and an open panel layout page with panel -MP1 of
 /// 400 × 300 mm.
-fn panel_page(s: &mut AppState, dir: &std::path::Path) -> ObjectId {
+pub(super) fn panel_page(s: &mut AppState, dir: &std::path::Path) -> ObjectId {
     s.create_project(dir, "Cabinet").unwrap();
     s.create_parts_database(&dir.join("Parts")).unwrap();
     let page = s
@@ -39,7 +39,7 @@ fn panel_page(s: &mut AppState, dir: &std::path::Path) -> ObjectId {
 }
 
 /// Part `number` of 40 × 80 mm in the parts database, with `more` data.
-fn part(s: &mut AppState, number: &str, more: &[(&str, Value)]) {
+pub(super) fn part(s: &mut AppState, number: &str, more: &[(&str, Value)]) {
     let db = s.parts.as_mut().unwrap();
     let (id, c) = parts::new_part(&db.session.doc, db.root, number, "").unwrap();
     db.session.commit("p", vec![c]).unwrap();
@@ -55,27 +55,9 @@ fn part(s: &mut AppState, number: &str, more: &[(&str, Value)]) {
     db.session.commit("d", changes).unwrap();
 }
 
-fn pending(number: &str, tag: &str) -> Pending {
-    Pending::Part(Box::new(ToPlace {
-        number: number.into(),
-        tag: tag.into(),
-        ..ToPlace::default()
-    }))
-}
-
-fn placements(s: &AppState, page: ObjectId) -> Vec<&seized_core::object::Object> {
-    let doc = &s.session().unwrap().doc;
-    doc.children(page).filter(|o| pl::is_placement(o)).collect()
-}
-
-#[test]
-fn a_part_is_drawn_by_its_macro_turned_and_scaled_into_its_dimensions() {
-    // GED-072, GED-086: the panel layout variant of the part's macro, turned by 30°.
-    let tmp = tempfile::tempdir().unwrap();
-    let mut h = harness(tmp.path());
-    let s = &mut h.state_mut().state;
-    let page = panel_page(s, tmp.path());
-    // The macro: a circle of 10 mm in a square of 20 mm.
+/// Saves the panel layout macro `Relay.sschwm`, a circle of 10 mm in a square of 20 mm, drawn
+/// for it on `page`.
+pub(super) fn relay_macro(s: &mut AppState, page: ObjectId) {
     let (square, c1) = graphics::new_element(
         page,
         Shape::Rectangle {
@@ -104,6 +86,29 @@ fn a_part_is_drawn_by_its_macro_turned_and_scaled_into_its_dimensions() {
     d.representation = Representation::PanelLayout.code();
     s.save_macro(&d, false).unwrap();
     commit(s, vec![Change::Remove(square), Change::Remove(circle)]);
+}
+
+pub(super) fn pending(number: &str, tag: &str) -> Pending {
+    Pending::Part(Box::new(ToPlace {
+        number: number.into(),
+        tag: tag.into(),
+        ..ToPlace::default()
+    }))
+}
+
+pub(super) fn placements(s: &AppState, page: ObjectId) -> Vec<&seized_core::object::Object> {
+    let doc = &s.session().unwrap().doc;
+    doc.children(page).filter(|o| pl::is_placement(o)).collect()
+}
+
+#[test]
+fn a_part_is_drawn_by_its_macro_turned_and_scaled_into_its_dimensions() {
+    // GED-072, GED-086: the panel layout variant of the part's macro, turned by 30°.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    let page = panel_page(s, tmp.path());
+    relay_macro(s, page);
     let file = Value::Text("Relay.sschwm".into());
     part(s, "ACME.K", &[(part_macro::SCHEMATIC_KEY, file)]);
 
@@ -179,7 +184,7 @@ fn parts_stand_on_a_slanted_rail() {
 }
 
 /// Device `dt` of the schematic holding `count` of part `number`.
-fn device(s: &mut AppState, dt: &str, number: &str, count: i64) -> ObjectId {
+pub(super) fn device(s: &mut AppState, dt: &str, number: &str, count: i64) -> ObjectId {
     let c = s.completion();
     let doc = &s.session().unwrap().doc;
     let root = doc

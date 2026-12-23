@@ -13,9 +13,12 @@ impl AppState {
         features::feature(key).is_some_and(|f| self.settings.bool(f.setting))
     }
 
-    /// Whether the window offers command `id`: registered, and its module, if any, on.
+    /// Whether the window offers command `id`: registered, its module, if any, on, and its
+    /// right not revoked.
     pub fn offers(&self, id: &str) -> bool {
-        self.knows_action(id) && features::owner(id).is_none_or(|f| self.settings.bool(f.setting))
+        self.knows_action(id)
+            && !self.is_revoked(id)
+            && features::owner(id).is_none_or(|f| self.settings.bool(f.setting))
     }
 }
 

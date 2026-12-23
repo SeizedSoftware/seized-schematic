@@ -221,13 +221,13 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
         .collect()
 }
 
-/// What object `o`'s arrangements are bound to: its symbol variant, or for a placeholder
-/// object their fixed subject (ADR-0103).
+/// What object `o`'s arrangements are bound to: its symbol variant, or the fixed subject of
+/// placeholder objects (ADR-0103), part placements and mounting panels (ADR-0256).
 pub fn subject_of(o: &Object) -> Option<SymbolRef> {
     if crate::placeholder::is(o) {
         Some(crate::placeholder::arrangement_subject())
     } else {
-        SymbolRef::of(o)
+        crate::panel_layout::arrangement_subject(o).or_else(|| SymbolRef::of(o))
     }
 }
 

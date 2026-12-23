@@ -32,6 +32,7 @@ const TEXT_SIZE: f64 = 2.5;
 const PADDING: f64 = 1.0;
 
 /// What a column shows of its data element's object.
+#[derive(Clone)]
 enum Shows {
     /// One property.
     Property(String),
@@ -39,6 +40,8 @@ enum Shows {
     /// (`-K1:2`); a terminal by its designation in the strip (`-X1:3`). The row hands the
     /// point down as the slot of the element's indexed properties.
     End,
+    /// The object's symbol (RPT-015).
+    Symbol,
 }
 
 impl Shows {
@@ -57,6 +60,8 @@ impl Shows {
         };
         match self {
             Shows::Property(key) => BlockFormat::of_property(key),
+            // The placeholder's graphic source says which one.
+            Shows::Symbol => BlockFormat::default(),
             Shows::End => BlockFormat {
                 elements: vec![
                     property(crate::derived::DT_FULL_KEY, Hide::Empty),
@@ -242,20 +247,15 @@ const STEP: f64 = 12.0;
 
 /// A functional diagram form (GED-087): the describing columns on the left, where functional
 /// placing puts the texts of its special symbol, and the steps of the process on the right.
-fn functional(
-    name: &str,
-    described: &[(&str, f64, Option<&str>)],
-    count: u32,
-    height: f64,
-) -> Form {
+fn functional(name: &str, described: &[(&str, f64, Shows)], count: u32, height: f64) -> Form {
     let columns: Vec<Column> = described
         .iter()
-        .map(|(title, width, key)| Column {
+        .map(|(title, width, shows)| Column {
             title: (*title).into(),
             width: *width,
             element: "device".into(),
             index: 0,
-            shows: Shows::Property(key.unwrap_or_default().into()),
+            shows: shows.clone(),
             added_up: false,
         })
         .collect();
@@ -266,9 +266,18 @@ fn functional(
         height,
     };
     let mut form = sheet(name, crate::sequence::FUNCTIONAL_DIAGRAM, &columns, &rows);
-    // A column without a property is room to draw in.
-    form.placeholders
-        .retain(|p| p.format != BlockFormat::of_property(""));
+    for (p, c) in form.placeholders.iter_mut().zip(&columns) {
+        if let Shows::Symbol = c.shows {
+            // RPT-015: the device's symbol in the middle of its cell, reduced to it.
+            p.at = pt(p.at.x + c.width / 2.0 - PADDING, rows.top - height / 2.0);
+            p.align = Alignment::MiddleCentre.code();
+            p.alignment_box = Some(AlignmentBox {
+                height: height - 2.0 * PADDING,
+                ..p.alignment_box.take().expect("a sheet's columns are boxes")
+            });
+            p.graphic = Some(crate::form::GraphicSource::Symbol);
+        }
+    }
     for p in &mut form.placeholders {
         for e in &mut p.format.elements {
             if let crate::block_format::Element::Property(e) = e
@@ -332,9 +341,13 @@ pub fn delivered() -> &'static [Form] {
         forms.push(functional(
             "Functional diagram, text-based",
             &[
-                ("Device tag", 24.0, Some(dt)),
-                ("Function text", 48.0, Some(text)),
-                ("State", 24.0, Some(crate::sequence::STATE_KEY)),
+                ("Device tag", 24.0, Shows::Property(dt.into())),
+                ("Function text", 48.0, Shows::Property(text.into())),
+                (
+                    "State",
+                    24.0,
+                    Shows::Property(crate::sequence::STATE_KEY.into()),
+                ),
             ],
             34,
             6.0,
@@ -342,9 +355,9 @@ pub fn delivered() -> &'static [Form] {
         forms.push(functional(
             "Functional diagram, symbol-based",
             &[
-                ("Device tag", 24.0, Some(dt)),
-                ("Function text", 48.0, Some(text)),
-                ("Symbol", 24.0, None),
+                ("Device tag", 24.0, Shows::Property(dt.into())),
+                ("Function text", 48.0, Shows::Property(text.into())),
+                ("Symbol", 24.0, Shows::Symbol),
             ],
             11,
             18.0,
