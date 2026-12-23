@@ -11,6 +11,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::routing3d as r3;
 use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::view3d::{Vec3, v3};
@@ -56,6 +57,11 @@ pub enum Command {
     AdjustY,
     Exchange,
     Activate,
+    /// Routing (T14.9, ADR-0239).
+    RoutingPath,
+    PathProperties,
+    DefinePoint,
+    PointDirection,
 }
 
 /// The nearest way to turn an item is a right angle.
@@ -79,6 +85,16 @@ impl Command {
                 | Command::Measure
                 | Command::Point(_)
                 | Command::MountingGrid
+                | Command::RoutingPath
+                | Command::DefinePoint
+        )
+    }
+
+    /// Whether the offset of the options counts for its point `n`.
+    fn has_offset(self, n: usize) -> bool {
+        matches!(
+            (self, n),
+            (Command::RoutingPath, _) | (Command::DefinePoint, 1)
         )
     }
 
@@ -130,6 +146,22 @@ impl Command {
                 (Surface, "Pick the mounting surface to exchange it with"),
             ],
             Command::Activate => &[(Surface, "Pick a mounting surface")],
+            Command::RoutingPath => &[
+                (PathPoint, "Pick the start point"),
+                (PathPoint, "Pick the end point"),
+            ],
+            Command::PathProperties => &[(Path, "Pick a routing path")],
+            Command::DefinePoint => &[
+                (Face, "Pick the face the wires leave from"),
+                (Point, "Pick where the connection point lies"),
+            ],
+            Command::PointDirection => &[
+                (
+                    ConnectionPoint,
+                    "Pick a connection point, or an item for all of its points",
+                ),
+                (Face, "Pick a face; the wires leave at right angles to it"),
+            ],
         }
     }
 
@@ -148,6 +180,9 @@ impl Command {
                 | Command::Surface
                 | Command::Point(_)
                 | Command::MountingLine
+                | Command::RoutingPath
+                | Command::DefinePoint
+                | Command::PointDirection
         )
     }
 
@@ -168,7 +203,10 @@ impl Command {
     }
 
     fn edits(self) -> bool {
-        !matches!(self, Command::Measure | Command::Activate)
+        !matches!(
+            self,
+            Command::Measure | Command::Activate | Command::PathProperties
+        )
     }
 }
 
@@ -215,6 +253,10 @@ pub struct Tools3d {
     pub free_angle: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
+    /// Added to the points picked for routing paths and connection points (RTE-013, P3D-035).
+    pub offset: (f64, f64, f64),
+    /// The designation of the next connection point; empty: the next free one.
+    pub designation: String,
     /// The typed value of the current step.
     pub typed: String,
     focus: bool,
@@ -483,6 +525,34 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::Activate,
     ),
+    (
+        "view3d.routing_path",
+        "Draw routing path",
+        "Draw routing paths from point to point, on from the end of the last one until Esc",
+        None,
+        Command::RoutingPath,
+    ),
+    (
+        "view3d.routing_path_properties",
+        "Routing path properties",
+        "Give a routing path its cross-section and its length",
+        None,
+        Command::PathProperties,
+    ),
+    (
+        "view3d.connection_point",
+        "Define connection point",
+        "Define a connection point of an item by a face and a point",
+        None,
+        Command::DefinePoint,
+    ),
+    (
+        "view3d.connection_point_direction",
+        "Change connection point direction",
+        "Make the wires of a connection point, or of all points of an item, leave at right angles to a picked face",
+        None,
+        Command::PointDirection,
+    ),
 ];
 
 /// The commands on the selected items.
@@ -566,6 +636,27 @@ const MENUS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Routing",
+        &[
+            "view3d.routing_path",
+            "view3d.routing_path_properties",
+            "routing3d.generate",
+            "routing3d.delete_automatic",
+            "view3d.connection_point",
+            "view3d.connection_point_direction",
+            "routing3d.direction_automatic",
+            "routing3d.direction_up",
+            "routing3d.direction_down",
+            "routing3d.direction_left",
+            "routing3d.direction_right",
+            "routing3d.route",
+            "routing3d.delete_routes",
+            "view.connection_points_3d",
+            "view.connection_directions_3d",
+            "view.routing_network_3d",
+        ],
+    ),
+    (
         "Tools",
         &[
             "view3d.measure",
@@ -611,6 +702,35 @@ fn stands_free(doc: &Document, id: ObjectId) -> bool {
     })
 }
 
+/// How many mm the pointer's reach may be for designations of connection points to be drawn.
+const LEGIBLE_REACH: f64 = 2.5;
+
+/// A connection point as `plug:designation`, without a plug its designation.
+fn designation_of(p: &r3::Point) -> String {
+    if p.plug.is_empty() {
+        p.designation.clone()
+    } else {
+        format!("{}:{}", p.plug, p.designation)
+    }
+}
+
+/// Where wires leaving `at` along `direction` go, as a preview.
+fn arrow(at: Vec3, direction: Vec3) -> Mark3d {
+    line(vec![at, at + direction * 20.0], PREVIEW_COLOR, 3.0)
+}
+
+/// "x y z" as a point.
+fn xyz(text: &str) -> Option<Vec3> {
+    let v: Vec<f64> = text
+        .split_whitespace()
+        .map(|t| t.replace(',', ".").parse().ok())
+        .collect::<Option<_>>()?;
+    match v[..] {
+        [x, y, z] if v.iter().all(|n| n.is_finite()) => Some(v3(x, y, z)),
+        _ => None,
+    }
+}
+
 /// `(x, y)` put on the horizontal or the vertical through `from`, whichever is nearer.
 fn straight(from: (f64, f64), (x, y): (f64, f64)) -> (f64, f64) {
     if (x - from.0).abs() >= (y - from.1).abs() {
@@ -648,6 +768,10 @@ impl AppState {
         } else {
             Vec::new()
         };
+        if matches!(command, Command::DefinePoint | Command::PointDirection) {
+            self.view3d.show_points = true;
+            self.view3d.show_directions = true;
+        }
         // P3D-028: a group with a handle of its own is picked up by it.
         let handle = matches!(command, Command::Move | Command::Copy)
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
@@ -739,6 +863,18 @@ impl AppState {
         Some(p)
     }
 
+    /// `p`, picked for the running command's step, with the offset of its options.
+    fn offset_3d(&self, r: &Running, p: Pick) -> Pick {
+        let (x, y, z) = self.tools3d.offset;
+        if (x, y, z) == (0.0, 0.0, 0.0) || !r.command.has_offset(r.picks.len()) {
+            return p;
+        }
+        Pick {
+            at: p.at + v3(x, y, z),
+            ..p
+        }
+    }
+
     /// A click while a command runs: its next pick, with Ctrl the first of two points whose
     /// middle it is.
     pub(crate) fn tool3d_click(&mut self, c: &Click) {
@@ -748,6 +884,7 @@ impl AppState {
         match self.under_mouse(&r, c) {
             Some(p) if c.ctrl && r.half.is_none() => r.half = Some(p),
             Some(p) => {
+                let p = self.offset_3d(&r, p);
                 r.half = None;
                 self.tools3d.running = Some(r);
                 self.tool3d_pick(p);
@@ -779,7 +916,10 @@ impl AppState {
                 }
                 let more = one_each && !r.devices.is_empty();
                 if (r.command.repeats() || more) && r.held == Held::Not {
+                    // RTE-013: a path goes on where the last one ended.
+                    let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
                     r.picks.clear();
+                    r.picks.extend(last);
                     self.tools3d.running = Some(r);
                 }
             }
@@ -801,6 +941,20 @@ impl AppState {
         let r = self.tools3d.running.clone().ok_or("No command runs")?;
         let (want, _) = r.command.steps()[r.picks.len()];
         let doc = &self.session().ok_or("no project is open")?.doc;
+        if let Some(p) = xyz(text).filter(|_| matches!(want, Want::Point | Want::PathPoint)) {
+            // A connection point's in its item's coordinates, others from the first pick.
+            let first = r.picks.first();
+            let item = first.and_then(|q| q.item).and_then(|id| doc.get(id));
+            let at = match (r.command, item) {
+                (Command::DefinePoint, Some(o)) => p3::world(doc, o).apply(p),
+                _ => first.map_or(Vec3::default(), |q| q.at) + p,
+            };
+            self.tool3d_pick(Pick {
+                item: first.and_then(|q| q.item),
+                ..Pick::at(at)
+            });
+            return Ok(());
+        }
         let entry = parse_entry(text)?;
         if r.command == Command::Rotate {
             let Entry::Number(angle) = entry else {
@@ -855,9 +1009,7 @@ impl AppState {
             item: first.and_then(|p| p.item),
             surface: surface.map(|s| (s, (local.x, local.y))),
             normal: frame.apply_direction(v3(0.0, 0.0, 1.0)),
-            face: None,
-            edge: None,
-            snap: None,
+            ..Pick::at(at)
         });
         Ok(())
     }
@@ -1091,6 +1243,20 @@ impl AppState {
                 self.exchange_surfaces(a, b)?;
             }
             Command::Activate => self.activate_surface(on(&last)?.0),
+            Command::RoutingPath => {
+                self.add_routing_path(first.at, last.at)?;
+            }
+            Command::PathProperties => self.layout_space_properties(item_of(&last)?),
+            Command::DefinePoint => {
+                let designation = self.tools3d.designation.clone();
+                let item = item_of(&first)?;
+                self.define_connection_point(item, &designation, last.at, first.normal)?;
+                // The next point gets the next one.
+                self.tools3d.designation.clear();
+            }
+            Command::PointDirection => {
+                self.change_point_direction(item_of(&first)?, first.point, last.normal)?;
+            }
         }
         Ok(())
     }
@@ -1270,7 +1436,31 @@ impl AppState {
                     });
                 }
             }
-            (Command::AuxiliaryLine | Command::Measure | Command::MountingLine, _, _) => {
+            (Command::DefinePoint | Command::PointDirection, _, _) => match first {
+                None => {
+                    if p.point.is_none() {
+                        out.extend(self.face_marks(p, false));
+                    }
+                }
+                Some(q) if r.command == Command::DefinePoint => {
+                    out.push(arrow(p.at, q.normal));
+                }
+                Some(q) => {
+                    out.extend(self.face_marks(p, false));
+                    let turned = self.view3d.points.iter().filter(|(item, x)| {
+                        Some(*item) == q.item && q.point.is_none_or(|id| id == x.id)
+                    });
+                    out.extend(turned.map(|(_, x)| arrow(x.position, p.normal)));
+                }
+            },
+            (
+                Command::AuxiliaryLine
+                | Command::Measure
+                | Command::MountingLine
+                | Command::RoutingPath,
+                _,
+                _,
+            ) => {
                 let Some(q) = first else { return out };
                 let m = e3::measure(q.at, p.at, false);
                 out.push(line(vec![q.at, p.at], LINE_COLOR, 2.0));
@@ -1280,23 +1470,55 @@ impl AppState {
                 });
             }
             (Command::Surface | Command::Area, _, _) => {
-                let body = p.item.and_then(|id| self.view3d.picker.body(id));
-                if let (Some(body), Some(face)) = (body, p.face) {
-                    let faces = if r.command == Command::Surface {
-                        seized_geom::pick3d::coplanar(&body.model, face)
-                    } else {
-                        vec![face]
-                    };
-                    for (a, b) in faces
-                        .into_iter()
-                        .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, f))
-                    {
-                        let points = vec![body.at.apply(a), body.at.apply(b)];
-                        out.push(line(points, SNAP_COLOR, 3.0));
-                    }
-                }
+                out.extend(self.face_marks(p, r.command == Command::Surface));
             }
             _ => {}
+        }
+        out
+    }
+
+    /// The outline of the face picked, with `coplanar` of all faces in its plane.
+    fn face_marks(&self, p: &Pick, coplanar: bool) -> Vec<Mark3d> {
+        let body = p.item.and_then(|id| self.view3d.picker.body(id));
+        let (Some(body), Some(face)) = (body, p.face) else {
+            return Vec::new();
+        };
+        let faces = if coplanar {
+            seized_geom::pick3d::coplanar(&body.model, face)
+        } else {
+            vec![face]
+        };
+        faces
+            .into_iter()
+            .flat_map(|f| seized_geom::pick3d::face_outline(&body.model, f))
+            .map(|(a, b)| {
+                let points = vec![body.at.apply(a), body.at.apply(b)];
+                line(points, SNAP_COLOR, 3.0)
+            })
+            .collect()
+    }
+
+    /// The routing paths with their snap points, drawn while a path is drawn or picked
+    /// (RTE-013).
+    fn path_marks(&self, command: Command) -> Vec<Mark3d> {
+        let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) else {
+            return Vec::new();
+        };
+        let paths = match command {
+            Command::RoutingPath => r3::all_paths(&s.doc, space, self.routing_tolerance()),
+            Command::PathProperties => r3::manual_paths(&s.doc, space),
+            _ => return Vec::new(),
+        };
+        let mut out = Vec::new();
+        for p in &paths {
+            out.push(line(vec![p.a, p.b], HOVER_COLOR, 2.0));
+            if command == Command::RoutingPath {
+                out.extend(p.snap_points().map(|at| Mark3d::Point {
+                    at,
+                    color: HOVER_COLOR,
+                    filled: false,
+                }));
+            }
         }
         out
     }
@@ -1477,8 +1699,9 @@ impl AppState {
                 self.view3d.hover
             };
             if let Some(c) = at {
-                r.under = self.under_mouse(&r, &c);
+                r.under = self.under_mouse(&r, &c).map(|p| self.offset_3d(&r, p));
             }
+            marks.extend(self.path_marks(r.command));
             let under = r.under;
             if let Some((surface, _)) = under.and_then(|p| p.surface)
                 && self.view3d.active_surface != Some(surface)
@@ -1534,9 +1757,23 @@ impl AppState {
                 marks.extend(self.hover_marks(&c));
             }
         }
+        self.point_tooltip(resp);
         if self.view3d.overlay != marks {
             self.view3d.overlay = marks;
             ui.ctx().request_repaint();
+        }
+    }
+
+    /// RTE-012: the plug and connection point designations of the point under the mouse.
+    fn point_tooltip(&self, resp: &egui::Response) {
+        let under = self
+            .view3d
+            .hover
+            .and_then(|c| self.connection_point_3d(&c.ray()));
+        if let Some((item, p)) = under {
+            let name = self.item_name_3d(*item);
+            resp.clone()
+                .on_hover_text_at_pointer(format!("{name}  {}", designation_of(p)));
         }
     }
 
@@ -1708,6 +1945,14 @@ impl AppState {
                 let (a, b) = e3::aux_ends(o);
                 out.push(line(vec![a, b], LINE_COLOR, 1.5));
             }
+        }
+        // RTE-012: the designations, once the points are large enough to tell apart.
+        if self.view3d.show_points && self.view3d.reach() <= LEGIBLE_REACH {
+            let named = self.view3d.points.iter().map(|(_, p)| Mark3d::Text {
+                at: p.position,
+                text: p.designation.clone(),
+            });
+            out.extend(named);
         }
         if let Some((a, b)) = self.tools3d.measured {
             let m = e3::measure(a, b, self.edit3d_ui.ignore_z);
@@ -2087,8 +2332,32 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 ui.add(egui::DragValue::new(v).range(0..=1000));
             }
         }
+        Command::RoutingPath => offset_fields(state, ui, i),
+        Command::DefinePoint => {
+            let next = state.next_designation_3d();
+            let l = ui.label(i.tr("Designation"));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.tools3d.designation)
+                    .desired_width(60.0)
+                    .hint_text(next),
+            )
+            .labelled_by(l.id);
+            offset_fields(state, ui, i);
+        }
         // `has_options` has the same commands.
         _ => {}
+    }
+}
+
+/// The offset added to what is picked (RTE-013, P3D-035).
+fn offset_fields(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let o = &mut state.tools3d.offset;
+    for (label, v) in [
+        ("Offset X", &mut o.0),
+        ("Offset Y", &mut o.1),
+        ("Offset Z", &mut o.2),
+    ] {
+        number(ui, i, label, v, " mm");
     }
 }
 
@@ -2319,6 +2588,25 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 }
 
 impl AppState {
+    /// The designation the connection point being defined gets when none is typed.
+    fn next_designation_3d(&self) -> String {
+        let item = self
+            .tools3d
+            .running
+            .as_ref()
+            .and_then(|r| r.picks.first()?.item);
+        item.and_then(|id| {
+            let doc = &self.session()?.doc;
+            let c = self.completion();
+            Some(seized_core::point_pattern3d::next_designation(
+                doc,
+                doc.get(id)?,
+                &c,
+            ))
+        })
+        .unwrap_or_default()
+    }
+
     fn next_handle_3d(&mut self) {
         let Some(r) = &self.tools3d.running else {
             return;

@@ -301,14 +301,36 @@ impl AppState {
         };
         // RTE-012, RTE-013: connection points and the network, keyed like the aids.
         let tolerance = self.routing_tolerance();
-        aids.extend(crate::routing3d_ui::meshes(
-            &s.doc,
-            space,
+        let points: Vec<(ObjectId, seized_core::routing3d::Point)> =
+            if self.view3d.show_points || self.view3d.show_directions {
+                let c = self.completion();
+                items
+                    .iter()
+                    .filter_map(|(id, ..)| s.doc.get(*id))
+                    .flat_map(|o| {
+                        let points = seized_core::routing3d::points(&s.doc, o, &c);
+                        points.into_iter().map(|p| (o.id, p))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        // RTE-012: with their designations their items are see-through.
+        let clear: std::collections::HashSet<ObjectId> = points
+            .iter()
+            .filter(|_| self.view3d.show_points)
+            .map(|(id, _)| *id)
+            .collect();
+        aids.extend(crate::routing3d_ui::point_meshes(
+            &points,
             self.view3d.show_points,
-            self.view3d.show_network,
-            tolerance,
-            &self.completion(),
+            self.view3d.show_directions,
         ));
+        if self.view3d.show_network {
+            aids.extend(crate::routing3d_ui::network_meshes(
+                &s.doc, space, tolerance,
+            ));
+        }
         // RTE-001: routed connections; RTE-020: the tracked network.
         aids.extend(crate::routing3d_ui::route_meshes(&s.doc, space));
         for b in &blocks {
@@ -336,7 +358,6 @@ impl AppState {
                 &s.doc, space, from, tolerance,
             ));
         }
-        self.view3d.network_outdated = seized_core::routing3d::outdated(&s.doc, space, tolerance);
         for m in &aids {
             let first = m.positions.first().copied().unwrap_or_default();
             let last = m.positions.last().copied().unwrap_or_default();
@@ -355,13 +376,21 @@ impl AppState {
                 Highlight::None,
             ));
         }
+        self.view3d.points = points;
         if self.view3d.shows(&key) {
             return;
         }
         let mut models = Vec::new();
         let mut missing = Vec::new();
         // P3D-011: placements at 50 % transparency in the drilling view.
-        let alpha = if self.view3d.drilling_view { 0.5 } else { 1.0 };
+        let drilling_view = self.view3d.drilling_view;
+        let alpha = |id: &ObjectId| {
+            if drilling_view || clear.contains(id) {
+                0.5
+            } else {
+                1.0
+            }
+        };
         let mut bodies = Vec::new();
         for (id, hash, t, highlight) in &items {
             if let Ok(model) = self.model3d(hash) {
@@ -373,7 +402,7 @@ impl AppState {
                 Highlight::None => ITEM_COLOR,
                 Highlight::Fill(state) => crate::routing_aids_ui::fill_color(*state),
             };
-            color[3] *= alpha;
+            color[3] *= alpha(id);
             match self.drawn3d(hash) {
                 Ok(model) => models.push(Placed {
                     model,
