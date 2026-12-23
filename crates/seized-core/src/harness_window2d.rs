@@ -423,7 +423,7 @@ pub fn resolve(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 
 /// The changes transforming elements `ids` (groups resolved) by `t` (HLIB-058): shapes
 /// transformed; texts keep reading left to right and scale their size; the window's points
-/// go along and turn with it.
+/// go along and turn with it, and the rotation and scale the properties show are kept up.
 pub fn transform(doc: &Document, ids: &[ObjectId], t: &Transform) -> Vec<Change> {
     use crate::harness_points2d as p2;
     let layers = crate::layers::Layers::of(doc);
@@ -445,8 +445,30 @@ pub fn transform(doc: &Document, ids: &[ObjectId], t: &Transform) -> Vec<Change>
             out.push(Change::set(id, k, v));
         }
     }
+    // A mirrored drawing keeps the values it had: they are measured in its own directions.
+    let (x, y) = (t.apply_vector(pt(1.0, 0.0)), t.apply_vector(pt(0.0, 1.0)));
+    let (angle, scale) = (x.y.atan2(x.x).to_degrees(), x.length());
+    if x.x * y.y - x.y * y.x > 0.0 && (angle.abs() > 1e-9 || (scale - 1.0).abs() > 1e-9) {
+        for o in ids.iter().filter_map(|id| doc.get(*id)) {
+            if TURNED.contains(&o.class.as_str()) {
+                let (r, s) = rotation_and_scale(o);
+                // Ten decimals: a turn there and back ends at the value it began with.
+                let r = ((r + angle).rem_euclid(360.0) * 1e10).round() / 1e10;
+                out.push(Change::set(o.id, ROTATION_KEY, Value::Dec(r % 360.0)));
+                out.push(Change::set(o.id, SCALE_KEY, Value::Dec(s * scale)));
+            }
+        }
+    }
     out
 }
+
+/// The classes whose rotation and scale are properties (HLIB-064).
+pub const TURNED: [&str; 4] = [
+    crate::props::class::GRAPHICAL_ELEMENT,
+    crate::props::class::TEXT,
+    crate::props::class::DIMENSION,
+    crate::props::class::GROUP,
+];
 
 /// Dragging the handle of element `id` at `from` to `to` (HLIB-058). What it does depends on
 /// the shape: a corner or an end goes along, a circle's or ellipse's outline changes the
@@ -517,26 +539,6 @@ pub fn reshape(doc: &Document, id: ObjectId, from: Point, to: Point) -> Option<C
 pub fn background_area(o: &Object) -> seized_geom::Rect {
     let ((w, h), _) = background(o);
     seized_geom::Rect::from_corners(pt(0.0, 0.0), pt(w, h))
-}
-
-/// A point typed for a command (HLIB-060): `x; y` in the window, or `length < angle` from
-/// the point before.
-pub fn typed_point(text: &str, before: Option<Point>) -> Result<Point, String> {
-    let n = |t: &str| {
-        t.trim()
-            .replace(',', ".")
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| "Type X; Y or length < angle".to_string())
-    };
-    if let Some((l, a)) = text.split_once('<') {
-        let from = before.ok_or("A length and an angle need a point before them")?;
-        let (l, a) = (n(l)?, n(a)?.to_radians());
-        return Ok(from + pt(l * a.cos(), l * a.sin()));
-    }
-    let (x, y) = text.split_once(';').ok_or("Type X; Y or length < angle")?;
-    Ok(pt(n(x)?, n(y)?))
 }
 
 /// What an end of an annotation's leader or of a dimension is fixed to (HLIB-061): point
@@ -681,6 +683,7 @@ pub fn set_rotation_and_scale(
     let c = center(doc, &[id]).ok_or("The object has no geometry")?;
     let t = Transform::scale(scale / s0, c).then(Transform::rotate(rotation - r0, c));
     let mut out = transform(doc, &[id], &t);
+    // As typed, not as reached by turning.
     out.push(Change::set(id, ROTATION_KEY, Value::Dec(rotation)));
     out.push(Change::set(id, SCALE_KEY, Value::Dec(scale)));
     Ok(out)
@@ -729,25 +732,61 @@ pub fn grid_shapes(
     Some(out)
 }
 
-/// An ellipse through three points (HLIB-060): the two ends of its major axis and a point
-/// its line passes.
-pub fn ellipse_through(start: Point, end: Point, on: Point) -> Option<Shape> {
-    let center = (start + end) * 0.5;
-    let u = end - center;
-    let rx = u.length();
-    if rx < seized_geom::EPS {
+/// A rectangle by three points (HLIB-060): its first corner, the end of its width, and a
+/// point its height reaches; the fourth corner completes it.
+pub fn rectangle(corner: Point, width: Point, height: Point) -> Option<Shape> {
+    let u = width - corner;
+    let w = u.length();
+    if w < seized_geom::EPS {
         return None;
     }
-    let x = u * (1.0 / rx);
-    let (a, b) = ((on - center).dot(x), (on - center).dot(pt(-x.y, x.x)).abs());
-    // The line is nowhere beyond the ends of the major axis.
-    let rest = 1.0 - (a / rx).powi(2);
-    (rest > 1e-9 && b > seized_geom::EPS).then(|| Shape::Ellipse {
-        center,
-        rx,
-        ry: b / rest.sqrt(),
-        angle: x.y.atan2(x.x).to_degrees(),
+    let up = pt(-u.y / w, u.x / w);
+    let h = (height - corner).dot(up);
+    (h.abs() > seized_geom::EPS).then(|| Shape::Rectangle {
+        // The height runs counter-clockwise of the width: below it, the other side is first.
+        corner: corner + up * h.min(0.0),
+        width: w,
+        height: h.abs(),
+        angle: u.y.atan2(u.x).to_degrees(),
     })
+}
+
+/// A spline along `points` (HLIB-060): it starts and ends at the outer ones and is drawn
+/// towards the others. Four points are one curve of the page editor; more are a uniform
+/// B-spline, whose curves join smoothly.
+pub fn spline(points: &[Point]) -> Vec<Shape> {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return Vec::new();
+    };
+    let curve =
+        |start: Point, c1: Point, c2: Point, end: Point| Shape::Spline { start, c1, c2, end };
+    match points {
+        [_] | [_, _] => Vec::new(),
+        [a, b, c] => vec![curve(
+            *a,
+            *a + (*b - *a) * (2.0 / 3.0),
+            *c + (*b - *c) * (2.0 / 3.0),
+            *c,
+        )],
+        [a, b, c, d] => vec![curve(*a, *b, *c, *d)],
+        _ => {
+            // The outer points count three times: the curve then starts and ends on them.
+            let mut p = vec![*first; 2];
+            p.extend(points);
+            p.extend([*last; 2]);
+            let on = |a: Point, b: Point, c: Point| (a + b * 4.0 + c) * (1.0 / 6.0);
+            p.windows(4)
+                .map(|w| {
+                    curve(
+                        on(w[0], w[1], w[2]),
+                        (w[1] * 2.0 + w[2]) * (1.0 / 3.0),
+                        (w[1] + w[2] * 2.0) * (1.0 / 3.0),
+                        on(w[1], w[2], w[3]),
+                    )
+                })
+                .collect()
+        }
+    }
 }
 
 /// An ellipse by its axes (HLIB-060): the centre of the major axis, its end, and a point
@@ -1143,18 +1182,45 @@ mod tests {
     }
 
     #[test]
-    fn typed_points_and_the_ellipse_through_three() {
-        assert_eq!(typed_point("3; 4,5", None).unwrap(), pt(3.0, 4.5));
-        let p = typed_point("10 < 90", Some(pt(1.0, 1.0))).unwrap();
-        assert!((p - pt(1.0, 11.0)).length() < 1e-9);
-        assert!(typed_point("10 < 90", None).is_err() && typed_point("7", None).is_err());
-        // HLIB-060: it starts at one end of the major axis and passes the third point.
-        let e = ellipse_through(pt(0.0, 0.0), pt(10.0, 0.0), pt(5.0, 3.0)).unwrap();
-        let Shape::Ellipse { center, rx, ry, .. } = e else {
-            panic!("an ellipse")
+    fn rectangles_by_three_points_and_splines_by_any_number() {
+        // HLIB-060: a height below the width still gives the rectangle picked.
+        let r = rectangle(pt(0.0, 0.0), pt(10.0, 0.0), pt(3.0, -4.0)).unwrap();
+        let b = r.bounds();
+        assert!((b.min - pt(0.0, -4.0)).length() < 1e-9 && (b.max - pt(10.0, 0.0)).length() < 1e-9);
+        assert!(rectangle(pt(0.0, 0.0), pt(10.0, 0.0), pt(3.0, 0.0)).is_none());
+        let pts = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0].map(|x| pt(x, x * (5.0 - x)));
+        let s = spline(&pts);
+        let ends = |s: &Shape| match s {
+            Shape::Spline { start, end, .. } => (*start, *end),
+            _ => panic!("a spline"),
         };
-        assert!(center == pt(5.0, 0.0) && rx == 5.0 && (ry - 3.0).abs() < 1e-9);
-        assert!(ellipse_through(pt(0.0, 0.0), pt(10.0, 0.0), pt(12.0, 3.0)).is_none());
+        assert!((ends(&s[0]).0 - pts[0]).length() < 1e-9);
+        assert!((ends(s.last().unwrap()).1 - pts[5]).length() < 1e-9);
+        for w in s.windows(2) {
+            assert!((ends(&w[0]).1 - ends(&w[1]).0).length() < 1e-9, "they join");
+        }
+        assert!(spline(&pts[..2]).is_empty() && spline(&pts[..4]).len() == 1);
+    }
+
+    #[test]
+    fn turning_and_scaling_show_in_the_properties() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let (r, c) = graphics::new_element(w, Shape::rect(pt(0.0, 0.0), pt(10.0, 5.0)));
+        apply_raw(&mut doc, vec![c]);
+        let t = Transform::rotate(90.0, pt(0.0, 0.0));
+        let cs = transform(&doc, &[r], &t);
+        apply_raw(&mut doc, cs);
+        let cs = transform(&doc, &[r], &Transform::scale(2.0, pt(0.0, 0.0)));
+        apply_raw(&mut doc, cs);
+        let (rot, scale) = rotation_and_scale(doc.get(r).unwrap());
+        assert!((rot - 90.0).abs() < 1e-9 && (scale - 2.0).abs() < 1e-9);
+        let cs = set_rotation_and_scale(&doc, r, 0.0, 1.0).unwrap();
+        apply_raw(&mut doc, cs);
+        let b = graphics::shape_of(doc.get(r).unwrap()).unwrap().bounds();
+        assert!((b.max.x - b.min.x - 10.0).abs() < 1e-9 && (b.max.y - b.min.y - 5.0).abs() < 1e-9);
+        assert_eq!(rotation_and_scale(doc.get(r).unwrap()), (0.0, 1.0));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use seized_geom::{Point, Shape, pt};
+use seized_geom::{Point, Shape, Transform, pt};
 
 use crate::command::Change;
 use crate::graphics;
@@ -15,8 +15,50 @@ use crate::value::Value;
 /// A table's settings and cells as JSON, on its group.
 pub const TABLE_KEY: &str = "harness_table";
 
+/// The font of a table's title, headers, cells or note (HLIB-062).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Font {
+    /// The height of capitals, mm.
+    pub size: f64,
+    /// One of the fonts texts have (GED-053).
+    pub font: i64,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+impl Default for Font {
+    fn default() -> Font {
+        Font {
+            size: 3.5,
+            font: 1,
+            bold: false,
+            italic: false,
+        }
+    }
+}
+
+/// The border or the inner lines of a table (HLIB-062).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Rule {
+    pub shown: bool,
+    /// Line thickness, mm.
+    pub thickness: f64,
+}
+
+impl Default for Rule {
+    fn default() -> Rule {
+        Rule {
+            shown: true,
+            thickness: 0.25,
+        }
+    }
+}
+
 /// A table (HLIB-062).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Table {
     /// Shown above the table when set.
     pub title: Option<String>,
@@ -28,6 +70,14 @@ pub struct Table {
     pub numeric_sort: bool,
     pub sorted: bool,
     pub cells: Vec<Vec<String>>,
+    /// Texts too large for their cell are made to fit it.
+    pub auto_size: bool,
+    pub title_font: Font,
+    pub header_font: Font,
+    pub content_font: Font,
+    pub note_font: Font,
+    pub border: Rule,
+    pub inner: Rule,
 }
 
 impl Table {
@@ -80,25 +130,30 @@ pub struct Import {
     pub rows: Option<(usize, usize)>,
 }
 
-/// The cells of text `text` read as `how` says (HLIB-062: e.g. columns 5–10, rows 7–11).
-/// Quoted fields keep their separators.
-pub fn import(text: &str, how: &Import) -> Vec<Vec<String>> {
-    let lines = text
-        .lines()
-        .filter(|l| how.ignore.is_none_or(|c| !l.starts_with(c)));
-    let in_range = |k: usize, r: Option<(usize, usize)>| r.is_none_or(|(a, b)| k >= a && k <= b);
-    lines
-        .enumerate()
-        .filter(|(k, _)| in_range(k + 1, how.rows))
-        .map(|(_, l)| {
-            split(l, how.separator)
-                .into_iter()
-                .enumerate()
-                .filter(|(k, _)| in_range(k + 1, how.columns))
-                .map(|(_, c)| c)
+impl Import {
+    /// The cells of `rows` this takes (HLIB-062: e.g. columns 5–10, rows 7–11).
+    pub fn take(&self, rows: impl Iterator<Item = Vec<String>>) -> Vec<Vec<String>> {
+        fn within<T>(all: impl Iterator<Item = T>, r: Option<(usize, usize)>) -> Vec<T> {
+            let (from, to) = r.unwrap_or((1, usize::MAX));
+            all.enumerate()
+                .filter(|(k, _)| (from..=to).contains(&(k + 1)))
+                .map(|(_, x)| x)
                 .collect()
-        })
-        .collect()
+        }
+        within(rows, self.rows)
+            .into_iter()
+            .map(|r| within(r.into_iter(), self.columns))
+            .collect()
+    }
+}
+
+/// The cells of text `text` read as `how` says. Quoted fields keep their separators.
+pub fn import(text: &str, how: &Import) -> Vec<Vec<String>> {
+    how.take(
+        text.lines()
+            .filter(|l| how.ignore.is_none_or(|c| !l.starts_with(c)))
+            .map(|l| split(l, how.separator)),
+    )
 }
 
 fn split(line: &str, sep: char) -> Vec<String> {
@@ -121,92 +176,146 @@ fn split(line: &str, sep: char) -> Vec<String> {
     out.into_iter().map(|s| s.trim().to_string()).collect()
 }
 
-/// Text height in the table, mm, and the cell padding.
-const TEXT: f64 = 3.5;
+/// The cell padding, mm.
 const PAD: f64 = 1.0;
+/// The header's border is this many times as thick as the table's.
+const HEADER: f64 = 3.0;
 
-/// The table's drawing (HLIB-062) in the box from `a` (top-left) to `b` (bottom-right): its
-/// lines (the header's lower border doubled to read as thick) and its texts with their
-/// insertion points, title above and note below.
-pub fn layout(t: &Table, a: Point, b: Point) -> (Vec<Shape>, Vec<(Point, String)>) {
+/// A table drawn: its border, its other lines and its texts.
+#[derive(Debug, Clone, PartialEq)]
+struct Drawing {
+    border: Shape,
+    /// With their thickness, mm.
+    lines: Vec<(Shape, f64)>,
+    texts: Vec<(Point, String, Font)>,
+}
+
+/// The table's drawing (HLIB-062) in the box from `a` (top-left) to `b` (bottom-right): the
+/// header row in a thick border, the title above and the note below.
+fn layout(t: &Table, a: Point, b: Point) -> Drawing {
     let rows = t.rows();
     let (n, m) = (rows.len().max(1), t.columns().max(1));
     let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
     let (y1, y0) = (a.y.max(b.y), a.y.min(b.y));
     let (cw, rh) = ((x1 - x0) / m as f64, (y1 - y0) / n as f64);
-    let mut lines = vec![Shape::rect(pt(x0, y0), pt(x1, y1))];
-    for k in 1..m {
-        let x = x0 + cw * k as f64;
-        lines.push(Shape::Line {
+    let mut lines = Vec::new();
+    if t.inner.shown {
+        let down = (1..m).map(|k| x0 + cw * k as f64).map(|x| Shape::Line {
             a: pt(x, y0),
             b: pt(x, y1),
         });
-    }
-    for k in 1..n {
-        let y = y1 - rh * k as f64;
-        lines.push(Shape::Line {
+        let across = (1..n).map(|k| y1 - rh * k as f64).map(|y| Shape::Line {
             a: pt(x0, y),
             b: pt(x1, y),
         });
+        lines.extend(down.chain(across).map(|l| (l, t.inner.thickness)));
     }
-    if t.header && n > 1 {
-        // The header's border, drawn twice a little apart.
-        let y = y1 - rh + 0.3;
-        lines.push(Shape::Line {
-            a: pt(x0, y),
-            b: pt(x1, y),
-        });
+    if t.header {
+        let head = Shape::rect(pt(x0, y1 - rh), pt(x1, y1));
+        lines.push((head, t.border.thickness.max(0.1) * HEADER));
     }
     let mut texts = Vec::new();
     for (r, row) in rows.iter().enumerate() {
-        for (c, cell) in row.iter().enumerate() {
-            if !cell.is_empty() {
-                texts.push((
-                    pt(x0 + cw * c as f64 + PAD, y1 - rh * (r as f64 + 1.0) + PAD),
-                    cell.clone(),
-                ));
+        let mut font = if t.header && r == 0 {
+            t.header_font
+        } else {
+            t.content_font
+        };
+        for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+            let own = font.size;
+            if t.auto_size {
+                font.size = fitted(cell, own, cw - 2.0 * PAD, rh - 2.0 * PAD);
             }
+            let at = pt(x0 + cw * c as f64 + PAD, y1 - rh * (r as f64 + 1.0) + PAD);
+            texts.push((at, cell.clone(), font));
+            font.size = own;
         }
     }
     if let Some(title) = t.title.as_ref().filter(|s| !s.is_empty()) {
-        texts.push((pt(x0, y1 + PAD), title.clone()));
+        texts.push((pt(x0, y1 + PAD), title.clone(), t.title_font));
     }
     if let Some(note) = t.note.as_ref().filter(|s| !s.is_empty()) {
-        texts.push((pt(x0, y0 - PAD - TEXT), note.clone()));
+        let at = pt(x0, y0 - PAD - t.note_font.size);
+        texts.push((at, note.clone(), t.note_font));
     }
-    (lines, texts)
+    Drawing {
+        border: Shape::rect(pt(x0, y0), pt(x1, y1)),
+        lines,
+        texts,
+    }
+}
+
+/// The size, at most `size`, at which `text` fits a cell `width` × `height`.
+fn fitted(text: &str, size: f64, width: f64, height: f64) -> f64 {
+    let ems: f64 = text.chars().map(crate::text::glyph_width).sum();
+    size.min(height).min(width / ems.max(1e-9)).max(0.1)
+}
+
+/// The members drawing `t` from `a` to `b` in `window`, moved by `t0`, each with what
+/// inserts it.
+fn members(
+    window: ObjectId,
+    t: &Table,
+    a: Point,
+    b: Point,
+    placed: &Transform,
+) -> (Vec<ObjectId>, Vec<Change>) {
+    let d = layout(t, a, b);
+    let mut ids = Vec::new();
+    let mut out = Vec::new();
+    let border = (d.border, t.border.thickness);
+    for (k, (s, thickness)) in std::iter::once(border).chain(d.lines).enumerate() {
+        let (id, c) = graphics::new_element(window, s.transform(placed));
+        ids.push(id);
+        out.push(c);
+        out.push(Change::set(
+            id,
+            graphics::LINE_THICKNESS_KEY,
+            Value::Coord(thickness),
+        ));
+        // The border says where the table is, so it is kept when it does not show.
+        if k == 0 && !t.border.shown {
+            let hidden = crate::format::Choice::code(crate::format::Visibility::Invisible);
+            out.push(Change::set(
+                id,
+                crate::format::VISIBILITY_KEY,
+                Value::Int(hidden),
+            ));
+        }
+    }
+    let turned = placed.apply_vector(pt(1.0, 0.0));
+    let angle = turned.y.atan2(turned.x).to_degrees();
+    for (at, text, f) in d.texts {
+        use crate::text as tx;
+        let (id, c) = tx::new_text(
+            window,
+            placed.apply(at),
+            [
+                (tx::CONTENT_KEY, Value::Text(text)),
+                (tx::SIZE_KEY, Value::Coord(f.size)),
+                (tx::FONT_KEY, Value::Int(f.font)),
+                (tx::BOLD_KEY, Value::Bool(f.bold)),
+                (tx::ITALIC_KEY, Value::Bool(f.italic)),
+                (tx::ANGLE_KEY, Value::Dec(angle)),
+            ],
+        );
+        ids.push(id);
+        out.push(c);
+    }
+    (ids, out)
+}
+
+fn stored(t: &Table) -> Value {
+    Value::Text(serde_json::to_string(t).expect("a table serializes"))
 }
 
 /// A new table in window `window` from `a` to `b`: its group holding the settings and the
 /// generated lines and texts.
 pub fn add(window: ObjectId, t: &Table, a: Point, b: Point) -> (ObjectId, Vec<Change>) {
-    let (lines, texts) = layout(t, a, b);
-    let mut members = Vec::new();
-    let mut out = Vec::new();
-    for s in lines {
-        let (id, c) = graphics::new_element(window, s);
-        members.push(id);
-        out.push(c);
-    }
-    for (at, text) in texts {
-        let (id, c) = crate::text::new_text(
-            window,
-            at,
-            [
-                (crate::text::CONTENT_KEY, Value::Text(text)),
-                (crate::text::SIZE_KEY, Value::Coord(TEXT)),
-            ],
-        );
-        members.push(id);
-        out.push(c);
-    }
-    let (g, cs) = crate::groups::group(window, &members, None);
+    let (ids, mut out) = members(window, t, a, b, &Transform::translate(pt(0.0, 0.0)));
+    let (g, cs) = crate::groups::group(window, &ids, None);
     out.extend(cs);
-    out.push(Change::set(
-        g,
-        TABLE_KEY,
-        Value::Text(serde_json::to_string(t).expect("a table serializes")),
-    ));
+    out.push(Change::set(g, TABLE_KEY, stored(t)));
     (g, out)
 }
 
@@ -215,29 +324,43 @@ pub fn of(doc: &Document, group: ObjectId) -> Option<Table> {
     serde_json::from_str(t).ok()
 }
 
-/// Table `group` with new settings or cells: its drawing replaced in the same box.
-pub fn update(
-    doc: &Document,
-    group: ObjectId,
-    t: &Table,
-) -> Result<(ObjectId, Vec<Change>), String> {
+/// Table `group` with new settings or cells: its drawing replaced where it stands, turned as
+/// it is.
+pub fn update(doc: &Document, group: ObjectId, t: &Table) -> Result<Vec<Change>, String> {
     let g = doc.get(group).ok_or("No such table")?;
     of(doc, group).ok_or("Not a table")?;
     let window = g.parent.ok_or("The table is in no window")?;
-    let members = crate::groups::members(doc, group);
-    let r = members
+    let old = crate::groups::members(doc, group);
+    // The border is the largest of its rectangles; the header's is the other one.
+    let (corner, width, height, angle) = old
         .iter()
-        .filter_map(|id| doc.get(*id))
-        .filter(|o| o.class != crate::props::class::TEXT)
-        .filter_map(graphics::shape_of)
-        .map(Shape::bounds)
-        .reduce(seized_geom::Rect::union)
+        .filter_map(|id| graphics::shape_of(doc.get(*id)?))
+        .filter_map(|s| match s {
+            Shape::Rectangle {
+                corner,
+                width,
+                height,
+                angle,
+            } => Some((*corner, *width, *height, *angle)),
+            _ => None,
+        })
+        .max_by(|a, b| (a.1 * a.2).total_cmp(&(b.1 * b.2)))
         .ok_or("The table has no border")?;
-    let mut out: Vec<Change> = members.into_iter().map(Change::Remove).collect();
-    out.push(Change::Remove(group));
-    let (ng, cs) = add(window, t, pt(r.min.x, r.max.y), pt(r.max.x, r.min.y));
+    let mut out: Vec<Change> = old.into_iter().map(Change::Remove).collect();
+    let (ids, cs) = members(
+        window,
+        t,
+        pt(corner.x, corner.y + height),
+        pt(corner.x + width, corner.y),
+        &Transform::rotate(angle, corner),
+    );
     out.extend(cs);
-    Ok((ng, out))
+    out.extend(ids.into_iter().map(|id| {
+        let g = Value::Text(group.to_string());
+        Change::set(id, crate::groups::GROUP_KEY, g)
+    }));
+    out.push(Change::set(group, TABLE_KEY, stored(t)));
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -270,16 +393,31 @@ mod tests {
             note: Some("See drawing".into()),
             header: true,
             numeric_sort: true,
-            sorted: false,
             cells,
+            auto_size: true,
+            ..Table::default()
         };
-        let (lines, texts) = layout(&t, pt(0.0, 50.0), pt(60.0, 20.0));
-        // Border, one inner column line, two inner row lines, the header's double line.
-        assert_eq!(lines.len(), 5);
+        let d = layout(&t, pt(0.0, 50.0), pt(60.0, 20.0));
+        // One inner column line, two inner row lines, the header's thick border.
+        assert_eq!(d.lines.len(), 4);
+        assert!(d.lines[3].1 > d.lines[0].1);
         // Six cells, the title and the note.
-        assert_eq!(texts.len(), 8);
-        assert!(texts.iter().any(|(p, s)| s == "Accessories" && p.y > 50.0));
-        assert!(texts.iter().any(|(p, s)| s == "See drawing" && p.y < 20.0));
+        assert_eq!(d.texts.len(), 8);
+        let texts = &d.texts;
+        assert!(
+            texts
+                .iter()
+                .any(|(p, s, _)| s == "Accessories" && p.y > 50.0)
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|(p, s, _)| s == "See drawing" && p.y < 20.0)
+        );
+        // Auto size text: the same table in narrow columns has smaller texts.
+        let narrow = layout(&t, pt(0.0, 50.0), pt(12.0, 20.0));
+        let size = |d: &Drawing| d.texts.iter().find(|x| x.1 == "Pin; red").unwrap().2.size;
+        assert!(size(&d) == 3.5 && size(&narrow) < 1.5);
         // Numeric sorting keeps the header first.
         let sorted = Table {
             cells: vec![vec!["No".into()], vec!["10".into()], vec!["9".into()]],
@@ -306,29 +444,24 @@ mod tests {
         doc.insert(w);
         let t = Table::empty(2, 2);
         let (g, cs) = add(wid, &t, pt(0.0, 20.0), pt(20.0, 0.0));
-        for c in cs {
-            match c {
-                Change::Insert(o) => {
-                    doc.insert(o);
-                }
-                Change::SetProp {
-                    id,
-                    key,
-                    value: Some(v),
-                    ..
-                } => {
-                    doc.get_mut(id).unwrap().props.insert_raw(&key, 0, v);
-                }
-                _ => {}
-            }
-        }
+        crate::command::apply_raw(&mut doc, cs);
         assert_eq!(of(&doc, g), Some(t.clone()));
+        let turn = Transform::rotate(90.0, pt(0.0, 0.0));
+        let cs = crate::harness_window2d::transform(&doc, &[g], &turn);
+        crate::command::apply_raw(&mut doc, cs);
         let mut t2 = t;
         t2.cells[0][0] = "A".into();
-        let (_, cs) = update(&doc, g, &t2).unwrap();
-        assert!(
-            cs.iter()
-                .any(|c| matches!(c, Change::Remove(id) if *id == g))
-        );
+        t2.border.shown = false;
+        let cs = update(&doc, g, &t2).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(of(&doc, g), Some(t2));
+        // Still the same group, still where it was turned to.
+        let texts: Vec<_> = crate::groups::members(&doc, g)
+            .into_iter()
+            .filter_map(|id| doc.get(id))
+            .filter(|o| o.class == crate::props::class::TEXT)
+            .filter_map(graphics::shape_of)
+            .collect();
+        assert_eq!(*texts[0], Shape::Point { at: pt(-11.0, 1.0) });
     }
 }

@@ -1874,7 +1874,7 @@ impl PropertyRegistry {
                 class::GROUP,
                 PropertyDef::new(w2::MERGED_KEY, "Merged", ValueType::Bool).internal(),
             );
-            for c in [class::GRAPHICAL_ELEMENT, class::TEXT, class::GROUP] {
+            for c in w2::TURNED {
                 for d in [
                     PropertyDef::new(w2::ELEMENT_NAME_KEY, "Name", ValueType::Text),
                     PropertyDef::new(w2::SELECTABLE_KEY, "Selectable", ValueType::Bool),
