@@ -28,10 +28,17 @@ A part can have variants with the same part number. For example, one enclosure c
 1. Choose {cmd:tools.parts_database}.
 2. Choose the file with **Browse…**, or create an empty database with **New…**.
 
-{cmd:tools.sql_server} connects to an SQL Server database or creates one. With a database on the server, the program works on a local copy and asks when both sides have changed.
+{cmd:tools.sql_server} connects to an SQL Server database or creates one. The server is SQL Server 2017 or newer, or Azure SQL. Type its name, with the port or the instance where it has one. **Choose…** beside the database lists those your login may open. With a database on the server, the program works on a local copy and asks when both sides have changed.
+
+<a id="database-format"></a>
+### Upgrade a database of an older version
+
+A new version of the program can store parts in a new format. A database in an older one opens read-only until you upgrade it; the program asks when you open it with {cmd:tools.parts_database} and keeps a back-up of the old file first. An SQL Server database is upgraded the same way, for everybody who uses it.
+
+Earlier versions of the program open an upgraded database read-only. Upgrade a shared database only when every workstation has the new version.
 
 <a id="edit-parts"></a>
-<!-- help: #parts_editor; Paste data; Function definition; #parts_key_list; Connection categories -->
+<!-- help: #parts_editor; #parts_editor_maximized; Paste data; Function definition; #parts_key_list; Connection categories; Termination processing types -->
 ### Edit parts
 
 1. Open {cmd:master.parts}.
@@ -40,6 +47,9 @@ A part can have variants with the same part number. For example, one enclosure c
 
 * **Copy** and **Paste data** take over chosen parts of another part, for example only the function templates.
 * The tab for function templates lists the functions with their connection points. The first is the [main function](glossary.md#main-function).
+* **Maximize** gives parts management the whole program window, **Restore** its former size.
+* Ctrl+click on a web address in a property opens it in the browser.
+* **Favorite** marks a part for the [insert center](devices.md#insert-center); tags are entered beside it.
 
 <a id="assign"></a>
 <!-- help: #part_selection; #bom_chooser; Add part; #parts_tab_device_selection; #part_comparison; Select trade -->
@@ -76,7 +86,23 @@ A part can have variants with the same part number. For example, one enclosure c
 <!-- help: Export parts; Import parts -->
 ### Import and export parts
 
-In parts management, **Import…** reads parts from an archive, CSV, XML, ECLASS or BMEcat file. Choose what happens with parts that exist already. A field assignment says which column goes to which property. **Export…** writes the selected parts or all.
+In parts management, **Import…** reads parts from an archive, CSV, XML or BMEcat file. Choose what happens with parts that exist already. A field assignment says which column goes to which property. **Export…** writes the selected parts or all.
+
+<a id="eclass"></a>
+<!-- help: ECLASS scheme; Application classes; ECLASS properties; Assign part properties -->
+### Import a manufacturer's ECLASS catalog
+
+A manufacturer's BMEcat catalog describes its articles with ECLASS classes and properties. An ECLASS scheme says which part properties they fill.
+
+1. In the import, open **…** beside **ECLASS scheme** and enter a name.
+2. **Load dictionary…** reads the files of your ECLASS release, XML or CSV. ECLASS licenses them, so the program brings none. This is needed once.
+3. On **Class structure**, **New class…** adds the classes of the catalog. Choose the product groups their parts get.
+4. On **BMEcat data fields**, choose where the general data go, for example the description.
+5. On **Property assignment**, **New property…** adds properties of these classes, as a tree with blocks (**Advanced**) or as a list (**Basic**). Click the button in the row to choose the part properties. A property with several values fills them from top to bottom. With a condition, the row counts only where another property has the value you enter.
+6. On **Settings**, enter the **Manufacturer prefix**: with `ABC`, article 4711 becomes part `ABC.4711`. The program can also make connection point patterns and drilling patterns from the connections and mounting points in the catalog.
+7. Choose **Save**, then the file and **Import**. A **File type** with an ECLASS release refuses catalogs of another release.
+
+Values are converted to the unit the part property has, for example cm to mm. Articles without a number are left out, and the messages say what did not fit.
 
 <a id="catalog"></a>
 <!-- help: Parts catalog portal; #catalog_feedback; Request a part -->
@@ -103,7 +129,8 @@ The portal needs a connection to a catalog server, set in the settings.
 * **Tree configuration…** chooses the levels of the tree, for example manufacturer above product group.
 * **Preselection lists** are lists of allowed parts, for example those of one customer. The part selection can be limited to one.
 * **Write protection…** locks properties, for example those your ERP system maintains.
-* **Property schemes** give parts a set of your own [user-defined properties](editing.md#user-properties).
+* **Property schemes** give parts a set of your own [user-defined properties](editing.md#user-properties). **Export all…** and **Import…** carry the schemes to another workstation.
+* **Termination processing types…** adds types of your own to the list that connection points choose from, with a text in every language.
 
 ## Reference
 

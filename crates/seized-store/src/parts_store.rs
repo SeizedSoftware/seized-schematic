@@ -15,6 +15,28 @@ use crate::{ProjectDb, Result, StoreError};
 /// The file extension of parts databases.
 pub const EXTENSION: &str = "spdb";
 
+/// The format of a parts database, next to this program's (NEWS-001, ADR-0271). Only one of
+/// the current format is edited; from the others parts are selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Format {
+    /// Upgraded once the user agrees.
+    Older,
+    #[default]
+    Current,
+    /// Written by a newer version of the program.
+    Newer,
+}
+
+impl Format {
+    pub(crate) fn of(version: i64) -> Format {
+        match version.cmp(&crate::SCHEMA_VERSION) {
+            std::cmp::Ordering::Less => Format::Older,
+            std::cmp::Ordering::Equal => Format::Current,
+            std::cmp::Ordering::Greater => Format::Newer,
+        }
+    }
+}
+
 /// An open parts database: its session and its root.
 pub struct PartsDb {
     pub session: Session,
@@ -69,16 +91,15 @@ impl PartsDb {
         std::path::PathBuf::from(name)
     }
 
-    /// Whether parts database `path` is of an older format (NEWS-001): opening it for editing
-    /// asks to upgrade it first.
-    pub fn needs_upgrade(path: &Path) -> Result<bool> {
-        Ok(ProjectDb::schema_version_at(path)? < crate::SCHEMA_VERSION)
+    /// The format of parts database `path`, read without opening it for use (NEWS-001).
+    pub fn format_of(path: &Path) -> Result<Format> {
+        Ok(Format::of(ProjectDb::schema_version_at(path)?))
     }
 
     /// Opens parts database `path` for viewing only, as it is, whatever its format (NEWS-001:
     /// "No" to the upgrade): parts can be selected from it, not edited.
     pub fn open_for_viewing(path: &Path) -> Result<PartsDb> {
-        let db = ProjectDb::open_outdated(path)?;
+        let db = ProjectDb::open_as_is(path)?;
         let mut p = Self::from_db(path, db)?;
         p.session.read_only = true;
         Ok(p)
@@ -87,6 +108,8 @@ impl PartsDb {
     /// Upgrades parts database `path` to this format (NEWS-001: "Yes"), keeping the old file
     /// beside it as `<file>.v<n>.bak`. Returns the back-up's path.
     pub fn upgrade(path: &Path) -> Result<std::path::PathBuf> {
+        // The copy is of the file alone: what a crash left in the write-ahead log goes in.
+        Self::checkpoint(path)?;
         let version = ProjectDb::schema_version_at(path)?;
         let mut name = path.as_os_str().to_owned();
         name.push(format!(".v{version}.bak"));
@@ -158,41 +181,68 @@ mod tests {
         assert!(PartsDb::open(&other, true).is_err());
     }
 
-    #[test]
-    fn an_older_parts_database_is_viewed_as_it_is_or_upgraded_with_a_back_up() {
-        // NEWS-001: "No" reads it without changing it; "Yes" upgrades it and keeps the old
-        // file.
-        let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join(format!("Old.{EXTENSION}"));
-        let mut db = PartsDb::create(&path, "Old").unwrap();
+    /// Parts database `path` with part A, in format `version`.
+    fn database_of_format(path: &Path, version: i64) {
+        let mut db = PartsDb::create(path, "Old").unwrap();
         let (_, c) = parts::new_part(&db.session.doc, db.root, "A", "").unwrap();
         db.session.commit("part", vec![c]).unwrap();
         drop(db);
-        // The format before multi-user editing.
-        {
-            let conn = rusqlite::Connection::open(&path).unwrap();
-            conn.execute_batch(
-                "DROP TABLE journal; DROP TABLE locks; DROP TABLE leases; PRAGMA user_version = 1;",
-            )
-            .unwrap();
+        crate::downgrade(path, version).unwrap();
+    }
+
+    #[test]
+    fn a_parts_database_of_every_older_format_is_viewed_as_it_is_or_upgraded_with_a_back_up() {
+        // NEWS-001: "No" reads it without changing it; "Yes" upgrades it and keeps the old
+        // file.
+        let versions: Vec<i64> = (1..crate::SCHEMA_VERSION).collect();
+        assert_eq!(crate::older_formats().len(), versions.len());
+        for version in versions {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join(format!("Old.{EXTENSION}"));
+            database_of_format(&path, version);
+            assert_eq!(PartsDb::format_of(&path).unwrap(), Format::Older);
+            let viewed = PartsDb::open_for_viewing(&path).unwrap();
+            assert!(viewed.session.read_only);
+            assert!(
+                parts::find(&viewed.session.doc, "A", "").is_some(),
+                "selectable"
+            );
+            drop(viewed);
+            assert_eq!(
+                PartsDb::format_of(&path).unwrap(),
+                Format::Older,
+                "viewing changed nothing"
+            );
+            let backup = PartsDb::upgrade(&path).unwrap();
+            assert_eq!(ProjectDb::schema_version_at(&backup).unwrap(), version);
+            let kept = PartsDb::open_for_viewing(&backup).unwrap();
+            assert!(parts::find(&kept.session.doc, "A", "").is_some());
+            assert_eq!(PartsDb::format_of(&path).unwrap(), Format::Current);
+            let mut db = PartsDb::open(&path, false).unwrap();
+            assert!(parts::find(&db.session.doc, "A", "").is_some());
+            let (_, c) = parts::new_part(&db.session.doc, db.root, "B", "").unwrap();
+            db.session.commit("editable", vec![c]).unwrap();
         }
-        assert!(PartsDb::needs_upgrade(&path).unwrap());
+    }
+
+    #[test]
+    fn a_parts_database_of_a_newer_format_is_only_viewed() {
+        // NEWS-001: once a newer version upgraded the shared database, this one still
+        // selects parts from it.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(format!("Shared.{EXTENSION}"));
+        let mut db = PartsDb::create(&path, "Shared").unwrap();
+        let (_, c) = parts::new_part(&db.session.doc, db.root, "A", "").unwrap();
+        db.session.commit("part", vec![c]).unwrap();
+        drop(db);
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", crate::SCHEMA_VERSION + 1)
+            .unwrap();
+        assert_eq!(PartsDb::format_of(&path).unwrap(), Format::Newer);
+        assert!(PartsDb::open(&path, false).is_err(), "never edited");
         let viewed = PartsDb::open_for_viewing(&path).unwrap();
         assert!(viewed.session.read_only);
-        assert!(
-            parts::find(&viewed.session.doc, "A", "").is_some(),
-            "selectable"
-        );
-        drop(viewed);
-        assert!(
-            PartsDb::needs_upgrade(&path).unwrap(),
-            "viewing changed nothing"
-        );
-        let backup = PartsDb::upgrade(&path).unwrap();
-        assert!(backup.is_file());
-        assert!(!PartsDb::needs_upgrade(&path).unwrap());
-        let mut db = PartsDb::open(&path, false).unwrap();
-        let (_, c) = parts::new_part(&db.session.doc, db.root, "B", "").unwrap();
-        db.session.commit("editable", vec![c]).unwrap();
+        assert!(parts::find(&viewed.session.doc, "A", "").is_some());
     }
 }

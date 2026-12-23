@@ -32,6 +32,8 @@ pub struct DatabaseDialog {
     pub on_server: bool,
     pub file: String,
     pub server: Server,
+    /// The server's databases, once asked for.
+    pub databases: Vec<String>,
     pub message: Option<Result<String, String>>,
 }
 
@@ -170,6 +172,7 @@ impl AppState {
             on_server: self.management_on_server(),
             file: self.settings.text(FILE_SETTING).to_string(),
             server: self.management_server(),
+            databases: Vec::new(),
             message: None,
         }
     }
@@ -210,14 +213,14 @@ pub fn dialog_ui(
     });
     if d.on_server {
         recent_ui(state, ui, i, &mut d.server);
-        crate::sql_server_ui::connection_fields(ui, i, &mut d.server);
+        if let Some(m) =
+            crate::sql_server_ui::connection_fields(ui, i, &mut d.server, &mut d.databases)
+        {
+            d.message = Some(m);
+        }
         ui.horizontal(|ui| {
             if ui.button(i.tr("Test connection")).clicked() {
-                d.message = Some(
-                    d.server
-                        .test()
-                        .map(|()| i.tr("The connection works").to_string()),
-                );
+                d.message = Some(crate::sql_server_ui::test_connection(i, &d.server));
             }
             if ui.button(i.tr("New")).clicked() {
                 // PRJ-016: a new database is the active one at once.

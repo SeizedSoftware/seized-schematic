@@ -1,7 +1,7 @@
 //! Tags (T3.16; spec DEV-007, DEV-008): keywords users attach to objects to find them
 //! again. A tag is any string; an object can have many tags and a tag many objects. Tags
-//! are company data. The objects are symbols, as `library:number`; devices and macros join
-//! them with parts and macros.
+//! are company data. The objects are symbols, as `library:number`, and parts
+//! ([`part_key`]).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 /// The company setting holding the tags (DEV-007: company data).
 pub const SETTING: &str = "company.insert_center.tags";
 
-/// One tag and the symbols it is attached to.
+/// One tag and the objects it is attached to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
     pub name: String,
@@ -18,7 +18,7 @@ pub struct Tag {
     pub created: i64,
     #[serde(default)]
     pub creator: String,
-    /// Symbols as `library:number`.
+    /// The objects by their keys: [`symbol_key`] or [`part_key`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub symbols: BTreeSet<String>,
 }
@@ -48,6 +48,19 @@ pub fn symbol_key(library: &str, number: u32) -> String {
 pub fn parse_symbol_key(key: &str) -> Option<(&str, u32)> {
     let (library, number) = key.rsplit_once(':')?;
     Some((library, number.parse().ok()?))
+}
+
+/// The key of the variant `variant` of part `number`. Its end tells it from a symbol key,
+/// which ends with a digit.
+pub fn part_key(number: &str, variant: &str) -> String {
+    format!("part|{number}|{variant}|")
+}
+
+/// The number and variant of a part key; the number may hold bars.
+pub fn parse_part_key(key: &str) -> Option<(&str, &str)> {
+    key.strip_prefix("part|")?
+        .strip_suffix('|')?
+        .rsplit_once('|')
 }
 
 /// All tags, by name.
@@ -95,8 +108,8 @@ impl Tags {
         self.tags.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
-    /// The names of the tags symbol `key` carries.
-    pub fn of_symbol(&self, key: &str) -> Vec<&str> {
+    /// The names of the tags the object of `key` carries.
+    pub fn of_object(&self, key: &str) -> Vec<&str> {
         self.tags
             .iter()
             .filter(|t| t.symbols.contains(key))
@@ -114,7 +127,7 @@ impl Tags {
         Ok(())
     }
 
-    /// Attaches tag `name` to symbol `key`, making the tag if needed (DEV-007).
+    /// Attaches tag `name` to the object of `key`, making the tag if needed (DEV-007).
     pub fn assign(&mut self, name: &str, key: &str, now: i64, creator: &str) -> Result<(), String> {
         let name = checked_name(name)?;
         if self.get(name).is_none() {
@@ -127,7 +140,7 @@ impl Tags {
         Ok(())
     }
 
-    /// Detaches tag `name` from symbol `key`; with `prune`, a tag left without objects goes
+    /// Detaches tag `name` from the object of `key`; with `prune`, a tag left without objects goes
     /// (DEV-007: in the insert center).
     pub fn unassign(&mut self, name: &str, key: &str, prune: bool) {
         if let Some(t) = self.get_mut(name) {
@@ -249,6 +262,16 @@ mod tests {
     }
 
     #[test]
+    fn part_and_symbol_keys_do_not_read_as_each_other() {
+        for (n, v) in [("SIE.3RT", "1"), ("A|B:7", ""), ("A", ":12")] {
+            let key = part_key(n, v);
+            assert_eq!(parse_part_key(&key), Some((n, v)));
+            assert_eq!(parse_symbol_key(&key), None);
+        }
+        assert_eq!(parse_part_key(&symbol_key("part|A", 1)), None);
+    }
+
+    #[test]
     fn tags_are_assigned_renamed_copied_and_pruned() {
         // DEV-007: many tags per object and objects per tag; a tag left without objects in
         // the insert center goes.
@@ -258,7 +281,7 @@ mod tests {
         t.assign("Motor", &motor, 1, "me").unwrap();
         t.assign("Drive & Co. #1", &motor, 1, "me").unwrap();
         t.assign("Motor", &coil, 1, "me").unwrap();
-        assert_eq!(t.of_symbol(&motor), ["Drive & Co. #1", "Motor"]);
+        assert_eq!(t.of_object(&motor), ["Drive & Co. #1", "Motor"]);
         assert_eq!(t.get("Motor").unwrap().count(), 2);
         assert!(t.assign(" ", &coil, 1, "me").is_err());
         t.unassign("Drive & Co. #1", &motor, true);
