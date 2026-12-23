@@ -1,0 +1,50 @@
+name: Retry
+
+# GitHub cancels a job that waited 15 minutes for a machine, which happens to about half of the
+# macOS jobs. This asks again for such a job (ADR-0312). A job that ran is never repeated: a failing
+# test has to be looked at.
+#
+# It runs with main's copy of this file and checks out nothing, so the code of a pull request never
+# meets the right to start jobs.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt < 10
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: repos/${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          # A deleted branch has no tip.
+          tip=$(gh api "$REPO/git/ref/heads/$BRANCH" --jq .object.sha || true)
+          if [ "$tip" != "$SHA" ]; then
+            echo "$SHA is not the tip of $BRANCH any more."
+            exit 0
+          fi
+          jobs=$(gh api "$REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled") | .id')
+          for job in $jobs; do
+            if gh api "$REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q "not acquired by Runner"; then
+              echo "Job $job got no machine: asking again."
+              gh api -X POST "$REPO/actions/jobs/$job/rerun"
+              # A run takes one such request at a time; its next end brings this back for the others.
+              exit 0
+            fi
+          done
+          echo "No job was left without a machine."
