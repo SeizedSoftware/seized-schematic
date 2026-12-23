@@ -5,6 +5,7 @@
 //! seized-server serve --data DIR [--addr 127.0.0.1:8650] [--cleanup-days 1-99]
 //!                     [--expose create,status,admin] [--mail-on-success] [--mail-on-failure]
 //!                     [--mail-from ADDRESS] [--mail-templates DIR] [--results DIR]...
+//!                     [--callback URL]...
 //! seized-server service install --data DIR [--name NAME] [--user USER] [serve options]
 //! seized-server service uninstall [--name NAME]
 //! seized-server catalog --data DIR --package FILE [--extras FILE]
@@ -22,7 +23,8 @@
 //! `serve` is also the job server (ADR-0199): its workers (`seized-schematic-cli worker`)
 //! connect to it, and finished jobs are removed after the clean-up days (30 by default). Only
 //! below the `--results` folders are job results offered for download and cleaned up
-//! (ADR-0311).
+//! (ADR-0311), and only to the `--callback` addresses does it send a finished job's status
+//! (ADR-0294).
 //!
 //! The server speaks plain HTTP; put a TLS-terminating reverse proxy in front of it whenever it
 //! is reached from other machines.
@@ -37,11 +39,10 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 }
 
 /// Every value of option `name`, which may be given more than once.
-fn values(args: &[String], name: &str) -> Vec<PathBuf> {
+fn values<'a>(args: &'a [String], name: &str) -> impl Iterator<Item = &'a str> {
     args.windows(2)
-        .filter(|w| w[0] == name)
-        .map(|w| PathBuf::from(&w[1]))
-        .collect()
+        .filter(move |w| w[0] == name)
+        .map(|w| w[1].as_str())
 }
 
 /// The address and the options `serve` is given in `args`.
@@ -61,7 +62,10 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
                 .as_deref()
                 .map(std::path::Path::new),
         )?,
-        results: values(args, "--results"),
+        results: values(args, "--results").map(PathBuf::from).collect(),
+        callbacks: values(args, "--callback")
+            .map(seized_server::Origin::parse)
+            .collect::<Result<_, _>>()?,
         ..Default::default()
     };
     Ok((addr, options))
@@ -226,7 +230,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results DIR]...\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results DIR]... [--callback URL]...\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
             );
             std::process::exit(2);
         }

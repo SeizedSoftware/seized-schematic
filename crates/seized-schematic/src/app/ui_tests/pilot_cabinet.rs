@@ -878,13 +878,65 @@ fn mount_and_wire(h: &mut Checked) {
         .iter()
         .partition(|r| placed(&r.source) && placed(&r.target));
     assert_eq!(inside.len(), 12, "{shown:#?}");
-    for r in inside {
-        assert_eq!(r.status, Status::Routed, "{shown:#?}");
-        // No detour is longer than once round the ducts.
-        assert!(
-            r.length.is_some_and(|l| l > 0.0 && l < 2500.0),
-            "{shown:#?}"
-        );
+    // T14.9: worked out by hand on the mounting panel. The ducts' centre lines run at the
+    // heights 800, 520 and 240 and, upright, at 40 from the left, all 30 mm off the panel.
+    // A wire leaves 10 mm above (odd designations) or below (even ones) the middle of its
+    // device, half its depth off the 7.5 mm rail: Q1 at 147, Q2 at 206.5 and K1 at 261.5
+    // from the left, X1 at 142.5 and X2 at 247.5.
+    let upper_to_middle = 800.0 - 520.0;
+    let upper_to_lower = 800.0 - 240.0;
+    // Q1, Q2, X1 and X2 are 90 mm high and K1 80 mm; all stand 85 mm from the centre line
+    // below them, as their top points do from the one above, 95 mm at K1.
+    let expected = [
+        (
+            ("-Q1", "-X1"),
+            [
+                // Top of Q1 to the top of X1, twice, and to its bottom.
+                85.0 + 12.5 + 107.0 + upper_to_middle + 102.5 + 12.5 + 85.0,
+                85.0 + 12.5 + 107.0 + upper_to_middle + 102.5 + 12.5 + 85.0,
+                85.0 + 12.5 + 107.0 + upper_to_lower + 102.5 + 12.5 + 85.0,
+            ],
+        ),
+        // Bottom of Q1 to the top of Q2, 20 mm less deep than the ducts' centre lines.
+        (
+            ("-Q1", "-Q2"),
+            [85.0 + 12.5 + 107.0 + upper_to_middle + 166.5 + 20.0 + 85.0; 3],
+        ),
+        // Top of K1 to the bottom of Q2.
+        (
+            ("-K1", "-Q2"),
+            [95.0 + 17.5 + 221.5 + upper_to_middle + 166.5 + 20.0 + 85.0; 3],
+        ),
+        (
+            ("-K1", "-X2"),
+            [
+                // Bottom of K1 along the middle duct to the top of X2, twice; round the
+                // upright one to its bottom.
+                85.0 + 17.5 + 14.0 + 12.5 + 85.0,
+                85.0 + 17.5 + 14.0 + 12.5 + 85.0,
+                85.0 + 17.5 + 221.5 + upper_to_middle + 207.5 + 12.5 + 85.0,
+            ],
+        ),
+    ];
+    assert!(
+        inside.iter().all(|r| r.status == Status::Routed),
+        "{shown:#?}"
+    );
+    for ((source, target), by_hand) in expected {
+        let mut lengths: Vec<f64> = inside
+            .iter()
+            .filter(|r| r.source == source && r.target == target)
+            .filter_map(|r| r.length)
+            .collect();
+        lengths.sort_by(f64::total_cmp);
+        assert_eq!(lengths.len(), by_hand.len(), "{shown:#?}");
+        // Lengths are whole millimetres.
+        for (routed, by_hand) in lengths.iter().zip(by_hand) {
+            assert!(
+                (routed - by_hand).abs() < 0.501,
+                "{source} > {target}: {routed} instead of {by_hand}: {shown:#?}"
+            );
+        }
     }
     assert!(
         outside.iter().all(|r| r.status == Status::NonRoutable),
