@@ -393,6 +393,78 @@ impl AppState {
         })
     }
 
+    /// `p` on each mounting surface that lies where it was picked, the one picked first
+    /// (P3D-018): where two panels meet, say.
+    pub(crate) fn coinciding_3d(&self, p: &Pick) -> Vec<Pick> {
+        let (Some(s), Some((picked, _))) = (self.session(), p.surface) else {
+            return vec![*p];
+        };
+        let others = self
+            .view3d
+            .picker
+            .bodies
+            .iter()
+            .filter_map(|b| ar::surface_at(&s.doc, b.id, p.at, p.normal))
+            .filter(|o| o.id != picked)
+            .map(|o| {
+                let at = lg::world(&s.doc, o).inverse().apply(p.at);
+                Pick {
+                    item: o.parent,
+                    surface: Some((o.id, (at.x, at.y))),
+                    ..*p
+                }
+            });
+        std::iter::once(*p).chain(others).collect()
+    }
+
+    /// The list of the mounting surfaces at the spot clicked (P3D-018): the arrow keys or a
+    /// click choose one, whose placement the view previews; Enter or a double click takes it.
+    pub(crate) fn coinciding_list_3d(&mut self, ctx: &egui::Context) {
+        if self.tools3d.running.is_none() {
+            self.tools3d.coinciding = None;
+        }
+        let Some(mut list) = self.tools3d.coinciding.take() else {
+            return;
+        };
+        let key = |k| ctx.input_mut(|x| x.consume_key(egui::Modifiers::NONE, k));
+        if key(egui::Key::ArrowDown) {
+            list.chosen = (list.chosen + 1) % list.picks.len();
+        }
+        if key(egui::Key::ArrowUp) {
+            list.chosen = (list.chosen + list.picks.len() - 1) % list.picks.len();
+        }
+        let mut take = key(egui::Key::Enter);
+        egui::Area::new(egui::Id::unique("view3d_coinciding"))
+            .fixed_pos(list.at)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.strong(self.i18n.tr("Several mounting surfaces lie here"));
+                    for (k, p) in list.picks.iter().enumerate() {
+                        let name = self.surface_name_3d(p);
+                        let entry = ui.selectable_label(k == list.chosen, name);
+                        if entry.clicked() {
+                            list.chosen = k;
+                        }
+                        take |= entry.double_clicked();
+                    }
+                });
+            });
+        if take {
+            self.tool3d_pick(list.picks[list.chosen]);
+        } else {
+            self.tools3d.coinciding = Some(list);
+        }
+    }
+
+    /// The item and the mounting surface `p` lies on.
+    fn surface_name_3d(&self, p: &Pick) -> String {
+        let item = p.item.map(|id| self.item_name_3d(id)).unwrap_or_default();
+        let surface = p.surface.and_then(|(id, _)| self.session()?.doc.get(id));
+        let name = surface.map_or("", |o| o.text(lg::NAME_KEY));
+        format!("{item} / {}", self.i18n.tr(name))
+    }
+
     /// The snap grid's increment while it is on (GED-018).
     pub(crate) fn grid_3d(&self) -> Option<f64> {
         use seized_core::view3d_settings as vs;

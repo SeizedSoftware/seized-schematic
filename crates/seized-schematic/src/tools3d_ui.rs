@@ -234,7 +234,7 @@ pub struct Running {
     items: Vec<ObjectId>,
     held: Held,
     /// What the mouse is over.
-    under: Option<Pick>,
+    pub under: Option<Pick>,
 }
 
 #[cfg(test)]
@@ -262,6 +262,8 @@ pub struct Tools3d {
     focus: bool,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
+    /// The list to choose from where several mounting surfaces were clicked (P3D-018).
+    pub coinciding: Option<Coinciding>,
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
     bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
@@ -269,6 +271,15 @@ pub struct Tools3d {
     pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
     measured: Option<(Vec3, Vec3)>,
+}
+
+/// A pick with more than one meaning: on each of the mounting surfaces where it lies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Coinciding {
+    pub picks: Vec<Pick>,
+    pub chosen: usize,
+    /// Where on the screen the list stands.
+    pub at: egui::Pos2,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -814,6 +825,7 @@ impl AppState {
 
     pub fn cancel_tool3d(&mut self) {
         self.tools3d.running = None;
+        self.tools3d.coinciding = None;
         self.tools3d.typed.clear();
     }
 
@@ -886,6 +898,7 @@ impl AppState {
     /// A click while a command runs: its next pick, with Ctrl the first of two points whose
     /// middle it is.
     pub(crate) fn tool3d_click(&mut self, c: &Click) {
+        self.tools3d.coinciding = None;
         let Some(mut r) = self.tools3d.running.take() else {
             return;
         };
@@ -894,8 +907,22 @@ impl AppState {
             Some(p) => {
                 let p = self.offset_3d(&r, p);
                 r.half = None;
+                // Only while the command or the user has not settled the surface.
+                let settled = self.limits_3d(&r).surface.or(self.view3d.active_surface);
+                let picks = match settled {
+                    None => self.coinciding_3d(&p),
+                    Some(_) => vec![p],
+                };
                 self.tools3d.running = Some(r);
-                self.tool3d_pick(p);
+                if picks.len() > 1 {
+                    self.tools3d.coinciding = Some(Coinciding {
+                        picks,
+                        chosen: 0,
+                        at: c.screen,
+                    });
+                } else {
+                    self.tool3d_pick(p);
+                }
                 return;
             }
             None => self.status = self.i18n.tr("There is nothing to pick here").to_string(),
@@ -1717,6 +1744,8 @@ impl AppState {
         if self.tools3d.running.is_some()
             && !typing
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
+            // The list closes first, the command goes on.
+            && self.tools3d.coinciding.take().is_none()
         {
             self.cancel_tool3d();
         }
@@ -1744,6 +1773,9 @@ impl AppState {
             if let Some(c) = at {
                 r.under = self.under_mouse(&r, &c).map(|p| self.offset_3d(&r, p));
             }
+            let listed = self.tools3d.coinciding.as_ref();
+            let listed = listed.map(|l| l.picks[l.chosen]);
+            r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             let under = r.under;
             if let Some((surface, _)) = under.and_then(|p| p.surface)
@@ -1756,7 +1788,10 @@ impl AppState {
                 Held::Dragged => dragged.is_none_or(|d| d.done),
                 Held::Dropped => ui.input(|i| i.pointer.any_released()),
             };
-            marks.extend(self.preview_3d(&r, under.filter(|_| at.is_some()).as_ref()));
+            marks.extend(self.preview_3d(
+                &r,
+                under.filter(|_| at.is_some() || listed.is_some()).as_ref(),
+            ));
             self.tools3d.running = Some(r);
             if ended {
                 match under {
@@ -2047,6 +2082,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let resp = state.view3d.ui(ui, &state.settings, &i);
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
+    state.coinciding_list_3d(ui.ctx());
     context_menu(state, &resp, &i);
 }
 

@@ -92,6 +92,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 * Ctrl and two clicks give the point half way between them.
 * A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
 * {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle.
+* Where several mounting surfaces lie on the same spot, a list opens. Choose one with the arrow keys or a click, the view shows where the part goes, and press Enter or double-click.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
 
 **Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. A double click on an item brings it into sight. With the right mouse button, **List with preselection** lists the selected items alone, and **Edit in table** opens their properties in a table. Locked areas and cut-outs stand under the mounting surface they are on, where you can delete them. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.

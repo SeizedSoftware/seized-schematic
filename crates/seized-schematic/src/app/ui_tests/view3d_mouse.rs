@@ -889,3 +889,50 @@ fn a_locked_area_shows_where_nothing_may_be_placed() {
     h.run_steps(3);
     assert_eq!(filled(&h), 1);
 }
+
+#[test]
+fn where_two_panels_meet_a_list_asks_for_the_surface() {
+    // P3D-018.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, left) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    s.place_free_panel_at(space, v3(600.0, 0.0, 0.0), (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(4);
+    look(&mut h, Viewpoint::Top);
+    let right = surface(&h, "MP2");
+    let start = |h: &Checked| {
+        let r = h.state().state.tools3d.running.as_ref().unwrap();
+        r.picks.first().and_then(|p| p.surface).map(|s| s.0)
+    };
+    command(&mut h, "Place", "Mounting rail");
+    click_on(&mut h, left, (600.0, 200.0));
+    assert_eq!(start(&h), None);
+    let list = h.state().state.tools3d.coinciding.clone().expect("a list");
+    let on: Vec<_> = list.picks.iter().map(|p| p.surface.unwrap().0).collect();
+    assert!(on.len() == 2 && on.contains(&left) && on.contains(&right));
+    assert!(
+        h.query_by_label("Several mounting surfaces lie here")
+            .is_some()
+    );
+    // Escape closes the list and the command goes on.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().state.tools3d.coinciding.is_none());
+    click_on(&mut h, left, (600.0, 200.0));
+    let first = h.state().state.tools3d.coinciding.clone().unwrap().picks[0];
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    let under = h.state().state.tools3d.running.as_ref().unwrap().under;
+    assert_ne!(under.unwrap().surface, first.surface, "the preview follows");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let other = on.iter().find(|s| **s != first.surface.unwrap().0);
+    assert_eq!(start(&h).as_ref(), other);
+    // Where only one lies there is no question.
+    h.state_mut().state.cancel_tool3d();
+    command(&mut h, "Place", "Mounting rail");
+    click_on(&mut h, left, (200.0, 200.0));
+    assert_eq!(start(&h), Some(left));
+}
