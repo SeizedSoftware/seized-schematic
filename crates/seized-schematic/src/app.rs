@@ -2897,6 +2897,7 @@ mod ui_tests {
     mod manual;
     mod pilot_cabinet;
     mod property_model;
+    mod sequence;
 
     #[test]
     fn the_production_client_covers_the_window_and_leaves() {

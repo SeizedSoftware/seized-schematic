@@ -190,6 +190,7 @@ impl PropertyRegistry {
             r.mirror_topology();
             r.define_segments();
             r.define_panel_layout();
+            r.define_sequence();
             r.define_multi_line();
             r.define_trades();
             r.define_harness();
@@ -3551,6 +3552,34 @@ impl PropertyRegistry {
                 PropertyDef::new(key, name, t).internal(),
             );
         }
+    }
+
+    /// ADR-0116, ADR-0257: what operational sequence sheets store: the function a functional
+    /// placement shows, a GRAFCET element's kind, variant and links, and what a line between
+    /// elements links.
+    fn define_sequence(&mut self) {
+        use crate::grafcet as g;
+        let internal =
+            |key: &str, name: &str| PropertyDef::new(key, name, ValueType::Text).internal();
+        self.define(
+            crate::function::CLASS,
+            internal(crate::sequence::SOURCE_KEY, "Function shown"),
+        );
+        self.define(
+            class::GRAPHICAL_ELEMENT,
+            internal(g::LINK_KEY, "GRAFCET link"),
+        );
+        for (key, name) in [
+            (g::KIND_KEY, "GRAFCET element"),
+            (g::VARIANT_KEY, "GRAFCET variant"),
+            (g::STEP_KEY, "GRAFCET step"),
+        ] {
+            self.define(class::GROUP, internal(key, name));
+        }
+        self.define(
+            class::GROUP,
+            internal(g::FOLLOWS_KEY, "GRAFCET predecessor").slots(Slots::Open),
+        );
     }
 
     /// ADR-0113: a segment definition's own data, beside the catalogue's.

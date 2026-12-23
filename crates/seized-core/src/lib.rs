@@ -242,6 +242,7 @@ pub mod logic3d;
 pub mod machining;
 pub mod macro3d;
 pub mod macro_box;
+pub mod macro_graphic;
 pub mod macro_placement;
 pub mod macros;
 pub mod mail;

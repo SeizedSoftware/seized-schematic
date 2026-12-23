@@ -152,13 +152,18 @@ pub enum Tool {
     /// Net definition points on lines, one per click (CON-047, ADR-0112).
     PlaceNetPoint,
     /// Function `function` placed functionally, one per click (GED-089, ADR-0116).
-    PlaceFunctional { function: ObjectId },
-    /// GRAFCET elements, one per click (GED-089): a click below an element hangs the new
-    /// one under it; Tab steps through the step variants.
-    PlaceGrafcet {
-        element: seized_core::grafcet::Element,
-        variant: seized_core::grafcet::Variant,
-        with_transition: bool,
+    PlaceFunctional {
+        function: ObjectId,
+        graphic: Option<crate::sequence_ui::FunctionalGraphic>,
+    },
+    /// GRAFCET elements and branches, one per click (GED-089): a click below an element
+    /// hangs the new one under it; Tab steps through the variants.
+    PlaceGrafcet(crate::sequence_ui::GrafcetPlace),
+    /// The signs of a functional diagram's process, one per click (GED-089); Tab steps
+    /// through the variants.
+    PlaceSign {
+        sign: seized_core::sequence::Sign,
+        variant: usize,
     },
     /// Piping definition points on lines, one per click (PRE-046, ADR-0114): for piping
     /// planning object `object` when given.
@@ -536,11 +541,8 @@ impl Tool {
             Tool::TrackPotential { signal: true } => "Signal tracking",
             Tool::PlaceNetPoint => "Net definition point",
             Tool::PlaceFunctional { .. } => "Place functional",
-            Tool::PlaceGrafcet {
-                with_transition: true,
-                ..
-            } => "Step with transition",
-            Tool::PlaceGrafcet { element, .. } => element.label(),
+            Tool::PlaceGrafcet(place) => place.label(),
+            Tool::PlaceSign { sign, .. } => seized_core::format::Choice::name(*sign),
             Tool::PlacePipingPoint { .. } => "Piping definition point",
             Tool::EditPipingRoute { .. } => "Edit piping route",
             Tool::ConnectionObjectLine { cable: false, .. } => "Piping planning object",
@@ -643,9 +645,8 @@ impl Tool {
             Tool::PlaceFunctional { .. } => {
                 "Click the top left of a table row to place the function's property texts"
             }
-            Tool::PlaceGrafcet { .. } => {
-                "Click below an element to hang the new one under it; Tab: next variant"
-            }
+            Tool::PlaceGrafcet(place) => place.prompt(),
+            Tool::PlaceSign { .. } => "Click where the sign goes; Tab: next variant",
             Tool::PlacePipingPoint { .. } => "Click a line of the piping",
             Tool::EditPipingRoute { .. } => "Click a line to take it out of the piping, or back in",
             Tool::ConnectionObjectLine { points, .. } if points.is_empty() => {
@@ -781,7 +782,8 @@ impl Tool {
             | Tool::TrackPotential { .. }
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
-            | Tool::PlaceGrafcet { .. }
+            | Tool::PlaceGrafcet(_)
+            | Tool::PlaceSign { .. }
             | Tool::PlacePipingPoint { .. }
             | Tool::EditPipingRoute { .. }
             | Tool::ConnectionObjectLine { .. }
@@ -828,9 +830,13 @@ impl Tool {
             | Tool::TrackPotential { .. }
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
-            | Tool::PlaceGrafcet { .. }
+            | Tool::PlaceSign { .. }
             | Tool::PlacePipingPoint { .. }
             | Tool::EditPipingRoute { .. } => false,
+            Tool::PlaceGrafcet(crate::sequence_ui::GrafcetPlace::Convergence(from)) => {
+                !from.is_empty()
+            }
+            Tool::PlaceGrafcet(_) => false,
             Tool::ConnectionObjectLine { points, .. } => !points.is_empty(),
             Tool::PlaceDiagonal { first, .. } => first.is_some(),
             Tool::SelectArea { first } | Tool::ZoomWindow { first } => first.is_some(),
@@ -956,18 +962,8 @@ impl Tool {
             },
             Tool::TrackPotential { signal } => Tool::TrackPotential { signal: *signal },
             Tool::PlaceNetPoint => Tool::PlaceNetPoint,
-            Tool::PlaceFunctional { function } => Tool::PlaceFunctional {
-                function: *function,
-            },
-            Tool::PlaceGrafcet {
-                element,
-                variant,
-                with_transition,
-            } => Tool::PlaceGrafcet {
-                element: *element,
-                variant: *variant,
-                with_transition: *with_transition,
-            },
+            Tool::PlaceFunctional { .. } | Tool::PlaceSign { .. } => self.clone(),
+            Tool::PlaceGrafcet(place) => Tool::PlaceGrafcet(place.fresh()),
             Tool::PlacePipingPoint { object } => Tool::PlacePipingPoint { object: *object },
             Tool::EditPipingRoute { pdp } => Tool::EditPipingRoute { pdp: *pdp },
             Tool::ConnectionObjectLine { cable, .. } => Tool::ConnectionObjectLine {
@@ -1104,7 +1100,10 @@ impl Tool {
                 AppState::qr_square(*a, cursor).into_iter().collect()
             }
             // `subject` is the text's outline about the origin.
-            Tool::PlaceText { .. } => moved(Transform::translate(cursor)),
+            Tool::PlaceText { .. }
+            | Tool::PlaceFunctional { .. }
+            | Tool::PlaceGrafcet(_)
+            | Tool::PlaceSign { .. } => moved(Transform::translate(cursor)),
             Tool::PlaceSymbol { first, .. } => {
                 let mut v: Vec<Shape> = moved(Transform::translate(cursor));
                 if let Some(a) = first {
@@ -1199,7 +1198,8 @@ impl Tool {
             | Tool::TrackPotential { .. }
             | Tool::PlaceNetPoint
             | Tool::PlaceFunctional { .. }
-            | Tool::PlaceGrafcet { .. }
+            | Tool::PlaceGrafcet(_)
+            | Tool::PlaceSign { .. }
             | Tool::PlacePipingPoint { .. }
             | Tool::EditPipingRoute { .. }
             | Tool::ConnectionObjectLine { .. }
@@ -1636,7 +1636,7 @@ impl AppState {
         if let Some(done) = self.connection_symbol_pick(page, p, tol) {
             return done;
         }
-        if let Some(done) = self.sequence_pick(page, p) {
+        if let Some(done) = self.sequence_pick(page, p, tol) {
             return done;
         }
         // FUN-016, FUN-027: the device of the component under the click takes the part;
@@ -2003,6 +2003,9 @@ impl AppState {
                 .and_then(|s| seized_core::component::symbol(&s.doc, library, *number))
                 .and_then(|s| s.variants.get(variant).map(|v| v.shapes.clone()))
                 .unwrap_or_default(),
+            Tool::PlaceFunctional { .. } | Tool::PlaceGrafcet(_) | Tool::PlaceSign { .. } => {
+                self.sequence_outline()
+            }
             _ => Vec::new(),
         }
     }

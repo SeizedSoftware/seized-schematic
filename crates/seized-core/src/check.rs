@@ -2662,8 +2662,11 @@ mod tests {
         )
         .unwrap();
         let place = crate::sequence::Placement {
-            kind: crate::sequence::Kind::TextBased,
-            variant: 'A',
+            symbol: crate::component::SymbolRef {
+                library: crate::sequence::LIBRARY.into(),
+                number: crate::sequence::TEXT_BASED,
+                variant: crate::symbol::VariantName::A,
+            },
             symbol_graphic: false,
             target: (0.0, 0.0),
             position: seized_geom::pt(0.0, 0.0),
@@ -2675,6 +2678,7 @@ mod tests {
                 k1,
                 seized_geom::pt(20.0, y),
                 &place,
+                None,
             )
             .unwrap();
             p.s.commit("functional", c).unwrap();
