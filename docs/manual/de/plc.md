@@ -67,15 +67,19 @@ Eine Übersichtsseite kann dieselbe Karte mit allen Kanälen zeigen. Die Anschl�
 ### Daten mit dem SPS-Programm austauschen
 
 * {cmd:data.plc_export} schreibt ein Konfigurationsprojekt als AutomationML. Fehler der SPS-Prüfung halten die Ausgabe an, führen Sie deshalb zuerst die [Prüfung](reports.md#check) aus.
-* {cmd:data.plc_import} liest eine solche Datei. Neue Karten erscheinen unplatziert; fehlende Artikel werden aufgelistet.
+* {cmd:data.plc_import} liest eine solche Datei. Neue Karten erscheinen unplatziert. **Artikel vor dem Import prüfen** listet fehlende Artikel auf und importiert nichts.
+* **"SPS-Schaltplan generieren" starten** öffnet die [Generierung](#generate) für die importierten Karten.
+* Ein Wert, den die Datei leer lässt, überschreibt Ihren nie. Was die Datei nicht mehr enthält, wird zum Löschen markiert, und die Prüfung listet es auf.
+* Eine neue Karte ohne Betriebsmittelkennzeichen in der Datei bekommt eines mit Fragezeichen, etwa `?A1`.
 
 <a id="generate"></a>
 ### Seiten aus SPS-Daten erzeugen
 
 1. Wählen Sie die Karten im [Navigator](glossary.md#navigator) und dann {cmd:data.plc_generate_schematic}.
-2. Wählen Sie, was erzeugt wird: einpolig, allpolig, Übersichten oder Übersichten der Baugruppenträger, und die Startseiten.
+2. Wählen Sie, was erzeugt wird: einpolig, allpolig, Übersichten oder Übersichten der Baugruppenträger, und die Startseiten. Die Schaltfläche neben einer Startseite öffnet ihren vollständigen Namen mit den Strukturkennzeichen.
 3. Die Tabelle zeigt die Makrodatei jeder Karte. Sie kommt vom Artikel. Der Status sagt, was fehlt.
-4. **Seiten berechnen** zeigt, wie viele Seiten entstehen, dann **Erzeugen**.
+4. Wählen Sie eine Karte, um die Verdrahtungsmakros ihrer Anschlüsse festzulegen. Bereits platzierte werden gefunden. **Eigenschaften (global)** bearbeitet die Karte und kehrt zur Tabelle zurück.
+5. **Seiten berechnen** zeigt, wie viele Seiten entstehen, dann **Erzeugen**.
 
 ## Referenz
 

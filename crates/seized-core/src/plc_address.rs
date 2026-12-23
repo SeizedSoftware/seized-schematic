@@ -1110,46 +1110,32 @@ pub fn range_issues(
 ) -> Vec<crate::check::Issue> {
     use crate::check::{Issue, numbers as n};
     let mut out = Vec::new();
-    // Per card and direction: (CPU, start, end).
-    let range = |b: &Object, input: bool| -> Option<(u64, u64)> {
-        let (len, start) = if input {
-            (
-                bits(b, plc::LENGTH_INPUTS_KEY),
-                b.text(plc::START_ADDRESS_KEY),
-            )
-        } else {
-            let second = b.text(plc::START_ADDRESS_2_KEY);
-            let first = b.text(plc::START_ADDRESS_KEY);
-            let has_inputs = bits(b, plc::LENGTH_INPUTS_KEY) > 0;
-            (
-                bits(b, plc::LENGTH_OUTPUTS_KEY),
-                if has_inputs && !second.is_empty() {
-                    second
-                } else {
-                    first
-                },
-            )
-        };
-        let start: u64 = start.trim().parse().ok()?;
-        (len > 0).then(|| (start, start + len.div_ceil(8)))
-    };
-    let mut cards: Vec<&Object> = Vec::new();
-    for o in doc.of_class(function::CLASS) {
-        if plc::is_box(o) && plc::card(doc, o, c).is_some_and(|b| b.id == o.id) {
-            cards.push(o);
-        }
-    }
+    let cards: Vec<(&Object, Option<String>, Vec<plc::AddressRange>)> = plc::cards(doc, c)
+        .into_values()
+        .map(|b| (b, plc::cpu(doc, b, c), plc::address_ranges(b)))
+        .collect();
     let name = |b: &Object| crate::device_tag::shown(doc, b, c);
-    for (k, a) in cards.iter().enumerate() {
-        for b in &cards[k + 1..] {
-            if plc::cpu(doc, a, c) != plc::cpu(doc, b, c) {
+    for (k, (a, cpu_a, ranges_a)) in cards.iter().enumerate() {
+        for (b, cpu_b, ranges_b) in &cards[k..] {
+            if cpu_a != cpu_b {
                 continue;
             }
+            // Within one card only its subdevices can be in each other's way (PLC-023): the
+            // card's own range may well span theirs.
+            let apart = |x: &plc::AddressRange, y: &plc::AddressRange| {
+                a.id != b.id || (x.subdevice > 0 && y.subdevice > x.subdevice)
+            };
             for input in [true, false] {
-                if let (Some((s1, e1)), Some((s2, e2))) = (range(a, input), range(b, input))
-                    && s1 < e2
-                    && s2 < e1
-                {
+                let overlap = ranges_a.iter().any(|x| {
+                    ranges_b.iter().any(|y| {
+                        x.input == input
+                            && y.input == input
+                            && apart(x, y)
+                            && x.start < y.end
+                            && y.start < x.end
+                    })
+                });
+                if overlap {
                     out.push(Issue::new(
                         b.id,
                         if input {
@@ -1174,7 +1160,14 @@ pub fn range_issues(
         if a.is_empty() || excluded(o) {
             continue;
         }
-        let Some((lo, hi)) = range(card, io.is_input()) else {
+        // PLC-023: a point of a subdevice with a start address of its own counts from there.
+        let subdevice =
+            plc::subdevice_start(card, o, !io.is_input()).map_or(0, |_| plc::subdevice_index(o));
+        let ranges = plc::address_ranges(card);
+        let Some(range) = ranges
+            .iter()
+            .find(|r| r.input == io.is_input() && r.subdevice == subdevice)
+        else {
             continue;
         };
         let cpu = plc::cpu(doc, o, c).and_then(|n| cpu_box(doc, &n));
@@ -1187,7 +1180,7 @@ pub fn range_issues(
             continue;
         };
         if let Some(v) = format.read(&row.code, a)
-            && (v[k] < lo || v[k] >= hi)
+            && !(range.start..range.end).contains(&v[k])
         {
             out.push(Issue::new(
                 o.id,

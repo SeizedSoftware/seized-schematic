@@ -1,0 +1,112 @@
+  <InterfaceClassLib Name="AutomationMLInterfaceClassLib">
+    <Description>Standard Automation Markup Language Interface Class Library</Description>
+    <Version>2.2.0</Version>
+    <InterfaceClass Name="AutomationMLBaseInterface">
+      <InterfaceClass Name="ExternalDataConnector" RefBaseClassPath="AutomationMLBaseInterface">
+        <Attribute Name="refURI" AttributeDataType="xs:anyURI"/>
+        <InterfaceClass Name="PLCopenXMLInterface" RefBaseClassPath="ExternalDataConnector">
+          <InterfaceClass Name="VariableInterface" RefBaseClassPath="PLCopenXMLInterface"/>
+        </InterfaceClass>
+      </InterfaceClass>
+      <InterfaceClass Name="Communication" RefBaseClassPath="AutomationMLBaseInterface">
+        <InterfaceClass Name="SignalInterface" RefBaseClassPath="Communication"/>
+      </InterfaceClass>
+    </InterfaceClass>
+  </InterfaceClassLib>
+  <InterfaceClassLib Name="CommunicationInterfaceClassLib">
+    <InterfaceClass Name="LogicalEndPoint" RefBaseClassPath="AutomationMLInterfaceClassLib/AutomationMLBaseInterface"/>
+    <InterfaceClass Name="PhysicalEndPoint" RefBaseClassPath="AutomationMLInterfaceClassLib/AutomationMLBaseInterface"/>
+  </InterfaceClassLib>
+  <InterfaceClassLib Name="AutomationProjectConfigurationInterfaceClassLib">
+    <InterfaceClass Name="Tag" RefBaseClassPath="AutomationMLInterfaceClassLib/AutomationMLBaseInterface/ExternalDataConnector/PLCopenXMLInterface/VariableInterface">
+      <Attribute Name="DataType" AttributeDataType="xs:string"/>
+      <Attribute Name="IoType" AttributeDataType="xs:string"/>
+      <Attribute Name="LogicalAddress" AttributeDataType="xs:string"/>
+      <Attribute Name="Comment" AttributeDataType="xs:string"/>
+    </InterfaceClass>
+    <InterfaceClass Name="Channel" RefBaseClassPath="AutomationMLInterfaceClassLib/AutomationMLBaseInterface/Communication/SignalInterface">
+      <Attribute Name="Type" AttributeDataType="xs:string"/>
+      <Attribute Name="IoType" AttributeDataType="xs:string"/>
+      <Attribute Name="Number" AttributeDataType="xs:int"/>
+      <Attribute Name="Length" AttributeDataType="xs:int"/>
+    </InterfaceClass>
+    <InterfaceClass Name="CommunicationPortInterface" RefBaseClassPath="CommunicationInterfaceClassLib/PhysicalEndPoint"/>
+    <InterfaceClass Name="ModuleAssignment" RefBaseClassPath="CommunicationInterfaceClassLib/LogicalEndPoint"/>
+  </InterfaceClassLib>
+  <RoleClassLib Name="AutomationMLBaseRoleClassLib">
+    <Description>Automation Markup Language base role class library</Description>
+    <Version>2.2.0</Version>
+    <RoleClass Name="AutomationMLBaseRole">
+      <RoleClass Name="Resource" RefBaseClassPath="AutomationMLBaseRole"/>
+      <RoleClass Name="Structure" RefBaseClassPath="AutomationMLBaseRole"/>
+    </RoleClass>
+  </RoleClassLib>
+  <RoleClassLib Name="CommunicationRoleClassLib">
+    <RoleClass Name="PhysicalDevice" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole">
+      <RoleClass Name="VariableList" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole"/>
+    </RoleClass>
+    <RoleClass Name="LogicalDevice" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole"/>
+    <RoleClass Name="LogicalNetwork" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole"/>
+  </RoleClassLib>
+  <RoleClassLib Name="AutomationProjectConfigurationRoleClassLib">
+    <RoleClass Name="AutomationProject" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole/Structure"/>
+    <RoleClass Name="Subnet" RefBaseClassPath="CommunicationRoleClassLib/LogicalNetwork">
+      <Attribute Name="Type" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="Device" RefBaseClassPath="CommunicationRoleClassLib/PhysicalDevice">
+      <Attribute Name="TypeIdentifier" AttributeDataType="xs:string">
+        <Attribute Name="TemplateIdentifier" AttributeDataType="xs:string"/>
+      </Attribute>
+      <Attribute Name="Comment" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="DeviceItem" RefBaseClassPath="CommunicationRoleClassLib/PhysicalDevice">
+      <Attribute Name="TypeName" AttributeDataType="xs:string"/>
+      <Attribute Name="DeviceItemType" AttributeDataType="xs:string"/>
+      <Attribute Name="PositionNumber" AttributeDataType="xs:int"/>
+      <Attribute Name="BuiltIn" AttributeDataType="xs:boolean"/>
+      <Attribute Name="TypeIdentifier" AttributeDataType="xs:string">
+        <Attribute Name="TemplateIdentifier" AttributeDataType="xs:string"/>
+      </Attribute>
+      <Attribute Name="Comment" AttributeDataType="xs:string"/>
+      <Attribute Name="Manufacturer" AttributeDataType="xs:string"/>
+      <Attribute Name="CustomAttributes">
+        <RefSemantic CorrespondingAttributePath="ListType"/>
+      </Attribute>
+      <Attribute Name="Address">
+        <RefSemantic CorrespondingAttributePath="OrderedListType"/>
+      </Attribute>
+      <Attribute Name="PlantDesignation IEC" AttributeDataType="xs:string"/>
+      <Attribute Name="LocationIdentifier IEC" AttributeDataType="xs:string"/>
+      <Attribute Name="ProductDesignation IEC" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="TagTable" RefBaseClassPath="CommunicationRoleClassLib/PhysicalDevice/VariableList">
+      <Attribute Name="AssignToDefault" AttributeDataType="xs:boolean"/>
+    </RoleClass>
+    <RoleClass Name="ComplexTag" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole">
+      <Attribute Name="DataType" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="Node" RefBaseClassPath="CommunicationRoleClassLib/LogicalDevice">
+      <Attribute Name="Type" AttributeDataType="xs:string"/>
+      <Attribute Name="NetworkAddress" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="CommunicationInterface" RefBaseClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem">
+      <Attribute Name="BuiltIn" AttributeDataType="xs:boolean"/>
+      <Attribute Name="Label" AttributeDataType="xs:string"/>
+      <Attribute Name="Type" AttributeDataType="xs:string"/>
+    </RoleClass>
+    <RoleClass Name="IoSystem" RefBaseClassPath="CommunicationRoleClassLib/LogicalDevice">
+      <Attribute Name="Number" AttributeDataType="xs:int"/>
+    </RoleClass>
+    <RoleClass Name="CommunicationPort" RefBaseClassPath="AutomationProjectConfigurationRoleClassLib/DeviceItem">
+      <Attribute Name="BuiltIn" AttributeDataType="xs:boolean"/>
+      <Attribute Name="Label" AttributeDataType="xs:string"/>
+    </RoleClass>
+  </RoleClassLib>
+  <RoleClassLib Name="AutomationProjectConfigurationEthernetRoleClassLib">
+    <RoleClass Name="DeviceItemProfiSafe" RefBaseClassPath="AutomationMLBaseRoleClassLib/AutomationMLBaseRole">
+      <Attribute Name="Failsafe_FSourceAddress" AttributeDataType="xs:string"/>
+      <Attribute Name="Failsafe_FDestinationAddress" AttributeDataType="xs:string"/>
+      <Attribute Name="Failsafe_LowerBoundForFDestinationAddresses" AttributeDataType="xs:string"/>
+      <Attribute Name="Failsafe_UpperBoundForFDestinationAddresses" AttributeDataType="xs:string"/>
+    </RoleClass>
+  </RoleClassLib>
