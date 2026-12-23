@@ -62,6 +62,8 @@ pub struct LibraryWindow {
     /// Renaming the selected category: the name typed.
     pub rename: Option<String>,
     pub message: Option<String>,
+    /// Out of the way while the 3D view shows a part it opened; back when that ends.
+    pub behind: bool,
     /// The library view's tab, shown while no part's is.
     pub page: crate::harness_library_window_ui::Page,
     /// The parts open in tabs, and the one shown (HPRT-001: the type-specific editor).
@@ -116,6 +118,7 @@ pub struct LibraryWindow {
 impl Default for LibraryWindow {
     fn default() -> Self {
         LibraryWindow {
+            behind: false,
             category: None,
             new_category: None,
             rename: None,
@@ -853,6 +856,15 @@ pub fn part_view(
                 w.part_tab = tab;
             }
         }
+        // The windows the type has (HPRT-001, HLIB-040, HLIB-057), from every tab.
+        let sec = hp::sections(t);
+        ui.separator();
+        if sec.window_3d != hp::Avail::None && ui.button(i.tr("3D window")).clicked() {
+            *ask = Some(Box::new(move |s: &mut AppState| s.open_part_window3d(part)));
+        }
+        if sec.window_2d != hp::Avail::None && ui.button(i.tr("2D windows")).clicked() {
+            *ask = Some(Box::new(move |s: &mut AppState| s.open_part_window2d(part)));
+        }
     });
     ui.separator();
     match w.part_tab {
@@ -1335,19 +1347,6 @@ fn part_editor(
         "{} – {}",
         seized_core::parts::Part(o).label(),
         i.tr(t.label())
-    ));
-    // The windows the type has (HPRT-001); the windows themselves come with T10.21 and T10.24.
-    let avail = |a: hp::Avail| match a {
-        hp::Avail::None => i.tr("none"),
-        hp::Avail::Optional => i.tr("optional"),
-        hp::Avail::Required => i.tr("always"),
-    };
-    ui.label(format!(
-        "{} {} · {} {}",
-        i.tr("3D window:"),
-        avail(sec.window_3d),
-        i.tr("2D window:"),
-        avail(sec.window_2d)
     ));
     let field = |ui: &mut egui::Ui, w: &mut LibraryWindow, label: &str, key: &str| -> Option<Ask> {
         ui.label(i.tr(label));
@@ -2137,7 +2136,9 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Show the harness library editor's library window",
         ),
         |s: &mut AppState, _| {
-            s.harness_window.get_or_insert_with(LibraryWindow::default);
+            s.harness_window
+                .get_or_insert_with(LibraryWindow::default)
+                .behind = false;
             Ok(())
         },
     );

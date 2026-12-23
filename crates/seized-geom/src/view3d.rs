@@ -347,6 +347,29 @@ impl Camera {
             (self.view.elevation + dy * ORBIT_DEGREES_PER_PIXEL).clamp(-90.0, 90.0);
     }
 
+    /// [`Camera::orbit`] about `pivot` instead of the target: it stays where it is on the
+    /// screen (HLIB-041: an object under the pointer).
+    pub fn orbit_about(&mut self, pivot: Vec3, dx: f64, dy: f64) {
+        let (x, y) = self.to_screen(pivot);
+        self.orbit(dx, dy);
+        let (right, up, _) = basis(self.view);
+        let (nx, ny) = self.to_screen(pivot);
+        self.target = self.target + right * ((nx - x) * self.scale) - up * ((ny - y) * self.scale);
+    }
+
+    /// The screen rectangle between `a` and `b` (pixels from the centre) fills a viewport of
+    /// `size` pixels (Zoom to area).
+    pub fn zoom_area(&mut self, a: (f64, f64), b: (f64, f64), size: (f64, f64)) {
+        let (w, h) = ((b.0 - a.0).abs(), (b.1 - a.1).abs());
+        if w < 1.0 || h < 1.0 {
+            return;
+        }
+        let (right, up, _) = basis(self.view);
+        let c = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        self.target = self.target + right * (c.0 * self.scale) - up * (c.1 * self.scale);
+        self.scale = (self.scale * (w / size.0.max(1.0)).max(h / size.1.max(1.0))).max(1e-4);
+    }
+
     /// Pans by a drag of `(dx, dy)` pixels: the scene follows the cursor.
     pub fn pan(&mut self, dx: f64, dy: f64) {
         let (right, up, _) = basis(self.view);
@@ -1003,5 +1026,28 @@ mod tests {
             m.triangles.len()
         );
         assert!(m.clipped(v3(1.0, 0.0, 0.0), -1.0).triangles.is_empty());
+    }
+
+    #[test]
+    fn orbiting_about_a_point_keeps_it_in_place_and_an_area_fills_the_view() {
+        let mut c = Camera::default();
+        let p = v3(40.0, -20.0, 10.0);
+        let was = c.to_screen(p);
+        c.orbit_about(p, 35.0, -12.0);
+        let now = c.to_screen(p);
+        assert!((was.0 - now.0).abs() < 1e-9 && (was.1 - now.1).abs() < 1e-9);
+        assert!(c.target != Vec3::default());
+        let mut c = Camera::default();
+        let (a, _) = c.ray((100.0, 50.0), 0.0);
+        c.zoom_area((100.0, 50.0), (200.0, 100.0), (800.0, 400.0));
+        // The area's corner is the view's corner now.
+        let at = c.to_screen(a);
+        assert!(
+            (at.0 + 400.0).abs() < 1e-6 && (at.1 + 200.0).abs() < 1e-6,
+            "{at:?}"
+        );
+        let before = c;
+        c.zoom_area((0.0, 0.0), (0.0, 0.0), (800.0, 400.0));
+        assert_eq!(c, before);
     }
 }

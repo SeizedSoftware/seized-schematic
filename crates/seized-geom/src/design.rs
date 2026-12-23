@@ -109,6 +109,44 @@ impl Constraint {
     }
 }
 
+const fn through_origin(x: f64, y: f64, z: f64) -> Constraint {
+    Constraint::Plane {
+        origin: v3(0.0, 0.0, 0.0),
+        normal: v3(x, y, z),
+    }
+}
+
+/// The reference planes through the origin (HLIB-043, HLIB-044: planes to place in and
+/// targets to align with).
+pub const REFERENCE_PLANES: [(&str, Constraint); 3] = [
+    ("XY plane", through_origin(0.0, 0.0, 1.0)),
+    ("XZ plane", through_origin(0.0, -1.0, 0.0)),
+    ("YZ plane", through_origin(1.0, 0.0, 0.0)),
+];
+
+/// The point `distance` from `from` towards `to` (the distance input mode: the length is
+/// typed, the mouse gives the direction); none without a direction.
+pub fn at_distance(from: Vec3, to: Vec3, distance: f64) -> Option<Vec3> {
+    let d = to - from;
+    (d.length() > EPS).then(|| from + d.normalized() * distance)
+}
+
+/// The angle in degrees, over 0 to 360, by which `axis` turns the half plane holding `from`
+/// onto the one holding `to`; none when either lies on the axis.
+pub fn angle_about(axis: (Vec3, Vec3), from: Vec3, to: Vec3) -> Option<f64> {
+    let z = (axis.1 - axis.0).normalized();
+    let flat = |p: Vec3| {
+        let v = p - axis.0;
+        v - z * v.dot(z)
+    };
+    let (a, b) = (flat(from), flat(to));
+    if a.length() < EPS || b.length() < EPS {
+        return None;
+    }
+    let deg = a.cross(b).dot(z).atan2(a.dot(b)).to_degrees();
+    Some(if deg <= 0.0 { deg + 360.0 } else { deg })
+}
+
 /// Where a click lands (HLIB-043): on the nearest key point within `tol` of the ray that
 /// also satisfies the constraint (aids chain: a plane, then a key point on it), else where
 /// the ray meets the constraint. `keys` is empty for the Free aid.
@@ -249,6 +287,10 @@ pub struct Pattern {
     pub counts: [usize; 3],
     pub offsets: [f64; 3],
     pub odd_offset: f64,
+    /// The rows and columns turned about Z by this many degrees; the copies keep their own
+    /// direction.
+    #[serde(default)]
+    pub rotation: f64,
     pub prefix: String,
     pub separator: String,
     pub start: usize,
@@ -260,6 +302,7 @@ impl Default for Pattern {
             counts: [1, 1, 1],
             offsets: [10.0, 10.0, 10.0],
             odd_offset: 0.0,
+            rotation: 0.0,
             prefix: String::new(),
             separator: String::new(),
             start: 1,
@@ -281,12 +324,14 @@ impl Pattern {
             return Err(format!("A pattern has at most {MAX_CELLS} copies"));
         }
         let [ox, oy, oz] = self.offsets;
+        let turn = Quat::axis_angle(v3(0.0, 0.0, 1.0), self.rotation);
         let mut out = Vec::with_capacity(nx * ny * nz);
         for k in 0..nz {
             for j in 0..ny {
                 let shift = if j % 2 == 1 { self.odd_offset } else { 0.0 };
                 for i in 0..nx {
-                    out.push(v3(i as f64 * ox + shift, j as f64 * oy, k as f64 * oz));
+                    let at = v3(i as f64 * ox + shift, j as f64 * oy, k as f64 * oz);
+                    out.push(turn.rotate(at));
                 }
             }
         }
@@ -296,6 +341,28 @@ impl Pattern {
     /// Cell `n`'s name: prefix, separator and the suffix counted from the starting index.
     pub fn name(&self, n: usize) -> String {
         format!("{}{}{}", self.prefix, self.separator, self.start + n)
+    }
+}
+
+/// How an annotation's text is written (HLIB-051).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Font {
+    /// On the screen, points: a note stays readable however far away it is.
+    pub size: f64,
+    pub color: String,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Font {
+            size: 13.0,
+            color: "#141414".into(),
+            italic: false,
+            underline: false,
+        }
     }
 }
 
@@ -320,6 +387,8 @@ pub enum Aux {
     },
     Annotation {
         text: String,
+        #[serde(default)]
+        font: Font,
     },
     CoordinateSystem {
         size: f64,
@@ -602,11 +671,27 @@ pub fn aux_from_clicks(
             };
             Ok((aux, placed(*c, frame_from_z(normal))))
         }
-        Aux::Annotation { .. }
-        | Aux::CoordinateSystem { .. }
-        | Aux::MainHandle { .. }
-        | Aux::Handle
-        | Aux::MountingPoint => {
+        Aux::CoordinateSystem { .. } => match pts {
+            [c] => Ok((template.clone(), placed(*c, frame_from_z(normal)))),
+            // Its centre and a point on its X axis; Z is as near the plane's normal as it
+            // can be.
+            [c, x] => {
+                let x = *x - *c;
+                if x.length() < EPS {
+                    return Err("The X axis has no direction".into());
+                }
+                let x = x.normalized();
+                let up = normal - x * normal.dot(x);
+                let z = if up.length() < EPS {
+                    frame_from_z(x).0
+                } else {
+                    up.normalized()
+                };
+                Ok((template.clone(), placed(*c, (x, z.cross(x), z))))
+            }
+            _ => short(),
+        },
+        Aux::Annotation { .. } | Aux::MainHandle { .. } | Aux::Handle | Aux::MountingPoint => {
             let [c] = pts else { return short() };
             Ok((template.clone(), placed(*c, frame_from_z(normal))))
         }
@@ -636,7 +721,7 @@ pub fn aux_from_clicks(
 pub fn aux_clicks(a: &Aux) -> Option<usize> {
     match a {
         Aux::Plane { .. } | Aux::Grid { .. } => Some(3),
-        Aux::RadialGrid { .. } | Aux::ClipPoint { .. } => Some(2),
+        Aux::RadialGrid { .. } | Aux::ClipPoint { .. } | Aux::CoordinateSystem { .. } => Some(2),
         Aux::LeadingPath { .. } => None,
         _ => Some(1),
     }
@@ -978,6 +1063,7 @@ mod tests {
             counts: [3, 2, 1],
             offsets: [2.5, 4.0, 1.0],
             odd_offset: 1.0,
+            rotation: 0.0,
             prefix: "P".into(),
             separator: "-".into(),
             start: 3,
@@ -1064,5 +1150,34 @@ mod tests {
         let p = v3(0.3, -0.7, 1.1);
         assert!(near(a.compose(&b).apply(p), a.apply(b.apply(p))));
         assert!(near(a.inverse().apply(a.apply(p)), p));
+    }
+
+    #[test]
+    fn distances_angles_coordinate_systems_and_turned_patterns() {
+        let o = v3(1.0, 0.0, 0.0);
+        assert!(near(
+            at_distance(o, v3(1.0, 9.0, 0.0), 2.0).unwrap(),
+            v3(1.0, 2.0, 0.0)
+        ));
+        assert!(at_distance(o, o, 2.0).is_none());
+        let axis = (v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 5.0));
+        let deg = |to| angle_about(axis, o, to).unwrap();
+        assert!((deg(v3(0.0, 3.0, 7.0)) - 90.0).abs() < 1e-9);
+        assert!((deg(v3(0.0, -1.0, 0.0)) - 270.0).abs() < 1e-9);
+        assert!((deg(v3(4.0, 0.0, 0.0)) - 360.0).abs() < 1e-9);
+        assert!(angle_about(axis, o, v3(0.0, 0.0, 1.0)).is_none());
+        // HLIB-051: a coordinate system by its centre and X axis vector.
+        let cs = Aux::CoordinateSystem { size: 10.0 };
+        let (_, at) = aux_from_clicks(&cs, &[o, v3(1.0, 4.0, 0.0)], v3(0.0, 0.0, 1.0)).unwrap();
+        assert!(near(at.apply(v3(1.0, 0.0, 0.0)), v3(1.0, 1.0, 0.0)));
+        assert!(near(at.apply(v3(0.0, 0.0, 1.0)), v3(1.0, 0.0, 1.0)));
+        assert!(aux_from_clicks(&cs, &[o, o], v3(0.0, 0.0, 1.0)).is_err());
+        let p = Pattern {
+            counts: [2, 1, 1],
+            offsets: [3.0, 0.0, 0.0],
+            rotation: 90.0,
+            ..Pattern::default()
+        };
+        assert!(near(p.cells().unwrap()[1], v3(0.0, 3.0, 0.0)));
     }
 }
