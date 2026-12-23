@@ -1565,7 +1565,7 @@ pub(crate) fn table_ui(
                     }
                 } else {
                     // Not the last column: without a width the grid squeezes it.
-                    ui.add(egui::TextEdit::singleline(text).desired_width(280.0))
+                    ui.add(egui::TextEdit::singleline(text).min_size(egui::vec2(280.0, 0.0)))
                         .labelled_by(l.id);
                 }
                 if ui
