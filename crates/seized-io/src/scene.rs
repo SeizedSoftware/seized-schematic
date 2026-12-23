@@ -1716,6 +1716,10 @@ fn expand_components(
                     });
                 }
             }
+            let mut it = it;
+            if let Some(hull) = seized_core::cable::conduit_outline(f) {
+                it.shape = hull;
+            }
             match drawn {
                 None => out.push(it),
                 Some((v, angle)) => {

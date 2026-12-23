@@ -225,25 +225,12 @@ fn record_value(r: &Record<'_>, key: &str, fmt: &crate::value::DisplayFormat) ->
     r.objects
         .values()
         .flatten()
-        .find_map(|o| trade_name(o, key).or_else(|| o.get(key).map(|v| v.display(fmt))))
+        .find_map(|o| {
+            crate::filter::shown_name(o, key)
+                .map(str::to_string)
+                .or_else(|| o.get(key).map(|v| v.display(fmt)))
+        })
         .unwrap_or_default()
-}
-
-/// FLU-038: a function's or connection's trade as reports filter and sort it: by name, and
-/// derived when none is stored.
-fn trade_name(o: &Object, key: &str) -> Option<String> {
-    use crate::format::Choice;
-    if key != crate::trade::KEY {
-        return None;
-    }
-    let t = if o.class == crate::function::CLASS {
-        crate::trade::of(o)
-    } else if o.class == crate::connection::CLASS {
-        crate::fluid_line::trade_of(o)
-    } else {
-        return None;
-    };
-    Some(t.name().to_string())
 }
 
 /// One object holding the properties of all of record `r`'s objects, the record's own first
@@ -258,10 +245,12 @@ fn merged(r: &Record<'_>) -> Object {
         .filter(|(k, _)| k.as_str() != "record")
         .flat_map(|(_, v)| v);
     for o in own.chain(others) {
-        if let Some(t) = trade_name(o, crate::trade::KEY)
-            && out.props.get(crate::trade::KEY, 0).is_none()
-        {
-            out.props.insert_raw(crate::trade::KEY, 0, Value::Text(t));
+        for key in crate::filter::NAMED {
+            if let Some(name) = crate::filter::shown_name(o, key)
+                && out.props.get(key, 0).is_none()
+            {
+                out.props.insert_raw(key, 0, Value::Text(name.to_string()));
+            }
         }
         for (key, slot, value) in o.props.iter() {
             if out.props.get(key, slot).is_none() {
@@ -416,11 +405,14 @@ impl RecordSettings {
             break_up_summarized: layer(BREAK_UP_SUMMARIZED_SETTING),
             cables: CableParts::default(),
             pe_rail: crate::jumper::options(s).0,
-            connection_defaults: crate::connection_data::Defaults::from_settings(s)
-                .values
-                .into_iter()
-                .filter(|(k, _)| CHART_KEYS.contains(k))
-                .collect(),
+            connection_defaults: crate::connection_data::Defaults::from_settings(
+                s,
+                crate::connection_data::DEFAULTS_PREFIX,
+            )
+            .values
+            .into_iter()
+            .filter(|(k, _)| CHART_KEYS.contains(k))
+            .collect(),
             individual_replaced: !s.text(REPLACE_INDIVIDUAL_SETTING).is_empty(),
             min_terminals: usize::try_from(s.int(MIN_TERMINALS_SETTING)).unwrap_or(0),
             min_male_pins: usize::try_from(s.int(MIN_MALE_PINS_SETTING)).unwrap_or(0),
@@ -473,7 +465,7 @@ pub fn moved(order: &[String], report_type: &str, up: bool) -> Vec<String> {
 
 /// Every report type with a resolver (ADR-0067), the table of contents last: generating
 /// all reports makes it after the pages it lists (RPT-020).
-pub const RESOLVED_TYPES: [&str; 44] = [
+pub const RESOLVED_TYPES: [&str; 45] = [
     PARTS_LIST,
     SUMMARIZED_PARTS_LIST,
     ASSEMBLY_MODULE_OVERVIEW,
@@ -493,6 +485,7 @@ pub const RESOLVED_TYPES: [&str; 44] = [
     crate::report_connections::CABLE_OVERVIEW,
     crate::report_connections::CABLE_CONNECTION_DIAGRAM,
     crate::report_connections::CABLE_ASSIGNMENT_DIAGRAM,
+    crate::report_connections::CONDUIT_LINE_PLAN,
     crate::report_connections::POTENTIAL_OVERVIEW,
     crate::report_plc::PLC_DIAGRAM,
     crate::report_plc::PLC_CARD_OVERVIEW,
@@ -1526,7 +1519,8 @@ pub fn parts_list<'a>(
 pub type Scope = Vec<(Block, String)>;
 
 /// The report types that can sort by source and target (RPT-018).
-pub const SOURCE_TARGET_TYPES: [&str; 4] = [
+pub const SOURCE_TARGET_TYPES: [&str; 5] = [
+    crate::report_connections::CONDUIT_LINE_PLAN,
     crate::report_connections::CABLE_DIAGRAM,
     crate::report_connections::CABLE_OVERVIEW,
     crate::report_connections::CABLE_CONNECTION_DIAGRAM,
@@ -4530,7 +4524,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let (_, c) = crate::groups::device_group(page_id, &[k1, q1]);
+        let (_, c) = crate::groups::device_group(&s.doc, page_id, &[k1, q1]);
         s.commit("group", c).unwrap();
         let settings =
             crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());

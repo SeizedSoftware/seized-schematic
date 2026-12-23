@@ -227,7 +227,7 @@ pub fn project_cross_section_unit(s: &Settings) -> CrossSectionUnit {
 /// The data of a connection (and of a definition point, which carries the same keys) that
 /// the layers resolve, in the order the dialogs show them. Ends of a connection's other
 /// data (its ends, kind, administration, pages) are the update's own (ADR-0037).
-pub const INHERITED: [&str; 31] = [
+pub const INHERITED: [&str; 32] = [
     DESIGNATION_KEY,
     DESCRIPTION_KEY,
     COLOR_KEY,
@@ -265,6 +265,8 @@ pub const INHERITED: [&str; 31] = [
     // FLU-040: the dimensions at the ends, compared with the functions'.
     crate::fluid_check::SOURCE_KEY,
     crate::fluid_check::TARGET_KEY,
+    // FLU-027, FLU-031: the line type, when a point sets it apart from its ends' ports.
+    crate::fluid_line::PORT_KEY,
 ];
 
 /// The conductor count of a connection (FLU-003): free text such as `3+PE`, drawn at its
@@ -408,7 +410,8 @@ pub struct Defaults {
     pub values: Vec<(&'static str, Value)>,
 }
 
-/// The settings of the electrical defaults: (setting suffix, connection key, label).
+/// The settings of the defaults: (setting suffix, connection key, label). Electrical
+/// engineering has them all, a fluid trade the first [`FLUID_DEFAULT_SETTINGS`] (FLU-029).
 pub const DEFAULT_SETTINGS: [(&str, &str, &str); 14] = [
     (
         "cross_section",
@@ -466,13 +469,18 @@ pub const DEFAULT_SETTINGS: [(&str, &str, &str); 14] = [
     ("part_number", PART_NUMBER_KEY, "Part number"),
 ];
 
+/// How many of [`DEFAULT_SETTINGS`] the fluid trades have: those of the line itself, without
+/// the wire ends' ones and the part.
+pub const FLUID_DEFAULT_SETTINGS: usize = 7;
+
 impl Defaults {
-    /// The defaults set in the project settings: empty texts and zero numbers set nothing;
-    /// units are stored by name and become their codes.
-    pub fn from_settings(s: &Settings) -> Defaults {
+    /// The defaults the project settings under `prefix` set: empty texts and zero numbers set
+    /// nothing; units are stored by name and become their codes. A trade declares those of
+    /// the settings it has.
+    pub fn from_settings(s: &Settings, prefix: &str) -> Defaults {
         let mut values = Vec::new();
         for (suffix, key, _) in DEFAULT_SETTINGS {
-            let path = format!("{DEFAULTS_PREFIX}{suffix}");
+            let path = format!("{prefix}{suffix}");
             let Ok(v) = s.get(&path) else { continue };
             let v = match (key, v.clone()) {
                 (CROSS_SECTION_UNIT_KEY | ALTERNATIVE_UNIT_KEY, Value::Text(t)) => {

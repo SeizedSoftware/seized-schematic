@@ -597,6 +597,12 @@ pub fn place(
     if let Some(r) = representation {
         o.props
             .insert_raw(function::REPRESENTATION_KEY, 0, Value::Int(r.code()));
+        // FLU-024: a solenoid on a fluid schematic refers to its electrical coil only while
+        // it is no main function; an overview function shows a device drawn elsewhere.
+        if crate::trade::is_fluid_page(crate::page::PageRef(page_obj).page_type()) {
+            o.props
+                .insert_raw(function::MAIN_KEY, 0, Value::Bool(false));
+        }
     }
     let f = Function(o);
     // CAB-043: a topology symbol says nothing about its function's connection points.
@@ -1102,6 +1108,7 @@ pub fn swap_symbol(
     ];
     if component && let Some(key) = s.function.as_deref() {
         changes.extend(function::swap_definition(f, key, false)?);
+        changes.extend(crate::trade::on_new_definition(doc, f.0, key));
     }
     Ok(changes)
 }

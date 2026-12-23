@@ -146,6 +146,26 @@ codes!(PointKind: Undefined Conductor Jumper Direct OpticalFiber Wireless NonEle
 codes!(Potential: Undefined L N PE PEN Plus M Minus SH);
 codes!(Signal: Undefined Sensor Actuator PowerSupply DevicePowerSupply Source DigitalInput DigitalOutput AnalogInput AnalogOutput BusSource BusInput BusOutput PressureConnection SuctionPort);
 codes!(Port: Undefined Pressure Control Drain Reservoir Working ProcessMedium HeatingCoolingMedium);
+impl crate::format::Choice for Port {
+    const ALL: &'static [Self] = Port::ALL;
+
+    fn code(self) -> i64 {
+        Port::code(self)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Port::Undefined => "Undefined",
+            Port::Pressure => "Pressure line",
+            Port::Control => "Control line",
+            Port::Drain => "Drain line",
+            Port::Reservoir => "Reservoir line",
+            Port::Working => "Working line",
+            Port::ProcessMedium => "Process medium line",
+            Port::HeatingCoolingMedium => "Heating / cooling medium line",
+        }
+    }
+}
 codes!(SourceTarget: Undefined Source Target);
 codes!(FormPosition: Undefined A B C D);
 

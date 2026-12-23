@@ -208,6 +208,36 @@ pub fn store_parts(
     Ok(out)
 }
 
+/// The part of the project (FLU-048) of number `code`, made in the store it has: a copy of its
+/// part `template` with everything under it; empty, or where the store lacks that part, a
+/// new one of product group fluid power, lines.
+pub fn project_part(project: &Document, code: &str, template: &str) -> Result<Vec<Change>, String> {
+    let store = store(project).ok_or("The project has no parts")?.id;
+    let (number, _) = parts::identity(code, "")?;
+    if let Some(from) = stored(project, template, "") {
+        let mut copy = project.copy_subtree(from.id, Some(store));
+        let part = copy
+            .iter_mut()
+            .find(|o| o.class == parts::CLASS)
+            .ok_or("The part template cannot be copied")?;
+        part.props
+            .insert_raw(parts::NUMBER_KEY, 0, Value::Text(number));
+        return Ok(copy.into_iter().map(Change::Insert).collect());
+    }
+    let (id, made) = parts::new_part(project, store, &number, "")?;
+    let classification = [
+        (parts::GENERIC_GROUP_KEY, "fluid_power"),
+        (parts::GROUP_KEY, "lines_conduits_fluid"),
+    ];
+    Ok(std::iter::once(made)
+        .chain(
+            classification
+                .into_iter()
+                .map(|(k, v)| Change::set(id, k, Value::Text(v.into()))),
+        )
+        .collect())
+}
+
 /// Copies of parts `wanted` of `central` under parts store `store_id` of `target`, with all
 /// a placed part needs without `central`: function templates, harness pins, numbers, 3D and
 /// 2D windows, accessories and positions, the connection point and drilling patterns, the
@@ -461,7 +491,7 @@ pub const TRANSFER: [(&str, &str); 18] = [
     ),
     ("part.plugs_number_of_pins", "plugs_number_of_pins"),
 ];
-pub const CABLE_TRANSFER: [(&str, &str); 5] = [
+pub const CABLE_TRANSFER: [(&str, &str); 7] = [
     (
         "part.number_of_connections",
         "cable_conduit_number_of_connections",
@@ -476,6 +506,9 @@ pub const CABLE_TRANSFER: [(&str, &str); 5] = [
     ),
     ("part.length_prefabricated", "cable_conduit_length"),
     ("part.voltage", "cables_voltage"),
+    // FLU-040: a hose line's or pipe's dimensions at its ends.
+    crate::fluid_parts::PART_ENDS[0],
+    crate::fluid_parts::PART_ENDS[1],
 ];
 /// Technical characteristics come from the part only when its main template has none
 /// (FUN-043).

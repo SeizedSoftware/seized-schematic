@@ -228,6 +228,9 @@ pub fn set_data(
 ) -> Result<Vec<Change>, String> {
     let o = doc.get(id).ok_or("The connection is gone")?;
     let c = ConnectionRef::of(o).ok_or("Not a connection")?;
+    if c.administration() == Administration::MultiLine {
+        return crate::multi_line::set_data(doc, o, values);
+    }
     if is_unplaced(o) {
         let representation_allowed = |v: &Option<Value>| {
             matches!(

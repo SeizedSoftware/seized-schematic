@@ -572,11 +572,11 @@ mod tests {
         row.right = "N90".into();
         row.torsion = Some(90.0);
         row.length = Some(1.0);
-        let (ch, _) = hose::write_back(&p.s.doc, &[row], &scheme, &c).unwrap();
+        let (ch, _) = hose::write_back(&p.s.doc, None, &[row], &scheme, &c).unwrap();
         p.s.commit_system("configure", ch).unwrap();
         let (ch, _) = free_route(&p.s.doc, p.root, &[k], &o, &c);
         p.s.commit_system("free", ch).unwrap();
-        let ch = hose::routed_lengths(&p.s.doc, &scheme, &c).unwrap();
+        let ch = hose::routed_lengths(&p.s.doc, None, &scheme, &c).unwrap();
         p.s.commit_system("lengths", ch).unwrap();
         let length = |p: &P| hose::read(&p.s.doc, &[line_id], &c)[0].length.unwrap();
         let code = |p: &P| {
@@ -588,7 +588,7 @@ mod tests {
         assert_eq!(first, p.length(k));
         assert!(code(&p).contains(&format!("{first}")), "{}", code(&p));
         assert!(
-            hose::routed_lengths(&p.s.doc, &scheme, &c)
+            hose::routed_lengths(&p.s.doc, None, &scheme, &c)
                 .unwrap()
                 .is_empty(),
             "unchanged"
@@ -600,7 +600,7 @@ mod tests {
         p.s.commit("point", vec![ra::set_curve(curve, &more).unwrap()])
             .unwrap();
         p.route(None, &o);
-        let ch = hose::routed_lengths(&p.s.doc, &scheme, &c).unwrap();
+        let ch = hose::routed_lengths(&p.s.doc, None, &scheme, &c).unwrap();
         p.s.commit_system("lengths", ch).unwrap();
         let second = length(&p);
         assert!(second > first, "{second} > {first}");

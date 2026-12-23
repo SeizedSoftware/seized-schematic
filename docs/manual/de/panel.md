@@ -95,10 +95,10 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 ### Eine Ansicht eines Schranks speichern
 
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und klappen Sie **Bauraumansichten** auf.
-2. Drehen Sie die 3D-Ansicht wie gewünscht, blenden Sie aus, was im Weg ist, und klicken Sie an einem der zehn Plätze auf **Aktuelle Ansicht hinzufügen**.
+2. Drehen Sie die 3D-Ansicht wie gewünscht, blenden Sie aus, was im Weg ist, klicken Sie auf eine der zehn Kacheln und dann auf **Aktuelle Ansicht hinzufügen**. Ein Doppelklick auf eine leere Kachel tut dasselbe.
 3. Geben Sie ihr einen Namen.
 
-**Ansicht verwenden** holt sie zurück. **Blickwinkel** und **Sichtbarkeit** legen fest, ob sie die Blickrichtung, das Ausgeblendete oder beides ändert. Jeder Platz kann in den Einstellungen der Tastenkürzel eine eigene Taste bekommen.
+Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelklick auf die Kachel holt sie zurück. **Blickwinkel** und **Sichtbarkeit** legen fest, ob sie die Blickrichtung, das Ausgeblendete oder beides ändert. Jede Kachel kann in den Einstellungen der Tastenkürzel eine eigene Taste bekommen.
 
 <a id="edit-3d"></a>
 ### Einen 3D-Aufbau ändern

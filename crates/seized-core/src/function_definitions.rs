@@ -633,7 +633,7 @@ mod tests {
                 .sum();
             (d.children.len(), cats, groups, defs)
         };
-        assert_eq!(count(&lib.disciplines[0]), (1, 12, 16, 66));
+        assert_eq!(count(&lib.disciplines[0]), (1, 12, 16, 67));
         // The topology cable (CAB-043) over FDEF-002's 688.
         assert_eq!(count(&lib.disciplines[1]), (14, 66, 287, 689));
         assert_eq!(count(&lib.disciplines[2]), (11, 33, 135, 311));

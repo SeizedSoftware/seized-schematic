@@ -85,7 +85,7 @@ Both show where their partner is. Ctrl and click jumps there. Several points of 
 The project settings under **Smart connect** have a page for each trade, chosen by the type of the page. They say how the points are counted and which **Interruption point symbol scheme** they use. **Interruption point symbol schemes…** edits the schemes: the symbol, variant, property arrangement and distance for each direction of the connection point, on the source page and on the target page.
 
 <a id="navigator"></a>
-<!-- help: panel:Connections; New connection; Delete connections; Interconnect devices -->
+<!-- help: panel:Connections; New connection; Delete connections; Interconnect devices; #interconnect_part_chooser -->
 ### Work in the connections navigator
 
 {cmd:data.connections_navigator} lists every connection with source, target and data.

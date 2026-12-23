@@ -125,8 +125,9 @@ pub struct Options {
     /// MAC-002: a macro project makes connections within pages only: none joined through
     /// interruption points, no bus links.
     pub macro_project: bool,
-    /// FLU-029: the function definition each fluid trade's connections default to.
-    pub fluid_definitions: Vec<(crate::trade::Trade, String)>,
+    /// FLU-029: what each fluid trade's and process engineering's connections default to, in
+    /// place of `defaults`: their function definition among them.
+    pub trade_defaults: Vec<(crate::trade::Trade, crate::connection_data::Defaults)>,
 }
 
 impl Default for Options {
@@ -150,7 +151,7 @@ impl Default for Options {
             line_by_potential: false,
             cable_points: Default::default(),
             macro_project: false,
-            fluid_definitions: Vec::new(),
+            trade_defaults: Vec::new(),
         }
     }
 }
@@ -161,7 +162,7 @@ impl Options {
         Self {
             auto: s.bool(AUTO_UPDATE_SETTING),
             from_placement: s.bool(FROM_PLACEMENT_SETTING),
-            defaults: cd::Defaults::from_settings(s),
+            defaults: cd::Defaults::from_settings(s, cd::DEFAULTS_PREFIX),
             colors: cd::parse_color_table(&s.text(cd::COLOR_TABLE_SETTING)),
             source: crate::value::Lang::new(s.text("project.language.source")),
             length_unit: cd::project_length_unit(s),
@@ -175,13 +176,7 @@ impl Options {
             line_by_potential: s.bool(cd::LINE_BY_POTENTIAL_SETTING),
             cable_points: crate::cable::PointSymbols::from_settings(s),
             macro_project: crate::macro_box::is_macro_project(s),
-            fluid_definitions: crate::trade::FLUID
-                .iter()
-                .filter_map(|t| {
-                    let path = crate::fluid_line::definition_setting(*t)?;
-                    Some((*t, crate::fluid_line::definition_key(&s.text(path))))
-                })
-                .collect(),
+            trade_defaults: crate::fluid_line::defaults(s),
         }
     }
 }
@@ -1322,6 +1317,7 @@ fn derived_representation(
         match page {
             PageType::SchematicSingleLine => ConnectionRepresentation::SingleLine,
             PageType::ProcessInstrumentation => ConnectionRepresentation::PAndI,
+            PageType::FluidFunctionOverview => ConnectionRepresentation::FunctionOverview,
             _ => ConnectionRepresentation::MultiLine,
         }
     }
@@ -2203,12 +2199,12 @@ fn derived_props(
     }
     // CON-028: the jumper generation layer, after the potential's.
     layers.extend(w.layer.and_then(|id| doc.get(id)));
-    let mut resolved = cd::resolve_layers(
-        &options.defaults,
-        &layers,
-        &points,
-        options.line_by_potential,
-    );
+    // FLU-028: the trade from the ends; FLU-029: its own defaults.
+    let trade = crate::fluid_line::trade_between(doc, &[w.source, w.target]);
+    let defaults = trade
+        .and_then(|t| options.trade_defaults.iter().find(|(x, _)| *x == t))
+        .map_or(&options.defaults, |(_, d)| d);
+    let mut resolved = cd::resolve_layers(defaults, &layers, &points, options.line_by_potential);
     // CAB-002: with no cable DT of its own, the connection takes the one its definition
     // point inherits along its row.
     let dt_keys = crate::identifier::DEVICE_BLOCKS.map(|b| b.key());
@@ -2255,8 +2251,6 @@ fn derived_props(
             .filter(|r| *r != ConnectionRepresentation::NotDefined)
             .unwrap_or(w.representation)
     };
-    // FLU-028: the trade from the ends; FLU-029: a fluid trade's default pipe or tube.
-    let trade = crate::fluid_line::trade_between(doc, &[w.source, w.target]);
     let definition = resolved
         .get(DEFINITION_KEY)
         .and_then(Value::as_text)
@@ -2264,14 +2258,25 @@ fn derived_props(
         .map(str::to_string)
         .or_else(|| w.definition.map(crate::jumper::definition))
         .or_else(|| {
-            let t = trade?;
-            options
-                .fluid_definitions
-                .iter()
-                .find(|(x, _)| *x == t)
-                .map(|(_, d)| d.clone())
+            let (_, d) = defaults.values.iter().find(|(k, _)| *k == DEFINITION_KEY)?;
+            d.as_text().map(str::to_string)
         })
         .unwrap_or_else(|| definition_for(w.kind));
+    // FLU-040: what no definition point says of the line's ends, its hose line or part does.
+    if trade.is_some() {
+        for (key, dimension) in
+            crate::fluid_parts::line_dimensions(doc, &points, &resolved, &definition)
+        {
+            resolved.entry(key).or_insert(Value::Text(dimension));
+        }
+    }
+    // FLU-027: a point that says nothing of the port leaves it to the ports at the ends.
+    if trade.is_some()
+        && crate::fluid_line::port_in(resolved.get(crate::fluid_line::PORT_KEY)).is_none()
+        && let Some(port) = crate::fluid_line::shared_port(doc, w.source, w.target)
+    {
+        resolved.insert(crate::fluid_line::PORT_KEY, Value::Int(port.code()));
+    }
     for (k, v) in resolved {
         out.insert(k, Some(v));
     }
@@ -2311,6 +2316,10 @@ fn derived_props(
         DEFINITION_POINTS_KEY,
         (!w.definition_points.is_empty()).then(|| Value::Text(pages_text(&w.definition_points))),
     );
+    out.insert(
+        crate::cable::ASSOCIATION_KEY,
+        crate::cable::association(&points).map(|a| Value::Int(a.code())),
+    );
     // CON-028, TRM-027: the terminal targets: a terminal's or pin's point marked as a cable
     // connection point makes its connections cable connections.
     let cable = [w.source, w.target].iter().any(|e| {
@@ -2329,10 +2338,7 @@ fn derived_props(
         })
     });
     out.insert(CABLE_CONNECTION_KEY, cable.then_some(Value::Bool(true)));
-    {
-        use crate::format::Choice;
-        out.insert(crate::trade::KEY, trade.map(|t| Value::Int(t.code())));
-    }
+    out.insert(crate::trade::KEY, trade.map(|t| Value::Int(t.code())));
     out
 }
 
@@ -2514,6 +2520,7 @@ pub fn update_pages(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Option
     changes.extend(stale.into_iter().map(Change::Remove));
     // FLU-012: the multi-line connections single-line definition points define.
     changes.extend(crate::multi_line::sync(doc, options));
+    changes.extend(crate::bundle::note_continuations(doc, pages));
     // What the pages' connections are now produced from (T4.2: up-to-date check).
     let managed = crate::net::Managed::of(doc);
     for page in pages {

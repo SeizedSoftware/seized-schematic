@@ -1104,9 +1104,9 @@ impl AppState {
         Ok(())
     }
 
-    /// The letters of the variants of macro `file` for the page shown, best first: `preset`
-    /// when its representation type fits the page (FUN-026), then the others that fit in
-    /// their order; all of them when none fits.
+    /// The letters of the variants of macro `file` for the page shown, best first: those of the
+    /// representation type meant for the page (FLU-036: the fluid section on a fluid page),
+    /// among equals `preset` (FUN-026), then their order; all of them when none fits.
     pub(crate) fn fitting_letters(
         &self,
         file: &Path,
@@ -1137,10 +1137,8 @@ impl AppState {
         if found.is_empty() {
             return Err(format!("{} holds no variant", file.display()));
         }
-        found.sort_by_key(|(place, _)| *place);
-        let mut letters: Vec<char> = found.into_iter().map(|(_, l)| l).collect();
-        letters.sort_by_key(|l| Some(*l) != preset);
-        Ok(letters)
+        found.sort_by_key(|(place, l)| (*place, Some(*l) != preset));
+        Ok(found.into_iter().map(|(_, l)| l).collect())
     }
 
     /// The variants of `macros` (files, each with a preset variant) that can place some of the

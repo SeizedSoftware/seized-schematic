@@ -17,7 +17,7 @@ use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
 /// The order values are taken in (EDT-060): multi-line first.
-pub const ORDER: [Representation; 8] = [
+pub const ORDER: [Representation; 9] = [
     Representation::MultiLine,
     Representation::Overview,
     Representation::PairCrossReference,
@@ -26,6 +26,7 @@ pub const ORDER: [Representation; 8] = [
     Representation::Topology,
     Representation::Functional,
     Representation::FluidPower,
+    Representation::FluidFunctionOverview,
 ];
 
 fn rank(r: Representation) -> usize {
@@ -117,6 +118,13 @@ pub fn connection_representations(doc: &Document, id: ObjectId, c: &Completion) 
     let Some(k) = doc.get(id).and_then(crate::connection::ConnectionRef::of) else {
         return vec![id];
     };
+    // FLU-015: a connection of a function overview (fluid power) has no counterpart.
+    let overview = |x: crate::connection::ConnectionRef| {
+        x.representation() == crate::connection::ConnectionRepresentation::FunctionOverview
+    };
+    if overview(k) {
+        return vec![id];
+    }
     let (Some(a), Some(b)) = (k.source(), k.target()) else {
         return vec![id];
     };
@@ -128,7 +136,7 @@ pub fn connection_representations(doc: &Document, id: ObjectId, c: &Completion) 
     let (ra, rb) = (reps_of(a), reps_of(b));
     let mut out = vec![id];
     for x in crate::connection::connections(doc) {
-        if x.0.id == id {
+        if x.0.id == id || overview(x) {
             continue;
         }
         let (Some(s), Some(t)) = (x.source(), x.target()) else {
