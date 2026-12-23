@@ -140,7 +140,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.1 | The gap ledger and honest numbers | see mapping | – | 1 |
 | [ ] T14.2 | The property model, verified | PRPA-001..039 PRPB-001..042 PRPC-001..055 | – | 1 |
 | [x] T14.3 | Actions and API: remove the outdated refusals | AUTO-009~ API-010~, 36 gap rows | – | 1 |
-| [ ] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
+| [x] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
 | [ ] T14.5 | Installers, releases and updates | see mapping | – (publishing: D1, D5) | 1 |
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
@@ -669,7 +669,7 @@ T14.2: PRPA-001..039 PRPB-001..042 PRPC-001..055
 T14.3: API-002~ API-010~ API-035~ API-047~ AUTO-002~ AUTO-014~ AUTO-018~ AUTO-021~ AUTO-022~ AUTO-024~
   AUTO-025~ AUTO-027~ AUTO-030~ AUTO-032~ AUTO-033~ AUTO-035~ AUTO-038~ AUTO-039~ AUTO-041~ AUTO-043~ AUTO-044~
   AUTO-051~ UI-054~
-T14.4: API-017 API-018 ECA-054 UI-052 AUTO-009~
+T14.4: API-017 API-018 ECA-054 UI-052 AUTO-009
 T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 UI-002 ECA-002~ ECA-007~ ECA-016~
   ECA-052~
 T14.6: UI-004 UI-005

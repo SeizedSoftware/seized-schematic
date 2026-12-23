@@ -18,6 +18,7 @@ use seized_core::config_component::{self as cc, Datum};
 use seized_core::config_form::{self as cfm, Element, Form, InputKind, Scope, Tabs};
 use seized_core::object::{Document, ObjectId};
 
+use crate::listener::Listener;
 use crate::state::AppState;
 
 /// An HTTP request, as far as the configurator reads it.
@@ -609,7 +610,7 @@ pub const RENDERER_SETTING: &str = "user.configurator.form_renderer";
 /// The desktop's listener for the browser renderer (ECU-002): on 127.0.0.1 only, every URL
 /// carrying a random token so another user of the computer cannot drive the model.
 pub struct LocalWeb {
-    listener: std::net::TcpListener,
+    listener: Listener,
     pub port: u16,
     pub token: String,
 }
@@ -619,12 +620,11 @@ impl AppState {
     /// first if none is open.
     pub fn local_form_url(&mut self, instance: ObjectId, id: &str) -> Result<String, String> {
         if self.local_web.is_none() {
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-            listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-            let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+            let listener =
+                Listener::bind("127.0.0.1:0", self.wake.clone()).map_err(|e| e.to_string())?;
             self.local_web = Some(LocalWeb {
+                port: listener.address.port(),
                 listener,
-                port,
                 token: uuid::Uuid::new_v4().simple().to_string(),
             });
         }
@@ -641,16 +641,14 @@ impl AppState {
     pub fn poll_local_web(&mut self) {
         loop {
             let Some(w) = &self.local_web else { return };
-            let Ok((mut stream, _)) = w.listener.accept() else {
+            let Some(mut incoming) = w.listener.next() else {
                 return;
             };
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let r = match read_request(&mut stream) {
-                Ok(req) => self.handle_local(&req),
-                Err(e) => Response::text(400, &e),
+            let r = match &incoming.request {
+                Ok(req) => self.handle_local(req),
+                Err(e) => Response::text(400, e),
             };
-            let _ = write_response(&mut stream, &r);
+            let _ = write_response(&mut incoming.stream, &r);
         }
     }
 
@@ -1032,9 +1030,14 @@ pub fn form_fields(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The longest request line and headers together, and the longest body, a request may have:
+/// they are read before anything is known about who sends them.
+const MAX_HEAD: u64 = 64 << 10;
+const MAX_BODY: usize = 16 << 20;
+
 /// Reads one HTTP/1.1 request from `stream`.
 pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream).take(MAX_HEAD);
     let mut line = String::new();
     reader.read_line(&mut line).map_err(|e| e.to_string())?;
     let mut parts = line.split_whitespace();
@@ -1049,6 +1052,9 @@ pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
         if let Some((name, value)) = h.split_once(':') {
             headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
         }
+    }
+    if reader.limit() == 0 {
+        return Err("The request's headers are too long".into());
     }
     let header = |n: &str| {
         headers
@@ -1070,8 +1076,16 @@ pub fn read_request(stream: &mut impl Read) -> Result<Request, String> {
         header("content-type").is_none_or(|t| t.starts_with("application/x-www-form-urlencoded"));
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
     let mut fields = form_fields(query);
-    let mut body = vec![0; length.min(1 << 24)];
-    reader.read_exact(&mut body).map_err(|e| e.to_string())?;
+    if length > MAX_BODY {
+        return Err(format!("A request holds at most {MAX_BODY} bytes"));
+    }
+    // Memory grows with what arrives, not with what the header promises.
+    let mut body = Vec::new();
+    reader.set_limit(length as u64);
+    reader.read_to_end(&mut body).map_err(|e| e.to_string())?;
+    if body.len() < length {
+        return Err("The request ended early".into());
+    }
     if form_body {
         fields.extend(form_fields(&String::from_utf8_lossy(&body)));
     }
@@ -1114,19 +1128,17 @@ pub fn write_response(stream: &mut impl Write, r: &Response) -> std::io::Result<
 
 /// Serves `web` on `addr` until the process ends, one request at a time (ADR-0187).
 pub fn serve(web: &mut WebConfigurator, addr: &str) -> Result<(), String> {
-    let listener = std::net::TcpListener::bind(addr).map_err(|e| format!("{addr}: {e}"))?;
+    let listener = Listener::bind(addr, Default::default()).map_err(|e| format!("{addr}: {e}"))?;
     eprintln!(
         "seized-schematic: web configurator on http://{addr}/{}/main",
         web.options.app
     );
-    for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-        let r = match read_request(&mut stream) {
-            Ok(req) => web.handle(&req, Instant::now()),
-            Err(e) => Response::text(400, &e),
+    while let Some(mut incoming) = listener.wait() {
+        let r = match &incoming.request {
+            Ok(req) => web.handle(req, Instant::now()),
+            Err(e) => Response::text(400, e),
         };
-        let _ = write_response(&mut stream, &r);
+        let _ = write_response(&mut incoming.stream, &r);
     }
     Ok(())
 }

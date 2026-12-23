@@ -4895,6 +4895,12 @@ Channels: menus, command line, scripts.
 | `PROJECTSDIRECTORY` | LOADDIRECTORY: the directory; the projects directory without | yes |  |  |
 | `SCANSUBDIRECTORIES` | LOADDIRECTORY: subdirectories too | yes | 1 | 0, 1 |
 
+## `remote.stop`
+
+Stop remote access: Take no calls from other programs until Seized Schematic is started again (UI-052)
+
+Channels: menus, command line, scripts.
+
 ## `reports`
 
 Reports: Generate or update reports

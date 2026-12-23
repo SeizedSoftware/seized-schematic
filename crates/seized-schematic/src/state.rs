@@ -1013,8 +1013,17 @@ pub struct AppState {
     /// The listener the browser renders form pages through (ECU-002, ADR-0187), once one was
     /// opened that way.
     pub local_web: Option<crate::web_config::LocalWeb>,
+    /// Wakes the window for a request to one of the servers below (ADR-0223).
+    pub wake: crate::listener::Wake,
     /// The MCP server while it runs (MCP-001, ADR-0194).
     pub mcp: Option<crate::mcp::McpServer>,
+    /// Remote control (API-017, API-018, ADR-0223): the server while it runs, where it was to
+    /// listen when it was last started, what the command line says about it, and the folder it
+    /// is announced in.
+    pub remote: Option<crate::remote::RemoteServer>,
+    pub remote_place: Option<Result<crate::remote::Place, String>>,
+    pub remote_options: crate::remote::Options,
+    pub remote_dir: Option<PathBuf>,
     /// An agent's batch running one call per frame, and the one that ended last (ADR-0196).
     pub mcp_running: Option<crate::mcp::Running>,
     pub mcp_finished: Option<crate::mcp::Running>,
@@ -1451,7 +1460,12 @@ impl AppState {
             last_special_text: None,
             launch: None,
             local_web: None,
+            wake: Default::default(),
             mcp: None,
+            remote: None,
+            remote_place: None,
+            remote_options: Default::default(),
+            remote_dir: seized_remote::registry::dir(),
             mcp_running: None,
             mcp_finished: None,
             agent_marks: None,

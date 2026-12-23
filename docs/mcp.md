@@ -2,7 +2,8 @@
 
 Seized Schematic answers the Model Context Protocol (MCP) itself, so an AI agent (a coding assistant, a chat
 application, a pipeline) works on the project you have open, live. Decision: [ADR-0194](adr/0194-mcp-server.md);
-requirements: [s5-agent-mcp.md](spec/s5-agent-mcp.md); plan: [phase-13.md](plan/phase-13.md).
+requirements: [s5-agent-mcp.md](spec/s5-agent-mcp.md); plan: [phase-13.md](plan/phase-13.md). Programs that only run
+actions use [remote control](remote.md), with the same tokens.
 
 ## Switching it on
 
