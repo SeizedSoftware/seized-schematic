@@ -29,8 +29,18 @@ pub struct ManagementUi {
     pub editing: Option<BTreeMap<String, String>>,
     /// The tab shown for the selected project (PRJ-024).
     pub tab: Tab,
+    /// Edit mode of the Structure tab: the selected project's structure being edited
+    /// (PRJ-026).
+    pub structure: Option<StructureDraft>,
     /// The selected project's data, read for the Statistics and Status tabs.
     pub loaded: Option<Loaded>,
+}
+
+/// A project's structure as edited in project management.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructureDraft {
+    pub path: PathBuf,
+    pub edit: Box<crate::info_page::StructureEdit>,
 }
 
 /// What project management does to project files (PRJ-018).
@@ -98,7 +108,7 @@ fn has_subproject_link(path: &Path) -> bool {
 pub enum Tab {
     #[default]
     Properties,
-    /// The project's structure schemes (PRJ-026), read-only here.
+    /// The project's structure schemes (PRJ-026).
     Structure,
     Statistics,
     Status,
@@ -135,16 +145,72 @@ fn read_doc(path: &Path) -> Result<Loaded, String> {
 }
 
 /// The Structure tab of a project in project management (PRJ-026): its page scheme with each
-/// block's state and the device scheme of each category, as its settings give them.
-fn structure_view(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    values: &seized_core::settings::LayerValues,
-) {
-    use seized_core::device_structure::{DeviceCategory, DeviceStructures, STRUCTURE_BLOCKS};
+/// block's state and the device scheme of each category, as its settings give them; Edit
+/// makes them changeable, Save gives them to the project.
+fn structure_tab(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut ManagementUi) {
+    let Some(loaded) = m.loaded.clone() else {
+        ui.weak(i.tr("The project's data cannot be read."));
+        return;
+    };
     let mut settings = state.settings.clone();
-    settings.load_layer(seized_core::settings::Layer::Project, values.clone());
+    settings.load_layer(
+        seized_core::settings::Layer::Project,
+        loaded.settings.as_ref().clone(),
+    );
+    let edited = m.structure.take().filter(|d| d.path == loaded.path);
+    let Some(mut draft) = edited else {
+        structure_view(ui, i, &settings);
+        if ui.button(i.tr("Edit")).clicked() {
+            m.structure = Some(StructureDraft {
+                path: loaded.path,
+                edit: Box::new(crate::info_page::StructureEdit::of(&settings)),
+            });
+        }
+        return;
+    };
+    let syntax = seized_core::page::PageStructure::from_settings(&settings)
+        .map_or_else(|_| state.page_structure.syntax.clone(), |s| s.syntax);
+    let edit = &mut *draft.edit;
+    egui::ScrollArea::vertical()
+        .id_salt("management_structure")
+        .max_height(300.0)
+        .show(ui, |ui| {
+            crate::info_page::page_structure_ui(
+                state,
+                ui,
+                i,
+                edit,
+                seized_core::scheme::SchemeOrigin::User,
+                &syntax,
+                &mut m.message,
+            );
+            ui.separator();
+            ui.strong(i.tr("Devices"));
+            crate::info_page::extended_reference_ui(ui, i, &mut edit.extended, true);
+            crate::info_page::device_structures_ui(state, ui, i, edit, &settings, &syntax);
+        });
+    let mut done = false;
+    ui.horizontal(|ui| {
+        if ui.button(i.tr("Save")).clicked() {
+            // Opened for it unless it is open: every device tag follows (ADR-0023).
+            match state.with_project(&draft.path, |s| s.apply_structure(&draft.edit)) {
+                Ok(()) => {
+                    m.loaded = None;
+                    m.message = None;
+                    done = true;
+                }
+                Err(e) => m.message = Some(e),
+            }
+        }
+        done |= ui.button(i.tr("Cancel")).clicked();
+    });
+    if !done {
+        m.structure = Some(draft);
+    }
+}
+
+fn structure_view(ui: &mut egui::Ui, i: &I18n, settings: &seized_core::settings::Settings) {
+    use seized_core::device_structure::{DeviceCategory, DeviceStructures, STRUCTURE_BLOCKS};
     ui.strong(i.tr("Pages"));
     let name = settings.text("project.structure.page_scheme");
     let scheme =
@@ -168,7 +234,7 @@ fn structure_view(
         });
     ui.separator();
     ui.strong(i.tr("Devices"));
-    let devices = DeviceStructures::from_settings(&settings);
+    let devices = DeviceStructures::from_settings(settings);
     egui::Grid::new("management_device_structure")
         .striped(true)
         .show(ui, |ui| {
@@ -812,7 +878,12 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             }
         });
     }
-    m.message = result.err();
+    // What failed stays readable until something else is clicked.
+    if let Err(e) = result {
+        m.message = Some(e);
+    } else if ui.input(|inp| inp.pointer.any_pressed()) {
+        m.message = None;
+    }
 }
 
 /// Runs `op`, asking first when it takes a subproject or its original apart (PRJ-079).
@@ -1023,12 +1094,7 @@ fn details(
                 }
                 let doc = m.loaded.as_ref().map(|l| l.doc.clone());
                 if m.tab == Tab::Structure {
-                    match m.loaded.as_ref().map(|l| l.settings.clone()) {
-                        Some(values) => structure_view(state, ui, i, &values),
-                        None => {
-                            ui.weak(i.tr("The project's data cannot be read."));
-                        }
-                    }
+                    structure_tab(state, ui, i, m);
                     return;
                 }
                 match (m.tab, doc) {
@@ -1195,5 +1261,38 @@ mod tests {
             "B stays current"
         );
         assert_eq!(s.open_projects().count(), 1, "A is closed again");
+    }
+
+    #[test]
+    fn the_structure_of_a_closed_project_is_changed() {
+        // PRJ-026: opened for the change and closed again; its device tags follow, the open
+        // project keeps its own structure.
+        use seized_core::device_structure::DeviceCategory;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "A").unwrap();
+        let a = s.project.as_ref().unwrap().path.clone();
+        s.close_project();
+        s.create_project(tmp.path(), "B").unwrap();
+        let before = crate::info_page::StructureEdit::of(&s.settings);
+        let mut edit = before.clone();
+        let other = s
+            .device_schemes
+            .iter()
+            .filter_map(|d| crate::state::device_scheme_of(d).ok())
+            .find(|d| d != before.devices.of(DeviceCategory::General))
+            .unwrap();
+        edit.devices.set(DeviceCategory::General, other.clone());
+        s.with_project(&a, |s| s.apply_structure(&edit)).unwrap();
+        assert!(!crate::info_page::StructureEdit::of(&s.settings).differs(&before));
+        assert_eq!(s.open_projects().count(), 1);
+        let mut settings = s.settings.clone();
+        let loaded = read_doc(&a).unwrap();
+        settings.load_layer(
+            seized_core::settings::Layer::Project,
+            loaded.settings.as_ref().clone(),
+        );
+        let now = crate::info_page::StructureEdit::of(&settings);
+        assert_eq!(now.devices.of(DeviceCategory::General), &other);
     }
 }
