@@ -718,6 +718,7 @@ impl SeizedSchematicApp {
             Dialog::ImportDxf(_) => "Import DXF/DWG",
             Dialog::DxfMacros(_) => "Macros from DXF/DWG",
             Dialog::SqlServer(_) => "SQL Server database",
+            Dialog::ManagementDatabase(_) => "Settings: Project management database",
             Dialog::Print(_) => "Print",
             Dialog::UpdatePaths => "Update path designations",
             Dialog::Qr(_) => "QR code",
@@ -1935,6 +1936,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::SqlServer(d) => {
                     keep = !crate::sql_server_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::ManagementDatabase(d) => {
+                    keep = !crate::management_database_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::DxfMacros(d) => {
                     keep = !crate::dxf_macro_ui::dxf_macro_ui(&mut self.state, ui, &i, d);
@@ -14061,7 +14065,8 @@ mod ui_tests {
             "PRJ-016 message"
         );
         let s = &mut h.state_mut().state;
-        s.create_management_db(tmp.path()).unwrap();
+        s.create_management_db(&tmp.path().join("Projects.db"))
+            .unwrap();
         assert_eq!(s.management_load(&root, true).unwrap(), 2);
         h.run();
         assert!(h.query_by_label("B").is_some(), "nested project listed");
@@ -14710,7 +14715,8 @@ mod ui_tests {
                 s.create_project(&root, name).unwrap();
                 s.close_project();
             }
-            s.create_management_db(tmp.path()).unwrap();
+            s.create_management_db(&tmp.path().join("Projects.db"))
+                .unwrap();
             s.management_load(&root, true).unwrap();
         }
         h.state_mut()

@@ -604,8 +604,7 @@ impl AppState {
         let fmt = self.display_format();
         let objects: Vec<Object> = match target {
             FilterTarget::Projects => self
-                .management_db()
-                .and_then(|db| db.projects().map_err(|e| e.to_string()))
+                .managed_projects()
                 .unwrap_or_default()
                 .iter()
                 .map(project_object)

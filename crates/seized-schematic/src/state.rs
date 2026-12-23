@@ -375,6 +375,8 @@ pub enum Dialog {
     ImportDxf(Box<crate::dxf_import_ui::DxfImportDialog>),
     DxfMacros(crate::dxf_macro_ui::DxfMacroDialog),
     SqlServer(crate::sql_server_ui::SqlServerDialog),
+    /// Settings: Project management database (PRJ-016).
+    ManagementDatabase(crate::management_database_ui::DatabaseDialog),
     /// The referenced file storage dialog (PAGE-026).
     ReferencedFiles(crate::referenced_ui::ReferencedFilesDialog),
     /// A hyperlink's document, text and description (GED-046).
@@ -905,6 +907,10 @@ pub struct AppState {
     pub drawn3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::drawn::Drawn>>,
     /// The SQL Server password of this session (ADR-0105: never stored).
     pub sql_password: String,
+    /// The same of the project management database's server (PRJ-016).
+    pub management_password: String,
+    /// The projects read from that server last.
+    pub management_shown: std::cell::RefCell<Option<crate::management_database_ui::Shown>>,
     /// The property editors add-ins registered (API-032), for this session.
     pub property_editors: Vec<crate::property_editor_ui::CustomEditor>,
     /// The part selection an action opened (API-035).
@@ -1421,6 +1427,8 @@ impl AppState {
             plug_column_schemes: crate::plug_ui::default_column_schemes(),
             parts: None,
             sql_password: String::new(),
+            management_password: String::new(),
+            management_shown: std::cell::RefCell::default(),
             property_editors: Vec::new(),
             part_request: None,
             dictionary: None,

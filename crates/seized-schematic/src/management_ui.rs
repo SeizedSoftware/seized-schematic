@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use seized_core::value::Value;
 use seized_store::basic_project::{self, CopyScope};
-use seized_store::management::{DEFAULT_FILE, ManagedProject, Management};
+use seized_store::management::ManagedProject;
 use seized_store::project_file::{self, OpenMode, ProjectError};
 
 use crate::i18n::I18n;
@@ -330,27 +330,6 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
-    /// The project management database of the user settings (PRJ-016).
-    pub fn management_db(&self) -> Result<Management, String> {
-        let path = self.settings.text("user.management.database");
-        if path.trim().is_empty() {
-            return Err(
-                "No project management database is set up. Create one or select one.".into(),
-            );
-        }
-        Management::open(Path::new(path.trim())).map_err(|e| e.to_string())
-    }
-
-    /// Creates a project management database in `dir` and makes it the active one.
-    pub fn create_management_db(&mut self, dir: &Path) -> Result<(), String> {
-        let path = dir.join(DEFAULT_FILE);
-        Management::create(&path).map_err(|e| e.to_string())?;
-        self.set_setting(
-            "user.management.database",
-            seized_core::value::Value::Text(path.display().to_string()),
-        )
-    }
-
     /// Loads a directory into project management (PRJ-017), with `below` its subdirectories
     /// too.
     pub fn management_load(&mut self, dir: &Path, below: bool) -> Result<usize, String> {
@@ -488,26 +467,25 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         .open(&mut open)
         .default_size([820.0, 480.0])
         .show(ctx, |ui| {
-            let db = match state.management_db() {
-                Ok(db) => db,
+            let projects = match state.managed_projects() {
+                Ok(projects) => projects,
                 Err(e) => {
                     // PRJ-016: without a database, say so and offer to set one up.
                     ui.label(i.tr(&e));
-                    database_buttons(state, ui, &i, &mut ui_state);
+                    ui.horizontal(|ui| {
+                        database_button(state, ui, &i);
+                        if ui.button(i.tr("Try again")).clicked() {
+                            state.management_shown.take();
+                        }
+                    });
                     return;
                 }
             };
             ui.horizontal(|ui| {
-                ui.weak(format!(
-                    "{}: {}",
-                    i.tr("Database"),
-                    state.settings.text("user.management.database")
-                ));
-                database_buttons(state, ui, &i, &mut ui_state);
+                ui.weak(format!("{}: {}", i.tr("Database"), state.management_name()));
+                database_button(state, ui, &i);
             });
             ui.separator();
-            let projects = db.projects().unwrap_or_default();
-            drop(db);
             commands(state, ui, &i, &mut ui_state);
             ui.separator();
             ui.horizontal_top(|ui| {
@@ -531,14 +509,11 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     state.management_open = open;
 }
 
-fn database_buttons(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut ManagementUi) {
-    if ui
-        .button(i.tr("New database…"))
-        .on_hover_text(i.tr("Create a project management database in a folder"))
-        .clicked()
-        && let Some(dir) = state.picker.pick_folder(&state.projects_dir)
-    {
-        m.message = state.create_management_db(&dir).err();
+fn database_button(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    if ui.button(i.tr("Project management database…")).clicked() {
+        state.dialog = Some(crate::state::Dialog::ManagementDatabase(
+            state.management_database_dialog(),
+        ));
     }
 }
 

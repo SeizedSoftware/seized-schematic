@@ -48,6 +48,8 @@ pub enum FileKind {
     Scheme,
     /// A parts database (PART-002, ADR-0064).
     PartsDatabase,
+    /// A project management database (PRJ-016).
+    ManagementDatabase,
     /// A parts exchange file: archive, XML or CSV (PART-036, ADR-0072).
     PartsExchange,
     /// A text log (MD-044: the messages of a form check).
@@ -157,6 +159,7 @@ impl FileKind {
                 "Seized Schematic dictionary",
                 &[seized_core::dictionary::EXTENSION],
             ),
+            FileKind::ManagementDatabase => ("Project management database", &["db"]),
             FileKind::PartsDatabase => (
                 "Seized Schematic parts database",
                 &[seized_store::parts_store::EXTENSION],

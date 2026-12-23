@@ -5460,6 +5460,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::plugin_contributions::register(&mut r);
     crate::addons::register(&mut r);
     crate::external_edit_ui::register(&mut r);
+    crate::management_database_ui::register(&mut r);
     crate::bld_ui::register(&mut r);
     crate::prod_order_ui::register(&mut r);
     crate::sql_server_ui::register(&mut r);
