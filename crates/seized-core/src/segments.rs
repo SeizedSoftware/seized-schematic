@@ -16,6 +16,8 @@ pub const CLASS: &str = "segment_pre_planning";
 
 /// A segment's definition, by identifying name.
 pub const DEFINITION_KEY: &str = "segment_definition_name_identifying";
+/// The window macro placed for a segment on pre-planning and P&I pages (PRE-029).
+pub const GRAPHICAL_MACRO_KEY: &str = "macro_for_pre_planning_and_pandi_diagram";
 pub const DESIGNATION_KEY: &str = "designation";
 pub const DESCRIPTION_KEY: &str = "description_segment";
 pub const TECHNICAL_KEY: &str = "technical_description";

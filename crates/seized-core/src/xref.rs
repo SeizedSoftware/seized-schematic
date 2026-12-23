@@ -60,7 +60,7 @@ pub const ABBREVIATE_DTS_SETTING: &str = "project.cross_references.general.abbre
 pub const SUPPRESS_DOCUMENT_TYPE_SEPARATOR_SETTING: &str =
     "project.cross_references.general.suppress_document_type_separator";
 /// The prefix of references to main functions on pages of each type (EDT-011).
-pub const PREFIX_SETTINGS: [(PageType, &str); 3] = [
+pub const PREFIX_SETTINGS: [(PageType, &str); 5] = [
     (
         PageType::SchematicMultiLine,
         "project.cross_references.general.prefix.multi_line",
@@ -73,7 +73,22 @@ pub const PREFIX_SETTINGS: [(PageType, &str); 3] = [
         PageType::Overview,
         "project.cross_references.general.prefix.overview",
     ),
+    // PRE-038: the page type / prefix table of the pre-planning.
+    (
+        PageType::PrePlanning,
+        "project.pre_planning.prefix.pre_planning",
+    ),
+    (
+        PageType::ProcessInstrumentation,
+        "project.pre_planning.prefix.pandi",
+    ),
 ];
+/// PRE-023: segments refer to and from their placements on pre-planning pages, on P&I
+/// pages, and to their pre-planning reports.
+pub const PRE_PLANNING_SETTING: &str = "project.cross_references.display.pre_planning";
+pub const PANDI_SETTING: &str = "project.cross_references.display.pandi";
+pub const PRE_PLANNING_REPORTS_SETTING: &str =
+    "project.cross_references.display.pre_planning_reports";
 pub const MULTI_TO_SINGLE_SETTING: &str =
     "project.cross_references.display.multi_line_to_single_line";
 pub const SINGLE_TO_MULTI_SETTING: &str =
@@ -250,6 +265,10 @@ pub struct Matrix {
     /// EDT-006: each additional representation type with the representation type its
     /// placements refer to, and back; off when absent.
     pub additional: Vec<(Representation, Representation)>,
+    /// PRE-023: to and from segments on pre-planning and P&I pages, and to reports.
+    pub pre_planning: bool,
+    pub pandi: bool,
+    pub pre_planning_reports: bool,
 }
 
 /// EDT-006: per additional representation type, the setting naming the representation type
@@ -320,6 +339,9 @@ impl Default for Settings {
             matrix: Matrix {
                 overview_to_schematic: true,
                 at_supply_points: true,
+                pre_planning: true,
+                pandi: true,
+                pre_planning_reports: true,
                 ..Matrix::default()
             },
         }
@@ -349,6 +371,9 @@ impl Settings {
                 device_tag_list: s.bool(DEVICE_TAG_LIST_SETTING),
                 device_tag_list_auxiliary: s.bool(DEVICE_TAG_LIST_AUXILIARY_SETTING),
                 mounting_panel: s.bool(MOUNTING_PANEL_SETTING),
+                pre_planning: s.bool(PRE_PLANNING_SETTING),
+                pandi: s.bool(PANDI_SETTING),
+                pre_planning_reports: s.bool(PRE_PLANNING_REPORTS_SETTING),
                 additional: ADDITIONAL_SETTINGS
                     .iter()
                     .filter_map(|(a, path)| additional_target(&s.text(path)).map(|t| (*a, t)))
@@ -357,7 +382,7 @@ impl Settings {
         }
     }
 
-    fn prefix(&self, t: PageType) -> &str {
+    pub(crate) fn prefix(&self, t: PageType) -> &str {
         self.prefixes
             .iter()
             .find(|(k, _)| *k == t)
@@ -923,6 +948,10 @@ pub fn text(
                 location(doc, e, from, st, &s.format)
             )
         }))
+        // PRE-023: the planning object or loop it is linked to.
+        .chain(crate::segment_graphics::reference_of_function(
+            doc, f, s, st,
+        ))
         .collect();
     let per_line = f
         .get(PER_LINE_KEY)

@@ -253,7 +253,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     expand_connection_symbols(doc, o, &mut items);
     expand_symbol_elements(doc, &layers, o.settings, &mut items);
     expand_form_elements(doc, page, &layers, o.settings, &mut items);
-    expand_segment_placements(doc, &layers, &mut items);
+    expand_segment_placements(doc, &layers, o.settings, &mut items);
     color_by_segment(doc, page, o.settings, &layers, &mut items);
     expand_frame_fields(doc, &layers, &mut items);
     expand_placeholders(doc, o, &layers, &mut items);
@@ -1108,14 +1108,6 @@ fn form_paths(
         .collect()
 }
 
-/// Draws the form editor's own elements (ADR-0075) in place of their insertion points: a
-/// placeholder text, special text or next-form insertion point as what it outputs in angle
-/// brackets (or as its number with "properties as numbers", MD-044), a dynamic area as its
-/// rectangle labelled with its kind at its upper left (MD-039), the reporting origin as a
-/// circle with a cross. Placeholder texts are left out while they are hidden (MD-044).
-/// Every part keeps the element's id, so it selects as one.
-/// PRE-022, PRE-023 (ADR-0113): a segment placement as its outline, the segment's full
-/// designation inside its upper left corner, and its cross-references below that.
 /// PRE-042, PRE-055: on a P&I page, what is linked to a segment takes its colour, or is
 /// hidden by its switched-off layer; connection lines are drawn apart and stay.
 fn color_by_segment(
@@ -1147,25 +1139,66 @@ fn color_by_segment(
     });
 }
 
+/// PRE-022, PRE-023 (ADR-0113): a segment placement as its outline (a structure segment
+/// dash-dotted, a planning object dashed, unless formatted otherwise), two overlapping
+/// squares in the upper right corner of every placement but the first, the segment's full
+/// designation inside the upper left corner, and the cross-references below that.
 fn expand_segment_placements(
     doc: &Document,
     layers: &seized_core::layers::Layers,
+    settings: &seized_core::settings::Settings,
     items: &mut Vec<Item>,
 ) {
     use seized_core::segment_graphics as sg;
     if !items.iter().any(|it| doc.get(it.id).is_some_and(sg::is)) {
         return;
     }
+    use seized_core::segments::Basic;
     let st = PageStructure::default();
+    let xref = seized_core::xref::Settings::from_settings(settings);
     let mut out = Vec::with_capacity(items.len());
-    for it in items.drain(..) {
+    for mut it in items.drain(..) {
         let Some(p) = doc.get(it.id).filter(|o| sg::is(o)) else {
             out.push(it);
             continue;
         };
         let b = it.shape.bounds();
         let layer = layers.of_element(p);
+        let text = |lines: Vec<String>, at: Point, alignment| Item {
+            shape: Shape::Point { at },
+            text: Some(seized_core::text::TextLook {
+                lines,
+                at,
+                size: layer.font_size,
+                font: 1,
+                bold: false,
+                italic: false,
+                underline: false,
+                alignment,
+                angle: 0.0,
+                row_spacing: layer.row_spacing,
+                text_box: seized_core::layers::TextBox::None,
+                align_box: None,
+            }),
+            placed: None,
+            ..it.clone()
+        };
+        use seized_core::text::Alignment;
+        let references: Vec<String> = sg::references(doc, p, &xref, &st)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect();
         let seg = sg::segment_of(p).and_then(|s| doc.get(s));
+        // PRE-007: relevant to safety, GMP, quality.
+        for shape in seg
+            .map(|s| seized_core::pct::marker_shapes(s, &b))
+            .unwrap_or_default()
+        {
+            out.push(Item {
+                shape,
+                ..it.clone()
+            });
+        }
         // PRE-044: a PCT loop or loop function shows its PCT type's instrument symbol in its
         // box, its designation in the middle.
         let instrument = seg.filter(|s| {
@@ -1178,64 +1211,60 @@ fn expand_segment_placements(
                     ..it.clone()
                 });
             }
-            let at = Point::new((b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0);
-            out.push(Item {
-                shape: Shape::Point { at },
-                text: Some(seized_core::text::TextLook {
-                    // PRE-045: shortened inside its structure's box.
-                    lines: sg::visible_designation(doc, p)
-                        .split(' ')
-                        .filter(|x| !x.is_empty())
-                        .map(str::to_string)
-                        .collect(),
-                    at,
-                    size: layer.font_size,
-                    font: 1,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                    alignment: seized_core::text::Alignment::MiddleCentre,
-                    angle: 0.0,
-                    row_spacing: layer.row_spacing,
-                    text_box: seized_core::layers::TextBox::None,
-                    align_box: None,
-                }),
-                placed: None,
-                ..it
-            });
+            // PRE-045: shortened inside its structure's box.
+            let lines = sg::visible_designation(doc, p)
+                .split(' ')
+                .filter(|x| !x.is_empty())
+                .map(str::to_string)
+                .collect();
+            out.push(text(lines, b.center(), Alignment::MiddleCentre));
+            if !references.is_empty() {
+                let at = Point::new(b.min.x, b.min.y - 1.0);
+                out.push(text(references, at, Alignment::UpperLeft));
+            }
             continue;
         }
         let mut lines: Vec<String> = seg
             .map(|s| vec![seized_core::segments::full_designation(doc, s)])
             .unwrap_or_default();
-        lines.extend(sg::references(doc, p, &st).into_iter().map(|(_, t)| t));
-        let at = Point::new(b.min.x + 1.0, b.max.y - 1.0);
-        out.push(it.clone());
-        if !lines.is_empty() {
-            out.push(Item {
-                shape: Shape::Point { at },
-                text: Some(seized_core::text::TextLook {
-                    lines,
-                    at,
-                    size: layer.font_size,
-                    font: 1,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                    alignment: seized_core::text::Alignment::UpperLeft,
+        lines.extend(references);
+        let designation = (!lines.is_empty()).then(|| {
+            let at = Point::new(b.min.x + 1.0, b.max.y - 1.0);
+            text(lines, at, Alignment::UpperLeft)
+        });
+        let further = (!sg::is_main(p) && it.shape.is_closed()).then(|| {
+            let side = 2.0;
+            [side + 1.8, side + 1.0].map(|d| Item {
+                shape: Shape::Rectangle {
+                    corner: Point::new(b.max.x - d, b.max.y - d),
+                    width: side,
+                    height: side,
                     angle: 0.0,
-                    row_spacing: layer.row_spacing,
-                    text_box: seized_core::layers::TextBox::None,
-                    align_box: None,
-                }),
-                placed: None,
-                ..it
-            });
+                },
+                ..it.clone()
+            })
+        });
+        if p.get(seized_core::format::LINE_TYPE_KEY).is_none() && it.shape.is_closed() {
+            use seized_core::format::LineType;
+            it.format.line_type = match seg.and_then(|s| seized_core::segments::basic_of(doc, s)) {
+                Some(Basic::StructureSegment) => LineType::DashDot,
+                Some(_) => LineType::Dashed,
+                None => it.format.line_type,
+            };
         }
+        out.push(it);
+        out.extend(further.into_iter().flatten());
+        out.extend(designation);
     }
     *items = out;
 }
 
+/// Draws the form editor's own elements (ADR-0075) in place of their insertion points: a
+/// placeholder text, special text or next-form insertion point as what it outputs in angle
+/// brackets (or as its number with "properties as numbers", MD-044), a dynamic area as its
+/// rectangle labelled with its kind at its upper left (MD-039), the reporting origin as a
+/// circle with a cross. Placeholder texts are left out while they are hidden (MD-044).
+/// Every part keeps the element's id, so it selects as one.
 fn expand_form_elements(
     doc: &Document,
     page: ObjectId,

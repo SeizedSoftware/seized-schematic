@@ -165,7 +165,7 @@ pub mod ui {
             Representation::SingleLine => FUNCTION_SINGLE_LINE,
             Representation::Overview => FUNCTION_OVERVIEW,
             Representation::PairCrossReference => FUNCTION_PAIR_CROSS_REFERENCE,
-            Representation::Graphical => FUNCTION_GRAPHICAL,
+            Representation::Graphical | Representation::PrePlanning => FUNCTION_GRAPHICAL,
             Representation::External => FUNCTION_EXTERNAL,
             Representation::PAndI | Representation::AdditionalPAndI => FUNCTION_PID,
             Representation::FluidPower

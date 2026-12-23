@@ -2808,6 +2808,9 @@ impl eframe::App for SeizedSchematicApp {
         crate::segment_template_ui::window(&mut self.state, &ctx);
         crate::segment_nav_ui::windows(&mut self.state, &ctx);
         crate::preplanning_ui::planning_deletion_window(&mut self.state, &ctx);
+        crate::preplanning_ui::drawn_segment_window(&mut self.state, &ctx);
+        crate::preplanning_ui::unplaced_window(&mut self.state, &ctx);
+        crate::structure_sort_ui::window(&mut self.state, &ctx);
         crate::standard_change_ui::window(&mut self.state, &ctx);
         crate::rights_ui::window(&mut self.state, &ctx);
         crate::parts_ui::upgrade_prompt(&mut self.state, &ctx);
@@ -2943,7 +2946,9 @@ mod ui_tests {
     mod pilot_cabinet;
     mod plc;
     mod preplanning;
+    mod preplanning_graphics;
     mod preplanning_placing;
+    mod preplanning_settings;
     mod projects;
     mod property_model;
     mod routing3d;

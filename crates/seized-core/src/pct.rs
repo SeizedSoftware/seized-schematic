@@ -157,12 +157,70 @@ pub fn instrument_shapes(
     out
 }
 
+/// The flags of a loop or consumer shown by a marker at its placements (PRE-007).
+pub const MARKERS: [&str; 3] = ["relevant_to_safety", "gmp_relevant", "quality_relevant"];
+
+/// The markers of segment `o` drawn beside its placement `r` (PRE-007, after EN 62424), one
+/// below the other: a triangle on its tip for safety, a square for GMP, a circle for quality.
+pub fn marker_shapes(o: &Object, r: &seized_geom::Rect) -> Vec<seized_geom::Shape> {
+    use seized_geom::{Point, Shape};
+    let set = MARKERS
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| matches!(o.get(k), Some(Value::Bool(true))));
+    let side = ((r.max.y - r.min.y) / 4.0).clamp(1.5, 4.0);
+    set.enumerate()
+        .map(|(row, (kind, _))| {
+            let x = r.max.x + side / 2.0;
+            let top = r.max.y - row as f64 * side * 1.4;
+            match kind {
+                0 => Shape::Polyline {
+                    points: vec![
+                        Point::new(x, top),
+                        Point::new(x + side, top),
+                        Point::new(x + side / 2.0, top - side),
+                    ],
+                    closed: true,
+                    bulges: Vec::new(),
+                },
+                1 => Shape::Rectangle {
+                    corner: Point::new(x, top - side),
+                    width: side,
+                    height: side,
+                    angle: 0.0,
+                },
+                _ => Shape::Circle {
+                    center: Point::new(x + side / 2.0, top - side / 2.0),
+                    radius: side / 2.0,
+                },
+            }
+        })
+        .collect()
+}
+
 /// A row of an identifier list (PRE-039).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Identifier {
     pub identifier: String,
     #[serde(default)]
     pub description: String,
+}
+
+/// Why `rows` cannot be a list of processing functions (`letters`) or measurands
+/// (PRE-039): processing functions are letters, and none is listed twice.
+pub fn identifiers_problem(rows: &[Identifier], letters: bool) -> Option<&'static str> {
+    let given: Vec<&str> = rows
+        .iter()
+        .map(|r| r.identifier.trim())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let letter = |t: &str| t.chars().count() == 1 && t.chars().all(char::is_alphabetic);
+    if letters && !given.iter().all(|t| letter(t)) {
+        return Some("A processing function is one letter");
+    }
+    (1..given.len())
+        .any(|k| given[..k].contains(&given[k]))
+        .then_some("The identifier is in the list already")
 }
 
 /// The rows of an identifier list setting's text.
@@ -685,5 +743,28 @@ mod tests {
             ids.iter()
                 .all(|id| s.doc.get(*id).unwrap().text(NUMBER_KEY) == "7")
         );
+    }
+
+    #[test]
+    fn markers_are_drawn_for_what_is_relevant() {
+        // PRE-007: one marker each, beside the placement, none on top of another.
+        let mut o = Object::new(sg::CLASS);
+        let r = seized_geom::Shape::Rectangle {
+            corner: seized_geom::pt(0.0, 0.0),
+            width: 10.0,
+            height: 10.0,
+            angle: 0.0,
+        }
+        .bounds();
+        assert!(marker_shapes(&o, &r).is_empty());
+        for k in MARKERS {
+            o.props.insert_raw(k, 0, Value::Bool(true));
+        }
+        let shapes = marker_shapes(&o, &r);
+        assert_eq!(shapes.len(), 3);
+        for (a, b) in shapes.iter().zip(&shapes[1..]) {
+            assert!(a.bounds().min.x >= 10.0);
+            assert!(b.bounds().max.y < a.bounds().min.y, "one below the other");
+        }
     }
 }

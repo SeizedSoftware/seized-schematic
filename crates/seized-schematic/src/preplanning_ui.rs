@@ -5,9 +5,18 @@
 use eframe::egui;
 use seized_core::command::Change;
 use seized_core::object::ObjectId;
+use seized_core::segment_graphics as graphics;
 use seized_core::segments::{self as sg, Basic};
 
 use crate::state::AppState;
+
+/// A segment just drawn on a page: a closed shape, or a connection planning object's line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    pub page: ObjectId,
+    pub shape: seized_geom::Shape,
+    pub basic: Basic,
+}
 
 impl AppState {
     fn preplanning_step(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
@@ -40,12 +49,9 @@ impl AppState {
 
 impl AppState {
     /// OK in the delete planning objects dialog (PRE-054).
-    pub fn apply_planning_deletion(
-        &mut self,
-        rows: &[seized_core::segment_graphics::DeleteRow],
-    ) -> Result<(), String> {
+    pub fn apply_planning_deletion(&mut self, rows: &[graphics::DeleteRow]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = seized_core::segment_graphics::delete_superfluous(doc, rows);
+        let changes = graphics::delete_superfluous(doc, rows);
         self.preplanning_step("Delete planning objects", changes)
     }
 }
@@ -166,29 +172,18 @@ impl AppState {
         page: ObjectId,
         p: seized_geom::Point,
     ) -> Result<(), String> {
-        let crate::tools::Tool::ConnectionObjectLine { cable, points } = self.tools.active.clone()
+        let crate::tools::Tool::ConnectionObjectLine {
+            cable,
+            points,
+            existing,
+        } = self.tools.active.clone()
         else {
             return Ok(());
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let dot = seized_geom::Shape::Rectangle {
-            corner: seized_geom::Point::new(p.x - 0.01, p.y - 0.01),
-            width: 0.02,
-            height: 0.02,
-            angle: 0.0,
-        };
-        let inside = seized_core::segment_graphics::container(doc, page, &dot, None)
-            .and_then(seized_core::segment_graphics::segment_of);
-        let start = points.first().and_then(|q| {
-            let d = seized_geom::Shape::Rectangle {
-                corner: seized_geom::Point::new(q.x - 0.01, q.y - 0.01),
-                width: 0.02,
-                height: 0.02,
-                angle: 0.0,
-            };
-            seized_core::segment_graphics::container(doc, page, &d, None)
-                .and_then(seized_core::segment_graphics::segment_of)
-        });
+        let at = |p| graphics::segment_at(doc, page, p);
+        let inside = at(p);
+        let start = points.first().and_then(|q| at(*q));
         if points.is_empty() && inside.is_none() {
             return Err("Click inside the source segment's box".into());
         }
@@ -204,19 +199,94 @@ impl AppState {
             }
             return Ok(());
         }
-        let basic = if cable {
-            Basic::CablePlanningObject
-        } else {
-            Basic::PipingPlanningObject
+        let shape = seized_geom::Shape::Polyline {
+            points,
+            closed: false,
+            bulges: Vec::new(),
         };
-        let (id, changes) =
-            seized_core::segment_graphics::new_line(doc, page, points, &basic.builtin_name(), "")?;
-        let label = self
-            .i18n
-            .tr("Insert connection planning object")
-            .to_string();
-        self.commit_on_page(page, label, changes)?;
+        if let Some(id) = existing {
+            return self.place_existing_box(page, id, shape);
+        }
+        self.draw_segment(Drawn {
+            page,
+            shape,
+            basic: if cable {
+                Basic::CablePlanningObject
+            } else {
+                Basic::PipingPlanningObject
+            },
+        })
+    }
+
+    /// The definitions a new segment drawn as `d` may have (PRE-009, PRE-022).
+    fn drawn_definitions(&self, d: &Drawn) -> Result<Vec<String>, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let names = sg::definitions(doc)
+            .into_iter()
+            .filter(|o| seized_core::segment_definition::Definition::of(o).basic() == d.basic)
+            .map(|o| o.text(sg::NAME_KEY).to_string());
+        if d.shape.is_closed() {
+            let parent = graphics::parent_of(doc, d.page, &d.shape)?;
+            let v: Vec<String> = names
+                .filter(|n| sg::insert_problem(doc, parent, n).is_none())
+                .collect();
+            if v.is_empty() {
+                return Err("No segment of this kind can be inserted here".into());
+            }
+            return Ok(v);
+        }
+        let points = d.shape.vertices();
+        let mut error = String::new();
+        let v: Vec<String> = names
+            .filter(
+                |n| match graphics::new_line(doc, d.page, points.clone(), n, "") {
+                    Ok(_) => true,
+                    Err(e) => {
+                        error = e;
+                        false
+                    }
+                },
+            )
+            .collect();
+        if v.is_empty() { Err(error) } else { Ok(v) }
+    }
+
+    /// A new segment drawn on a page: made at once when one definition fits, its properties
+    /// opened; asked for otherwise (PRE-022).
+    pub(crate) fn draw_segment(&mut self, d: Drawn) -> Result<(), String> {
+        let mut offered = self.drawn_definitions(&d)?;
         self.tools.cancel();
+        if offered.len() == 1 {
+            return self.insert_drawn(d, &offered.remove(0));
+        }
+        self.drawn_segment = Some((d, offered.remove(0)));
+        Ok(())
+    }
+
+    /// Makes the segment drawn as `d` with definition `definition`.
+    pub fn insert_drawn(&mut self, d: Drawn, definition: &str) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let (label, (id, changes)) = if d.shape.is_closed() {
+            let parent = graphics::parent_of(doc, d.page, &d.shape)?;
+            let designation =
+                seized_core::segment_tree::proposed_designation(doc, parent, definition);
+            let label = if d.basic == Basic::StructureSegment {
+                crate::tools::BoxKind::PrePlanningStructure.insert_label()
+            } else {
+                crate::tools::BoxKind::PrePlanningObject.insert_label()
+            };
+            (
+                label,
+                graphics::new_box(doc, d.page, d.shape, definition, &designation)?,
+            )
+        } else {
+            (
+                "Insert connection planning object",
+                graphics::new_line(doc, d.page, d.shape.vertices(), definition, "")?,
+            )
+        };
+        let label = self.i18n.tr(label).to_string();
+        self.commit_on_page(d.page, label, changes)?;
         self.open_segment(id);
         Ok(())
     }
@@ -224,11 +294,10 @@ impl AppState {
     /// PRE-009 Exchange source and target of connection planning object `id`.
     pub fn exchange_segment_ends(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = seized_core::segment_graphics::exchange(doc, id);
+        let changes = graphics::exchange(doc, id);
         self.preplanning_step("Exchange source and target", changes)
     }
 
-    /// Whether `page` is a pre-planning page (PRE-022).
     /// Whether `page` is a P&I diagram page.
     pub fn is_pid_page(&self, page: ObjectId) -> bool {
         self.session()
@@ -257,6 +326,15 @@ impl AppState {
     pub fn start_segment_box(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the segment no longer exists")?;
+        if graphics::is_connection_object(doc, o) {
+            let cable = sg::basic_of(doc, o) == Some(Basic::CablePlanningObject);
+            self.start_tool(crate::tools::Tool::ConnectionObjectLine {
+                cable,
+                points: Vec::new(),
+                existing: Some(id),
+            });
+            return Ok(());
+        }
         let kind = if sg::basic_of(doc, o) == Some(sg::Basic::PlanningObject) {
             crate::tools::BoxKind::PrePlanningObject
         } else {
@@ -279,6 +357,21 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Pre-planning",
             "Open the pre-planning navigator: the segment tree of the project",
         ),
+        |s: &mut AppState, _| {
+            crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::Preplanning);
+            Ok(())
+        },
+    );
+    r.enabled_when("data.preplanning_navigator", AppState::has_project);
+    r.register(
+        ActionDef::new(
+            "data.segment_definitions",
+            "Segment definitions…",
+            "Create, edit, delete, import and export the project's segment definitions",
+        ),
+        |s: &mut AppState, _| s.open_segment_definitions().map_err(ActionError::Failed),
+    );
+    r.enabled_when("data.segment_definitions", AppState::can_edit);
     r.register(
         ActionDef::new(
             "edit.linked_segment",
@@ -296,21 +389,6 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     r.enabled_when("edit.linked_segment", |s| {
         s.selected_linked_segment().is_some()
     });
-        |s: &mut AppState, _| {
-            crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::Preplanning);
-            Ok(())
-        },
-    );
-    r.enabled_when("data.preplanning_navigator", AppState::has_project);
-    r.register(
-        ActionDef::new(
-            "data.segment_definitions",
-            "Segment definitions…",
-            "Create, edit, delete, import and export the project's segment definitions",
-        ),
-        |s: &mut AppState, _| s.open_segment_definitions().map_err(ActionError::Failed),
-    );
-    r.enabled_when("data.segment_definitions", AppState::can_edit);
     r.register(
         ActionDef::new(
             "insert.connected_functions",
@@ -344,6 +422,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                 s.start_tool(crate::tools::Tool::ConnectionObjectLine {
                     cable,
                     points: Vec::new(),
+                    existing: None,
                 });
                 Ok(())
             },
@@ -377,6 +456,105 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             },
         );
         r.enabled_when(id, AppState::can_edit);
+    }
+    for (id, label, description, kind) in [
+        (
+            "insert.structure_segment_polygon",
+            "Structure segment box (polygon)",
+            "Draw a structure segment point by point on a pre-planning page; Space completes it",
+            crate::tools::BoxKind::PrePlanningStructure,
+        ),
+        (
+            "insert.planning_object_polygon",
+            "Planning object box (polygon)",
+            "Draw a planning object point by point on a pre-planning page; Space completes it",
+            crate::tools::BoxKind::PrePlanningObject,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, label, description).channels(crate::actions::NOT_ON_RIBBON),
+            move |s: &mut AppState, _| {
+                s.start_tool(crate::tools::Tool::Polyline {
+                    points: Vec::new(),
+                    closed: true,
+                });
+                s.tools.polygon_box = Some(kind);
+                Ok(())
+            },
+        );
+        r.enabled_when(id, AppState::can_edit);
+    }
+}
+
+/// The question whether segments no page shows any more go too (PRE-022).
+pub fn unplaced_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(ids) = state.unplaced_segments.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Delete segments"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(i.tr(
+                "These segments are no longer placed on any page. Delete them from the pre-planning too?",
+            ));
+            if let Some(s) = state.session() {
+                for o in ids.iter().filter_map(|id| s.doc.get(*id)) {
+                    ui.label(sg::full_designation(&s.doc, o));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Delete")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(i.tr("Keep")).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    match answer {
+        Some(true) => {
+            if let Err(e) = state.delete_segments(&ids) {
+                state.status = e;
+            }
+        }
+        Some(false) => {}
+        None => state.unplaced_segments = Some(ids),
+    }
+}
+
+/// The question for the definition of a segment just drawn, when several fit (PRE-022).
+pub fn drawn_segment_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some((d, mut definition)) = state.drawn_segment.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let offered = state.drawn_definitions(&d).unwrap_or_default();
+    let mut answer = None;
+    egui::Window::new(i.tr("Select a segment definition"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            crate::segment_nav_ui::definition_choice(state, ui, &i, &offered, &mut definition);
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("OK")).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button(i.tr("Cancel")).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    match answer {
+        Some(true) => {
+            if let Err(e) = state.insert_drawn(d, &definition) {
+                state.status = e;
+            }
+        }
+        Some(false) => {}
+        None => state.drawn_segment = Some((d, definition)),
     }
 }
 
@@ -573,10 +751,7 @@ mod tests {
         s.place_existing_box(page, id, rect(300.0, 10.0, 40.0, 20.0))
             .unwrap();
         let doc = &s.session().unwrap().doc;
-        assert_eq!(
-            seized_core::segment_graphics::placements_of(doc, id).len(),
-            2
-        );
+        assert_eq!(graphics::placements_of(doc, id).len(), 2);
     }
 
     #[test]
@@ -659,11 +834,7 @@ mod tests {
             .session
             .commit(
                 "colour",
-                vec![Change::set(
-                    l,
-                    seized_core::segment_graphics::COLOR_KEY,
-                    Value::Int(5),
-                )],
+                vec![Change::set(l, graphics::COLOR_KEY, Value::Int(5))],
             )
             .unwrap();
         let content = s.page_content(page).unwrap();
@@ -732,7 +903,7 @@ mod tests {
         // The layer is set at the superior: it reaches the planning object's functions.
         ch.push(Change::set(
             area,
-            seized_core::segment_graphics::LAYER_COLOR_KEY,
+            graphics::LAYER_COLOR_KEY,
             Value::Int(layer),
         ));
         s.project
@@ -772,6 +943,7 @@ mod tests {
         s.start_tool(crate::tools::Tool::ConnectionObjectLine {
             cable: true,
             points: Vec::new(),
+            existing: None,
         });
         assert!(
             s.connection_object_pick(page, seized_geom::pt(500.0, 500.0))
@@ -786,10 +958,7 @@ mod tests {
             .of_class(sg::CLASS)
             .find(|o| sg::basic_of(doc, o) == Some(Basic::CablePlanningObject))
             .expect("the cable planning object");
-        assert!(
-            seized_core::segment_graphics::end_of(cable, seized_core::segment_graphics::TARGET_KEY)
-                .is_some()
-        );
+        assert!(graphics::end_of(cable, graphics::TARGET_KEY).is_some());
         let id = cable.id;
         s.exchange_segment_ends(id).unwrap();
     }

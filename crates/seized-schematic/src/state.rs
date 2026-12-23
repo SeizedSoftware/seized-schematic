@@ -992,6 +992,14 @@ pub struct AppState {
     /// (NUM-027: further clicks reuse it) or set by a command placing copies whose DTs it
     /// has decided (macro update, PLC generation).
     pub paste_mode: Option<seized_core::numbering::CopyMode>,
+    /// Where the segments of the paste or macro being placed go (PRE-054), once chosen.
+    pub sorting: Option<crate::element_edit::Sorting>,
+    /// A segment just drawn whose definition is asked for, and the one chosen (PRE-022).
+    pub drawn_segment: Option<(crate::preplanning_ui::Drawn, String)>,
+    /// Segments whose last placement was deleted: whether they go too is asked (PRE-022).
+    pub unplaced_segments: Option<Vec<ObjectId>>,
+    /// The Select structure window (PRE-054).
+    pub structure_sort: Option<crate::structure_sort_ui::StructureSort>,
     /// The undocked editor designated main working window (UI-016).
     pub main_window: Option<egui_stack::SurfaceIndex>,
     /// The view and filter of each additional navigator (UI-046), and while one draws, the
@@ -1494,6 +1502,10 @@ impl AppState {
             list_has_keys: false,
             inserting: None,
             paste_mode: None,
+            sorting: None,
+            structure_sort: None,
+            drawn_segment: None,
+            unplaced_segments: None,
             views: Default::default(),
             main_window: None,
             extra_navs: Default::default(),
@@ -2633,8 +2645,17 @@ impl AppState {
         };
         let p = self.project.as_mut().ok_or("no project is open")?;
         let changes = page::delete_pages(&p.session.doc, ids).map_err(|e| e.to_string())?;
+        let gone: Vec<ObjectId> = changes
+            .iter()
+            .filter(|c| matches!(c, seized_core::command::Change::Remove(_)))
+            .map(seized_core::command::Change::target)
+            .collect();
+        let edit = seized_core::command::Edit {
+            system: seized_core::segment_graphics::promote(&p.session.doc, &gone),
+            user: changes,
+        };
         p.session
-            .commit(&format!("Delete {} page(s)", ids.len()), changes)
+            .commit_edit(&format!("Delete {} page(s)", ids.len()), edit)
             .map_err(|e| e.to_string())?;
         self.extra_selection.clear();
         self.selected_page = next;

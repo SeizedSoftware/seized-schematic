@@ -38,6 +38,11 @@ impl Draft {
         }
     }
 
+    /// Everything applied, in order.
+    pub fn into_changes(self) -> Vec<Change> {
+        self.changes
+    }
+
     /// The changes from `doc`, the document the draft was made of, to the draft.
     pub fn changes(&self, doc: &Document) -> Vec<Change> {
         self.changes

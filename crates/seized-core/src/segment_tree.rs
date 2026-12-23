@@ -295,17 +295,27 @@ pub fn contents(doc: &Document, ids: &[ObjectId]) -> Vec<Object> {
         .copied()
         .filter(|id| doc.get(*id).is_some_and(|o| o.class == sg::CLASS))
         .collect();
-    let all = branch(doc, &ids);
-    let mut out: Vec<Object> = all
-        .iter()
-        .filter_map(|id| doc.get(*id))
-        .filter(|o| !sg::is_link(o) || sg::link_target(o).is_some_and(|t| all.contains(&t)))
-        .cloned()
-        .map(|mut o| {
+    let all: Vec<ObjectId> = branch(doc, &ids)
+        .into_iter()
+        .filter(|id| doc.get(*id).is_some_and(|o| o.class == sg::CLASS))
+        .collect();
+    contents_of(doc, &all)
+}
+
+/// [`contents`] of segments `ids` alone, without the segments below them.
+pub fn contents_of(doc: &Document, ids: &[ObjectId]) -> Vec<Object> {
+    let mut out: Vec<Object> = Vec::new();
+    for id in ids {
+        let Some(o) = doc.get(*id) else { continue };
+        let own = doc
+            .children(*id)
+            .filter(|c| owned(c) && c.class != sg::CLASS)
+            .filter(|c| !sg::is_link(c) || sg::link_target(c).is_some_and(|t| ids.contains(&t)));
+        out.extend(std::iter::once(o).chain(own).cloned().map(|mut o| {
             o.props.remove(planning::PAGES_KEY, 0);
             o
-        })
-        .collect();
+        }));
+    }
     let mut names: Vec<String> = Vec::new();
     let mut todo: Vec<(st::Kind, String)> = Vec::new();
     for o in out.iter().filter(|o| o.class == sg::CLASS) {
@@ -346,9 +356,22 @@ pub fn contents(doc: &Document, ids: &[ObjectId]) -> Vec<Object> {
     out
 }
 
-/// The changes inserting [`contents`] `objects` below `parent` (PRE-012, PRE-019): fresh
-/// ids, links and connection ends inside the copy pointing at the copies; definitions and
-/// segment templates the project lacks are added, existing ones stay as they are. Returns
+/// Where a copied segment goes (PRE-054): the project's segment takes its place, or it is
+/// inserted below one, with everything below it that goes nowhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Destination {
+    Same(ObjectId),
+    Below(ObjectId),
+}
+
+/// What [`insert_to`] did: which object each copied one became, and the changes.
+#[derive(Debug, Clone, Default)]
+pub struct Inserted {
+    pub map: BTreeMap<ObjectId, ObjectId>,
+    pub changes: Vec<Change>,
+}
+
+/// The changes inserting [`contents`] `objects` below `parent` (PRE-012, PRE-019). Returns
 /// the copies of the topmost segments.
 pub fn insert(
     doc: &Document,
@@ -357,29 +380,99 @@ pub fn insert(
     how: Numbers,
     loops: &pct::Numbering,
 ) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    let tops: Vec<ObjectId> = tops(objects).iter().map(|o| o.id).collect();
+    if tops.is_empty() {
+        return Err("There are no segments to insert".into());
+    }
+    let to = tops
+        .iter()
+        .map(|t| (*t, Destination::Below(parent)))
+        .collect();
+    let done = insert_to(doc, objects, &to, how, loops)?;
+    Ok((tops.iter().map(|t| done.map[t]).collect(), done.changes))
+}
+
+/// The segments among `objects` whose superior is not.
+pub fn tops(objects: &[Object]) -> Vec<&Object> {
+    let segments: BTreeSet<ObjectId> = objects
+        .iter()
+        .filter(|o| o.class == sg::CLASS)
+        .map(|o| o.id)
+        .collect();
+    objects
+        .iter()
+        .filter(|o| o.class == sg::CLASS && o.parent.is_none_or(|p| !segments.contains(&p)))
+        .collect()
+}
+
+/// The changes inserting [`contents`] `objects` where `to` says (PRE-054): a segment
+/// without a destination goes with its superior, or is left out where that is. Fresh ids,
+/// links and connection ends inside the copy pointing at the copies; definitions and
+/// segment templates the project lacks are added, existing ones stay as they are.
+pub fn insert_to(
+    doc: &Document,
+    objects: &[Object],
+    to: &BTreeMap<ObjectId, Destination>,
+    how: Numbers,
+    loops: &pct::Numbering,
+) -> Result<Inserted, String> {
     let root = doc
         .of_class(crate::props::class::PROJECT)
         .next()
         .ok_or("no project")?
         .id;
+    // Superiors first, so a copy's neighbours are there to be counted.
+    let mut order: Vec<&Object> = tops(objects);
+    let mut k = 0;
+    while k < order.len() {
+        let id = order[k].id;
+        order.extend(objects.iter().filter(|o| o.parent == Some(id) && owned(o)));
+        k += 1;
+    }
+    // The copies: with their parents, and whether those were there before.
+    let mut map: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
+    let mut below: Vec<(&Object, ObjectId, bool)> = Vec::new();
+    for o in order {
+        let (parent, there) = match to.get(&o.id) {
+            Some(Destination::Same(id)) => {
+                let t = doc.get(*id).ok_or("No such segment")?;
+                if sg::basic_of(doc, t).is_none() {
+                    return Err("Assign a segment to a segment".into());
+                }
+                map.insert(o.id, *id);
+                continue;
+            }
+            Some(Destination::Below(p)) => (*p, true),
+            None => match o.parent.and_then(|p| Some((p, *map.get(&p)?))) {
+                // What a segment that takes a copy's place owns stays its own.
+                Some((_, p)) if doc.get(p).is_some() && o.class != sg::CLASS => continue,
+                Some((_, p)) => (p, doc.get(p).is_some()),
+                None => continue,
+            },
+        };
+        map.insert(o.id, ObjectId::new());
+        below.push((o, parent, there));
+    }
     let mut scratch = doc.clone();
     let mut out: Vec<Change> = Vec::new();
+    // Only the definitions and templates of what is inserted come along.
+    let used = contents_used(objects, below.iter().map(|(o, _, _)| *o));
     // PRE-006: definitions copied along come "not to be used anymore"; what is copied may
     // still have them, so the insertion rules look past the flag.
-    let definitions: Vec<Definition> = objects
+    let definitions: Vec<Definition> = used
         .iter()
         .filter(|o| o.class == sg::DEFINITION_CLASS)
-        .map(Definition::of)
+        .map(|o| Definition::of(o))
         .collect();
     for c in sg::import(doc, root, definitions, false) {
         apply_to(&mut scratch, &c);
         out.push(c);
     }
-    for t in objects.iter().filter(|o| o.class == st::CLASS) {
+    for t in used.iter().filter(|o| o.class == st::CLASS) {
         if st::find(&scratch, t.text(st::NAME_KEY)).is_some() {
             continue;
         }
-        let mut c = t.clone();
+        let mut c = (*t).clone();
         c.id = ObjectId::new();
         c.parent = Some(root);
         let parts = objects
@@ -398,56 +491,38 @@ pub fn insert(
             out.push(c);
         }
     }
-    let segments: BTreeSet<ObjectId> = objects
-        .iter()
-        .filter(|o| o.class == sg::CLASS)
-        .map(|o| o.id)
-        .collect();
-    if segments.is_empty() {
-        return Err("There are no segments to insert".into());
-    }
-    let map: BTreeMap<ObjectId, ObjectId> = objects
-        .iter()
-        .filter(|o| owned(o))
-        .map(|o| (o.id, ObjectId::new()))
-        .collect();
-    let is_top =
-        |o: &Object| o.class == sg::CLASS && o.parent.is_none_or(|p| !segments.contains(&p));
-    for t in objects.iter().filter(|o| is_top(o)) {
-        if let Some(e) = sg::place_problem(&scratch, parent, t.text(sg::DEFINITION_KEY)) {
-            return Err(e);
+    let mut pct_ids = Vec::new();
+    for (o, parent, there) in below {
+        if o.class == sg::CLASS && there {
+            if let Some(e) = sg::place_problem(&scratch, parent, o.text(sg::DEFINITION_KEY)) {
+                return Err(e);
+            }
+            let object = scratch.get(parent).is_some_and(|p| {
+                p.class == sg::CLASS
+                    && sg::chain(&scratch, p)
+                        .iter()
+                        .any(|s| sg::basic_of(&scratch, s) == Some(Basic::PlanningObject))
+            });
+            let structure = |x: &Object| {
+                x.class == sg::CLASS && sg::basic_of(&scratch, x) == Some(Basic::StructureSegment)
+            };
+            let within = |x: &Object| {
+                let mut at = Some(x);
+                while let Some(y) = at {
+                    if y.id == o.id {
+                        return true;
+                    }
+                    at = y.parent.and_then(|p| objects.iter().find(|z| z.id == p));
+                }
+                false
+            };
+            if object && objects.iter().any(|x| structure(x) && within(x)) {
+                return Err("Structure segments are not inserted below a planning object".into());
+            }
         }
-    }
-    let below_object = doc.get(parent).is_some_and(|p| {
-        p.class == sg::CLASS
-            && sg::chain(doc, p)
-                .iter()
-                .any(|s| sg::basic_of(doc, s) == Some(Basic::PlanningObject))
-    });
-    if below_object
-        && objects.iter().any(|o| {
-            o.class == sg::CLASS && sg::basic_of(&scratch, o) == Some(Basic::StructureSegment)
-        })
-    {
-        return Err("Structure segments are not inserted below a planning object".into());
-    }
-    // Superiors first, so a copy's neighbours are there to be counted.
-    let mut order: Vec<&Object> = objects.iter().filter(|o| is_top(o)).collect();
-    let mut k = 0;
-    while k < order.len() {
-        let id = order[k].id;
-        order.extend(objects.iter().filter(|o| o.parent == Some(id) && owned(o)));
-        k += 1;
-    }
-    let (mut tops, mut pct_ids) = (Vec::new(), Vec::new());
-    for o in order {
         let mut c = o.clone();
         c.id = map[&o.id];
-        c.parent = Some(if is_top(o) {
-            parent
-        } else {
-            map[&o.parent.expect("not a top")]
-        });
+        c.parent = Some(parent);
         if c.class == sg::LINK_CLASS {
             let Some(t) = sg::link_target(o).map(|t| map.get(&t).copied().unwrap_or(t)) else {
                 continue;
@@ -472,13 +547,10 @@ pub fn insert(
                     }
                 }
             }
-            if is_top(o) {
-                tops.push(c.id);
-            }
             if let Some(d) = sg::definition_of(&scratch, &c).map(Definition::of) {
                 if matches!(d.basic(), Basic::PctLoop | Basic::PctLoopFunction) {
                     pct_ids.push(c.id);
-                } else if is_top(o) || how == Numbers::Raise {
+                } else if there || how == Numbers::Raise {
                     renumber(&scratch, &d, &mut c, how, loops.leading_zeros);
                 }
             }
@@ -495,7 +567,46 @@ pub fn insert(
             .collect();
         out.extend(pct::number_branch(&scratch, &again, loops));
     }
-    Ok((tops, out))
+    Ok(Inserted { map, changes: out })
+}
+
+/// The definitions and segment templates among `objects` that `copied` need, directly or
+/// through other templates.
+fn contents_used<'a>(
+    objects: &'a [Object],
+    copied: impl Iterator<Item = &'a Object>,
+) -> Vec<&'a Object> {
+    let mut definitions: BTreeSet<&str> = BTreeSet::new();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut todo: Vec<String> = Vec::new();
+    for o in copied.filter(|o| o.class == sg::CLASS) {
+        definitions.insert(o.text(sg::DEFINITION_KEY));
+        todo.extend(
+            st::Kind::ALL
+                .iter()
+                .map(|k| o.text(k.reference_key()).trim().to_string()),
+        );
+    }
+    while let Some(n) = todo.pop() {
+        if n.is_empty() || !names.insert(n.clone()) {
+            continue;
+        }
+        for t in objects
+            .iter()
+            .filter(|t| t.class == st::CLASS && t.text(st::NAME_KEY) == n)
+        {
+            definitions.insert(t.text(sg::DEFINITION_KEY));
+            todo.extend(st::children_names(t));
+        }
+    }
+    objects
+        .iter()
+        .filter(|o| match o.class.as_str() {
+            sg::DEFINITION_CLASS => definitions.contains(Definition::of(o).name.as_str()),
+            st::CLASS => names.contains(o.text(st::NAME_KEY)),
+            _ => false,
+        })
+        .collect()
 }
 
 /// Duplicate (PRE-012): the changes copying segment `id` with everything below it beside

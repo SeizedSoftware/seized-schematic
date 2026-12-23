@@ -185,6 +185,24 @@ impl AppState {
         Ok(id)
     }
 
+    /// A new structure segment below `parent` (PRE-054), of the first definition allowed.
+    pub(crate) fn new_structure_segment(&mut self, parent: ObjectId) -> Result<ObjectId, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let definition = self
+            .definitions_below(parent)
+            .into_iter()
+            .find(|n| {
+                sg::definition(doc, n)
+                    .is_some_and(|d| Definition::of(d).basic() == Basic::StructureSegment)
+            })
+            .ok_or("No structure segment can be inserted here")?;
+        self.create_segment(&NewSegment {
+            parent: Some(parent),
+            designation: tree::proposed_designation(doc, parent, &definition),
+            definition,
+        })
+    }
+
     /// New device (planning object) from part `number` `variant` below `parent` (PRE-017):
     /// made at once when one definition fits, asked for otherwise.
     pub fn ask_new_device(
@@ -1279,8 +1297,11 @@ impl AppState {
             self.start_tool(crate::tools::Tool::PlacePipingPoint { object: Some(id) });
             return Ok(());
         }
-        // PRE-022, PRE-044, PRE-045: boxes and instruments.
+        // PRE-022, PRE-044, PRE-045: boxes and instruments, or the segment's macro for them.
         if self.is_segment_page(page) {
+            if self.start_graphical_macro(page, id)? {
+                return Ok(());
+            }
             return self.start_segment_box(id);
         }
         self.place_planning_items(page, items, shown).map(|_| ())
@@ -1409,7 +1430,7 @@ fn answer(
     }
 }
 
-fn definition_choice(
+pub(crate) fn definition_choice(
     state: &AppState,
     ui: &mut egui::Ui,
     i: &I18n,

@@ -1649,7 +1649,7 @@ pub fn place_device_ui(
             .selected_text(name)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut d.representation, None, i.tr("As defined"));
-                for r in Representation::ALL {
+                for r in Representation::of_functions() {
                     ui.selectable_value(&mut d.representation, Some(r), i.tr(r.label()));
                 }
             })

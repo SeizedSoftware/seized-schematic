@@ -89,6 +89,22 @@ Lesen Sie dieselbe Liste später noch einmal ein, ändert sich nur, was abweicht
 
 Auf einer Seite der Art **Vorplanung** zeichnen Sie {cmd:insert.structure_segment_box} und {cmd:insert.planning_object_box}. Ein Kasten in einem anderen liegt im Baum darunter. {cmd:insert.cable_planning_object} und {cmd:insert.piping_planning_object} verbinden Kästen.
 
+* {cmd:insert.structure_segment_polygon} und {cmd:insert.planning_object_polygon} zeichnen einen Kasten Punkt für Punkt. Die Leertaste schließt ihn ab.
+* Ein Segment kann auf mehreren Seiten gezeichnet sein. Seine erste Platzierung ist die Hauptplatzierung, die weiteren tragen zwei kleine Quadrate, und alle verweisen aufeinander.
+* Ein kopierter Kasten ist ein neues Segment mit der nächsten freien Nummer. Es kommt unter das Segment, in dessen Kasten Sie es einfügen. Schieben Sie einen Kasten in einen anderen, wandert sein Segment im Baum mit.
+* Löschen Sie die letzte Platzierung eines Segments, fragt ein Fenster, ob auch das Segment gelöscht wird.
+
+<a id="select-structure"></a>
+### Die Segmente eines Makros einsortieren
+
+Fenstermakros und Seitenmakros nehmen die Segmente mit, die darin gezeichnet sind. Fügen Sie eines auf einer R&I-Seite ein, öffnet sich **Struktur auswählen**. Auf der einen Seite stehen die Segmente des Makros, auf der anderen die des Projekts.
+
+1. Wählen Sie Segmente des Makros und das Segment des Projekts, unter das sie gehören. Wählen Sie **Einfügen**.
+2. Gibt es ein Segment im Projekt schon, wählen Sie beide und **Zuweisen**. Das Segment des Projekts übernimmt die Zeichnung.
+3. **Rückgängig** nimmt ein Segment zurück. **OK** geht, sobald jedes Segment einen Platz hat.
+
+Sollen die Segmente ohne Frage eingefügt werden, wählen Sie in den Eigenschaften der Seite ein Struktursegment.
+
 <a id="detailed"></a>
 ### Den Schaltplan erzeugen und aktualisieren
 
@@ -103,6 +119,12 @@ Auf einer Seite der Art **Vorplanung** zeichnen Sie {cmd:insert.structure_segmen
 Die Projekteinstellungen unter **Vorplanung** legen fest, ob sich mehrere Makros eine Seite teilen, ob sie nebeneinander oder untereinander stehen und ob erzeugte Seiten und Funktionen geschützt sind.
 
 ## Referenz
+
+<a id="planning-settings"></a>
+### Tabellen in den Projekteinstellungen
+
+* **Messgrößen** und **Verarbeitungsfunktionen** listen die Kennzeichen, die für PCT-Kreise und ihre Funktionen angeboten werden, jeweils mit Beschreibung.
+* **Tiefe** enthält Regeln für die Vorplanungstiefe. Eine Regel nennt eine Segmentdefinition und bis zu zehn **Pflichteigenschaften**. Auswertungen können die Segmente auflisten, denen eine davon fehlt.
 
 <a id="planning-reports"></a>
 ### Auswertungen aus der Vorplanung

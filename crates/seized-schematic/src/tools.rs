@@ -175,7 +175,12 @@ pub enum Tool {
     EditPipingRoute { pdp: ObjectId },
     /// A piping (`cable` false) or cable planning object drawn as an open polyline from
     /// one segment box to another (PRE-009); a click inside another box ends it.
-    ConnectionObjectLine { cable: bool, points: Vec<Point> },
+    ConnectionObjectLine {
+        cable: bool,
+        points: Vec<Point>,
+        /// The connection planning object placed, none for a new one.
+        existing: Option<ObjectId>,
+    },
     /// Interruption points, one per click until cancelled (CON-017); Ctrl and mouse
     /// movement turn them.
     PlaceInterruptionPoint {
@@ -322,7 +327,7 @@ impl BoxKind {
         }
     }
 
-    fn insert_label(self) -> &'static str {
+    pub(crate) fn insert_label(self) -> &'static str {
         match self {
             BoxKind::Device => "Insert device box",
             BoxKind::Plc => "Insert PLC box",
@@ -984,9 +989,12 @@ impl Tool {
             Tool::PlaceGrafcet(place) => Tool::PlaceGrafcet(place.fresh()),
             Tool::PlacePipingPoint { object } => Tool::PlacePipingPoint { object: *object },
             Tool::EditPipingRoute { pdp } => Tool::EditPipingRoute { pdp: *pdp },
-            Tool::ConnectionObjectLine { cable, .. } => Tool::ConnectionObjectLine {
+            Tool::ConnectionObjectLine {
+                cable, existing, ..
+            } => Tool::ConnectionObjectLine {
                 cable: *cable,
                 points: Vec::new(),
+                existing: *existing,
             },
             Tool::PlaceDiagonal { variant, .. } => Tool::PlaceDiagonal {
                 variant: *variant,
@@ -2336,16 +2344,7 @@ impl AppState {
             } else {
                 seized_core::segments::Basic::StructureSegment
             };
-            let (id, changes) = seized_core::segment_graphics::new_box(
-                doc,
-                page,
-                shape,
-                &basic.builtin_name(),
-                "",
-            )?;
-            let label = self.i18n.tr(kind.insert_label()).to_string();
-            self.commit_on_page(page, label, changes)?;
-            self.open_segment(id);
+            self.draw_segment(crate::preplanning_ui::Drawn { page, shape, basic })?;
         } else if kind == BoxKind::DrillingFrame {
             self.insert_drilling_frame(page, shape)?;
         } else if kind == BoxKind::Macro {

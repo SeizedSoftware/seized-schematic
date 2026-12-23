@@ -59,8 +59,8 @@ pub enum Over {
     CableType(Box<crate::parts_editor::PartsEditor>),
     /// The part whose templates are copied (PRE-016, "Find").
     Templates(Box<crate::parts_editor::PartsEditor>),
-    /// The macro (PRE-015).
-    Macro(Box<crate::macro_choice_ui::MacroChoice>),
+    /// The macro named by this property (PRE-015, PRE-029).
+    Macro(&'static str, Box<crate::macro_choice_ui::MacroChoice>),
     /// The definition of a template, or of a new one.
     Definition(
         Option<ObjectId>,
@@ -425,6 +425,8 @@ fn segment_tab(
                 shown.push(sg::TECHNICAL_KEY);
                 technical_field(state, ui, i, d);
             }
+            shown.push(sg::GRAPHICAL_MACRO_KEY);
+            graphical_macro_field(state, ui, i, d);
             if basic == Basic::PipingPlanningObject {
                 shown.push(st::PIPE_CLASS_KEY);
                 let l = label(ui, i, d, st::PIPE_CLASS_KEY, "Pipe class");
@@ -603,6 +605,32 @@ fn technical_field(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Segmen
         let filled = !m.is_empty();
         d.set(sg::TECHNICAL_KEY, filled.then_some(Value::MlText(m)));
     }
+    ui.end_row();
+}
+
+/// The window macro placed for the segment on pre-planning and P&I pages (PRE-029).
+fn graphical_macro_field(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut SegmentDialog) {
+    let key = sg::GRAPHICAL_MACRO_KEY;
+    let l = label(ui, i, d, key, "Macro for pre-planning and P&I diagram");
+    let name = d
+        .segment()
+        .map(|o| o.text(key).to_string())
+        .unwrap_or_default();
+    ui.horizontal(|ui| {
+        ui.label(&name).labelled_by(l);
+        let r = ui.small_button("…").on_hover_text(i.tr("Choose a macro"));
+        if crate::widgets::name_control(r, i.tr("Choose a macro for pre-planning and P&I diagram"))
+            .clicked()
+        {
+            d.over = Some(Over::Macro(
+                key,
+                Box::new(state.macro_choice(&[seized_core::macros::Kind::Window])),
+            ));
+        }
+        if !name.is_empty() && ui.small_button("×").on_hover_text(i.tr("Remove")).clicked() {
+            d.set(key, None);
+        }
+    });
     ui.end_row();
 }
 
@@ -852,7 +880,7 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut SegmentDial
                 };
             }
         }
-        Over::Macro(c) => {
+        Over::Macro(key, c) => {
             egui::Window::new(i.tr("Choose a macro"))
                 .id(egui::Id::unique("segment_macro_choice"))
                 .collapsible(false)
@@ -863,8 +891,10 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut SegmentDial
                             keep = false;
                             if let Some(p) = c.chosen.first() {
                                 let name = state.macro_name(p);
-                                d.set_text(pl::MACRO_KEY, &name);
-                                d.set(pl::VARIANT_KEY, None);
+                                d.set_text(key, &name);
+                                if *key == pl::MACRO_KEY {
+                                    d.set(pl::VARIANT_KEY, None);
+                                }
                             }
                         }
                         Some(false) => keep = false,

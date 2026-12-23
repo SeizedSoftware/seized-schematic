@@ -551,9 +551,10 @@ pub fn macro_tab(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Segm
                 if from_template {
                     r.on_disabled_hover_text(i.tr("The segment template sets the macro"));
                 } else if r.on_hover_text(i.tr("Choose a macro")).clicked() {
-                    d.over = Some(Over::Macro(Box::new(
-                        state.macro_choice(&[Kind::Window, Kind::Page]),
-                    )));
+                    d.over = Some(Over::Macro(
+                        pl::MACRO_KEY,
+                        Box::new(state.macro_choice(&[Kind::Window, Kind::Page])),
+                    ));
                 }
                 if !own.is_empty()
                     && !from_template

@@ -464,6 +464,18 @@ pub fn go_to_list(
         o = source;
     }
     let id = o.id;
+    // PRE-023: every placement of the segment and the functions linked to it.
+    if let Some(seg) = crate::segment_graphics::segment_of(o) {
+        return crate::segment_graphics::placements_of(doc, seg)
+            .into_iter()
+            .map(|p| p.id)
+            .chain(
+                crate::planning::linked_functions(doc, seg)
+                    .into_iter()
+                    .filter(|f| doc.get(*f).is_some_and(|f| Function(f).is_placed(doc))),
+            )
+            .collect();
+    }
     if which == GoTo::PartAssemblies {
         let mut parts: Vec<ObjectId> = crate::function::device_of(doc, id, c)
             .into_iter()
@@ -535,6 +547,9 @@ pub fn counterpiece(
             .find(|b| b.id != id && crate::xref::is_main_placement(b))
             .map(|b| b.id);
     }
+    if crate::segment_graphics::is(o) {
+        return crate::segment_graphics::counterpiece(doc, o);
+    }
     if let Some(partner) = crate::xref::pair_partner(doc, o, c) {
         return Some(partner);
     }
@@ -551,7 +566,13 @@ pub fn counterpiece(
         .collect();
     // An auxiliary's main function is the schematic one before its pair partner.
     candidates.sort_by_key(|x| (!Function(x).is_placed(doc), pair(&Function(x))));
-    candidates.first().map(|x| x.id)
+    candidates.first().map(|x| x.id).or_else(|| {
+        // PRE-023: the planning object it is linked to.
+        let seg = crate::planning::linked_segment(o)?;
+        crate::segment_graphics::placements_of(doc, seg)
+            .first()
+            .map(|p| p.id)
+    })
 }
 
 /// A text a search reads: the property, its slot and the text.

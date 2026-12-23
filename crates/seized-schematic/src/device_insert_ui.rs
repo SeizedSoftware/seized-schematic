@@ -397,11 +397,10 @@ impl AppState {
             .get(f)
             .map(|o| seized_core::function::Function(o).representation())
             .ok_or("The function is gone")?;
-        let k = Representation::ALL
-            .iter()
-            .position(|r| *r == current)
-            .unwrap_or(0);
-        let next = Representation::ALL[(k + 1) % Representation::ALL.len()];
+        let next = Representation::of_functions()
+            .skip_while(|r| *r != current)
+            .nth(1)
+            .unwrap_or(Representation::MultiLine);
         let label = self.i18n.tr("Representation type").to_string();
         let p = self.project.as_mut().ok_or("no project is open")?;
         p.session

@@ -42,6 +42,8 @@ pub enum Editor {
     Suggest(Vec<String>),
     /// A calendar date typed as `YYYY-MM-DD`, stored as a date-time (EDT-057).
     Date,
+    /// A structure segment of the project, stored by its id (PRE-043).
+    Segment,
 }
 
 /// Definition of one property of an object class.
@@ -3651,6 +3653,13 @@ impl PropertyRegistry {
                 sg::DEFINITION_CLASS,
                 PropertyDef::new(key, name, t).internal(),
             );
+        }
+        if let Some(d) = self
+            .classes
+            .get_mut(class::PAGE)
+            .and_then(|m| m.get_mut(crate::segment_graphics::PAGE_SEGMENT_KEY))
+        {
+            d.editor = Editor::Segment;
         }
         // PRE-013: the planned PLC rows carry the segment's PLC address keys.
         use crate::planning as pl;

@@ -76,6 +76,7 @@ fn page_type(r: Representation) -> PageType {
         Representation::SingleLine => PageType::SchematicSingleLine,
         Representation::Overview => PageType::Overview,
         Representation::PAndI => PageType::ProcessInstrumentation,
+        Representation::PrePlanning => PageType::PrePlanning,
         Representation::FluidPower => PageType::FluidSchematic,
         Representation::Topology => PageType::Topology,
         _ => PageType::SchematicMultiLine,
@@ -226,6 +227,42 @@ impl AppState {
             }
         }
         self.place_macros(vec![row], To::Cursor)
+    }
+
+    /// PRE-029: the macro for pre-planning and P&I diagrams of segment `id` on the cursor,
+    /// when it has one with a variant of `page`'s type; whether it has.
+    pub(crate) fn start_graphical_macro(
+        &mut self,
+        page: ObjectId,
+        id: ObjectId,
+    ) -> Result<bool, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let name = doc
+            .get(id)
+            .map_or("", |o| o.text(sg::GRAPHICAL_MACRO_KEY))
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return Ok(false);
+        }
+        let of_page = doc
+            .get(page)
+            .map(|p| seized_core::page::PageRef(p).page_type());
+        let file = self
+            .macro_path(&name)
+            .ok_or_else(|| format!("{} {name}", self.i18n.tr("There is no macro")))?;
+        let Some(letter) = macro_file::variants(&file)?
+            .iter()
+            .find(|v| Some(page_type(representation(v))) == of_page)
+            .map(|v| v.letter)
+        else {
+            return Ok(false);
+        };
+        self.insert_macro(&file, letter)?;
+        if let Some(i) = self.inserting.as_mut() {
+            i.structure = Some(id);
+        }
+        Ok(true)
     }
 
     /// Generate new page from macro (PRE-025): the macros of planning objects `ids` on new
@@ -546,7 +583,7 @@ impl AppState {
             };
             used.push(r.name.clone());
         }
-        let before: std::collections::HashSet<ObjectId> = self.page_ids();
+        let before = self.page_ids();
         self.unattended(|s| s.paste_pages(&d))?;
         let mut pages: Vec<ObjectId> = self
             .page_ids()
@@ -571,17 +608,6 @@ impl AppState {
             self.enter_page(seg, *p)?;
         }
         Ok(pages)
-    }
-
-    fn page_ids(&self) -> std::collections::HashSet<ObjectId> {
-        self.session()
-            .map(|s| {
-                s.doc
-                    .of_class(seized_core::props::class::PAGE)
-                    .map(|p| p.id)
-                    .collect()
-            })
-            .unwrap_or_default()
     }
 
     /// Assign (PRE-021): `items` hang on the cursor, one for each component clicked, or in a
@@ -845,7 +871,11 @@ impl AppState {
                 keep_dt_only: true,
                 reassign_sets: true,
             };
-            self.exchange_placed_macro(element, &row.file, letter, options)?;
+            // The update is one step: it does not stop to ask where segments go.
+            self.sorting = Some(crate::element_edit::Sorting::Proposed);
+            let done = self.exchange_placed_macro(element, &row.file, letter, options);
+            self.sorting = None;
+            done?;
             let doc = &self.session().ok_or("no project is open")?.doc;
             let now: Vec<ObjectId> = doc
                 .iter()

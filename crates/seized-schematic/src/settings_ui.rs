@@ -30,6 +30,8 @@ pub struct SettingsUi {
     /// The page open before the search began: clearing the search returns to it (UI-042).
     pub before_search: Option<String>,
     pub message: Option<String>,
+    /// The rows of the settings table shown (PRE-039, PRE-041).
+    pub table: crate::setting_tables_ui::TableEdit,
     /// The name of the next MCP client token (MCP-001).
     pub mcp_client_name: String,
 }
@@ -320,6 +322,16 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         crate::project_groups_ui::paint_edge(ui, r.shrink2(egui::vec2(-6.0, 0.0)), c);
     }
     settings_grid(state, ui, page);
+    let tables: Vec<(&'static str, seized_core::settings::TableOf)> = defs_on_page(state, page)
+        .into_iter()
+        .filter_map(|d| match d.kind {
+            SettingType::Table(of) => Some((d.path, of)),
+            _ => None,
+        })
+        .collect();
+    for (path, of) in tables {
+        crate::setting_tables_ui::show(state, ui, &i, path, of);
+    }
 }
 
 /// The settings of page `page`, each with its editor: for the settings dialog, and for a
@@ -333,6 +345,10 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             for d in defs {
+                // Drawn below, over the whole width.
+                if matches!(d.kind, SettingType::Table(_)) {
+                    continue;
+                }
                 let label = ui.label(i.tr(d.label)).on_hover_text(i.tr(d.description));
                 // A setting another one fixes shows its forced value, locked (CON-009).
                 let forced = state.settings.forced(d.path);
@@ -535,7 +551,10 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             }
                             r
                         }
-                        SettingType::Dec | SettingType::Text | SettingType::Path => {
+                        SettingType::Dec
+                        | SettingType::Text
+                        | SettingType::Path
+                        | SettingType::Table(_) => {
                             let model_text = match &current {
                                 Value::Dec(x) => x.to_string(),
                                 other => other.as_text().unwrap_or_default().to_string(),

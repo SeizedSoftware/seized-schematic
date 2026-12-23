@@ -2,7 +2,7 @@
 //! boxes on pre-planning pages, their hierarchy from nesting, and the cross-references
 //! between a segment's placements and its linked functions.
 
-use seized_geom::{Rect, Shape};
+use seized_geom::Shape;
 
 use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
@@ -30,6 +30,14 @@ pub fn is_main(o: &Object) -> bool {
     matches!(o.get(MAIN_KEY), Some(Value::Bool(true)))
 }
 
+/// Whether `o` lies on a page segments are drawn on: a pre-planning or P&I page.
+pub fn on_segment_page(doc: &Document, o: &Object) -> bool {
+    matches!(
+        page_type(doc, o.parent),
+        Some(crate::PageType::PrePlanning | crate::PageType::ProcessInstrumentation)
+    )
+}
+
 /// The placements of segment `seg`, the main one first.
 pub fn placements_of(doc: &Document, seg: ObjectId) -> Vec<&Object> {
     let mark = seg.to_string();
@@ -41,17 +49,29 @@ pub fn placements_of(doc: &Document, seg: ObjectId) -> Vec<&Object> {
     v
 }
 
-fn bounds(o: &Object) -> Option<Rect> {
-    crate::graphics::shape_of(o).map(Shape::bounds)
+/// What `shape` covers, for telling the inner of two boxes.
+fn area(shape: &Shape) -> f64 {
+    let v = shape.vertices();
+    let sum: f64 = v
+        .iter()
+        .zip(v.iter().cycle().skip(1))
+        .map(|(a, b)| a.cross(*b))
+        .sum();
+    (sum / 2.0).abs()
 }
 
-fn inside(outer: &Rect, inner: &Rect) -> bool {
-    outer.min.x <= inner.min.x
-        && outer.min.y <= inner.min.y
-        && outer.max.x >= inner.max.x
-        && outer.max.y >= inner.max.y
-        && (outer.max.x - outer.min.x) * (outer.max.y - outer.min.y)
-            > (inner.max.x - inner.min.x) * (inner.max.y - inner.min.y)
+/// Whether `inner` lies inside box `outer`, a rectangle or a polygon.
+fn inside(outer: &Shape, inner: &Shape) -> bool {
+    let b = outer.bounds();
+    outer.is_closed()
+        && area(outer) > area(inner)
+        && inner
+            .vertices()
+            .into_iter()
+            // The middles too: an edge may run across a notch of a polygon.
+            .chain(inner.midpoints())
+            // A corner on the outline counts as inside.
+            .all(|p| b.contains(p) && (outer.encloses(p) || outer.nearest(p).0 < 1e-6))
 }
 
 /// The innermost main placement of `page` whose box contains `shape` (PRE-022), not
@@ -62,16 +82,17 @@ pub fn container<'a>(
     shape: &Shape,
     except: Option<ObjectId>,
 ) -> Option<&'a Object> {
-    let b = shape.bounds();
     doc.children(page)
         .filter(|o| is(o) && is_main(o) && segment_of(o) != except)
-        .filter_map(|o| Some((o, bounds(o)?)))
-        .filter(|(_, r)| inside(r, &b))
-        .min_by(|(_, x), (_, y)| {
-            let area = |r: &Rect| (r.max.x - r.min.x) * (r.max.y - r.min.y);
-            area(x).total_cmp(&area(y))
-        })
+        .filter_map(|o| Some((o, crate::graphics::shape_of(o)?)))
+        .filter(|(_, s)| inside(s, shape))
+        .min_by(|(_, x), (_, y)| area(x).total_cmp(&area(y)))
         .map(|(o, _)| o)
+}
+
+/// The segment of the innermost box of `page` around point `p`.
+pub fn segment_at(doc: &Document, page: ObjectId, p: seized_geom::Point) -> Option<ObjectId> {
+    container(doc, page, &Shape::Point { at: p }, None).and_then(segment_of)
 }
 
 fn new_placement(page: ObjectId, seg: ObjectId, shape: Shape, main: bool) -> Object {
@@ -92,8 +113,20 @@ fn project_root(doc: &Document) -> Result<ObjectId, String> {
         .ok_or_else(|| "no project".to_string())
 }
 
+/// What a new segment drawn as `shape` on `page` goes below.
+pub fn parent_of(doc: &Document, page: ObjectId, shape: &Shape) -> Result<ObjectId, String> {
+    match container(doc, page, shape, None)
+        .and_then(segment_of)
+        .or_else(|| page_segment(doc, page))
+    {
+        Some(p) => Ok(p),
+        None => project_root(doc),
+    }
+}
+
 /// PRE-022: a new segment of definition `definition` drawn as `shape` on `page`, below
-/// the segment of the innermost box containing it, else a top node; its main placement.
+/// the segment of the innermost box containing it, or the P&I page's structure segment
+/// (PRE-043), else a top node; its main placement.
 pub fn new_box(
     doc: &Document,
     page: ObjectId,
@@ -101,10 +134,7 @@ pub fn new_box(
     definition: &str,
     designation: &str,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    let parent = match container(doc, page, &shape, None) {
-        Some(p) => segment_of(p).ok_or("the box shows no segment")?,
-        None => project_root(doc)?,
-    };
+    let parent = parent_of(doc, page, &shape)?;
     let (seg, insert) = segments::new_segment(doc, parent, definition, designation)?;
     Ok((
         seg,
@@ -115,9 +145,45 @@ pub fn new_box(
     ))
 }
 
+/// Whether boxes on `page` say what lies below what: on pre-planning pages. On P&I pages an
+/// object may lie in the box of another structure (PRE-045).
+pub fn nests(doc: &Document, page: ObjectId) -> bool {
+    page_type(doc, Some(page)) == Some(crate::PageType::PrePlanning)
+}
+
+/// The page property naming the structure segment what is drawn on a P&I page goes below.
+pub const PAGE_SEGMENT_KEY: &str = "structure_segment_for_the_pandi_diagram";
+
+/// The structure segment of P&I page `page` (PRE-043), if it has one.
+pub fn page_segment(doc: &Document, page: ObjectId) -> Option<ObjectId> {
+    let id = end_of(doc.get(page)?, PAGE_SEGMENT_KEY)?;
+    (page_type(doc, Some(page)) == Some(crate::PageType::ProcessInstrumentation)
+        && doc
+            .get(id)
+            .is_some_and(|o| segments::basic_of(doc, o) == Some(segments::Basic::StructureSegment)))
+    .then_some(id)
+}
+
+fn page_type(doc: &Document, page: Option<ObjectId>) -> Option<crate::PageType> {
+    page.and_then(|p| doc.get(p))
+        .map(|p| crate::page::PageRef(p).page_type())
+}
+
+/// The change moving segment `seg` below `parent`, or why the rules refuse it.
+fn moved_below(doc: &Document, seg: &Object, parent: ObjectId) -> Result<Change, String> {
+    let name = seg.text(segments::DEFINITION_KEY);
+    if let Some(p) = segments::insert_problem(doc, parent, name) {
+        return Err(p);
+    }
+    Ok(Change::SetParent {
+        id: seg.id,
+        parent: Some(parent),
+    })
+}
+
 /// PRE-022: a placement of existing segment `seg` as `shape` on `page`. The first is its
-/// main placement; drawn inside another segment's box it moves the segment below that one.
-/// A further placement inside a box is refused.
+/// main placement; drawn inside another segment's box on a pre-planning page it moves the
+/// segment below that one, and a further placement inside a box there is refused.
 pub fn place(
     doc: &Document,
     seg: ObjectId,
@@ -126,26 +192,165 @@ pub fn place(
 ) -> Result<Vec<Change>, String> {
     let o = doc.get(seg).ok_or("the segment no longer exists")?;
     let first = placements_of(doc, seg).is_empty();
-    let around = container(doc, page, &shape, Some(seg)).and_then(segment_of);
+    let around = container(doc, page, &shape, Some(seg))
+        .filter(|_| nests(doc, page) && !is_connection_object(doc, o))
+        .and_then(segment_of);
     let mut out = Vec::new();
     match (first, around) {
         (false, Some(_)) => {
             return Err("Only a segment's first placement may lie inside a box".into());
         }
-        (true, Some(new_parent)) if o.parent != Some(new_parent) => {
-            let name = o.text(segments::DEFINITION_KEY);
-            if let Some(p) = segments::insert_problem(doc, new_parent, name) {
-                return Err(p);
-            }
-            out.push(Change::SetParent {
-                id: seg,
-                parent: Some(new_parent),
-            });
+        (true, Some(parent)) if o.parent != Some(parent) => {
+            out.push(moved_below(doc, o, parent)?);
         }
         _ => {}
     }
+    if is_connection_object(doc, o) {
+        out.extend(ends(doc, page, o, &shape)?);
+    }
     out.push(Change::Insert(new_placement(page, seg, shape, first)));
     Ok(out)
+}
+
+/// The changes giving connection planning object `seg` the segments its polyline `shape`
+/// starts and ends in as source and target (PRE-009).
+fn ends(
+    doc: &Document,
+    page: ObjectId,
+    seg: &Object,
+    shape: &Shape,
+) -> Result<Vec<Change>, String> {
+    let Shape::Polyline { points, .. } = shape else {
+        return Err("A connection planning object is drawn as a polyline".into());
+    };
+    let mut out = Vec::new();
+    for (key, p) in [(SOURCE_KEY, points.first()), (TARGET_KEY, points.last())] {
+        let at = p
+            .and_then(|p| segment_at(doc, page, *p))
+            .ok_or("The polyline starts and ends inside segment boxes")?;
+        if end_of(seg, key) != Some(at) {
+            out.push(Change::set(seg.id, key, end_value(at)));
+        }
+    }
+    Ok(out)
+}
+
+/// What follows from placements `moved` on `page`, which lie in `before` as they were and
+/// in `doc` as they are now (PRE-009, PRE-022): on a pre-planning page a segment whose box
+/// now lies in another's goes below that one; the ends of polylines lying in a moved box go
+/// with it, and a changed polyline renews its source and target.
+pub fn follow(
+    before: &Document,
+    doc: &Document,
+    page: ObjectId,
+    moved: &[ObjectId],
+) -> Result<Vec<Change>, String> {
+    let shape = |d: &Document, id: ObjectId| {
+        d.get(id)
+            .filter(|o| is(o))
+            .and_then(crate::graphics::shape_of)
+            .cloned()
+    };
+    let mut draft = crate::draft::Draft::new(doc);
+    for id in moved {
+        let Some(new) = shape(doc, *id).filter(Shape::is_closed) else {
+            continue;
+        };
+        let Some(seg) = doc.get(*id).and_then(segment_of).and_then(|s| doc.get(s)) else {
+            continue;
+        };
+        if nests(doc, page) {
+            let around = container(doc, page, &new, Some(seg.id)).and_then(segment_of);
+            let main = doc.get(*id).is_some_and(is_main);
+            match around {
+                Some(_) if !main => {
+                    return Err("Only a segment's first placement may lie inside a box".into());
+                }
+                Some(p) if seg.parent != Some(p) => {
+                    let c = moved_below(draft.doc(), seg, p)?;
+                    draft.apply([c]);
+                }
+                _ => {}
+            }
+        }
+        let Some(old) = shape(before, *id) else {
+            continue;
+        };
+        let by = new.bounds().min - old.bounds().min;
+        for line in doc.children(page).filter(|l| is(l)) {
+            let Some(Shape::Polyline {
+                mut points,
+                closed: false,
+                bulges,
+            }) = shape(draft.doc(), line.id)
+            else {
+                continue;
+            };
+            if moved.contains(&line.id) {
+                continue;
+            }
+            let last = points.len().saturating_sub(1);
+            for k in [0, last] {
+                // The innermost box around the end moves it, not every box around that.
+                let within = segment_at(before, page, points[k]) == Some(seg.id);
+                if within {
+                    points[k] = points[k] + by;
+                }
+            }
+            draft.apply([crate::graphics::set_shape(
+                line.id,
+                Shape::Polyline {
+                    points,
+                    closed: false,
+                    bulges,
+                },
+            )]);
+        }
+    }
+    for id in moved {
+        let Some(line) = shape(doc, *id).filter(|s| !s.is_closed()) else {
+            continue;
+        };
+        let seg = doc.get(*id).and_then(segment_of).and_then(|s| doc.get(s));
+        if let Some(seg) = seg.filter(|s| is_connection_object(doc, s)) {
+            let c = ends(doc, page, seg, &line)?;
+            draft.apply(c);
+        }
+    }
+    Ok(draft.changes(doc))
+}
+
+/// What removing the placements `gone` leaves to do (PRE-022): the next placement of a
+/// segment becomes its main one.
+pub fn promote(doc: &Document, gone: &[ObjectId]) -> Vec<Change> {
+    placed_segments(doc, gone)
+        .into_iter()
+        .filter_map(|seg| {
+            let left: Vec<&Object> = placements_of(doc, seg)
+                .into_iter()
+                .filter(|p| !gone.contains(&p.id))
+                .collect();
+            let next = left.first()?;
+            (!is_main(next)).then(|| Change::set(next.id, MAIN_KEY, Value::Bool(true)))
+        })
+        .collect()
+}
+
+/// The segments among `segments` no page shows any more, nor any segment below them: those
+/// are offered for deletion (PRE-022).
+pub fn unplaced(doc: &Document, segments: &[ObjectId]) -> Vec<ObjectId> {
+    let shown: std::collections::BTreeSet<ObjectId> =
+        doc.of_class(CLASS).filter_map(segment_of).collect();
+    segments
+        .iter()
+        .copied()
+        .filter(|id| doc.get(*id).is_some())
+        .filter(|id| {
+            crate::segment_tree::branch(doc, &[*id])
+                .iter()
+                .all(|x| !shown.contains(x))
+        })
+        .collect()
 }
 
 /// A row of the delete planning objects dialog (PRE-054): a segment whose placements a
@@ -166,11 +371,7 @@ pub struct DeleteRow {
 /// placement left (PRE-054): the rows of the delete planning objects dialog, superiors
 /// before their subordinates.
 pub fn superfluous(doc: &Document, before: &[ObjectId]) -> Vec<DeleteRow> {
-    let page_type = |o: &Object| {
-        o.parent
-            .and_then(|p| doc.get(p))
-            .map(|p| crate::page::PageRef(p).page_type())
-    };
+    let page_type = |o: &Object| page_type(doc, o.parent);
     let mut rows: Vec<DeleteRow> = Vec::new();
     for seg in before {
         let Some(o) = doc.get(*seg).filter(|o| o.class == segments::CLASS) else {
@@ -297,40 +498,114 @@ pub fn visible_designation(doc: &Document, o: &Object) -> String {
     format!(">{}", segments::joined(doc, &chain[own..]))
 }
 
-/// The cross-references of placement `o` (PRE-023): the main placement refers to the
-/// further ones and to the placed functions linked to the segment, a further placement to
-/// the main one. Each with the object it refers to.
-pub fn references(doc: &Document, o: &Object, st: &PageStructure) -> Vec<(ObjectId, String)> {
-    let Some(seg) = segment_of(o) else {
+/// Whether the display table selects the type of the page `o` lies on (PRE-023).
+fn selected(doc: &Document, o: &Object, s: &crate::xref::Settings) -> bool {
+    match page_type(doc, o.parent) {
+        Some(crate::PageType::PrePlanning) => s.matrix.pre_planning,
+        Some(crate::PageType::ProcessInstrumentation) => s.matrix.pandi,
+        _ => true,
+    }
+}
+
+/// The placed function segment `seg` refers to: a main function linked to it, else any.
+fn main_function(doc: &Document, seg: ObjectId) -> Option<ObjectId> {
+    use crate::function::Function;
+    let linked = crate::planning::linked_functions(doc, seg);
+    let placed: Vec<&Object> = linked
+        .iter()
+        .filter_map(|id| doc.get(*id))
+        .filter(|f| Function(f).is_placed(doc))
+        .collect();
+    placed
+        .iter()
+        .find(|f| Function(f).is_main())
+        .or(placed.first())
+        .map(|f| f.id)
+}
+
+/// A reference from page `from` to `t`, with the prefix of its page type (PRE-038).
+fn reference(
+    doc: &Document,
+    t: &Object,
+    from: Option<ObjectId>,
+    s: &crate::xref::Settings,
+    st: &PageStructure,
+) -> String {
+    let at = crate::xref::location(doc, t, from, st, &s.format);
+    if at.is_empty() {
+        return at;
+    }
+    let prefix = page_type(doc, t.parent).map_or("", |p| s.prefix(p));
+    format!("{prefix}{at}")
+}
+
+/// The cross-references of placement `o` (PRE-023), each with the object it refers to: the
+/// main placement refers to the further ones, to the placed function linked to the segment
+/// and to the segment's report entries, a further placement to the main one and, as
+/// auxiliary functions do with the setting, to the reports.
+pub fn references(
+    doc: &Document,
+    o: &Object,
+    s: &crate::xref::Settings,
+    st: &PageStructure,
+) -> Vec<(ObjectId, String)> {
+    let Some(seg) = segment_of(o).filter(|_| selected(doc, o, s)) else {
         return Vec::new();
     };
-    let f = crate::xref::Format::default();
-    let at = |t: &Object| crate::xref::location(doc, t, o.parent, st, &f);
-    let mut out: Vec<(ObjectId, String)> = Vec::new();
+    let mut to: Vec<&Object> = Vec::new();
     if is_main(o) {
-        for p in placements_of(doc, seg).into_iter().filter(|p| p.id != o.id) {
-            out.push((p.id, at(p)));
-        }
-        let linked = crate::planning::linked_functions(doc, seg);
-        let main = linked
-            .iter()
-            .filter_map(|id| doc.get(*id))
-            .filter(|f| crate::function::Function(f).is_placed(doc))
-            .find(|f| crate::function::Function(f).is_main())
-            .or_else(|| {
-                linked
-                    .iter()
-                    .filter_map(|id| doc.get(*id))
-                    .find(|f| crate::function::Function(f).is_placed(doc))
-            });
-        if let Some(f) = main {
-            out.push((f.id, at(f)));
-        }
-    } else if let Some(m) = placements_of(doc, seg).into_iter().find(|p| is_main(p)) {
-        out.push((m.id, at(m)));
+        to.extend(placements_of(doc, seg).into_iter().filter(|p| p.id != o.id));
+        to.extend(main_function(doc, seg).and_then(|f| doc.get(f)));
+    } else {
+        to.extend(placements_of(doc, seg).into_iter().find(|p| is_main(p)));
     }
-    out.retain(|(_, t)| !t.is_empty());
-    out
+    to.retain(|t| selected(doc, t, s));
+    if s.matrix.pre_planning_reports && (is_main(o) || s.matrix.device_tag_list_auxiliary) {
+        let mut pages: Vec<ObjectId> = Vec::new();
+        for e in crate::report::entries_of(doc, seg) {
+            if let Some(p) = e.parent.filter(|p| !pages.contains(p)) {
+                pages.push(p);
+                to.push(e);
+            }
+        }
+    }
+    to.into_iter()
+        .map(|t| (t.id, reference(doc, t, o.parent, s, st)))
+        .filter(|(_, t)| !t.is_empty())
+        .collect()
+}
+
+/// What main function `f` shows of the segment it is linked to (PRE-023): where that is
+/// placed first.
+pub(crate) fn reference_of_function(
+    doc: &Document,
+    f: &Object,
+    s: &crate::xref::Settings,
+    st: &PageStructure,
+) -> Option<String> {
+    if !crate::function::Function(f).is_main() {
+        return None;
+    }
+    let seg = crate::planning::linked_segment(f)?;
+    placements_of(doc, seg)
+        .into_iter()
+        .find(|p| is_main(p) && selected(doc, p, s))
+        .map(|p| reference(doc, p, f.parent, s, st))
+        .filter(|t| !t.is_empty())
+}
+
+/// Go to (counterpiece) from placement `o` (PRE-023): from a further one to the main one,
+/// from that to the next further one, and only without any to the linked function.
+pub fn counterpiece(doc: &Document, o: &Object) -> Option<ObjectId> {
+    let seg = segment_of(o)?;
+    let all = placements_of(doc, seg);
+    if !is_main(o) {
+        return all.into_iter().find(|p| is_main(p)).map(|p| p.id);
+    }
+    all.into_iter()
+        .find(|p| p.id != o.id)
+        .map(|p| p.id)
+        .or_else(|| main_function(doc, seg))
 }
 
 /// A connection planning object's source and target segments (PRE-009), by id.
@@ -699,8 +974,14 @@ mod tests {
         s.commit("further", ch).unwrap();
         let ps = placements_of(&s.doc, loose);
         let st = PageStructure::default();
-        assert_eq!(references(&s.doc, ps[0], &st).len(), 1);
-        assert_eq!(references(&s.doc, ps[1], &st)[0].0, ps[0].id);
+        assert_eq!(
+            references(&s.doc, ps[0], &crate::xref::Settings::default(), &st).len(),
+            1
+        );
+        assert_eq!(
+            references(&s.doc, ps[1], &crate::xref::Settings::default(), &st)[0].0,
+            ps[0].id
+        );
     }
 
     #[test]
@@ -801,7 +1082,8 @@ mod tests {
         )
         .unwrap();
         s.commit("cable", ch).unwrap();
-        let ch = crate::planning::assign(&s.doc, po, w).unwrap();
+        let ch = crate::planning_place::assign(&s.doc, crate::planning_place::Item::segment(po), w)
+            .unwrap();
         s.commit("assign", ch).unwrap();
         let o = s.doc.get(w).unwrap();
         assert_eq!(

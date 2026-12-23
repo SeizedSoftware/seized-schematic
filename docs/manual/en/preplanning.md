@@ -91,9 +91,27 @@ Reading the same list again later changes only what differs.
 4. {cmd:data.pipings_navigator} lists the pipings. {cmd:edit.piping_route} shows which lines belong to one and changes it.
 
 <a id="boxes"></a>
+<!-- help: Delete segments; Select a segment definition -->
 ### Draw with boxes
 
 On a page of the type **Pre-planning** draw {cmd:insert.structure_segment_box} and {cmd:insert.planning_object_box}. A box inside another lies below it in the tree. {cmd:insert.cable_planning_object} and {cmd:insert.piping_planning_object} connect boxes.
+
+* {cmd:insert.structure_segment_polygon} and {cmd:insert.planning_object_polygon} draw a box point by point. The Space key completes it.
+* A segment can be drawn on several pages. Its first placement is the main one, the others carry two small squares, and all refer to each other.
+* A copied box is a new segment with the next free number. It goes below the segment whose box you paste it into. When you move a box into another one, its segment moves along in the tree.
+* When you delete the last placement of a segment, a window asks whether to delete the segment as well.
+
+<a id="select-structure"></a>
+<!-- help: #structure_sort -->
+### Sort the segments of a macro
+
+Window macros and page macros take along the segments drawn in them. If you insert one on a P&I page, **Select structure** opens. The segments of the macro stand on one side, those of the project on the other.
+
+1. Select segments of the macro and the segment of the project they belong below. Choose **Insert**.
+2. If a segment is in the project already, select both and choose **Assign**. The segment of the project takes over the drawing.
+3. **Undo** takes a segment back. **OK** is possible once every segment has a place.
+
+To have the segments inserted without the question, choose a structure segment in the page's properties.
 
 <a id="detailed"></a>
 <!-- help: Update detailed planning; Select representation type and variant -->
@@ -110,6 +128,13 @@ On a page of the type **Pre-planning** draw {cmd:insert.structure_segment_box} a
 The project settings under **Pre-planning** decide whether several macros share a page, whether they stand side by side or below each other, and whether generated pages and functions are protected.
 
 ## Reference
+
+<a id="planning-settings"></a>
+<!-- help: #depth_properties -->
+### Tables in the project settings
+
+* **Measurands** and **Processing functions** list the identifiers offered for PCT loops and their functions, with a description each.
+* **Depth** holds rules for the pre-planning depth. A rule names a segment definition and up to ten **Mandatory properties**. Reports can list the segments that lack one of them.
 
 <a id="planning-reports"></a>
 ### Reports from the pre-planning

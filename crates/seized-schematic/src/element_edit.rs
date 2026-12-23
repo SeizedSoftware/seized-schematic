@@ -31,6 +31,26 @@ pub(crate) struct Copied {
     /// the copied functions' devices had (by the copy), to rename what the reports select.
     pub reports: Vec<ObjectId>,
     pub device_names: Vec<(ObjectId, Vec<String>)>,
+    /// PRE-054, PRE-056: for each time segments went along, what was copied and its copies.
+    pub structures: Vec<Structure>,
+}
+
+/// Segments going along with copies, to be sorted into the project's structure.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Structure {
+    pub objects: Vec<Object>,
+    pub copies: std::collections::HashSet<ObjectId>,
+}
+
+/// Where the segments of a paste go (PRE-054).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sorting {
+    /// As [`seized_core::segment_carry::propose`] says, without asking.
+    Proposed,
+    Chosen {
+        to: std::collections::BTreeMap<ObjectId, seized_core::segment_tree::Destination>,
+        number: bool,
+    },
 }
 
 impl Copied {
@@ -41,6 +61,7 @@ impl Copied {
         self.map.extend(other.map);
         self.reports.extend(other.reports);
         self.device_names.extend(other.device_names);
+        self.structures.extend(other.structures);
     }
 }
 
@@ -252,6 +273,16 @@ impl AppState {
                 &self.completion(),
             ));
         }
+        // PRE-022: a segment whose first placement goes is shown first by the next one.
+        let gone: Vec<ObjectId> = changes
+            .iter()
+            .filter(|c| matches!(c, Change::Remove(_)))
+            .map(Change::target)
+            .collect();
+        if let Some(s) = self.session() {
+            system.extend(seized_core::segment_graphics::promote(&s.doc, &gone));
+        }
+        let changes = self.with_structures(page, changes, &copied)?;
         let edit = Edit {
             user: changes,
             system,
@@ -466,8 +497,102 @@ impl AppState {
             .cloned()
             .collect();
         objects.extend(blocks);
+        // PRE-056: the segments they show go along.
+        objects.extend(seized_core::segment_carry::with(doc, &objects));
         let note = seized_core::adoption::note(doc, elements, &self.completion());
         (objects, note)
+    }
+
+    /// `changes` to `page` with what follows for the pre-planning: the segments of `copied`
+    /// sorted into the structure (PRE-054, PRE-056), and the segments of moved boxes and
+    /// polylines (PRE-009, PRE-022).
+    fn with_structures(
+        &self,
+        page: ObjectId,
+        changes: Vec<Change>,
+        copied: &Copied,
+    ) -> Result<Vec<Change>, String> {
+        use seized_core::segment_carry as carry;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let moved: Vec<ObjectId> = changes
+            .iter()
+            .filter(|c| matches!(c, Change::SetProp { key, .. } if key == graphics::GEOMETRY_KEY))
+            .map(Change::target)
+            .filter(|id| doc.get(*id).is_some_and(seized_core::segment_graphics::is))
+            .collect();
+        if moved.is_empty() && copied.structures.is_empty() {
+            return Ok(changes);
+        }
+        let mut draft = seized_core::draft::Draft::new(doc);
+        let loops = seized_core::pct::Numbering::from_settings(&self.settings);
+        // What goes away does so first: a segment placed there only is placed anew.
+        let (removals, mut rest): (Vec<Change>, Vec<Change>) = changes
+            .into_iter()
+            .partition(|c| matches!(c, Change::Remove(_)));
+        draft.apply(removals);
+        for s in &copied.structures {
+            let (copies, others): (Vec<Change>, Vec<Change>) = rest
+                .into_iter()
+                .partition(|c| s.copies.contains(&c.target()));
+            rest = others;
+            let (to, number) = match &self.sorting {
+                Some(Sorting::Chosen { to, number }) => (to.clone(), *number),
+                _ => {
+                    let below = self.structure_around(page, &copies);
+                    (carry::propose(draft.doc(), &s.objects, below), true)
+                }
+            };
+            let done = carry::insert(draft.doc(), &s.objects, &to, number, copies, &loops)?;
+            draft.apply(done);
+        }
+        draft.apply(rest);
+        let follow = seized_core::segment_graphics::follow(doc, draft.doc(), page, &moved)?;
+        draft.apply(follow);
+        Ok(draft.into_changes())
+    }
+
+    /// Where the segments among `objects` go whose copies `changes` insert on `page`: with
+    /// `stands`, the macro's structure is that segment's (PRE-029), on P&I pages as far as
+    /// it can be told.
+    fn proposed_structure(
+        &self,
+        page: ObjectId,
+        objects: &[Object],
+        changes: &[Change],
+        stands: Option<ObjectId>,
+    ) -> Result<std::collections::BTreeMap<ObjectId, seized_core::segment_tree::Destination>, String>
+    {
+        use seized_core::segment_carry as carry;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        match stands {
+            Some(seg) if self.is_pid_page(page) => {
+                Ok(carry::onto(doc, objects, seg).unwrap_or_default())
+            }
+            Some(seg) => carry::onto(doc, objects, seg),
+            None => Ok(carry::propose(
+                doc,
+                objects,
+                self.structure_around(page, changes),
+            )),
+        }
+    }
+
+    /// The segment what `copies` insert on `page` goes below (PRE-022, PRE-043): the one of
+    /// the innermost box around them all, else the page's structure segment.
+    fn structure_around(&self, page: ObjectId, copies: &[Change]) -> Option<ObjectId> {
+        use seized_core::segment_graphics as sg;
+        let doc = &self.session()?.doc;
+        let r = copies
+            .iter()
+            .filter_map(|c| match c {
+                Change::Insert(o) if o.parent == Some(page) => graphics::shape_of(o),
+                _ => None,
+            })
+            .map(Shape::bounds)
+            .reduce(seized_geom::Rect::union)?;
+        sg::container(doc, page, &Shape::rect(r.min, r.max), None)
+            .and_then(sg::segment_of)
+            .or_else(|| sg::page_segment(doc, page))
     }
 
     /// Copies of `objects` on `page`, each element as `f` gives it (ADR-0022): unplaced
@@ -483,6 +608,13 @@ impl AppState {
         f: impl Fn(&Object) -> Option<(Shape, Vec<(&'static str, Value)>)>,
     ) -> Result<(Vec<ObjectId>, Vec<Change>, Copied), String> {
         let root = self.project.as_ref().ok_or("no project is open")?.root;
+        let all = objects;
+        let drawn: Vec<Object> = all
+            .iter()
+            .filter(|o| !seized_core::segment_carry::is_carried(o, all))
+            .cloned()
+            .collect();
+        let objects = drawn.as_slice();
         // RPT-017: embedded reports going along become new blocks on `page`, their forms'
         // origins moved as the elements are.
         let mut reports: Vec<(ObjectId, Object)> = Vec::new();
@@ -649,14 +781,21 @@ impl AppState {
                 ))
             })
             .collect();
-        let copied = Copied {
+        let mut copied = Copied {
             note: note.for_copies(&map),
             follow,
             functions: map.values().copied().collect(),
             map,
             reports: reports.iter().map(|(_, b)| b.id).collect(),
             device_names,
+            structures: Vec::new(),
         };
+        if drawn.len() < all.len() {
+            copied.structures.push(Structure {
+                objects: all.to_vec(),
+                copies: copied.functions.iter().copied().collect(),
+            });
+        }
         Ok((elements, changes, copied))
     }
 
@@ -747,8 +886,14 @@ impl AppState {
             .chain(extra)
             .collect();
         let label = self.i18n.tr("Delete elements").to_string();
+        let shown = seized_core::segment_graphics::placed_segments(doc, &all);
         self.commit_on_page_with(page, label, changes, unplace)?;
         self.element_selection.clear();
+        // PRE-022: the segments stay; those shown nowhere any more may go too.
+        if let Some(s) = self.session() {
+            let left = seized_core::segment_graphics::unplaced(&s.doc, &shown);
+            self.unplaced_segments = (!left.is_empty()).then_some(left);
+        }
         Ok(())
     }
 
@@ -1172,6 +1317,9 @@ impl AppState {
     pub fn place_chosen_clip(&mut self) -> Result<(), String> {
         // A new paste chooses its insertion mode anew (NUM-027).
         self.paste_mode = None;
+        if self.sorting != Some(Sorting::Proposed) {
+            self.sorting = None;
+        }
         let anchor = self
             .placing()
             .into_iter()
@@ -1267,6 +1415,23 @@ impl AppState {
             };
             Some((graphics::shape_of(o)?.transform(&t), props))
         })?;
+        // PRE-029, PRE-054: where the segments going along go, asked on P&I pages.
+        if let Some(s) = copied.structures.first() {
+            let stands = inserting.as_ref().and_then(|i| i.structure);
+            let to = self.proposed_structure(page, &s.objects, &changes, stands)?;
+            if self.asks_structure(page, &s.objects, &to) {
+                let resume = crate::structure_sort_ui::Resume::Paste { page, offset };
+                let d = crate::structure_sort_ui::StructureSort::new(resume, s.objects.clone(), to);
+                self.structure_sort = Some(d);
+                if drawing {
+                    self.inserting = inserting;
+                }
+                return Ok(());
+            }
+            if stands.is_some() && self.sorting.is_none() {
+                self.sorting = Some(Sorting::Chosen { to, number: true });
+            }
+        }
         let mut system = Vec::new();
         let label = match inserting.as_ref().map(|i| &i.kind) {
             Some(crate::macro_ui::InsertKind::Drawing) => "Insert drawing",

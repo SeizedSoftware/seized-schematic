@@ -931,12 +931,13 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
-/// Whether Go to and the counterpiece start from `o`: a function, an interruption point or
-/// a structure box.
+/// Whether Go to and the counterpiece start from `o`: a function, an interruption point, a
+/// structure box or a segment's placement (PRE-023).
 fn go_to_subject(o: &seized_core::object::Object) -> bool {
     o.class == seized_core::function::CLASS
         || seized_core::interruption::is(o)
         || o.class == seized_core::boxes::STRUCTURE_BOX_CLASS
+        || seized_core::segment_graphics::is(o)
         // EDT-038: a report entry stands for the object it was read from.
         || !o.text(seized_core::report::SOURCE_KEY).is_empty()
 }

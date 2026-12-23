@@ -502,7 +502,13 @@ pub fn page_elements(
             out.push(o);
         }
     }
-    out
+    let mut segments: Vec<Object> = Vec::new();
+    for o in copies.iter().flat_map(|c| &c.segments) {
+        if !segments.iter().any(|s| s.id == o.id) {
+            segments.push(o.clone());
+        }
+    }
+    crate::segment_carry::detached(out, &segments)
 }
 
 /// The pages a page macro's variant stores (MAC-015), in their order, as copies to paste.
@@ -513,6 +519,12 @@ pub fn page_copies(objects: &[Object]) -> Vec<crate::page_copy::PageCopy> {
         .filter(|o| o.class == class::PAGE && o.parent.is_none_or(|p| !ids.contains(&p)))
         .collect();
     pages.sort_by_key(|p| p.get(PAGE_INDEX_KEY).and_then(Value::as_int).unwrap_or(0));
+    // The segments drawn on them (PRE-022) go with the first.
+    let mut segments: Vec<Object> = objects
+        .iter()
+        .filter(|o| crate::segment_carry::is_carried(o, objects))
+        .cloned()
+        .collect();
     pages
         .into_iter()
         .map(|page| {
@@ -531,6 +543,7 @@ pub fn page_copies(objects: &[Object]) -> Vec<crate::page_copy::PageCopy> {
                 objects: out,
                 dts,
                 embedded: Vec::new(),
+                segments: std::mem::take(&mut segments),
             }
         })
         .collect()

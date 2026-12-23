@@ -47,6 +47,15 @@ impl Layer {
     }
 }
 
+/// What the rows of a [`SettingType::Table`] are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableOf {
+    /// Identifiers with descriptions ([`crate::pct::Identifier`], PRE-039).
+    Identifiers,
+    /// Pre-planning depth rules ([`crate::planning_depth::Rule`], PRE-041).
+    DepthRules,
+}
+
 /// The kind of value a setting holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingType {
@@ -67,6 +76,8 @@ pub enum SettingType {
     Color,
     /// The name of a plot frame (PRJ-007, ADR-0014).
     PlotFrame,
+    /// Rows edited in a table on a page of their own, stored as text.
+    Table(TableOf),
     /// The project group definitions, as text (UI-046).
     ProjectGroups,
     /// The number of a project group, 0 for none (UI-046).
@@ -251,6 +262,7 @@ impl SettingDef {
                 | SettingType::InterruptionScheme
                 | SettingType::Form(_)
                 | SettingType::PlotFrame
+                | SettingType::Table(_)
                 | SettingType::ProjectGroups,
                 Value::Text(_),
             ) => Ok(()),
@@ -4853,8 +4865,8 @@ impl SettingsRegistry {
             def(
                 crate::pct::MEASURANDS_SETTING,
                 Layer::Project,
-                "Pre-planning/PCT loops",
-                Text,
+                "Pre-planning/PCT loops/Measurands",
+                SettingType::Table(TableOf::Identifiers),
                 Value::Text(String::new()),
                 "Measurands",
                 "The measurand identifiers offered on the PCT loop tab, with their descriptions (PRE-039)",
@@ -4862,8 +4874,8 @@ impl SettingsRegistry {
             def(
                 crate::pct::PROCESSING_SETTING,
                 Layer::Project,
-                "Pre-planning/PCT loops",
-                Text,
+                "Pre-planning/PCT loops/Processing functions",
+                SettingType::Table(TableOf::Identifiers),
                 Value::Text(String::new()),
                 "Processing functions",
                 "The processing function letters offered on the PCT loop tab, with their descriptions (PRE-039)",
@@ -5022,17 +5034,35 @@ impl SettingsRegistry {
                 "External documents",
                 "Show the external documents of a segment below it",
             ),
-            // PRE-041: the pre-planning depth rules (ADR-0113), JSON rows.
+            // PRE-041: the pre-planning depth rules (ADR-0113).
             def(
                 crate::planning_depth::SETTING,
                 Layer::Project,
-                "Pre-planning",
-                Text,
+                "Pre-planning/Depth",
+                SettingType::Table(TableOf::DepthRules),
                 Value::Text(String::new()),
                 "Pre-planning depth",
                 "Rows of a name, a segment definition (or basic kind, or empty for all) and up to ten mandatory properties; check runs report segments lacking one",
             ),
             // PRE-038: the general pre-planning settings (ADR-0113).
+            def(
+                crate::xref::PREFIX_SETTINGS[3].1,
+                Layer::Project,
+                "Pre-planning",
+                Text,
+                t(""),
+                "Prefix: pre-planning page",
+                "Before each cross-reference to a pre-planning page",
+            ),
+            def(
+                crate::xref::PREFIX_SETTINGS[4].1,
+                Layer::Project,
+                "Pre-planning",
+                Text,
+                t(""),
+                "Prefix: P&I diagram",
+                "Before each cross-reference to a P&I diagram page",
+            ),
             def(
                 crate::planning::DEVICE_PROTECTION_SETTING,
                 Layer::Project,
@@ -7329,6 +7359,33 @@ impl SettingsRegistry {
                 b(false),
                 "Schematic to mounting panel",
                 "Main functions refer to their part placements on mounting panels, and the placements back (EDT-010)",
+            ),
+            def(
+                x::PRE_PLANNING_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "Pre-planning pages",
+                "Segments placed on pre-planning pages refer to their other placements and linked functions, and those refer back",
+            ),
+            def(
+                x::PANDI_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "P&I diagrams",
+                "Segments placed on P&I diagram pages refer to their other placements and linked functions, and those refer back",
+            ),
+            def(
+                x::PRE_PLANNING_REPORTS_SETTING,
+                Layer::Project,
+                DISPLAY,
+                Bool,
+                b(true),
+                "Pre-planning reports",
+                "The first placement of a segment refers to the report pages it is listed on; the others too, when auxiliary functions refer to the device tag list",
             ),
             def(
                 x::DEVICE_TAG_LIST_SETTING,
