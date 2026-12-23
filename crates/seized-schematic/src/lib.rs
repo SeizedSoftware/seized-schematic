@@ -447,7 +447,14 @@ pub fn run() {
         let config = state::config_dirs(&cmd.startup).root;
         let result = web_config::WebOptions::from_startup(&cmd.startup.web, config)
             .and_then(web_config::WebConfigurator::new)
-            .and_then(|mut w| web_config::serve(&mut w, &format!("0.0.0.0:{port}")));
+            .and_then(|mut w| {
+                let ip = cmd
+                    .startup
+                    .web
+                    .bind
+                    .unwrap_or(std::net::Ipv4Addr::LOCALHOST.into());
+                web_config::serve(&mut w, std::net::SocketAddr::new(ip, port))
+            });
         if let Err(e) = result {
             eprintln!("{APP_NAME}: web configurator: {e}");
             exit(2);

@@ -78,6 +78,7 @@ impl AppState {
     }
 
     /// Sets one model variable.
+    #[cfg(test)]
     pub fn set_model_variable(&mut self, key: &str, text: &str) -> Result<(), String> {
         self.set_model_variables(&BTreeMap::from([(key.to_string(), text.to_string())]))
     }

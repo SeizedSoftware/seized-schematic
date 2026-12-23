@@ -66,6 +66,26 @@ impl Response {
         }
     }
 
+    /// A form page. What a browser may do with it is said once, here: run the page's own
+    /// script and no other, send the form back to where it came from, and neither show it in
+    /// another site's frame nor tell another site its address, which holds the desktop
+    /// renderer's token.
+    fn page(body: String) -> Self {
+        let mut r = Response::html(body);
+        r.headers = vec![
+            (
+                "Content-Security-Policy".into(),
+                format!(
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src '{}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                    script_hash()
+                ),
+            ),
+            ("Referrer-Policy".into(), "no-referrer".into()),
+            ("Cache-Control".into(), "no-store".into()),
+        ];
+        r
+    }
+
     fn text(status: u16, body: &str) -> Self {
         Response {
             status,
@@ -158,6 +178,20 @@ fn text_of(doc: &Document, d: &Datum) -> String {
     seized_core::config_discipline::text_of(doc, d)
 }
 
+/// Whether a container is entered, and whether what it holds is read-only: the one rule for
+/// drawing a page and for taking what a browser sends back.
+fn entered(
+    w: &Walk,
+    visible: &str,
+    readonly: &Option<String>,
+    ro: bool,
+) -> Result<Option<bool>, String> {
+    if !cfm::flag(&w.scope(), visible, true)? {
+        return Ok(None);
+    }
+    cfm::readonly(&w.scope(), readonly.as_deref(), ro).map(Some)
+}
+
 /// Draws `els` into `out`.
 fn elements(out: &mut String, w: &mut Walk, els: &[Element], ro: bool, path: &str) {
     for (k, e) in els.iter().enumerate() {
@@ -187,10 +221,9 @@ fn element(
             children,
             ..
         } => {
-            if !cfm::flag(&w.scope(), visible, true)? {
+            let Some(ro) = entered(w, visible, readonly, ro)? else {
                 return Ok(());
-            }
-            let ro = cfm::readonly(&w.scope(), readonly.as_deref(), ro)?;
+            };
             let title = cfm::text_attr(&w.scope(), title)?;
             out.push_str(&format!("<fieldset><legend>{}</legend>", escape(&title)));
             elements(out, w, children, ro, path);
@@ -202,10 +235,9 @@ fn element(
             children,
             ..
         } => {
-            if !cfm::flag(&w.scope(), visible, true)? {
+            let Some(ro) = entered(w, visible, readonly, ro)? else {
                 return Ok(());
-            }
-            let ro = cfm::readonly(&w.scope(), readonly.as_deref(), ro)?;
+            };
             out.push_str("<div class=\"line\">");
             elements(out, w, children, ro, path);
             out.push_str("</div>");
@@ -252,16 +284,20 @@ fn element(
             let field = format!("i:{path}");
             let disabled = if ro { " disabled" } else { "" };
             match kind {
-                InputKind::Text | InputKind::Password => {
-                    let ty = if *kind == InputKind::Password {
-                        "password"
-                    } else {
-                        "text"
-                    };
+                InputKind::Text => {
                     out.push_str(&format!(
-                        "<input type=\"{ty}\" name=\"{field}\" aria-label=\"{}\" value=\"{}\" data-submit{disabled}>",
+                        "<input type=\"text\" name=\"{field}\" aria-label=\"{}\" value=\"{}\" data-submit{disabled}>",
                         escape(&name),
                         escape(&text_of(w.doc, &value))
+                    ));
+                }
+                InputKind::Password => {
+                    // Its value stays here: a page's source is read by whoever sees the browser.
+                    let set = value != Datum::Null && !text_of(w.doc, &value).is_empty();
+                    out.push_str(&format!(
+                        "<input type=\"password\" name=\"{field}\" aria-label=\"{}\" placeholder=\"{}\" data-submit{disabled}>",
+                        escape(&name),
+                        if set { "••••••" } else { "" }
                     ));
                 }
                 InputKind::Check | InputKind::Toggle => {
@@ -339,10 +375,20 @@ fn element(
         Element::Browser { url, visible, .. } => {
             if cfm::flag(&w.scope(), visible, true)? {
                 let url = cfm::text_attr(&w.scope(), url)?;
-                out.push_str(&format!(
-                    "<a href=\"{0}\" target=\"_blank\" rel=\"noopener\">{0}</a>",
-                    escape(&url)
-                ));
+                // Not `javascript:` and the like: the address may hold what a visitor typed.
+                let web = ["http://", "https://"].iter().any(|p| {
+                    url.trim()
+                        .get(..p.len())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(p))
+                });
+                out.push_str(&if web {
+                    format!(
+                        "<a href=\"{0}\" target=\"_blank\" rel=\"noopener noreferrer\">{0}</a>",
+                        escape(url.trim())
+                    )
+                } else {
+                    format!("<span class=\"label\">{}</span>", escape(&url))
+                });
             }
         }
         _ => {
@@ -387,11 +433,23 @@ fn for_tabs(
     Ok(())
 }
 
-/// An element of a page with the loop variables bound where it is.
-type Found = (Element, BTreeMap<String, Datum>);
+/// An element of a page with the loop variables bound where it is, and whether the containers
+/// around it make it read-only.
+struct Found {
+    element: Element,
+    vars: BTreeMap<String, Datum>,
+    readonly: bool,
+}
 
-/// The element at `target` in `els`, with the variables bound there.
-fn find(w: &mut Walk, els: &[Element], path: &str, target: &str) -> Result<Option<Found>, String> {
+/// The element at `target` in `els`, if the page shows it: what is in a hidden container is not
+/// there for a browser that names it all the same.
+fn find(
+    w: &mut Walk,
+    els: &[Element],
+    ro: bool,
+    path: &str,
+    target: &str,
+) -> Result<Option<Found>, String> {
     for (k, e) in els.iter().enumerate() {
         let p = if path.is_empty() {
             k.to_string()
@@ -399,14 +457,32 @@ fn find(w: &mut Walk, els: &[Element], path: &str, target: &str) -> Result<Optio
             format!("{path}.{k}")
         };
         if p == target {
-            return Ok(Some((e.clone(), w.vars.clone())));
+            return Ok(Some(Found {
+                element: e.clone(),
+                vars: w.vars.clone(),
+                readonly: ro,
+            }));
         }
         if !target.starts_with(&format!("{p}.")) {
             continue;
         }
         match e {
-            Element::Group { children, .. } | Element::Line { children, .. } => {
-                return find(w, children, &p, target);
+            Element::Group {
+                readonly,
+                visible,
+                children,
+                ..
+            }
+            | Element::Line {
+                readonly,
+                visible,
+                children,
+                ..
+            } => {
+                return match entered(w, visible, readonly, ro)? {
+                    Some(ro) => find(w, children, ro, &p, target),
+                    None => Ok(None),
+                };
             }
             Element::Loop {
                 receiver,
@@ -422,14 +498,16 @@ fn find(w: &mut Walk, els: &[Element], path: &str, target: &str) -> Result<Optio
                     if let Some(v) = variable {
                         w.vars.insert(v.clone(), item);
                     }
-                    return find(w, children, &ip, target);
+                    return find(w, children, ro, &ip, target);
                 }
             }
-            Element::TabbedPane { tabs, .. } => {
+            Element::TabbedPane { readonly, tabs, .. } => {
+                let ro = cfm::readonly(&w.scope(), readonly.as_deref(), ro)?;
                 let mut found = None;
                 for_tabs(w, tabs, &p, &mut |w, tab, tpath| {
                     if found.is_none() && target.starts_with(&format!("{tpath}.")) {
-                        found = find(w, &tab.children, tpath, target)?;
+                        let ro = cfm::readonly(&w.scope(), tab.readonly.as_deref(), ro)?;
+                        found = find(w, &tab.children, ro, tpath, target)?;
                     }
                     Ok(())
                 })?;
@@ -449,7 +527,16 @@ fn form(doc: &Document, instance: ObjectId, id: &str) -> Result<Form, String> {
         .ok_or_else(|| format!("There is no form page {id}"))
 }
 
-const SCRIPT: &str = "<script>document.querySelectorAll('[data-submit]').forEach(function(e){e.addEventListener('change',function(){e.form.submit();});});</script>";
+const SCRIPT: &str = "document.querySelectorAll('[data-submit]').forEach(function(e){e.addEventListener('change',function(){e.form.submit();});});";
+
+/// The source a Content-Security-Policy names [`SCRIPT`] by.
+fn script_hash() -> String {
+    use sha2::Digest as _;
+    format!(
+        "sha256-{}",
+        seized_core::base64::encode(&sha2::Sha256::digest(SCRIPT))
+    )
+}
 
 const STYLE: &str = "<style>body{font-family:sans-serif;margin:1rem}fieldset{margin:.5rem 0}.line{display:flex;gap:.5rem;align-items:center;margin:.25rem 0}.error{color:#a00}.note{color:#666;font-style:italic}button.link{border:none;background:none;color:#06c;text-decoration:underline;cursor:pointer}</style>";
 
@@ -478,7 +565,7 @@ pub fn render_page(
         .map(|m| format!("<p class=\"error\">{}</p>", escape(m)))
         .collect();
     Ok(format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{0}</title>{STYLE}</head><body><h1>{0}</h1>{errors}<form method=\"post\" action=\"{1}\">{body}</form>{extra}{SCRIPT}</body></html>",
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{0}</title>{STYLE}</head><body><h1>{0}</h1>{errors}<form method=\"post\" action=\"{1}\">{body}</form>{extra}<script>{SCRIPT}</script></body></html>",
         escape(&title),
         escape(post)
     ))
@@ -525,7 +612,8 @@ impl AppState {
             this: instance,
             vars: BTreeMap::new(),
         };
-        find(&mut w, &f.children, "", path)?
+        let ro = cfm::readonly(&w.scope(), f.readonly.as_deref(), false)?;
+        find(&mut w, &f.children, ro, "", path)?
             .ok_or_else(|| format!("The page has no element {path} any more"))
     }
 
@@ -536,13 +624,16 @@ impl AppState {
         path: &str,
         value: &str,
     ) -> Result<(), String> {
-        let (e, vars) = self.web_element(instance, id, path)?;
+        let found = self.web_element(instance, id, path)?;
         let Element::Input {
             kind,
             receiver,
             values,
+            key,
+            readonly,
+            visible,
             ..
-        } = e
+        } = found.element
         else {
             return Err(format!("{path} is no input"));
         };
@@ -550,16 +641,28 @@ impl AppState {
         let w = Walk {
             doc,
             this: instance,
-            vars,
+            vars: found.vars,
         };
+        // A browser sends what it likes: only what the page lets a visitor change is written.
+        // A read-only input is passed over in silence, as a page drawn before it became
+        // read-only still sends it.
+        match entered(&w, &visible, &readonly, found.readonly)? {
+            Some(false) if key.is_none() => {}
+            Some(true) => return Ok(()),
+            _ => return Err(format!("The page has no element {path} any more")),
+        }
         let (component, name) = input_target(&w, &receiver)?;
         let current = cc::value(doc, component, &name)?;
         let new = match kind {
             InputKind::Text | InputKind::Password => {
-                if text_of(doc, &current) == value {
+                if text_of(doc, &current) == value
+                    || kind == InputKind::Password && value.is_empty()
+                {
                     return Ok(());
                 }
-                return self.write_form_value(component, &name, value);
+                // A value, never a formula: formulas read files, data sources and the
+                // environment.
+                seized_core::config_param_def::literal(doc, component, &name, value)?
             }
             InputKind::Check | InputKind::Toggle => Datum::Bool(value == "true"),
             InputKind::Combo | InputKind::Radio => {
@@ -581,13 +684,14 @@ impl AppState {
     }
 
     fn run_web_action(&mut self, instance: ObjectId, id: &str, path: &str) -> Result<(), String> {
-        let (e, vars) = self.web_element(instance, id, path)?;
+        let Found { element, vars, .. } = self.web_element(instance, id, path)?;
         let Element::Action {
             name,
             arguments,
             readonly,
+            visible,
             ..
-        } = e
+        } = element
         else {
             return Err(format!("{path} is no action"));
         };
@@ -597,8 +701,10 @@ impl AppState {
             this: instance,
             vars: vars.clone(),
         };
-        if cfm::readonly(&w.scope(), readonly.as_deref(), false)? {
-            return Err(format!("{name} is read-only"));
+        match entered(&w, &visible, &readonly, false)? {
+            Some(false) => {}
+            Some(true) => return Err(format!("{name} is read-only")),
+            None => return Err(format!("The page has no element {path} any more")),
         }
         self.run_form_action_with(instance, &name, &arguments, &vars, None)
     }
@@ -680,16 +786,15 @@ impl AppState {
             return Response::text(404, "The model is closed");
         };
         match render_page(doc, instance, id, &here, &[], "") {
-            Ok(html) => Response::html(html),
+            Ok(html) => Response::page(html),
             Err(e) => Response::text(404, &e),
         }
     }
 }
 
-/// The browser renderer's path of page `id` of `instance`.
-fn local_path(instance: ObjectId, id: &str, token: &str) -> String {
-    let id: String = id
-        .bytes()
+/// `text` as one part of a URL's path.
+fn encode(text: &str) -> String {
+    text.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
                 (b as char).to_string()
@@ -697,8 +802,12 @@ fn local_path(instance: ObjectId, id: &str, token: &str) -> String {
                 format!("%{b:02X}")
             }
         })
-        .collect();
-    format!("/form/{}/{id}?token={token}", instance.0)
+        .collect()
+}
+
+/// The browser renderer's path of page `id` of `instance`.
+fn local_path(instance: ObjectId, id: &str, token: &str) -> String {
+    format!("/form/{}/{}?token={token}", instance.0, encode(id))
 }
 
 /// What the server variant is configured with (ECA-006, ECA-008, ECA-059).
@@ -718,6 +827,8 @@ pub struct WebOptions {
     pub alias: Option<String>,
     /// Seconds a session may stay idle.
     pub idle: Duration,
+    /// How many sessions may be open.
+    pub max_sessions: usize,
     /// The configuration folder the sessions' engines use.
     pub config: PathBuf,
 }
@@ -748,6 +859,7 @@ impl WebOptions {
             form: need(&web.form, "web_form")?,
             alias: web.download_alias.clone(),
             idle: Duration::from_secs(web.idle_seconds.unwrap_or(1800)),
+            max_sessions: web.max_sessions.unwrap_or(50),
             config,
         })
     }
@@ -758,8 +870,13 @@ struct Session {
     file: PathBuf,
     instance: ObjectId,
     last: Instant,
+    /// Whether its visitor has sent anything yet.
+    used: bool,
     messages: Vec<String>,
 }
+
+/// The most a browser sends with a form.
+const MAX_FORM: usize = 1 << 20;
 
 /// The server variant (ECA-005): sessions with their own model copies.
 pub struct WebConfigurator {
@@ -775,6 +892,7 @@ impl WebConfigurator {
         }
         std::fs::create_dir_all(&options.session_models)
             .map_err(|e| format!("{}: {e}", options.session_models.display()))?;
+        remove_leftovers(&options);
         Ok(WebConfigurator {
             options,
             sessions: BTreeMap::new(),
@@ -800,15 +918,39 @@ impl WebConfigurator {
             .map(|(k, _)| k.clone())
             .collect();
         for k in gone {
-            if let Some(s) = self.sessions.remove(&k) {
-                // The engine lets go of the model before its folder goes.
-                let dir = s.file.parent().map(Path::to_path_buf);
-                drop(s);
-                if let Some(dir) = dir {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
+            self.end(&k);
+        }
+    }
+
+    /// Ends session `id`, removing its files.
+    fn end(&mut self, id: &str) {
+        if let Some(s) = self.sessions.remove(id) {
+            // The engine lets go of the model before its folder goes.
+            let dir = s.file.parent().map(Path::to_path_buf);
+            drop(s);
+            if let Some(dir) = dir {
+                let _ = std::fs::remove_dir_all(dir);
             }
         }
+    }
+
+    /// Makes room for one more session. When all are taken, the one idle longest whose visitor
+    /// has sent nothing gives way: it holds nothing to lose, and programs that only look at the
+    /// address cannot keep visitors out. False when every session is in use.
+    fn make_room(&mut self) -> bool {
+        while self.sessions.len() >= self.options.max_sessions {
+            let Some(k) = self
+                .sessions
+                .iter()
+                .filter(|(_, s)| !s.used)
+                .min_by_key(|(_, s)| s.last)
+                .map(|(k, _)| k.clone())
+            else {
+                return false;
+            };
+            self.end(&k);
+        }
+        true
     }
 
     /// A new session: a copy of the base model in a folder of its own below the session
@@ -819,9 +961,33 @@ impl WebConfigurator {
         let o = &self.options;
         let base = o.base_models.join(format!("{}.sscm", o.model));
         let dir = o.session_models.join(&id);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let opened = Self::open_copy(o, &base, &dir);
+        let (state, file, instance) = opened.inspect_err(|_| {
+            let _ = std::fs::remove_dir_all(&dir);
+        })?;
+        self.sessions.insert(
+            id.clone(),
+            Session {
+                state,
+                file,
+                instance,
+                last: now,
+                used: false,
+                messages: Vec::new(),
+            },
+        );
+        Ok(id)
+    }
+
+    /// The base model copied to `dir` and opened, and the initial form's component in it.
+    fn open_copy(
+        o: &WebOptions,
+        base: &Path,
+        dir: &Path,
+    ) -> Result<(AppState, PathBuf, ObjectId), String> {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = dir.join(format!("{}.sscm", o.model));
-        std::fs::copy(&base, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+        std::fs::copy(base, &file).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut state = AppState::with_config(
             Box::new(seized_store::project_file::SystemEnv),
             seized_store::settings_store::ConfigDirs::at(&o.config),
@@ -834,93 +1000,122 @@ impl WebConfigurator {
             .filter(|c| c.class == cc::INSTANCE_CLASS)
             .map(|c| c.id)
             .ok_or_else(|| format!("There is no project component {}", o.component))?;
-        self.sessions.insert(
-            id.clone(),
-            Session {
-                state,
-                file,
-                instance,
-                last: now,
-                messages: Vec::new(),
-            },
-        );
-        Ok(id)
+        Ok((state, file, instance))
     }
 
-    /// Answers `req` at time `now`.
+    /// Answers `req` at time `now`. A fault in the program costs the session it happened in,
+    /// not everyone's.
     pub fn handle(&mut self, req: &Request, now: Instant) -> Response {
+        let answered =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.answer(req, now)));
+        let mut r = answered.unwrap_or_else(|_| {
+            if let Some(id) = &req.session {
+                self.end(id);
+            }
+            Response::text(500, "The request failed. Start again.")
+        });
+        r.headers
+            .push(("X-Content-Type-Options".into(), "nosniff".into()));
+        r
+    }
+
+    fn answer(&mut self, req: &Request, now: Instant) -> Response {
         self.expire(now);
+        if !matches!(req.method.as_str(), "GET" | "POST") {
+            return Response::text(405, "Only GET and POST");
+        }
+        if req.body.len() > MAX_FORM {
+            return Response::text(400, "The form is too long");
+        }
         let main = self.main_path();
         let download = format!("/{}/download/", self.options.app);
         if req.path == main {
-            let (id, new) = match req
-                .session
-                .as_ref()
-                .filter(|s| self.sessions.contains_key(*s))
+            return self.answer_main(req, &main, now);
+        }
+        let Some(name) = req.path.strip_prefix(&download) else {
+            return Response::text(404, "Not found");
+        };
+        let Some(s) = req
+            .session
+            .as_ref()
+            .and_then(|id| self.sessions.get_mut(id))
+        else {
+            return Response::text(403, "The session has ended");
+        };
+        s.last = now;
+        // Only a file the page lists, so the name leads nowhere else.
+        let output = s.state.config_base_dir().join("output");
+        if !output_files(&output).iter().any(|f| f == name) {
+            return Response::text(404, "No such file");
+        }
+        match std::fs::read(output.join(name)) {
+            Ok(body) => Response {
+                status: 200,
+                content_type: "application/octet-stream".into(),
+                headers: vec![
+                    ("Content-Disposition".into(), attachment(name)),
+                    ("Cache-Control".into(), "no-store".into()),
+                ],
+                body,
+            },
+            Err(e) => failure(&format!("{name}: {e}")),
+        }
+    }
+
+    fn answer_main(&mut self, req: &Request, main: &str, now: Instant) -> Response {
+        let known = req
+            .session
+            .as_ref()
+            .filter(|s| self.sessions.contains_key(*s));
+        let (id, new) = match known {
+            Some(id) => (id.clone(), false),
+            None if !self.make_room() => {
+                return Response::text(503, "Too many visitors. Try again later.");
+            }
+            None => match self.open_session(now) {
+                Ok(id) => (id, true),
+                Err(e) => return failure(&e),
+            },
+        };
+        let mut r = if req.method == "POST" {
+            let s = self.sessions.get_mut(&id).expect("just found");
+            s.used = true;
+            s.messages = s
+                .state
+                .apply_web_post(s.instance, &self.options.form, &req.fields);
+            if s.state.config_model_dirty()
+                && let Err(e) = s.state.save_model()
             {
-                Some(id) => (id.clone(), false),
-                None => match self.open_session(now) {
-                    Ok(id) => (id, true),
-                    Err(e) => return Response::text(500, &e),
-                },
-            };
-            let mut r = if req.method == "POST" {
-                let s = self.sessions.get_mut(&id).expect("just found");
-                let form = self.options.form.clone();
-                s.messages = s.state.apply_web_post(s.instance, &form, &req.fields);
-                if s.state.config_model_dirty()
-                    && let Err(e) = s.state.save_model()
-                {
-                    s.messages.push(e);
-                }
-                Response::redirect(&main)
-            } else {
-                self.page(&id)
-            };
-            if let Some(s) = self.sessions.get_mut(&id) {
-                s.last = now;
+                s.messages.push(e);
             }
-            if new {
-                r.headers.push((
-                    "Set-Cookie".into(),
-                    format!(
-                        "seized_session={id}; Path=/{}; HttpOnly; SameSite=Lax",
-                        self.options.app
-                    ),
-                ));
+            // Where the server keeps its files is no visitor's business.
+            let folder = self.options.session_models.join(&id).display().to_string();
+            for m in &mut s.messages {
+                *m = m.replace(&folder, "");
             }
-            return r;
-        }
-        if let Some(name) = req.path.strip_prefix(&download) {
-            let Some(s) = req
-                .session
-                .as_ref()
-                .and_then(|id| self.sessions.get_mut(id))
-            else {
-                return Response::text(403, "The session has ended");
-            };
+            Response::redirect(main)
+        } else {
+            self.page(&id)
+        };
+        if let Some(s) = self.sessions.get_mut(&id) {
             s.last = now;
-            if name.contains(['/', '\\']) || name.starts_with('.') {
-                return Response::text(404, "No such file");
-            }
-            let path = s.state.config_base_dir().join("output");
-            return match find_output(&path, name) {
-                Some(p) => match std::fs::read(&p) {
-                    Ok(body) => Response {
-                        status: 200,
-                        content_type: "application/octet-stream".into(),
-                        headers: vec![(
-                            "Content-Disposition".into(),
-                            format!("attachment; filename=\"{name}\""),
-                        )],
-                        body,
-                    },
-                    Err(e) => Response::text(500, &e.to_string()),
-                },
-                None => Response::text(404, "No such file"),
-            };
         }
-        Response::text(404, "Not found")
+        if new {
+            // Behind an https address the cookie, which is the whole key to a session, must
+            // not go over a connection others can read.
+            let secure = match &self.options.alias {
+                Some(a) if a.starts_with("https:") => "; Secure",
+                _ => "",
+            };
+            r.headers.push((
+                "Set-Cookie".into(),
+                format!(
+                    "seized_session={id}; Path=/{}; HttpOnly; SameSite=Lax{secure}",
+                    self.options.app
+                ),
+            ));
+        }
+        r
     }
 
     fn page(&mut self, id: &str) -> Response {
@@ -928,10 +1123,7 @@ impl WebConfigurator {
         let s = self.sessions.get_mut(id).expect("checked");
         let messages = std::mem::take(&mut s.messages);
         // ECA-059: the session's generated files, linked under the download alias.
-        let output = s.state.config_base_dir().join("output");
-        let mut files = Vec::new();
-        collect_files(&output, &mut files);
-        files.sort();
+        let files = output_files(&s.state.config_base_dir().join("output"));
         let host = o.alias.clone().unwrap_or_default();
         let host = host.trim_end_matches('/');
         let links: String = files
@@ -941,7 +1133,7 @@ impl WebConfigurator {
                     "<li><a href=\"{}/{}/download/{}\">{}</a></li>",
                     escape(host),
                     escape(&o.app),
-                    escape(n),
+                    n.split('/').map(encode).collect::<Vec<_>>().join("/"),
                     escape(n)
                 )
             })
@@ -963,37 +1155,77 @@ impl WebConfigurator {
             &messages,
             &extra,
         ) {
-            Ok(html) => Response::html(html),
-            Err(e) => Response::text(500, &e),
+            Ok(html) => Response::page(html),
+            Err(e) => failure(&e),
         }
     }
 }
 
-/// The file names below `dir`, any depth.
-fn collect_files(dir: &Path, out: &mut Vec<String>) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            collect_files(&p, out);
-        } else if let Some(n) = p.file_name().and_then(|n| n.to_str()) {
-            out.push(n.to_string());
-        }
-    }
+/// The answer to a fault of the server: the reason goes to its log, as it may name files.
+fn failure(reason: &str) -> Response {
+    eprintln!("seized-schematic: web configurator: {reason}");
+    Response::text(
+        500,
+        "The configurator cannot show this page. Its log says why.",
+    )
 }
 
-/// The file named `name` below `dir`.
-fn find_output(dir: &Path, name: &str) -> Option<PathBuf> {
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            if let Some(f) = find_output(&p, name) {
-                return Some(f);
+/// The files below `dir` as paths relative to it with `/`, in order. Links are left out: they
+/// could lead out of the folder.
+fn output_files(dir: &Path) -> Vec<String> {
+    fn collect(dir: &Path, below: &str, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let (Ok(ty), Ok(name)) = (e.file_type(), e.file_name().into_string()) else {
+                continue;
+            };
+            if ty.is_dir() {
+                collect(&e.path(), &format!("{below}{name}/"), out);
+            } else if ty.is_file() {
+                out.push(format!("{below}{name}"));
             }
-        } else if p.file_name().and_then(|n| n.to_str()) == Some(name) {
-            return Some(p);
         }
     }
-    None
+    let mut out = Vec::new();
+    collect(dir, "", &mut out);
+    out.sort();
+    out
+}
+
+/// The header saving a download under the last part of `path`. The plain name is for old
+/// browsers and takes no character that could end it.
+fn attachment(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let plain: String = name
+        .chars()
+        .map(|c| match c {
+            ' '..='~' if c != '"' && c != '\\' => c,
+            _ => '_',
+        })
+        .collect();
+    format!(
+        "attachment; filename=\"{plain}\"; filename*=UTF-8''{}",
+        encode(name)
+    )
+}
+
+/// Removes the session folders an earlier run left when it was stopped. The folder of the
+/// session models belongs to one service; only folders named as sessions and holding a copy of
+/// the model go.
+fn remove_leftovers(o: &WebOptions) {
+    let model = format!("{}.sscm", o.model);
+    for e in std::fs::read_dir(&o.session_models)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let named = e
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        if named && e.file_type().is_ok_and(|t| t.is_dir()) && e.path().join(&model).is_file() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// `%XX` and `+` decoded.
@@ -1110,6 +1342,7 @@ pub fn write_response(stream: &mut impl Write, r: &Response) -> std::io::Result<
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        503 => "Service Unavailable",
         _ => "Error",
     };
     let mut head = format!(
@@ -1127,7 +1360,7 @@ pub fn write_response(stream: &mut impl Write, r: &Response) -> std::io::Result<
 }
 
 /// Serves `web` on `addr` until the process ends, one request at a time (ADR-0187).
-pub fn serve(web: &mut WebConfigurator, addr: &str) -> Result<(), String> {
+pub fn serve(web: &mut WebConfigurator, addr: std::net::SocketAddr) -> Result<(), String> {
     let listener = Listener::bind(addr, Default::default()).map_err(|e| format!("{addr}: {e}"))?;
     eprintln!(
         "seized-schematic: web configurator on http://{addr}/{}/main",
@@ -1207,6 +1440,7 @@ mod tests {
             form: "start".into(),
             alias: Some("https://configurator.example.com".into()),
             idle: Duration::from_secs(60),
+            max_sessions: 3,
             config: tmp.join("config"),
         })
         .unwrap()
@@ -1318,10 +1552,10 @@ mod tests {
         std::fs::write(out.join("order.pdf"), b"%PDF").unwrap();
         let html = w.handle(&get("/web/main", Some(&id)), t0).body_text();
         assert!(
-            html.contains("href=\"https://configurator.example.com/web/download/order.pdf\""),
+            html.contains("href=\"https://configurator.example.com/web/download/P/order.pdf\""),
             "{html}"
         );
-        let file = w.handle(&get("/web/download/order.pdf", Some(&id)), t0);
+        let file = w.handle(&get("/web/download/P/order.pdf", Some(&id)), t0);
         assert_eq!(
             (file.status, file.body.as_slice()),
             (200, b"%PDF".as_slice())
@@ -1332,13 +1566,168 @@ mod tests {
             404
         );
         assert_eq!(
-            w.handle(&get("/web/download/order.pdf", None), t0).status,
+            w.handle(&get("/web/download/P/order.pdf", None), t0).status,
             403
         );
         // Idle sessions end and their files go.
         w.handle(&get("/web/other", None), t0 + Duration::from_secs(120));
         assert!(w.session_files().is_empty());
         assert!(!files[0].exists());
+    }
+
+    /// A form whose elements a visitor must not reach, whatever the browser sends.
+    const GUARDED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<uis><form id="start" title="Guarded">
+  <input id="Free" receiver="parameter('Place')"/>
+  <group title="Fixed" readonly="true"><input id="Fixed" receiver="parameter('Dir')"/></group>
+  <group title="Hidden" visible="false">
+    <input id="Hidden" receiver="parameter('Dir')"/>
+    <action name="config.set_value" arguments="'P.M1', 'Dir', 'Pressed'" type="button">Press</action>
+  </group>
+  <action name="config.set_value" arguments="'P.M1', 'Dir', 'Pressed'" type="button" visible="false">Press</action>
+  <input type="password" id="Secret" receiver="parameter('Place')"/>
+  <browser url="=$Place"/>
+</form></uis>"#;
+
+    #[test]
+    fn a_browser_changes_only_what_the_page_lets_it() {
+        // T14.27, ADR-0293: posts are not limited to what the page drew.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = web(tmp.path());
+        let file = tmp.path().join("base/Plant.sscm");
+        let mut m = ModelDb::open(&file, false).unwrap();
+        let motor = seized_core::config_action::named(&m.session.doc, "L.Motor")
+            .unwrap()
+            .id;
+        m.session
+            .commit("t", vec![cfm::set_form_ui(motor, GUARDED)])
+            .unwrap();
+        m.save().unwrap();
+        drop(m);
+        let t0 = Instant::now();
+        let r = w.handle(&get("/web/main", None), t0);
+        let id = cookie(&r);
+        let value = |w: &WebConfigurator, name: &str| {
+            let s = &w.sessions[&id];
+            cc::value(s.state.config_doc().unwrap(), s.instance, name).unwrap()
+        };
+        let post = |w: &mut WebConfigurator, k: &str, v: &str| {
+            let r = w.handle(
+                &Request {
+                    method: "POST".into(),
+                    path: "/web/main".into(),
+                    fields: vec![(k.into(), v.into())],
+                    session: Some(id.clone()),
+                    ..Request::default()
+                },
+                t0,
+            );
+            assert_eq!(r.status, 303);
+            w.handle(&get("/web/main", Some(&id)), t0).body_text()
+        };
+        for field in ["i:1.0", "i:2.0", "a:2.1", "a:3"] {
+            post(&mut w, field, "South");
+            assert_eq!(value(&w, "Dir"), Datum::Str("North".into()), "{field}");
+        }
+        // Typed text is a value, not a formula.
+        let html = post(&mut w, "i:0", "=env('PATH')");
+        assert_eq!(value(&w, "Place"), Datum::Str("=env('PATH')".into()));
+        assert!(!html.contains("env('PATH')"), "escaped: {html}");
+        // A password does not come back, and left alone it stays.
+        assert!(
+            html.contains("type=\"password\" name=\"i:4\" aria-label=\"Place\" placeholder=\"•")
+        );
+        post(&mut w, "i:4", "");
+        assert_eq!(value(&w, "Place"), Datum::Str("=env('PATH')".into()));
+        // An address a visitor typed is a link only when it leads to the web.
+        let html = post(&mut w, "i:0", "javascript:alert(1)");
+        assert!(
+            html.contains("<span class=\"label\">javascript:alert(1)</span>"),
+            "{html}"
+        );
+        let html = post(&mut w, "i:0", "https://example.com/a");
+        assert!(html.contains("<a href=\"https://example.com/a\""), "{html}");
+        // The page may run its own script only, and says so.
+        let r = w.handle(&get("/web/main", Some(&id)), t0);
+        let policy = &r
+            .headers
+            .iter()
+            .find(|(k, _)| k == "Content-Security-Policy")
+            .unwrap()
+            .1;
+        assert!(policy.contains(&script_hash()), "{policy}");
+        assert_eq!(
+            w.handle(
+                &Request {
+                    method: "PUT".into(),
+                    ..get("/web/main", Some(&id))
+                },
+                t0
+            )
+            .status,
+            405
+        );
+    }
+
+    #[test]
+    fn visitors_share_a_limited_number_of_sessions() {
+        // T14.27, ADR-0293.
+        let tmp = tempfile::tempdir().unwrap();
+        // A folder an earlier run left goes; anything else in the folder stays.
+        let left = tmp.path().join("sessions").join("0".repeat(32));
+        let other = tmp.path().join("sessions").join("notes");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(left.join("Plant.sscm"), "x").unwrap();
+        let mut w = web(tmp.path());
+        assert!(!left.exists() && other.exists());
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let post = |id: &str| Request {
+            method: "POST".into(),
+            ..get("/web/main", Some(id))
+        };
+        let first = cookie(&w.handle(&get("/web/main", None), t0));
+        w.handle(&post(&first), at(1));
+        let ids: Vec<String> = (2..6)
+            .map(|n| cookie(&w.handle(&get("/web/main", None), at(n))))
+            .collect();
+        assert_eq!(w.session_files().len(), 3);
+        assert!(w.sessions.contains_key(&first), "in use, so it stays");
+        assert!(w.sessions.contains_key(&ids[3]) && !w.sessions.contains_key(&ids[0]));
+        // All in use: the next visitor waits.
+        for id in &ids[2..] {
+            w.handle(&post(id), at(6));
+        }
+        assert_eq!(w.handle(&get("/web/main", None), at(7)).status, 503);
+        // The cookie is the key to the session: https only behind an https address.
+        w.end(&first);
+        let r = w.handle(&get("/web/main", None), at(8));
+        assert!(
+            r.headers
+                .iter()
+                .any(|(k, v)| k == "Set-Cookie" && v.ends_with("; Secure"))
+        );
+    }
+
+    #[test]
+    fn a_fault_of_the_server_names_no_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut w = web(tmp.path());
+        std::fs::remove_file(tmp.path().join("base/Plant.sscm")).unwrap();
+        let r = w.handle(&get("/web/main", None), Instant::now());
+        assert_eq!(r.status, 500);
+        assert!(!r.body_text().contains("Plant"), "{}", r.body_text());
+        assert_eq!(
+            std::fs::read_dir(tmp.path().join("sessions"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert_eq!(
+            attachment("P/a\"b\n.pdf"),
+            "attachment; filename=\"a_b_.pdf\"; filename*=UTF-8''a%22b%0A.pdf"
+        );
     }
 
     #[test]

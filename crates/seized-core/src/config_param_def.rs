@@ -194,10 +194,20 @@ pub fn set_text(
     if crate::config_formula::is_formula(text) {
         return set_project_formula(doc, instance, name, text);
     }
-    let (ty, _) = cc::formula_of(doc, instance, name)?;
-    let d = cc::parse_literal(doc, &ty, text)
-        .map_err(|e| format!("{e}; collections and components are set by formulas"))?;
+    let d = literal(doc, instance, name, text)?;
     Ok(vec![cc::set_value(doc, instance, name, &d)?])
+}
+
+/// `text` as a value of the type of `instance`'s parameter `name`, never as a formula.
+pub fn literal(
+    doc: &Document,
+    instance: ObjectId,
+    name: &str,
+    text: &str,
+) -> Result<cc::Datum, String> {
+    let (ty, _) = cc::formula_of(doc, instance, name)?;
+    cc::parse_literal(doc, &ty, text)
+        .map_err(|e| format!("{e}; collections and components are set by formulas"))
 }
 
 /// The changes giving instance `instance`'s parameter `name` formula `formula` (ECM-016): a
