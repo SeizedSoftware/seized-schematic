@@ -55,7 +55,8 @@ impl AppState {
     pub fn parts_tab(&self, id: ObjectId) -> Option<PartsTab> {
         let doc = &self.session()?.doc;
         let o = doc.get(id)?;
-        if !Function(o).takes_parts() {
+        // GED-080: a mounting panel can be made a main function in the same dialog.
+        if !Function(o).takes_parts() && !seized_core::panel_layout::is_panel(o) {
             return None;
         }
         let rows = pr::rows(doc, id);

@@ -43,7 +43,7 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 ### Eine Platte in 2D aufbauen
 
 1. Legen Sie eine Seite der Art **Montageaufbau** an und setzen Sie ihren Maßstab, zum Beispiel 1:5.
-2. Zeichnen Sie eine {cmd:insert.mounting_panel} und Schienen und Kanäle aus der Artikeldatenbank.
+2. Zeichnen Sie eine {cmd:insert.mounting_panel} oder platzieren Sie eine aus der Artikeldatenbank, dazu Schienen und Kanäle aus der Artikeldatenbank.
 3. {cmd:data.panel_layout_navigator} listet die Artikel der Betriebsmittel mit der noch unplatzierten Menge auf.
 4. Wählen Sie Artikel, dann **Auf Tragschiene platzieren** oder **Auf Montageplatte platzieren**, und klicken Sie. Mehrere Artikel stehen nebeneinander.
 
@@ -51,10 +51,22 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 * Das Programm weigert sich, Artikel übereinander zu platzieren. Sie können eine solche Lage für einzelne Artikel annehmen.
 * Eine Schiene ist jede Linie, jeder Linienzug, jedes Polygon, Rechteck oder jeder Spline, den Sie gezeichnet haben. Artikel stehen darauf nebeneinander und drehen sich mit.
 * Ein Artikel wird mit seinem [Makro](glossary.md#macro) gezeichnet, wenn er eines hat, sonst als Rechteck. **Einstellungen…** im Navigator öffnet die **Einstellungen Schaltschrankaufbau**: den **Drehwinkel**, den Griff und woher Größe und Aussehen kommen.
+* Eine Montageplatte aus der Artikeldatenbank wird immer mit ihrem Makro gezeichnet. Hat sie keines, fragt das Programm, ob die Abmessungen des Artikels gelten sollen.
 * **Artikelabmessungen aktualisieren** übernimmt geänderte Größen aus der Artikeldatenbank.
 * **Hauptelemente aktualisieren** gibt den Hauptfunktionen die Artikel der gewählten Platzierungen, für Platten, die vor dem Schaltplan gezeichnet wurden.
 
 Der Navigator zeigt einen **Baum** oder eine **Liste**. Ein Haken bedeutet, dass ein Artikel platziert ist. Der Baum ist **Kennzeichenbasiert** oder, mit einer Ebene für die Makros der Artikel, **Makrobasiert**. Halten Sie Strg oder Umschalt, um mehrere Zeilen zu wählen. Ein Doppelklick führt zum Artikel auf seiner Seite. Ein Rechtsklick auf einen Spaltentitel wählt die Spalten der Liste. **Artikelvorschau** zeigt den zuletzt gewählten Artikel.
+
+<a id="placement-properties"></a>
+### Einen platzierten Artikel oder eine Montageplatte bearbeiten
+
+Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
+
+* Das erste Register enthält das Kennzeichen. Bei einem platzierten Artikel stehen dort auch die Funktionsdefinition, der Artikel und die **Darstellungsart**. **…** neben dem Artikel tauscht ihn, und die Zeichnung folgt.
+* **Detaillierter Aufbauplan** ist für einen Artikel, der ein zweites Mal gezeichnet ist, zum Beispiel vergrößert. Er wird nicht noch einmal gezählt.
+* Eine Montageplatte hat das Register **Artikel**, wenn sie **Hauptfunktion** ist.
+* **Eigenschaften hinzufügen…** fügt der Tabelle Zeilen hinzu: Haken Sie die gewünschten Eigenschaften an. Das Kreuz in einer Zeile entfernt die Eigenschaft mit ihrem Wert.
+* **Darstellung** und **Format** ordnen die Texte an, wie bei einem [Bauteil](devices.md#component-properties). Die Texte drehen sich mit dem Artikel.
 
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen

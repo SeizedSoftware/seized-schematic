@@ -115,6 +115,37 @@ pub enum Tab {
     Harness,
 }
 
+/// What the dialog edits: part placements and mounting panels have a main tab of their own
+/// and no symbol (GED-080).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subject {
+    Function,
+    Placement,
+    MountingPanel,
+}
+
+impl Subject {
+    fn of(o: &seized_core::object::Object) -> Subject {
+        use seized_core::panel_layout as pl;
+        if pl::is_placement(o) {
+            Subject::Placement
+        } else if pl::is_panel(o) {
+            Subject::MountingPanel
+        } else {
+            Subject::Function
+        }
+    }
+
+    /// The dialog's title.
+    pub fn title(self) -> &'static str {
+        match self {
+            Subject::Function => "Properties (components)",
+            Subject::Placement => "Properties (part placement)",
+            Subject::MountingPanel => "Properties (mounting panel)",
+        }
+    }
+}
+
 /// The connection point pattern tab as edited (CAB-060).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternEdit {
@@ -130,6 +161,7 @@ pub struct PatternEdit {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentDialog {
     pub id: ObjectId,
+    pub subject: Subject,
     pub tab: Tab,
     /// The displayed DT as typed (DEV-042).
     pub displayed: String,
@@ -172,6 +204,10 @@ pub struct ComponentDialog {
     pub fill: Option<bool>,
     /// The properties table (DEV-039): key and value as text, configured ones first.
     pub table: Vec<(String, String)>,
+    /// The properties deleted from the table: OK removes their values (GED-080).
+    pub deleted: Vec<String>,
+    /// The property selection adding rows to the table, open (GED-080).
+    pub property_pick: Option<PropertyPick>,
     /// A PLC box's CPU names, one per line (PLC-036).
     pub cpu_names: String,
     /// A routing path's or point's manual routing length in mm, as typed; empty: computed
@@ -205,7 +241,8 @@ pub struct ComponentDialog {
     pub device_scope: bool,
     /// The Parts tab; none for a function that takes no parts (FUN-001).
     pub parts: Option<crate::parts_tab::PartsTab>,
-    /// The Cable tab's Type "…": the part chooser, open (CAB-030).
+    /// The Cable tab's Type "…" (CAB-030) or a placement's Part "…" (GED-080): the part
+    /// chooser, open.
     pub type_chooser: Option<Box<crate::parts_editor::PartsEditor>>,
     pub error: Option<String>,
 }
@@ -250,6 +287,7 @@ impl AppState {
         };
         self.dialog = Some(crate::state::Dialog::Component(Box::new(ComponentDialog {
             id,
+            subject: Subject::of(o),
             tab: Tab::Function,
             displayed,
             designations,
@@ -273,6 +311,8 @@ impl AppState {
             subclass_pick: None,
             function_text_all: None,
             table: self.component_table(o),
+            deleted: Vec::new(),
+            property_pick: None,
             cpu_names: seized_core::plc::cpu_names(o).join("\n"),
             routing_length: o
                 .get(seized_core::topology::LENGTH_KEY)
@@ -472,6 +512,13 @@ impl AppState {
         if let Some(c) = d.contact_image.as_ref().filter(|c| c.user_defined) {
             self.adopt_form(&c.options.embedded_form)?;
         }
+        let placed = match &d.parts {
+            Some(t) if t.changed && d.subject == Subject::Placement => match t.rows.first() {
+                Some(row) => self.placed_as(&row.number, &row.variant),
+                None => None,
+            },
+            _ => None,
+        };
         let s = self.session().ok_or("no project is open")?;
         let o = s.doc.get(d.id).ok_or("the function no longer exists")?;
         let f = Function(o);
@@ -726,6 +773,25 @@ impl AppState {
                 slot: 0,
                 value,
             });
+        }
+        // GED-080: the values of the deleted properties go.
+        for key in &d.deleted {
+            if o.get(key).is_some() && !table.iter().any(|(k, _)| k == key) {
+                changes.push(seized_core::command::Change::SetProp {
+                    id: d.id,
+                    key: key.clone(),
+                    slot: 0,
+                    value: None,
+                });
+            }
+        }
+        // GED-080: a placement of another part is drawn as that part.
+        if let Some((part, graphic)) = &placed {
+            changes.extend(seized_core::panel_layout::redrawn(
+                o,
+                part,
+                graphic.as_ref(),
+            ));
         }
         // DEV-052: the format, written or removed.
         for (key, want) in [
@@ -1301,6 +1367,7 @@ const NOT_IN_TABLE: [&str; 15] = [
 fn editable(def: &seized_core::props::PropertyDef) -> bool {
     use seized_core::value::ValueType as T;
     !def.read_only
+        && !def.internal
         && def.slots == seized_core::props::Slots::Single
         && matches!(
             def.value_type,
@@ -1411,7 +1478,7 @@ pub fn paste_properties(table: &mut Vec<(String, String)>, copied: &[(String, St
 
 /// The properties table with its configuration, Configure, and copying and pasting
 /// properties with their values (DEV-039).
-fn table_ui(
+pub(crate) fn table_ui(
     state: &mut AppState,
     ui: &mut egui::Ui,
     i: &I18n,
@@ -1471,15 +1538,23 @@ fn table_ui(
         {
             paste_properties(&mut d.table, &state.property_clipboard);
         }
+        if ui.button(i.tr("Add properties…")).clicked() {
+            d.property_pick = Some(PropertyPick::default());
+        }
     });
+    let own = own_fields(d);
+    let mut delete = None;
     egui::Grid::new("component_table")
-        .num_columns(2)
+        .num_columns(3)
         .striped(true)
         .show(ui, |ui| {
             for (key, text) in &mut d.table {
                 let Some(def) = reg.get(function::CLASS, key) else {
                     continue;
                 };
+                if own.contains(&key.as_str()) {
+                    continue;
+                }
                 let l = ui.label(i.tr(&def.name));
                 if def.value_type == seized_core::value::ValueType::Bool {
                     let mut on = text == "true";
@@ -1487,11 +1562,94 @@ fn table_ui(
                         *text = on.to_string();
                     }
                 } else {
-                    ui.text_edit_singleline(text).labelled_by(l.id);
+                    // Not the last column: without a width the grid squeezes it.
+                    ui.add(egui::TextEdit::singleline(text).desired_width(280.0))
+                        .labelled_by(l.id);
+                }
+                if ui
+                    .small_button("✖")
+                    .on_hover_text(i.tr("Delete the property and its value"))
+                    .clicked()
+                {
+                    delete = Some(key.clone());
                 }
                 ui.end_row();
             }
         });
+    if let Some(key) = delete {
+        d.table.retain(|(k, _)| *k != key);
+        d.deleted.push(key);
+    }
+}
+
+/// The properties of the table that have a field of their own beside it.
+fn own_fields(d: &ComponentDialog) -> &'static [&'static str] {
+    if d.subject == Subject::Placement
+        && seized_core::panel_layout::is_terminal_placement(&d.definition)
+    {
+        &[seized_core::terminal::DESIGNATION_KEY]
+    } else {
+        &[]
+    }
+}
+
+/// The property selection (GED-080): the properties found and those ticked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PropertyPick {
+    pub find: String,
+    pub chosen: std::collections::BTreeSet<String>,
+}
+
+/// The property selection window: `Some(true)` on OK, which adds the ticked properties.
+fn property_pick_window(
+    ctx: &egui::Context,
+    i: &I18n,
+    p: &mut PropertyPick,
+    table: &[(String, String)],
+) -> Option<bool> {
+    let mut answer = None;
+    let mut open = true;
+    egui::Window::new(i.tr("Property selection"))
+        .collapsible(false)
+        .default_size([420.0, 420.0])
+        .order(egui::Order::Foreground)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::Panel::bottom("property_pick_answer").show(ui, |ui| {
+                answer = crate::app::ok_cancel(ui, i, "OK");
+            });
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Find"));
+                ui.text_edit_singleline(&mut p.find).labelled_by(l.id);
+            });
+            let find = p.find.trim().to_lowercase();
+            let mut rows: Vec<(&str, &str)> = seized_core::props::PropertyRegistry::shared()
+                .class(function::CLASS)
+                .filter(|def| editable(def) && !table.iter().any(|(k, _)| *k == def.key))
+                .map(|def| (i.tr(&def.name), def.key.as_str()))
+                .filter(|(name, _)| name.to_lowercase().contains(&find))
+                .collect();
+            rows.sort_unstable();
+            let height = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+                ui,
+                height,
+                rows.len(),
+                |ui, shown| {
+                    for (name, key) in &rows[shown] {
+                        let mut on = p.chosen.contains(*key);
+                        if ui.checkbox(&mut on, *name).on_hover_text(*key).changed() {
+                            if on {
+                                p.chosen.insert(key.to_string());
+                            } else {
+                                p.chosen.remove(*key);
+                            }
+                        }
+                    }
+                },
+            );
+        });
+    if open { answer } else { Some(false) }
 }
 
 /// The table of the dialog's function again, keeping what was typed into rows that stay.
@@ -1978,6 +2136,54 @@ fn per_point_field(
     ui.end_row();
 }
 
+/// The rows of a two-column grid for the displayed and the full DT, with the ways to choose
+/// one (FUN-003, DEV-042); `now` is the function's stored DT.
+pub(crate) fn dt_rows(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut ComponentDialog,
+    ctx: &device_tag::Context,
+    now: &[(Block, String)],
+) {
+    let l = ui.label(i.tr("Displayed DT"));
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(&mut d.displayed).labelled_by(l.id);
+        // FUN-003: use an existing device or function.
+        if let Some(pick) = existing_menu(state, ui, i, d.id) {
+            adopt(state, d, ctx, pick);
+        }
+        // DEV-042: the next free counter for these letters here.
+        if ui
+            .button(i.tr("Find new DT"))
+            .on_hover_text("Ctrl+N")
+            .clicked()
+            && let Some(dt) = new_dt(state, d, ctx, None)
+        {
+            d.displayed = dt;
+        }
+        // NUM-032, DEV-043: the identifier's subclasses.
+        crate::subclass_ui::dt_menu(state, ui, i, d, ctx);
+    });
+    ui.end_row();
+    ui.label(i.tr("Full DT"));
+    let syntax = &state.page_structure.syntax;
+    let dt = DtSettings::from_settings(&state.settings);
+    let typed =
+        device_tag::from_displayed(&d.displayed, ctx, syntax, &dt).unwrap_or_else(|_| now.to_vec());
+    ui.horizontal(|ui| {
+        ui.weak(device_tag::full(&typed, syntax));
+        if ui
+            .button("…")
+            .on_hover_text(i.tr("Edit the full device tag"))
+            .clicked()
+        {
+            d.full_dt = Some(FullDt::new(&typed, syntax));
+        }
+    });
+    ui.end_row();
+}
+
 /// Show the dialog; true when it closes.
 pub fn dialog_ui(
     state: &mut AppState,
@@ -1999,13 +2205,25 @@ pub fn dialog_ui(
     };
     let def = seized_core::function_definitions::library().get(&d.definition);
     // PLC-038: the main tab of a bus port is its Bus port tab.
-    let category = if crate::plc_ui::is_bus_port(d) {
-        "Bus port".to_string()
-    } else {
-        def.map_or("Function", |d| d.path[2].as_str()).to_string()
-    };
+    let category = match d.subject {
+        Subject::Placement => "Part placement",
+        Subject::MountingPanel => "Mounting panel",
+        Subject::Function if crate::plc_ui::is_bus_port(d) => "Bus port",
+        Subject::Function => def.map_or("Function", |d| d.path[2].as_str()),
+    }
+    .to_string();
     ui.horizontal(|ui| {
         ui.selectable_value(&mut d.tab, Tab::Function, i.tr(&category));
+        // GED-080: a placement has no symbol and one part, on its main tab; a mounting
+        // panel's parts are its main function's.
+        if d.subject != Subject::Function {
+            if d.subject == Subject::MountingPanel && d.main && d.parts.is_some() {
+                ui.selectable_value(&mut d.tab, Tab::Parts, i.tr("Parts"));
+            }
+            ui.selectable_value(&mut d.tab, Tab::Display, i.tr("Display"));
+            ui.selectable_value(&mut d.tab, Tab::Format, i.tr("Format"));
+            return;
+        }
         // DEV-050: in global mode an auxiliary function's device has a tab of its own.
         if d.global && !d.main {
             ui.selectable_value(
@@ -2130,46 +2348,17 @@ pub fn dialog_ui(
             let targets = state.point_targets(d.id);
             crate::terminal_ui::connections_tab(ui, i, d, &defaults, &targets);
         }
+        Tab::Function if d.subject == Subject::Placement => {
+            crate::placement_ui::placement_tab(state, ui, i, d, &ctx, &blocks_now);
+        }
+        Tab::Function if d.subject == Subject::MountingPanel => {
+            crate::placement_ui::panel_tab(state, ui, i, d, &ctx, &blocks_now);
+        }
         Tab::Function => {
             egui::Grid::new("component_function")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    let l = ui.label(i.tr("Displayed DT"));
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut d.displayed).labelled_by(l.id);
-                        // FUN-003: use an existing device or function.
-                        if let Some(pick) = existing_menu(state, ui, i, d.id) {
-                            adopt(state, d, &ctx, pick);
-                        }
-                        // DEV-042: the next free counter for these letters here.
-                        if ui
-                            .button(i.tr("Find new DT"))
-                            .on_hover_text("Ctrl+N")
-                            .clicked()
-                            && let Some(dt) = new_dt(state, d, &ctx, None)
-                        {
-                            d.displayed = dt;
-                        }
-                        // NUM-032, DEV-043: the identifier's subclasses.
-                        crate::subclass_ui::dt_menu(state, ui, i, d, &ctx);
-                    });
-                    ui.end_row();
-                    ui.label(i.tr("Full DT"));
-                    let syntax = &state.page_structure.syntax;
-                    let dt = DtSettings::from_settings(&state.settings);
-                    let typed = device_tag::from_displayed(&d.displayed, &ctx, syntax, &dt)
-                        .unwrap_or_else(|_| blocks_now.clone());
-                    ui.horizontal(|ui| {
-                        ui.weak(device_tag::full(&typed, syntax));
-                        if ui
-                            .button("…")
-                            .on_hover_text(i.tr("Edit the full device tag"))
-                            .clicked()
-                        {
-                            d.full_dt = Some(FullDt::new(&typed, syntax));
-                        }
-                    });
-                    ui.end_row();
+                    dt_rows(state, ui, i, d, &ctx, &blocks_now);
                     // NUM-030: the project's sets, else the definition's.
                     let online = state.completion().online;
                     let (des, desc) = def.map_or((&[][..], &[][..]), |d| {
@@ -2573,6 +2762,17 @@ pub fn dialog_ui(
                     Err(e) => d.error = Some(e),
                 }
             }
+        }
+        return false;
+    }
+    // GED-080: the property selection adds rows, whose values are then typed.
+    if let Some(mut p) = d.property_pick.take() {
+        match property_pick_window(ui.ctx(), i, &mut p, &d.table) {
+            None => d.property_pick = Some(p),
+            Some(false) => {}
+            Some(true) => d
+                .table
+                .extend(p.chosen.into_iter().map(|k| (k, String::new()))),
         }
         return false;
     }

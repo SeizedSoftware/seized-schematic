@@ -205,6 +205,18 @@ impl AppState {
         if is_cable {
             return self.insert_cable_part(number, variant);
         }
+        // GED-074: on a panel layout page a mounting panel's part becomes a panel.
+        if self.on_panel_layout()
+            && self
+                .master_part(number, variant)
+                .is_some_and(seized_core::panel_layout::is_panel_part)
+        {
+            return self.place_new_device(&crate::panel_layout_nav::NewDevice {
+                number: number.into(),
+                variant: variant.into(),
+                ..Default::default()
+            });
+        }
         // MAC-012, PART-014: a part with a schematic macro goes in as that macro.
         if let Some((file, letter)) = self.part_macro(number, variant)
             && file.is_file()
