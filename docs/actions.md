@@ -3339,7 +3339,13 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 
 ## `harness.cable_drawing_create`
 
-Create cable drawing: Derive a cable drawing from the cable units of the project's workspaces and workdesks
+Create cable drawing: Derive a cable drawing from the cable units of the open workspace or workdesk
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.display_configurations`
+
+Display configurations…: How nailboards and cable drawings show each kind of object
 
 Channels: menus, command line, scripts, ribbon customization.
 
