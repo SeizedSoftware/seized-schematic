@@ -38,7 +38,7 @@ When you place a symbol, the program offers the next free tag: the identifier fr
 Project settings decide which [symbol libraries](libraries.md) are offered.
 
 <a id="component-properties"></a>
-<!-- help: Properties (components); Full DT; Connection point logic -->
+<!-- help: Properties (components); Full DT; Connection point logic; Property selection -->
 ### Edit the properties of a component
 
 Double-click a component. The tabs depend on what it is:
@@ -52,6 +52,7 @@ Double-click a component. The tabs depend on what it is:
 
 * **…** beside the device tag splits it into structure, identifier and counter.
 * A new tag at the main function renames all functions of the device.
+* **Add properties…** below the table offers all other properties. Tick those you need and enter their values.
 * Fields with several entries, such as the connection point designations, take one entry per line.
 
 <a id="insert-center"></a>

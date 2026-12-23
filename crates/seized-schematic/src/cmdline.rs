@@ -284,6 +284,9 @@ impl Environment for OverrideEnv {
     fn user(&self) -> String {
         self.user.clone().unwrap_or_else(|| SystemEnv.user())
     }
+    fn identity(&self) -> Result<seized_store::os_directory::Identity, String> {
+        SystemEnv.identity()
+    }
     fn host(&self) -> String {
         self.host.clone().unwrap_or_else(|| SystemEnv.host())
     }

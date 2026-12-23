@@ -229,7 +229,7 @@ impl LengthUnit {
         }
     }
 
-    fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             LengthUnit::Mm => "mm",
             LengthUnit::Inch => "inch",
@@ -364,7 +364,11 @@ fn key_of(spec: &Spec, attribute: &str) -> (String, u16) {
 /// Values on parts that are not part data, so no export writes them (NEWS-005): the
 /// insert center's tags and the user's favorite flag, and the list derived from the other
 /// parts' replacements.
-pub const NOT_PART_DATA: [&str; 3] = ["part.tags", "part.favorite", parts::REPLACED_PARTS_KEY];
+pub const NOT_PART_DATA: [&str; 3] = [
+    parts::TAGS_KEY,
+    parts::FAVORITE_KEY,
+    parts::REPLACED_PARTS_KEY,
+];
 
 /// Attributes of object `o` by `spec`: every value whose key has the prefix, `skip` left out.
 fn attrs_of(

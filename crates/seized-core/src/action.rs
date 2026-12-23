@@ -179,6 +179,8 @@ pub enum ActionError {
     Unknown(String),
     /// The action exists but is not available in the current state.
     Disabled(String),
+    /// The user has no right to it (ADR-0117).
+    Denied(String),
     /// The action is not offered on the channel it was called through (AUTO-017).
     Unsupported(String, Channel),
     /// A parameter is missing or invalid.
@@ -194,6 +196,9 @@ impl fmt::Display for ActionError {
         match self {
             ActionError::Unknown(id) => write!(f, "unknown action '{id}'"),
             ActionError::Disabled(id) => write!(f, "action '{id}' is not available"),
+            ActionError::Denied(id) => {
+                write!(f, "action '{id}' is blocked by the rights settings")
+            }
             ActionError::Unsupported(id, c) => {
                 write!(f, "action '{id}' is not supported from the {}", c.name())
             }
@@ -566,6 +571,12 @@ impl<S> ActionRegistry<S> {
         self.guard = Some(Box::new(guard));
     }
 
+    /// Whether the check lets the program itself run action `id`, available now or not.
+    pub fn is_allowed(&self, state: &S, id: &str) -> bool {
+        self.top(id)
+            .is_some_and(|e| self.allowed(state, &e.def, None))
+    }
+
     fn allowed(&self, state: &S, def: &ActionDef, channel: Option<Channel>) -> bool {
         self.guard.as_ref().is_none_or(|g| g(state, def, channel))
     }
@@ -585,9 +596,10 @@ impl<S> ActionRegistry<S> {
         let entry = self
             .top(id)
             .ok_or_else(|| ActionError::Unknown(id.to_string()))?;
-        if !self.allowed(state, &entry.def, channel)
-            || entry.enabled.as_ref().is_some_and(|p| !p(state))
-        {
+        if !self.allowed(state, &entry.def, channel) {
+            return Err(ActionError::Denied(id.to_string()));
+        }
+        if entry.enabled.as_ref().is_some_and(|p| !p(state)) {
             return Err(ActionError::Disabled(id.to_string()));
         }
         (entry.handler)(state, ctx)
@@ -882,10 +894,11 @@ mod tests {
                 "a.run",
                 &mut ActionContext::new()
             ),
-            Err(ActionError::Disabled(_))
+            Err(ActionError::Denied(_))
         ));
         r.set_guard(|_, _, _| false);
         assert!(!r.is_enabled(&s, "a.run"));
+        assert!(!r.is_allowed(&s, "a.run"));
         assert_eq!(s, ["ran"]);
     }
 }

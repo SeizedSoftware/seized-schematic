@@ -145,12 +145,14 @@ pub fn terminate(
             ));
         }
     }
-    let t = Termination::from_code(
-        p.get(POINT_TERMINATION_KEY)
-            .and_then(Value::as_int)
-            .unwrap_or(0),
-    );
-    if t == Termination::Undefined && p.text(POINT_PART_KEY).trim().is_empty() {
+    let number = p
+        .get(POINT_TERMINATION_KEY)
+        .and_then(Value::as_int)
+        .unwrap_or(0);
+    // A type the company added (NEWS-025) goes by its own text.
+    let own = legacy.own_types.iter().find(|(n, _)| *n == number);
+    let t = Termination::from_code(number);
+    if own.is_none() && t == Termination::Undefined && p.text(POINT_PART_KEY).trim().is_empty() {
         // RTE-005: the legacy procedure, by the point's connection category.
         if let Some(legacy) = legacy.termination(p)
             && k.text(end.key()) != legacy
@@ -159,7 +161,8 @@ pub fn terminate(
         }
         return (changes, messages);
     }
-    changes.push(Change::set(k.id, end.key(), Value::Text(t.name().into())));
+    let name = own.map_or(t.name(), |(_, text)| text);
+    changes.push(Change::set(k.id, end.key(), Value::Text(name.into())));
     // The pattern wins: this end's termination parts are replaced.
     for r in pr::references(doc, k.id) {
         if r.get(ALLOCATION_KEY).and_then(Value::as_int) == Some(end.allocation().code()) {

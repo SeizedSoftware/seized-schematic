@@ -671,7 +671,7 @@ pub fn copy_parts(
         let mut c = Object::new(CLASS);
         c.parent = Some(root);
         for (k, slot, v) in o.props.iter() {
-            if k != ERP_KEY && k != ASSET_ID_KEY {
+            if k != ERP_KEY && k != ASSET_ID_KEY && !is_mark(k) {
                 c.props.insert_raw(k, slot, v.clone());
             }
         }
@@ -911,6 +911,49 @@ pub const REPLACEMENT_KEY: &str = "part.replacement_part_number";
 /// NEWS-005: read-only, the part numbers naming this part as their replacement.
 pub const REPLACED_PARTS_KEY: &str = "part.replacement_part_replaced_parts";
 
+/// NEWS-005: read-only, the company's insert center tags of the part.
+pub const TAGS_KEY: &str = "part.tags";
+/// NEWS-005: read-only, whether the part is one of the user's favorites.
+pub const FAVORITE_KEY: &str = "part.favorite";
+
+/// Whether property `key` is what the insert center keeps of a part, not the part's own data.
+pub(crate) fn is_mark(key: &str) -> bool {
+    key == TAGS_KEY || key == FAVORITE_KEY
+}
+
+/// Shows on the parts of `doc` the tags of `tags` and which are favorites (their
+/// [`part_key`](crate::tags::part_key)s), so that lists and filters read them as properties
+/// (NEWS-005). They are the company's and the user's data, not the database's, so they are put
+/// on the loaded document without a change to store.
+pub fn mark(
+    doc: &mut Document,
+    tags: &crate::tags::Tags,
+    favorites: &std::collections::BTreeSet<String>,
+) {
+    let marks: Vec<(ObjectId, String, bool)> = parts(doc)
+        .map(|o| {
+            let key = crate::tags::part_key(Part(o).number(), Part(o).variant());
+            (
+                o.id,
+                tags.of_object(&key).join(", "),
+                favorites.contains(&key),
+            )
+        })
+        .filter(|(id, tags, favorite)| {
+            let o = doc.get(*id).expect("listed above");
+            o.text(TAGS_KEY) != tags || o.get(FAVORITE_KEY) != Some(&Value::Bool(*favorite))
+        })
+        .collect();
+    for (id, tags, favorite) in marks {
+        let props = &mut doc.get_mut(id).expect("listed above").props;
+        props.remove(TAGS_KEY, 0);
+        if !tags.is_empty() {
+            props.insert_raw(TAGS_KEY, 0, Value::Text(tags));
+        }
+        props.insert_raw(FAVORITE_KEY, 0, Value::Bool(favorite));
+    }
+}
+
 /// The changes making every part's replaced-parts list (NEWS-005) the numbers of the parts
 /// that name it as replacement, comma separated, sorted.
 pub fn replaced_parts(doc: &Document) -> Vec<Change> {
@@ -937,36 +980,94 @@ pub fn replaced_parts(doc: &Document) -> Vec<Change> {
         .collect()
 }
 
+/// What a parts database holds by name (NEWS-002).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Record {
+    Part,
+    Address,
+    AccessoryList,
+    AccessoryPlacement,
+    ConnectionPointPattern,
+    DrillingPattern,
+}
+
+impl Record {
+    const ALL: [Record; 6] = [
+        Record::Part,
+        Record::Address,
+        Record::AccessoryList,
+        Record::AccessoryPlacement,
+        Record::ConnectionPointPattern,
+        Record::DrillingPattern,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Record::Part => "Part",
+            Record::Address => "Address",
+            Record::AccessoryList => "Accessory list",
+            Record::AccessoryPlacement => "Accessory placement",
+            Record::ConnectionPointPattern => "Connection point pattern",
+            Record::DrillingPattern => "Drilling pattern",
+        }
+    }
+
+    /// The class of the records and the property each is known by.
+    fn keys(self) -> (&'static str, &'static str) {
+        use crate::{drilling, part_data, part_structure};
+        match self {
+            Record::Part => (CLASS, NUMBER_KEY),
+            Record::Address => (ADDRESS_CLASS, SHORT_NAME_KEY),
+            Record::AccessoryList => (part_structure::LIST_CLASS, part_structure::LIST_NAME_KEY),
+            Record::AccessoryPlacement => (
+                part_structure::PLACEMENT_CLASS,
+                part_structure::PLACEMENT_NAME_KEY,
+            ),
+            Record::ConnectionPointPattern => {
+                (part_data::PATTERN_CLASS, part_data::PATTERN_NAME_KEY)
+            }
+            Record::DrillingPattern => (drilling::PATTERN_CLASS, drilling::NAME_KEY),
+        }
+    }
+}
+
 /// What the check after an abnormal end finds in a parts database (NEWS-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Damage {
-    /// A part record without a part number.
-    Empty(ObjectId),
-    /// A part number and variant stored again: the later record.
-    Duplicate(ObjectId, String),
+    /// A record without the number or name it is known by.
+    Empty(ObjectId, Record),
+    /// A number and variant, or a name, stored again: the later record.
+    Duplicate(ObjectId, Record, String),
 }
 
 impl Damage {
     pub fn id(&self) -> ObjectId {
         match self {
-            Damage::Empty(id) | Damage::Duplicate(id, _) => *id,
+            Damage::Empty(id, _) | Damage::Duplicate(id, _, _) => *id,
         }
     }
 }
 
-/// Checks the parts of `doc` for the damage an abnormal end leaves (NEWS-002): empty and
-/// duplicate entries, the first of each part number and variant kept.
+/// Checks the records of `doc` for the damage an abnormal end leaves (NEWS-002): empty and
+/// duplicate entries, the first of each kept.
 pub fn integrity(doc: &Document) -> Vec<Damage> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut list: Vec<&Object> = parts(doc).collect();
-    list.sort_by_key(|o| o.id);
     let mut out = Vec::new();
-    for o in list {
-        let p = Part(o);
-        if p.number().trim().is_empty() {
-            out.push(Damage::Empty(o.id));
-        } else if !seen.insert((p.number().to_string(), p.variant().to_string())) {
-            out.push(Damage::Duplicate(o.id, p.label()));
+    for record in Record::ALL {
+        let (class, key) = record.keys();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut list: Vec<&Object> = doc.of_class(class).collect();
+        list.sort_by_key(|o| o.id);
+        for o in list {
+            let name = o.text(key);
+            let label = match record {
+                Record::Part => Part(o).label(),
+                _ => name.to_string(),
+            };
+            if name.trim().is_empty() {
+                out.push(Damage::Empty(o.id, record));
+            } else if !seen.insert((name, o.text(VARIANT_KEY))) {
+                out.push(Damage::Duplicate(o.id, record, label));
+            }
         }
     }
     out
@@ -1252,7 +1353,7 @@ mod tests {
             .unwrap();
         let found = integrity(&s.doc);
         assert_eq!(found.len(), 2, "{found:?}");
-        assert!(found.contains(&Damage::Empty(empty_id)));
+        assert!(found.contains(&Damage::Empty(empty_id, Record::Part)));
         let kept = if found.iter().any(|d| d.id() == a) {
             dup_id
         } else {
@@ -1286,5 +1387,61 @@ mod tests {
         assert_eq!(s.doc.get(a).unwrap().text(REPLACED_PARTS_KEY), "B, C");
         s.commit("gone", vec![Change::Remove(b)]).unwrap();
         assert_eq!(s.doc.get(a).unwrap().text(REPLACED_PARTS_KEY), "C");
+    }
+
+    #[test]
+    fn tags_and_favorites_show_as_properties_and_are_not_copied() {
+        // NEWS-005.
+        let (mut s, root) = db();
+        let a = part(&mut s, root, "A", "1");
+        let b = part(&mut s, root, "B", "1");
+        let key = crate::tags::part_key("A", "1");
+        let mut tags = crate::tags::Tags::default();
+        tags.assign("Motor", &key, 1, "me").unwrap();
+        tags.assign("Drive", &key, 1, "me").unwrap();
+        mark(&mut s.doc, &tags, &[key].into());
+        assert_eq!(s.doc.get(a).unwrap().text(TAGS_KEY), "Drive, Motor");
+        let favorite = |s: &Session, id| s.doc.get(id).unwrap().get(FAVORITE_KEY).cloned();
+        assert_eq!(favorite(&s, a), Some(Value::Bool(true)));
+        assert_eq!(favorite(&s, b), Some(Value::Bool(false)));
+        let (_, changes) = copy_parts(&s.doc, root, &[a], &[]).unwrap();
+        let Change::Insert(copy) = &changes[0] else {
+            panic!("the copy");
+        };
+        assert!(copy.get(TAGS_KEY).is_none() && copy.get(FAVORITE_KEY).is_none());
+        // Taken away again.
+        mark(&mut s.doc, &Default::default(), &Default::default());
+        assert!(s.doc.get(a).unwrap().get(TAGS_KEY).is_none());
+    }
+
+    #[test]
+    fn the_check_after_an_abnormal_end_covers_every_kind_of_record() {
+        // NEWS-002: empty and duplicate entries, of parts and of all other named records.
+        let (s, root) = db();
+        let mut doc = s.doc.clone();
+        for record in Record::ALL {
+            let (class, key) = record.keys();
+            for name in ["X", "X", "Y", ""] {
+                let mut o = Object::new(class);
+                o.parent = Some(root);
+                o.props.insert_raw(key, 0, Value::Text(name.into()));
+                doc.insert(o);
+            }
+        }
+        let found = integrity(&doc);
+        for record in Record::ALL {
+            let empty = found
+                .iter()
+                .filter(|d| matches!(d, Damage::Empty(_, r) if *r == record));
+            let twice = found
+                .iter()
+                .filter(|d| matches!(d, Damage::Duplicate(_, r, n) if *r == record && n == "X"));
+            assert_eq!((empty.count(), twice.count()), (1, 1), "{record:?}");
+        }
+        for c in repair(&found) {
+            doc.remove(c.target());
+        }
+        assert!(integrity(&doc).is_empty());
+        assert_eq!(doc.of_class(ADDRESS_CLASS).count(), 2, "one of each stays");
     }
 }

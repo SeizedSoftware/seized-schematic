@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use seized_core::object::ObjectId;
 use seized_core::part_properties::{self as pp, FreeProperty};
+use seized_core::scheme::{SameName, SchemeOrigin};
 use seized_core::user_properties::{self as up, FieldType, UserProperty};
 use seized_core::value::Value;
 
@@ -23,6 +24,8 @@ pub struct SchemesDialog {
     pub add: String,
     /// A row's value being typed: (property, text).
     pub editing: Option<(String, String)>,
+    /// Import replaces schemes of the same name instead of refusing the file.
+    pub replace: bool,
     pub error: Option<String>,
     pub message: Option<String>,
 }
@@ -107,7 +110,7 @@ impl AppState {
         if set.get(name).is_some() {
             set.save(name, values).map_err(|e| e.to_string())?;
         } else {
-            set.create(name, "", seized_core::scheme::SchemeOrigin::User, values)
+            set.create(name, "", SchemeOrigin::User, values)
                 .map_err(|e| e.to_string())?;
         }
         self.save_user_schemes(&self.part_property_schemes)
@@ -118,6 +121,48 @@ impl AppState {
             .delete(name)
             .map_err(|e| e.to_string())?;
         self.save_user_schemes(&self.part_property_schemes)
+    }
+
+    /// Writes the user's property schemes to a file they name (NEWS-004): how many. The
+    /// delivered ones are everywhere already.
+    pub fn export_part_property_schemes(&self) -> Result<Option<usize>, String> {
+        let set = &self.part_property_schemes;
+        let own = set.of_origin(SchemeOrigin::User);
+        let names: Vec<&str> = own.iter().map(|s| s.name.as_str()).collect();
+        let text = set.export(&names).map_err(|e| e.to_string())?;
+        let Some(path) = self.picker.save_file(
+            &self.projects_dir,
+            "part properties.toml",
+            crate::picker::FileKind::Scheme,
+        ) else {
+            return Ok(None);
+        };
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Some(names.len()))
+    }
+
+    /// Reads property schemes from a file the user names (NEWS-004): how many. A scheme of
+    /// the same name is an error unless `replace`.
+    pub fn import_part_property_schemes(&mut self, replace: bool) -> Result<Option<usize>, String> {
+        let Some(path) = self
+            .picker
+            .open_file(&self.projects_dir, crate::picker::FileKind::Scheme)
+        else {
+            return Ok(None);
+        };
+        let text =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let same = if replace {
+            SameName::Overwrite
+        } else {
+            SameName::Refuse
+        };
+        let names = self
+            .part_property_schemes
+            .import(&text, SchemeOrigin::User, same)
+            .map_err(|e| e.to_string())?;
+        self.save_user_schemes(&self.part_property_schemes)?;
+        Ok(Some(names.len()))
     }
 
     /// The free properties of the database's parts.
@@ -352,6 +397,32 @@ pub fn schemes_dialog(
             if d.error.is_none() {
                 d.scheme = name;
                 d.new_name.clear();
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        let some = state.part_property_schemes.names().next().is_some();
+        let mut done = None;
+        if ui
+            .add_enabled(some, egui::Button::new(i.tr("Export all…")))
+            .clicked()
+        {
+            done = Some((state.export_part_property_schemes(), "scheme(s) exported"));
+        }
+        if ui.button(i.tr("Import…")).clicked() {
+            done = Some((
+                state.import_part_property_schemes(d.replace),
+                "scheme(s) imported",
+            ));
+        }
+        ui.checkbox(&mut d.replace, i.tr("Replace schemes of the same name"));
+        if let Some((result, text)) = done {
+            d.error = None;
+            d.message = None;
+            match result {
+                Ok(Some(n)) => d.message = Some(format!("{n} {}", i.tr(text))),
+                Ok(None) => {}
+                Err(e) => d.error = Some(e),
             }
         }
     });
@@ -626,6 +697,32 @@ mod tests {
     use crate::actions::tests::test_state;
     use seized_core::part_properties::{FREE_NAME_KEY, FREE_UNIT_KEY, FREE_VALUE_KEY};
     use seized_core::value::MlText;
+
+    #[test]
+    fn schemes_travel_in_a_file() {
+        // NEWS-004: all schemes to one file and back; one of the same name is replaced only
+        // when asked.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.picker = Box::new(crate::picker::NoPicker {
+            file: Some(tmp.path().join("schemes.toml")),
+            ..Default::default()
+        });
+        let blue = BTreeMap::from([("Acme.Color".to_string(), Value::Text("blue".into()))]);
+        s.save_part_property_scheme("A", blue.clone()).unwrap();
+        s.save_part_property_scheme("B", BTreeMap::new()).unwrap();
+        assert_eq!(s.export_part_property_schemes(), Ok(Some(2)));
+        s.delete_part_property_scheme("B").unwrap();
+        s.save_part_property_scheme("A", BTreeMap::new()).unwrap();
+        assert!(s.import_part_property_schemes(false).is_err());
+        assert!(
+            s.part_property_schemes.get("B").is_none(),
+            "nothing half read"
+        );
+        assert_eq!(s.import_part_property_schemes(true), Ok(Some(2)));
+        assert_eq!(s.part_property_schemes.get("A").unwrap().values, blue);
+        assert!(s.part_property_schemes.get("B").is_some());
+    }
 
     #[test]
     fn schemes_are_assigned_to_new_parts_and_globally() {
