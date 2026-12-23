@@ -1,16 +1,14 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
-use std::sync::Arc;
-
-use seized_core::command::Change;
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
-use seized_core::object::{Document, ObjectId};
-use seized_geom::model3d::{Model, Rigid};
+use seized_core::object::ObjectId;
+use seized_geom::model3d::{Quat, Rigid};
+use seized_geom::view3d::Vec3;
 
 use crate::state::AppState;
 
-/// The navigator's inputs for placing mechanical items.
+/// The options for placing mechanical items.
 #[derive(Debug, Clone)]
 pub struct MechanicsUi {
     /// Width, depth, height of an enclosure (mm).
@@ -18,91 +16,103 @@ pub struct MechanicsUi {
     pub component_type: bool,
     /// Width, height, depth of a free mounting panel (mm).
     pub panel: (f64, f64, f64),
-    pub length_kind: usize,
-    /// Profile width and height of a length-variable item (mm).
-    pub profile: (f64, f64),
-    pub start: (f64, f64),
-    pub end: (f64, f64),
-    pub adopt_offset: f64,
+    /// Profile width and height of each kind of length-variable item (mm).
+    profiles: [(f64, f64); LengthKind::ALL.len()],
+    /// Where a length-variable item hangs on its start and end point.
+    pub length_handle: LengthHandle,
+}
+
+impl MechanicsUi {
+    pub fn enclosure_type(&self) -> EnclosureType {
+        if self.component_type {
+            EnclosureType::Component
+        } else {
+            EnclosureType::Body
+        }
+    }
+
+    fn index(kind: LengthKind) -> usize {
+        LengthKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
+    }
+
+    pub fn profile_of(&self, kind: LengthKind) -> (f64, f64) {
+        self.profiles[Self::index(kind)]
+    }
+
+    pub fn set_profile(&mut self, kind: LengthKind, profile: (f64, f64)) {
+        self.profiles[Self::index(kind)] = profile;
+    }
 }
 
 impl Default for MechanicsUi {
     fn default() -> Self {
+        const RAIL: (f64, f64) = (35.0, 7.5);
         MechanicsUi {
             enclosure: (800.0, 300.0, 1000.0),
             component_type: true,
             panel: (600.0, 800.0, 3.0),
-            length_kind: 0,
-            profile: (35.0, 7.5),
-            start: (0.0, 50.0),
-            end: (500.0, 50.0),
-            adopt_offset: -100.0,
+            profiles: LengthKind::ALL.map(|k| match k {
+                LengthKind::WireDuct => (40.0, 60.0),
+                LengthKind::CRail => (30.0, 15.0),
+                _ => RAIL,
+            }),
+            length_handle: LengthHandle::Center,
         }
     }
 }
 
-/// The length-variable kinds offered, in order.
-pub const LENGTH_KINDS: [LengthKind; 5] = LengthKind::ALL;
-
-type Built = (ObjectId, Vec<Change>);
+/// Upright at `at` in the layout space.
+fn standing(at: Vec3) -> Rigid {
+    Rigid {
+        translation: at,
+        rotation: Quat::IDENTITY,
+    }
+}
 
 impl AppState {
-    /// Builds mechanical items with `build`, storing their models, and commits them as
-    /// `label`.
-    pub(crate) fn place_mechanics(
-        &mut self,
-        label: &str,
-        build: impl FnOnce(&Document, &mut m3::Store<'_>) -> Result<Built, String>,
-    ) -> Result<ObjectId, String> {
-        let project = self
-            .project
-            .as_ref()
-            .ok_or("no project is open")?
-            .path
-            .clone();
-        let mut stored: Vec<(String, Model)> = Vec::new();
-        let mut store = |m: &Model| -> Result<String, String> {
-            let hash = seized_store::models::store(&project, m)?;
-            stored.push((hash.clone(), m.clone()));
-            Ok(hash)
-        };
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let (id, changes) = build(doc, &mut store)?;
-        for (hash, m) in stored {
-            self.models3d.insert(hash, Arc::new(m));
-        }
-        // P3D-037: refused where items would overlap.
-        self.refuse_collisions(&changes)?;
-        let label = self.i18n.tr(label).to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())?;
-        Ok(id)
-    }
-
     /// Enclosure (P3D-014) in layout space `space` at its origin.
+    #[cfg(test)]
     pub fn place_enclosure(
         &mut self,
         space: ObjectId,
         size: (f64, f64, f64),
         kind: EnclosureType,
     ) -> Result<ObjectId, String> {
-        self.place_mechanics("Enclosure", |doc, store| {
-            m3::enclosure(doc, space, &Rigid::IDENTITY, size, kind, store).map(|(id, _, c)| (id, c))
+        self.place_enclosure_at(space, Vec3::default(), size, kind)
+    }
+
+    /// Enclosure (P3D-014) in layout space `space`, its base's front left at `at`.
+    pub fn place_enclosure_at(
+        &mut self,
+        space: ObjectId,
+        at: Vec3,
+        size: (f64, f64, f64),
+        kind: EnclosureType,
+    ) -> Result<ObjectId, String> {
+        self.place_built("Enclosure", |doc, store| {
+            m3::enclosure(doc, space, &standing(at), size, kind, store).map(|(id, _, c)| (id, c))
         })
     }
 
     /// Free mounting panel (P3D-015) in layout space `space` at its origin.
+    #[cfg(test)]
     pub fn place_free_panel(
         &mut self,
         space: ObjectId,
         size: (f64, f64, f64),
     ) -> Result<ObjectId, String> {
-        self.place_mechanics("Free mounting panel", |doc, store| {
-            m3::mounting_panel(doc, &[], space, &Rigid::IDENTITY, size, store)
+        self.place_free_panel_at(space, Vec3::default(), size)
+    }
+
+    /// Free mounting panel (P3D-015) in layout space `space`, its lower left at `at`.
+    pub fn place_free_panel_at(
+        &mut self,
+        space: ObjectId,
+        at: Vec3,
+        size: (f64, f64, f64),
+    ) -> Result<ObjectId, String> {
+        self.place_built("Free mounting panel", |doc, store| {
+            m3::mounting_panel(doc, &[], space, &standing(at), size, store)
         })
     }
 
@@ -114,46 +124,25 @@ impl AppState {
         profile: (f64, f64),
         points: ((f64, f64), (f64, f64)),
     ) -> Result<ObjectId, String> {
-        self.place_mechanics(kind.label(), |doc, store| {
+        let handle = self.logic_ui.mechanics.length_handle;
+        self.place_built(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            m3::length_item(s, kind, profile, points, LengthHandle::Center, store)
+            m3::length_item(s, kind, profile, points, handle, store)
         })
     }
 
     /// Resizes free mounting panel `panel` (DEV-058); a panel with a part keeps its size.
     pub fn resize_panel(&mut self, panel: ObjectId, size: (f64, f64, f64)) -> Result<(), String> {
-        let project = self
-            .project
-            .as_ref()
-            .ok_or("no project is open")?
-            .path
-            .clone();
-        let mut stored: Vec<(String, Model)> = Vec::new();
-        let mut store = |m: &Model| -> Result<String, String> {
-            let hash = seized_store::models::store(&project, m)?;
-            stored.push((hash.clone(), m.clone()));
-            Ok(hash)
-        };
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = m3::resize_panel(doc, panel, size, &mut store)?;
-        for (hash, m) in stored {
-            self.models3d.insert(hash, Arc::new(m));
-        }
-        let label = self.i18n.tr("Resize mounting panel").to_string();
+        let changes = self.with_store(|doc, store| m3::resize_panel(doc, panel, size, store))?;
         // The size properties are read-only to editing: only this command writes them.
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit_system(&label, changes)
-            .map_err(|e| e.to_string())
+        self.commit_sizes_3d("Resize mounting panel", changes)
     }
 
     /// Adopt length (P3D-016): a parallel copy of length-variable item `item`.
     pub fn adopt_length(&mut self, item: ObjectId, offset: f64) -> Result<ObjectId, String> {
-        self.place_mechanics("Adopt length", |doc, store| {
+        self.place_built("Adopt length", |doc, store| {
             let o = doc.get(item).ok_or("the item no longer exists")?;
             m3::adopt_length(o, offset, store)
         })
@@ -164,6 +153,7 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use seized_core::command::Change;
     use seized_core::logic3d as lg;
     use seized_core::placement3d as p3;
 

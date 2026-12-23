@@ -3,11 +3,14 @@
 
 use std::sync::Arc;
 
+use eframe::egui;
 use seized_core::layout_space::{self as ls, LayoutSpaceCopy, Paste};
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 use seized_core::saved_views3d as sv;
+use seized_core::value::Value;
 use seized_geom::model3d::Model;
 
+use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
 /// A cut or copied layout space with the models it draws, so it pastes into another project
@@ -26,6 +29,8 @@ pub struct LayoutCopyUi {
     pub automatic: bool,
     pub overwrite: bool,
     pub number: bool,
+    /// The navigator's items as a sorted list rather than the tree (P3D-003).
+    pub list: bool,
 }
 
 impl Default for LayoutCopyUi {
@@ -35,6 +40,7 @@ impl Default for LayoutCopyUi {
             automatic: true,
             overwrite: false,
             number: true,
+            list: false,
         }
     }
 }
@@ -169,12 +175,7 @@ impl AppState {
     }
 
     /// Sets a property of the view on tile `n` (rename, the angle and visibility toggles).
-    pub fn set_layout_view(
-        &mut self,
-        n: i64,
-        key: &str,
-        value: seized_core::value::Value,
-    ) -> Result<(), String> {
+    pub fn set_layout_view(&mut self, n: i64, key: &str, value: Value) -> Result<(), String> {
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let id = sv::on_tile(doc, space, n)
@@ -190,6 +191,159 @@ impl AppState {
                 vec![seized_core::command::Change::set(id, key, value)],
             )
             .map_err(|e| e.to_string())
+    }
+}
+
+/// The saved views of `space`, a layout space (P3D-010) or a harness document (HPRJ-066): one
+/// row per tile with Add current view, the name, Use view, what applying it sets, and Delete.
+/// Replacing and deleting a view ask first.
+pub fn views_section(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    space: ObjectId,
+    asks: &mut Vec<Ask>,
+) {
+    let Ok(doc) = state.project_doc() else { return };
+    let harness = state.open_harness_document_id() == Some(space);
+    let edit = state.can_edit();
+    let title = if harness {
+        "Views"
+    } else {
+        "Layout space views"
+    };
+    egui::CollapsingHeader::new(i.tr(title))
+        .id_salt(("saved_views", space))
+        .show(ui, |ui| {
+            for n in 1..=sv::TILES {
+                let view = sv::on_tile(doc, space, n);
+                ui.horizontal_wrapped(|ui| {
+                    // HPRJ-066: the first eight have keys over a harness document.
+                    ui.label(if harness && n <= sv::KEYED_TILES {
+                        format!("F{}", n + 1)
+                    } else {
+                        n.to_string()
+                    });
+                    if let Some((_, delete)) =
+                        state.view3d.confirm_view.filter(|(tile, _)| *tile == n)
+                    {
+                        confirm(ui, i, n, delete, asks);
+                        return;
+                    }
+                    let add =
+                        ui.add_enabled(edit, egui::Button::new(i.tr("Add current view")).small());
+                    let Some(v) = view else {
+                        if add.clicked() {
+                            asks.push(Box::new(move |s: &mut AppState| s.save_layout_view(n)));
+                        }
+                        ui.label(i.tr("empty"));
+                        return;
+                    };
+                    if add.clicked() {
+                        asks.push(ask_first(n, false));
+                    }
+                    name_field(ui, edit, v, n, asks);
+                    if ui.small_button(i.tr("Use view")).clicked() {
+                        asks.push(Box::new(move |s: &mut AppState| s.use_layout_view(n)));
+                    }
+                    let layout = [
+                        (sv::USE_ANGLE_KEY, "Viewing angle", sv::uses_angle(v)),
+                        (sv::USE_VISIBILITY_KEY, "Visibility", sv::uses_visibility(v)),
+                    ];
+                    let document = [
+                        (sv::USE_ANGLE_KEY, "Set camera", sv::uses_angle(v)),
+                        (
+                            sv::USE_VISIBILITY_KEY,
+                            "Set visibility",
+                            sv::uses_visibility(v),
+                        ),
+                        (
+                            sv::USE_CUTTING_KEY,
+                            "Set cutting planes",
+                            sv::uses_cutting(v),
+                        ),
+                        (
+                            sv::USE_HIGHLIGHT_KEY,
+                            "Highlighted permanently",
+                            sv::uses_highlight(v),
+                        ),
+                    ];
+                    let toggles = if harness { &document[..] } else { &layout[..] };
+                    for &(key, label, on) in toggles {
+                        let mut x = on;
+                        if ui
+                            .add_enabled(edit, egui::Checkbox::new(&mut x, i.tr(label)))
+                            .changed()
+                        {
+                            asks.push(Box::new(move |s: &mut AppState| {
+                                s.set_layout_view(n, key, Value::Bool(x))
+                            }));
+                        }
+                    }
+                    if ui
+                        .add_enabled(edit, egui::Button::new(i.tr("Delete view")).small())
+                        .clicked()
+                    {
+                        asks.push(ask_first(n, true));
+                    }
+                });
+            }
+        });
+}
+
+/// Tile `n`'s row asks before its view is deleted or replaced.
+fn ask_first(n: i64, delete: bool) -> Ask {
+    Box::new(move |s: &mut AppState| {
+        s.view3d.confirm_view = Some((n, delete));
+        Ok(())
+    })
+}
+
+fn confirm(ui: &mut egui::Ui, i: &crate::i18n::I18n, n: i64, delete: bool, asks: &mut Vec<Ask>) {
+    let (question, yes) = if delete {
+        ("Delete this view?", "Delete")
+    } else {
+        ("Replace this view by the current one?", "Replace")
+    };
+    ui.label(i.tr(question));
+    if ui.small_button(i.tr(yes)).clicked() {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.view3d.confirm_view = None;
+            if delete {
+                s.delete_layout_view(n)
+            } else {
+                s.save_layout_view(n)
+            }
+        }));
+    }
+    if ui.small_button(i.tr("Cancel")).clicked() {
+        asks.push(Box::new(|s: &mut AppState| {
+            s.view3d.confirm_view = None;
+            Ok(())
+        }));
+    }
+}
+
+/// The name of view `v`: stored when the field is left, kept as typed until then.
+fn name_field(ui: &mut egui::Ui, edit: bool, v: &Object, n: i64, asks: &mut Vec<Ask>) {
+    let id = egui::Id::unique(("view_name", v.id));
+    let stored = v.text(sv::NAME_KEY);
+    let mut name = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| stored.to_string());
+    let field = ui.add_enabled(
+        edit,
+        egui::TextEdit::singleline(&mut name).desired_width(80.0),
+    );
+    if field.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        if name != stored && !ui.input(|x| x.key_pressed(egui::Key::Escape)) {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.set_layout_view(n, sv::NAME_KEY, Value::Text(name))
+            }));
+        }
+    } else if field.changed() {
+        ui.data_mut(|d| d.insert_temp(id, name));
     }
 }
 

@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod adoption;
+pub mod arrange3d;
 pub mod arrangement;
 pub mod automated;
 pub mod base64;
@@ -255,6 +256,7 @@ pub mod nc_machines;
 pub mod nesting;
 pub mod net;
 pub mod net_chain;
+mod network_entry3d;
 pub mod numbering;
 pub mod numbering_offline;
 pub mod numbering_pattern;

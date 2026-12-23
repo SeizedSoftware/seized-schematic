@@ -1896,7 +1896,7 @@ mod tests {
             .map(|m| m.id)
             .collect();
         s.set_messages_completed(&ids, true).unwrap();
-        s.delete_item_3d(spaces[0].1[1]).unwrap();
+        s.delete_items_3d(&[spaces[0].1[1]]).unwrap();
         let mut c = ActionContext::from([("TYPE", "ONLYCOMPLETED")]);
         s.run_action(Some(Channel::CommandLine), "check", &mut c)
             .unwrap();

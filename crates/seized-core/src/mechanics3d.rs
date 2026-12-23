@@ -500,6 +500,16 @@ pub fn length_kind(o: &Object) -> Option<LengthKind> {
         .find(|k| o.text(LENGTH_KIND_KEY) == k.key())
 }
 
+/// The length of length-variable item `o` (mm).
+pub fn length_of(o: &Object) -> f64 {
+    dec(o, LENGTH_KEY)
+}
+
+/// The profile width and height of length-variable item `o` (mm).
+pub fn profile_of(o: &Object) -> (f64, f64) {
+    (dec(o, PROFILE_WIDTH_KEY), dec(o, PROFILE_HEIGHT_KEY))
+}
+
 /// Change length (P3D-024): length-variable item `id` made `length` long from its start, its
 /// model, area, surface (and line) with it. Items mounted on it stay where they are. The
 /// length is read-only to editing, so the caller commits these as a system change.
@@ -561,13 +571,7 @@ pub fn adopt_length(
     offset: f64,
     store: &mut Store<'_>,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    let kind = match existing.text(LENGTH_KIND_KEY) {
-        "mounting_rail" => LengthKind::MountingRail,
-        "wire_duct" => LengthKind::WireDuct,
-        "c_rail" => LengthKind::CRail,
-        "user_rail" => LengthKind::UserRail,
-        _ => return Err("Pick a placed length-variable item".into()),
-    };
+    let kind = length_kind(existing).ok_or("Pick a placed length-variable item")?;
     let parent = existing.parent.ok_or("The item is not placed")?;
     let frame = p3::placement(existing).then_inner(&at(0.0, offset, 0.0));
     build_length_item(
@@ -590,39 +594,6 @@ pub enum DistanceReference {
     Edges,
     /// From centre to centre.
     Centers,
-}
-
-/// The left edges of items `widths` placed left to right from 0 (P3D-013): before each item
-/// after the first, the distance and reference in force then (they may change during the
-/// placement and apply to the rest).
-pub fn multiple_offsets(widths: &[f64], gaps: &[(f64, DistanceReference)]) -> Vec<f64> {
-    let mut out = Vec::with_capacity(widths.len());
-    let mut x = 0.0;
-    for (k, w) in widths.iter().enumerate() {
-        if k > 0 {
-            let prev = widths[k - 1];
-            let (dist, reference) = gaps
-                .get(k - 1)
-                .or(gaps.last())
-                .copied()
-                .unwrap_or((0.0, DistanceReference::Edges));
-            x += match reference {
-                DistanceReference::Edges => prev + dist,
-                DistanceReference::Centers => prev / 2.0 + dist - w / 2.0,
-            };
-        }
-        out.push(x);
-    }
-    out
-}
-
-/// The placement options' effect on a target frame (P3D-013): moved by `offset` in its own
-/// axes before the item is turned by the angle about its Z.
-pub fn with_offset(target: &Rigid, offset: Vec3) -> Rigid {
-    target.then_inner(&Rigid {
-        translation: offset,
-        rotation: Quat::IDENTITY,
-    })
 }
 
 #[cfg(test)]
@@ -908,26 +879,5 @@ mod tests {
         )
         .unwrap();
         assert!(!visible(s.doc.get(panel).unwrap()));
-    }
-
-    #[test]
-    fn four_devices_with_edge_gaps_then_centre_distance() {
-        // P3D-013 AC: 45 mm wide devices, 10 mm between edges; after the second the
-        // reference switches to 60 mm centre to centre for the rest.
-        let widths = [45.0, 45.0, 45.0, 22.5];
-        let edges = multiple_offsets(&widths, &[(10.0, DistanceReference::Edges)]);
-        assert_eq!(edges, [0.0, 55.0, 110.0, 165.0]);
-        let switched = multiple_offsets(
-            &widths,
-            &[
-                (10.0, DistanceReference::Edges),
-                (60.0, DistanceReference::Centers),
-                (60.0, DistanceReference::Centers),
-            ],
-        );
-        // Centres 22.5, 77.5, 137.5, 197.5: the narrow last one's left edge at 186.25.
-        assert_eq!(switched, [0.0, 55.0, 115.0, 186.25]);
-        let o = with_offset(&at(10.0, 0.0, 0.0), v3(0.0, 5.0, 0.0));
-        assert!(close(o.translation, v3(10.0, 5.0, 0.0)));
     }
 }

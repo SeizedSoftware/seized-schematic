@@ -5642,9 +5642,123 @@ Zoom window: Show an area as large as it fits: pick two corners (the running com
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Z.
 
+## `view3d.activate_surface`
+
+Activate directly: Show one mounting surface with what stands on it and place there only
+
+Channels: menus, command line, scripts.
+
+## `view3d.adjust_x_axis`
+
+Adjust X axis: Turn a mounting surface's X axis along an edge
+
+Channels: menus, command line, scripts.
+
+## `view3d.adjust_y_axis`
+
+Adjust Y axis: Turn a mounting surface's Y axis along an edge
+
+Channels: menus, command line, scripts.
+
+## `view3d.adopt_length`
+
+Adopt length: Place a rail or duct as long as another one, beside it
+
+Channels: menus, command line, scripts.
+
+## `view3d.align_horizontal`
+
+Align horizontally: Put the middles of the selected items on one horizontal line of their surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.align_on_grid`
+
+Align on grid: Move the selected items to the nearest crossing of the 3D grid
+
+Channels: menus, command line, scripts.
+
+## `view3d.align_vertical`
+
+Align vertically: Put the middles of the selected items on one vertical line of their surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.auxiliary_line`
+
+Auxiliary line: Draw a line whose ends and crossings are snap points
+
+Channels: menus, command line, scripts.
+
+## `view3d.base_point`
+
+Base point: Define a named base point of an item
+
+Channels: menus, command line, scripts.
+
 ## `view3d.bottom`
 
 Bottom: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.busbars`
+
+Busbar system: Place a busbar system on a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.c_rail`
+
+C rail: Place a C rail by two points of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.change_length`
+
+Change length: Lengthen or shorten a rail or duct at one end
+
+Channels: menus, command line, scripts.
+
+## `view3d.cutout`
+
+Cut-out: Place cut-outs on a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.cutout_pattern`
+
+From drilling pattern: Place the cut-outs of a drilling pattern on a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.delete`
+
+Delete: Delete the selected 3D items with all mounted on them
+
+Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
+
+## `view3d.duplicate`
+
+Duplicate: Copy the selected items: base point, target; several copies keep the distance
+
+Channels: menus, command line, scripts. Shortcut: D (in the 3D view).
+
+## `view3d.enclosure`
+
+Enclosure: Place an enclosure with its mounting panel in the layout space
+
+Channels: menus, command line, scripts.
+
+## `view3d.exchange_surfaces`
+
+Exchange mounting surface: Exchange what stands on two mounting surfaces
+
+Channels: menus, command line, scripts.
+
+## `view3d.fit`
+
+Fit: Make the selected rails and ducts end at a point
 
 Channels: menus, command line, scripts.
 
@@ -5654,9 +5768,27 @@ Front: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.group`
+
+Group: Make the selected items one group, which is selected and moved together
+
+Channels: menus, command line, scripts.
+
+## `view3d.handle`
+
+Handle: Define a point an item is placed by
+
+Channels: menus, command line, scripts.
+
 ## `view3d.home`
 
 Home view: Go to the home view of the 3D view
+
+Channels: menus, command line, scripts.
+
+## `view3d.insert_macro`
+
+Insert 3D macro: Insert the 3D macro chosen in the layout space navigator onto a mounting surface
 
 Channels: menus, command line, scripts.
 
@@ -5666,15 +5798,123 @@ Left: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.line_up_bottom`
+
+Line up to the bottom: Close the gaps between the selected items towards the bottom one
+
+Channels: menus, command line, scripts.
+
+## `view3d.line_up_left`
+
+Line up to the left: Close the gaps between the selected items towards the left one
+
+Channels: menus, command line, scripts.
+
+## `view3d.line_up_right`
+
+Line up to the right: Close the gaps between the selected items towards the right one
+
+Channels: menus, command line, scripts.
+
+## `view3d.line_up_top`
+
+Line up to the top: Close the gaps between the selected items towards the top one
+
+Channels: menus, command line, scripts.
+
+## `view3d.locked_area`
+
+Locked area: Draw an area of a mounting surface in which nothing may be placed
+
+Channels: menus, command line, scripts.
+
+## `view3d.measure`
+
+Measure: Measure the distance between two points
+
+Channels: menus, command line, scripts.
+
+## `view3d.mounting_grid`
+
+Mounting grid: Define a grid of mounting points on a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.mounting_line`
+
+Mounting line: Define a line items are placed along
+
+Channels: menus, command line, scripts.
+
+## `view3d.mounting_point`
+
+Mounting point: Define a point handles of other items go to
+
+Channels: menus, command line, scripts.
+
+## `view3d.mounting_rail`
+
+Mounting rail: Place a mounting rail by two points of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.mounting_surface`
+
+Mounting surface: Define a mounting surface on a face and those in the same plane
+
+Channels: menus, command line, scripts.
+
+## `view3d.move`
+
+Move: Move the selected items: base point, target
+
+Channels: menus, command line, scripts. Shortcut: V (in the 3D view).
+
 ## `view3d.ne`
 
 NE isometric: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.next_handle`
+
+Next handle: Hold what is being placed by its next handle
+
+Channels: menus, command line, scripts. Shortcut: A (in the 3D view).
+
 ## `view3d.nw`
 
 NW isometric: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.only_doors`
+
+Only doors: Show only the doors with what is mounted on them
+
+Channels: menus, command line, scripts.
+
+## `view3d.only_mounting_panels`
+
+Only mounting panels: Show only the mounting panels with what is mounted on them
+
+Channels: menus, command line, scripts.
+
+## `view3d.panel`
+
+Free mounting panel: Place a mounting panel without an enclosure in the layout space
+
+Channels: menus, command line, scripts.
+
+## `view3d.place_devices`
+
+Place devices: Place the devices ticked in the 3D mounting layout navigator with the mouse
+
+Channels: menus, command line, scripts.
+
+## `view3d.placement_area`
+
+Define placement area: Define the face an item stands on when it is placed
 
 Channels: menus, command line, scripts.
 
@@ -5684,9 +5924,87 @@ Rear: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.restricted_area`
+
+Restricted cut-out area: Draw an area of a mounting surface in which nothing may be cut out
+
+Channels: menus, command line, scripts.
+
 ## `view3d.right`
 
 Right: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.rotate`
+
+Rotate around axis: Turn the selected items about an edge
+
+Channels: menus, command line, scripts.
+
+## `view3d.rotate_90`
+
+Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
+
+Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
+
+## `view3d.saved_view_1`
+
+Use saved view 1: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_10`
+
+Use saved view 10: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_2`
+
+Use saved view 2: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_3`
+
+Use saved view 3: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_4`
+
+Use saved view 4: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_5`
+
+Use saved view 5: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_6`
+
+Use saved view 6: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_7`
+
+Use saved view 7: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_8`
+
+Use saved view 8: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_9`
+
+Use saved view 9: Use the saved view on this tile of the open layout space or harness document
 
 Channels: menus, command line, scripts.
 
@@ -5702,6 +6020,24 @@ Set as home view: Make the current viewpoint of the 3D view the home view
 
 Channels: menus, command line, scripts.
 
+## `view3d.show_all`
+
+Show all: Show the whole layout space again: no single surface or kind of item, and nothing hidden
+
+Channels: menus, command line, scripts.
+
+## `view3d.space_horizontal`
+
+Space evenly across: Make the gaps between the selected items equal from left to right
+
+Channels: menus, command line, scripts.
+
+## `view3d.space_vertical`
+
+Space evenly upwards: Make the gaps between the selected items equal from bottom to top
+
+Channels: menus, command line, scripts.
+
 ## `view3d.sw`
 
 SW isometric: Look at the 3D view from this viewpoint
@@ -5711,6 +6047,30 @@ Channels: menus, command line, scripts.
 ## `view3d.top`
 
 Top: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.ungroup`
+
+Ungroup: Take the group of the selected item apart
+
+Channels: menus, command line, scripts.
+
+## `view3d.user_rail`
+
+User-defined rail: Place a user-defined rail by two points of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.wire_duct`
+
+Wire duct: Place a wire duct by two points of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.wiring_comb`
+
+Wiring comb: Place a wiring comb by two points of a mounting surface
 
 Channels: menus, command line, scripts.
 

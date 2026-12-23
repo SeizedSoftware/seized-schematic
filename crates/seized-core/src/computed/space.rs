@@ -283,7 +283,7 @@ pub(super) fn points(ctx: &Context<'_>, o: &Object, of: &str) -> Vec<Option<Valu
         return Vec::new();
     }
     let key = format!("cpp_point.{of}");
-    crate::routing3d::point_objects(ctx.doc, o)
+    crate::routing3d::point_objects(ctx.doc, o, &ctx.completion)
         .into_iter()
         .map(|p| p.get(&key).cloned())
         .collect()
