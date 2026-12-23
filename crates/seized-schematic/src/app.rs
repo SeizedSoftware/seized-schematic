@@ -1560,7 +1560,7 @@ impl SeizedSchematicApp {
                     keep = !crate::routing_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::Segment(d) => {
-                    keep = !crate::preplanning_ui::segment_ui(&mut self.state, ui, &i, d);
+                    keep = !crate::segment_dialog_ui::segment_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::SegmentDefinitions(d) => {
                     keep = !crate::segment_definitions_ui::definitions_ui(&mut self.state, ui, &i, d);

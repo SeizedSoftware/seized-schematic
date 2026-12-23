@@ -35,6 +35,18 @@ Eine Segmentdefinition sagt, welche Arten von Segmenten es im Projekt gibt, welc
 
 **Baumansicht…** legt fest, was der Baum unter den Segmenten zeigt: SPS-Adressen, Funktionsschablonen, verknüpfte Funktionen, Seiten, Dokumente.
 
+<a id="segment-data"></a>
+### Die Daten eines Segments eingeben
+
+Doppelklicken Sie auf ein Segment. Der Dialog hat die Registerkarten, die seine Definition zeigt. **OK** speichert alles als einen Schritt.
+
+* Die erste Registerkarte enthält Bezeichnung, Beschreibung und Kennzeichen. Die Spalte **Vollständig** zeigt ein Kennzeichen mit denen der übergeordneten Segmente. **Neuen Zähler ermitteln** nummeriert den Produktaspekt.
+* Eine **Segmentvorlage** füllt die leeren Felder. Eine Beschriftung in der Warnfarbe kennzeichnet einen Wert, der von der Vorlage abweicht.
+* **SPS** listet die geplanten Eingänge und Ausgänge auf. Die symbolische Adresse setzt sich aus den übergeordneten Segmenten und der Zeile zusammen. **Zur Verwendung auswählen…** übernimmt eine Adresse, die das Projekt schon hat. **Zurückgeben** nimmt Zeilen heraus und behält ihre Adressen in der Zuordnungsliste.
+* **Dokumente / Seiten** enthält Dateien und Projektseiten.
+* **Makro** nennt das Makro für den Schaltplan und die Werte seiner [Platzhalterobjekte](macros.md). Ein Wertesatz füllt alle Werte eines Platzhalterobjekts. **Eigenschaftsverweis…** nimmt einen Wert stattdessen vom Segment.
+* **Artikel** und **Funktionsschablonen** beschreiben das Gerät. **Suchen…** kopiert die Schablonen eines Artikels, ohne den Artikel zu wählen.
+
 <a id="definitions"></a>
 ### Die Arten von Segmenten festlegen
 

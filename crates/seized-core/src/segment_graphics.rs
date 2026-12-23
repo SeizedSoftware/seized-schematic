@@ -342,6 +342,11 @@ pub fn end_of(o: &Object, key: &str) -> Option<ObjectId> {
     o.text(key).parse().ok().map(ObjectId)
 }
 
+/// The value of [`SOURCE_KEY`] or [`TARGET_KEY`] naming segment `id`.
+pub fn end_value(id: ObjectId) -> Value {
+    Value::Text(id.to_string())
+}
+
 /// The segment of the innermost box of `page` around point `p`.
 fn segment_at(doc: &Document, page: ObjectId, p: seized_geom::Point) -> Option<ObjectId> {
     let dot = Shape::Rectangle {

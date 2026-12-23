@@ -1,44 +1,13 @@
-//! Pre-planning in the application (T7.24, ADR-0113; spec PRE-001…006): the pre-planning
-//! navigator with its segment tree, the segment properties (structure identifiers with
-//! their complete values, the product aspect counter) and the Configure segment
-//! definitions dialog.
+//! Pre-planning in the application (T7.24, ADR-0113; spec PRE-005, PRE-009, PRE-022,
+//! PRE-054, PRE-060): its commands, segment boxes and connection objects drawn on pages, and
+//! the deletion of superfluous planning objects.
 
 use eframe::egui;
 use seized_core::command::Change;
-use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::object::ObjectId;
 use seized_core::segments::{self as sg, Basic};
-use seized_core::value::{MlText, Value};
 
-use crate::i18n::I18n;
-use crate::state::{AppState, Dialog};
-
-/// The segment tab (PRE-002, PRE-003) as edited.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SegmentDialog {
-    pub id: ObjectId,
-    pub designation: String,
-    pub description: String,
-    pub technical: String,
-    /// The visible identifier component per block, in [`DEVICE_BLOCKS`] order.
-    pub components: Vec<String>,
-    pub tab: crate::planning_ui::SegTab,
-    /// The planning object tabs (PRE-013…016).
-    pub data: crate::planning_ui::PlanningEdit,
-    /// PRE-007: a PCT loop's or loop function's designation components; the designation is
-    /// composed from them.
-    pub pct: Option<PctFields>,
-}
-
-/// The designation group of the PCT loop tab (PRE-007).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PctFields {
-    pub facility: String,
-    pub measurand: String,
-    /// Processing function letters, comma-separated.
-    pub processing: String,
-    pub number: String,
-}
+use crate::state::AppState;
 
 impl AppState {
     fn preplanning_step(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
@@ -66,119 +35,6 @@ impl AppState {
         if !changes.is_empty() {
             let _ = p.session.commit_system("Segment definitions", changes);
         }
-    }
-
-    /// Opens segment `id`'s tab.
-    pub fn open_segment(&mut self, id: ObjectId) {
-        let Some(o) = self.session().and_then(|s| s.doc.get(id)) else {
-            return;
-        };
-        let ml = |k: &str| match o.get(k) {
-            Some(Value::MlText(m)) => m.get(&self.lang, &self.lang).unwrap_or("").to_string(),
-            Some(Value::Text(t)) => t.clone(),
-            _ => String::new(),
-        };
-        let d = SegmentDialog {
-            id,
-            designation: o.text(sg::DESIGNATION_KEY).to_string(),
-            description: ml(sg::DESCRIPTION_KEY),
-            technical: ml(sg::TECHNICAL_KEY),
-            components: DEVICE_BLOCKS
-                .iter()
-                .map(|b| o.text(sg::component_key(*b)).to_string())
-                .collect(),
-            tab: Default::default(),
-            data: self.planning_edit(id),
-            pct: {
-                let doc = &self.session().expect("checked above").doc;
-                (seized_core::pct::is_loop(doc, o) || seized_core::pct::is_loop_function(doc, o))
-                    .then(|| PctFields {
-                        facility: o.text(seized_core::pct::FACILITY_KEY).to_string(),
-                        measurand: o.text(seized_core::pct::MEASURAND_KEY).to_string(),
-                        processing: o.text(seized_core::pct::PROCESSING_KEY).to_string(),
-                        number: o.text(seized_core::pct::NUMBER_KEY).to_string(),
-                    })
-            },
-        };
-        self.dialog = Some(Dialog::Segment(d));
-    }
-
-    /// The segment tab's OK.
-    pub fn apply_segment(&mut self, d: &SegmentDialog) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let o = doc.get(d.id).ok_or("No such segment")?;
-        let mut changes = Vec::new();
-        let mut text = |k: &str, v: &str| {
-            if o.text(k) != v {
-                changes.push(Change::set(d.id, k, Value::Text(v.to_string())));
-            }
-        };
-        match &d.pct {
-            // PRE-007: the designation follows the components.
-            Some(p) => {
-                use seized_core::pct;
-                let mut probe = o.clone();
-                for (k, v) in [
-                    (pct::FACILITY_KEY, &p.facility),
-                    (pct::MEASURAND_KEY, &p.measurand),
-                    (pct::PROCESSING_KEY, &p.processing),
-                    (pct::NUMBER_KEY, &p.number),
-                ] {
-                    text(k, v.trim());
-                    probe
-                        .props
-                        .insert_raw(k, 0, Value::Text(v.trim().to_string()));
-                }
-                text(sg::DESIGNATION_KEY, &pct::compose(doc, &probe));
-            }
-            None => text(sg::DESIGNATION_KEY, d.designation.trim()),
-        }
-        for (b, v) in DEVICE_BLOCKS.iter().zip(&d.components) {
-            let v = v.trim();
-            // PRE-002: one identifier per field, no separators.
-            if v.trim_start_matches('>').contains(['.', ' ']) {
-                return Err(format!(
-                    "{}: enter one identifier, without separators",
-                    b.label()
-                ));
-            }
-            text(sg::component_key(*b), v);
-        }
-        let lang = self.lang.clone();
-        for (k, v) in [
-            (sg::DESCRIPTION_KEY, &d.description),
-            (sg::TECHNICAL_KEY, &d.technical),
-        ] {
-            let mut m = match o.get(k) {
-                Some(Value::MlText(m)) => m.clone(),
-                _ => MlText::new(),
-            };
-            if m.get(&lang, &lang).unwrap_or("") != v.trim() {
-                m.set(lang.clone(), v.trim());
-                changes.push(Change::set(d.id, k, Value::MlText(m)));
-            }
-        }
-        changes.extend(self.planning_changes(doc, d.id, &d.data)?);
-        self.preplanning_step("Segment properties", changes)
-    }
-
-    /// "Determine new counter" in the segment tab (PRE-003).
-    pub fn segment_counter(&self, d: &mut SegmentDialog) {
-        let Some(o) = self.session().and_then(|s| s.doc.get(d.id).map(|o| (s, o))) else {
-            return;
-        };
-        let (s, o) = o;
-        let mut probe = o.clone();
-        let k = DEVICE_BLOCKS
-            .iter()
-            .position(|b| *b == Block::Device)
-            .unwrap_or(0);
-        probe.props.insert_raw(
-            sg::component_key(Block::Device),
-            0,
-            Value::Text(d.components[k].clone()),
-        );
-        d.components[k] = sg::new_counter(&s.doc, &probe);
     }
 }
 
@@ -247,189 +103,6 @@ pub fn planning_deletion_window(state: &mut AppState, ctx: &egui::Context) {
     if !cancel {
         state.planning_deletion = Some(rows);
     }
-}
-
-/// The segment tab; true when it closes.
-pub fn segment_ui(
-    state: &mut AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &mut SegmentDialog,
-) -> bool {
-    let syntax = state.completion().syntax.clone();
-    let info = state.session().and_then(|s| {
-        let o = s.doc.get(d.id)?;
-        Some((
-            sg::full_designation(&s.doc, o),
-            DEVICE_BLOCKS
-                .iter()
-                .map(|b| sg::complete(&s.doc, o, *b, &syntax))
-                .collect::<Vec<_>>(),
-            sg::basic_of(&s.doc, o),
-        ))
-    });
-    let Some((full, complete, basic)) = info else {
-        return true;
-    };
-    // PRE-013…016: the planning object's tabs; documents and pages for every segment.
-    {
-        use crate::planning_ui::SegTab;
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut d.tab, SegTab::Segment, i.tr("Segment"));
-            if basic != Some(Basic::StructureSegment) {
-                ui.selectable_value(&mut d.tab, SegTab::Plc, i.tr("PLC"));
-            }
-            ui.selectable_value(&mut d.tab, SegTab::Documents, i.tr("Documents / pages"));
-            if basic == Some(Basic::PlanningObject) {
-                ui.selectable_value(&mut d.tab, SegTab::Macro, i.tr("Macro"));
-                ui.selectable_value(&mut d.tab, SegTab::Templates, i.tr("Function templates"));
-            }
-        });
-        ui.separator();
-        let id = d.id;
-        match d.tab {
-            SegTab::Segment => {}
-            SegTab::Plc => crate::planning_ui::plc_tab(state, ui, i, id, &mut d.data),
-            SegTab::Documents => crate::planning_ui::documents_tab(state, ui, i, &mut d.data),
-            SegTab::Macro => crate::planning_ui::macro_tab(ui, i, &mut d.data),
-            SegTab::Templates => crate::planning_ui::templates_tab(state, ui, i, id, &mut d.data),
-        }
-    }
-    if d.tab != crate::planning_ui::SegTab::Segment {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            if ui.button(i.tr("OK")).clicked() {
-                match state.apply_segment(d) {
-                    Ok(()) => done = true,
-                    Err(e) => state.status = e,
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                done = true;
-            }
-        });
-        return done;
-    }
-    let measurands: Vec<seized_core::pct::Identifier> =
-        seized_core::pct::identifiers(&state.settings.text(seized_core::pct::MEASURANDS_SETTING));
-    let processing: Vec<seized_core::pct::Identifier> =
-        seized_core::pct::identifiers(&state.settings.text(seized_core::pct::PROCESSING_SETTING));
-    egui::Grid::new("segment_tab")
-        .num_columns(2)
-        .show(ui, |ui| {
-            match &mut d.pct {
-                // PRE-007, PRE-039: the designation group; the designation is composed.
-                Some(p) => {
-                    let l = ui.label(i.tr("Technical facility"));
-                    ui.text_edit_singleline(&mut p.facility).labelled_by(l.id);
-                    ui.end_row();
-                    let l = ui.label(i.tr("Measurand"));
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut p.measurand).labelled_by(l.id);
-                        egui::ComboBox::from_id_salt("pct_measurand")
-                            .selected_text("")
-                            .show_ui(ui, |ui| {
-                                for m in &measurands {
-                                    let label = format!("{} {}", m.identifier, m.description);
-                                    if ui
-                                        .selectable_label(p.measurand == m.identifier, label)
-                                        .clicked()
-                                    {
-                                        p.measurand.clone_from(&m.identifier);
-                                    }
-                                }
-                            });
-                    });
-                    ui.end_row();
-                    let l = ui.label(i.tr("Processing function"));
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut p.processing).labelled_by(l.id);
-                        egui::ComboBox::from_id_salt("pct_processing")
-                            .selected_text("")
-                            .show_ui(ui, |ui| {
-                                // Several may be chosen: a click adds or removes a letter.
-                                let mut chosen: Vec<String> = p
-                                    .processing
-                                    .split(',')
-                                    .map(|x| x.trim().to_string())
-                                    .filter(|x| !x.is_empty())
-                                    .collect();
-                                for f in &processing {
-                                    let on = chosen.contains(&f.identifier);
-                                    let label = format!("{} {}", f.identifier, f.description);
-                                    if ui.selectable_label(on, label).clicked() {
-                                        if on {
-                                            chosen.retain(|x| *x != f.identifier);
-                                        } else {
-                                            chosen.push(f.identifier.clone());
-                                        }
-                                        p.processing = chosen.join(", ");
-                                    }
-                                }
-                            });
-                    });
-                    ui.end_row();
-                    let l = ui.label(i.tr("Number"));
-                    ui.text_edit_singleline(&mut p.number).labelled_by(l.id);
-                    ui.end_row();
-                }
-                None => {
-                    let l = ui.label(i.tr("Designation"));
-                    ui.text_edit_singleline(&mut d.designation)
-                        .labelled_by(l.id);
-                    ui.end_row();
-                }
-            }
-            ui.label(i.tr("Full designation"));
-            ui.label(full);
-            ui.end_row();
-            let l = ui.label(i.tr("Description"));
-            ui.text_edit_singleline(&mut d.description)
-                .labelled_by(l.id);
-            ui.end_row();
-            if basic == Some(Basic::PlanningObject) {
-                let l = ui.label(i.tr("Technical description"));
-                ui.add(crate::widgets::multiline(&mut d.technical))
-                    .labelled_by(l.id);
-                ui.end_row();
-            }
-        });
-    ui.separator();
-    let mut counter = false;
-    egui::Grid::new("segment_identifiers")
-        .striped(true)
-        .num_columns(3)
-        .show(ui, |ui| {
-            for h in ["Structure", "Visible", "Complete"] {
-                ui.strong(i.tr(h));
-            }
-            ui.end_row();
-            for (k, b) in DEVICE_BLOCKS.iter().enumerate() {
-                ui.label(format!("{} {}", syntax.sign(*b), i.tr(b.label())));
-                ui.text_edit_singleline(&mut d.components[k]);
-                ui.label(&complete[k]);
-                ui.end_row();
-            }
-        });
-    if basic == Some(Basic::PlanningObject) {
-        counter = ui.button(i.tr("Determine new counter")).clicked();
-    }
-    if counter {
-        state.segment_counter(d);
-    }
-    let mut done = false;
-    ui.horizontal(|ui| {
-        if ui.button(i.tr("OK")).clicked() {
-            match state.apply_segment(d) {
-                Ok(()) => done = true,
-                Err(e) => state.status = e,
-            }
-        }
-        if ui.button(i.tr("Cancel")).clicked() {
-            done = true;
-        }
-    });
-    done
 }
 
 impl AppState {
@@ -695,7 +368,10 @@ mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::segment_nav_ui::NewSegment;
+    use crate::state::Dialog;
     use seized_core::format::Choice;
+    use seized_core::identifier::Block;
+    use seized_core::value::Value;
 
     #[test]
     fn a_pct_loop_from_the_app() {
@@ -735,10 +411,10 @@ mod tests {
             let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
                 panic!("the segment tab");
             };
-            let p = d.pct.as_mut().expect("a loop has the designation group");
-            p.measurand = "T".into();
-            p.processing = "I, C".into();
-            s.apply_segment(&d).unwrap();
+            d.set_text(seized_core::pct::MEASURAND_KEY, "T");
+            d.set_text(seized_core::pct::PROCESSING_KEY, "I, C");
+            d.compose();
+            s.apply_segment(&mut d).unwrap();
             loops.push(l);
         }
         let n = s.number_pct_loops(&[area]).unwrap();
@@ -789,12 +465,8 @@ mod tests {
             let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
                 panic!("the tab")
             };
-            let k = DEVICE_BLOCKS
-                .iter()
-                .position(|x| *x == Block::FunctionDesignation)
-                .unwrap();
-            d.components[k] = v.into();
-            s.apply_segment(&d).unwrap();
+            d.set_text(sg::component_key(Block::FunctionDesignation), v);
+            s.apply_segment(&mut d).unwrap();
         }
         let doc = &s.session().unwrap().doc;
         let syntax = s.completion().syntax.clone();
@@ -821,14 +493,9 @@ mod tests {
             let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
                 panic!("the tab")
             };
-            let k = DEVICE_BLOCKS
-                .iter()
-                .position(|x| *x == Block::Device)
-                .unwrap();
-            d.components[k] = "M".into();
-            d.technical = "5.5 kW".into();
-            s.segment_counter(&mut d);
-            s.apply_segment(&d).unwrap();
+            d.set_text(sg::component_key(Block::Device), "M");
+            d.new_counter();
+            s.apply_segment(&mut d).unwrap();
             pumps.push(p);
         }
         let doc = &s.session().unwrap().doc;

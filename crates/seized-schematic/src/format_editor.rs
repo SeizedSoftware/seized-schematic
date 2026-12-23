@@ -32,6 +32,14 @@ pub enum Target {
     /// The display format of the definition `name` in the open Configure segment definitions
     /// dialog (PRE-006), `format` as it is there.
     SegmentDefinition { name: String, format: String },
+    /// The property reference planned for `variable` of placeholder object `placeholder` in
+    /// the open properties of `segment` (PRE-015), `format` as it is there.
+    PlannedValue {
+        segment: ObjectId,
+        placeholder: String,
+        variable: String,
+        format: String,
+    },
 }
 
 /// An entry of the available elements.
@@ -366,6 +374,14 @@ impl AppState {
                     .map(|o| o.id);
                 (sg::CLASS.to_string(), format.clone(), marked, true)
             }
+            Target::PlannedValue {
+                segment, format, ..
+            } => (
+                seized_core::segments::CLASS.to_string(),
+                format.clone(),
+                Some(*segment),
+                true,
+            ),
         };
         let format = if text.trim().is_empty() {
             BlockFormat::default()
@@ -398,6 +414,24 @@ impl AppState {
                     } else {
                         format.to_text()
                     };
+                }
+                Ok(())
+            }
+            Target::PlannedValue {
+                placeholder,
+                variable,
+                ..
+            } => {
+                use seized_core::planning_macro::Planned;
+                if let Some(crate::state::Dialog::Segment(d)) = self.dialog.as_mut() {
+                    let value = if empty {
+                        Planned::Text(String::new())
+                    } else {
+                        Planned::Property {
+                            format: format.to_text(),
+                        }
+                    };
+                    crate::segment_tabs_ui::plan_value(d, placeholder, variable, value);
                 }
                 Ok(())
             }

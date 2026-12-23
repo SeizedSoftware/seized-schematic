@@ -331,7 +331,7 @@ const DATA_OF_REFERENCES: [&str; 8] = [
     crate::cable::DEFINED_BY_KEY,
     crate::planning::DOCUMENTS_KEY,
     crate::planning::PAGES_KEY,
-    crate::planning::VALUES_KEY,
+    crate::planning_macro::VALUES_KEY,
     crate::planning::LINK_KEY,
     crate::segments::DEFINITION_KEY,
     crate::segments::LINK_TARGET_KEY,

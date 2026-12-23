@@ -61,6 +61,21 @@ pub fn show(
     let r = ui
         .add(egui::TextEdit::singleline(&mut text).desired_width(160.0))
         .labelled_by(label);
+    if let Editor::Suggest(list) = &def.editor {
+        let mut chosen = None;
+        ui.menu_button("⏷", |ui| {
+            for v in list {
+                if ui.button(v).clicked() {
+                    chosen = Some(v.clone());
+                    ui.close();
+                }
+            }
+        });
+        if let Some(v) = chosen.and_then(|t| parse_value(def, &t, None, &fmt.lang).ok()) {
+            *value = v;
+            return true;
+        }
+    }
     let mut changed = false;
     let mut problem = None;
     if r.changed() || typed.0.is_some() {

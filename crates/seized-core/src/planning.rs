@@ -3,8 +3,6 @@
 //! attached to segments, the macro of a planning object with its placeholder values,
 //! function templates from the part and of its own, and planning objects made from parts.
 
-use std::collections::BTreeMap;
-
 use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
 use crate::part_reference as pr;
@@ -21,6 +19,12 @@ pub const COUNTER_KEY: &str = "plc_address_counter";
 pub const SYMBOLIC_COMPONENT_KEY: &str = "plc_address_symbolic_address_single_component";
 pub const ADDRESS_KEY: &str = "plc_address_address";
 pub const FUNCTION_TEXT_KEY: &str = "plc_address_function_text";
+/// The symbolic address the point gets, unless chosen the pre-planning one (PRE-013).
+pub const SYMBOLIC_KEY: &str = "plc_address_symbolic_address";
+/// A CPU is known by its configuration project, its PLC station and its name.
+pub const CONFIGURATION_PROJECT_KEY: &str = "plc_address_configuration_project";
+pub const STATION_KEY: &str = "plc_address_workstation";
+pub const CPU_KEY: &str = "plc_address_cpu";
 pub const MACRO_ID_KEY: &str = "plc_address_macro_id";
 /// A segment's symbolic address component (PRE-013).
 pub const SEGMENT_SYMBOLIC_KEY: &str = "symbolic_address_single_component";
@@ -32,35 +36,6 @@ pub const PAGES_KEY: &str = "segment.pages";
 /// A planning object's macro and variant (PRE-015).
 pub const MACRO_KEY: &str = "macro";
 pub const VARIANT_KEY: &str = "macro_variant";
-
-/// Its placeholder values (PRE-015), JSON.
-pub const VALUES_KEY: &str = "segment.placeholder_values";
-/// A placeholder object left out of pre-planning (PRE-015).
-pub const NOT_IN_PRE_PLANNING_KEY: &str = "placeholder.not_in_pre_planning";
-
-/// The placeholder values of planning object `o` (PRE-015): per placeholder, per
-/// variable.
-pub fn placeholder_values(o: &Object) -> BTreeMap<String, BTreeMap<String, String>> {
-    serde_json::from_str(o.text(VALUES_KEY)).unwrap_or_default()
-}
-
-/// The change storing placeholder values `values` on planning object `id`.
-pub fn set_placeholder_values(
-    id: ObjectId,
-    values: &BTreeMap<String, BTreeMap<String, String>>,
-) -> Change {
-    Change::set(
-        id,
-        VALUES_KEY,
-        Value::Text(serde_json::to_string(values).expect("values serialize")),
-    )
-}
-
-/// Whether placeholder object `o` shows on a planning object's macro tab (PRE-015): not
-/// when flagged as not considered in pre-planning.
-pub fn considered_in_pre_planning(o: &Object) -> bool {
-    !matches!(o.get(NOT_IN_PRE_PLANNING_KEY), Some(Value::Bool(true)))
-}
 
 /// The planned PLC rows of segment `seg`, in order.
 pub fn plc_rows(doc: &Document, seg: ObjectId) -> Vec<&Object> {
@@ -121,6 +96,57 @@ pub fn delete_plc_rows(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
                 out.push(Change::set(r.id, PLC_POSITION_KEY, pos));
             }
         }
+    }
+    out
+}
+
+/// The changes moving PLC row `id` one place up or down in its segment (PRE-013: the rows
+/// follow the order of the points in the macro).
+pub fn shift_plc_row(doc: &Document, id: ObjectId, up: bool) -> Vec<Change> {
+    let Some(seg) = doc.get(id).and_then(|r| r.parent) else {
+        return Vec::new();
+    };
+    let rows = plc_rows(doc, seg);
+    let Some(k) = rows.iter().position(|r| r.id == id) else {
+        return Vec::new();
+    };
+    let other = if up {
+        k.checked_sub(1)
+    } else {
+        Some(k + 1).filter(|n| *n < rows.len())
+    };
+    let Some(j) = other else {
+        return Vec::new();
+    };
+    let at = |n: usize| Value::Int(n as i64 + 1);
+    vec![
+        Change::set(rows[k].id, PLC_POSITION_KEY, at(j)),
+        Change::set(rows[j].id, PLC_POSITION_KEY, at(k)),
+    ]
+}
+
+/// "Return" (PRE-013): the changes taking PLC rows `ids` out of their segment's table; an
+/// address they hold stays in the project as a free one of the assignment list.
+pub fn return_plc_rows(doc: &Document, root: ObjectId, ids: &[ObjectId]) -> Vec<Change> {
+    let mut out = delete_plc_rows(doc, ids);
+    for r in ids.iter().filter_map(|id| doc.get(*id)) {
+        if r.text(ADDRESS_KEY).is_empty() && r.text(SYMBOLIC_KEY).is_empty() {
+            continue;
+        }
+        let mut o = Object::new(crate::plc_list::FREE_CLASS);
+        o.parent = Some(root);
+        for (from, to) in [
+            (CPU_KEY, crate::plc_list::CPU_KEY),
+            (ADDRESS_KEY, crate::plc::ADDRESS_KEY),
+            (DATA_TYPE_KEY, crate::plc::DATA_TYPE_KEY),
+            (SYMBOLIC_KEY, crate::plc::SYMBOLIC_ADDRESS_KEY),
+            (FUNCTION_TEXT_KEY, crate::function::FUNCTION_TEXT_KEY),
+        ] {
+            if let Some(v) = r.get(from) {
+                o.props.insert_raw(to, 0, v.clone());
+            }
+        }
+        out.push(Change::Insert(o));
     }
     out
 }
@@ -205,6 +231,16 @@ pub fn parts(doc: &Document, o: &Object) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The changes making `rows` the parts of segment `seg`.
+pub fn set_parts(doc: &Document, seg: ObjectId, rows: &[pr::Row]) -> Result<Vec<Change>, String> {
+    let mut out: Vec<Change> = pr::references(doc, seg)
+        .iter()
+        .map(|r| Change::Remove(r.id))
+        .collect();
+    out.extend(pr::new_references(seg, rows)?);
+    Ok(out)
+}
+
 /// The function templates of planning object `o` (PRE-016): its parts' first (read-only,
 /// `true`), in part order, then its own.
 pub fn templates<'a>(doc: &'a Document, o: &Object) -> Vec<(&'a Object, bool)> {
@@ -223,9 +259,8 @@ pub fn templates<'a>(doc: &'a Document, o: &Object) -> Vec<(&'a Object, bool)> {
 }
 
 /// "Find" (PRE-016): the changes copying part `part`'s templates to planning object `o`
-/// as its own, without assigning the part.
-pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object) -> Vec<Change> {
-    let next = crate::function_template::templates(doc, o).len() as i64;
+/// as its own after the `have` it has, without assigning the part.
+pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object, have: i64) -> Vec<Change> {
     crate::function_template::templates(doc, part.id)
         .into_iter()
         .enumerate()
@@ -238,7 +273,7 @@ pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object) -> Vec<Change>
             c.props.insert_raw(
                 crate::function_template::POSITION_KEY,
                 0,
-                Value::Int(next + n as i64 + 1),
+                Value::Int(have + n as i64 + 1),
             );
             Change::Insert(c)
         })
@@ -836,7 +871,7 @@ mod tests {
         // Another object: Find copies the templates only.
         let (m2, ch) = sg::new_segment(&s.doc, b, &defs[0], "Other").unwrap();
         s.commit("m2", vec![ch]).unwrap();
-        let ch = copy_templates(&s.doc, m2, s.doc.get(part).unwrap());
+        let ch = copy_templates(&s.doc, m2, s.doc.get(part).unwrap(), 0);
         s.commit("find", ch).unwrap();
         let o2 = s.doc.get(m2).unwrap();
         assert!(parts(&s.doc, o2).is_empty());

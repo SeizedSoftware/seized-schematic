@@ -3623,6 +3623,22 @@ impl PropertyRegistry {
         // On a segment they are indexed rows; a row object holds one of each.
         for mut d in rows {
             d.slots = Slots::Single;
+            match d.key.as_str() {
+                pl::DIRECTION_KEY => {
+                    let names = ["Undefined", "Input", "Output"];
+                    d.editor = Editor::Choice(
+                        (0..)
+                            .zip(names)
+                            .map(|(n, name)| (Value::Int(n), name.to_string()))
+                            .collect(),
+                    );
+                }
+                pl::DATA_TYPE_KEY => {
+                    let types = crate::plc_address::DATA_TYPES;
+                    d.editor = Editor::Suggest(types.iter().map(|t| t.to_string()).collect());
+                }
+                _ => {}
+            }
             self.define(pl::PLC_CLASS, d);
         }
         self.define(
@@ -3632,7 +3648,7 @@ impl PropertyRegistry {
         for (key, name) in [
             (pl::DOCUMENTS_KEY, "Documents"),
             (pl::PAGES_KEY, "Pages"),
-            (pl::VALUES_KEY, "Placeholder values"),
+            (crate::planning_macro::VALUES_KEY, "Placeholder values"),
         ] {
             self.define(
                 sg::CLASS,
@@ -3650,14 +3666,6 @@ impl PropertyRegistry {
         {
             self.define(crate::function_template::CLASS, d);
         }
-        self.define(
-            crate::placeholder::CLASS,
-            PropertyDef::new(
-                pl::NOT_IN_PRE_PLANNING_KEY,
-                "Not considered in pre-planning",
-                ValueType::Bool,
-            ),
-        );
         // PRE-018: a link names the segment it stands for.
         self.define(
             sg::LINK_CLASS,

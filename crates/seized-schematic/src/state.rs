@@ -211,7 +211,7 @@ pub enum Dialog {
     /// Change route (CAB-056).
     Reroute(crate::routing_ui::RerouteDialog),
     /// A segment's tab (PRE-002, PRE-003).
-    Segment(crate::preplanning_ui::SegmentDialog),
+    Segment(Box<crate::segment_dialog_ui::SegmentDialog>),
     /// Configure segment definitions (PRE-006).
     SegmentDefinitions(crate::segment_definitions_ui::DefinitionsDialog),
     /// Synchronize parts (FUN-045).

@@ -7,8 +7,9 @@ use crate::segment_nav_ui::{DropAs, NewSegment};
 use crate::state::Dialog;
 use seized_core::command::Change;
 use seized_core::format::Choice;
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 use seized_core::planning as pl;
+use seized_core::segment_template as st;
 use seized_core::segments::{self as sg, Basic, Definition};
 use seized_core::value::{MlText, Value};
 
@@ -315,4 +316,189 @@ fn a_segments_definition_changes_and_a_macro_carries_it_with_its_template() {
     assert_eq!(seized_core::segment_template::templates(doc).len(), 1);
     let own = Definition::of(sg::definition(doc, "ACME.Drive").unwrap());
     assert!(own.do_not_use, "copied along, so not offered");
+}
+
+/// The open segment dialog.
+fn segment_dialog(h: &mut Checked) -> &mut crate::segment_dialog_ui::SegmentDialog {
+    let Some(Dialog::Segment(d)) = &mut h.state_mut().state.dialog else {
+        panic!("the segment's properties are open")
+    };
+    d
+}
+
+/// The text typed into the field named `label`.
+fn type_in(h: &mut Checked, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.get_by_label(label).type_text(text);
+    h.run_steps(3);
+}
+
+#[test]
+fn a_segments_properties_show_what_ok_will_store() {
+    // PRE-002, PRE-003, PRE-013, PRE-030: complete identifiers, the counter, the template's
+    // values and the symbolic address show while typing; Cancel stores nothing.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = navigator(tmp.path());
+    let s = &mut h.state_mut().state;
+    let a = segment(s, None, Basic::StructureSegment, "Hall");
+    let m = segment(s, Some(a), Basic::PlanningObject, "Pump");
+    let function = sg::component_key(seized_core::identifier::Block::FunctionDesignation);
+    let text = |t: &str| Value::Text(t.into());
+    let root = s.project.as_ref().unwrap().root;
+    let doc = &s.session().unwrap().doc;
+    let (_, mut changes) = st::create(
+        doc,
+        root,
+        &st::Template {
+            name: "Drive".into(),
+            definition: Basic::PlanningObject.builtin_name(),
+            values: [
+                ("measurand".to_string(), text("P")),
+                (pl::MACRO_ID_FUNCTION_KEY.to_string(), text("7")),
+            ]
+            .into(),
+            description: String::new(),
+            kind: st::Kind::Segment,
+            parts: Vec::new(),
+            children: Vec::new(),
+        },
+    )
+    .unwrap();
+    changes.push(Change::set(a, function, text("B")));
+    changes.push(Change::set(a, pl::SEGMENT_SYMBOLIC_KEY, text("HK1")));
+    changes.push(Change::set(m, pl::MACRO_ID_FUNCTION_KEY, text("3")));
+    s.segment_system_step("t", changes).unwrap();
+    s.open_segment(m);
+    h.run_steps(4);
+    let label = format!(
+        "= {}",
+        seized_core::identifier::Block::FunctionDesignation.label()
+    );
+    type_in(&mut h, &label, "A1");
+    h.get_by_label("B.A1");
+    // The template by its window: what is empty is filled, what is not stays.
+    h.get_by_label("Select a segment template").click();
+    h.run_steps(3);
+    h.get_by_label("Drive").click();
+    h.run_steps(2);
+    click_in_dialog(&h, "OK");
+    h.run_steps(4);
+    let d = segment_dialog(&mut h);
+    let o = d.segment().unwrap();
+    assert_eq!(o.text(st::SEGMENT_KEY), "Drive");
+    assert_eq!(o.text("measurand"), "P");
+    assert_eq!(o.text(pl::MACRO_ID_FUNCTION_KEY), "3", "PRE-030");
+    // A planned input: the symbolic address follows its component.
+    h.get_by_label("PLC").click();
+    h.run_steps(3);
+    click_in_dialog(&h, "New");
+    h.run_steps(3);
+    type_in(&mut h, "Symbolic address (single component) 1", "I1");
+    h.get_by_label("HK1I1");
+    let before = h.state().state.session().unwrap().doc.revision();
+    click_in_dialog(&h, "Cancel");
+    h.run_steps(3);
+    let s = &mut h.state_mut().state;
+    assert!(s.dialog.is_none());
+    assert_eq!(s.session().unwrap().doc.revision(), before);
+    // OK stores all of it as one step.
+    s.open_segment(m);
+    let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
+        panic!()
+    };
+    let (row, c) = pl::new_plc_row(d.draft.doc(), m, None).unwrap();
+    d.draft.apply([c]);
+    crate::segment_tabs_ui::set_plc(&mut d, row, pl::ADDRESS_KEY, Some(text("I0.0")));
+    d.set_text(function, "A.1");
+    assert!(s.apply_segment(&mut d).is_err(), "one identifier per field");
+    d.set_text(function, "A1");
+    s.apply_segment(&mut d).unwrap();
+    assert_eq!(pl::plc_rows(&s.session().unwrap().doc, m).len(), 1);
+    // Return: the address stays as a free one.
+    let doc = &s.session().unwrap().doc;
+    let changes = pl::return_plc_rows(doc, root, &[row]);
+    s.segment_system_step("t", changes).unwrap();
+    assert!(pl::plc_rows(&s.session().unwrap().doc, m).is_empty());
+    let free = s.assignment_rows();
+    assert_eq!(free.len(), 1);
+    assert_eq!(free[0].address, "I0.0");
+}
+
+#[test]
+fn the_macro_tab_offers_what_the_macro_holds() {
+    // PRE-015: the macro's placeholder objects and value sets are read from its file; a
+    // value set fills all variables; a value may name a property instead.
+    use seized_core::planning_macro::{Planned, planned};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = navigator(tmp.path());
+    let s = &mut h.state_mut().state;
+    let file = tmp.path().join("Starter.sschwm");
+    macro_with_placeholder(&file, "Power", &[("Small", "5.5"), ("Large", "11")]);
+    let a = segment(s, None, Basic::StructureSegment, "Hall");
+    let m = segment(s, Some(a), Basic::PlanningObject, "Pump");
+    let name = s.macro_name(&file);
+    let c = Change::set(m, pl::MACRO_KEY, Value::Text(name));
+    s.segment_system_step("t", vec![c]).unwrap();
+    s.open_segment(m);
+    h.run_steps(3);
+    h.get_by_label("Macro").click();
+    h.run_steps(4);
+    h.get_by_label("Power");
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Motor")
+        .click();
+    h.run_steps(3);
+    h.get_by_label("Large").click();
+    h.run_steps(3);
+    let d = segment_dialog(&mut h);
+    let p = planned(d.segment().unwrap());
+    assert_eq!(p["Motor"].set, "Large");
+    assert_eq!(p["Motor"].values["Power"], Planned::Text("11".into()));
+    // The macro saved again with another value: taken when the dialog opens.
+    let mut d = d.clone();
+    let s = &mut h.state_mut().state;
+    s.apply_segment(&mut d).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    macro_with_placeholder(&file, "Power", &[("Large", "15")]);
+    s.open_segment(m);
+    segment_dialog(&mut h).tab = crate::segment_dialog_ui::Tab::Data(sg::DataTab::Macro);
+    h.run_steps(4);
+    let p = planned(segment_dialog(&mut h).segment().unwrap());
+    assert_eq!(p["Motor"].values["Power"], Planned::Text("15".into()));
+}
+
+/// Writes the window macro `file` with one placeholder object "Motor".
+fn macro_with_placeholder(file: &std::path::Path, variable: &str, sets: &[(&str, &str)]) {
+    use seized_core::placeholder::{self, Data, ValueSet, Variable};
+    let data = Data {
+        variables: vec![Variable {
+            name: variable.into(),
+            modifiable: true,
+        }],
+        sets: sets
+            .iter()
+            .map(|(n, v)| ValueSet {
+                name: n.to_string(),
+                values: [(variable.to_string(), v.to_string())].into(),
+            })
+            .collect(),
+        ..Data::default()
+    };
+    let page = Object::new(seized_core::props::class::PAGE);
+    let (_, c) = placeholder::new(page.id, seized_geom::pt(0.0, 0.0), "Motor", &data);
+    let Change::Insert(o) = c else { unreachable!() };
+    seized_store::macro_file::save(
+        file,
+        seized_store::macro_file::NewVariant {
+            name: "Starter",
+            kind: seized_core::macros::Kind::Window,
+            variant: &seized_core::macros::Variant::new('A'),
+            elements: vec![o],
+            dts: &Default::default(),
+            page: None,
+            preview: None,
+        },
+        false,
+    )
+    .unwrap();
 }

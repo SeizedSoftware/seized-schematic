@@ -1,186 +1,14 @@
-//! Planning object data in the segment dialog (T7.27, ADR-0113; spec PRE-013…017): the
-//! PLC tab with the pre-planning symbolic addresses, the documents and pages tab, the macro
-//! tab with placeholder values, the function templates tab, and planning objects made from
-//! parts.
+//! Planning objects and the detailed planning made from them (T7.27, T7.28, ADR-0113;
+//! spec PRE-017, PRE-020, PRE-021, PRE-025): planning objects from parts, placing and
+//! assigning them, and pages generated from their macros.
 
-use std::collections::BTreeMap;
-
-use eframe::egui;
 use seized_core::command::Change;
 use seized_core::object::{Document, ObjectId};
 use seized_core::planning as pl;
-use seized_core::value::{MlText, Value};
 
-use crate::i18n::I18n;
 use crate::state::AppState;
 
-/// One planned PLC row as edited (PRE-013); `id` none for a new row.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PlcRow {
-    pub id: Option<ObjectId>,
-    /// 0 undefined, 1 input, 2 output.
-    pub direction: i64,
-    pub data_type: String,
-    pub counter: bool,
-    pub symbolic: String,
-    pub address: String,
-    pub function_text: String,
-}
-
-/// The planning object tabs as edited.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PlanningEdit {
-    pub plc: Vec<PlcRow>,
-    /// Rows deleted, removed on OK.
-    pub plc_deleted: Vec<ObjectId>,
-    pub documents: Vec<pl::Document_>,
-    pub pages: Vec<ObjectId>,
-    pub macro_name: String,
-    pub variant: String,
-    /// Placeholder, variable and value, one per row (PRE-015).
-    pub values: Vec<(String, String, String)>,
-    /// The part number Find copies templates from (PRE-016).
-    pub find: String,
-}
-
-/// The tabs of the segment dialog.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SegTab {
-    #[default]
-    Segment,
-    Plc,
-    Documents,
-    Macro,
-    Templates,
-}
-
 impl AppState {
-    /// The planning object tabs of segment `id` as stored.
-    pub fn planning_edit(&self, id: ObjectId) -> PlanningEdit {
-        let Some(s) = self.session() else {
-            return PlanningEdit::default();
-        };
-        let Some(o) = s.doc.get(id) else {
-            return PlanningEdit::default();
-        };
-        let lang = &self.lang;
-        PlanningEdit {
-            plc: pl::plc_rows(&s.doc, id)
-                .into_iter()
-                .map(|r| PlcRow {
-                    id: Some(r.id),
-                    direction: r
-                        .get(pl::DIRECTION_KEY)
-                        .and_then(Value::as_int)
-                        .unwrap_or(0),
-                    data_type: r.text(pl::DATA_TYPE_KEY).to_string(),
-                    counter: matches!(r.get(pl::COUNTER_KEY), Some(Value::Bool(true))),
-                    symbolic: r.text(pl::SYMBOLIC_COMPONENT_KEY).to_string(),
-                    address: r.text(pl::ADDRESS_KEY).to_string(),
-                    function_text: match r.get(pl::FUNCTION_TEXT_KEY) {
-                        Some(Value::MlText(m)) => m.get(lang, lang).unwrap_or("").to_string(),
-                        _ => String::new(),
-                    },
-                })
-                .collect(),
-            plc_deleted: Vec::new(),
-            documents: pl::documents(o),
-            pages: pl::pages(&s.doc, o),
-            macro_name: o.text(pl::MACRO_KEY).to_string(),
-            variant: o.text(pl::VARIANT_KEY).to_string(),
-            values: pl::placeholder_values(o)
-                .into_iter()
-                .flat_map(|(p, vars)| vars.into_iter().map(move |(v, x)| (p.clone(), v, x)))
-                .collect(),
-            find: String::new(),
-        }
-    }
-
-    /// The changes storing `e` on segment `id`.
-    pub fn planning_changes(
-        &self,
-        doc: &Document,
-        id: ObjectId,
-        e: &PlanningEdit,
-    ) -> Result<Vec<Change>, String> {
-        let o = doc.get(id).ok_or("No such segment")?;
-        let mut out = pl::delete_plc_rows(doc, &e.plc_deleted);
-        let lang = self.lang.clone();
-        let mut next = pl::plc_rows(doc, id)
-            .into_iter()
-            .filter(|r| !e.plc_deleted.contains(&r.id))
-            .count() as i64;
-        for r in &e.plc {
-            let row = match r.id {
-                Some(row) => row,
-                None => {
-                    // PRE-013: structure segments carry none.
-                    let (row, change) = pl::new_plc_row(doc, id, None)?;
-                    next += 1;
-                    let Change::Insert(mut n) = change else {
-                        unreachable!("new_plc_row inserts")
-                    };
-                    n.props
-                        .insert_raw(pl::PLC_POSITION_KEY, 0, Value::Int(next));
-                    out.push(Change::Insert(n));
-                    row
-                }
-            };
-            let current = doc.get(row);
-            let mut set = |k: &str, v: Value| {
-                if current.and_then(|c| c.get(k)) != Some(&v) {
-                    out.push(Change::set(row, k, v));
-                }
-            };
-            set(pl::DIRECTION_KEY, Value::Int(r.direction));
-            set(pl::DATA_TYPE_KEY, Value::Text(r.data_type.trim().into()));
-            set(pl::COUNTER_KEY, Value::Bool(r.counter));
-            set(
-                pl::SYMBOLIC_COMPONENT_KEY,
-                Value::Text(r.symbolic.trim().into()),
-            );
-            set(pl::ADDRESS_KEY, Value::Text(r.address.trim().into()));
-            set(
-                pl::FUNCTION_TEXT_KEY,
-                Value::MlText(MlText::single(lang.clone(), r.function_text.trim())),
-            );
-        }
-        let docs: Vec<pl::Document_> = e
-            .documents
-            .iter()
-            .filter(|d| !d.file.trim().is_empty())
-            .cloned()
-            .collect();
-        if pl::documents(o) != docs {
-            out.push(pl::set_documents(id, &docs));
-        }
-        if pl::pages(doc, o) != e.pages {
-            out.push(pl::set_pages(id, &e.pages));
-        }
-        for (k, v) in [
-            (pl::MACRO_KEY, &e.macro_name),
-            (pl::VARIANT_KEY, &e.variant),
-        ] {
-            if o.text(k) != v.trim() {
-                out.push(Change::set(id, k, Value::Text(v.trim().into())));
-            }
-        }
-        let mut values: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-        for (p, var, v) in &e.values {
-            if p.trim().is_empty() || var.trim().is_empty() {
-                continue;
-            }
-            values
-                .entry(p.trim().to_string())
-                .or_default()
-                .insert(var.trim().to_string(), v.clone());
-        }
-        if pl::placeholder_values(o) != values {
-            out.push(pl::set_placeholder_values(id, &values));
-        }
-        Ok(out)
-    }
-
     /// New device (planning object) (PRE-017): a planning object holding part `number`
     /// `variant` below `parent`, of definition `definition`;
     /// its tab opens.
@@ -213,26 +41,6 @@ impl AppState {
         self.preplanning_nav.selected = vec![id];
         self.open_segment(id);
         Ok(id)
-    }
-
-    /// Find (PRE-016): part `number`'s templates copied to planning object `id`.
-    pub fn find_templates(&mut self, id: ObjectId, number: &str) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let central = self.parts.as_ref().map(|p| &p.session.doc);
-        let part = seized_core::parts::find(doc, number.trim(), "")
-            .or_else(|| central.and_then(|c| seized_core::parts::find(c, number.trim(), "")))
-            .ok_or_else(|| format!("Part {} is not in the parts database", number.trim()))?;
-        // The templates read from wherever the part lies.
-        let source = if doc.get(part.id).is_some() {
-            doc
-        } else {
-            central.ok_or("no parts database is open")?
-        };
-        let changes = pl::copy_templates(source, id, part);
-        let changes: Vec<Change> = changes;
-        let label = self.i18n.tr("Find function templates").to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        p.session.commit(&label, changes).map_err(|e| e.to_string())
     }
 }
 
@@ -267,23 +75,20 @@ impl AppState {
         Ok(n)
     }
 
-    /// The macro file of planning object `o` (PRE-015): its macro as a path, else the window
-    /// macro of that name in the macro folder.
-    fn planning_macro(&self, o: &seized_core::object::Object) -> Option<std::path::PathBuf> {
-        let name = o.text(pl::MACRO_KEY).trim();
-        if name.is_empty() {
-            return None;
+    /// The macro file of planning object `o` with the variant asked for (PRE-015): its own
+    /// macro, else its part's.
+    fn planning_macro(
+        &self,
+        doc: &Document,
+        o: &seized_core::object::Object,
+    ) -> Option<(std::path::PathBuf, Option<char>)> {
+        let letter = o.text(pl::VARIANT_KEY).trim().chars().next();
+        let own = o.text(pl::MACRO_KEY);
+        if !own.trim().is_empty() {
+            return Some((self.macro_path(own)?, letter));
         }
-        let direct = std::path::PathBuf::from(name);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        let path = seized_store::macro_file::path_of(
-            &self.macros_dir,
-            name,
-            seized_core::macros::Kind::Window,
-        );
-        path.is_file().then_some(path)
+        let (name, variant) = self.segment_part_macro(doc, o)?;
+        Some((self.macro_path(&name)?, letter.or(variant.chars().next())))
     }
 
     /// Generate new page from macro (PRE-025): the macros of planning objects `ids` placed on
@@ -308,17 +113,13 @@ impl AppState {
         for id in ids {
             let doc = &self.session().ok_or("no project is open")?.doc;
             let o = doc.get(*id).ok_or("No such segment")?.clone();
-            let file = self.planning_macro(&o).ok_or_else(|| {
+            let (file, letter) = self.planning_macro(doc, &o).ok_or_else(|| {
                 format!(
                     "{} has no macro",
                     o.text(seized_core::segments::DESIGNATION_KEY)
                 )
             })?;
-            let letter = o
-                .text(pl::VARIANT_KEY)
-                .trim()
-                .chars()
-                .next()
+            let letter = letter
                 .or_else(|| {
                     seized_store::macro_file::variants(&file)
                         .ok()?
@@ -487,214 +288,6 @@ impl AppState {
     }
 }
 
-/// The PLC tab (PRE-013).
-pub fn plc_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, e: &mut PlanningEdit) {
-    let doc = state.session().map(|s| s.doc.clone());
-    let base = doc
-        .as_ref()
-        .and_then(|d| {
-            let probe = d.get(id)?;
-            let chain: String = seized_core::segments::chain(d, probe)
-                .iter()
-                .map(|s| s.text(pl::SEGMENT_SYMBOLIC_KEY).trim().to_string())
-                .collect();
-            Some(chain)
-        })
-        .unwrap_or_default();
-    let mut remove = None;
-    egui::ScrollArea::both().show(ui, |ui| {
-        egui::Grid::new("segment_plc").striped(true).num_columns(8).show(ui, |ui| {
-            for h in [
-                "Direction",
-                "Data type",
-                "Counter",
-                "Symbolic address (single component)",
-                "Symbolic address (pre-planning)",
-                "PLC address",
-                "Function text",
-                "",
-            ] {
-                ui.strong(i.tr(h));
-            }
-            ui.end_row();
-            for (k, r) in e.plc.iter_mut().enumerate() {
-                egui::ComboBox::from_id_salt(("plc_dir", k))
-                    .selected_text(i.tr(["Undefined", "Input", "Output"][r.direction.clamp(0, 2) as usize]))
-                    .show_ui(ui, |ui| {
-                        for (n, l) in ["Undefined", "Input", "Output"].iter().enumerate() {
-                            ui.selectable_value(&mut r.direction, n as i64, i.tr(l));
-                        }
-                    });
-                ui.text_edit_singleline(&mut r.data_type);
-                ui.add_enabled(r.direction == 1, egui::Checkbox::without_text(&mut r.counter));
-                ui.text_edit_singleline(&mut r.symbolic);
-                ui.label(format!("{base}{}", r.symbolic.trim()));
-                ui.text_edit_singleline(&mut r.address);
-                ui.text_edit_singleline(&mut r.function_text);
-                if ui.button(i.tr("Delete")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
-        });
-    });
-    if let Some(k) = remove {
-        let r = e.plc.remove(k);
-        e.plc_deleted.extend(r.id);
-    }
-    if ui.button(i.tr("New")).clicked() {
-        // Defaults from the last row (PRE-013: copied from the selected row).
-        let like = e.plc.last().cloned().unwrap_or_default();
-        e.plc.push(PlcRow {
-            id: None,
-            direction: like.direction,
-            data_type: like.data_type,
-            counter: like.counter,
-            ..Default::default()
-        });
-    }
-}
-
-/// The documents and pages tab (PRE-014).
-pub fn documents_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, e: &mut PlanningEdit) {
-    ui.strong(i.tr("Documents"));
-    let mut remove = None;
-    egui::Grid::new("segment_docs")
-        .num_columns(3)
-        .show(ui, |ui| {
-            for (k, d) in e.documents.iter_mut().enumerate() {
-                ui.text_edit_singleline(&mut d.file);
-                ui.text_edit_singleline(&mut d.designation);
-                if ui.button(i.tr("Delete")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
-        });
-    if let Some(k) = remove {
-        e.documents.remove(k);
-    }
-    if ui.button(i.tr("New document")).clicked() {
-        e.documents.push(pl::Document_::default());
-    }
-    ui.separator();
-    ui.strong(i.tr("Pages"));
-    let Some(s) = state.session() else { return };
-    let pages = seized_core::page::pages(&s.doc, &state.page_structure);
-    for p in pages {
-        let mut on = e.pages.contains(&p.id());
-        let label = format!(
-            "{} {}",
-            p.full_name(&state.page_structure),
-            p.page_type().label()
-        );
-        if ui.checkbox(&mut on, label).changed() {
-            if on {
-                e.pages.push(p.id());
-            } else {
-                e.pages.retain(|x| *x != p.id());
-            }
-        }
-    }
-}
-
-/// The macro tab (PRE-015): macro, variant and placeholder values.
-pub fn macro_tab(ui: &mut egui::Ui, i: &I18n, e: &mut PlanningEdit) {
-    egui::Grid::new("segment_macro")
-        .num_columns(2)
-        .show(ui, |ui| {
-            let l = ui.label(i.tr("Macro"));
-            ui.text_edit_singleline(&mut e.macro_name).labelled_by(l.id);
-            ui.end_row();
-            let l = ui.label(i.tr("Variant"));
-            ui.text_edit_singleline(&mut e.variant).labelled_by(l.id);
-            ui.end_row();
-        });
-    ui.separator();
-    let mut remove = None;
-    egui::Grid::new("segment_values")
-        .striped(true)
-        .num_columns(4)
-        .show(ui, |ui| {
-            for h in ["Placeholder object", "Variable", "Value", ""] {
-                ui.strong(i.tr(h));
-            }
-            ui.end_row();
-            for (k, (p, v, x)) in e.values.iter_mut().enumerate() {
-                ui.text_edit_singleline(p);
-                ui.text_edit_singleline(v);
-                ui.text_edit_singleline(x);
-                if ui.button(i.tr("Delete")).clicked() {
-                    remove = Some(k);
-                }
-                ui.end_row();
-            }
-        });
-    if let Some(k) = remove {
-        e.values.remove(k);
-    }
-    if ui.button(i.tr("New value")).clicked() {
-        e.values.push(Default::default());
-    }
-}
-
-/// The function templates tab (PRE-016): the part's, read-only, then its own; Find.
-pub fn templates_tab(
-    state: &mut AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    id: ObjectId,
-    e: &mut PlanningEdit,
-) {
-    let lang = state.lang.clone();
-    let rows: Vec<(String, bool)> = state
-        .session()
-        .and_then(|s| {
-            let o = s.doc.get(id)?;
-            Some(
-                pl::templates(&s.doc, o)
-                    .into_iter()
-                    .map(|(t, from_part)| {
-                        (seized_core::function_template::label(t, &lang), from_part)
-                    })
-                    .collect(),
-            )
-        })
-        .unwrap_or_default();
-    let parts: Vec<String> = state
-        .session()
-        .and_then(|s| s.doc.get(id).map(|o| pl::parts(&s.doc, o)))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(n, v)| {
-            if v.is_empty() {
-                n
-            } else {
-                format!("{n} ({v})")
-            }
-        })
-        .collect();
-    ui.label(format!("{}: {}", i.tr("Parts"), parts.join(", ")));
-    for (label, from_part) in rows {
-        let suffix = if from_part {
-            i.tr("(from the part)").to_string()
-        } else {
-            String::new()
-        };
-        ui.label(format!("{label} {suffix}"));
-    }
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Part number"));
-        ui.text_edit_singleline(&mut e.find).labelled_by(l.id);
-        if ui.button(i.tr("Find")).clicked() {
-            let number = e.find.clone();
-            if let Err(err) = state.find_templates(id, &number) {
-                state.status = err;
-            }
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,6 +295,7 @@ mod tests {
     use crate::segment_nav_ui::NewSegment;
     use crate::state::Dialog;
     use seized_core::segments::{self as sg, Basic};
+    use seized_core::value::Value;
 
     #[test]
     fn planning_object_data_from_the_app() {
@@ -753,17 +347,11 @@ mod tests {
         let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
             panic!("the tab")
         };
-        d.data.plc.push(PlcRow {
-            direction: 1,
-            data_type: "BOOL".into(),
-            symbolic: "I1".into(),
-            ..Default::default()
-        });
-        d.data.pages = vec![p1, p2];
-        d.data
-            .values
-            .push(("Motor".into(), "P".into(), "11".into()));
-        s.apply_segment(&d).unwrap();
+        let (row, c) = pl::new_plc_row(d.draft.doc(), ma, None).unwrap();
+        d.draft.apply([c, pl::set_pages(ma, &[p1, p2])]);
+        let i1 = Value::Text("I1".into());
+        crate::segment_tabs_ui::set_plc(&mut d, row, pl::SYMBOLIC_COMPONENT_KEY, Some(i1));
+        s.apply_segment(&mut d).unwrap();
         let doc = &s.session().unwrap().doc;
         let rows = pl::plc_rows(doc, ma);
         assert_eq!(rows.len(), 1);
@@ -771,7 +359,7 @@ mod tests {
         let o = doc.get(ma).unwrap();
         let text = pl::pages_text(doc, o, &s.page_structure);
         assert_eq!(text.matches(", ").count(), 1, "{text}");
-        assert_eq!(pl::placeholder_values(o)["Motor"]["P"], "11");
+        assert_eq!(rows[0].text(pl::SYMBOLIC_KEY), "HK1HW2MA9I1", "automatic");
         // A part from the parts database below the structure segment.
         s.create_parts_database(&tmp.path().join("Parts")).unwrap();
         let db = s.parts.as_mut().unwrap();
@@ -803,7 +391,12 @@ mod tests {
             "its tab opens"
         );
         // Find on the pump: templates only.
-        s.find_templates(ma, "K.1").unwrap();
+        s.open_segment(ma);
+        let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
+            panic!("the tab")
+        };
+        crate::segment_tabs_ui::find_templates(&s, &mut d, "K.1", "").unwrap();
+        s.apply_segment(&mut d).unwrap();
         let doc = &s.session().unwrap().doc;
         let o = doc.get(ma).unwrap();
         assert!(pl::parts(doc, o).is_empty());

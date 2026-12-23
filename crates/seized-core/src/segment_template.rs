@@ -450,7 +450,7 @@ fn empty(v: Option<&Value>) -> bool {
     }
 }
 
-fn segment_template<'a>(doc: &'a Document, seg: &Object) -> Option<&'a Object> {
+pub fn segment_template<'a>(doc: &'a Document, seg: &Object) -> Option<&'a Object> {
     find_kind(doc, Kind::Segment, seg.text(SEGMENT_KEY))
 }
 
