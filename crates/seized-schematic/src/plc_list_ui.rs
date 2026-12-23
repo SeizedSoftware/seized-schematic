@@ -188,6 +188,7 @@ impl AppState {
         let c = self.completion();
         let doc = &s.doc;
         let langs = vec![self.lang.clone()];
+        let tracking = seized_core::plc_symbolic::Tracking::new(doc, &c, &opts);
         let export: Vec<lf::ExportRow<'_>> = rows
             .iter()
             .map(|r| {
@@ -197,9 +198,7 @@ impl AppState {
                 lf::ExportRow {
                     address: r.address.clone(),
                     symbolic: r.symbolic.clone(),
-                    determined: point
-                        .map(|o| seized_core::plc_symbolic::determined(doc, o, &c, &opts))
-                        .unwrap_or_default(),
+                    determined: point.map(|o| tracking.determined(o)).unwrap_or_default(),
                     group: r.group.clone(),
                     data_type: r.data_type.clone(),
                     // The text in each language, else the shown one (PLC-032).
