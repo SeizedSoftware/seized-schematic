@@ -233,6 +233,7 @@ mod tests {
             dir: v3(0.0, 0.0, -1.0),
             ctrl: false,
             alt: false,
+            shift: false,
             screen: egui::Pos2::ZERO,
         });
     }

@@ -11,6 +11,8 @@ use seized_geom::model3d::Quat;
 use seized_geom::primitives::{Placement, Primitive, ray_mesh};
 use seized_geom::view3d::{Mesh, Vec3, v3};
 
+use serde::{Deserialize, Serialize};
+
 use crate::command::Change;
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
@@ -35,6 +37,10 @@ pub const PLACEMENT_KEYS: [&str; 8] = [
     "harness_w3d.scale",
 ];
 pub const COLOR_KEY: &str = "harness_w3d.color";
+/// The size a handle or mounting point is drawn in, mm (HLIB-054).
+pub const MARKER_SIZE_KEY: &str = "harness_w3d.marker_size";
+/// What an annotation points at, an [`Anchor`] as JSON (HLIB-051).
+pub const ANCHOR_KEY: &str = "harness_w3d.anchor";
 /// The flags (HLIB-041, HLIB-045): selectable, highlightable, visible; on unless cleared.
 pub const SELECTABLE_KEY: &str = "harness_w3d.selectable";
 pub const HIGHLIGHTABLE_KEY: &str = "harness_w3d.highlightable";
@@ -178,7 +184,7 @@ pub fn add_aux(
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let part = crate::harness_part_logic::part_of(doc, parent).ok_or("No such part")?;
     crate::harness_part_logic::check_logic(doc, part, a)?;
-    if let Aux::Annotation { text } = a
+    if let Aux::Annotation { text, .. } = a
         && text.trim().is_empty()
     {
         return Err("An annotation needs a text".into());
@@ -220,6 +226,49 @@ pub fn pin_position(o: &Object) -> Vec3 {
             .unwrap_or(0.0)
     };
     v3(d(pn::X_KEY), d(pn::Y_KEY), d(pn::Z_KEY))
+}
+
+/// Pin `o` as the window draws it: a cube of its radius, a ribbon grouped pin as large as
+/// its ribbon, in the pin's colour (HLIB-050).
+pub fn pin_mesh(o: &Object) -> Mesh {
+    let d = |k: &str, default: f64| {
+        o.get(k)
+            .and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()))
+            .filter(|v| *v > 0.0)
+            .unwrap_or(default)
+    };
+    let half = match pn::kind(o) {
+        pn::PinKind::Single => {
+            let r = d(pn::RADIUS_KEY, PIN_SIZE / 2.0);
+            v3(r, r, r)
+        }
+        pn::PinKind::RibbonGrouped => v3(
+            d(pn::WIDTH_KEY, PIN_SIZE) / 2.0,
+            d(pn::LENGTH_KEY, PIN_SIZE) / 2.0,
+            d(pn::HEIGHT_KEY, PIN_SIZE) / 2.0,
+        ),
+        // The containers stand for all pins of the part: larger than one of them.
+        pn::PinKind::Grouped | pn::PinKind::Connection => v3(PIN_SIZE, PIN_SIZE, PIN_SIZE),
+    };
+    let color = crate::connection_data::rgba(o.text(pn::COLOR_KEY)).unwrap_or(PIN_COLOR);
+    let c = pin_position(o);
+    Mesh::cuboid(c - half, c + half, color)
+}
+
+/// A pin without a colour of its own is drawn in this one.
+pub const PIN_COLOR: [f32; 4] = [0.85, 0.7, 0.2, 1.0];
+
+/// The colour of logic object `o`: its own, else [`AUX_COLOR`].
+fn logic_color(o: &Object) -> [f32; 4] {
+    crate::connection_data::rgba(o.text(COLOR_KEY)).unwrap_or(AUX_COLOR)
+}
+
+/// The size factor of a handle or mounting point (HLIB-054), from its stored size.
+fn marker_scale(o: &Object) -> f64 {
+    o.get(MARKER_SIZE_KEY)
+        .and_then(Value::as_dec)
+        .filter(|v| *v > 0.0)
+        .map_or(1.0, |v| v / (2.0 * design::MARKER))
 }
 
 /// Auxiliary and logic objects are drawn in this colour; a leading path's tight bends in
@@ -351,7 +400,12 @@ fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
                 out.push((o.id, w.mesh(&m)));
             }
         } else if let Some(a) = aux(o) {
-            out.push((o.id, w.mesh(&a.mesh(AUX_COLOR))));
+            let drawn = a.mesh(logic_color(o));
+            let size = Placement {
+                scale: marker_scale(o),
+                ..Placement::default()
+            };
+            out.push((o.id, w.mesh(&size.mesh(&drawn))));
         } else if let Some(m) = crate::harness_window_exchange::placed_mesh(doc, o, color) {
             out.push((o.id, m));
         } else if let Some(i) = lg::inserted(o).filter(|i| i.graphical)
@@ -368,14 +422,11 @@ fn meshes_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
             out.extend(drawn.iter().map(|m| (o.id, w.mesh(m))));
         }
     }
-    for pin in pn::pins(doc, part) {
-        let c = pin_position(pin);
-        let h = PIN_SIZE / 2.0;
-        out.push((
-            pin.id,
-            Mesh::cuboid(c - v3(h, h, h), c + v3(h, h, h), [0.85, 0.7, 0.2, 1.0]),
-        ));
-    }
+    out.extend(
+        pn::pins(doc, part)
+            .into_iter()
+            .map(|pin| (pin.id, pin_mesh(pin))),
+    );
     out
 }
 
@@ -402,10 +453,34 @@ pub fn key_points(doc: &Document, part: ObjectId) -> Vec<Vec3> {
             out.extend(design::key_points(&w.mesh(&p.mesh([1.0; 4]))));
         } else if let Some(a) = aux(o) {
             out.extend(a.key_points().into_iter().map(|k| w.apply(k)));
+        } else {
+            out.extend(item_points(doc, o));
         }
     }
     out.extend(pn::pins(doc, part).into_iter().map(pin_position));
     out
+}
+
+/// Where the handles, mounting points and pins of inserted item `o` lie in the window it was
+/// inserted into (HLIB-054: a handle aligns with the handles of other parts); its main handle
+/// is the insert itself. Empty for any other object.
+pub fn item_points(doc: &Document, o: &Object) -> Vec<Vec3> {
+    let Some(item) = crate::harness_part_logic::inserted(o)
+        .filter(|i| i.graphical)
+        .and_then(|i| crate::parts::find(doc, &i.number, &i.variant))
+    else {
+        return Vec::new();
+    };
+    let w = world(doc, o);
+    let (origin, _) = crate::harness_part_logic::main_handle(doc, item.id);
+    let own = objects(doc, item.id)
+        .into_iter()
+        .filter(|p| matches!(aux(p), Some(Aux::Handle | Aux::MountingPoint)))
+        .map(|p| world(doc, p).t)
+        .chain(pn::pins(doc, item.id).into_iter().map(pin_position));
+    std::iter::once(w.t)
+        .chain(own.map(|p| w.apply(p - origin)))
+        .collect()
 }
 
 /// The planes the Plane aid offers (HLIB-043): the auxiliary planes, grids and radial grids.
@@ -427,11 +502,140 @@ pub fn planes(doc: &Document, part: ObjectId) -> Vec<(ObjectId, Constraint)> {
         .collect()
 }
 
-fn set_pin_position(id: ObjectId, p: Vec3) -> Vec<Change> {
+/// The changes putting pin `id` at `p`.
+pub fn set_pin_position(id: ObjectId, p: Vec3) -> Vec<Change> {
     [(pn::X_KEY, p.x), (pn::Y_KEY, p.y), (pn::Z_KEY, p.z)]
         .into_iter()
         .map(|(k, v)| Change::set(id, k, Value::Dec(v)))
         .collect()
+}
+
+/// Objects `ids` moved together by world motion `m` (HLIB-041: the mouse handles). An object
+/// inside a group that is moved too goes with its group.
+pub fn move_all(doc: &Document, ids: &[ObjectId], m: &Placement) -> Vec<Change> {
+    ids.iter()
+        .filter_map(|id| doc.get(*id))
+        .filter(|o| !held_by(doc, o, ids))
+        .filter(|o| o.class == CLASS || o.class == pn::PIN_CLASS)
+        .flat_map(|o| transform(doc, o, m))
+        .collect()
+}
+
+/// Whether a group above `o` is one of `ids`.
+fn held_by(doc: &Document, o: &Object, ids: &[ObjectId]) -> bool {
+    std::iter::successors(o.parent.and_then(|p| doc.get(p)), |p| {
+        p.parent.and_then(|q| doc.get(q))
+    })
+    .any(|p| ids.contains(&p.id))
+}
+
+/// The frame objects `ids` are moved and turned in (HLIB-041): about the first object's
+/// origin; its axes with `local`, or those of a coordinate system selected with the objects,
+/// else the window's.
+pub fn frame(doc: &Document, ids: &[ObjectId], local: bool) -> Option<Placement> {
+    let objects: Vec<&Object> = ids.iter().filter_map(|id| doc.get(*id)).collect();
+    let system = objects
+        .iter()
+        .find(|o| matches!(aux(o), Some(Aux::CoordinateSystem { .. })));
+    let first = system
+        .filter(|_| local)
+        .or_else(|| objects.iter().find(|o| system.is_none_or(|s| s.id != o.id)))
+        .or(system)?;
+    let at = if first.class == pn::PIN_CLASS {
+        Placement {
+            t: pin_position(first),
+            ..Placement::default()
+        }
+    } else {
+        world(doc, first)
+    };
+    Some(Placement {
+        t: at.t,
+        q: if local { at.q } else { Quat::IDENTITY },
+        scale: 1.0,
+    })
+}
+
+/// The turn by `degrees` about `axis` through `pivot`, as a world motion.
+pub fn turn(pivot: Vec3, axis: Vec3, degrees: f64) -> Placement {
+    let q = Quat::axis_angle(axis, degrees);
+    Placement {
+        t: pivot - q.rotate(pivot),
+        q,
+        scale: 1.0,
+    }
+}
+
+/// Control point `k` of leading path `o` moved by `d` in window coordinates (HLIB-052).
+pub fn move_control_point(doc: &Document, o: &Object, k: usize, d: Vec3) -> Result<Change, String> {
+    let Some(Aux::LeadingPath {
+        mut points,
+        diameter,
+        min_radius,
+        max_bundle,
+        min_bundle,
+    }) = aux(o)
+    else {
+        return Err("Choose a leading path".into());
+    };
+    let w = world(doc, o);
+    let p = points.get_mut(k).ok_or("No such control point")?;
+    *p = w.inverse().apply(w.apply(*p) + d);
+    let a = Aux::LeadingPath {
+        points,
+        diameter,
+        min_radius,
+        max_bundle,
+        min_bundle,
+    };
+    Ok(set_aux(o.id, &a))
+}
+
+/// The change storing auxiliary or logic object `a` on `id`.
+pub fn set_aux(id: ObjectId, a: &Aux) -> Change {
+    let json = serde_json::to_string(a).expect("an auxiliary object serializes");
+    Change::set(id, AUX_KEY, Value::Text(json))
+}
+
+/// What an annotation points at (HLIB-051): a point of a window object or pin, in that
+/// object's own coordinates, so the line follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Anchor {
+    pub object: ObjectId,
+    pub at: Vec3,
+}
+
+/// The anchor on object `id` at window point `p`.
+pub fn anchor_on(doc: &Document, id: ObjectId, p: Vec3) -> Option<Anchor> {
+    let o = doc.get(id)?;
+    let at = if o.class == pn::PIN_CLASS {
+        p - pin_position(o)
+    } else {
+        world(doc, o).inverse().apply(p)
+    };
+    Some(Anchor { object: id, at })
+}
+
+/// Where annotation `o`'s connecting line ends, in window coordinates; none for a free one
+/// or when what it pointed at is gone.
+pub fn anchor(doc: &Document, o: &Object) -> Option<Vec3> {
+    let a: Anchor = json(o, ANCHOR_KEY)?;
+    let target = doc.get(a.object)?;
+    Some(if target.class == pn::PIN_CLASS {
+        pin_position(target) + a.at
+    } else {
+        world(doc, target).apply(a.at)
+    })
+}
+
+/// The change anchoring annotation `id`, or freeing it.
+pub fn set_anchor(id: ObjectId, a: Option<Anchor>) -> Change {
+    Change::SetProp {
+        id,
+        key: ANCHOR_KEY.into(),
+        slot: 0,
+        value: a.map(|a| Value::Text(serde_json::to_string(&a).expect("an anchor serializes"))),
+    }
 }
 
 /// Object `o` moved by world motion `m` (HLIB-044's alignments): a window object keeps its
@@ -515,16 +719,6 @@ pub fn pattern(doc: &Document, sel: &[ObjectId], pat: &Pattern) -> Result<Vec<Ch
     Ok(out)
 }
 
-/// Move (HLIB-041) object `o` by `d`, globally or along its own axes.
-pub fn move_by(o: &Object, d: Vec3, local: bool) -> Vec<Change> {
-    set_placement(o.id, &placement(o).moved(d, local))
-}
-
-/// Rotate (HLIB-041) object `o` by `degrees` about `axis`, globally or locally.
-pub fn rotate_by(o: &Object, axis: Vec3, degrees: f64, local: bool) -> Vec<Change> {
-    set_placement(o.id, &placement(o).rotated(axis, degrees, local))
-}
-
 /// Scale (HLIB-041): uniform, positive.
 pub fn scale_by(o: &Object, factor: f64) -> Result<Vec<Change>, String> {
     if factor <= 0.0 {
@@ -540,6 +734,25 @@ pub fn scale_by(o: &Object, factor: f64) -> Result<Vec<Change>, String> {
     ))
 }
 
+/// `ids` and all that shares their outermost groups: what the object selection dialog lists
+/// for a place in the view (HLIB-041), hidden parts included.
+pub fn with_members(doc: &Document, part: ObjectId, ids: &[ObjectId]) -> Vec<ObjectId> {
+    let top = |id: ObjectId| {
+        std::iter::successors(doc.get(id), |o| o.parent.and_then(|p| doc.get(p)))
+            .take_while(|o| o.id != part)
+            .last()
+            .map(|o| o.id)
+    };
+    let tops: Vec<Option<ObjectId>> = ids.iter().map(|id| top(*id)).collect();
+    let mut out = ids.to_vec();
+    for o in objects(doc, part) {
+        if !out.contains(&o.id) && tops.contains(&top(o.id)) {
+            out.push(o.id);
+        }
+    }
+    out
+}
+
 /// Group (HLIB-041): a new group under the part takes `members`, which keep where they are.
 pub fn group(
     doc: &Document,
@@ -547,8 +760,8 @@ pub fn group(
     members: &[ObjectId],
     name: &str,
 ) -> Result<(ObjectId, Vec<Change>), String> {
-    if members.is_empty() {
-        return Err("Select the objects to group".into());
+    if members.len() < 2 {
+        return Err("A group needs at least two objects".into());
     }
     let mut g = Object::new(CLASS);
     g.parent = Some(part);
@@ -656,9 +869,11 @@ mod tests {
         )
         .unwrap();
         apply_raw(&mut doc, cs);
-        let cs = rotate_by(doc.get(a).unwrap(), v3(0.0, 0.0, 1.0), 90.0, false);
-        apply_raw(&mut doc, cs);
-        let cs = move_by(doc.get(a).unwrap(), v3(10.0, 0.0, 0.0), true);
+        let by = |t: Vec3| Placement {
+            t,
+            ..Placement::default()
+        };
+        let cs = move_all(&doc, &[a], &by(v3(0.0, 10.0, 0.0)));
         apply_raw(&mut doc, cs);
         assert!((placement(doc.get(a).unwrap()).t - v3(0.0, 10.0, 0.0)).length() < 1e-9);
         assert!(scale_by(doc.get(b).unwrap(), 0.0).is_err());
@@ -667,9 +882,13 @@ mod tests {
         // Grouped and moved together; ungrouped, each keeps its place and scale.
         let (g, cs) = group(&doc, part, &[a, b], "G").unwrap();
         apply_raw(&mut doc, cs);
-        let cs = move_by(doc.get(g).unwrap(), v3(0.0, 0.0, 5.0), false);
+        let cs = move_all(&doc, &[g], &by(v3(0.0, 0.0, 5.0)));
         apply_raw(&mut doc, cs);
         assert!((world(&doc, doc.get(a).unwrap()).t - v3(0.0, 10.0, 5.0)).length() < 1e-9);
+        // The object selection dialog lists a member with its group.
+        let listed = with_members(&doc, part, &[a]);
+        assert_eq!(listed[0], a);
+        assert!(listed.contains(&b) && listed.contains(&g));
         let cs = ungroup(&doc, g).unwrap();
         apply_raw(&mut doc, cs);
         assert!(doc.get(g).is_none());
@@ -765,7 +984,14 @@ mod tests {
                 .any(|p| (pin_position(p) - v3(24.0, 3.0, 0.0)).length() < 1e-9)
         );
         // A grouped body patterned copies its members; annotations are not aligned.
-        let (g, cs) = group(&doc, part, &[b], "G").unwrap();
+        assert!(group(&doc, part, &[b], "G").is_err());
+        let mates: Vec<ObjectId> = objects(&doc, part)
+            .iter()
+            .filter(|o| o.id != b && o.parent == Some(part))
+            .map(|o| o.id)
+            .take(1)
+            .collect();
+        let (g, cs) = group(&doc, part, &[b, mates[0]], "G").unwrap();
         apply_raw(&mut doc, cs);
         let before = objects(&doc, part).len();
         let cs = pattern(
@@ -778,12 +1004,13 @@ mod tests {
         )
         .unwrap();
         apply_raw(&mut doc, cs);
-        assert_eq!(objects(&doc, part).len(), before + 2);
+        assert_eq!(objects(&doc, part).len(), before + 3);
         let (note, cs) = add_aux(
             &doc,
             part,
             &Aux::Annotation {
                 text: "Note".into(),
+                font: design::Font::default(),
             },
             &Placement::default(),
             "Note",
@@ -795,11 +1022,134 @@ mod tests {
             add_aux(
                 &doc,
                 part,
-                &Aux::Annotation { text: " ".into() },
+                &Aux::Annotation {
+                    text: " ".into(),
+                    font: Default::default()
+                },
                 &Placement::default(),
                 "N"
             )
             .is_err()
         );
+    }
+
+    fn at(x: f64, y: f64, z: f64) -> Placement {
+        Placement {
+            t: v3(x, y, z),
+            ..Placement::default()
+        }
+    }
+
+    #[test]
+    fn world_motions_move_members_of_turned_groups_and_the_objects_together() {
+        let (mut doc, part, _) = part_with_pin();
+        let cube = Primitive::Cuboid {
+            dx: 2.0,
+            dy: 2.0,
+            dz: 2.0,
+        };
+        let add = |doc: &mut Document, x: f64| {
+            let (id, cs) = add_primitive(part, &cube, &at(x, 0.0, 0.0), "Cube").unwrap();
+            apply_raw(doc, cs);
+            id
+        };
+        let (a, b) = (add(&mut doc, 0.0), add(&mut doc, 10.0));
+        let (g, cs) = group(&doc, part, &[a, b], "G").unwrap();
+        apply_raw(&mut doc, cs);
+        let cs = move_all(
+            &doc,
+            &[g],
+            &turn(v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), 90.0),
+        );
+        apply_raw(&mut doc, cs);
+        let here = |doc: &Document, id| world(doc, doc.get(id).unwrap()).t;
+        let was = here(&doc, b);
+        assert!((was - v3(0.0, 10.0, 0.0)).length() < 1e-9, "{was:?}");
+        // A member moves along the window's X although its group is turned; selected with
+        // its group it moves once.
+        let cs = move_all(&doc, &[b], &at(5.0, 0.0, 0.0));
+        apply_raw(&mut doc, cs);
+        assert!((here(&doc, b) - v3(5.0, 10.0, 0.0)).length() < 1e-9);
+        let cs = move_all(&doc, &[g, b], &at(1.0, 0.0, 0.0));
+        apply_raw(&mut doc, cs);
+        assert!((here(&doc, b) - v3(6.0, 10.0, 0.0)).length() < 1e-9);
+        // HLIB-041: the axes are the window's, the object's own, or those of a coordinate
+        // system selected with the objects.
+        let x = v3(1.0, 0.0, 0.0);
+        let f = frame(&doc, &[b], false).unwrap();
+        assert!((f.q.rotate(x) - x).length() < 1e-9 && (f.t - here(&doc, b)).length() < 1e-9);
+        let f = frame(&doc, &[b], true).unwrap();
+        assert!((f.q.rotate(x) - v3(0.0, 1.0, 0.0)).length() < 1e-9);
+        let system = Placement {
+            q: Quat::axis_angle(v3(0.0, 1.0, 0.0), 90.0),
+            ..at(3.0, 0.0, 0.0)
+        };
+        let (cs_id, cs) = add_aux(
+            &doc,
+            part,
+            &Aux::CoordinateSystem { size: 5.0 },
+            &system,
+            "CS",
+        )
+        .unwrap();
+        apply_raw(&mut doc, cs);
+        let f = frame(&doc, &[b, cs_id], true).unwrap();
+        assert!(
+            (f.q.rotate(x) - v3(0.0, 0.0, -1.0)).length() < 1e-9,
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn an_annotation_follows_what_it_is_anchored_to_and_a_control_point_moves_alone() {
+        let (mut doc, part, _) = part_with_pin();
+        let (body, cs) = add_primitive(
+            part,
+            &Primitive::Sphere { r: 2.0 },
+            &at(1.0, 0.0, 0.0),
+            "Ball",
+        )
+        .unwrap();
+        apply_raw(&mut doc, cs);
+        let note = Aux::Annotation {
+            text: "Here".into(),
+            font: design::Font::default(),
+        };
+        let (n, cs) = add_aux(&doc, part, &note, &at(20.0, 0.0, 0.0), "Here").unwrap();
+        apply_raw(&mut doc, cs);
+        assert!(anchor(&doc, doc.get(n).unwrap()).is_none());
+        let a = anchor_on(&doc, body, v3(3.0, 0.0, 0.0)).unwrap();
+        apply_raw(&mut doc, vec![set_anchor(n, Some(a))]);
+        let cs = move_all(&doc, &[body], &at(0.0, 5.0, 0.0));
+        apply_raw(&mut doc, cs);
+        let p = anchor(&doc, doc.get(n).unwrap()).unwrap();
+        assert!((p - v3(3.0, 5.0, 0.0)).length() < 1e-9);
+        apply_raw(&mut doc, vec![Change::Remove(body)]);
+        assert!(anchor(&doc, doc.get(n).unwrap()).is_none());
+        // HLIB-052: one control point of a path moved.
+        let leading = crate::harness_library::ItemType::LeadingPart;
+        let c = Change::set(
+            part,
+            crate::harness_library::TYPE_KEY,
+            Value::Text(leading.key().into()),
+        );
+        apply_raw(&mut doc, vec![c]);
+        let path = Aux::LeadingPath {
+            points: vec![v3(0.0, 0.0, 0.0), v3(10.0, 0.0, 0.0), v3(20.0, 0.0, 0.0)],
+            diameter: 1.0,
+            min_radius: 0.0,
+            max_bundle: 0.0,
+            min_bundle: 0.0,
+        };
+        let (id, cs) = add_aux(&doc, part, &path, &at(0.0, 0.0, 7.0), "LP1").unwrap();
+        apply_raw(&mut doc, cs);
+        let c = move_control_point(&doc, doc.get(id).unwrap(), 1, v3(0.0, 4.0, 0.0)).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        let Some(Aux::LeadingPath { points, .. }) = aux(doc.get(id).unwrap()) else {
+            panic!("a path")
+        };
+        assert_eq!(points[1], v3(10.0, 4.0, 0.0));
+        assert_eq!(points[2], v3(20.0, 0.0, 0.0));
+        assert!(move_control_point(&doc, doc.get(id).unwrap(), 9, v3(0.0, 0.0, 0.0)).is_err());
     }
 }

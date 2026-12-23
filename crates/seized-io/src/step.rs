@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use seized_geom::model3d::{Model, Rigid};
 
+pub use structure::Node;
 use structure::{File, strings};
 
 /// The import settings (P3D-048), project settings in the application.
@@ -57,6 +58,8 @@ pub struct Item {
     pub name: String,
     pub model: Model,
     pub placement: Rigid,
+    /// The node of [`Imported::nodes`] it belongs to.
+    pub node: Option<usize>,
 }
 
 /// What an import gives: its items, and whether the file was an assembly (P3D-048: then
@@ -65,6 +68,8 @@ pub struct Item {
 pub struct Imported {
     pub items: Vec<Item>,
     pub assembly: bool,
+    /// The product structure: assemblies and parts, a parent before its children.
+    pub nodes: Vec<Node>,
     /// The faces left out because they could not be read, each with the reason.
     pub missing: Vec<String>,
 }
@@ -131,7 +136,11 @@ pub fn import_with(
     if solids.is_empty() {
         return Err("The STEP file has no solid or surface model".into());
     }
-    let (placements, assembly) = file.placements(&mut solids)?;
+    let structure::Placements {
+        of: placements,
+        nodes,
+        assembly,
+    } = file.placements(&mut solids)?;
     let mut shapes = shape::Shapes::new(&file);
     let models = shapes.models(&solids, tolerance_share(settings.detail), progress)?;
     let mut items = Vec::new();
@@ -140,11 +149,12 @@ pub fn import_with(
         if model.triangles.is_empty() {
             continue;
         }
-        for placement in placements.get(&solid.id).into_iter().flatten() {
+        for (placement, node) in placements.get(&solid.id).into_iter().flatten() {
             items.push(Item {
                 name: solid.name.clone(),
                 model: model.clone(),
                 placement: *placement,
+                node: *node,
             });
         }
     }
@@ -165,11 +175,13 @@ pub fn import_with(
             name,
             model: merged,
             placement: Rigid::IDENTITY,
+            node: None,
         }];
     }
     Ok(Imported {
         items,
         assembly,
+        nodes,
         missing: shapes.missing,
     })
 }

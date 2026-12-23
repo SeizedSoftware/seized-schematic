@@ -494,28 +494,64 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
     Ok(file)
 }
 
-/// STEP through ADR-0120's import, as a tree: the file node, then one part per solid (the
-/// bodies stay apart, as ADR-0161's round trip needs), and the faces that could not be read.
+/// STEP through ADR-0120's import, as a tree (HLIB-055): the file node, the assemblies and
+/// parts of its product structure with their custom properties, and one part per solid (the
+/// bodies stay apart, as ADR-0161's round trip needs); and the faces that could not be read.
 pub fn read_step(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
     let settings = crate::step::Settings {
         separate: true,
         ..crate::step::Settings::default()
     };
     let imp = crate::step::import(text, &settings)?;
-    let children = imp
-        .items
-        .into_iter()
-        .map(|it| {
-            let mesh = it.model.to_mesh(&it.placement, [1.0; 4]);
-            ModelNode {
-                name: it.name,
-                positions: mesh.positions,
-                triangles: mesh.triangles,
-                ..ModelNode::default()
+    let mut bodies: Vec<Vec<ModelNode>> = vec![Vec::new(); imp.nodes.len()];
+    let mut loose = Vec::new();
+    for it in imp.items {
+        let mesh = it.model.to_mesh(&it.placement, [1.0; 4]);
+        let body = ModelNode {
+            name: it.name,
+            positions: mesh.positions,
+            triangles: mesh.triangles,
+            ..ModelNode::default()
+        };
+        match it.node {
+            Some(n) => bodies[n].push(body),
+            None => loose.push(body),
+        }
+    }
+    // Children come after their parents, so each node is whole when it joins its parent.
+    let mut below: Vec<Vec<ModelNode>> = vec![Vec::new(); imp.nodes.len()];
+    let mut top = Vec::new();
+    for (k, n) in imp.nodes.into_iter().enumerate().rev() {
+        let mut inner = std::mem::take(&mut bodies[k]);
+        below[k].reverse();
+        inner.append(&mut below[k]);
+        let node = match inner.len() {
+            // A product none of whose geometry could be read.
+            0 => continue,
+            // A part of one body is that body, by the product's name.
+            1 if inner[0].is_part() => {
+                let mut body = inner.remove(0);
+                if !n.name.is_empty() && imp.assembly {
+                    body.name = n.name;
+                }
+                body.props = n.props;
+                body
             }
-        })
-        .collect();
-    Ok((file_node(name, children), imp.missing))
+            _ => ModelNode {
+                name: n.name,
+                props: n.props,
+                children: inner,
+                ..ModelNode::default()
+            },
+        };
+        match n.parent {
+            Some(p) => below[p].push(node),
+            None => top.push(node),
+        }
+    }
+    top.reverse();
+    top.extend(loose);
+    Ok((file_node(name, top), imp.missing))
 }
 
 /// Reads a 3D model file by its extension (HLIB-055, HPRJ-042): its tree, and the faces of a
@@ -699,6 +735,47 @@ mod tests {
             .is_err()
         );
         assert!(write(&tmp.path().join("box.stl"), "Box", &[], Default::default()).is_err());
+    }
+
+    #[test]
+    fn a_step_assembly_keeps_its_structure_and_custom_properties() {
+        let text = include_str!("../tests/data/step/assembly.step");
+        // A custom property of the first part, as CAD systems write one.
+        let part = text
+            .lines()
+            .rfind(|l| l.contains("PRODUCT_DEFINITION('"))
+            .and_then(|l| l.split('=').next())
+            .unwrap()
+            .trim();
+        let added = format!(
+            "#900001=PROPERTY_DEFINITION('user defined attribute','',{part});\n\
+             #900002=DESCRIPTIVE_REPRESENTATION_ITEM('Material','PA66');\n\
+             #900003=REPRESENTATION('',(#900002),$);\n\
+             #900004=PROPERTY_DEFINITION_REPRESENTATION(#900001,#900003);\nENDSEC;\nEND-ISO"
+        );
+        let text = text.replacen("ENDSEC;\nEND-ISO", &added, 1);
+        let (file, missing) = read_step("asm", &text).unwrap();
+        assert!(missing.is_empty(), "{missing:?}");
+        fn list(n: &ModelNode, depth: usize, out: &mut Vec<(usize, String, usize)>) {
+            out.push((depth, n.name.clone(), n.props.len()));
+            for c in &n.children {
+                list(c, depth + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        list(&file, 0, &mut out);
+        let row = |d: usize, n: &str, p: usize| (d, n.to_string(), p);
+        assert_eq!(
+            out,
+            [
+                row(0, "asm", 0),
+                row(1, "Rail assembly", 0),
+                row(2, "Pin", 1),
+                row(2, "Pin", 1)
+            ]
+        );
+        let pin = &file.children[0].children[0];
+        assert_eq!(pin.props, [("Material".to_string(), "PA66".to_string())]);
     }
 
     #[test]

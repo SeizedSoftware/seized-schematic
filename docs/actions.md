@@ -4284,7 +4284,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `master.function_definitions`
 
-Function definitions: Browse the function definitions delivered with Seized Schematic
+Function definitions: Browse the function definitions and add your own
 
 Channels: menus, command line, scripts, ribbon customization.
 

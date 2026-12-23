@@ -550,7 +550,7 @@ pub fn legacy_templates<'a>(doc: &'a Document, s: &terminal::Strip) -> Vec<&'a O
 pub fn template_fits_terminal(t: &Object, o: &Object) -> bool {
     let level = t.get(ft::LEVEL_KEY).and_then(Value::as_int).unwrap_or(0);
     let named = t.text(TEMPLATE_DESIGNATION_KEY);
-    t.text(ft::DEFINITION_KEY) == o.text(function::DEFINITION_KEY)
+    crate::own_definitions::same(t.text(ft::DEFINITION_KEY), o.text(function::DEFINITION_KEY))
         && level == terminal::level(o)
         && (named.is_empty() || named == terminal::designation(o))
 }
@@ -722,7 +722,10 @@ pub fn designations_from_definition(
             let level = terminal::level(t);
             let pick = (0..templates.len()).find(|k| {
                 !used[*k]
-                    && templates[*k].text(ft::DEFINITION_KEY) == t.text(function::DEFINITION_KEY)
+                    && crate::own_definitions::same(
+                        templates[*k].text(ft::DEFINITION_KEY),
+                        t.text(function::DEFINITION_KEY),
+                    )
                     && templates[*k]
                         .get(ft::LEVEL_KEY)
                         .and_then(Value::as_int)
