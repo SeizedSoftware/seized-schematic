@@ -467,6 +467,9 @@ pub const COLOR_KEY: &str = "color_for_pandi_diagram_compatibility";
 /// PRE-042: components and placements linked to a coloured segment are drawn in its colour.
 pub const COLOR_SETTING: &str = "project.pandi.color_with_segment";
 
+/// PRE-042: components without a segment take the colour of the piping they lie in.
+pub const PIPING_COLOR_SETTING: &str = "project.pandi.color_in_pipings";
+
 /// A segment's layer for colour and visibility (catalog property, a layer number).
 pub const LAYER_COLOR_KEY: &str = "layer_for_color_and_visibility";
 
@@ -486,6 +489,8 @@ pub enum Look {
 pub fn segment_look(doc: &Document, layers: &crate::layers::Layers, o: &Object) -> Option<Look> {
     let seg = if is(o) {
         segment_of(o)
+    } else if crate::piping::is(o) {
+        ObjectId::parse(o.text(crate::piping::PLANNING_OBJECT_KEY))
     } else {
         crate::planning::linked_segment(o)
     }?;
@@ -507,6 +512,65 @@ pub fn segment_look(doc: &Document, layers: &crate::layers::Layers, o: &Object) 
         }
     }
     None
+}
+
+/// The looks of a P&I page (PRE-042, PRE-055): of what is linked to segments, of the pipings,
+/// and of the components in them.
+#[derive(Debug, Clone, Default)]
+pub struct Looks {
+    /// By connection: the look of the piping planning object its piping belongs to.
+    pipings: std::collections::BTreeMap<ObjectId, Look>,
+    /// By function without a look of its own: that of a piping it lies in.
+    components: std::collections::BTreeMap<ObjectId, Look>,
+}
+
+impl Looks {
+    /// The looks the pipings of `doc` have and give. A switched-off layer hides the
+    /// components in a piping, a container it leads to as well; with `color_components` they
+    /// take its colour.
+    pub fn of(doc: &Document, layers: &crate::layers::Layers, color_components: bool) -> Looks {
+        use crate::piping;
+        let mut out = Looks::default();
+        for c in crate::connection::connections(doc) {
+            let look = ObjectId::parse(c.0.text(piping::PDP_KEY))
+                .and_then(|id| doc.get(id))
+                .and_then(|p| segment_look(doc, layers, p));
+            let Some(look) = look else { continue };
+            out.pipings.insert(c.0.id, look);
+            if look != Look::Hidden && !color_components {
+                continue;
+            }
+            for f in [c.source(), c.target()]
+                .into_iter()
+                .flatten()
+                .filter_map(|e| doc.get(e.function))
+            {
+                out.components.entry(f.id).or_insert(look);
+                if let Some(container) = piping::container_of(doc, f) {
+                    out.components.entry(container.id).or_insert(look);
+                }
+            }
+        }
+        out
+    }
+
+    /// The colour of connection `c`'s lines; a hidden piping keeps its lines.
+    pub fn line(&self, c: ObjectId) -> Option<u8> {
+        match self.pipings.get(&c) {
+            Some(Look::Color(c)) => Some(*c),
+            _ => None,
+        }
+    }
+
+    /// The look of `o`: its segment's, else that of the piping it lies in.
+    pub fn component(
+        &self,
+        doc: &Document,
+        layers: &crate::layers::Layers,
+        o: &Object,
+    ) -> Option<Look> {
+        segment_look(doc, layers, o).or_else(|| self.components.get(&o.id).copied())
+    }
 }
 
 /// What placement `o` shows as its designation (PRE-045): inside the box of a superior

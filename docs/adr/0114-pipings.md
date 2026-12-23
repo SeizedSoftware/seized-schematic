@@ -59,6 +59,29 @@ What exists:
   or an analog or digital sensor must be in the pair cross-reference representation (FLU-024); check 19004 reports
   it otherwise.
 
+## Pipings as drawn and edited (T14.22; PRE-042, PRE-046 to PRE-052, PRE-058, 2026-12-23)
+
+* **Direction is the connection's own source and target.** With the setting "Piping-oriented connection logic" on, a
+  connection update turns every connection of a piping into its flow direction; off, the general rule by device tags
+  holds. The settings that need it (arrows and their symbol, side and distance) are locked while it is off, and
+  switching it offers to regenerate the connections. What decides the flow: pumps, then the piping planning object's
+  planned source and target, then the exchange flag of the definition point, then the graphically first point.
+* **A junction starts a connection of its own.** The piping's straight course passes a junction; its branch is a
+  separate connection, so that substance, arrows and diameters can differ. "Separate substance" keeps the data of
+  the trunk off the branch.
+* **Containers are derived.** This replaces "moving the container later does not silently reassign it" above: every
+  page step links each flange to the smallest container it lies in. A container is a symbol or a box of any size
+  (PRE-052).
+* **Arrows, gaps and interruptions are special-library symbols on lines** when placed by hand, and computed at drawing
+  time when automatic; a computed one is never stored. An arrow placed on a line replaces the automatic one there,
+  also one without a graphic. Arrows closer than the minimum distance go, at angles and junctions first; those at
+  the ends stay.
+* **Crossing lines** get an automatic gap by EN ISO 10628-1: the vertical of two equal ones, else the thinner one.
+* **A planned diameter is a length**, a connection's cross-section a text with a unit. Handing it over writes the
+  value in millimetres with that unit. The unit setting is for diameters typed at a definition point.
+* **Route editing** offers the lines next to the piping only, so that a piping stays in one piece; Shift goes on past
+  a component.
+
 ## Alternatives considered
 
 * *Pipings as nets:* nets stop at every function that is not net-connecting; pipings pass components by their

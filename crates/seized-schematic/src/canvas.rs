@@ -11,8 +11,9 @@ pub struct Scene<'a> {
     pub content: &'a seized_io::scene::PageContent,
     /// The active command's rubber band.
     pub overlay: &'a [seized_geom::Shape],
-    /// The tracked potential's or signal's lines on the page, and their colour (CON-050).
-    pub tracked: (&'a [seized_geom::Shape], Color32),
+    /// The tracked potential's or signal's lines on the page, in their colour (CON-050); a
+    /// piping whose route is edited, with the lines it may take in (PRE-047).
+    pub tracked: &'a [(Vec<seized_geom::Shape>, Color32)],
     pub selected: &'a indexmap::IndexSet<seized_core::object::ObjectId>,
     /// What an agent just changed, drawn in the link colour (MCP-002).
     pub agent_marked: &'a [seized_core::object::ObjectId],
@@ -687,8 +688,11 @@ impl CanvasView {
             );
         }
         // CON-050: the tracked potential or signal, solid and wide in its kind's colour.
-        let (tracked, color) = scene.tracked;
-        for shape in tracked {
+        for (shape, color) in scene
+            .tracked
+            .iter()
+            .flat_map(|(shapes, color)| shapes.iter().map(move |s| (s, *color)))
+        {
             for line in shape.flatten(f64::from(0.3 / self.zoom)) {
                 let pts: Vec<Pos2> = line
                     .iter()

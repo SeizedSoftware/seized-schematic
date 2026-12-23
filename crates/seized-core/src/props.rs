@@ -3913,6 +3913,16 @@ impl PropertyRegistry {
                 self.define(crate::net::CLASS, Self::writable(d));
             }
         }
+        // PRE-046, PRE-055: a piping definition point gives its piping the cross-section or
+        // diameter and the graphic of its lines.
+        for key in crate::connection_data::FORMAT.into_iter().chain([
+            crate::connection_data::CROSS_SECTION_KEY,
+            crate::connection_data::CROSS_SECTION_UNIT_KEY,
+        ]) {
+            if let Some(d) = self.get(c::CLASS, key).cloned() {
+                self.define(crate::piping::CLASS, Self::writable(d));
+            }
+        }
         // EDT-048: block properties and their formats on the connection objects, as on
         // functions.
         for key in [
@@ -6103,10 +6113,27 @@ impl PropertyRegistry {
                         .category("Piping definition"),
                 );
                 r.define(
-                    c::CLASS,
+                    crate::connection_symbol::CLASS,
                     PropertyDef::new(pp::SEPARATE_KEY, "Separate substance at junction", Bool)
                         .category("Piping definition"),
                 );
+                r.define(
+                    pp::CLASS,
+                    PropertyDef::new(pp::EXCHANGE_KEY, "Exchange source and target", Bool)
+                        .category("Piping definition"),
+                );
+                for (key, kind) in [
+                    (pp::TRANSFERRED_KEY, Text),
+                    (pp::SIZE_KEY, Text),
+                    (pp::FLOW_KEY, Bool),
+                ] {
+                    r.define(
+                        c::CLASS,
+                        PropertyDef::new(key, "Data of the piping", kind)
+                            .read_only()
+                            .internal(),
+                    );
+                }
             }
             // ADR-0045: interruption points carry a DT and their pairing data.
             {

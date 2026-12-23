@@ -197,32 +197,61 @@ fn parts(doc: &Document, seg: &Object, o: Overwrites) -> Result<Vec<Change>, Str
     Ok(out)
 }
 
-/// PRE-024 piping data: the piping definition points of piping planning object `seg` take
-/// its pipe class and substance again; the functions on the piping and linked functions its
-/// pipe class.
-fn piping(doc: &Document, seg: &Object) -> Vec<Change> {
-    use crate::piping::{PIPE_CLASS_KEY, PLANNING_OBJECT_KEY, SUBSTANCE_KEY};
+/// PRE-024, PRE-048 piping data: the piping definition points of piping planning object
+/// `seg` that give a pipe class or a substance take its data again, where none does the
+/// graphically first of them; the functions along their pipings and the linked functions
+/// its pipe class.
+pub fn piping_data(doc: &Document, seg: &Object) -> Vec<Change> {
+    use crate::piping as pp;
     if sg::basic_of(doc, seg) != Some(sg::Basic::PipingPlanningObject) {
         return Vec::new();
     }
     let of = seg.id.to_string();
-    let points = doc
-        .of_class(crate::piping::CLASS)
-        .filter(|p| p.text(PLANNING_OBJECT_KEY) == of)
-        .map(|p| (p, &[PIPE_CLASS_KEY, SUBSTANCE_KEY][..]));
-    let functions = doc
+    let all: Vec<&Object> = doc
+        .of_class(pp::CLASS)
+        .filter(|p| p.text(pp::PLANNING_OBJECT_KEY) == of)
+        .collect();
+    let defines = |p: &&&Object| {
+        [pp::PIPE_CLASS_KEY, pp::SUBSTANCE_KEY]
+            .iter()
+            .any(|k| !p.text(k).trim().is_empty())
+    };
+    let mut points: Vec<&Object> = all.iter().filter(defines).copied().collect();
+    if points.is_empty() {
+        points.extend(pp::graphically_first(doc, &all));
+    }
+    let mut functions: Vec<&Object> = doc
         .of_class(crate::function::CLASS)
         .filter(|f| planning::linked_segment(f) == Some(seg.id))
-        .map(|f| (f, &[PIPE_CLASS_KEY][..]));
+        .collect();
+    let on: std::collections::BTreeSet<String> = all.iter().map(|p| p.id.to_string()).collect();
+    for c in crate::connection::connections(doc) {
+        if !on.contains(c.0.text(pp::PDP_KEY)) {
+            continue;
+        }
+        for e in [c.source(), c.target()].into_iter().flatten() {
+            functions.extend(
+                doc.get(e.function)
+                    .filter(|f| f.class == crate::function::CLASS),
+            );
+        }
+    }
+    functions.sort_by_key(|f| f.id);
+    functions.dedup_by_key(|f| f.id);
+    let points = points.into_iter().map(|p| (p, &pp::PLANNED_KEYS[..]));
+    let functions = functions
+        .into_iter()
+        .map(|f| (f, &[pp::PIPE_CLASS_KEY][..]));
     points
         .chain(functions)
         .flat_map(|(o, keys)| keys.iter().map(move |k| (o, *k)))
-        .filter(|(o, k)| o.text(k) != seg.text(k))
-        .map(|(o, k)| Change::SetProp {
+        .map(|(o, k)| (o, k, pp::planned(seg, k)))
+        .filter(|(o, k, v)| o.get(k) != v.as_ref())
+        .map(|(o, k, value)| Change::SetProp {
             id: o.id,
             key: k.into(),
             slot: 0,
-            value: seg.get(k).cloned(),
+            value,
         })
         .collect()
 }
@@ -247,7 +276,7 @@ pub fn update(
             draft.apply(tags);
         }
         if o.piping {
-            draft.apply(piping(doc, seg));
+            draft.apply(piping_data(doc, seg));
         }
         if o.parts {
             let changes = parts(draft.doc(), seg, o.overwrites)?;

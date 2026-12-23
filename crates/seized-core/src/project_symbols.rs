@@ -137,14 +137,14 @@ pub fn for_definition(doc: &Document, definition: &str) -> Option<(String, Rc<Sy
 
 /// The project's connection definition point symbols (CAB-019: chosen for cables and
 /// shields) as `library:number` and their names, by library and number.
-pub fn definition_point_symbols(doc: &Document) -> Vec<(String, String)> {
+pub fn connection_symbols(
+    doc: &Document,
+    kind: crate::connection_symbol::Kind,
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for lib in libraries(doc) {
         for s in symbols(doc, lib.id).unwrap_or_default() {
-            if s.connection
-                .as_ref()
-                .is_some_and(|c| c.kind == crate::connection_symbol::Kind::DefinitionPoint)
-            {
+            if s.connection.as_ref().is_some_and(|c| c.kind == kind) {
                 out.push((format!("{}:{}", lib.name, s.number), s.name.clone()));
             }
         }
@@ -475,8 +475,9 @@ mod tests {
     fn the_definition_point_symbols_of_the_project() {
         // CAB-019: the symbols a cable's definition points may take: the connection
         // definition point of the special library, not its other connection symbols.
+        use crate::connection_symbol::Kind;
         let (mut doc, _, _) = project_with_coil();
-        assert!(definition_point_symbols(&doc).is_empty());
+        assert!(connection_symbols(&doc, Kind::DefinitionPoint).is_empty());
         let root = doc
             .of_class(crate::props::class::PROJECT)
             .next()
@@ -484,7 +485,7 @@ mod tests {
             .id;
         let (_, changes) = add(&doc, root, &crate::connection_symbol::library()).unwrap();
         apply_raw(&mut doc, changes);
-        let found: Vec<String> = definition_point_symbols(&doc)
+        let found: Vec<String> = connection_symbols(&doc, Kind::DefinitionPoint)
             .into_iter()
             .map(|(k, _)| k)
             .collect();

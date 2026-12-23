@@ -251,6 +251,8 @@ mod pdf_device_ui;
 mod pdf_ui;
 mod pick3d_ui;
 mod picker;
+mod piping_point_ui;
+mod piping_tools_ui;
 mod piping_ui;
 mod placeholder_nav;
 mod placeholder_ui;

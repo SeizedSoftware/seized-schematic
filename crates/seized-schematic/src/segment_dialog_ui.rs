@@ -504,6 +504,10 @@ fn segment_tab(
                     choose(ui, i, d, Choosing::PipeClass, "Select a pipe class");
                 });
                 ui.end_row();
+                // PRE-048: the diameter its piping definition points take.
+                let diameter = seized_core::connection_data::CROSS_SECTION_KEY;
+                shown.push(diameter);
+                property(state, ui, i, d, definition(diameter), true);
             }
             if basic == Basic::CablePlanningObject {
                 shown.extend([CABLE_TYPE_KEY, CABLE_LENGTH_KEY, CONDUCTORS_KEY]);

@@ -55,6 +55,8 @@ pub const REDUCED: std::ops::Range<u8> = 0..32;
 pub const INVERSE: u8 = 254;
 /// The background colour.
 pub const BACKGROUND: u8 = 255;
+/// The light grey of watermarks.
+pub const WATERMARK: u8 = 244;
 
 /// The RGB of colour `index` on `bg`.
 pub fn rgb(index: u8, bg: Background) -> [u8; 3] {

@@ -383,6 +383,9 @@ pub fn suggested_tag(
     Ok(tag)
 }
 
+/// The definition of a container (PRE-052), drawn as a symbol or as a box of any size.
+pub const CONTAINER_BOX_KEY: &str = "process_engineering/container/container/container/container";
+
 /// The definition a new device box takes.
 pub const DEVICE_BOX_KEY: &str = "electrical_engineering/special_function_in_electrical_engineering/device_box/device_box/device_box";
 
@@ -404,6 +407,30 @@ pub fn new_device_box(
     let (id, mut changes) = function::create(doc, page, definition, &tag, c)?;
     if let Some(crate::command::Change::Insert(o)) = changes.first_mut() {
         dress(o, shape);
+    }
+    Ok((id, changes))
+}
+
+/// A new container on `page` drawn as a box of outline `shape` (PRE-052), with the identifier
+/// letters of the container symbol.
+pub fn new_container(
+    doc: &Document,
+    page: ObjectId,
+    shape: Shape,
+    c: &crate::device_tag::Completion,
+) -> Result<(ObjectId, Vec<crate::command::Change>), String> {
+    let letters = crate::project_symbols::for_definition(doc, CONTAINER_BOX_KEY)
+        .map_or_else(|| "B".to_string(), |(_, s)| s.letters().to_string());
+    let b = shape.bounds();
+    let at = seized_geom::Point::new(b.min.x, b.max.y);
+    let tag = suggested_tag(doc, page, CONTAINER_BOX_KEY, &letters, at, c)?;
+    let (id, mut changes) = function::create(doc, page, CONTAINER_BOX_KEY, &tag, c)?;
+    if let Some(crate::command::Change::Insert(o)) = changes.first_mut() {
+        o.props.insert_raw(
+            crate::graphics::GEOMETRY_KEY,
+            0,
+            crate::value::Value::Shape(shape),
+        );
     }
     Ok((id, changes))
 }

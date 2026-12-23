@@ -1,154 +1,51 @@
-//! Pipings in the application (T7.35, ADR-0114; spec PRE-046…048): placing piping
-//! definition points, for a piping planning object or without, and editing a piping's route.
+//! The pipings navigator (PRE-058, ADR-0114): substances, piping names, states and the piping
+//! definition points placed for them, as a tree or a list.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+use eframe::egui;
 use seized_core::action::ActionRegistry;
-use seized_core::connection;
-use seized_core::object::ObjectId;
+use seized_core::command::Change;
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::piping;
-use seized_geom::Point;
 
-use crate::state::AppState;
-use crate::tools::Tool;
+use crate::i18n::I18n;
+use crate::nav_commands::{Common, ListMode};
+use crate::state::{AppState, Dialog};
 
-impl AppState {
-    /// The project-wide potential update, which also walks the pipings (ADR-0114).
-    fn update_pipings(&mut self, label: &str) -> Result<(), String> {
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        let options = p.session.connections.clone();
-        let changes = seized_core::potential::update(&p.session.doc, &options);
-        p.session
-            .commit_system(label, changes)
-            .map_err(|e| e.to_string())
-    }
-
-    /// A click with the piping definition point tool (PRE-046): a point on the line, with
-    /// planning object `object`'s pipe class and substance when given.
-    pub fn place_piping_point(
-        &mut self,
-        page: ObjectId,
-        at: Point,
-        tol: f64,
-        object: Option<ObjectId>,
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let data = match object {
-            Some(seg) => piping::planning_data(doc.get(seg).ok_or("the segment no longer exists")?),
-            None => Vec::new(),
-        };
-        let (id, changes) = piping::place_on_line(doc, page, at, tol, &data)?
-            .ok_or("Click a line of the piping")?;
-        let label = self.i18n.tr("Piping definition point").to_string();
-        self.commit_on_page(page, label.clone(), changes)?;
-        self.update_pipings(&label)?;
-        self.element_selection.ids = [id].into_iter().collect();
-        Ok(())
-    }
-
-    /// Edit piping route (PRE-047): the piping of definition point `pdp` highlighted; clicks
-    /// on lines take them out or back in.
-    pub fn start_piping_route(&mut self, pdp: ObjectId) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        doc.get(pdp)
-            .filter(|o| piping::is(o))
-            .ok_or("Select a piping definition point")?;
-        self.highlight = Some(crate::potential_ui::Highlight {
-            signal: true,
-            key: piping::PDP_KEY,
-            name: pdp.to_string(),
-        });
-        self.start_tool(Tool::EditPipingRoute { pdp });
-        Ok(())
-    }
-
-    /// A click while editing the route of `pdp`'s piping: the connection under it toggled.
-    pub fn toggle_piping_line(
-        &mut self,
-        page: ObjectId,
-        at: Point,
-        tol: f64,
-        pdp: ObjectId,
-    ) -> Result<(), String> {
-        let s = self.session().ok_or("no project is open")?;
-        let pages = [page].into_iter().collect();
-        let hit = connection::derive(&s.doc, &pages, &s.connections)
-            .into_iter()
-            .find(|w| {
-                w.lines.iter().any(|(a, b)| {
-                    seized_core::connection_symbol::nearest_on_segment(*a, *b, at).distance(at)
-                        <= tol
-                })
-            })
-            .ok_or("Click a line")?;
-        let key = (hit.source.min(hit.target), hit.source.max(hit.target));
-        let c = connection::connections(&s.doc)
-            .find(|c| c.key() == Some(key))
-            .ok_or("Update the connections first")?
-            .0
-            .id;
-        let change = piping::toggle(&s.doc, c)?;
-        let label = self.i18n.tr("Edit piping route").to_string();
-        self.commit_on_page(page, label.clone(), vec![change])?;
-        self.update_pipings(&label)?;
-        // The highlight follows the piping as it is now.
-        self.highlight = Some(crate::potential_ui::Highlight {
-            signal: true,
-            key: piping::PDP_KEY,
-            name: pdp.to_string(),
-        });
-        Ok(())
-    }
-
-    /// The variant of `symbol` facing the flow under `at` on a P&I page (PRE-049), for the
-    /// kinds of function that align; none elsewhere or without a known flow.
-    pub(crate) fn flow_variant(
-        &self,
-        page: ObjectId,
-        at: Point,
-        symbol: &seized_core::symbol::Symbol,
-    ) -> Option<seized_core::symbol::VariantName> {
-        let s = self.session()?;
-        let pid = s.doc.get(page).is_some_and(|p| {
-            seized_core::page::PageRef(p).page_type()
-                == seized_core::PageType::ProcessInstrumentation
-        });
-        let mut probe = seized_core::object::Object::new(seized_core::function::CLASS);
-        probe.props.insert_raw(
-            seized_core::function::DEFINITION_KEY,
-            0,
-            seized_core::value::Value::Text(symbol.function.clone()?),
-        );
-        if !pid || !piping::aligns_to_flow(&probe) {
-            return None;
-        }
-        let flow = piping::flow_under(&s.doc, page, at, 2.0, &s.connections)?;
-        piping::aligned_variant(symbol, flow)
-    }
-
-    /// The piping definition point selected on the page.
-    fn selected_piping_point(&self) -> Option<ObjectId> {
-        let doc = &self.session()?.doc;
-        self.element_selection
-            .ids
-            .iter()
-            .copied()
-            .find(|id| doc.get(*id).is_some_and(piping::is))
-    }
+/// The navigator's selection, view and find field.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PipingsNav {
+    pub selected: Vec<ObjectId>,
+    pub mode: ListMode,
+    pub find: String,
+    /// Where a selection with Shift starts.
+    anchor: Option<ObjectId>,
 }
 
+/// The list's own columns (PRE-058); others are configured.
+const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
+    id: "pipings_nav_list",
+    class: piping::CLASS,
+    titles: &["Piping name", "Substance", "State", "Placement"],
+};
+
 impl AppState {
-    /// Delete in the pipings navigator (PRE-058): piping `name`'s definition points go; the
-    /// update takes its data off the connections.
-    pub fn delete_piping(&mut self, name: &str) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = piping::delete_piping(doc, name);
-        if changes.is_empty() {
-            return Err(format!("No piping is named {name}"));
-        }
+    /// Delete in the pipings navigator (PRE-058): definition points `ids` go; the update takes
+    /// their data off the connections.
+    pub fn delete_piping_points(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let label = self.i18n.tr("Delete piping").to_string();
         let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = ids
+            .iter()
+            .filter(|id| p.session.doc.get(**id).is_some_and(piping::is))
+            .map(|id| Change::Remove(*id))
+            .collect();
         p.session
             .commit(&label, changes)
             .map_err(|e| e.to_string())?;
+        self.pipings_nav.selected.retain(|id| !ids.contains(id));
         self.update_pipings(&label)
     }
 
@@ -166,109 +63,290 @@ impl AppState {
         }
         Ok(())
     }
+
+    /// Update piping (PRE-058): the points `ids` take their planning objects' data again, the
+    /// connections of their pipings what the points say, the functions on them their pipe
+    /// class.
+    pub fn update_piping(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        if !self.can_edit() {
+            return Err("the project is write-protected or open read-only".into());
+        }
+        let label = self.i18n.tr("Update piping").to_string();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let doc = &p.session.doc;
+        let mut planned: Vec<ObjectId> = ids
+            .iter()
+            .filter_map(|id| ObjectId::parse(doc.get(*id)?.text(piping::PLANNING_OBJECT_KEY)))
+            .collect();
+        planned.sort();
+        planned.dedup();
+        let changes: Vec<Change> = planned
+            .into_iter()
+            .filter_map(|id| doc.get(id))
+            .flat_map(|seg| seized_core::planning_update::piping_data(doc, seg))
+            .collect();
+        if !changes.is_empty() {
+            p.session
+                .commit(&label, changes)
+                .map_err(|e| e.to_string())?;
+        }
+        self.update_pipings(&label)?;
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = piping::to_functions(&p.session.doc, ids);
+        if !changes.is_empty() {
+            p.session
+                .commit(&label, changes)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Clears the revision markers of `ids`.
+    fn clear_piping_markers(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let label = self.i18n.tr("Delete revision markers").to_string();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = seized_core::revision::clear_object_markers(&p.session.doc, ids);
+        p.session
+            .commit_system(&label, changes)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// What a click in the pipings navigator asks for.
 enum Ask {
+    Properties(ObjectId),
     GoTo(ObjectId),
     Route(ObjectId),
-    Delete(String),
+    /// Place further points with this one's data.
+    Place(ObjectId),
+    Update(Vec<ObjectId>),
+    Delete(Vec<ObjectId>),
+    DeleteMarkers(Vec<ObjectId>),
+    Common(Common),
 }
 
-/// The pipings navigator (PRE-058): substance, piping name, state and their definition
-/// points.
-pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
-    use eframe::egui;
-    let i = state.i18n.clone();
-    let Some(s) = state.session() else {
-        ui.label(i.tr("No project is open."));
+/// The menu of a definition point, or of a heading standing for the points `these`.
+fn menu(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    doc: &Document,
+    these: &[ObjectId],
+    edit: bool,
+    mode: &ListMode,
+    ask: &RefCell<Option<Ask>>,
+) {
+    let Some(first) = these.first().copied() else {
         return;
     };
-    let doc = &s.doc;
-    let edit = state.can_edit();
-    let tree = piping::tree(doc);
-    let fmt = |v: &str| {
-        if v.is_empty() {
-            i.tr("(none)").to_string()
-        } else {
-            v.to_string()
+    let entry = |ui: &mut egui::Ui, on: bool, label: &str, what: Ask| {
+        if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+            ask.replace(Some(what));
+            ui.close();
         }
     };
-    let mut ask: Option<Ask> = None;
-    // The tree is sorted by substance first: each substance once, in order.
-    let mut substances: Vec<&str> = tree.keys().map(|k| k.0.as_str()).collect();
-    substances.dedup();
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        if tree.is_empty() {
-            ui.label(i.tr("No piping definition points"));
+    if these.len() == 1 {
+        entry(ui, true, "Properties", Ask::Properties(first));
+    }
+    entry(ui, true, "Go to (graphic)", Ask::GoTo(first));
+    entry(ui, edit, "Place", Ask::Place(first));
+    entry(ui, edit, "Edit piping route", Ask::Route(first));
+    entry(ui, edit, "Update piping", Ask::Update(these.to_vec()));
+    entry(ui, edit, "Delete…", Ask::Delete(these.to_vec()));
+    let marked: Vec<ObjectId> = these
+        .iter()
+        .copied()
+        .filter(|id| crate::nav_list::revision_tip(doc, i, *id).is_some())
+        .collect();
+    if !marked.is_empty() {
+        entry(
+            ui,
+            edit,
+            "Delete revision markers",
+            Ask::DeleteMarkers(marked),
+        );
+    }
+    if let Some(c) = crate::nav_commands::menu(ui, i, these, false, Some(mode)) {
+        ask.replace(Some(Ask::Common(c)));
+    }
+}
+
+/// The navigator.
+pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
+    let i = state.i18n.clone();
+    ui.heading(i.tr("Pipings"));
+    if state.session().is_none() {
+        ui.weak(i.tr("No project open."));
+        return;
+    }
+    let before = state.pipings_nav.selected.clone();
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Find"));
+        ui.text_edit_singleline(&mut state.pipings_nav.find)
+            .labelled_by(l.id);
+    });
+    crate::filter_ui::nav_selector(state, ui, crate::filter_ui::NavList::Pipings);
+    ui.horizontal(|ui| state.pipings_nav.mode.bar(ui, &i));
+    let mode = state.pipings_nav.mode.clone();
+    let edit = state.can_edit();
+    let mut selected = state.pipings_nav.selected.clone();
+    let mut anchor = state.pipings_nav.anchor;
+    let ask: RefCell<Option<Ask>> = RefCell::default();
+    let mut list_out = None;
+    {
+        let doc = &state.session().expect("checked above").doc;
+        let find = state.pipings_nav.find.to_lowercase();
+        let passes = |o: &Object| {
+            let found = piping::DATA_KEYS
+                .iter()
+                .any(|k| o.text(k).to_lowercase().contains(&find));
+            found && state.nav_passes(crate::filter_ui::NavList::Pipings, o)
+        };
+        let mut tree: BTreeMap<_, Vec<ObjectId>> = piping::tree(doc);
+        for points in tree.values_mut() {
+            points.retain(|id| doc.get(*id).is_some_and(passes));
         }
-        for substance in &substances {
-            let rows: Vec<_> = tree.iter().filter(|(k, _)| k.0 == *substance).collect();
-            egui::CollapsingHeader::new(fmt(substance))
-                .id_salt(("substance", *substance))
-                .default_open(true)
-                .show(ui, |ui| {
-                    for ((_, name, state_), points) in rows {
-                        let head = if state_.is_empty() {
-                            fmt(name)
-                        } else {
-                            format!("{} ({state_})", fmt(name))
-                        };
-                        let r = egui::CollapsingHeader::new(head)
-                            .id_salt(("piping", *substance, name.as_str(), state_.as_str()))
-                            .default_open(true)
-                            .show(ui, |ui| {
-                                for id in points.iter() {
-                                    let page = doc
-                                        .get(*id)
-                                        .and_then(|o| o.parent)
-                                        .and_then(|p| doc.get(p))
-                                        .map(|p| seized_core::page::PageRef(p).name().to_string())
-                                        .unwrap_or_default();
-                                    let r = ui.selectable_label(false, format!("/{page}"));
-                                    if r.double_clicked() {
-                                        ask = Some(Ask::GoTo(*id));
-                                    }
-                                    r.context_menu(|ui| {
-                                        if ui.button(i.tr("Go to (graphic)")).clicked() {
-                                            ask = Some(Ask::GoTo(*id));
-                                            ui.close();
-                                        }
-                                        if ui
-                                            .add_enabled(
-                                                edit,
-                                                egui::Button::new(i.tr("Edit piping route")),
-                                            )
-                                            .clicked()
-                                        {
-                                            ask = Some(Ask::Route(*id));
-                                            ui.close();
+        tree.retain(|_, points| !points.is_empty());
+        let all: Vec<ObjectId> = tree.values().flatten().copied().collect();
+        let place = |id: ObjectId| {
+            let x = seized_core::interruption::XrefSettings::default();
+            doc.get(id).map_or_else(String::new, |o| {
+                seized_core::interruption::location(doc, o, &state.page_structure, &x)
+            })
+        };
+        let named = |v: &str| {
+            if v.is_empty() {
+                i.tr("(none)").to_string()
+            } else {
+                v.to_string()
+            }
+        };
+        // One row standing for `ids`; `text` names it.
+        let mut row = |ui: &mut egui::Ui, id: ObjectId, text: String| {
+            let r = ui.selectable_label(selected.contains(&id), text);
+            if r.clicked() {
+                let keys = ui.input(|k| k.modifiers);
+                crate::nav_commands::select(&mut selected, &mut anchor, id, keys, &all);
+            }
+            if r.double_clicked() {
+                ask.replace(Some(Ask::GoTo(id)));
+            }
+            let these = if selected.contains(&id) {
+                selected.clone()
+            } else {
+                vec![id]
+            };
+            r.context_menu(|ui| menu(ui, &i, doc, &these, edit, &mode, &ask));
+        };
+        if tree.is_empty() {
+            ui.weak(i.tr("No piping definition points"));
+        } else if mode.list {
+            let rows: Vec<ObjectId> = all.iter().copied().filter(|id| mode.shows(*id)).collect();
+            let own = |id: ObjectId, c: usize| {
+                let key = match c {
+                    0 => piping::NAME_KEY,
+                    1 => piping::SUBSTANCE_KEY,
+                    2 => piping::STATE_KEY,
+                    _ => return place(id),
+                };
+                doc.get(id).map_or_else(String::new, |o| o.text(key).into())
+            };
+            list_out = Some(LIST.show(state, ui, &i, &mode, &rows, own, |ui, id, text| {
+                row(ui, id, named(&text));
+            }));
+        } else {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                /// By piping name: its states with their points.
+                type Names<'a> = BTreeMap<&'a str, Vec<(&'a str, &'a Vec<ObjectId>)>>;
+                let mut by_substance: BTreeMap<&str, Names> = BTreeMap::new();
+                for ((substance, name, state_), points) in &tree {
+                    by_substance
+                        .entry(substance)
+                        .or_default()
+                        .entry(name)
+                        .or_default()
+                        .push((state_, points));
+                }
+                for (substance, names) in &by_substance {
+                    egui::CollapsingHeader::new(named(substance))
+                        .id_salt(("piping_substance", *substance))
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            for (name, states) in names {
+                                let points: Vec<ObjectId> =
+                                    states.iter().flat_map(|(_, p)| (*p).clone()).collect();
+                                let r = egui::CollapsingHeader::new(named(name))
+                                    .id_salt(("piping_name", *substance, *name))
+                                    .default_open(true)
+                                    .show(ui, |ui| {
+                                        for (state_, points) in states {
+                                            let mut points_ui = |ui: &mut egui::Ui| {
+                                                for id in points.iter() {
+                                                    ui.horizontal(|ui| {
+                                                        crate::nav_list::revision_badge(
+                                                            ui, doc, &i, *id,
+                                                        );
+                                                        row(ui, *id, place(*id));
+                                                    });
+                                                }
+                                            };
+                                            if state_.is_empty() {
+                                                points_ui(ui);
+                                            } else {
+                                                egui::CollapsingHeader::new(*state_)
+                                                    .id_salt((
+                                                        "piping_state",
+                                                        *substance,
+                                                        *name,
+                                                        *state_,
+                                                    ))
+                                                    .default_open(true)
+                                                    .show(ui, points_ui);
+                                            }
                                         }
                                     });
-                                }
-                            });
-                        r.header_response.context_menu(|ui| {
-                            if ui
-                                .add_enabled(
-                                    edit && !name.is_empty(),
-                                    egui::Button::new(i.tr("Delete")),
-                                )
-                                .clicked()
-                            {
-                                ask = Some(Ask::Delete(name.clone()));
-                                ui.close();
+                                r.header_response.context_menu(|ui| {
+                                    menu(ui, &i, doc, &points, edit, &mode, &ask);
+                                });
                             }
                         });
-                    }
-                });
+                }
+            });
         }
-    });
-    let r = match ask {
+    }
+    state.pipings_nav.selected = selected;
+    state.pipings_nav.anchor = anchor;
+    // UI-040: the graphical preview shows what the navigator selected last.
+    if state.pipings_nav.selected != before {
+        state.preview_ids = state.pipings_nav.selected.clone();
+    }
+    if let Some(out) = list_out {
+        out.apply(state, &LIST, |s| &mut s.pipings_nav.mode);
+    }
+    let r = match ask.into_inner() {
+        Some(Ask::Properties(id)) => {
+            state.open_piping_point(id);
+            Ok(())
+        }
         Some(Ask::GoTo(id)) => state.go_to_piping_point(id),
-        Some(Ask::Route(id)) => state
-            .go_to_piping_point(id)
-            .and_then(|()| state.start_piping_route(id)),
-        Some(Ask::Delete(name)) => state.delete_piping(&name),
+        Some(Ask::Route(id)) => state.start_piping_route(id),
+        Some(Ask::Place(id)) => {
+            state.start_tool(crate::tools::Tool::PlacePipingPoint { object: Some(id) });
+            Ok(())
+        }
+        Some(Ask::Update(ids)) => state.update_piping(&ids),
+        Some(Ask::Delete(ids)) => {
+            state.dialog = Some(Dialog::ConfirmDeletePiping { ids });
+            Ok(())
+        }
+        Some(Ask::DeleteMarkers(ids)) => state.clear_piping_markers(&ids),
+        Some(Ask::Common(c)) => {
+            crate::nav_commands::run(
+                state,
+                c,
+                Some(|s| (&mut s.pipings_nav.mode, &mut s.pipings_nav.selected)),
+            );
+            Ok(())
+        }
         None => Ok(()),
     };
     if let Err(e) = r {
@@ -276,35 +354,48 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     }
 }
 
+/// The prompt before definition points go (PRE-058); true when it closes.
+pub fn delete_dialog_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    ids: &[ObjectId],
+) -> bool {
+    ui.label(
+        i.tr("Delete {n} piping definition points from their pages?")
+            .replace("{n}", &ids.len().to_string()),
+    );
+    match crate::app::ok_cancel(ui, i, "Delete") {
+        Some(true) => {
+            if let Err(e) = state.delete_piping_points(ids) {
+                state.report_error(e);
+            }
+            true
+        }
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// Offers the regeneration a changed connection logic needs (PRE-042). True when answered.
+pub fn regenerate_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) -> bool {
+    ui.label(i.tr(
+        "The connections of the project follow the changed logic only once they are regenerated.",
+    ));
+    match crate::app::ok_cancel(ui, i, "Regenerate") {
+        Some(true) => {
+            if let Err(e) = state.update_connections(true) {
+                state.report_error(e);
+            }
+            true
+        }
+        Some(false) => true,
+        None => false,
+    }
+}
+
 pub fn register(r: &mut ActionRegistry<AppState>) {
     use seized_core::action::ActionDef;
-    r.register(
-        ActionDef::new(
-            "insert.piping_definition_point",
-            "Piping definition point",
-            "Place a piping definition point on a line: the piping's name, pipe class, substance and state",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
-        |s: &mut AppState, _| {
-            s.start_tool(Tool::PlacePipingPoint { object: None });
-            Ok(())
-        },
-    );
-    r.enabled_when("insert.piping_definition_point", AppState::can_edit);
-    r.register(
-        ActionDef::new(
-            "edit.piping_route",
-            "Edit piping route",
-            "Highlight the piping of the selected piping definition point; clicks on lines take them out of it or back in",
-        )
-        .channels(crate::actions::NOT_ON_RIBBON),
-        |s: &mut AppState, _| {
-            let pdp = s
-                .selected_piping_point()
-                .ok_or_else(|| crate::actions::fail("Select a piping definition point".into()))?;
-            s.start_piping_route(pdp).map_err(crate::actions::fail)
-        },
-    );
     r.register(
         ActionDef::new(
             "data.pipings_navigator",
@@ -317,205 +408,4 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         },
     );
     r.enabled_when("data.pipings_navigator", AppState::has_project);
-    r.enabled_when("edit.piping_route", |s| {
-        s.can_edit() && s.selected_piping_point().is_some()
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::actions::tests::test_state;
-    use seized_core::segments::Basic;
-
-    #[test]
-    fn a_piping_planning_object_placed_on_a_line_and_its_route_edited() {
-        // PRE-046 and PRE-047 through the tools: the point takes the object's class and
-        // substance; a line clicked during route editing leaves the highlight.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        let page = s
-            .create_page(
-                "1",
-                seized_core::PageType::ProcessInstrumentation,
-                "",
-                "",
-                "",
-            )
-            .unwrap();
-        for y in [190.0, 150.0, 110.0] {
-            s.place_symbol(
-                page,
-                Point::new(40.0, y),
-                "IEC_Symbol",
-                1,
-                seized_core::symbol::VariantName::A,
-            )
-            .unwrap();
-        }
-        s.update_connections(true).unwrap();
-        let doc = &s.session().unwrap().doc;
-        // The middle coil passes the piping on.
-        let middle = doc
-            .of_class(seized_core::function::CLASS)
-            .find(|f| {
-                seized_core::component::insertion_point(f)
-                    .is_some_and(|p| (p.y - 150.0).abs() < 1.0)
-            })
-            .unwrap()
-            .id;
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit(
-                "pass",
-                vec![seized_core::command::Change::set(
-                    middle,
-                    seized_core::function::Flag::NetConnecting.key(),
-                    seized_core::value::Value::Bool(true),
-                )],
-            )
-            .unwrap();
-        let area = s
-            .create_segment(&crate::segment_nav_ui::NewSegment {
-                parent: None,
-                definition: Basic::StructureSegment.builtin_name(),
-                designation: "A1".into(),
-            })
-            .unwrap();
-        let po = s
-            .create_segment(&crate::segment_nav_ui::NewSegment {
-                parent: Some(area),
-                definition: Basic::PipingPlanningObject.builtin_name(),
-                designation: "P1".into(),
-            })
-            .unwrap();
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit(
-                "data",
-                vec![
-                    seized_core::command::Change::set(
-                        po,
-                        piping::PIPE_CLASS_KEY,
-                        seized_core::value::Value::Text("PN16".into()),
-                    ),
-                    seized_core::command::Change::set(
-                        po,
-                        piping::SUBSTANCE_KEY,
-                        seized_core::value::Value::Text("Water".into()),
-                    ),
-                ],
-            )
-            .unwrap();
-        let doc = &s.session().unwrap().doc;
-        let mut lines: Vec<Point> = connection::page_lines(doc, page)
-            .into_iter()
-            .map(|(a, b)| Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0))
-            .collect();
-        lines.sort_by(|a, b| b.y.total_cmp(&a.y));
-        s.start_tool(Tool::PlacePipingPoint { object: Some(po) });
-        s.place_piping_point(page, lines[0], 2.0, Some(po)).unwrap();
-        let pdp = s.selected_piping_point().unwrap();
-        let doc = &s.session().unwrap().doc;
-        let o = doc.get(pdp).unwrap();
-        assert_eq!(o.text(piping::PIPE_CLASS_KEY), "PN16");
-        assert_eq!(o.text(piping::SUBSTANCE_KEY), "Water");
-        // Route editing: both lines highlighted, then the lower one taken out.
-        s.start_piping_route(pdp).unwrap();
-        let (shown, _) = s.tracking_preview(page, seized_core::color::Background::White);
-        let before = shown.len();
-        assert!(before >= 2, "{before}");
-        s.toggle_piping_line(page, lines[1], 2.0, pdp).unwrap();
-        let (shown, _) = s.tracking_preview(page, seized_core::color::Background::White);
-        assert!(
-            shown.len() < before,
-            "the removed line is no longer highlighted"
-        );
-    }
-
-    #[test]
-    fn a_pump_placed_on_a_pid_line_faces_the_flow_and_a_piping_is_deleted() {
-        // PRE-049 through placement: a pump's symbol on a left-to-right line takes the
-        // variant with its inlet left. PRE-058: deleting a piping in the navigator.
-        use seized_core::command::Change;
-        use seized_core::symbol::VariantName;
-        use seized_core::value::Value;
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        let page = s
-            .create_page(
-                "1",
-                seized_core::PageType::ProcessInstrumentation,
-                "",
-                "",
-                "",
-            )
-            .unwrap();
-        let lib = seized_core::function_definitions::library();
-        let pump_key = lib
-            .definitions
-            .iter()
-            .find(|d| {
-                d.key.starts_with("process_engineering/")
-                    && d.key.split('/').nth(2) == Some("pump")
-                    && !d.general
-                    && d.key.contains("2_connection_points")
-            })
-            .unwrap()
-            .key
-            .clone();
-        let y = 100.0;
-        let source = s
-            .place_symbol(page, Point::new(40.0, y), "IEC_Symbol", 1, VariantName::D)
-            .unwrap();
-        s.place_symbol(page, Point::new(80.0, y), "IEC_Symbol", 1, VariantName::B)
-            .unwrap();
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit_system(
-                "pump",
-                vec![Change::set(
-                    source,
-                    seized_core::function::DEFINITION_KEY,
-                    Value::Text(pump_key.clone()),
-                )],
-            )
-            .unwrap();
-        s.update_connections(true).unwrap();
-        let doc = &s.session().unwrap().doc;
-        let mut pump = (*seized_core::component::symbol(doc, "IEC_Symbol", 1).unwrap()).clone();
-        pump.function = Some(pump_key);
-        let v = s
-            .flow_variant(page, Point::new(60.0, y), &pump)
-            .expect("aligned");
-        let points = &pump.variants[&v].points;
-        assert!(points[1].at.x < points[0].at.x, "inlet left in {v:?}");
-        // A coil does not align.
-        let coil = seized_core::component::symbol(doc, "IEC_Symbol", 1).unwrap();
-        assert!(s.flow_variant(page, Point::new(60.0, y), &coil).is_none());
-        // A piping, then deleted from the navigator.
-        s.place_piping_point(page, Point::new(60.0, y), 2.0, None)
-            .unwrap();
-        let pdp = s.selected_piping_point().unwrap();
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit(
-                "name",
-                vec![Change::set(pdp, piping::NAME_KEY, Value::Text("L1".into()))],
-            )
-            .unwrap();
-        s.delete_piping("L1").unwrap();
-        assert!(s.session().unwrap().doc.get(pdp).is_none());
-        assert!(s.delete_piping("L1").is_err());
-    }
 }

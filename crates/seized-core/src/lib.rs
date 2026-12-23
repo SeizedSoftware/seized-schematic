@@ -289,6 +289,7 @@ pub mod path_text;
 pub mod pct;
 pub mod phase_busbar;
 pub mod piping;
+pub mod piping_drawing;
 pub mod placeholder;
 pub mod placement3d;
 pub mod planning;

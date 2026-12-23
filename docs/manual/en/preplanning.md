@@ -99,6 +99,24 @@ Reading the same list again later changes only what differs.
 3. Lines between them are pipings. {cmd:insert.piping_definition_point} gives a piping its name, its pipe class, its substance and its state.
 4. {cmd:data.pipings_navigator} lists the pipings. {cmd:edit.piping_route} shows which lines belong to one and changes it.
 
+<a id="pipings"></a>
+<!-- help: Piping definition point; Delete piping; Regenerate connections; Piping junction; Direction arrow; Gap -->
+### Define pipings
+
+A piping is the way of one substance through the diagram. Its data come from piping definition points on its lines.
+
+1. Choose {cmd:insert.piping_definition_point} and click a line. Drag across several lines to place one point on each. The properties hold the name, the pipe class, the substance, its state and the diameter. **Place** in the navigator sets a further point of the same piping.
+2. The flow runs from the source to the target of the piping. A pump decides it, else the piping planning object, else the point that lies first on the page. **Exchange source and target** turns it round.
+3. {cmd:edit.piping_route} highlights the lines of the selected point's piping. Click a line to take it out of the piping or back in. Hold Shift to go past a component. Space ends.
+4. {cmd:insert.piping_junction} and {cmd:insert.piping_junction_angular} branch a piping. With **Separate substance at junction** the branch carries data of its own.
+5. {cmd:insert.junction_gap} interrupts one of two lines that cross. {cmd:insert.piping_interruption} hides a line between two points. Both change the drawing only.
+6. {cmd:insert.direction_arrow} places an arrow on a line. To get arrows on all pipings, switch on **Display direction arrows automatically** in the project settings. An arrow you place takes the place of the automatic one on its line.
+7. {cmd:insert.container} and {cmd:insert.container_box} draw containers. {cmd:insert.container_connection_point} adds their connection points. A connection point inside a container belongs to it, also after you move one of the two.
+
+While you place a symbol over a line, it turns to fit the line and the flow. Tab goes on to the next variant that fits.
+
+The project setting **Piping-oriented connection logic** gives all connections of a piping its flow direction. Switch it off only for old projects. The program then offers to regenerate the connections.
+
 <a id="boxes"></a>
 <!-- help: Delete segments; Select a segment definition -->
 ### Draw with boxes

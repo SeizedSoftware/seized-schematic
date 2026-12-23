@@ -231,6 +231,8 @@ pub mod numbers {
     pub const PIPING_ENDS: u32 = 23015;
     /// PRE-041, PRE-048: a connection of a piping with another pipe class.
     pub const PIPING_OTHER_CLASS: u32 = 23016;
+    /// PRE-049: a definition point turns a connection round against its piping's flow.
+    pub const EXCHANGED_AGAINST_FLOW: u32 = 23017;
     /// P3D-037, ADR-0123: two 3D items overlap in a layout space.
     pub const PLACEMENT_COLLISION: u32 = 24001;
     /// RTE-007, ADR-0133: a tie's or protection's bundle outside its diameter limits.
@@ -1069,7 +1071,7 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 79] = [
+static REPORTED: [Reported; 80] = [
     reported(
         numbers::SUBPROJECT_ORIGINAL_CHANGED,
         "Subproject {1}: {2} was changed in the original after the subproject was filed off",
@@ -1498,6 +1500,13 @@ static REPORTED: [Reported; 79] = [
         crate::segment_checks::pipings,
     ),
     reported(
+        numbers::EXCHANGED_AGAINST_FLOW,
+        "{1}: a connection definition point exchanges source and target against the flow of the piping",
+        "With the piping-oriented logic the connections of a piping follow its flow direction (PRE-049). Switch \"Exchange source and target\" off at the connection definition point, or exchange it at the piping definition point.",
+        Category::Warning,
+        exchanged_flow_issues,
+    ),
+    reported(
         numbers::PLACEMENT_COLLISION,
         "3D graphic of the placement {1} collides with {2}",
         "Two 3D items overlap in their layout space (P3D-037). Items mounted on one another and members of one group are not collisions; touching is not one either. Move one of them.",
@@ -1639,6 +1648,25 @@ fn piping_direction_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
         .into_iter()
         .filter(|(a, _)| ctx.doc.get(*a).is_some_and(|o| ctx.in_scope(o)))
         .map(|(a, b)| Issue::new(a, numbers::PIPING_DIRECTION, [name(a), name(b)]))
+        .collect()
+}
+
+fn exchanged_flow_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
+    let options = crate::connection::Options::from_settings(ctx.settings);
+    if !options.piping_logic {
+        return Vec::new();
+    }
+    crate::piping::exchanged_against_flow(ctx.doc, &options)
+        .into_iter()
+        .filter_map(|id| ctx.doc.get(id))
+        .filter(|o| ctx.in_scope(o))
+        .map(|o| {
+            Issue::new(
+                o.id,
+                numbers::EXCHANGED_AGAINST_FLOW,
+                [o.text(crate::piping::NAME_KEY).to_string()],
+            )
+        })
         .collect()
 }
 

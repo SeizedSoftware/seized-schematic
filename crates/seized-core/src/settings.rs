@@ -65,6 +65,8 @@ pub enum SettingType {
         max: i64,
     },
     Dec,
+    /// A length kept in mm, shown and typed in the user's length unit.
+    Length,
     Text,
     /// One of a fixed set of keys.
     Choice(&'static [&'static str]),
@@ -82,8 +84,9 @@ pub enum SettingType {
     ProjectGroups,
     /// The number of a project group, 0 for none (UI-046).
     ProjectGroup,
-    /// A connection definition point symbol of the project, as `library:number` (CAB-019).
-    DefinitionPointSymbol,
+    /// A connection symbol of this kind in the project, as `library:number` (CAB-019,
+    /// PRE-042).
+    ConnectionSymbol(crate::connection_symbol::Kind),
     /// The name of one of the project's interruption point symbol schemes (CON-038).
     InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
@@ -221,7 +224,7 @@ impl SettingDef {
             SettingType::Int { .. } => {
                 Value::Int(text.trim().parse().map_err(|_| wrong("a whole number"))?)
             }
-            SettingType::Dec => Value::Dec(
+            SettingType::Dec | SettingType::Length => Value::Dec(
                 text.trim()
                     .replace(',', ".")
                     .parse()
@@ -253,12 +256,12 @@ impl SettingDef {
                     })
                 }
             }
-            (SettingType::Dec, Value::Dec(_)) => Ok(()),
+            (SettingType::Dec | SettingType::Length, Value::Dec(_)) => Ok(()),
             (
                 SettingType::Text
                 | SettingType::Path
                 | SettingType::Font
-                | SettingType::DefinitionPointSymbol
+                | SettingType::ConnectionSymbol(_)
                 | SettingType::InterruptionScheme
                 | SettingType::Form(_)
                 | SettingType::PlotFrame
@@ -294,7 +297,7 @@ impl SettingDef {
             }
             (SettingType::Bool, _) => Err(wrong("yes/no")),
             (SettingType::Int { .. }, _) => Err(wrong("a whole number")),
-            (SettingType::Dec, _) => Err(wrong("a number")),
+            (SettingType::Dec | SettingType::Length, _) => Err(wrong("a number")),
             _ => Err(wrong("text")),
         }
     }
@@ -4879,6 +4882,79 @@ impl SettingsRegistry {
                 "Colouring with assigned segment",
                 "Components and placements linked to a segment with a colour are drawn in it on P&I pages; off, no segment colours are used (PRE-042)",
             ),
+            def(
+                crate::segment_graphics::PIPING_COLOR_SETTING,
+                Layer::Project,
+                "P&I diagram",
+                Bool,
+                Value::Bool(false),
+                "Colouring in pipings (without assigned segment)",
+                "Components without a segment of their own take the colour of the piping they lie in; works with the colouring with assigned segment only (PRE-042)",
+            ),
+            // PRE-042: pipings on P&I diagrams (ADR-0114).
+            def(
+                crate::piping_drawing::GAPS_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(true),
+                "Gaps where connections cross",
+                "Of two crossing lines of the same width the vertical one is interrupted, else the thinner one (EN ISO 10628-1); off, gaps are placed by hand (PRE-042)",
+            ),
+            def(
+                crate::piping::LOGIC_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(true),
+                "Piping-oriented connection logic",
+                "All connections of a piping run in its flow direction, which arrows and symbols follow; off, source and target follow the device tags (PRE-042, PRE-049)",
+            ),
+            def(
+                crate::piping_drawing::ARROWS_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Bool,
+                Value::Bool(false),
+                "Display direction arrows automatically",
+                "Arrows show the flow direction of the pipings; needs the piping-oriented connection logic (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_SYMBOL_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DirectionArrow),
+                t("Special:19"),
+                "Direction arrow symbol",
+                "Library:number of the symbol of the automatic direction arrows (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_PLACEMENT_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Choice(&crate::piping_drawing::PLACEMENTS),
+                t(crate::piping_drawing::PLACEMENTS[1]),
+                "Direction arrow placement",
+                "At which end of a line its arrow stands (PRE-042)",
+            ),
+            def(
+                crate::piping_drawing::ARROW_DISTANCE_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                SettingType::Length,
+                Value::Dec(10.0),
+                "Minimum distance of direction arrows",
+                "Arrows of one piping closer to each other are left out, at angles and junctions first (PRE-042)",
+            ),
+            def(
+                crate::piping::DIAMETER_UNIT_SETTING,
+                Layer::Project,
+                "P&I diagram/Pipings",
+                Choice(&["mm", "inch", "mm²"]),
+                t("mm"),
+                "Unit of new piping diameters",
+                "The unit a diameter entered at a piping definition point has until another one is chosen (PRE-048)",
+            ),
             // PRE-039, PRE-040, NEWS-020: PCT loops (ADR-0113).
             def(
                 crate::pct::MEASURANDS_SETTING,
@@ -6730,7 +6806,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[0],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol (multi-line)",
                 "Library:number of the symbol of definition points placed by cable definition lines and automatic generation on multi-line pages",
@@ -6739,7 +6815,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[1],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol (single-line)",
                 "Library:number of the symbol of definition points placed by cable definition lines and automatic generation on single-line pages",
@@ -6748,7 +6824,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[2],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol in shields (multi-line)",
                 "Library:number of the symbol of definition points placed by shields on multi-line pages",
@@ -6757,7 +6833,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[3],
                 Layer::Project,
                 "Connections/Cables",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Definition point symbol in shields (single-line)",
                 "Library:number of the symbol of definition points placed by shields on single-line pages",
@@ -6766,7 +6842,7 @@ impl SettingsRegistry {
                 crate::cable::POINT_SYMBOL_SETTINGS[4],
                 Layer::Project,
                 "Devices/Conduit",
-                SettingType::DefinitionPointSymbol,
+                SettingType::ConnectionSymbol(crate::connection_symbol::Kind::DefinitionPoint),
                 t("Special:7"),
                 "Default symbol of conduit definition points",
                 "Library:number of the symbol of definition points placed by conduit definition lines (FLU-033)",
@@ -8022,7 +8098,7 @@ impl Declaration {
                 Vec::new(),
                 Some((0, crate::project_groups::GROUPS as i64)),
             ),
-            SettingType::Dec => (DeclaredKind::Double, Vec::new(), None),
+            SettingType::Dec | SettingType::Length => (DeclaredKind::Double, Vec::new(), None),
             SettingType::Choice(c) => (
                 DeclaredKind::String,
                 c.iter().map(|c| c.to_string()).collect(),
@@ -8611,6 +8687,26 @@ impl Settings {
         use crate::connection_symbol as cs;
         if path == cs::PROMPT_SETTING && self.text(cs::DRAW_JUNCTIONS_SETTING) == cs::DRAW_EITHER {
             return Some(Value::Bool(true));
+        }
+        // PRE-042: arrows need the piping-oriented logic, the colours of pipings those of
+        // segments.
+        use crate::piping_drawing as pd;
+        if path == pd::ARROWS_SETTING && !self.bool(crate::piping::LOGIC_SETTING) {
+            return Some(Value::Bool(false));
+        }
+        if [
+            pd::ARROW_SYMBOL_SETTING,
+            pd::ARROW_PLACEMENT_SETTING,
+            pd::ARROW_DISTANCE_SETTING,
+        ]
+        .contains(&path)
+            && !self.bool(crate::piping::LOGIC_SETTING)
+        {
+            return self.get(path).ok().cloned();
+        }
+        use crate::segment_graphics as sg;
+        if path == sg::PIPING_COLOR_SETTING && !self.bool(sg::COLOR_SETTING) {
+            return Some(Value::Bool(false));
         }
         // UI-051: more detail of 3D models only at Very high performance.
         (path == crate::view3d_settings::DETAIL_SETTING

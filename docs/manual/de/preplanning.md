@@ -93,6 +93,23 @@ Lesen Sie dieselbe Liste später noch einmal ein, ändert sich nur, was abweicht
 3. Linien dazwischen sind Rohrleitungen. {cmd:insert.piping_definition_point} gibt einer Rohrleitung Namen, Rohrklasse, Stoff und Zustand.
 4. {cmd:data.pipings_navigator} listet die Rohrleitungen auf. {cmd:edit.piping_route} zeigt, welche Linien zu einer gehören, und ändert das.
 
+<a id="pipings"></a>
+### Rohrleitungen definieren
+
+Eine Rohrleitung ist der Weg eines Stoffs durch das Fließbild. Ihre Daten kommen von Rohrleitungsdefinitionspunkten auf ihren Linien.
+
+1. Wählen Sie {cmd:insert.piping_definition_point} und klicken Sie eine Linie an. Ziehen Sie über mehrere Linien, um auf jeder einen Punkt zu platzieren. Die Eigenschaften enthalten Name, Rohrklasse, Stoff, dessen Zustand und den Durchmesser. **Platzieren** im Navigator setzt einen weiteren Punkt derselben Rohrleitung.
+2. Der Fluss läuft von der Quelle zum Ziel der Rohrleitung. Eine Pumpe bestimmt ihn, sonst das Rohrleitungsplanungsobjekt, sonst der Punkt, der auf der Seite zuerst liegt. **Quelle und Ziel tauschen** kehrt ihn um.
+3. {cmd:edit.piping_route} hebt die Linien der Rohrleitung des gewählten Punkts hervor. Klicken Sie eine Linie an, um sie aus der Rohrleitung zu nehmen oder wieder hinein. Mit gedrückter Umschalttaste geht es über eine Komponente hinaus. Die Leertaste beendet.
+4. {cmd:insert.piping_junction} und {cmd:insert.piping_junction_angular} verzweigen eine Rohrleitung. Mit **Separater Stoff am Abzweig** führt der Zweig eigene Daten.
+5. {cmd:insert.junction_gap} unterbricht eine von zwei Linien, die sich kreuzen. {cmd:insert.piping_interruption} blendet eine Linie zwischen zwei Punkten aus. Beides ändert nur die Zeichnung.
+6. {cmd:insert.direction_arrow} platziert einen Pfeil auf einer Linie. Für Pfeile an allen Rohrleitungen schalten Sie in den Projekteinstellungen **Richtungspfeile automatisch anzeigen** ein. Ein selbst platzierter Pfeil tritt an die Stelle des automatischen auf seiner Linie.
+7. {cmd:insert.container} und {cmd:insert.container_box} zeichnen Behälter. {cmd:insert.container_connection_point} fügt ihre Anschlüsse hinzu. Ein Anschluss innerhalb eines Behälters gehört zu ihm, auch nachdem Sie eines von beiden verschoben haben.
+
+Während Sie ein Symbol über einer Linie platzieren, dreht es sich passend zur Linie und zum Fluss. Die Tabulatortaste geht zur nächsten passenden Variante.
+
+Die Projekteinstellung **Rohrleitungsorientierte Verbindungslogik** gibt allen Verbindungen einer Rohrleitung deren Flussrichtung. Schalten Sie sie nur für alte Projekte aus. Das Programm bietet dann an, die Verbindungen neu zu generieren.
+
 <a id="boxes"></a>
 ### Mit Kästen zeichnen
 

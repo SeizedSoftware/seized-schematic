@@ -254,7 +254,10 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     expand_symbol_elements(doc, &layers, o.settings, &mut items);
     expand_form_elements(doc, page, &layers, o.settings, &mut items);
     expand_segment_placements(doc, page, o, &layers, &mut items);
-    color_by_segment(doc, page, o.settings, &layers, &mut items);
+    let looks = segment_looks(doc, page, o.settings, &layers);
+    if let Some(looks) = &looks {
+        color_by_segment(doc, looks, &layers, &mut items);
+    }
     expand_frame_fields(doc, &layers, &mut items);
     expand_placeholders(doc, o, &layers, &mut items);
     expand_comments(doc, o, &mut items);
@@ -267,7 +270,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     dock_texts(doc, &mut items);
     let (back, front): (Vec<Item>, Vec<Item>) =
         items.into_iter().partition(|it| it.format.background);
-    let mut connections = connection_lines(doc, page, o, &layers);
+    let mut connections = connection_lines(doc, page, o, &layers, looks.as_ref());
     connections.extend(form_paths(doc, page, &layers, o.settings));
     let mut watermark: Vec<Item> = watermark(doc, page, o.settings).into_iter().collect();
     watermark.extend(revision_clouds(doc, page, o.settings, &front));
@@ -650,7 +653,7 @@ fn watermark(doc: &Document, page: ObjectId, settings: &Settings) -> Option<Item
     let at = Point::new(w / 2.0, h / 2.0);
     let layers = seized_core::layers::Layers::of(doc);
     let mut format = Format::of(p, layers.of_element(p));
-    format.color = 244;
+    format.color = seized_core::color::WATERMARK;
     format.background = true;
     Some(Item {
         id: page,
@@ -688,6 +691,7 @@ fn connection_lines(
     page: ObjectId,
     o: &SceneOptions<'_>,
     layers: &seized_core::layers::Layers,
+    looks: Option<&seized_core::segment_graphics::Looks>,
 ) -> Vec<Item> {
     let Some(layer) = layers.get(seized_core::layers::CONNECTIONS) else {
         return Vec::new();
@@ -703,7 +707,17 @@ fn connection_lines(
     let thick = seized_core::bundle::thick_lines(doc, page);
     // FLU-031: fluid lines on the layer of their line type.
     let fluid = seized_core::fluid_line::line_layers(doc, page);
-    seized_core::connection::page_lines(doc, page)
+    // PRE-042: the lines of a coloured piping.
+    let colored: Vec<(seized_core::connection::Segment, u8)> = looks
+        .map(|looks| {
+            seized_core::connection::page_courses(doc, page)
+                .into_iter()
+                .filter_map(|(c, lines)| Some((looks.line(c.id)?, lines)))
+                .flat_map(|(color, lines)| lines.into_iter().map(move |l| (l, color)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out: Vec<Item> = seized_core::connection::page_lines(doc, page)
         .into_iter()
         .map(|(a, b)| {
             let mut format = format.clone();
@@ -763,6 +777,12 @@ fn connection_lines(
                     format.pattern_length = t;
                 }
             }
+            if let Some((_, c)) = colored
+                .iter()
+                .find(|((p, q), _)| (same(*p, a) && same(*q, b)) || (same(*p, b) && same(*q, a)))
+            {
+                format.color = *c;
+            }
             Item {
                 id: page,
                 shape: Shape::Line { a, b },
@@ -778,7 +798,74 @@ fn connection_lines(
                 jump: None,
             }
         })
-        .collect()
+        // PRE-055: a line on a layer of its own is hidden with it.
+        .filter(|it| !it.format.invisible || o.show_invisible)
+        .collect();
+    if is_pandi(doc, page) {
+        out = pipings_drawn(doc, page, o.settings, out);
+    }
+    out
+}
+
+/// The connection lines of P&I page `page` with the gaps and interruptions of the pipings
+/// (PRE-042, PRE-051), and the arrows of their flow.
+fn pipings_drawn(
+    doc: &Document,
+    page: ObjectId,
+    settings: &Settings,
+    items: Vec<Item>,
+) -> Vec<Item> {
+    use seized_core::piping_drawing as pd;
+    let lines: Vec<(seized_core::connection::Segment, f64)> = items
+        .iter()
+        .filter_map(|it| match it.shape {
+            Shape::Line { a, b } => Some(((a, b), it.format.thickness)),
+            _ => None,
+        })
+        .collect();
+    let arrows = pd::Arrows::from_settings(settings);
+    let mut out = Vec::with_capacity(items.len());
+    for a in arrows
+        .iter()
+        .flat_map(|s| pd::arrows(doc, page, s).into_iter().map(move |a| (s, a)))
+    {
+        let (settings, arrow) = a;
+        let Some(v) = settings.variant(doc, arrow.direction) else {
+            continue;
+        };
+        // An arrow has the format of its line.
+        let line = lines.iter().position(|((p, q), _)| {
+            seized_core::connection_symbol::nearest_on_segment(*p, *q, arrow.at).distance(arrow.at)
+                < 1e-6
+        });
+        let Some(item) = line.and_then(|k| items.get(k)) else {
+            continue;
+        };
+        let v = v.transformed(&seized_geom::Transform::translate(arrow.at), (false, false));
+        for shape in v.shapes {
+            let filled = matches!(shape, Shape::Polyline { closed: true, .. });
+            let mut it = Item {
+                shape,
+                ..item.clone()
+            };
+            it.format.line_type = seized_core::format::LineType::Solid;
+            if filled {
+                it.format.fill = seized_core::format::Fill::Solid;
+                it.format.fill_color = it.format.color;
+            }
+            out.push(it);
+        }
+    }
+    let parts = pd::visible_parts(doc, page, &lines, settings.bool(pd::GAPS_SETTING));
+    for (it, parts) in items.into_iter().zip(parts) {
+        for (a, b) in parts {
+            out.push(Item {
+                shape: Shape::Line { a, b },
+                ..it.clone()
+            });
+        }
+    }
+    out
 }
 
 /// Draws connection symbols (ADR-0042) in place of their insertion points: a junction's
@@ -803,6 +890,14 @@ fn expand_connection_symbols(doc: &Document, o: &SceneOptions<'_>, items: &mut V
         for m in cs::marks(doc, e, display) {
             out.push(match m {
                 cs::Mark::Line(shape) => part(shape),
+                cs::Mark::Filled(shape) => {
+                    let mut filled = part(shape);
+                    filled.format.fill = seized_core::format::Fill::Solid;
+                    filled.format.fill_color = filled.format.color;
+                    filled
+                }
+                cs::Mark::Hidden(shape) if o.show_invisible => part(shape),
+                cs::Mark::Hidden(_) => continue,
                 cs::Mark::Dot { at, radius } => {
                     let mut dot = part(Shape::Circle { center: at, radius });
                     dot.format.fill = seized_core::format::Fill::Solid;
@@ -811,9 +906,13 @@ fn expand_connection_symbols(doc: &Document, o: &SceneOptions<'_>, items: &mut V
                 }
             });
         }
-        let is_break = seized_core::component::SymbolRef::of(e)
-            .is_some_and(|r| r.library == cs::LIBRARY && r.number == cs::BREAK_POINT);
-        if is_break
+        let kind = cs::kind_of(doc, e);
+        // These draw nothing of their own: seen and reached with the invisible elements.
+        let unseen = matches!(
+            kind,
+            Some(cs::Kind::BreakPoint | cs::Kind::Gap | cs::Kind::Interruption)
+        );
+        if matches!(kind, Some(cs::Kind::BreakPoint | cs::Kind::Gap))
             && o.show_invisible
             && let Shape::Point { at } = it.shape
         {
@@ -825,7 +924,7 @@ fn expand_connection_symbols(doc: &Document, o: &SceneOptions<'_>, items: &mut V
             }
         }
         // The insertion point is where it is picked; a diagonal is picked on its line.
-        if !matches!(it.shape, Shape::Line { .. }) && (!is_break || o.show_invisible) {
+        if !matches!(it.shape, Shape::Line { .. }) && (!unseen || o.show_invisible) {
             out.push(Item { handle: true, ..it });
         }
     }
@@ -1108,30 +1207,45 @@ fn form_paths(
         .collect()
 }
 
-/// PRE-042, PRE-055: on a P&I page, what is linked to a segment takes its colour, or is
-/// hidden by its switched-off layer; connection lines are drawn apart and stay.
-fn color_by_segment(
+/// Whether `page` is a P&I diagram.
+fn is_pandi(doc: &Document, page: ObjectId) -> bool {
+    doc.get(page)
+        .is_some_and(|p| PageRef(p).page_type() == seized_core::PageType::ProcessInstrumentation)
+}
+
+/// The looks segments give what is drawn on `page` (PRE-042), on P&I pages with the
+/// colouring switched on.
+fn segment_looks(
     doc: &Document,
     page: ObjectId,
     settings: &seized_core::settings::Settings,
     layers: &seized_core::layers::Layers,
+) -> Option<seized_core::segment_graphics::Looks> {
+    use seized_core::segment_graphics as sg;
+    (is_pandi(doc, page) && settings.bool(sg::COLOR_SETTING))
+        .then(|| sg::Looks::of(doc, layers, settings.bool(sg::PIPING_COLOR_SETTING)))
+}
+
+/// PRE-042, PRE-055: what is linked to a segment, or lies in a piping, takes its colour, or
+/// is hidden by its switched-off layer. The texts at a piping keep their own colour unless
+/// the segment's is one that hides them.
+fn color_by_segment(
+    doc: &Document,
+    looks: &seized_core::segment_graphics::Looks,
+    layers: &seized_core::layers::Layers,
     items: &mut Vec<Item>,
 ) {
+    use seized_core::color::{BACKGROUND, INVERSE, WATERMARK};
     use seized_core::segment_graphics as sg;
-    let pid = doc
-        .get(page)
-        .is_some_and(|p| PageRef(p).page_type() == seized_core::PageType::ProcessInstrumentation);
-    if !pid || !settings.bool(sg::COLOR_SETTING) {
-        return;
-    }
     items.retain_mut(|it| {
-        match doc
-            .get(it.id)
-            .and_then(|o| sg::segment_look(doc, layers, o))
-        {
+        let Some(o) = doc.get(it.id) else { return true };
+        match looks.component(doc, layers, o) {
             Some(sg::Look::Hidden) => false,
             Some(sg::Look::Color(c)) => {
-                it.format.color = c;
+                let text = it.text.is_some() && !sg::is(o);
+                if !text || [BACKGROUND, INVERSE, WATERMARK].contains(&c) {
+                    it.format.color = c;
+                }
                 true
             }
             None => true,

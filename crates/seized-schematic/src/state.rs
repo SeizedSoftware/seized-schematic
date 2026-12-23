@@ -249,6 +249,7 @@ pub enum Dialog {
     PlaceDevice(crate::device_nav::PlaceDeviceDialog),
     /// The properties of a potential definition or connection point (CON-049).
     PotentialPoint(Box<crate::potential_ui::PointDialog>),
+    PipingPoint(Box<crate::piping_point_ui::PointDialog>),
     /// Carry a connection designation over to the other connections of a potential (CON-009).
     CarryDesignation {
         designation: String,
@@ -271,6 +272,12 @@ pub enum Dialog {
     ConfirmDeleteConnections {
         ids: Vec<ObjectId>,
     },
+    /// Delete piping definition points, asked for in the pipings navigator (PRE-058).
+    ConfirmDeletePiping {
+        ids: Vec<ObjectId>,
+    },
+    /// The piping-oriented connection logic was switched: regenerate now? (PRE-042)
+    RegenerateConnections,
     /// Which property the symbol editor places (MD-021).
     PlaceSymbolProperty(crate::symbol_editor::PlacePropertyDialog),
     /// Numbering the connection points of a variant (MD-020).
@@ -438,6 +445,7 @@ impl Dialog {
             Dialog::Component(d) => vec![d.id],
             Dialog::DefinitionPoint(d) => vec![d.id],
             Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::PipingPoint(d) => vec![d.id],
             Dialog::InterruptionPoint(d) => std::iter::once(d.id)
                 .chain(d.others.iter().copied())
                 .collect(),
@@ -768,6 +776,9 @@ pub struct AppState {
     pub highlight: Option<crate::potential_ui::Highlight>,
     /// The potentials navigator (CON-051).
     pub potential_nav: crate::potential_ui::PotentialNav,
+    pub pipings_nav: crate::piping_ui::PipingsNav,
+    /// What the tools for pipings keep between frames (ADR-0114).
+    pub piping_working: crate::piping_tools_ui::Working,
     /// The protection dialog (DEV-067), while open.
     pub protection: Option<crate::protection_ui::ProtectionDialog>,
     /// The configuration of user-defined properties (EDT-057), while open.
@@ -1415,6 +1426,8 @@ impl AppState {
             highlight: None,
             pending_carry: None,
             potential_nav: Default::default(),
+            pipings_nav: Default::default(),
+            piping_working: Default::default(),
             multi_connect: None,
             editor_pointer: None,
             direct_edit: None,

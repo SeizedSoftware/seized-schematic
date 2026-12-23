@@ -357,6 +357,9 @@ impl AppState {
                     &derived,
                     &copied.follow,
                 ));
+                // PRE-052: container connection points belong to the container they lie in,
+                // wherever they or the container go.
+                derived.extend(seized_core::piping::assign_flanges(doc, page));
                 // TRM-004: pasted terminals go to the end of their sorted strip.
                 let positions = seized_core::terminal::positions_for_pasted(
                     doc,

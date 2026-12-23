@@ -168,11 +168,13 @@ pub enum Tool {
         variant: usize,
     },
     /// Piping definition points on lines, one per click (PRE-046, ADR-0114): for piping
-    /// planning object `object` when given.
+    /// planning object `object` when given, or as another point `object` of its piping.
     PlacePipingPoint { object: Option<ObjectId> },
     /// Route editing of the piping of definition point `pdp` (PRE-047): a click on a line
     /// takes it out of the piping, or back in.
     EditPipingRoute { pdp: ObjectId },
+    /// A piping hidden between two points of a line (PRE-051), until cancelled.
+    InterruptPiping { first: Option<Point> },
     /// A piping (`cable` false) or cable planning object drawn as an open polyline from
     /// one segment box to another (PRE-009); a click inside another box ends it.
     ConnectionObjectLine {
@@ -310,6 +312,8 @@ pub enum BoxKind {
     PrePlanningObject,
     /// MFG-037: a drilling pattern frame, in macro projects.
     DrillingFrame,
+    /// PRE-052: a container of any size.
+    Container,
 }
 
 impl BoxKind {
@@ -324,6 +328,7 @@ impl BoxKind {
             BoxKind::PrePlanningStructure => "Structure segment box",
             BoxKind::PrePlanningObject => "Planning object box",
             BoxKind::DrillingFrame => "Drilling pattern frame",
+            BoxKind::Container => "Container box",
         }
     }
 
@@ -338,6 +343,7 @@ impl BoxKind {
             BoxKind::PrePlanningStructure => "Insert structure segment box",
             BoxKind::PrePlanningObject => "Insert planning object box",
             BoxKind::DrillingFrame => "Insert drilling pattern frame",
+            BoxKind::Container => "Insert container box",
         }
     }
 
@@ -352,7 +358,8 @@ impl BoxKind {
             | BoxKind::LockedArea
             | BoxKind::PrePlanningStructure
             | BoxKind::PrePlanningObject
-            | BoxKind::DrillingFrame => None,
+            | BoxKind::DrillingFrame
+            | BoxKind::Container => None,
         }
     }
 }
@@ -557,6 +564,7 @@ impl Tool {
             Tool::PlaceSign { sign, .. } => seized_core::format::Choice::name(*sign),
             Tool::PlacePipingPoint { .. } => "Piping definition point",
             Tool::EditPipingRoute { .. } => "Edit piping route",
+            Tool::InterruptPiping { .. } => "Interrupt piping",
             Tool::ConnectionObjectLine { cable: false, .. } => "Piping planning object",
             Tool::ConnectionObjectLine { .. } => "Cable planning object",
             Tool::PlaceDiagonal { .. } => "Diagonal connection",
@@ -660,7 +668,13 @@ impl Tool {
             Tool::PlaceGrafcet(place) => place.prompt(),
             Tool::PlaceSign { .. } => "Click where the sign goes; Tab: next variant",
             Tool::PlacePipingPoint { .. } => "Click a line of the piping",
-            Tool::EditPipingRoute { .. } => "Click a line to take it out of the piping, or back in",
+            Tool::EditPipingRoute { .. } => {
+                "Click a line to take it out of the piping, or back in; Shift goes past components; Space ends"
+            }
+            Tool::InterruptPiping { first: None } => {
+                "Click where the piping is no longer to be drawn"
+            }
+            Tool::InterruptPiping { .. } => "Click where the piping goes on",
             Tool::ConnectionObjectLine { points, .. } if points.is_empty() => {
                 "Click inside the source segment's box"
             }
@@ -820,6 +834,7 @@ impl Tool {
             Tool::Dimension(d) => d.points.last().copied(),
             Tool::PlaceImage { first, .. }
             | Tool::PlaceQr { first, .. }
+            | Tool::InterruptPiping { first }
             | Tool::PlaceDiagonal { first, .. } => *first,
         }
     }
@@ -853,7 +868,7 @@ impl Tool {
             }
             Tool::PlaceGrafcet(_) => false,
             Tool::ConnectionObjectLine { points, .. } => !points.is_empty(),
-            Tool::PlaceDiagonal { first, .. } => first.is_some(),
+            Tool::PlaceDiagonal { first, .. } | Tool::InterruptPiping { first } => first.is_some(),
             Tool::SelectArea { first } | Tool::ZoomWindow { first } => first.is_some(),
             Tool::Curve(c) => c.in_progress(),
             Tool::InsertCorner { .. } => true,
@@ -989,6 +1004,7 @@ impl Tool {
             Tool::PlaceGrafcet(place) => Tool::PlaceGrafcet(place.fresh()),
             Tool::PlacePipingPoint { object } => Tool::PlacePipingPoint { object: *object },
             Tool::EditPipingRoute { pdp } => Tool::EditPipingRoute { pdp: *pdp },
+            Tool::InterruptPiping { .. } => Tool::InterruptPiping { first: None },
             Tool::ConnectionObjectLine {
                 cable, existing, ..
             } => Tool::ConnectionObjectLine {
@@ -1185,11 +1201,30 @@ impl Tool {
                     bulges: Vec::new(),
                 }]
             }
-            Tool::PlaceConnectionSymbol { .. } => vec![Shape::Circle {
-                center: cursor,
-                radius: seized_core::connection_symbol::DOT_RADIUS * 2.0,
-            }],
-            Tool::PlaceDiagonal { first: Some(a), .. } => vec![Shape::Line { a: *a, b: cursor }],
+            Tool::PlaceConnectionSymbol { choice, .. } => {
+                use seized_core::connection_symbol as cs;
+                // PRE-050: which way a piping junction branches shows while it is placed; an
+                // arrow and a gap show as they will be.
+                let own = cs::library()
+                    .symbols
+                    .get(&choice.number)
+                    .filter(|_| choice.number >= cs::DIRECTION_ARROW)
+                    .and_then(|s| Some(s.variants.get(&choice.variant)?.shapes.clone()))
+                    .unwrap_or_default();
+                let mut out: Vec<Shape> = own
+                    .iter()
+                    .map(|s| s.transform(&seized_geom::Transform::translate(cursor)))
+                    .collect();
+                out.push(Shape::Circle {
+                    center: cursor,
+                    radius: cs::DOT_RADIUS * 2.0,
+                });
+                out
+            }
+            Tool::PlaceDiagonal { first: Some(a), .. }
+            | Tool::InterruptPiping { first: Some(a) } => {
+                vec![Shape::Line { a: *a, b: cursor }]
+            }
             Tool::SymbolPoint { direction } => {
                 let d = direction.vector();
                 vec![
@@ -1232,6 +1267,7 @@ impl Tool {
             | Tool::PlaceSign { .. }
             | Tool::PlacePipingPoint { .. }
             | Tool::EditPipingRoute { .. }
+            | Tool::InterruptPiping { .. }
             | Tool::ConnectionObjectLine { .. }
             | Tool::PlaceDiagonal { .. }
             | Tool::Contributed { .. } => Outcome::Step,
@@ -1983,6 +2019,12 @@ impl AppState {
         if let (Tool::RoutingPath { .. }, Some(page)) = (&self.tools.active, self.tools.page) {
             return self.complete_routing_path(page);
         }
+        // PRE-047: Space ends editing a route.
+        if matches!(self.tools.active, Tool::EditPipingRoute { .. }) {
+            self.highlight = None;
+            self.tools.cancel();
+            return Ok(());
+        }
         let shapes = self.tools.active.complete();
         match (self.tools.page, self.tools.polygon_box) {
             // EDT-026: a polygonal box.
@@ -2078,7 +2120,11 @@ impl AppState {
             .ok_or_else(|| format!("Symbol {number} of {library} is not in the project"))?;
         // PRE-049: pumps, compressors, fans, check and control valves and crushers placed on
         // a piping line face its flow.
-        let variant = self.flow_variant(page, at, &symbol).unwrap_or(variant);
+        let fitting = self.variants_on_line(page, at, &symbol, None);
+        let variant = match fitting.first() {
+            Some(first) if !fitting.contains(&variant) => *first,
+            _ => variant,
+        };
         let (id, mut changes) = component::place(doc, page, library, &symbol, variant, at, &c)?;
         // TRM-022: Shift inverts the strip choice of a terminal: a strip of its own where it
         // would join one, else the strip the last terminal went to.
@@ -2149,18 +2195,9 @@ impl AppState {
             }
         }
         let label = self.i18n.tr("Insert symbol").to_string();
-        self.commit_on_page(page, label.clone(), changes)?;
+        self.commit_on_page(page, label, changes)?;
         if placed_blocks.is_some() {
             self.last_strip = placed_blocks;
-        }
-        // PRE-052: a container connection point dropped in a container belongs to it.
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        if let Some(change) = doc
-            .get(id)
-            .filter(|o| seized_core::piping::is_flange(o))
-            .and_then(|o| seized_core::piping::assign_flange(doc, o))
-        {
-            self.commit_on_page_with(page, label, Vec::new(), vec![change])?;
         }
         // DEV-005: whatever way it came, a placed symbol is a recent one.
         self.remember_inserted(library, number, variant);
@@ -2319,7 +2356,9 @@ impl AppState {
         shape: Shape,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        if let Some(definition) = kind.definition() {
+        if kind == BoxKind::Container {
+            self.insert_container(page, shape)?;
+        } else if let Some(definition) = kind.definition() {
             let (id, changes) = seized_core::boxes::new_device_box(
                 doc,
                 page,

@@ -581,3 +581,13 @@
 "insert.window_legends" = { kind = "own", from = "mounting panel + list" }
 "edit.legend_items" = { kind = "own", from = "list + pencil" }
 "edit.update_main_elements" = { kind = "own", from = "device + arrow back" }
+"insert.piping_definition_point" = { kind = "own", from = "piping-definition-point" }
+"edit.piping_route" = { kind = "own", from = "piping-route" }
+"insert.direction_arrow" = { kind = "own", from = "direction-arrow" }
+"insert.junction_gap" = { kind = "own", from = "junction-gap" }
+"insert.piping_interruption" = { kind = "own", from = "piping-interruption" }
+"insert.piping_junction" = { kind = "own", from = "piping-junction" }
+"insert.piping_junction_angular" = { kind = "own", from = "piping-junction-angular" }
+"insert.container" = { kind = "own", from = "container" }
+"insert.container_box" = { kind = "own", from = "container-box" }
+"insert.container_connection_point" = { kind = "own", from = "container-connection-point" }

@@ -794,10 +794,13 @@ impl SeizedSchematicApp {
             Dialog::ConfirmDeletePages { .. } => "Delete pages",
             Dialog::ConfirmDeleteFunctions { .. } => "Delete functions",
             Dialog::ConfirmDeleteConnections { .. } => "Delete connections",
+            Dialog::ConfirmDeletePiping { .. } => "Delete piping",
+            Dialog::RegenerateConnections => "Regenerate connections",
             Dialog::NewConnection(_) => "New connection",
             Dialog::PlaceDevice(_) => "Place device",
             Dialog::InterruptionPoint(_) => "Interruption point",
             Dialog::PotentialPoint(_) => "Potential definition point",
+            Dialog::PipingPoint(_) => "Piping definition point",
             Dialog::BlockEdit(_) => "Properties",
             Dialog::ObjectSelection(_) => "Object selection",
             Dialog::CarryDesignation { .. } => "Carry over connection designation",
@@ -1714,6 +1717,12 @@ impl SeizedSchematicApp {
                         }
                     });
                 }
+                Dialog::ConfirmDeletePiping { ids } => {
+                    keep = !crate::piping_ui::delete_dialog_ui(&mut self.state, ui, &i, ids);
+                }
+                Dialog::RegenerateConnections => {
+                    keep = !crate::piping_ui::regenerate_dialog_ui(&mut self.state, ui, &i);
+                }
                 Dialog::ConfirmDeleteConnections { ids } => {
                     ui.label(format!(
                         "{} {} {}",
@@ -1746,6 +1755,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::PipingPoint(d) => {
+                    keep = !crate::piping_point_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::ObjectSelection(d) => {
                     keep = !crate::block_edit::object_selection_ui(&mut self.state, ui, &i, d);
@@ -2945,6 +2957,7 @@ mod ui_tests {
     mod manual;
     mod panel_layout;
     mod pilot_cabinet;
+    mod pipings;
     mod placement_properties;
     mod plc;
     mod preplanning;

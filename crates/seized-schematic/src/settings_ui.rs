@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use seized_core::settings::{Layer, SettingDef, SettingType};
+use seized_core::units::{Quantity, UnitGroup};
 use seized_core::value::Value;
 use seized_store::settings_store;
 
@@ -526,14 +527,14 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             new_value = chosen.map(Value::Text);
                             r
                         }
-                        // CAB-019: one of the project's definition point symbols.
-                        SettingType::DefinitionPointSymbol => {
+                        // CAB-019, PRE-042: one of the project's symbols of the kind.
+                        SettingType::ConnectionSymbol(kind) => {
                             let cur = current.as_text().unwrap_or_default().to_string();
                             let mut sel = cur.clone();
                             let symbols = state
                                 .session()
                                 .map(|s| {
-                                    seized_core::project_symbols::definition_point_symbols(&s.doc)
+                                    seized_core::project_symbols::connection_symbols(&s.doc, *kind)
                                 })
                                 .unwrap_or_default();
                             let shown = symbols
@@ -558,10 +559,13 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             r
                         }
                         SettingType::Dec
+                        | SettingType::Length
                         | SettingType::Text
                         | SettingType::Path
                         | SettingType::Table(_) => {
+                            let length = matches!(d.kind, SettingType::Length);
                             let model_text = match &current {
+                                Value::Dec(x) if length => state.fmt_length(*x),
                                 Value::Dec(x) => x.to_string(),
                                 other => other.as_text().unwrap_or_default().to_string(),
                             };
@@ -583,10 +587,21 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                                 state.settings_ui.editing = Some((d.path.to_string(), text));
                             } else if r.lost_focus() && is_editing {
                                 state.settings_ui.editing = None;
-                                match d.parse_text(&text) {
+                                let parsed = if length {
+                                    Quantity::parse(
+                                        UnitGroup::Length,
+                                        &text,
+                                        Some(state.length_unit()),
+                                    )
+                                    .map(|q| Value::Dec(q.base))
+                                    .map_err(|e| e.to_string())
+                                } else {
+                                    d.parse_text(&text).map_err(|e| e.to_string())
+                                };
+                                match parsed {
                                     Ok(v) if v != current => new_value = Some(v),
                                     Ok(_) => {}
-                                    Err(e) => state.settings_ui.message = Some(e.to_string()),
+                                    Err(e) => state.settings_ui.message = Some(e),
                                 }
                             }
                             r
@@ -614,7 +629,12 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                 }
                 if let Some(v) = new_value {
                     match state.set_setting(d.path, v) {
-                        Ok(()) => state.settings_ui.message = None,
+                        Ok(()) => {
+                            state.settings_ui.message = None;
+                            if d.path == seized_core::piping::LOGIC_SETTING && state.can_edit() {
+                                state.dialog = Some(crate::state::Dialog::RegenerateConnections);
+                            }
+                        }
                         Err(e) => state.settings_ui.message = Some(e),
                     }
                 }

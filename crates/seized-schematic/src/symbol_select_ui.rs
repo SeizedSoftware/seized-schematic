@@ -30,6 +30,8 @@ pub struct SymbolDialog {
     pub swap_component: bool,
     /// Only symbols of the component's function category.
     pub same_category: bool,
+    /// Only symbols of this function category, by its key (PRE-052).
+    pub category: Option<String>,
     /// How the symbols are listed (DEV-026).
     pub view: View,
     /// The list's sort, by a double-clicked header.
@@ -240,6 +242,14 @@ fn offered_rows(state: &AppState, d: &SymbolDialog) -> Vec<Row> {
                         == category)
         });
     }
+    if let Some(category) = &d.category {
+        rows.retain(|r| {
+            r.symbol
+                .function
+                .as_deref()
+                .is_some_and(|k| seized_core::function::category_key(k) == *category)
+        });
+    }
     let fmt = state.display_format();
     rows.retain(|r| {
         state.symbol_filter.passes(
@@ -283,6 +293,23 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
                 i.tr("Exchange the component (its function too)"),
             );
         });
+    }
+    // PRE-052: opened while placing, the symbols of that function category.
+    if let Some(category) = &d.category {
+        let name = seized_core::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|x| seized_core::function::category_key(&x.key) == *category)
+            .map(|x| x.path[2].clone())
+            .unwrap_or_default();
+        let mut only = true;
+        ui.checkbox(
+            &mut only,
+            format!("{} {}", i.tr("Only function category"), i.tr(&name)),
+        );
+        if !only {
+            d.category = None;
+        }
     }
     // DEV-026: the symbol filter, how symbols are listed, and the library settings.
     ui.horizontal(|ui| {

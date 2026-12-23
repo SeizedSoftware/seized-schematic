@@ -237,6 +237,8 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 {
                     v
                 }
+                // PRE-047: whether the click adds the line or takes it out.
+                Some(c) if let Some(v) = state.route_sign(id, geom(c), view.tolerance_mm()) => v,
                 // PRE-021: the component the click would take.
                 Some(c) if state.tools.active == crate::tools::Tool::AssignSegment => {
                     let target = state.segment_target(id, geom(c), view.tolerance_mm());
@@ -319,7 +321,8 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let background = seized_core::color::Background::from_key(
             &state.settings.text("user.graphics.background"),
         );
-        let (tracked, tracked_color) = state.tracking_preview(id, background);
+        let mut tracked = vec![state.tracking_preview(id, background)];
+        tracked.extend(state.route_preview(id, background));
         // MCP-002: what an agent changed stays marked for three seconds.
         let agent_marked: &[seized_core::object::ObjectId] = match &state.agent_marks {
             Some((ids, at)) if at.elapsed() < std::time::Duration::from_secs(3) => ids,
@@ -331,7 +334,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let scene = crate::canvas::Scene {
             content: &content,
             overlay: &overlay,
-            tracked: (&tracked, tracked_color),
+            tracked: &tracked,
             selected,
             agent_marked,
             unit_of: &unit_of,
@@ -747,6 +750,20 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_potential_point(id);
     }
+    // PRE-046: a double-click on a piping definition point opens its properties.
+    let piping_hit = view.cursor_mm.and_then(|p| {
+        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+        let doc = &state.session()?.doc;
+        seized_core::piping::is(doc.get(id)?).then_some(id)
+    });
+    if !running
+        && !on_block
+        && response.double_clicked()
+        && let Some(id) = piping_hit
+    {
+        state.pending_direct_edit = None;
+        state.open_piping_point(id);
+    }
     // CON-017: a double-click on an interruption point opens its properties.
     let interruption_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
@@ -938,7 +955,8 @@ fn editor_input(
     if running
         && (state.can_multi_connect()
             || state.drags_definition_points()
-            || state.drags_potential_points())
+            || state.drags_potential_points()
+            || state.drags_piping_points())
     {
         if response.drag_started_by(egui::PointerButton::Primary) {
             state.multi_connect = view
@@ -953,6 +971,8 @@ fn editor_input(
                 state.place_definition_points_across(page, from, to)
             } else if state.drags_potential_points() {
                 state.place_potential_points_across(page, from, to)
+            } else if state.drags_piping_points() {
+                state.place_piping_points_across(page, from, to)
             } else {
                 state.place_multi_connect(page, from, to)
             };
@@ -1034,10 +1054,13 @@ fn editor_input(
             }
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
-        if key(egui::Key::Backspace)
-            && let Some(d) = state.insert_device_options()
-        {
-            state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
+        // PRE-052: placing a symbol otherwise, the symbols of its function category.
+        if key(egui::Key::Backspace) {
+            if let Some(d) = state.insert_device_options() {
+                state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
+            } else if let Some(d) = state.other_symbols_dialog() {
+                state.dialog = Some(crate::state::Dialog::SymbolSelect(d));
+            }
         }
         // FUN-027: Shift+Tab gives the device's function in hand the next representation
         // type (before Tab, which it would otherwise also match).
@@ -1073,6 +1096,14 @@ fn editor_input(
                 0.0
             }
         });
+        // PRE-049: over a piping, Tab steps through the variants that fit it.
+        if state.fits_a_line()
+            && key(egui::Key::Tab)
+            && let Some(p) = view.cursor_mm
+        {
+            let at = state.constrain(view.mouse_point(p));
+            state.align_to_line(page, at, true);
+        }
         let doc = state.project.as_ref().map(|p| &p.session.doc);
         if let crate::tools::Tool::PlaceSymbol {
             library,
@@ -1095,6 +1126,11 @@ fn editor_input(
                     *variant = seized_core::component::next_variant(&s, *variant);
                 }
             }
+        }
+        // PRE-049: over a line of a P&I diagram the symbol takes a variant that fits.
+        if let Some(p) = view.cursor_mm {
+            let at = state.constrain(view.mouse_point(p));
+            state.align_to_line(page, at, false);
         }
         // CON-007, CON-011: connection symbols page their variants the same way.
         state.page_connection_symbol(ctrl_move);

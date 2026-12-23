@@ -1061,7 +1061,6 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     }
                 }
             }
-            let tracked: Vec<Shape> = Vec::new();
             let none_arrows = [];
             let none_marks = [];
             let images = std::collections::HashMap::new();
@@ -1069,7 +1068,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             let scene = crate::canvas::Scene {
                 content: &content,
                 overlay: &overlay,
-                tracked: (&tracked, egui::Color32::TRANSPARENT),
+                tracked: &[],
                 selected: &w.selection,
                 agent_marked: &[],
                 unit_of: &|id| id,

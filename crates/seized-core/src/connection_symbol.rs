@@ -55,6 +55,21 @@ pub const NET_DEFINITION_POINT: u32 = 16;
 pub const PIPING_DEFINITION_POINT: u32 = 17;
 /// An interruption point drawn as a flag with a connection point at either end (CON-038).
 pub const INTERRUPTION_POINT_THROUGH: u32 = 18;
+/// The direction arrows of pipings (PRE-042, PRE-047): filled, open, and one without a
+/// graphic, which only keeps the automatic arrow off its line.
+pub const DIRECTION_ARROW: u32 = 19;
+pub const DIRECTION_ARROW_OPEN: u32 = 20;
+pub const DIRECTION_ARROW_EMPTY: u32 = 21;
+/// The gap of two crossing pipings (PRE-051): variant A interrupts the vertical line, B the
+/// horizontal one, C both.
+pub const GAP: u32 = 22;
+/// The interruption of a piping between two points (PRE-051).
+pub const PIPING_INTERRUPTION: u32 = 23;
+/// The junctions of pipings (PRE-050): the piping runs straight through, or round a corner.
+pub const PIPING_JUNCTION: u32 = 24;
+pub const PIPING_JUNCTION_ANGULAR: u32 = 25;
+/// The connection point of a piping junction its branch starts at (PRE-050).
+pub const PIPING_BRANCH_POINT: usize = 3;
 
 /// User setting (CON-009): how junctions are drawn by default.
 pub const DRAW_JUNCTIONS_SETTING: &str = "user.connection_symbols.draw_junctions";
@@ -90,6 +105,15 @@ pub enum Kind {
     PotentialPoint,
     /// A bundle connection point: open ends, thin or thick (ADR-0107).
     BundlePoint,
+    /// An arrow showing which way a piping flows: no points, it lies on a line (PRE-042).
+    DirectionArrow,
+    /// A gap where two pipings cross without a junction (PRE-051).
+    Gap,
+    /// A piping hidden between two points (PRE-051).
+    Interruption,
+    /// A junction of pipings: points 1 and 2 pass, at point 3 a connection of its own starts
+    /// (PRE-050).
+    PipingJunction,
 }
 
 impl Kind {
@@ -281,6 +305,7 @@ pub fn placed(doc: &Document, o: &Object) -> Option<Placed> {
             ]
         }
         (Kind::Diagonal, _) => return None,
+        (Kind::Interruption, _) => Vec::new(),
         _ => crate::component::placed_variant(doc, o)?.1.points,
     };
     let specify_targets = !spec.kind.is_junction() || c.specifies_targets();
@@ -339,6 +364,33 @@ pub fn specify_targets_outside_nets(
         .collect()
 }
 
+/// What kind of connection symbol `o` is.
+pub fn kind_of(doc: &Document, o: &Object) -> Option<Kind> {
+    ConnectionSymbol::of(o)?
+        .symbol(doc)?
+        .connection
+        .as_ref()
+        .map(|c| c.kind)
+}
+
+/// The direction a direction arrow drawn as `variant` points in (PRE-042).
+pub fn pointing(variant: VariantName) -> Direction {
+    match variant {
+        VariantName::B => Direction::Up,
+        VariantName::C => Direction::Left,
+        VariantName::D => Direction::Down,
+        _ => Direction::Right,
+    }
+}
+
+/// Whether `o` is a placed junction of pipings (PRE-050).
+pub fn is_piping_junction(o: &Object) -> bool {
+    o.class == CLASS
+        && crate::component::SymbolRef::of(o).is_some_and(|r| {
+            r.library == LIBRARY && matches!(r.number, PIPING_JUNCTION | PIPING_JUNCTION_ANGULAR)
+        })
+}
+
 /// The break points placed on `page`.
 pub fn break_point_objects(doc: &Document, page: ObjectId) -> impl Iterator<Item = &Object> {
     doc.children(page).filter(|o| is_break_point(o))
@@ -368,6 +420,11 @@ pub fn break_points(doc: &Document, page: ObjectId) -> Vec<Point> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mark {
     Line(Shape),
+    /// A filled shape: a direction arrow.
+    Filled(Shape),
+    /// Shown with the invisible elements only: which way a piping junction branches, where a
+    /// piping is interrupted.
+    Hidden(Shape),
     /// A filled dot: a junction drawn as a point.
     Dot {
         at: Point,
@@ -397,7 +454,26 @@ pub fn marks(doc: &Document, o: &Object, display: Display) -> Vec<Mark> {
                 b: p.points[1].at,
             })];
         }
-        Kind::Angle
+        // Closed shapes are filled, others lines.
+        Kind::DirectionArrow | Kind::PipingJunction => {
+            let shapes = crate::component::placed_variant(doc, o)
+                .map(|(_, v)| v.shapes)
+                .unwrap_or_default();
+            return shapes
+                .into_iter()
+                .map(|s| match (p.kind, &s) {
+                    (Kind::PipingJunction, _) => Mark::Hidden(s),
+                    (_, Shape::Polyline { closed: true, .. }) => Mark::Filled(s),
+                    _ => Mark::Line(s),
+                })
+                .collect();
+        }
+        Kind::Interruption => {
+            let shape = o.get(GEOMETRY_KEY).and_then(Value::as_shape).cloned();
+            return shape.map(Mark::Hidden).into_iter().collect();
+        }
+        Kind::Gap
+        | Kind::Angle
         | Kind::BreakPoint
         | Kind::DefinitionPoint
         | Kind::InterruptionPoint
@@ -606,7 +682,7 @@ pub fn place(
     }) {
         return Err("An interruption point is not replaced by a connection symbol".into());
     }
-    let mut changes = ensure_library(doc)?;
+    let mut changes = ensure_symbol(doc, p.number)?;
     if let Some(old) = at_point(doc, page, at) {
         changes.extend(exchange(old, p, &symbol));
         return Ok((old.id, changes));
@@ -700,6 +776,31 @@ pub fn place_diagonal(
     Ok((id, changes))
 }
 
+/// The interruption of a piping from `a` to `b` (PRE-051).
+pub fn place_interruption(
+    doc: &Document,
+    page: ObjectId,
+    a: Point,
+    b: Point,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    if a.distance(b) < 1e-6 {
+        return Err("Click two points of one line".into());
+    }
+    let symbol = symbol(doc, PIPING_INTERRUPTION).ok_or("no such connection symbol")?;
+    let p = Placement {
+        number: PIPING_INTERRUPTION,
+        variant: VariantName::A,
+        target_variant: 1,
+        specify_targets: true,
+        draw_as_point: false,
+    };
+    let mut changes = ensure_symbol(doc, PIPING_INTERRUPTION)?;
+    let o = new_object(page, &p, Shape::Line { a, b }, &symbol);
+    let id = o.id;
+    changes.push(Change::Insert(o));
+    Ok((id, changes))
+}
+
 /// The point of segment `a`–`b` nearest `p`.
 pub fn nearest_on_segment(a: Point, b: Point, p: Point) -> Point {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -782,23 +883,27 @@ fn connection_symbol(
         .collect(),
     };
     if turns {
-        use VariantName::*;
-        // B–D turn A by 90°, 180°, 270°; E–H do the same mirrored, so that turning and
-        // flipping placed symbols keeps their course (GED-014).
-        for (target, angle, flip) in [
-            (B, 90.0, false),
-            (C, 180.0, false),
-            (D, 270.0, false),
-            (E, 0.0, true),
-            (F, 90.0, true),
-            (G, 180.0, true),
-            (H, 270.0, true),
-        ] {
-            s.derive_variant(A, target, angle, flip, (false, false))
-                .expect("a new variant of a valid symbol");
-        }
+        turn(&mut s);
     }
     s
+}
+
+/// B–D turn A by 90°, 180°, 270°; E–H do the same mirrored, so that turning and flipping
+/// placed symbols keeps their course (GED-014).
+fn turn(s: &mut Symbol) {
+    use VariantName::*;
+    for (target, angle, flip) in [
+        (B, 90.0, false),
+        (C, 180.0, false),
+        (D, 270.0, false),
+        (E, 0.0, true),
+        (F, 90.0, true),
+        (G, 180.0, true),
+        (H, 270.0, true),
+    ] {
+        s.derive_variant(A, target, angle, flip, (false, false))
+            .expect("a new variant of a valid symbol");
+    }
 }
 
 /// The delivered special library (CON-002): read-only, loaded into every new project.
@@ -927,7 +1032,94 @@ pub fn library() -> SymbolLibrary {
     add(net_definition_point_symbol());
     add(piping_definition_point_symbol());
     add(interruption_point_through_symbol());
+    for (number, name, shapes) in [
+        (
+            DIRECTION_ARROW,
+            "Direction arrow",
+            vec![outline(&[(-1.5, 0.9), (1.5, 0.0), (-1.5, -0.9)], true)],
+        ),
+        (
+            DIRECTION_ARROW_OPEN,
+            "Direction arrow, open",
+            vec![outline(&[(-1.2, 1.2), (0.8, 0.0), (-1.2, -1.2)], false)],
+        ),
+        (
+            DIRECTION_ARROW_EMPTY,
+            "Direction arrow without graphic",
+            Vec::new(),
+        ),
+    ] {
+        add(marked(number, name, Kind::DirectionArrow, shapes, true));
+    }
+    let mut gap = marked(GAP, "Gap", Kind::Gap, Vec::new(), false);
+    for v in [VariantName::B, VariantName::C] {
+        gap.variants.insert(v, Variant::default());
+    }
+    add(gap);
+    add(marked(
+        PIPING_INTERRUPTION,
+        "Piping interruption",
+        Kind::Interruption,
+        Vec::new(),
+        false,
+    ));
+    for (number, name, points) in [
+        (PIPING_JUNCTION, "Piping junction", [Up, Down, Right]),
+        (
+            PIPING_JUNCTION_ANGULAR,
+            "Piping junction (angular)",
+            [Up, Right, Down],
+        ),
+    ] {
+        let mut s = connection_symbol(
+            number,
+            name,
+            name,
+            spec(
+                Kind::PipingJunction,
+                vec![vec![vec![2], vec![1], Vec::new()]],
+            ),
+            &points,
+            false,
+        );
+        // An arrow into the branch, seen with the invisible elements.
+        let d = points[PIPING_BRANCH_POINT - 1].vector();
+        let at = |along: f64, across: f64| (d.x * along - d.y * across, d.y * along + d.x * across);
+        if let Some(v) = s.variants.get_mut(&VariantName::A) {
+            v.shapes = vec![
+                outline(&[at(0.0, 0.0), at(3.0, 0.0)], false),
+                outline(&[at(1.8, 0.8), at(3.0, 0.0), at(1.8, -0.8)], false),
+            ];
+        }
+        turn(&mut s);
+        add(s);
+    }
     lib
+}
+
+/// A polyline through `points`, closed or open.
+fn outline(points: &[(f64, f64)], closed: bool) -> Shape {
+    Shape::Polyline {
+        points: points.iter().map(|(x, y)| Point::new(*x, *y)).collect(),
+        closed,
+        bulges: Vec::new(),
+    }
+}
+
+/// A symbol without connection points that lies on a line, `turns` in four directions.
+fn marked(number: u32, name: &str, kind: Kind, shapes: Vec<Shape>, turns: bool) -> Symbol {
+    let spec = Spec {
+        kind,
+        targets: Vec::new(),
+    };
+    let mut s = connection_symbol(number, name, name, spec, &[], false);
+    if let Some(v) = s.variants.get_mut(&VariantName::A) {
+        v.shapes = shapes;
+    }
+    if turns {
+        turn(&mut s);
+    }
+    s
 }
 
 /// The piping definition point's symbol (PRE-046, ADR-0114): a small diamond on the line, its
@@ -1390,7 +1582,15 @@ mod tests {
                 Kind::PotentialPoint,
                 Kind::PotentialPoint,
                 // ADR-0253.
-                Kind::InterruptionPoint
+                Kind::InterruptionPoint,
+                // PRE-042, PRE-050, PRE-051.
+                Kind::DirectionArrow,
+                Kind::DirectionArrow,
+                Kind::DirectionArrow,
+                Kind::Gap,
+                Kind::Interruption,
+                Kind::PipingJunction,
+                Kind::PipingJunction
             ]
         );
         for s in lib.symbols.values() {

@@ -115,10 +115,12 @@ pub enum NavList {
     LayoutSpaces,
     /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
     MountingLayout,
+    /// The pipings navigator (PRE-058): its piping definition points.
+    Pipings,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 16] = [
+    pub const ALL: [NavList; 17] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -135,6 +137,7 @@ impl NavList {
         NavList::PanelLayout,
         NavList::LayoutSpaces,
         NavList::MountingLayout,
+        NavList::Pipings,
     ];
 
     /// The scheme group of its filters.
@@ -156,6 +159,7 @@ impl NavList {
             NavList::PanelLayout => "filter.panel_layout",
             NavList::LayoutSpaces => "filter.layout_spaces",
             NavList::MountingLayout => "filter.mounting_layout_3d",
+            NavList::Pipings => "filter.pipings",
         }
     }
 
@@ -169,6 +173,7 @@ impl NavList {
             NavList::Macros => seized_core::macro_box::CLASS,
             NavList::Segments | NavList::Templates => seized_core::segments::CLASS,
             NavList::Comments => seized_core::comment::CLASS,
+            NavList::Pipings => seized_core::piping::CLASS,
             _ => seized_core::function::CLASS,
         }
     }
@@ -187,7 +192,7 @@ impl NavList {
             NavList::Plc => plc::is_point(o) || plc::is_box(o),
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
             NavList::Bom | NavList::PanelLayout | NavList::Templates => false,
-            NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::DeviceList | NavList::Macros | NavList::Segments | NavList::Pipings => true,
             NavList::Comments => seized_core::comment::is(o),
             NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
             NavList::MountingLayout => !seized_core::placement3d::is_item(o),

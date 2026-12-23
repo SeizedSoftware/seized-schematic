@@ -1150,6 +1150,16 @@ fn group_editor(
                     },
                 ),
                 (
+                    "Piping data",
+                    cn::Element::Property {
+                        owner: cn::Owner::Piping,
+                        key: seized_core::piping::NAME_KEY.into(),
+                        padding: pad,
+                        suppress_empty: false,
+                        individual: false,
+                    },
+                ),
+                (
                     "Page",
                     cn::Element::Page {
                         origin: cn::Origin::Source,
