@@ -9,6 +9,7 @@ use seized_core::strip_edit::{self as se, Sort};
 use seized_core::terminal as t;
 use seized_core::value::Value;
 
+use crate::column_schemes::ColumnTable;
 use crate::component_ui::ComponentDialog;
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
@@ -95,27 +96,14 @@ pub struct PlugEditor {
     pub error: Option<String>,
 }
 
-/// The user setting holding the Edit plug dialog's optional columns (TRM-044).
-pub const COLUMNS_SETTING: &str = "user.plug_editor.columns";
-
-/// The user setting naming the column scheme last chosen (TRM-044).
-pub const COLUMN_SCHEME_SETTING: &str = "user.plug_editor.column_scheme";
-
-/// The scheme group of the Edit plug dialog's column schemes (TRM-044): each scheme holds
-/// the optional columns under [`COLUMNS_SETTING`]'s format.
-pub const COLUMN_SCHEME_GROUP: &str = "plug_editor_columns";
-const COLUMN_SCHEME_KEY: &str = "columns";
-
-/// The column schemes: the shipped Default shows no optional column.
-pub fn default_column_schemes() -> seized_core::scheme::SchemeSet {
-    seized_core::scheme::SchemeSet::new(
-        COLUMN_SCHEME_GROUP,
-        std::collections::BTreeMap::from([(
-            COLUMN_SCHEME_KEY.to_string(),
-            Value::Text(String::new()),
-        )]),
-    )
-}
+/// The Edit plug dialog's optional columns and their schemes (TRM-044); Default shows none.
+pub const COLUMN_TABLE: ColumnTable = ColumnTable {
+    group: "plug_editor_columns",
+    columns_setting: "user.plug_editor.columns",
+    scheme_setting: "user.plug_editor.column_scheme",
+    default: "",
+    schemes: |s| &mut s.plug_column_schemes,
+};
 
 /// An optional column of the Edit plug dialog (TRM-044).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,75 +221,12 @@ fn connection_graphic(ui: &mut egui::Ui, i: &I18n, part: ConnectionPart) {
 }
 
 impl AppState {
-    /// The column scheme last chosen (TRM-044); Default when it is gone.
-    pub fn plug_column_scheme(&self) -> String {
-        let name = self.settings.text(COLUMN_SCHEME_SETTING);
-        if self.plug_column_schemes.get(&name).is_some() {
-            name.to_string()
-        } else {
-            seized_core::scheme::DEFAULT_SCHEME.to_string()
-        }
-    }
-
-    /// Shows the columns of scheme `name` (TRM-044).
-    pub fn use_plug_column_scheme(&mut self, name: &str) -> Result<(), String> {
-        let columns = self
-            .plug_column_schemes
-            .get(name)
-            .ok_or_else(|| format!("no scheme named {name}"))?
-            .values
-            .get(COLUMN_SCHEME_KEY)
-            .and_then(Value::as_text)
-            .unwrap_or("")
-            .to_string();
-        self.set_setting(COLUMN_SCHEME_SETTING, Value::Text(name.to_string()))?;
-        self.set_setting(COLUMNS_SETTING, Value::Text(columns))
-    }
-
-    /// A scheme toolbar command on the column schemes (TRM-044, UI-041): New and Save store
-    /// the columns shown; choosing a scheme shows its columns.
-    pub fn run_plug_column_scheme(
-        &mut self,
-        cmd: crate::widgets::SchemeCmd,
-        name: &mut String,
-        i: &I18n,
-    ) -> Result<(), String> {
-        let current = std::collections::BTreeMap::from([(
-            COLUMN_SCHEME_KEY.to_string(),
-            Value::Text(self.settings.text(COLUMNS_SETTING).to_string()),
-        )]);
-        let selected = self.plug_column_scheme();
-        let config_root = self.config.root.clone();
-        let out = crate::widgets::run_scheme_cmd(
-            cmd,
-            crate::widgets::SchemeTarget {
-                set: &mut self.plug_column_schemes,
-                selected: &selected,
-                origin: seized_core::scheme::SchemeOrigin::User,
-                config_root: &config_root,
-            },
-            name,
-            || current,
-            i,
-        )?;
-        if out.changed {
-            self.save_user_schemes(&self.plug_column_schemes)?;
-        }
-        if let Some(n) = out.selected {
-            self.use_plug_column_scheme(&n)?;
-        }
-        if let Some(m) = out.status {
-            self.status = m;
-        }
-        Ok(())
-    }
-
     /// The optional columns the user shows (TRM-044).
     pub fn plug_columns(&self) -> Vec<PlugColumn> {
-        let keys = self.settings.text(COLUMNS_SETTING);
+        let keys = COLUMN_TABLE.columns(self);
         PlugColumn::all()
             .into_iter()
-            .filter(|c| keys.split(',').any(|k| k.trim() == c.key()))
+            .filter(|c| keys.contains(&c.key()))
             .collect()
     }
 
@@ -673,7 +598,7 @@ pub fn editor_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Plug
                 i,
                 "plug_column_schemes",
                 &state.plug_column_schemes,
-                &state.plug_column_scheme(),
+                &COLUMN_TABLE.chosen(state, &state.plug_column_schemes),
             );
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Name"));
@@ -702,14 +627,12 @@ pub fn editor_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Plug
     ui.separator();
     if let Some(shown) = new_columns {
         let keys: Vec<String> = shown.iter().map(|c| c.key()).collect();
-        if let Err(e) = state.set_setting(COLUMNS_SETTING, Value::Text(keys.join(","))) {
+        if let Err(e) = COLUMN_TABLE.show(state, &keys) {
             state.status = e;
         }
     }
     if let Some(cmd) = scheme_cmd {
-        d.error = state
-            .run_plug_column_scheme(cmd, &mut d.scheme_name, i)
-            .err();
+        d.error = COLUMN_TABLE.run(state, cmd, &mut d.scheme_name, i).err();
     }
     let Some(doc) = state.session().map(|s| &s.doc) else {
         return true;
@@ -1278,7 +1201,7 @@ mod tests {
         let ids = pins(&mut s, tmp.path(), 2);
         assert!(s.plug_columns().is_empty());
         s.set_setting(
-            COLUMNS_SETTING,
+            COLUMN_TABLE.columns_setting,
             Value::Text("target_text_1,block_property_2".into()),
         )
         .unwrap();
@@ -1309,25 +1232,41 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = crate::actions::tests::test_state(tmp.path());
         let i = s.i18n.clone();
-        s.set_setting(COLUMNS_SETTING, Value::Text("target_placement_2".into()))
-            .unwrap();
+        s.set_setting(
+            COLUMN_TABLE.columns_setting,
+            Value::Text("target_placement_2".into()),
+        )
+        .unwrap();
         let mut name = String::new();
         assert!(
-            s.run_plug_column_scheme(SchemeCmd::New, &mut name, &i)
+            COLUMN_TABLE
+                .run(&mut s, SchemeCmd::New, &mut name, &i)
                 .is_err()
         );
         name = "Placements".into();
-        s.run_plug_column_scheme(SchemeCmd::New, &mut name, &i)
+        COLUMN_TABLE
+            .run(&mut s, SchemeCmd::New, &mut name, &i)
             .unwrap();
-        assert_eq!(s.plug_column_scheme(), "Placements");
-        s.run_plug_column_scheme(
-            SchemeCmd::Select(seized_core::scheme::DEFAULT_SCHEME.into()),
-            &mut name,
-            &i,
-        )
-        .unwrap();
+        assert_eq!(
+            COLUMN_TABLE.chosen(&s, &s.plug_column_schemes),
+            "Placements"
+        );
+        COLUMN_TABLE
+            .run(
+                &mut s,
+                SchemeCmd::Select(seized_core::scheme::DEFAULT_SCHEME.into()),
+                &mut name,
+                &i,
+            )
+            .unwrap();
         assert!(s.plug_columns().is_empty());
-        s.run_plug_column_scheme(SchemeCmd::Select("Placements".into()), &mut name, &i)
+        COLUMN_TABLE
+            .run(
+                &mut s,
+                SchemeCmd::Select("Placements".into()),
+                &mut name,
+                &i,
+            )
             .unwrap();
         assert_eq!(s.plug_columns(), [PlugColumn::TargetPlacement(2)]);
     }

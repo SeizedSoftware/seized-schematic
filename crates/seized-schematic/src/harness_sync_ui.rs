@@ -94,16 +94,11 @@ impl AppState {
         if exists && supplement.is_none() {
             return Ok(ExportOutcome::Ask);
         }
-        let doc = &self.session().ok_or("no project is open")?.doc;
+        let ctx = self
+            .derived_in(self.lang.clone())
+            .ok_or("no project is open")?;
         let name = self.project.as_ref().map(|p| p.name()).unwrap_or_default();
-        let mut file = hx::export(
-            doc,
-            &d.definitions,
-            d.entire,
-            &name,
-            &self.completion(),
-            &self.display_format(),
-        );
+        let mut file = hx::export(&ctx, &d.definitions, d.entire, &name);
         if exists && supplement == Some(true) {
             let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
             let mut old = hx::File::read(&text)?;

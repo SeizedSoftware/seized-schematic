@@ -1484,6 +1484,46 @@ pub fn assembled(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) 
     out
 }
 
+/// The connections of `pages` that end at an interruption point: a macro project joins no
+/// pages, so there the point itself is the target (MAC-002), and the wire a macro leads out
+/// of its page takes data like any other.
+fn ending_at_interruptions(
+    doc: &Document,
+    pages: &BTreeSet<ObjectId>,
+    options: &Options,
+) -> Vec<Wanted> {
+    pages
+        .iter()
+        .flat_map(|page| page_halves(doc, *page, options))
+        .filter(|h| doc.get(h.open_end).is_some_and(crate::interruption::is))
+        .map(|h| {
+            let target = End {
+                function: h.open_end,
+                point: h.open_point,
+            };
+            let page_type = doc
+                .get(h.page)
+                .map_or(PageType::SchematicMultiLine, |p| PageRef(p).page_type());
+            Wanted {
+                source: h.end,
+                target,
+                kind: doc
+                    .get(h.end.function)
+                    .and_then(|f| Function(f).logic().get(h.end.point - 1).map(|l| l.kind))
+                    .unwrap_or_default(),
+                representation: derived_representation(doc, [h.end, target], page_type),
+                pages: vec![h.page],
+                lines: h.lines,
+                definition_points: h.definition_points,
+                potential_points: h.potential_points,
+                definition: None,
+                layer: None,
+                net: None,
+            }
+        })
+        .collect()
+}
+
 /// The connection two halves at paired open ends make (ADR-0045, ADR-0107): source and
 /// target by the rules of CON-024, the pages, courses and definition points of both; none
 /// when both halves start at one point.
@@ -1584,6 +1624,8 @@ pub fn derive(doc: &Document, pages: &BTreeSet<ObjectId>, options: &Options) -> 
                 out.push(w);
             }
         }
+    } else {
+        out.extend(ending_at_interruptions(doc, pages, options));
     }
     let mut out = continuous(doc, out, options);
     chained(doc, pages, options, &managed, &mut out);

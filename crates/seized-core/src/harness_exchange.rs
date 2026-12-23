@@ -28,6 +28,15 @@ pub const CONNECTION_KEYS: [&str; 5] = [
 ];
 /// The function properties the exchange carries.
 pub const FUNCTION_KEYS: [&str; 2] = ["function_text", crate::cable::ENGRAVING_KEY];
+/// What a cable carries besides (NEWS-011): where it runs, worked out from its connections.
+/// The harness tool reads it; it never comes back, since the project works it out itself.
+pub const CABLE_KEYS: [&str; 5] = [
+    crate::cable::SOURCE_KEY,
+    crate::cable::TARGET_KEY,
+    "cables_source_with_plug_designation",
+    "cables_target_with_plug_designation",
+    crate::cable::EXCHANGE_KEY,
+];
 
 /// A function of the exchange file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -315,8 +324,18 @@ fn functions_by_dt<'a>(doc: &'a Document, c: &Completion) -> BTreeMap<String, &'
         .collect()
 }
 
-/// The file's values that differ from object `o`'s: every property the file carries that
-/// the object's class defines (unknown keys could never be set, so they never differ).
+/// The definition of property `key` of `o` when a file may set it: a key the object's class
+/// does not define cannot be set, and computed values are not written back (NEWS-011).
+fn writable<'a>(
+    reg: &'a crate::props::PropertyRegistry,
+    o: &Object,
+    key: &str,
+) -> Option<&'a crate::props::PropertyDef> {
+    reg.get(&o.class, key)
+        .filter(|d| !d.read_only && !CABLE_KEYS.contains(&key))
+}
+
+/// The file's values that differ from object `o`'s, of the properties it may set.
 fn changes_of(
     o: &Object,
     file: &BTreeMap<String, String>,
@@ -330,7 +349,7 @@ fn changes_of(
         .collect();
     let reg = crate::props::PropertyRegistry::shared();
     for (k, v) in file {
-        if reg.get(&o.class, k).is_none() {
+        if writable(reg, o, k).is_none() {
             continue;
         }
         let mine = text_of(o, k, fmt);
@@ -509,7 +528,7 @@ pub fn compare(
 
 fn set_text(o: &Object, key: &str, text: &str, lang: &Lang) -> Result<Option<Change>, String> {
     let reg = crate::props::PropertyRegistry::shared();
-    let Some(def) = reg.get(&o.class, key) else {
+    let Some(def) = writable(reg, o, key) else {
         return Ok(None);
     };
     let value = crate::props::parse_value(def, text, o.get(key), lang)?;
@@ -634,13 +653,12 @@ pub fn apply(
 /// The exchange file of the harnesses and cable units of definitions `definitions`, or of
 /// the whole project with `entire` (CAB-074): their functions and connections.
 pub fn export(
-    doc: &Document,
+    ctx: &crate::derived::Context<'_>,
     definitions: &[ObjectId],
     entire: bool,
     source: &str,
-    c: &Completion,
-    fmt: &DisplayFormat,
 ) -> File {
+    let (doc, c, fmt) = (ctx.doc, &ctx.completion, &ctx.display);
     let names: Vec<(Kind, String)> = definitions
         .iter()
         .filter_map(|id| doc.get(*id))
@@ -657,6 +675,17 @@ pub fn export(
             .filter(|(_, v)| !v.is_empty())
             .collect()
     };
+    let cable_props = |o: &Object| {
+        let shown = |k: &&str| {
+            let v = crate::derived::value(ctx, o, k, 0)?.display(fmt);
+            (!v.is_empty()).then(|| (k.to_string(), v))
+        };
+        let keys = crate::cable::is_cable(o).then_some(&CABLE_KEYS);
+        keys.into_iter()
+            .flatten()
+            .filter_map(shown)
+            .collect::<Vec<_>>()
+    };
     let functions = doc
         .of_class(function::CLASS)
         .filter(|o| !o.text(Block::Device.key()).is_empty())
@@ -667,7 +696,10 @@ pub fn export(
             wire_harness_name: o.text(Kind::Harness.name_key()).to_string(),
             cable_unit_name: o.text(Kind::CableUnit.name_key()).to_string(),
             delete: false,
-            properties: props(o, &FUNCTION_KEYS),
+            properties: props(o, &FUNCTION_KEYS)
+                .into_iter()
+                .chain(cable_props(o))
+                .collect(),
             ..part_data(doc, o)
         })
         .collect();
@@ -848,6 +880,72 @@ mod tests {
     }
 
     #[test]
+    fn a_cables_ends_are_exported_and_never_written_back() {
+        // NEWS-011: the export says where a cable runs, with the plug, and whether its ends
+        // are exchanged; a file that says otherwise changes nothing.
+        let (mut s, c) = project();
+        let functions = functions_by_dt(&s.doc, &c);
+        let (k1, k2) = (functions["-K1"].id, functions["-K2"].id);
+        let cable = crate::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|d| d.report == crate::function_definitions::ReportRole::Cable)
+            .unwrap();
+        let mut w1 = Object::new(function::CLASS);
+        let mut wire = crate::unplaced::new_object(
+            &s.doc,
+            Some(End {
+                function: k1,
+                point: 1,
+            }),
+            Some(End {
+                function: k2,
+                point: 1,
+            }),
+            None,
+            &crate::connection::Options::default(),
+        )
+        .unwrap();
+        for o in [&mut w1, &mut wire] {
+            o.props
+                .insert_raw(Block::Device.key(), 0, Value::Text("W1".into()));
+        }
+        w1.props
+            .insert_raw(function::DEFINITION_KEY, 0, Value::Text(cable.key.clone()));
+        w1.props
+            .insert_raw(crate::cable::EXCHANGE_KEY, 0, Value::Bool(true));
+        let plug = Change::set(k1, crate::plc::PLUG_KEY, Value::Text("X1".into()));
+        s.commit(
+            "cable",
+            vec![Change::Insert(w1), Change::Insert(wire), plug],
+        )
+        .unwrap();
+        let settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let ctx = crate::derived::Context::new(&s.doc, &settings, fmt());
+        let mut file = export(&ctx, &[], true, "Project");
+        let of = |f: &FileFunction| f.properties.clone();
+        let w1 = file.functions.iter().position(|f| f.dt == "-W1").unwrap();
+        let p = of(&file.functions[w1]);
+        let shown: Vec<&str> = CABLE_KEYS.iter().map(|k| p[*k].as_str()).collect();
+        assert_eq!(shown, ["-K2", "-K1", "-K2", "-K1:X1", "Yes"]);
+        assert!(
+            file.functions
+                .iter()
+                .filter(|f| f.dt != "-W1")
+                .all(|f| !of(f).contains_key(crate::cable::SOURCE_KEY))
+        );
+        for k in CABLE_KEYS {
+            file.functions[w1].properties.insert(k.into(), "No".into());
+        }
+        assert!(
+            compare(&s.doc, &file, &c, &fmt(), Scope::Devices)
+                .iter()
+                .all(|r| r.status == Status::Identical)
+        );
+    }
+
+    #[test]
     fn exported_harness_data_compare_identical_and_supplement_merges() {
         // CAB-074: export of a harness's data; supplement merges by key, the new winning.
         let (mut s, c) = project();
@@ -881,7 +979,7 @@ mod tests {
             &crate::form::Form::new("f", t),
         );
         assert_eq!(records[0].record.objects["wire_harness"][0].id, def);
-        let out = export(&s.doc, &[def], false, "Project", &c, &fmt());
+        let out = export(&ctx, &[def], false, "Project");
         assert_eq!(out.connections.len(), 1);
         assert_eq!(out.source, "Project");
         let back = File::read(&out.write()).unwrap();
@@ -890,7 +988,7 @@ mod tests {
                 .iter()
                 .all(|r| r.status == Status::Identical)
         );
-        let all = export(&s.doc, &[], true, "Project", &c, &fmt());
+        let all = export(&ctx, &[], true, "Project");
         assert_eq!((all.functions.len(), all.source.as_str()), (2, ""));
         let mut merged = back.clone();
         merged.supplement(File {

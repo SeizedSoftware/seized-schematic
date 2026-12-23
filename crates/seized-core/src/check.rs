@@ -145,6 +145,9 @@ pub mod numbers {
     pub const TERMINAL_DUPLICATE: u32 = 1004;
     pub const TERMINAL_MAIN_COUNT: u32 = 1005;
     pub const DISTRIBUTED_UNCONNECTED: u32 = 1006;
+    pub const PIN_WITHOUT_DESIGNATION: u32 = 2001;
+    pub const PIN_DUPLICATE: u32 = 2002;
+    pub const PLUG_DEFINITIONS: u32 = 2003;
     pub const CABLE_DIAGONAL: u32 = 3001;
     pub const CABLE_MAIN_FUNCTIONS: u32 = 3002;
     pub const PLC_CPU_WITHOUT_NAME: u32 = 4001;
@@ -995,6 +998,10 @@ fn distributed_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     crate::distributed::issues(ctx.doc, s)
 }
 
+fn plug_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
+    crate::plug::issues(ctx.doc, ctx.completion)
+}
+
 fn cable_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     crate::cable::issues(ctx.doc, ctx.completion)
 }
@@ -1038,7 +1045,7 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 66] = [
+static REPORTED: [Reported; 69] = [
     reported(
         numbers::SUBPROJECT_ORIGINAL_CHANGED,
         "Subproject {1}: {2} was changed in the original after the subproject was filed off",
@@ -1101,6 +1108,27 @@ static REPORTED: [Reported; 66] = [
         "Associated distributed terminals are connected automatically only with that project setting on (TRM-019). Connect them, or turn the automatic connection on.",
         Category::Warning,
         distributed_issues,
+    ),
+    reported(
+        numbers::PIN_WITHOUT_DESIGNATION,
+        "Plug {1}: a pin has no designation",
+        "The designation tells a pin apart from the others of its plug, and pairs it with its counterpart (TRM-038). Enter one in the pin's properties.",
+        Category::Error,
+        plug_issues,
+    ),
+    reported(
+        numbers::PIN_DUPLICATE,
+        "Pin {1} exists more than once on one end of its plug",
+        "Two pins on one end of a plug share a designation, so neither the counterpart nor the pin of the part can be told (TRM-038). Rename or renumber one of them.",
+        Category::Error,
+        plug_issues,
+    ),
+    reported(
+        numbers::PLUG_DEFINITIONS,
+        "Plug {1} has {2} plug definitions of one kind",
+        "One plug definition describes each end of a plug and carries its part (TRM-038). Delete the others, or give them the device tag of their own plug.",
+        Category::Error,
+        plug_issues,
     ),
     reported(
         numbers::CABLE_DIAGONAL,

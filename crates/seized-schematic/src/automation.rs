@@ -254,6 +254,7 @@ impl AppState {
             &self.component_table_schemes,
             &self.plug_column_schemes,
             &self.pattern_column_schemes,
+            &self.point_column_schemes,
             &self.parts_trees,
             &self.part_property_schemes,
             &self.assignment_schemes,

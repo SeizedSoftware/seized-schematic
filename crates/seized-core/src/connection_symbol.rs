@@ -53,6 +53,8 @@ pub const NET_DEFINITION_POINT: u32 = 16;
 /// The piping definition point (PRE-046; ADR-0114): on a line, placed as an object of class
 /// [`crate::piping::CLASS`].
 pub const PIPING_DEFINITION_POINT: u32 = 17;
+/// An interruption point drawn as a flag with a connection point at either end (CON-038).
+pub const INTERRUPTION_POINT_THROUGH: u32 = 18;
 
 /// User setting (CON-009): how junctions are drawn by default.
 pub const DRAW_JUNCTIONS_SETTING: &str = "user.connection_symbols.draw_junctions";
@@ -927,6 +929,7 @@ pub fn library() -> SymbolLibrary {
     }
     add(net_definition_point_symbol());
     add(piping_definition_point_symbol());
+    add(interruption_point_through_symbol());
     lib
 }
 
@@ -1218,6 +1221,57 @@ fn interruption_point_symbol() -> Symbol {
     s
 }
 
+/// The interruption point drawn as a flag in the line (CON-038): a connection point at either
+/// end, the first where the line comes from; its DT and cross-reference beside it.
+fn interruption_point_through_symbol() -> Symbol {
+    use crate::format::Choice;
+    use crate::symbol::Placeholder;
+    use crate::text::Alignment;
+    const LENGTH: f64 = 8.0;
+    let mut s = connection_symbol(
+        INTERRUPTION_POINT_THROUGH,
+        "Interruption point, two connection points",
+        "Interruption point, two connection points",
+        Spec {
+            kind: Kind::InterruptionPoint,
+            targets: vec![vec![Vec::new(), Vec::new()]],
+        },
+        &[Direction::Up, Direction::Down],
+        false,
+    );
+    let a = s.variants.get_mut(&VariantName::A).expect("variant A");
+    a.points[1].at = Point::new(0.0, -LENGTH);
+    a.shapes = vec![Shape::Polyline {
+        points: vec![
+            Point::new(-1.5, 0.0),
+            Point::new(1.5, 0.0),
+            Point::new(1.5, 2.0 - LENGTH),
+            Point::new(0.0, -LENGTH),
+            Point::new(-1.5, 2.0 - LENGTH),
+        ],
+        closed: true,
+        bulges: Vec::new(),
+    }];
+    let text = |property: &str, y: f64| Placeholder {
+        rotated: None,
+        property: property.into(),
+        slot: 0,
+        at: Point::new(2.5, y),
+        align: Alignment::MiddleLeft.code(),
+        angle: 0.0,
+    };
+    a.texts = vec![
+        text(crate::symbol_starter::DT_KEY, -2.0),
+        text(crate::xref::KEY, -5.5),
+    ];
+    use VariantName::*;
+    for (target, angle) in [(B, 90.0), (C, 180.0), (D, 270.0)] {
+        s.derive_variant(A, target, angle, false, (false, false))
+            .expect("a new variant of a valid symbol");
+    }
+    s
+}
+
 /// The connection definition point's symbol (CON-011, CON-026).
 fn definition_point_symbol() -> Symbol {
     use crate::connection_data as cd;
@@ -1337,7 +1391,9 @@ mod tests {
                 Kind::BundlePoint,
                 // ADR-0112, ADR-0114: net and piping definition points.
                 Kind::PotentialPoint,
-                Kind::PotentialPoint
+                Kind::PotentialPoint,
+                // ADR-0253.
+                Kind::InterruptionPoint
             ]
         );
         for s in lib.symbols.values() {

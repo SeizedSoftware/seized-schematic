@@ -1065,8 +1065,9 @@ fn plc_io(doc: &Document, e: End) -> Option<Signal> {
     .then_some(s)
 }
 
-/// What a reached point is to the sensor/actuator search (NUM-003): `Some(true)` a sensor or
-/// actuator end, `Some(false)` undefined, none a point the search passes through.
+/// Whether the sensor/actuator search ends at a reached point (NUM-003): its signal type
+/// reads as a sensor or as an actuator. Any other, a pressure connection or a suction port
+/// too, lets the search go on through the points it transfers its potential to.
 fn ends_search(doc: &Document, e: End) -> bool {
     let Some(o) = doc.get(e.function) else {
         return true;
@@ -1075,7 +1076,23 @@ fn ends_search(doc: &Document, e: End) -> bool {
     let Some(l) = e.point.checked_sub(1).and_then(|k| logic.get(k)) else {
         return true;
     };
-    !matches!(l.signal, Signal::Undefined)
+    match l.signal {
+        // Read as a sensor.
+        Signal::Sensor
+        | Signal::PowerSupply
+        | Signal::Source
+        | Signal::DigitalOutput
+        | Signal::AnalogOutput
+        | Signal::BusOutput
+        | Signal::BusSource
+        // Read as an actuator.
+        | Signal::Actuator
+        | Signal::DevicePowerSupply
+        | Signal::DigitalInput
+        | Signal::AnalogInput
+        | Signal::BusInput => true,
+        Signal::Undefined | Signal::PressureConnection | Signal::SuctionPort => false,
+    }
 }
 
 /// Whether `item` belongs to `group` (NUM-002, NUM-010).
@@ -1160,7 +1177,7 @@ fn nets(doc: &Document, items: &[Item], extension: &[String]) -> Vec<usize> {
 
 /// The sensor/actuator extents (NUM-003): from each PLC input or output point, through
 /// connections and on through the points a reached function passes its potential to, up to
-/// points with a signal type of their own. Items reached get the start's number; others none.
+/// points read as a sensor or an actuator. Items reached get the start's number; others none.
 fn sensor_actuator(doc: &Document, items: &[Item]) -> Vec<Option<usize>> {
     let mut by_end: HashMap<End, Vec<usize>> = HashMap::new();
     for (k, i) in items.iter().enumerate() {
@@ -2567,6 +2584,21 @@ mod tests {
             .map(|p| p.new)
             .collect();
         assert_eq!(got, ["1", "1", "2"]);
+        // A pressure connection reads as neither: the search still passes; a device power
+        // supply reads as an actuator and ends it.
+        for (sig, expected) in [
+            (Signal::PressureConnection, ["1", "1", "2"]),
+            (Signal::SuctionPort, ["1", "1", "2"]),
+            (Signal::DevicePowerSupply, ["1", "2", "3"]),
+            (Signal::Undefined, ["1", "1", "2"]),
+        ] {
+            s.commit("signal", vec![signal(coils[1], 1, sig)]).unwrap();
+            let got: Vec<String> = proposals(&s, &sc, &Options::default())
+                .into_iter()
+                .map(|p| p.new)
+                .collect();
+            assert_eq!(got, expected, "{sig:?}");
+        }
         // NUM-010: the PLC I/O group takes them.
         let c = all(&s);
         assert!(in_group(
@@ -2681,13 +2713,10 @@ mod tests {
                 &s.doc,
                 page,
                 at,
-                &crate::interruption::Placement {
+                &crate::interruption::Placement::new(
                     variant,
-                    name: vec![(crate::identifier::Block::Device, "L1".into())],
-                    description: String::new(),
-                    sort_code: crate::interruption::DEFAULT_SORT,
-                    star_source: false,
-                },
+                    vec![(crate::identifier::Block::Device, "L1".into())],
+                ),
             )
             .unwrap();
             s.commit("ip", c).unwrap();

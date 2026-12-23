@@ -16,7 +16,7 @@ With **Design mode** in the status bar on, an editing command such as {cmd:edit.
 
 | Aid | Effect |
 |---|---|
-| **Snap to grid** | points jump to the grid of the page |
+| **Snap to grid** | points jump to the grid of the page. The grid in the status bar offers your sizes, takes another one typed, and **Store this grid size** adds it to them |
 | **Object snap** | points jump to ends, middles, centres and crossings of elements |
 | **Quick snap** | placed symbols snap onto connection lines; holding Q does the same for a moment |
 | X or Y after the first point | keeps the next point level with the last, or straight above it |
@@ -82,7 +82,7 @@ The value always belongs to the measured points. When you stretch an element tog
 
 | Command | Effect |
 |---|---|
-| {cmd:edit.move} | moves; Ctrl copies |
+| {cmd:edit.move} | moves; Ctrl copies. Copied devices are numbered as at [pasting a macro](macros.md#insert-macro) |
 | {cmd:edit.duplicate} | several copies at equal distances |
 | {cmd:edit.rotate}, {cmd:edit.mirror}, {cmd:edit.scale} | turn, mirror or resize about a point you pick |
 | {cmd:edit.stretch} | moves the points inside a window, the rest stays |
@@ -101,7 +101,7 @@ Click to select, drag a window to select several. A window drawn from right to l
 
 {cmd:edit.copy}, {cmd:edit.cut} and {cmd:edit.paste} work on pages, elements and texts, also between projects. While you place the copy, X or Y keeps it level with the original.
 
-A user setting keeps several clipboards. Then each copy gets a description, and pasting asks which one.
+A user setting keeps several clipboards, for elements and for pages separately. Then each copy gets a description, and pasting asks which one. **Preview** shows the page or the elements you copied.
 
 <a id="groups"></a>
 <!-- help: Block properties -->

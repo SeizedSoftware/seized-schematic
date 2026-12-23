@@ -566,7 +566,18 @@ impl PropertyRegistry {
                 "Local connection point pattern",
                 ValueType::Bool,
             )
-            .category("Connection point pattern"),
+            .category("Connection point pattern")
+            // The connection point table changes it together with the points (ADR-0239).
+            .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::point_pattern3d::RENAMED_KEY,
+                "Connection point identities",
+                ValueType::Text,
+            )
+            .internal(),
         );
         for key in r3::PATH_START_KEYS.into_iter().chain(r3::PATH_END_KEYS) {
             self.define(
@@ -583,6 +594,16 @@ impl PropertyRegistry {
                 PropertyDef::new(key, name, ValueType::Dec).category("Routing path"),
             );
         }
+        self.define(
+            r3::PATH_CLASS,
+            PropertyDef::new(
+                r3::PATH_AUTOMATIC_LENGTH_KEY,
+                "Length (automatic)",
+                ValueType::Dec,
+            )
+            .category("Routing path")
+            .read_only(),
+        );
         self.define(
             ls::CLASS,
             PropertyDef::new(r3::SIGNATURE_KEY, "Routing network", ValueType::Text).internal(),
@@ -4044,6 +4065,13 @@ impl PropertyRegistry {
             PropertyDef::new(crate::macros::PAGE_MACRO_NAME_KEY, "Page macro", Text)
                 .read_only()
                 .category("Macro"),
+            PropertyDef::new(
+                crate::macros::PAGE_MACRO_INSERTED_BY_KEY,
+                "Macro inserted by",
+                Text,
+            )
+            .read_only()
+            .category("Macro"),
             storage_def(),
             source_def(),
             PropertyDef::new("creator", "Creator", Text).category("Lifecycle"),
@@ -4998,6 +5026,11 @@ impl PropertyRegistry {
                     PropertyDef::new(
                         ph::REMOVE_AFTER_GENERATION_KEY,
                         "Remove placeholder object after generation",
+                        Bool,
+                    ),
+                    PropertyDef::new(
+                        ph::IN_PRE_PLANNING_KEY,
+                        "Consider placeholder object in the pre-planning",
                         Bool,
                     ),
                     PropertyDef::new(ph::DATA_KEY, "Assignments and value sets", Text).internal(),

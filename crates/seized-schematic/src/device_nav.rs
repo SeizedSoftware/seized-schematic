@@ -292,23 +292,24 @@ impl AppState {
         }
         let (objects, dts) = self.copy_set(&functions);
         let n = objects.len();
-        let several = self.settings.bool(crate::clipboard::MULTIPLE_SETTING);
-        let description = if several {
-            self.i18n.tr("Functions").to_string()
-        } else {
-            String::new()
+        let description = self.i18n.tr("Functions").to_string();
+        let elements = crate::clipboard::Elements {
+            objects,
+            dts,
+            smart: None,
         };
-        let now = self.env.now();
-        self.clipboards.put(several, description, objects, dts, now);
+        self.put_elements(description, elements, None);
         self.status = format!("{n} {}", self.i18n.tr("function(s) copied"));
         Ok(())
     }
 
     /// Whether the clipboard holds functions to paste into the device navigator.
     pub fn can_paste_functions(&self) -> bool {
-        self.clipboards
-            .current()
-            .is_some_and(|c| c.iter().any(|o| o.class == seized_core::function::CLASS))
+        self.clipboards.current().is_some_and(|c| {
+            c.objects
+                .iter()
+                .any(|o| o.class == seized_core::function::CLASS)
+        })
     }
 
     /// Pastes the clipboard's functions into the device navigator, as one step: unplaced
@@ -317,7 +318,11 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
-        let objects = self.clipboards.current().ok_or("the clipboard is empty")?;
+        let objects = &self
+            .clipboards
+            .current()
+            .ok_or("the clipboard is empty")?
+            .objects;
         let root = self.project.as_ref().ok_or("no project is open")?.root;
         let (pairs, changes) =
             seized_core::component::unplaced_copies(objects, root, &self.completion());
@@ -1450,6 +1455,8 @@ pub struct PlaceDeviceDialog {
     /// macro preselected, another chosen by its path; None or with `individual` the
     /// functions are placed one by one with symbols.
     pub macro_file: Option<(std::path::PathBuf, Option<char>)>,
+    /// The macros of the device's parts that can place some of the functions, the best first.
+    pub macros: Vec<crate::macro_ui::MacroCandidate>,
     /// "Individual functions" although a macro is at hand (FUN-029).
     pub individual: bool,
 }
@@ -1491,11 +1498,36 @@ impl AppState {
     /// The Place device options for unplaced functions `ids` (CON-022, FUN-029): with the
     /// macro of their device's part preselected (MAC-012).
     pub fn place_device_dialog(&self, ids: Vec<ObjectId>) -> PlaceDeviceDialog {
+        let macros = self.part_macro_candidates(&ids);
         PlaceDeviceDialog {
-            macro_file: self.device_part_macro(&ids),
+            macro_file: macros.first().map(|m| (m.file.clone(), Some(m.letter))),
+            macros,
             ids,
             ..Default::default()
         }
+    }
+
+    /// The Insert device options (Backspace, CON-022, FUN-029) for the part being inserted:
+    /// with its macro to choose, when it has one.
+    pub fn insert_device_options(&self) -> Option<PlaceDeviceDialog> {
+        let through_macro = self.inserting.as_ref().and_then(|i| i.part.clone());
+        let part = self
+            .inserting_device
+            .clone()
+            .or_else(|| through_macro.clone())?;
+        let ids = match &self.tools.active {
+            crate::tools::Tool::PlaceSymbol { existing, .. } => existing.clone(),
+            _ => Vec::new(),
+        };
+        Some(PlaceDeviceDialog {
+            macro_file: self
+                .part_macro(&part.0, &part.1)
+                .filter(|(file, _)| file.is_file()),
+            individual: through_macro.is_none(),
+            ids,
+            insert: Some(part),
+            ..Default::default()
+        })
     }
 
     /// OK in the Place device options: the functions take the chosen representation type
@@ -1527,22 +1559,54 @@ impl AppState {
                     .map_err(|e| e.to_string())?;
             }
         }
-        if d.insert.is_none()
-            && !d.individual
+        if !d.individual
             && let Some((file, letter)) = &d.macro_file
         {
-            return self.place_by_macro(d.ids.clone(), file, *letter);
+            // FUN-029: a device being inserted has no functions while its macro is in hand;
+            // the functions of one inserted one by one are placed through the macro.
+            return match &d.insert {
+                Some((number, variant)) if d.ids.is_empty() => {
+                    self.insert_part_macro(file, *letter, number, variant)
+                }
+                _ => self.place_by_macro(d.ids.clone(), file, *letter),
+            };
         }
+        // FUN-029: the part's macro was in hand: its functions one by one instead.
+        let generated;
+        let d = match &d.insert {
+            Some((number, variant)) if d.ids.is_empty() => {
+                self.inserting = None;
+                self.insert_device_functions(number, variant)?;
+                let crate::tools::Tool::PlaceSymbol { existing, .. } = &self.tools.active else {
+                    return Ok(());
+                };
+                generated = PlaceDeviceDialog {
+                    ids: existing.clone(),
+                    representation: None,
+                    ..d.clone()
+                };
+                if let Some(r) = d.representation {
+                    return self.place_device(&PlaceDeviceDialog {
+                        representation: Some(r),
+                        ..generated
+                    });
+                }
+                &generated
+            }
+            _ => d,
+        };
         // FUN-027: inserting a device, the functions go on the cursor with their own
         // symbols unless the symbol selection was asked for; the insertion goes on.
         if d.insert.is_some() && !d.symbol_selection {
             self.place_device_functions(d.ids.clone())?;
             self.inserting_device = d.insert.clone();
+            self.inserting_functions = d.individual;
             return Ok(());
         }
         let dialog = self.place_functions_dialog(d.ids.clone());
         self.dialog = Some(Dialog::SymbolSelect(dialog));
         self.inserting_device = d.insert.clone();
+        self.inserting_functions = d.individual;
         Ok(())
     }
 }
@@ -1555,7 +1619,7 @@ pub fn place_device_ui(
     d: &mut PlaceDeviceDialog,
 ) -> bool {
     use seized_core::function::Representation;
-    if d.insert.is_none() && d.macro_file.is_some() {
+    if d.macro_file.is_some() {
         // FUN-029: the part's macro, or the functions one by one.
         ui.radio_value(&mut d.individual, false, i.tr("Functional placement"));
         if let Some((file, letter)) = &mut d.macro_file {
@@ -1569,6 +1633,28 @@ pub fn place_device_ui(
                 {
                     *file = std::path::PathBuf::from(text);
                     *letter = None;
+                }
+                // FUN-028: the macros of the device's parts, the best first.
+                if d.macros.len() > 1 {
+                    egui::ComboBox::from_id_salt("place_device_macros")
+                        .selected_text(letter.map(String::from).unwrap_or_default())
+                        .show_ui(ui, |ui| {
+                            for m in &d.macros {
+                                let name = m.file.file_stem().map(|n| n.to_string_lossy());
+                                let text = format!(
+                                    "{} {} ({} {})",
+                                    name.unwrap_or_default(),
+                                    m.letter,
+                                    m.covered,
+                                    i.tr("functions")
+                                );
+                                let on = *file == m.file && *letter == Some(m.letter);
+                                if ui.selectable_label(on, text).clicked() {
+                                    *file = m.file.clone();
+                                    *letter = Some(m.letter);
+                                }
+                            }
+                        });
                 }
             });
         }

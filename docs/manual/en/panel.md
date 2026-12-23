@@ -124,16 +124,31 @@ The preview shows where a click places. It turns red where items would collide, 
 * A part without a model is shown as a box of its size.
 
 <a id="route-wires"></a>
-<!-- help: panel:Wiring manager; Bundle routing connections -->
+<!-- help: panel:Wiring manager; Bundle routing connections; Routing path network -->
 ### Route the wires in 3D
 
-1. Place ducts, and routing paths where wires run outside ducts.
+1. Place ducts. Where wires run outside ducts, draw paths with {cmd:view3d.routing_path}: each click goes on from the last one until Esc, and the ends of ducts and paths catch the click.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
 4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
 5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 
-Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge.
+Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge. A tilde (~) in the status bar says that a duct or path was changed since the network was generated.
+
+{cmd:view3d.routing_path_properties} gives a path a length of its own, for the slack at a door for example.
+
+<a id="connection-points"></a>
+### Set where wires leave a device
+
+The connection points come from the part. To change them for one placed device:
+
+1. Choose {cmd:view3d.connection_point} above the view, in the menu **Routing**.
+2. Click the face the wires leave from, then the place of the point. **Designation** names it. Left empty, it gets the next free one.
+3. {cmd:view3d.connection_point_direction} turns one point, or all points of a device, towards a face you click.
+
+The properties of the device list the points under **Connection point pattern**. **Status** compares each with the part. **Local connection point pattern** says that the device has points of its own. Take the tick away to return to those of the part. **Adapt connection point pattern** adds the points the device has in the schematic.
+
+**Generate connection point pattern**, in the context menu of the item in the navigator, writes the points into the parts database as a new pattern. Rename it there and assign it to parts.
 
 <a id="model-views"></a>
 <!-- help: Model views -->
@@ -180,6 +195,7 @@ The values come from the parts. A part without a value counts as nothing.
 | Command | Shows |
 |---|---|
 | {cmd:view.mounting_aids} | mounting surfaces, points and handles |
-| {cmd:view.connection_points_3d} | connection points with their direction |
+| {cmd:view.connection_points_3d} | connection points with their names, on see-through devices |
+| {cmd:view.connection_directions_3d} | the direction wires leave each point in |
 | {cmd:view.routing_network_3d} | the paths wires can take |
 | {cmd:view.drilling_view_3d} | holes and cut-outs |
