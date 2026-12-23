@@ -571,9 +571,7 @@ pub fn functions_from_templates(
                 f.props.insert_raw(MACRO_ID_FUNCTION_KEY, 0, m.clone());
             }
         }
-        for ch in &changes {
-            crate::compress::apply_to(&mut scratch, ch);
-        }
+        crate::compress::apply_all(&mut scratch, &changes);
         let main = scratch
             .get(id)
             .is_some_and(|f| crate::function::Function(f).is_main());

@@ -55,6 +55,20 @@ pub const NET_DEFINITION_POINT: u32 = 16;
 pub const PIPING_DEFINITION_POINT: u32 = 17;
 /// An interruption point drawn as a flag with a connection point at either end (CON-038).
 pub const INTERRUPTION_POINT_THROUGH: u32 = 18;
+/// Partial routing paths upwards and downwards (CAB-047; ADR-0265): functions, not
+/// connection symbols, placed on routing points of topology pages. The topology libraries
+/// have the same symbols, under the same numbers, for each page scale.
+pub const PARTIAL_PATH_UP: u32 = 19;
+pub const PARTIAL_PATH_DOWN: u32 = 20;
+
+/// The number of the partial routing path symbol running up or down.
+pub fn partial_path(up: bool) -> u32 {
+    if up {
+        PARTIAL_PATH_UP
+    } else {
+        PARTIAL_PATH_DOWN
+    }
+}
 
 /// User setting (CON-009): how junctions are drawn by default.
 pub const DRAW_JUNCTIONS_SETTING: &str = "user.connection_symbols.draw_junctions";
@@ -317,9 +331,12 @@ pub fn specify_targets_outside_nets(
         .of_class(crate::props::class::PAGE)
         .map(|p| p.id)
         .collect();
-    let nets: Vec<Vec<crate::connection::End>> = crate::net::seeds(doc, options)
+    let mut all = crate::net::ProjectNets::of(doc);
+    let nets: Vec<Vec<crate::connection::End>> = all
+        .seeds
+        .clone()
         .into_iter()
-        .map(|(_, seed)| crate::net::net_points(doc, seed))
+        .map(|(_, seed)| all.points(doc, seed, options))
         .collect();
     let defined: Vec<_> = crate::connection::derive(doc, &pages, options)
         .into_iter()
@@ -473,7 +490,7 @@ pub fn routes(symbol: &Symbol, variant: VariantName, k: u16) -> Vec<Route> {
 }
 
 /// The project's root, the parent of its libraries.
-fn root_of(doc: &Document) -> Option<ObjectId> {
+pub(crate) fn root_of(doc: &Document) -> Option<ObjectId> {
     doc.of_class(crate::props::class::PROJECT)
         .next()
         .map(|o| o.id)
@@ -771,6 +788,7 @@ fn connection_symbol(
         default_arrangements: Default::default(),
         block_formats: Vec::new(),
         connection: Some(spec),
+        topology: None,
         variants: [(
             VariantName::A,
             Variant {
@@ -817,6 +835,7 @@ fn connection_symbol(
 /// * Break point (5): no points (CON-008).
 /// * Diagonal connection (6): two points at the ends of its line; variants A–D face its
 ///   start up, left, down, right and its end the other way (CON-011).
+/// * Partial routing paths (18 up, 19 down): functions drawn as an arrow (CAB-047).
 /// * Connection definition point (7): no points, a small diamond on the line; variant A
 ///   for vertical lines shows its designation, colour and cross-section to the right,
 ///   variant B for horizontal ones above (CON-026, CON-044).
@@ -927,6 +946,8 @@ pub fn library() -> SymbolLibrary {
     add(net_definition_point_symbol());
     add(piping_definition_point_symbol());
     add(interruption_point_through_symbol());
+    add(crate::symbol_starter::topology::partial_path(true, 1));
+    add(crate::symbol_starter::topology::partial_path(false, 1));
     lib
 }
 
@@ -1366,6 +1387,8 @@ mod tests {
         let kinds: Vec<Kind> = lib
             .symbols
             .values()
+            // CAB-047: beside them the two symbols of partial routing paths, functions.
+            .filter(|s| s.topology.is_none())
             .map(|s| s.connection.as_ref().unwrap().kind)
             .collect();
         assert_eq!(
@@ -1394,7 +1417,7 @@ mod tests {
             ]
         );
         for s in lib.symbols.values() {
-            assert!(s.function.is_none(), "{}", s.name);
+            assert_eq!(s.function.is_none(), s.topology.is_none(), "{}", s.name);
             s.validate().unwrap();
             let back = Symbol::from_toml(&s.to_toml()).unwrap();
             assert_eq!(&back, s, "{} round trips", s.name);

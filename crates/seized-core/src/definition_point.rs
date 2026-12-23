@@ -275,7 +275,7 @@ pub fn connections_of(doc: &Document, point: &Object, options: &Options) -> Vec<
         .collect();
     // Unplaced connections between the same ends are not under it (CON-034).
     connection::connections(doc)
-        .filter(|c| c.administration() == connection::Administration::Placed)
+        .filter(ConnectionRef::on_pages)
         .filter(|c| {
             c.key().is_some_and(|k| {
                 wanted.iter().any(|w| {

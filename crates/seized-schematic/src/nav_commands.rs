@@ -95,6 +95,12 @@ pub enum Common {
     /// Assign these unplaced or placed functions to components, one after the other
     /// (FUN-016).
     Assign(Vec<ObjectId>),
+    /// Route the connections of these functions through the topology (CAB-046).
+    Route(Vec<ObjectId>),
+    /// Edit the revision marker of these objects (CON-051, CAB-075).
+    EditMarker(Vec<ObjectId>),
+    /// Delete the revision markers of these objects.
+    DeleteMarker(Vec<ObjectId>),
     /// Add these objects to the search results (FUN-014).
     InsertIntoResults(Vec<ObjectId>),
     /// Edit these objects in a table (FUN-014, EDT-045).
@@ -123,7 +129,7 @@ pub const GO_TO: [(&str, seized_core::find::GoTo); 2] = [
 /// What a navigator's rows are, for the shared commands that fit them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rows {
-    /// Functions of the project: Go to its other representations, Assign.
+    /// Functions of the project: Go to its other representations, Assign, Route.
     Functions,
     /// 3D items, which have other representations but are no components to assign.
     Items3d,
@@ -175,8 +181,20 @@ pub fn menu(
         ask = Some(Common::Assign(these.to_vec()));
         ui.close();
     }
+    if rows == Rows::Functions && ui.button(i.tr("Route (topology)")).clicked() {
+        ask = Some(Common::Route(these.to_vec()));
+        ui.close();
+    }
     if ui.button(i.tr("Edit in table")).clicked() {
         ask = Some(Common::EditInTable(these.to_vec()));
+        ui.close();
+    }
+    if ui.button(i.tr("Edit revision marker…")).clicked() {
+        ask = Some(Common::EditMarker(these.to_vec()));
+        ui.close();
+    }
+    if ui.button(i.tr("Delete revision marker")).clicked() {
+        ask = Some(Common::DeleteMarker(these.to_vec()));
         ui.close();
     }
     if ui.button(i.tr("Insert into search results")).clicked() {
@@ -248,6 +266,86 @@ impl AppState {
     }
 }
 
+/// The Edit revision marker window (CON-051, CAB-075).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerDialog {
+    pub ids: Vec<ObjectId>,
+    pub marker: seized_core::revision::Marker,
+    pub text: String,
+}
+
+impl AppState {
+    fn edit_marker(&mut self, ids: Vec<ObjectId>) {
+        use seized_core::revision as rv;
+        let first = self
+            .session()
+            .and_then(|s| ids.iter().find_map(|id| s.doc.get(*id)));
+        self.marker_dialog = Some(MarkerDialog {
+            marker: first.and_then(rv::marker).unwrap_or(rv::Marker::Changed),
+            text: first
+                .map(|o| o.text(rv::MARKER_TEXT_KEY).to_string())
+                .unwrap_or_default(),
+            ids,
+        });
+    }
+
+    /// Gives `ids` revision marker `marker` with its note, or takes theirs away.
+    pub fn set_markers(
+        &mut self,
+        ids: &[ObjectId],
+        marker: Option<seized_core::revision::Marker>,
+        text: &str,
+    ) -> Result<(), String> {
+        if !self.can_edit() {
+            return Err("the project is open read-only".into());
+        }
+        let label = self.i18n.tr("Edit revision marker").to_string();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = seized_core::revision::set_object_markers(&p.session.doc, ids, marker, text);
+        if changes.is_empty() {
+            return Err("The selection has no revision markers".into());
+        }
+        // The markers are the program's own data, read-only to edits of properties.
+        p.session
+            .commit_system(&label, changes)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// The Edit revision marker window, while open.
+pub fn marker_window(state: &mut AppState, ctx: &egui::Context) {
+    use seized_core::format::Choice;
+    use seized_core::revision::Marker;
+    let Some(mut d) = state.marker_dialog.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Edit revision marker"))
+        .collapsible(false)
+        .show(ctx, |ui| {
+            egui::ComboBox::from_label(i.tr("Revision marker"))
+                .selected_text(i.tr(d.marker.name()))
+                .show_ui(ui, |ui| {
+                    for m in Marker::ALL {
+                        ui.selectable_value(&mut d.marker, *m, i.tr(m.name()));
+                    }
+                });
+            let l = ui.label(i.tr("Text"));
+            ui.text_edit_singleline(&mut d.text).labelled_by(l.id);
+            answer = crate::app::ok_cancel(ui, &i, "OK");
+        });
+    match answer {
+        Some(true) => {
+            if let Err(e) = state.set_markers(&d.ids, Some(d.marker), &d.text) {
+                state.status = e;
+            }
+        }
+        Some(false) => {}
+        None => state.marker_dialog = Some(d),
+    }
+}
+
 /// A navigator's view and selection.
 pub type View = fn(&mut AppState) -> (&mut ListMode, &mut Vec<ObjectId>);
 
@@ -273,6 +371,17 @@ pub fn run(state: &mut AppState, c: Common, view: Option<View>) {
                     .to_string();
             } else {
                 state.start_tool(crate::tools::Tool::AssignFunction { queue });
+            }
+        }
+        Common::Route(ids) => {
+            if let Err(e) = state.route_selection(&ids) {
+                state.status = e;
+            }
+        }
+        Common::EditMarker(ids) => state.edit_marker(ids),
+        Common::DeleteMarker(ids) => {
+            if let Err(e) = state.set_markers(&ids, None, "") {
+                state.status = e;
             }
         }
         Common::InsertIntoResults(ids) => {

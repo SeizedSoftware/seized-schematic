@@ -655,9 +655,12 @@ mod tests {
     #[test]
     fn the_library_is_the_spec_tables() {
         let lib = library();
+        // CAB-043 names the topology cable, which the tables leave out.
+        assert!(lib.get(crate::cable::TOPOLOGY_CABLE).is_some());
         let ours: Vec<_> = lib
             .definitions
             .iter()
+            .filter(|d| d.key != crate::cable::TOPOLOGY_CABLE)
             .map(|d| {
                 (
                     d.path[1].clone(),
@@ -707,7 +710,8 @@ mod tests {
             (d.children.len(), cats, groups, defs)
         };
         assert_eq!(count(&lib.disciplines[0]), (1, 12, 16, 67));
-        assert_eq!(count(&lib.disciplines[1]), (14, 66, 287, 688));
+        // The topology cable (CAB-043) over FDEF-002's 688.
+        assert_eq!(count(&lib.disciplines[1]), (14, 66, 287, 689));
         assert_eq!(count(&lib.disciplines[2]), (11, 33, 135, 311));
         assert_eq!(count(&lib.disciplines[3]), (14, 49, 171, 223));
         assert_eq!(count(&lib.disciplines[4]), (4, 15, 37, 69));

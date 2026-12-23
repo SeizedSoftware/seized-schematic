@@ -42,6 +42,8 @@ pub struct Context<'a> {
     pub cable_ends: crate::cable::Ends,
     /// CAB-019: how cables write their formatted properties.
     pub cable_format: crate::cable::FormatOptions,
+    /// CON-043: what shown routing tracks hold.
+    pub track_output: crate::topology::TrackOutput,
     /// PLC-024, PLC-025: how symbolic addresses are determined.
     pub plc_symbolic: crate::plc_symbolic::Options,
     /// The project's registry (its user-defined properties included, ADR-0032); the
@@ -87,6 +89,7 @@ impl<'a> Context<'a> {
             path_text: crate::path_text::Settings::from_settings(settings),
             cable_ends: crate::cable::Ends::from_settings(settings),
             cable_format: crate::cable::FormatOptions::from_settings(settings),
+            track_output: crate::topology::TrackOutput::from_settings(settings),
             plc_symbolic: crate::plc_symbolic::Options::from_settings(settings),
             registry: PropertyRegistry::shared(),
             pad_page_names: 0,
@@ -209,6 +212,7 @@ pub(crate) fn is_builtin_derived(class: &str, key: &str) -> bool {
         key,
         crate::topology::PATH_TYPES_KEY
             | crate::topology::AUTOMATIC_LENGTH_KEY
+            | crate::routing::HEIGHT_KEY
             | crate::topology::TRACK_KEY
     ) {
         return true;
@@ -257,7 +261,13 @@ pub(crate) fn is_builtin_derived(class: &str, key: &str) -> bool {
                     | crate::segments::IS_LINKED_KEY
             ) || crate::planning::is_total(key)
         }
-        crate::part_reference::CLASS => key == crate::cable_parts::TOTAL_CABLE_LENGTH_KEY,
+        crate::part_reference::CLASS => matches!(
+            key,
+            crate::cable_parts::TOTAL_CABLE_LENGTH_KEY
+                | crate::routing::TOTAL_LENGTH_KEY
+                | crate::routing::ORDER_UNITS_KEY
+                | crate::routing::ORDER_LENGTH_KEY
+        ),
         class::PAGE => key == PAGE_NAME_FULL_KEY,
         crate::connection::CLASS => matches!(
             key,
@@ -361,10 +371,13 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
             return (!text.is_empty()).then_some(Value::Text(text));
         }
         crate::topology::AUTOMATIC_LENGTH_KEY => {
-            return crate::topology::automatic_length(ctx.doc, o).map(Value::Dec);
+            return crate::topology::automatic_length(o).map(Value::Dec);
+        }
+        crate::routing::HEIGHT_KEY => {
+            return crate::routing::height_difference(o).map(|h| Value::Text(format!("{h:+}")));
         }
         crate::topology::TRACK_KEY => {
-            let text = crate::topology::track_text(ctx.doc, o, &ctx.completion);
+            let text = crate::topology::track_text(ctx.doc, o, &ctx.completion, ctx.track_output);
             return (!text.is_empty()).then_some(Value::Text(text));
         }
         _ => {}
@@ -372,6 +385,29 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
     // MD-031: a part reference's share of its part's total cable length.
     if key == crate::cable_parts::TOTAL_CABLE_LENGTH_KEY {
         return crate::cable_parts::counted_length(ctx.doc, o).map(Value::Dec);
+    }
+    // CAB-050: the length a part reference stands for, and its part's order.
+    if o.class == crate::part_reference::CLASS {
+        let unit = ctx.project_length_unit;
+        match key {
+            crate::routing::TOTAL_LENGTH_KEY => {
+                return crate::routing::reference_length(ctx.doc, o, unit).map(|mm| {
+                    Value::Dec(crate::connection_data::LengthUnit::Mm.convert(mm, unit, unit))
+                });
+            }
+            crate::routing::ORDER_UNITS_KEY | crate::routing::ORDER_LENGTH_KEY => {
+                let part = o.text(crate::part_reference::NUMBER_KEY);
+                let order = crate::routing::order_lengths(ctx.doc, unit)
+                    .into_iter()
+                    .find(|l| l.part == part)?;
+                return if key == crate::routing::ORDER_UNITS_KEY {
+                    order.units().map(Value::Int)
+                } else {
+                    order.metres().map(Value::Dec)
+                };
+            }
+            _ => {}
+        }
     }
     // ADR-0065: a function's parts, row by row.
     if o.class == crate::function::CLASS

@@ -97,9 +97,7 @@ pub fn clean_up(
     let mut done = Vec::new();
     for r in RULES.iter().filter(|r| ticked.contains(r.key)) {
         let (changes, count) = run(r.key, &scratch, root, ctx)?;
-        for c in &changes {
-            crate::compress::apply_to(&mut scratch, c);
-        }
+        crate::compress::apply_all(&mut scratch, &changes);
         all.extend(changes);
         done.push(Done { rule: *r, count });
     }
@@ -651,9 +649,10 @@ mod tests {
         };
         let (_, changes) = cs::place(&s.doc, page, &placement, pt(40.0, 170.0)).unwrap();
         s.commit("t-node", changes).unwrap();
-        let (ndp, changes) = crate::net::place_on_line(&s.doc, page, pt(40.0, 130.0), 5.0, &[])
-            .unwrap()
-            .unwrap();
+        let (ndp, changes) =
+            crate::net::place_on_line(&s.doc, page, pt(40.0, 130.0), 5.0, None, &[])
+                .unwrap()
+                .unwrap();
         s.commit("ndp", changes).unwrap();
         nt::run(&mut s);
         assert_eq!(clean(&mut s, "connections.symbols"), 0, "in a defined net");

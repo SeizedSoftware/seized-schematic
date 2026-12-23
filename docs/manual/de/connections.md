@@ -103,6 +103,13 @@ Die Projekteinstellungen haben unter **Smart Connect** je Gewerk eine Seite; der
 
 {cmd:insert.net_definition_point} gibt dem Netz auf einer Linie einen Namen und seine **Daisy-Chains**: die Reihenfolge, in der die Anschlüsse verdrahtet werden. Verwenden Sie ihn, wenn die Zeichnung mit T-Stücken das nicht klar genug sagt.
 
+1. Zeichnen Sie die Verzweigungen des Netzes mit **Als Punkt zeichnen**, damit sie keine Ziele nennen.
+2. Platzieren Sie den Netzdefinitionspunkt auf einer Linie des Netzes. Die vorhandenen Verbindungen werden als Ketten übernommen.
+3. Markieren Sie auf der Registerkarte **Netzverbindungen** den ersten Anschluss und klicken Sie **Daisy-Chain erstellen**. Klicken Sie die anderen Anschlüsse in der Reihenfolge des Drahts an. **Daisy-Chain beenden** schließt sie ab. Ein Netz, dessen Ketten alle gelöscht sind, hat keine Verbindungen.
+4. **Verbindung bearbeiten…** gibt einer Verbindung der Kette eigene Daten, zum Beispiel eine andere Farbe.
+
+**Zielreihenfolge ändern** legt fest, welcher Draht eines Anschlusses zuerst kommt, wenn mehrere von ihm abgehen. Ein Hinweis erscheint, solange die Ketten das Netz in mehreren Teilen lassen. {cmd:view.net_tracking} hebt das Netz auf jeder Seite hervor.
+
 ## Referenz
 
 <a id="connection-points"></a>

@@ -70,7 +70,7 @@ Platzhaltertexte in einem Bereich werden mit den Eigenschaften des Eintrags gef�
 5. {cmd:master.check_symbols} findet fehlende oder doppelte Anschlüsse.
 6. {cmd:master.save_symbols}, dann {cmd:master.close_symbol_editor}.
 
-{cmd:master.symbol_properties} legt den Namen und die [Funktionsdefinition](glossary.md#function-definition) fest: was das Symbol für das Programm ist.
+{cmd:master.symbol_properties} legt den Namen und die [Funktionsdefinition](glossary.md#function-definition) fest: was das Symbol für das Programm ist. Mit **Topologiesymbol** ist es für Topologieseiten des eingegebenen Maßstabs gemacht. Wege enden dann an seinem Einfügepunkt, und es hat keine Anschlüsse.
 
 <a id="symbol-details"></a>
 ### Varianten, Anschlüsse und Lage der Eigenschaften

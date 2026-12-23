@@ -358,6 +358,11 @@ pub struct Symbol {
     /// A connection symbol's kind and target tracking (CON-002, ADR-0042).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<crate::connection_symbol::Spec>,
+    /// A topology symbol (CAB-043, ADR-0265), sized for pages of the scale 1 to this: its
+    /// insertion point is a topology connection point, where routing paths end. It has no
+    /// ordinary connection points beside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topology: Option<f64>,
     pub variants: BTreeMap<VariantName, Variant>,
 }
 
@@ -399,6 +404,9 @@ pub enum SymbolError {
     Angle(String),
     /// A connection symbol's tracking does not fit its points, or it names a function.
     Connection(String),
+    /// A topology symbol with ordinary connection points, or as a connection symbol, or
+    /// for no page scale (CAB-043).
+    Topology(&'static str),
     Parse(String),
     ReadOnly(String),
 }
@@ -435,6 +443,7 @@ impl std::fmt::Display for SymbolError {
             SymbolError::NoVariant(v) => write!(f, "variant {} does not exist", v.label()),
             SymbolError::Angle(a) => write!(f, "variants turn by multiples of 90°, not {a}"),
             SymbolError::Connection(e) => write!(f, "connection symbol: {e}"),
+            SymbolError::Topology(e) => f.write_str(e),
             SymbolError::Parse(e) => f.write_str(e),
             SymbolError::ReadOnly(name) => write!(
                 f,
@@ -510,6 +519,16 @@ impl Symbol {
                     has: v.points.len(),
                     expected: self.point_count(),
                 });
+            }
+        }
+        if let Some(scale) = self.topology {
+            if self.point_count() > 0 || self.connection.is_some() {
+                return Err(SymbolError::Topology(
+                    "a symbol has a topology connection point or ordinary ones, not both",
+                ));
+            }
+            if !(scale.is_finite() && scale > 0.0) {
+                return Err(SymbolError::Topology("a page scale is greater than 0"));
             }
         }
         if let Some(spec) = &self.connection {
@@ -835,6 +854,8 @@ impl SymbolLibrary {
         };
         for symbol in self.symbols.values() {
             let mut copy = symbol.clone();
+            // Drawn larger, a topology symbol is for pages of a larger scale.
+            copy.topology = copy.topology.map(|t| t * s.grid_mm / self.info.grid_mm);
             for v in copy.variants.values_mut() {
                 v.shapes = v.shapes.iter().map(|x| x.transform(&geometry)).collect();
                 for p in &mut v.points {
@@ -975,6 +996,7 @@ mod tests {
             default_arrangements: BTreeMap::new(),
             block_formats: Vec::new(),
             connection: None,
+            topology: None,
             variants: [(VariantName::A, a)].into_iter().collect(),
         }
     }

@@ -75,7 +75,7 @@ Placeholder texts in an area are filled with the properties of the entry. Specia
 5. {cmd:master.check_symbols} finds missing or doubled connection points.
 6. {cmd:master.save_symbols}, then {cmd:master.close_symbol_editor}.
 
-{cmd:master.symbol_properties} sets the name and the [function definition](glossary.md#function-definition): what the symbol is for the program.
+{cmd:master.symbol_properties} sets the name and the [function definition](glossary.md#function-definition): what the symbol is for the program. With **Topology symbol** it is made for topology pages of the scale you enter. Paths then end at its insertion point, and it has no connection points.
 
 <a id="symbol-details"></a>
 <!-- help: New variant; Connection point; Number connection points; Place property; Arrangements; Contact image of the symbol -->
