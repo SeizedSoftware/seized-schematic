@@ -595,7 +595,7 @@ mod tests {
 
     /// Texts that still tell the user a feature comes later, by file: the harness portions of
     /// Phase 14 build them (T14.23, T14.24, T14.25). This list only shrinks.
-    const PROMISES: [(&str, &str); 3] = [
+    const PROMISES: [(&str, &str); 2] = [
         (
             "harness_workspace_ui.rs",
             "Filled by later tasks of phase 10.",
@@ -603,10 +603,6 @@ mod tests {
         (
             "harness_nailboard_ui.rs",
             "Nailboard templates come with a later task",
-        ),
-        (
-            "harness_library_ui.rs",
-            "Edited with the type's own fields (later tasks of phase 10).",
         ),
     ];
 

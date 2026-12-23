@@ -84,6 +84,8 @@ pub fn free_json(props: &[(String, String)]) -> String {
             name: n.clone(),
             kind: FreeType::Text,
             value: v.clone(),
+            unit: String::new(),
+            edited: false,
         })
         .collect();
     serde_json::to_string(&free).expect("free properties serialize")

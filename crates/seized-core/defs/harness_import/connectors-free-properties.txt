@@ -1,0 +1,15 @@
+[head]
+Connector
+
+[columns]
+Part number = PartNumber
+Category = Category
+Sealed = CUSTOM boolean
+Housing color = CUSTOM color
+Holding force = CUSTOM force
+Tightening moment = CUSTOM moment
+Test pressure = CUSTOM pressure
+
+[data]
+CON-2;Connectors;true;black;40;0.6;50000
+CON-4;Connectors;false;#ff8000;60;0.8;30000

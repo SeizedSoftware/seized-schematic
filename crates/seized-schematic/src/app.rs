@@ -2770,9 +2770,14 @@ impl eframe::App for SeizedSchematicApp {
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
         // edit ran into shown.
         let now = ctx.input(|i| i.time);
+        let refresh = now - self.last_refresh >= crate::multi_user_ui::REFRESH_SECONDS;
+        if refresh {
+            self.last_refresh = now;
+            // HLIB-008: the harness library is shared too, or waited for.
+            self.state.refresh_harness_library();
+        }
         if self.state.project.is_some() {
-            if now - self.last_refresh >= crate::multi_user_ui::REFRESH_SECONDS {
-                self.last_refresh = now;
+            if refresh {
                 self.state.refresh_shared();
                 // ADR-0098: new and renamed pages join or leave the working section.
                 self.state.update_section_scope();
@@ -2830,7 +2835,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
         crate::catalog_ui::window(&mut self.state, &ctx);
-        crate::harness_library_ui::window(&mut self.state, &ctx);
+        crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
         crate::harness_place_ui::window(&mut self.state, &ctx);
@@ -2936,6 +2941,7 @@ mod ui_tests {
     }
 
     mod export3d;
+    mod harness_library;
     mod import3d;
     mod large_project;
     mod manual;
@@ -9149,6 +9155,11 @@ mod ui_tests {
     /// A double-click at page point (x, y) mm in the current page's editor.
     fn double_click_page_at(h: &mut Checked, x: f32, y: f32) {
         let at = h.state().state.canvas.screen_of(egui::pos2(x, y));
+        double_click_at(h, at);
+    }
+
+    /// Two quick clicks at `at` on the screen.
+    fn double_click_at(h: &mut Checked, at: egui::Pos2) {
         h.input_mut().events.push(egui::Event::PointerMoved(at));
         h.step();
         // Apart from the clicks before: the clock stands still between frames, and a third

@@ -431,16 +431,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ] {
                     ui.selectable_value(&mut p.tab, t, i.tr(label));
                 }
-                if !plugin_items.is_empty() {
-                    ui.menu_button(i.tr("Plugins"), |ui| {
-                        for item in &plugin_items {
-                            if ui.button(&item.label).clicked() {
-                                plugin_run = Some(item.clone());
-                                ui.close();
-                            }
-                        }
-                    });
-                }
+                plugin_run = crate::plugins::items_menu(ui, &i, &plugin_items);
             });
             crate::harness_exchange_ui::document_exchange(
                 state,

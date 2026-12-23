@@ -6,8 +6,10 @@
 
 use crate::command::Change;
 use crate::harness_cable as hc;
+use crate::harness_cable_map as hcm;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_part as hp;
+use crate::harness_part_extras as px;
 use crate::harness_pins as pn;
 use crate::harness_special as hs;
 use crate::object::{Document, ObjectId};
@@ -157,8 +159,8 @@ pub enum Target {
 
 /// The CUSTOM column types (HLIB-016): keyword, the free property type it fills and the
 /// unit a value without one gets.
-const CUSTOM_TYPES: &[(&str, crate::harness_part_extras::FreeType, &str)] = {
-    use crate::harness_part_extras::FreeType::*;
+const CUSTOM_TYPES: &[(&str, px::FreeType, &str)] = {
+    use px::FreeType::*;
     &[
         ("acceleration", WithUnit, "m/s²"),
         ("angle", WithUnit, "°"),
@@ -193,25 +195,15 @@ const CUSTOM_TYPES: &[(&str, crate::harness_part_extras::FreeType, &str)] = {
 };
 
 /// The CUSTOM type a keyword names (ignoring case, spaces and underscores).
-fn custom_type(
-    keyword: &str,
-) -> Option<&'static (
-    &'static str,
-    crate::harness_part_extras::FreeType,
-    &'static str,
-)> {
+fn custom_type(keyword: &str) -> Option<&'static (&'static str, px::FreeType, &'static str)> {
     let k = simplify(keyword);
     CUSTOM_TYPES.iter().find(|(w, _, _)| simplify(w) == k)
 }
 
 /// A CUSTOM cell's text as free property value of `ty` (HLIB-016): booleans as yes or no,
 /// dates `YYYY-MM-DD` (also read as `DD.MM.YYYY`), numbers with `unit` when they carry none.
-fn free_value(
-    ty: crate::harness_part_extras::FreeType,
-    text: &str,
-    unit: &str,
-) -> Result<String, String> {
-    use crate::harness_part_extras::FreeType::*;
+fn free_value(ty: px::FreeType, text: &str, unit: &str) -> Result<String, String> {
+    use px::FreeType::*;
     let t = text.trim();
     Ok(match ty {
         YesNo => match t.to_lowercase().as_str() {
@@ -323,6 +315,12 @@ const PROPERTY_KEYWORDS: &[(&str, Target)] = {
         ("LabelText", Prop(hs::LABEL_TEXT_KEY)),
         ("MaxBundleDiameter", Prop(hs::MAX_BUNDLE_KEY)),
         ("Width", Prop(crate::part_data::WIDTH_KEY)),
+        // HLIB-017: cables, prefabricated cables and ribbon cables.
+        ("FixedLength", Prop(hc::FIXED_LENGTH_KEY)),
+        ("RibbonHeight", Prop(hcm::HEIGHT_KEY)),
+        ("RibbonWidth", Prop(hcm::WIDTH_KEY)),
+        ("FixedLengthsOnly", Prop(hcm::LENGTHS_ONLY_KEY)),
+        ("SuppliedLengths", Prop(hcm::LENGTHS_KEY)),
         ("CableTieWidth", Prop(hs::TIE_WIDTH_KEY)),
         // HLIB-021: surface protections.
         ("MaxDiameter", Prop(hs::DIAMETER_MAX_KEY)),
@@ -494,7 +492,7 @@ pub struct Row {
     /// An external number (number, type, company).
     pub external: Option<(String, hp::NumberType, String)>,
     /// Free properties of CUSTOM columns (HLIB-016).
-    pub free: Vec<crate::harness_part_extras::Free>,
+    pub free: Vec<px::Free>,
 }
 
 /// What reading the data gave: parts and rejected rows with the reason.
@@ -760,10 +758,12 @@ fn row(line: usize, cs: &[String], columns: &[Column], t: ItemType) -> Result<Ro
             Target::Free(ty) => {
                 let (_, kind, unit) = custom_type(ty).expect("a CUSTOM type of the table");
                 let unit = if c.unit.is_empty() { *unit } else { &c.unit };
-                r.free.push(crate::harness_part_extras::Free {
+                r.free.push(px::Free {
                     name: c.name.clone(),
                     kind: *kind,
                     value: free_value(*kind, text, unit).map_err(what)?,
+                    unit: String::new(),
+                    edited: false,
                 });
             }
         }
@@ -773,6 +773,14 @@ fn row(line: usize, cs: &[String], columns: &[Column], t: ItemType) -> Result<Ro
     }
     if !number.is_empty() {
         r.external = Some((number, number_type, company));
+    }
+    let lengths_only = (hcm::LENGTHS_ONLY_KEY, Value::Bool(true));
+    if r.values
+        .iter()
+        .any(|(k, v)| (k.as_str(), v) == (lengths_only.0, &lengths_only.1))
+        && !r.values.iter().any(|(k, _)| k == hcm::LENGTHS_KEY)
+    {
+        return Err("Fixed lengths only needs the supplied lengths".into());
     }
     if r.number.is_empty() {
         return Err("The part number is missing".into());
@@ -790,6 +798,9 @@ fn row(line: usize, cs: &[String], columns: &[Column], t: ItemType) -> Result<Ro
             if !has(pn::OUTSIDE_DIAMETER_KEY) =>
         {
             return Err("The outside diameter is missing".into());
+        }
+        ItemType::RibbonCable if !has(hcm::HEIGHT_KEY) || !has(hcm::WIDTH_KEY) => {
+            return Err("A ribbon cable needs its height and width".into());
         }
         // HLIB-020: a wire terminal's cross-section and diameter ranges.
         ItemType::WireTerminal
@@ -891,17 +902,11 @@ pub fn apply(
                 for (k, v) in &r.values {
                     changes.push(Change::set(p.id, k, v.clone()));
                 }
-                // HLIB-016: imported free properties replace those of the same name; the
-                // others stay.
-                if !r.free.is_empty() {
-                    let mut all = crate::harness_part_extras::free_properties(p);
-                    for f in &r.free {
-                        match all.iter_mut().find(|x| x.name == f.name) {
-                            Some(x) => *x = f.clone(),
-                            None => all.push(f.clone()),
-                        }
-                    }
-                    changes.push(crate::harness_part_extras::set_free_properties(p, &all)?);
+                // HLIB-016: edited free properties stay, untouched ones follow the new part.
+                let old = px::free_properties(p);
+                let all = px::replaced(&old, &r.free);
+                if all != old {
+                    changes.push(px::set_free_properties(p, &all)?);
                 }
                 counts.changed += 1;
             }
@@ -909,7 +914,7 @@ pub fn apply(
                 let mut starters = r.values.clone();
                 if !r.free.is_empty() {
                     starters.push((
-                        crate::harness_part_extras::FREE_KEY.into(),
+                        px::FREE_KEY.into(),
                         Value::Text(
                             serde_json::to_string(&r.free).expect("free properties serialize"),
                         ),
@@ -954,6 +959,91 @@ pub fn column_for(keyword: &str, unit: &str) -> Result<Column, String> {
     })
 }
 
+/// The keys of the properties a part of type `t` cannot do without beyond its number and
+/// category, for the part info sidebar (HLIB-033).
+pub fn mandatory_keys(t: ItemType) -> Vec<&'static str> {
+    mandatory(t)
+        .into_iter()
+        .flat_map(|c| match c.target {
+            Target::Prop(k) => vec![k],
+            Target::Span(a, b) | Target::Range(a, b) => vec![a, b],
+            Target::CrossSection => vec![pn::CROSS_SECTION_KEY],
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The free property types a CUSTOM column takes (HLIB-016), for the wizard.
+pub fn custom_types() -> impl Iterator<Item = &'static str> {
+    CUSTOM_TYPES.iter().map(|(k, _, _)| *k)
+}
+
+/// A free property column named `name` of CUSTOM type `ty` (HLIB-016).
+pub fn free_column(name: &str, ty: &str, unit: &str) -> Result<Column, String> {
+    if name.trim().is_empty() {
+        return Err("A free property needs a name".into());
+    }
+    let unit = if unit.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" /{}/", unit.trim())
+    };
+    column(&format!("{}{unit} = CUSTOM {ty}", name.trim()))
+}
+
+/// `columns` with the CUSTOM length and mass columns that name no unit given `length` and
+/// `mass`, the units settings' (HLIB-016).
+pub fn with_default_units(columns: &[Column], length: &str, mass: &str) -> Vec<Column> {
+    columns
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            if c.unit.is_empty()
+                && let Target::Free(ty) = c.target
+            {
+                match ty {
+                    "length" => c.unit = length.into(),
+                    "mass" => c.unit = mass.into(),
+                    _ => {}
+                }
+            }
+            c
+        })
+        .collect()
+}
+
+/// The delivered sample files (HLIB-013): their names and texts. The wires come as a header
+/// file and a data file without one.
+pub const SAMPLES: [(&str, &str); 4] = [
+    (
+        "cavity-plugs.txt",
+        include_str!("../defs/harness_import/cavity-plugs.txt"),
+    ),
+    (
+        "wires-header.txt",
+        include_str!("../defs/harness_import/wires-header.txt"),
+    ),
+    (
+        "wires-data.csv",
+        include_str!("../defs/harness_import/wires-data.csv"),
+    ),
+    (
+        "connectors-free-properties.txt",
+        include_str!("../defs/harness_import/connectors-free-properties.txt"),
+    ),
+];
+
+/// The units a column can name (HLIB-013: delivered with the samples), one group a line.
+pub fn units_text() -> String {
+    UnitGroup::ALL
+        .iter()
+        .map(|g| {
+            let units: Vec<&str> = g.units().iter().map(|u| u.symbol).collect();
+            format!("{}: {}\n", g.display_name(), units.join(", "))
+        })
+        .collect()
+}
+
 /// The property keywords offered in the wizard's property table.
 pub fn keywords() -> impl Iterator<Item = &'static str> {
     PROPERTY_KEYWORDS.iter().map(|(k, _)| *k)
@@ -965,6 +1055,7 @@ pub fn mandatory(t: ItemType) -> Vec<Column> {
     match t {
         ItemType::Wire => out.extend(["CrossSection", "OutsideDiameter"]),
         ItemType::Cable | ItemType::PrefabricatedCable => out.push("OutsideDiameter"),
+        ItemType::RibbonCable => out.extend(["RibbonHeight", "RibbonWidth"]),
         ItemType::WireTerminal => out.extend(["CrossSections", "Diameters"]),
         _ => {}
     }
@@ -1228,7 +1319,7 @@ mod tests {
 
     #[test]
     fn boolean_and_colour_free_properties_import_as_checkbox_and_colour() {
-        use crate::harness_part_extras::{FreeType, free_properties};
+        use px::{FreeType, free_properties};
         let (mut s, root) = library();
         // T10.30 AC (HLIB-016).
         let r = import(
@@ -1247,15 +1338,31 @@ mod tests {
         assert_eq!(get("Housing color").kind, FreeType::Color);
         assert_eq!(get("Holding force").value, "12 N");
         assert_eq!(get("Released").value, "2026-12-24");
-        // A second import replaces the same name and keeps the others.
+        // A second import: untouched properties follow the new part, edited and hand-made
+        // ones stay.
+        let part = parts::find(&s.doc, "C-1", "").unwrap().clone();
+        let mut mine = free.clone();
+        mine.iter_mut()
+            .find(|f| f.name == "Holding force")
+            .unwrap()
+            .value = "15 N".into();
+        let mine = px::mark_edited(&free, &mine);
+        s.commit("edit", vec![px::set_free_properties(&part, &mine).unwrap()])
+            .unwrap();
         import(
             &mut s,
             root,
-            "[head]\nConnector\n[columns]\nPart number = PartNumber\nCategory = Category\nSealed = CUSTOM boolean\n[data]\nC-1;Connectors;no\n",
+            "[head]\nConnector\n[columns]\nPart number = PartNumber\nCategory = Category\nSealed = CUSTOM boolean\nHolding force = CUSTOM force\n[data]\nC-1;Connectors;no;3\n",
         );
         let free = free_properties(parts::find(&s.doc, "C-1", "").unwrap());
-        assert_eq!(free.len(), 4);
-        assert!(free.iter().any(|f| f.name == "Sealed" && f.value == "no"));
+        let get = |n: &str| free.iter().find(|f| f.name == n).map(|f| f.value.as_str());
+        assert_eq!(get("Holding force"), Some("15 N"), "edited, so kept");
+        assert_eq!(get("Sealed"), Some("no"), "untouched, so overwritten");
+        assert_eq!(
+            free.len(),
+            2,
+            "untouched and not in the new set, so removed"
+        );
         assert!(parse("[columns]\nX = CUSTOM weird\n").is_err());
     }
 
@@ -1305,5 +1412,59 @@ mod tests {
         );
         assert!(span("-3").is_none());
         assert_eq!(span("-3--1"), Some(("-3", "-1")));
+    }
+
+    #[test]
+    fn ribbon_cables_need_their_size_and_cables_take_a_fixed_length() {
+        // HLIB-017.
+        let (mut s, root) = library();
+        let r = import(
+            &mut s,
+            root,
+            "[head]\nFlatCable\n[columns]\nPart number = PartNumber\nCategory = Category\nHeight /mm/ = RibbonHeight\nWidth /mm/ = RibbonWidth\nFixed = FixedLengthsOnly\nLengths = SuppliedLengths\n[data]\nR-1;Ribbons;1.3;20;true;500,1000\nR-2;Ribbons;;20;false;\nR-3;Ribbons;1.3;20;true;\n",
+        );
+        assert_eq!(r.rejected.len(), 2, "{:?}", r.rejected);
+        let p = parts::find(&s.doc, "R-1", "").unwrap();
+        assert_eq!(p.get(hcm::WIDTH_KEY).and_then(Value::as_dec), Some(20.0));
+        assert_eq!(
+            p.get(hcm::LENGTHS_ONLY_KEY).and_then(Value::as_bool),
+            Some(true)
+        );
+        let names: Vec<String> = mandatory(ItemType::RibbonCable)
+            .into_iter()
+            .map(|c| c.keyword)
+            .collect();
+        assert!(names.contains(&"RibbonHeight".to_string()));
+        let r = import(
+            &mut s,
+            root,
+            "[head]\nCable\n[columns]\nPart number = PartNumber\nCategory = Category\nDiameter /mm/ = OutsideDiameter\nLength /m/ = FixedLength\n[data]\nK-1;Cables;8;5\n",
+        );
+        assert!(r.rejected.is_empty(), "{:?}", r.rejected);
+        let p = parts::find(&s.doc, "K-1", "").unwrap();
+        assert!(p.get(hc::FIXED_LENGTH_KEY).is_some());
+    }
+
+    #[test]
+    fn the_delivered_samples_import() {
+        // HLIB-013 AC: a header file and a row to ignore; units applied.
+        let (mut s, root) = library();
+        let text = |n: &str| SAMPLES.iter().find(|(k, _)| *k == n).unwrap().1;
+        for n in ["cavity-plugs.txt", "connectors-free-properties.txt"] {
+            let r = import(&mut s, root, text(n));
+            assert!(r.rejected.is_empty(), "{n}: {:?}", r.rejected);
+            assert!(!r.rows.is_empty(), "{n}");
+        }
+        let header = parse(text("wires-header.txt")).unwrap();
+        let data = parse(text("wires-data.csv")).unwrap();
+        let settings = Settings {
+            item_type: Some(ItemType::Wire),
+            ignore: Some('#'),
+            ..Settings::default()
+        };
+        let r = read_with(&data, &header.columns, &settings).unwrap();
+        assert!(r.rejected.is_empty(), "{:?}", r.rejected);
+        assert_eq!(r.rows.len(), 4);
+        assert!(units_text().contains("mm²"));
     }
 }
