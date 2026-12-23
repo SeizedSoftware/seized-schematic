@@ -153,7 +153,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
 | [ ] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [ ] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
-| [ ] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
+| [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
 | [ ] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
