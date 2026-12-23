@@ -95,7 +95,7 @@ impl AppState {
             let name = Path::new(path)
                 .file_name()
                 .map_or_else(|| "resource".into(), |n| n.to_string_lossy().into_owned());
-            let dir = std::env::temp_dir().join("seized-resources");
+            let dir = self.config_temp_dir().join("seized-resources");
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let file = dir.join(format!("{holder}-{name}"));
             std::fs::write(&file, bytes).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -158,7 +158,8 @@ impl AppState {
         if !is_macro(&file) {
             return Err(format!("{path} is no macro"));
         }
-        let dir = std::env::temp_dir()
+        let dir = self
+            .config_temp_dir()
             .join("seized-macro-edit")
             .join(class.to_string());
         let _ = std::fs::remove_dir_all(&dir);
@@ -375,7 +376,9 @@ impl AppState {
             }
         }
         let n = diffs.len();
+        let changed: Vec<ObjectId> = diffs.iter().map(|d| d.class).collect();
         self.workbench()?.resources.diffs = diffs;
+        self.report_filter_conflict(&changed);
         Ok(n)
     }
 

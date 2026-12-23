@@ -968,6 +968,41 @@ pub struct Context<'d> {
     depth: usize,
 }
 
+/// The formulas that took longer than allowed (ECA-028).
+#[derive(Default)]
+struct Profile {
+    /// Longer than this is recorded; none, nothing is measured.
+    over: Option<std::time::Duration>,
+    slow: Vec<(String, std::time::Duration)>,
+}
+
+/// The most entries kept until they are taken: a slow formula is slow again at every reading.
+const PROFILE_MAX: usize = 1000;
+
+thread_local! {
+    static PROFILE: std::cell::RefCell<Profile> = std::cell::RefCell::default();
+}
+
+/// Records on this thread the formulas, and what else [`profile`] is told of, that take longer
+/// than `over` (ECA-028: profiling); with none, records nothing.
+pub fn set_profiling(over: Option<std::time::Duration>) {
+    PROFILE.with_borrow_mut(|p| p.over = over);
+}
+
+/// What took longer than allowed since the last call, with its time, in the order it ended.
+pub fn take_profile() -> Vec<(String, std::time::Duration)> {
+    PROFILE.with_borrow_mut(|p| std::mem::take(&mut p.slow))
+}
+
+/// Records operation `name` that took `time`, if that is longer than allowed.
+pub fn profile(time: std::time::Duration, name: impl FnOnce() -> String) {
+    PROFILE.with_borrow_mut(|p| {
+        if p.over.is_some_and(|o| time > o) && p.slow.len() < PROFILE_MAX {
+            p.slow.push((name(), time));
+        }
+    });
+}
+
 /// The formula cache (ECU-083, ECM-029): while it runs, a parameter's formula is evaluated
 /// once per component and its result kept; values set meanwhile are not seen by formulas
 /// already evaluated until the cache is stopped (emptied). Stored values are always read.
@@ -1001,7 +1036,24 @@ pub struct TraceNode {
     /// Calculation time: the node's own work, its children's time left out.
     pub own: std::time::Duration,
     pub children: Vec<usize>,
+    pub branch: Branch,
 }
+
+/// What a node of a [`Trace`] has to do with the result (ECA-028).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Branch {
+    /// The result comes from it.
+    #[default]
+    Taken,
+    /// A conditional's other branch, evaluated only to be shown.
+    Other,
+    /// A conditional's other branch, not evaluated.
+    Skipped,
+}
+
+/// How many nodes the branches that do not matter for the result may add to a trace: a method
+/// calling itself has no end in the branch its condition keeps it out of.
+const OTHER_NODES: usize = 2000;
 
 /// An evaluation recorded as a tree (ECM-021): node 0 is the formula, and a parameter it
 /// reads has that parameter's formula as its child, so the tree reaches into every formula
@@ -1011,6 +1063,12 @@ pub struct Trace {
     pub nodes: Vec<TraceNode>,
     /// Nodes still being evaluated, innermost last.
     open: Vec<usize>,
+    /// Whether a conditional's other branches are evaluated too.
+    others: bool,
+    /// The nodes such branches may still add, while one is being evaluated.
+    left: Option<usize>,
+    /// The time spent on such branches; it is no part of any node's.
+    aside: std::time::Duration,
 }
 
 impl Trace {
@@ -1022,11 +1080,10 @@ impl Trace {
         let mut cur = (!self.nodes.is_empty() && self.nodes[0].result.is_err()).then_some(0);
         while let Some(k) = cur {
             out.push(k);
-            cur = self.nodes[k]
-                .children
-                .iter()
-                .copied()
-                .find(|c| self.nodes[*c].result.is_err());
+            cur = self.nodes[k].children.iter().copied().find(|c| {
+                let n = &self.nodes[*c];
+                n.branch == Branch::Taken && n.result.is_err()
+            });
         }
         out
     }
@@ -1092,6 +1149,50 @@ impl<'d> Context<'d> {
         self
     }
 
+    /// This recorded evaluation with the branches a conditional does not take evaluated as
+    /// well (ECA-028).
+    pub fn with_other_branches(mut self, on: bool) -> Self {
+        if let Some(t) = self.trace.as_mut() {
+            t.others = on;
+        }
+        self
+    }
+
+    /// Records `e`, a branch the result does not come from.
+    fn other_branch(&mut self, e: &Expr, this: ObjectId) {
+        let Some(trace) = self.trace.as_mut() else {
+            return;
+        };
+        let k = trace.nodes.len();
+        // Within such a branch, no further ones: they would multiply.
+        if trace.others && trace.left.is_none() {
+            trace.left = Some(OTHER_NODES);
+            let start = std::time::Instant::now();
+            // What it gives, an error too, is in the trace.
+            let _ = self.eval(e, this);
+            let trace = self.trace.as_mut().expect("still tracing");
+            trace.left = None;
+            trace.aside += start.elapsed();
+            for n in &mut trace.nodes[k..] {
+                if n.branch == Branch::Taken {
+                    n.branch = Branch::Other;
+                }
+            }
+        } else {
+            if let Some(&parent) = trace.open.last() {
+                trace.nodes[parent].children.push(k);
+            }
+            trace.nodes.push(TraceNode {
+                expr: e.to_string(),
+                result: Ok(Datum::Null),
+                total: std::time::Duration::ZERO,
+                own: std::time::Duration::ZERO,
+                children: Vec::new(),
+                branch: Branch::Skipped,
+            });
+        }
+    }
+
     /// The recorded evaluation (empty unless [`Context::traced`]).
     pub fn take_trace(&mut self) -> Trace {
         self.trace.take().unwrap_or_default()
@@ -1146,6 +1247,7 @@ impl<'d> Context<'d> {
             return Ok(d);
         }
         self.chain.push((id, name.to_string()));
+        let timer = PROFILE.with_borrow(|p| p.over.map(|_| std::time::Instant::now()));
         let r = crate::config_component::formula_of(self.doc, id, name).and_then(|(ty, text)| {
             // ADR-0190: the project's formula, else the installed component's value, else
             // the class's (ECM-016, ECT-017).
@@ -1166,6 +1268,14 @@ impl<'d> Context<'d> {
             }
         });
         self.chain.pop();
+        if let Some(t) = timer {
+            profile(t.elapsed(), || {
+                format!(
+                    "{}.{name}",
+                    crate::config_model::absolute_name(self.doc, id)
+                )
+            });
+        }
         if let (Some(c), Ok(d)) = (cache, &r) {
             c.0.borrow_mut().insert(key, d.clone());
         }
@@ -1188,6 +1298,11 @@ impl<'d> Context<'d> {
         let Some(trace) = self.trace.as_mut() else {
             return self.eval_node(e, this);
         };
+        if let Some(left) = trace.left.as_mut() {
+            *left = left
+                .checked_sub(1)
+                .ok_or("Not evaluated further: this branch gives no result")?;
+        }
         let k = trace.nodes.len();
         if let Some(&parent) = trace.open.last() {
             trace.nodes[parent].children.push(k);
@@ -1198,17 +1313,22 @@ impl<'d> Context<'d> {
             total: std::time::Duration::ZERO,
             own: std::time::Duration::ZERO,
             children: Vec::new(),
+            branch: Branch::Taken,
         });
         trace.open.push(k);
+        let aside = trace.aside;
         let start = std::time::Instant::now();
         let r = self.eval_node(e, this);
-        let total = start.elapsed();
+        let elapsed = start.elapsed();
         let trace = self.trace.as_mut().expect("still tracing");
+        let total = elapsed.saturating_sub(trace.aside - aside);
         trace.open.pop();
         let inner: std::time::Duration = trace.nodes[k]
             .children
             .iter()
-            .map(|c| trace.nodes[*c].total)
+            .map(|c| &trace.nodes[*c])
+            .filter(|n| n.branch == Branch::Taken)
+            .map(|n| n.total)
             .sum();
         let n = &mut trace.nodes[k];
         n.result = r.clone();
@@ -1428,7 +1548,16 @@ impl<'d> Context<'d> {
                         }
                     }
                 }
-                self.eval(hit.unwrap_or(d), this)?
+                let taken: &Expr = hit.unwrap_or(d);
+                let v = self.eval(taken, this);
+                if self.trace.is_some() {
+                    for e in cases.iter().map(|(_, r)| r).chain([d.as_ref()]) {
+                        if !std::ptr::eq(e, taken) {
+                            self.other_branch(e, this);
+                        }
+                    }
+                }
+                v?
             }
             Expr::Range(..) => {
                 return Err("A range stands in a list literal or a case label".into());
@@ -1457,6 +1586,7 @@ impl<'d> Context<'d> {
                 if alternative {
                     self.eval(&args[0], this)?
                 } else {
+                    self.other_branch(&args[0], this);
                     r?
                 }
             }
@@ -1513,8 +1643,15 @@ impl<'d> Context<'d> {
             },
             Expr::Binary(op, l, r) => self.binary(op, l, r, this)?,
             Expr::Cond(c, a, b) => match self.eval(c, this)? {
-                Datum::Bool(true) => self.eval(a, this)?,
-                Datum::Bool(false) | Datum::Null => self.eval(b, this)?,
+                Datum::Bool(true) => {
+                    let v = self.eval(a, this);
+                    self.other_branch(b, this);
+                    v?
+                }
+                Datum::Bool(false) | Datum::Null => {
+                    self.other_branch(a, this);
+                    self.eval(b, this)?
+                }
                 other => {
                     return Err(format!(
                         "A condition is a Boolean, not a {}",

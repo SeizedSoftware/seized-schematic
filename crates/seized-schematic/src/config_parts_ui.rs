@@ -279,7 +279,9 @@ impl AppState {
                 .unwrap_or_else(|| number.clone())
         };
         // The page is generated afresh and saved as a page macro beside the archive's parts.
-        let scratch = std::env::temp_dir().join(format!("seized-archive-{}", std::process::id()));
+        let scratch = self
+            .config_temp_dir()
+            .join(format!("seized-archive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
         self.generate_schematic_project(project, None, crate::config_generate_ui::Reuse::Fresh)?;
@@ -330,7 +332,7 @@ impl AppState {
         let plan = self.schematic_plan(project)?;
         let doc = self.config_doc().ok_or("Choose a model file")?.clone();
         let dir = if target.trim().is_empty() {
-            std::env::temp_dir().join("EcExport")
+            self.config_temp_dir().join("EcExport")
         } else {
             let t = PathBuf::from(target.trim());
             if t.is_absolute() {

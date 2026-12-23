@@ -54,8 +54,9 @@ pub struct ExchangeState {
     pub import_file: String,
     pub import_mode: Mode,
     pub import_base: String,
-    /// The libraries and projects to import, comma-separated; empty: all in the file.
-    pub import_names: String,
+    /// The libraries and projects of the import file, once it was read, and the ticked ones.
+    pub import_offered: Option<(String, Vec<String>)>,
+    pub import_chosen: Vec<String>,
     pub pending: Option<Pending>,
     /// "Use as global strategy": the choice made for one value conflict goes for all.
     pub global: bool,
@@ -84,7 +85,8 @@ impl Default for ExchangeState {
             import_file: String::new(),
             import_mode: Mode::Merge,
             import_base: String::new(),
-            import_names: String::new(),
+            import_offered: None,
+            import_chosen: Vec::new(),
             pending: None,
             global: false,
             comment: String::new(),
@@ -186,6 +188,19 @@ impl AppState {
             self.log_config(LOG_COMPONENT, severity, &line, None);
         }
         Ok(diffs)
+    }
+
+    /// Reads which libraries and projects model data file `file` holds, all ticked when the
+    /// preferences say so (ECA-020).
+    pub fn offer_config_import(&mut self, file: &str) -> Result<(), String> {
+        let names = read(Path::new(file))?.assemblies;
+        let all = self
+            .settings
+            .bool(seized_core::config_prefs::PRESELECT_IMPORT_SETTING);
+        let x = self.exchange()?;
+        x.import_chosen = if all { names.clone() } else { Vec::new() };
+        x.import_offered = Some((file.to_string(), names));
+        Ok(())
     }
 
     /// Plans importing `path` (ECM-030) and puts it in the synchronize view; with nothing to
@@ -755,20 +770,28 @@ pub fn view(state: &mut AppState, ui: &mut egui::Ui) {
                             .labelled_by(bl.id);
                     });
                 }
-                ui.horizontal(|ui| {
-                    let nl = ui.label(i.tr("Libraries and projects (none: all in the file)"));
-                    ui.text_edit_singleline(&mut x.import_names)
-                        .labelled_by(nl.id);
-                });
-                if ui.button(i.tr("Import")).clicked() {
-                    let f = x.import_file.trim().to_string();
-                    let c: Vec<String> = x
-                        .import_names
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|n| !n.is_empty())
-                        .map(String::from)
-                        .collect();
+                // ECA-020: what the file holds, to choose from.
+                let f = x.import_file.trim().to_string();
+                let offered = x.import_offered.as_ref().filter(|(of, _)| *of == f);
+                if let Some((_, names)) = offered {
+                    choose(ui, names, &mut x.import_chosen);
+                } else if ui
+                    .add_enabled(!f.is_empty(), egui::Button::new(i.tr("Show contents")))
+                    .clicked()
+                {
+                    let f = f.clone();
+                    asks.push(Box::new(move |s: &mut AppState| s.offer_config_import(&f)));
+                }
+                let ready = offered.is_none() || !x.import_chosen.is_empty();
+                if ui
+                    .add_enabled(ready, egui::Button::new(i.tr("Import")))
+                    .clicked()
+                {
+                    let c = if offered.is_some() {
+                        x.import_chosen.clone()
+                    } else {
+                        Vec::new()
+                    };
                     let m = x.import_mode;
                     let b = (!x.import_base.trim().is_empty())
                         .then(|| PathBuf::from(x.import_base.trim()));
@@ -1568,6 +1591,61 @@ mod tests {
             s.set_config_user("mallory", &[au::Role::Administrator], None)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn an_import_offers_what_the_file_holds() {
+        // ECA-020: every project is ticked at first, unless the preference is off.
+        use egui_kittest::kittest::Queryable as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let common = tmp.path().join("common.sscmx");
+        let mut s = copy(&tmp.path().join("a"), &common);
+        for name in ["Plant", "Mill"] {
+            s.new_config_assembly(AssemblyKind::Project, name, &["Base".into()])
+                .unwrap();
+        }
+        let file = tmp.path().join("x.sscmx");
+        s.export_config_model(&file, &["Plant".into(), "Mill".into()])
+            .unwrap();
+        let mut t = copy(&tmp.path().join("b"), &common);
+        t.exchange().unwrap().import_file = file.display().to_string();
+        t.offer_config_import(&file.display().to_string()).unwrap();
+        let x = t.exchange().unwrap();
+        assert_eq!(x.import_chosen, x.import_offered.clone().unwrap().1);
+        t.settings
+            .set(
+                seized_core::config_prefs::PRESELECT_IMPORT_SETTING,
+                seized_core::value::Value::Bool(false),
+            )
+            .unwrap();
+        let x = t.exchange().unwrap();
+        x.import_offered = None;
+        x.import_mode = Mode::Add;
+        let mut h = egui_kittest::Harness::<Checked>::builder()
+            .with_size(egui::vec2(1000.0, 1200.0))
+            .build_ui_state(|ui: &mut egui::Ui, s: &mut Checked| view(s, ui), t);
+        h.run();
+        h.get_by_label("Show contents").click();
+        h.run();
+        h.run();
+        assert!(h.state_mut().exchange().unwrap().import_chosen.is_empty());
+        h.get_by_label("Import").click();
+        h.run();
+        let names = assembly_names(h.state());
+        assert!(!names.contains(&"Mill".to_string()), "nothing was ticked");
+        h.get_by_label("Mill").click();
+        h.run();
+        h.get_by_label("Import").click();
+        h.run();
+        h.run();
+        let names = assembly_names(h.state());
+        let w = h.state().config_workbench.as_ref().unwrap();
+        assert!(
+            names.contains(&"Mill".to_string()),
+            "{names:?} {:?}",
+            w.message
+        );
+        assert!(!names.contains(&"Plant".to_string()), "{names:?}");
     }
 
     #[test]

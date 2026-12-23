@@ -9,7 +9,7 @@ use eframe::egui;
 use seized_core::config_analysis::{self as ca, Relation};
 use seized_core::config_component::{self as cc};
 use seized_core::config_finder::Pattern;
-use seized_core::config_formula::Trace;
+use seized_core::config_formula::{Branch, Trace};
 use seized_core::config_log::{Entry, Severity};
 use seized_core::config_maintenance::{self as mt, NameCheck, Problem, Targets};
 use seized_core::config_model as cm;
@@ -368,9 +368,7 @@ impl AppState {
             .get(id)
             .ok_or_else(|| format!("The configuration model has no object {id}"))?;
         let is_class = o.class == cc::CLASS_CLASS;
-        if let Some(w) = self.config_workbench.as_mut() {
-            w.selected = Some(id);
-        }
+        self.select_config(id)?;
         if is_class {
             self.open_config_editor(id)?;
         }
@@ -387,7 +385,10 @@ impl AppState {
         if !cc::has_parameter(doc, instance, name) {
             return Err(format!("There is no parameter {name}"));
         }
-        let trace = ca::inspect(doc, instance, name);
+        let others = self
+            .settings
+            .bool(seized_core::config_prefs::INSPECT_BRANCHES_SETTING);
+        let trace = ca::inspect(doc, instance, name, others);
         let open = trace.error_path().into_iter().collect();
         self.config_tools()?.inspection = Some(Inspection {
             instance,
@@ -717,8 +718,10 @@ fn millis(d: std::time::Duration) -> String {
 }
 
 /// The inspector's tree table, node `k` and the open nodes below it.
+#[allow(clippy::too_many_arguments)]
 fn trace_rows(
     ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
     doc: &Document,
     insp: &mut Inspection,
     k: usize,
@@ -737,10 +740,17 @@ fn trace_rows(
         } else if ui.small_button(if open { "⏷" } else { "⏵" }).clicked() {
             *toggled = Some(k);
         }
-        ui.monospace(&n.expr);
+        ui.monospace(if n.branch == Branch::Taken {
+            egui::RichText::new(&n.expr)
+        } else {
+            egui::RichText::new(&n.expr).weak()
+        });
     });
+    // ECA-028: what a condition leaves out is grey, whether evaluated or not.
     let result = shown(doc, &n.result);
     match &n.result {
+        _ if n.branch == Branch::Skipped => ui.weak(i.tr("Not evaluated")),
+        _ if n.branch == Branch::Other => ui.weak(result),
         Ok(_) => ui.label(result),
         Err(_) => ui.colored_label(ui.visuals().error_fg_color, result),
     };
@@ -750,7 +760,7 @@ fn trace_rows(
     if open {
         let children = n.children.clone();
         for c in children {
-            trace_rows(ui, doc, insp, c, depth + 1, max_depth, toggled);
+            trace_rows(ui, i, doc, insp, c, depth + 1, max_depth, toggled);
         }
     }
 }
@@ -840,7 +850,7 @@ pub fn analysis(state: &mut AppState, ui: &mut egui::Ui) {
                         }
                         ui.end_row();
                         if !insp.trace.nodes.is_empty() {
-                            trace_rows(ui, doc, insp, 0, 0, max_depth, &mut toggled);
+                            trace_rows(ui, &i, doc, insp, 0, 0, max_depth, &mut toggled);
                         }
                     });
             });
@@ -1151,5 +1161,43 @@ mod tests {
         assert!(h.query_by_label("Expand error path").is_some());
         assert!(h.query_by_label("Remove all matches").is_some());
         assert!(h.query_by_label("Mark all read").is_some());
+    }
+
+    #[test]
+    fn the_inspector_shows_the_branch_not_taken() {
+        // ECA-028: evaluated, or "Not evaluated" with the preference off.
+        use egui_kittest::kittest::Queryable as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, f1) = feeder(tmp.path());
+        let doc = s.config_doc().unwrap();
+        let class = cc::class_named(doc, doc.get(f1).unwrap().text(cc::OF_KEY))
+            .unwrap()
+            .id;
+        let (_, c) =
+            cc::add_parameter(doc, class, "Pick", "Integer", "", "=1 = 1 ? 2 : 3 + 40").unwrap();
+        s.config_commit("Parameter", vec![c]).unwrap();
+        s.config_workbench.as_mut().unwrap().selected = Some(f1);
+        s.inspect_config(f1, "Pick").unwrap();
+        let mut h = egui_kittest::Harness::<Checked>::builder()
+            .with_size(egui::vec2(1100.0, 700.0))
+            .build_ui_state(|ui: &mut egui::Ui, s: &mut Checked| analysis(s, ui), s);
+        h.run();
+        h.get_by_label("Expand all").click();
+        h.run();
+        assert!(h.query_by_label("Not evaluated").is_none());
+        assert!(h.query_by_label("43").is_some());
+        let s = h.state_mut();
+        s.settings
+            .set(
+                seized_core::config_prefs::INSPECT_BRANCHES_SETTING,
+                seized_core::value::Value::Bool(false),
+            )
+            .unwrap();
+        s.inspect_config(f1, "Pick").unwrap();
+        h.run();
+        h.get_by_label("Expand all").click();
+        h.run();
+        assert!(h.query_by_label("Not evaluated").is_some());
+        assert!(h.query_by_label("43").is_none());
     }
 }

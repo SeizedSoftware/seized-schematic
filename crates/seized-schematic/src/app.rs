@@ -2523,6 +2523,7 @@ impl eframe::App for SeizedSchematicApp {
         self.state.poll_local_web();
         self.state.poll_mcp();
         self.state.poll_remote();
+        self.state.log_profile();
         if self.state.mcp_running.is_some() {
             ctx.request_repaint();
         } else if self.state.local_web.is_some()

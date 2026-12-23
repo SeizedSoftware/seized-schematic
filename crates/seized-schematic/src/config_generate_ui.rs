@@ -182,6 +182,25 @@ impl AppState {
         Ok(cd::plan(doc, root, &sort, &null))
     }
 
+    /// [`Self::schematic_plan`] for a generation: with the preferences asking for it, what it
+    /// is made from is in the log (ECA-032).
+    fn explained_plan(&mut self, project: ObjectId) -> Result<Plan, String> {
+        if self.explains_structure("schematic")
+            && let Some(doc) = self.config_doc()
+            && let Some(root) = cm::mechatronic_root_of(doc, project)
+        {
+            for line in cd::plugs_and_sockets(doc, root) {
+                self.log_config(
+                    "seized.configurator.StructureGenerator",
+                    seized_core::config_log::Severity::Other,
+                    &line,
+                    None,
+                );
+            }
+        }
+        self.schematic_plan(project)
+    }
+
     /// Generate (ADR-0175): configurator project `project`'s schematic as a new project
     /// `name` in `dir`, which becomes the open project.
     pub fn generate_schematic(
@@ -201,7 +220,7 @@ impl AppState {
         name: &str,
         only: Option<&[ObjectId]>,
     ) -> Result<Generated, String> {
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let mut messages = plan.messages.clone();
         let names = self.schematic_names();
         let variant_parameter = self
@@ -319,7 +338,7 @@ impl AppState {
         project: ObjectId,
     ) -> Result<Vec<String>, String> {
         self.log_config_action("Generate structure: schematic");
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let mut lines = Vec::new();
         let mut stack: Vec<(ObjectId, usize)> =
@@ -395,7 +414,7 @@ impl AppState {
         reuse: Reuse,
     ) -> Result<Generated, String> {
         let (dir, name) = self.schematic_target(project)?;
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let only = components.map(|c| Self::pages_of(&plan, c));
         if let Some(o) = &only
             && o.is_empty()
