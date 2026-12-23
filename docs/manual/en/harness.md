@@ -86,6 +86,10 @@ In the routing window choose what wires may use, for example bundles and cable d
 3. **Decorations** adds a text, a value or a symbol beside each object of a kind. A formula can say when it is shown.
 4. **Item numbers** gives each type of part its own numbers, with text before and after them.
 
+**Wire symbols** draws a symbol of the library for each wire, inside the 2D pin that the wire connects to. **Choose from library…** picks it.
+
+**Place 2D drawing…** in the nailboard window puts a drawing header, a border, a nail or a symbol of the library where you click. Its texts with a formula follow the document. **Place bound symbol…** keeps the symbol beside the chosen control point.
+
 A drawing changes when you choose the configuration in its nailboard window and click **Apply**. **Avoid display configuration** lets the selected objects keep their own look.
 
 <a id="harness-reports"></a>
@@ -124,7 +128,7 @@ A library from an older version is upgraded when you open it. A backup is made f
 Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.
 
 <a id="harness-window2d"></a>
-<!-- help: #harness_table_settings -->
+<!-- help: #harness_table_settings; #harness_symbol_derivation -->
 ### Draw a part in the 2D window
 
 **2D windows** at the top of the part's page shows the drawings that stand for the part in nailboards and cable drawings. A part can have several; the plus and minus buttons beside their names add and remove one. The tree is on the left, the commands and the properties of the selection are on the right.
@@ -135,7 +139,11 @@ Shift+click puts the object under the mouse into the middle of the view. Alt+cli
 4. **Table…** asks for the cells first, then for two corners. The cells can come from a text file or an XML file. A double click on the table opens its settings again.
 5. **Import drawing** reads a DXF or DWG file; click where its lower left corner goes.
 
-**Symbol derivation** makes the drawing from the 3D window. Undo and Redo work on the part while its window is open.
+**Symbol derivation…** makes the drawing from the 3D window. Turn the part on the left until it shows what you want, choose the lines, and click **Update** to see the symbol on the right. **Derive** puts it into the window.
+
+The properties of a 2D pin say whether it is round or square, how large it is, its colour, and whether nailboards show it. A double click on a text opens its formula; in a wire symbol this works on every element. A formula can test the wire: **Is one of** compares with a list such as `black; GN`, and **Choose text** turns yes and no into two texts.
+
+Undo and Redo work on the part while its window is open.
 
 <a id="harness-library-search"></a>
 ### Find parts in the library

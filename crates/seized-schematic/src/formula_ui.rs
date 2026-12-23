@@ -181,3 +181,55 @@ pub fn editor(
     ui.data_mut(|d| d.insert_temp(id, p));
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn black_or_green_becomes_white_text_and_the_rest_black() {
+        // HPRT-039 example 2, put together in the editor.
+        #[derive(Default)]
+        struct S {
+            f: Formula,
+            done: Option<bool>,
+        }
+        let start = Formula {
+            steps: vec![Step::Text("GN".into())],
+        };
+        let i = crate::i18n::I18n::new("en");
+        let mut h = Harness::builder().with_size([700.0, 300.0]).build_ui_state(
+            move |ui: &mut egui::Ui, s: &mut S| {
+                let done = editor(ui, &i, Opener::WireSymbol, &mut s.f, Type::Text);
+                s.done = s.done.or(done);
+            },
+            S {
+                f: start,
+                done: None,
+            },
+        );
+        h.run();
+        let fill = |h: &mut Harness<'_, S>, label: &str, text: &str| {
+            h.get_by_label(label).focus();
+            h.run();
+            h.get_by_label(label).type_text(text);
+            h.run();
+        };
+        fill(&mut h, "Text", "black; GN");
+        h.get_by_label("Is one of").click();
+        h.run();
+        fill(&mut h, "Text for yes", "WH");
+        fill(&mut h, "Text for no", "BK");
+        h.get_by_label("Choose text").click();
+        h.run();
+        h.get_by_label("Apply").click();
+        h.run();
+        assert_eq!(h.state().done, Some(true));
+        let steps = &h.state().f.steps;
+        assert_eq!(steps[1], Step::AnyOf(vec!["black".into(), "GN".into()]));
+        let (yes, no) = ("WH".to_string(), "BK".to_string());
+        assert_eq!(steps[2], Step::Choose { yes, no });
+    }
+}

@@ -284,3 +284,75 @@ fn an_annotation_on_a_corner_follows_it_and_the_table_opens_its_settings() {
     double_click_at(&mut h, at);
     assert!(w(&h).table.is_some(), "the double-click opens the settings");
 }
+
+#[test]
+fn a_symbol_is_derived_as_the_3d_preview_is_turned() {
+    // HPRT-045 AC: with hidden lines and without; the preview is brought up to date by hand.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = window(tmp.path());
+    let s = &mut h.state_mut().state;
+    let data = seized_core::harness_part::NewItem {
+        number: "P-1".into(),
+        category: "Parts".into(),
+        ..Default::default()
+    };
+    let part = s.create_harness_item(ItemType::Part, &data).unwrap();
+    let body = seized_geom::primitives::Primitive::Cuboid {
+        dx: 40.0,
+        dy: 20.0,
+        dz: 10.0,
+    };
+    let (_, cs) = seized_core::harness_window3d::add_primitive(
+        part,
+        &body,
+        &seized_geom::primitives::Placement::default(),
+        "Body",
+    )
+    .unwrap();
+    s.library_commit("body", cs).unwrap();
+    s.open_part_window2d(part).unwrap();
+    h.run_steps(4);
+    let mut derive = |hidden: bool| -> (Rect, usize) {
+        press(&mut h, "Symbol derivation…");
+        press(&mut h, "Front");
+        if hidden {
+            h.get_by_label("Hidden lines").click();
+            h.run_steps(3);
+        }
+        assert!(h.query_by_label_contains("Update shows").is_some());
+        press(&mut h, "Update");
+        assert!(h.query_by_label_contains("Update shows").is_none());
+        press(&mut h, "Derive");
+        assert!(w(&h).derivation.is_none());
+        let group = selected(&h);
+        let ids = w2::resolve(doc(&h), &group);
+        let area = ids.iter().map(|id| bounds(&h, *id)).reduce(Rect::union);
+        (area.unwrap(), ids.len())
+    };
+    // From the front: its width and its height.
+    let (seen, edges) = derive(false);
+    assert!((seen.width() - 40.0).abs() < 0.1 && (seen.height() - 10.0).abs() < 0.1);
+    let (_, all) = derive(true);
+    assert!(all >= edges);
+}
+
+#[test]
+fn a_colour_and_the_look_of_a_2d_pin_go_to_the_library() {
+    use seized_core::harness_points2d as p2;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = window(tmp.path());
+    let part = w(&h).part;
+    let s = &mut h.state_mut().state;
+    let (_, cs) =
+        seized_core::harness_pins::add_pin(s.library_doc().unwrap(), part, "1", [0.0; 3], 1.0)
+            .unwrap();
+    s.library_commit("pin", vec![cs]).unwrap();
+    let window = w(&h).window;
+    let pin = p2::in_window(doc(&h), window)[0].id;
+    h.state_mut().state.harness_w2d.as_mut().unwrap().selection = vec![Node::Object(pin)];
+    h.run_steps(3);
+    h.get_by_label("Visible").click();
+    h.run_steps(3);
+    let hidden = doc(&h).get(pin).unwrap().get(p2::VISIBLE_KEY).cloned();
+    assert_eq!(hidden, Some(seized_core::value::Value::Bool(false)));
+}
