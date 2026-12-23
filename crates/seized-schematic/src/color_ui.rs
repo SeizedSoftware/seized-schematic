@@ -7,13 +7,18 @@ use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
 use crate::i18n::I18n;
+use crate::property_panel::{GridDoc, store_property};
 use crate::state::AppState;
 
 /// What a chosen colour goes to.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColorTarget {
-    /// Property `key` of these objects.
-    Objects { objs: Vec<ObjectId>, key: String },
+    /// Property `def` of these objects of document `src`.
+    Objects {
+        src: GridDoc,
+        objs: Vec<ObjectId>,
+        def: seized_core::props::PropertyDef,
+    },
     /// The colour of a layer (PDAT-016).
     Layer(i64),
 }
@@ -109,7 +114,9 @@ pub fn color_dialog_ui(
         Some(true) => {
             let value = Some(Value::Int(i64::from(d.chosen)));
             let result = match &d.target {
-                ColorTarget::Objects { objs, key } => state.set_property(objs, key, 0, value),
+                ColorTarget::Objects { src, objs, def } => {
+                    store_property(state, *src, objs, def, 0, value)
+                }
                 ColorTarget::Layer(id) => {
                     state.set_layer(*id, seized_core::format::COLOR_KEY, value)
                 }
