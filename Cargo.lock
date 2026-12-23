@@ -4561,6 +4561,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "seized-remote"
+version = "0.1.0"
+dependencies = [
+ "directories",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "seized-schematic"
 version = "0.1.0"
 dependencies = [
@@ -4588,6 +4599,7 @@ dependencies = [
  "seized-core",
  "seized-geom",
  "seized-io",
+ "seized-remote",
  "seized-server",
  "seized-store",
  "serde",

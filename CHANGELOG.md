@@ -13,4 +13,7 @@ The first release with packages.
 * Unattended installation, with default settings every user starts from.
 * The command "seized-server service install" runs the server as a service on every system.
 * Optional check for new versions, and "Updates and add-ons" to download versions, tools and add-ons.
+* Remote access: other programs can run actions in an open program, over HTTP or with a client library. Off by default.
+* Agents get their answers while the window is minimized.
+* The parameter "/Frame:0" hides the window.
 * The compatibility table of operating systems and partner systems ships with the program.
