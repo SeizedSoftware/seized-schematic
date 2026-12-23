@@ -114,6 +114,10 @@ pub fn reopen(state: &mut AppState, last: Last) {
         state.status = format!("Could not reopen {}: {e}", path.display());
         return;
     }
+    // PRJ-076: nobody chose to open this project now, so the dialog says why it appears.
+    if let Some(crate::state::Dialog::WorkingSections(d)) = state.dialog.as_mut() {
+        d.reopened = true;
+    }
     if state.settings.bool("user.session.open_last_page")
         && let Some(page) = last.page
         && state.session().is_some_and(|s| s.doc.get(page).is_some())

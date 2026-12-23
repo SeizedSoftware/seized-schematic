@@ -127,7 +127,11 @@ pub fn is_local(o: &Object) -> bool {
 /// The part pattern points of placement `item` (P3D-035): of the first part with a pattern,
 /// its own part references first, then those of its device's schematic functions, where a
 /// device placed from the 3D mounting layout navigator has its parts.
-fn part_points<'d>(doc: &'d Document, item: ObjectId, c: &Completion) -> Vec<&'d Object> {
+pub(crate) fn part_points<'d>(
+    doc: &'d Document,
+    item: ObjectId,
+    c: &Completion,
+) -> Vec<&'d Object> {
     std::iter::once(item)
         .chain(crate::function::device_of(doc, item, c))
         .flat_map(|f| crate::part_reference::references(doc, f))
