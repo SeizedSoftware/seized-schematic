@@ -42,15 +42,15 @@ Two tools make a design variable:
 Under **Extras**, **Assign parts data…** binds properties to data of the part the macro is later inserted for, for example the current to a text in the macro.
 
 <a id="insert-macro"></a>
-<!-- help: Insert macro; Insertion mode; Assign function templates -->
+<!-- help: Choose macro; Insert macro; Insertion mode; Assign function templates -->
 ### Insert a macro
 
-1. Choose {cmd:insert.macro} and the file, or drag the macro from the [insert center](devices.md#insert-center).
+1. Choose {cmd:insert.macro} and a macro of the list, or take the macro from the [insert center](devices.md#insert-center). The preview shows the picture, the **Description** and the **Source project**. **Other file…** opens a macro outside the macros folder.
 2. Choose the **Variant** and click the position. Ctrl and moving the mouse goes through the variants before you click.
 3. The **Insertion mode** asks what happens to the [device tags](glossary.md#device-tag): keep them, or number them anew.
 4. If the macro has placeholder objects, choose a value set for each.
 
-{cmd:page.insert_macro} inserts page macros.
+{cmd:page.insert_macro} inserts page macros. Here Ctrl and a click chooses several, and the preview also shows the **Number of pages**. For each macro you then say where its pages go.
 
 <a id="update-macros"></a>
 <!-- help: Exchange macro variant; Update macro; Settings: Update macros / Exchange macro variant -->
@@ -73,6 +73,8 @@ This works for macros inserted with their macro box.
 5. {cmd:macros.generate} writes all files.
 
 Everything inside the box belongs to the macro. {cmd:edit.macro_box_assign} chooses the content by hand instead.
+
+{cmd:edit.group_device} joins the multi-line main function of a device and its pair cross-reference main function into a device group. A device group stays together: deleting its placement and placing it again takes all its functions.
 
 <a id="placeholders"></a>
 <!-- help: Placeholder object; Assign value set; panel:Placeholder objects -->

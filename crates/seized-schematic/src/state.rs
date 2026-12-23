@@ -198,6 +198,8 @@ pub enum Dialog {
     OptimizeDistributed(crate::terminal_ui::OptimizeDialog),
     Identifiers(crate::numbering_ui::IdentifiersDialog),
     /// Number using PLC data and its preview (NUM-042).
+    /// Smart connect's interruption point symbol schemes (CON-038).
+    InterruptionSchemes(Box<crate::smart_connect_ui::SchemesDialog>),
     PlcNumbering(Box<crate::plc_numbering_ui::RunDialog>),
     PlcNumberingPreview(Box<crate::plc_numbering_ui::PreviewDialog>),
     /// The parts database and its settings (PART-002).
@@ -335,25 +337,21 @@ pub enum Dialog {
     /// Copy an image into the project or keep its source (GED-043).
     CopyImage(crate::image_ui::CopyImageDialog),
     /// Multiple clipboards: the description of what is copied or cut (GED-024).
-    ClipDescription {
-        cut: bool,
-        text: String,
-    },
+    ClipDescription(crate::clipboard::DescribeClip),
     /// Save as for macros (MAC-013).
     SaveMacro(Box<crate::macro_ui::SaveMacroDialog>),
     /// The variant a placed macro is exchanged for (MAC-010).
     ExchangeMacro(crate::macro_ui::ExchangeMacroDialog),
+    /// The macros to insert, with a preview (MAC-015).
+    ChooseMacro(Box<crate::macro_choice_ui::MacroChoice>),
     /// The variant of a macro file to insert (MAC-001).
     InsertMacro(crate::macro_ui::InsertMacroDialog),
     /// Multiple clipboards: which one to paste (GED-024).
-    ChooseClip {
-        chosen: usize,
-    },
-    /// How the devices of a paste are numbered (NUM-028), before it is placed on `page`
-    /// moved by `offset`.
+    ChooseClip(crate::clipboard::ChooseClip),
+    /// How the devices of a paste or a duplicate are numbered (NUM-027, NUM-028), before
+    /// `copy` is made.
     InsertionMode {
-        page: ObjectId,
-        offset: seized_geom::Point,
+        copy: crate::element_edit::Copying,
         mode: seized_core::numbering::CopyMode,
         number_prefix: bool,
         /// FLU-019: fluid devices take the next free circuits.
@@ -392,6 +390,8 @@ pub enum Dialog {
     Component(Box<crate::component_ui::ComponentDialog>),
     /// Block editing of several objects chosen in a navigator or the results list (EDT-042).
     BlockEdit(crate::block_edit::BlockEditDialog),
+    /// Which of a selection's bus ports and PLC connection points to edit (NEWS-015).
+    ObjectSelection(crate::block_edit::ObjectSelectionDialog),
     /// Choose a symbol to place (DEV-026).
     SymbolSelect(crate::symbol_select_ui::SymbolDialog),
     /// The project's symbol libraries (MD-013).
@@ -859,6 +859,8 @@ pub struct AppState {
     pub component_table_schemes: SchemeSet,
     /// The Edit plug dialog's column schemes (TRM-044).
     pub plug_column_schemes: SchemeSet,
+    /// The connection point table's column schemes (P3D-035).
+    pub point_column_schemes: SchemeSet,
     /// The central parts database, once opened (PART-002, ADR-0064).
     pub parts: Option<seized_store::parts_store::PartsDb>,
     /// The open parts database is of an older format, opened for viewing (NEWS-001).
@@ -882,8 +884,8 @@ pub struct AppState {
     pub place_ui: crate::devices3d_ui::PlaceUi,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
-    /// The routing inputs of the layout space navigator (T8.7).
-    pub routing_ui: crate::routing3d_ui::RoutingUi,
+    /// The report of the last Generate routing path network, open (RTE-019).
+    pub network_report: Option<Vec<seized_core::routing3d::Report>>,
     /// The wiring manager's filter and selection (RTE-006).
     pub wiring_ui: crate::wiring3d_ui::WiringUi,
     /// The layout space navigator's editing inputs (T8.11).
@@ -959,12 +961,12 @@ pub struct AppState {
     /// The objects other users hold in the current project, as of the last refresh.
     pub held: std::collections::HashSet<ObjectId>,
     /// Copied or cut pages (PAGE-017).
-    pub page_clipboard: Option<crate::page_copy_ui::PageClipboard>,
+    pub page_clipboards: crate::clipboard::Clipboards<crate::page_copy_ui::PageClipboard>,
     /// The format taken by "Copy format" (GED-032).
     pub format_clipboard: Option<crate::format_copy::CopiedFormat>,
     /// Copied or cut elements of the graphical editor (GED-024), with their properties.
     /// The element clipboards (GED-024).
-    pub clipboards: crate::clipboard::Clipboards,
+    pub clipboards: crate::clipboard::Clipboards<crate::clipboard::Elements>,
     /// The operating system's clipboard (GED-009, GED-024).
     pub system_clipboard: Rc<dyn crate::clipboard::SystemClipboard>,
     /// Text last put on the system clipboard, and text the platform handed over with a
@@ -1031,6 +1033,11 @@ pub struct AppState {
     /// The part whose device the placing command inserts (FUN-027): repeated after the
     /// device's last function, restarted with Space.
     pub inserting_device: Option<(String, String)>,
+    /// Its functions go in one by one, the next device's too, although the part may have a
+    /// macro (FUN-029).
+    pub inserting_functions: bool,
+    /// The scheme import waiting for the user to decide about a same-named one (NEWS-009).
+    pub undecided_import: std::cell::RefCell<Option<crate::numbering_ui::UndecidedImport>>,
     /// A cable part being inserted as a device, step by step (CAB-012).
     pub inserting_cable: Option<crate::cable_parts_ui::CableInsertion>,
     /// Set while a cable insertion starts its next tool, so starting it does not end it.
@@ -1291,7 +1298,7 @@ impl AppState {
             logic_ui: Default::default(),
             place_ui: Default::default(),
             tools3d: Default::default(),
-            routing_ui: Default::default(),
+            network_report: None,
             wiring_ui: Default::default(),
             edit3d_ui: Default::default(),
             layout_clipboard: None,
@@ -1438,7 +1445,8 @@ impl AppState {
                 seized_core::function::TABLE_SCHEME_GROUP,
                 std::collections::BTreeMap::new(),
             ),
-            plug_column_schemes: crate::plug_ui::default_column_schemes(),
+            plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
+            point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
             management_password: String::new(),
@@ -1463,10 +1471,10 @@ impl AppState {
             property_clipboard: Vec::new(),
             identifier_editor: None,
             conflict: None,
+            page_clipboards: Default::default(),
             dialog_lock: None,
             dialog_refresh: false,
             held: Default::default(),
-            page_clipboard: None,
             clipboards: Default::default(),
             system_clipboard: Rc::new(crate::clipboard::NoClipboard),
             copied_text: None,
@@ -1499,6 +1507,8 @@ impl AppState {
             connection_settings: None,
             placing_distributed: false,
             inserting_device: None,
+            inserting_functions: false,
+            undecided_import: Default::default(),
             inserting_cable: None,
             starting_cable_step: false,
             last_strip: None,
@@ -1746,6 +1756,12 @@ impl AppState {
         ));
         warnings.extend(seized_store::scheme_store::load(
             &mut self.plug_column_schemes,
+            &self.config,
+            &user,
+            None,
+        ));
+        warnings.extend(seized_store::scheme_store::load(
+            &mut self.point_column_schemes,
             &self.config,
             &user,
             None,

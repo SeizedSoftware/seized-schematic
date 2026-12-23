@@ -548,8 +548,10 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `PartNr` | The part number | no |  |  |
+| `PartNr` | The part number; needed without PropertyIndex | yes |  |  |
 | `PartVariant` | The part variant | yes |  |  |
+| `ProjectId` | The project to insert into, as edit finds it; empty: the current one | yes |  |  |
+| `PropertyIndex` | 1 to 50: the project part at this place of the bill of materials; 0: none, PartNr counts | yes | 0 |  |
 
 ## `InsertModelView`
 
@@ -2939,6 +2941,12 @@ Previous entry: Go to the previous search result on a page
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.properties`
+
+Object properties: Open the properties of the selected objects
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+D.
+
 ## `edit.properties_global`
 
 Properties (global): Open the selected component's properties; a changed DT changes the whole device
@@ -5030,9 +5038,39 @@ Delete route: Remove the routes of every connection routed in a layout space
 
 Channels: menus, command line, scripts.
 
+## `routing3d.direction_automatic`
+
+Routing direction: automatic: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_down`
+
+Routing direction: down: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_left`
+
+Routing direction: left: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_right`
+
+Routing direction: right: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_up`
+
+Routing direction: up: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.generate`
 
-Generate routing path network: Join the wire ducts and routing paths of the open layout space into the routing path network
+Generate routing path network: Join the wire ducts and routing paths of the chosen layout spaces, else of the open one, into their routing path networks
 
 Channels: menus, command line, scripts.
 
@@ -5506,9 +5544,15 @@ Cable connection points: Mark the cable connection points with an arrow
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.connection_directions_3d`
+
+Connection point directions: Show the direction wires leave each connection point in as a red arrow
+
+Channels: menus, command line, scripts.
+
 ## `view.connection_points_3d`
 
-Connection point designations and directions: Show the connection points of 3D placements as red cuboids with their directions
+Connection point designations: Show the connection points of 3D placements as red cuboids with their designations, the placements see-through
 
 Channels: menus, command line, scripts.
 
@@ -5816,6 +5860,18 @@ Change length: Lengthen or shorten a rail or duct at one end
 
 Channels: menus, command line, scripts.
 
+## `view3d.connection_point`
+
+Define connection point: Define a connection point of an item by a face and a point
+
+Channels: menus, command line, scripts.
+
+## `view3d.connection_point_direction`
+
+Change connection point direction: Make the wires of a connection point, or of all points of an item, leave at right angles to a picked face
+
+Channels: menus, command line, scripts.
+
 ## `view3d.cutout`
 
 Cut-out: Place cut-outs on a mounting surface
@@ -6043,6 +6099,18 @@ Channels: menus, command line, scripts.
 Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
+
+## `view3d.routing_path`
+
+Draw routing path: Draw routing paths from point to point, on from the end of the last one until Esc
+
+Channels: menus, command line, scripts.
+
+## `view3d.routing_path_properties`
+
+Routing path properties: Give a routing path its cross-section and its length
+
+Channels: menus, command line, scripts.
 
 ## `view3d.saved_view_1`
 

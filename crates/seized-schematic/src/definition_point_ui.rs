@@ -156,7 +156,6 @@ impl AppState {
 
     /// The dialog's fields from a definition point's or a connection's data.
     fn data_dialog(&self, o: &Object) -> DefinitionPointDialog {
-        let s = self.session().expect("a project is open");
         let id = o.id;
         let syntax = &self.page_structure.syntax;
         let cable = syntax.format_blocks(
@@ -193,10 +192,7 @@ impl AppState {
                 .unwrap_or(false),
             line: LineFormat::of(o),
             variant: seized_core::component::SymbolRef::of(o).map_or(VariantName::A, |r| r.variant),
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             error: None,
             connection: None,
             existing: None,

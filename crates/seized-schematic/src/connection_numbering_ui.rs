@@ -651,6 +651,7 @@ pub fn settings_ui(
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         "connection_scheme",
         &names,

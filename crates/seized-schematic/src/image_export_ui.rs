@@ -168,6 +168,7 @@ impl AppState {
         let folder = dir.join(file_name(&self.project_name()));
         let prepared = self.prepare_output(&ids, false)?;
         let options = raster::Options {
+            area: None,
             width: d.values.width,
             format: d.values.format,
             compression: d.values.compression.clone(),
@@ -230,6 +231,24 @@ pub fn preview_path(file: &std::path::Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// The area a preview of elements covering `extent` shows (mm): in the proportions of an A3
+/// sheet, as pictures of pages are, with a margin, and never so small that a single symbol
+/// fills it.
+fn section(extent: seized_geom::Rect) -> seized_geom::Rect {
+    const MARGIN: f64 = 4.0;
+    const LEAST_WIDTH: f64 = 60.0;
+    let proportion = 420.0 / 297.0;
+    let e = extent.expand(MARGIN);
+    let (w, h) = (e.max.x - e.min.x, e.max.y - e.min.y);
+    let w = w.max(h * proportion).max(LEAST_WIDTH);
+    let half = seized_geom::Point::new(w / 2.0, w / proportion / 2.0);
+    let center = seized_geom::Point::new((e.min.x + e.max.x) / 2.0, (e.min.y + e.max.y) / 2.0);
+    seized_geom::Rect {
+        min: seized_geom::Point::new(center.x - half.x, center.y - half.y),
+        max: seized_geom::Point::new(center.x + half.x, center.y + half.y),
+    }
+}
+
 impl AppState {
     /// Writes the preview image of `page` of the open (editing) project to `target`
     /// (MD-005: forms and plot frames when saved from their editors).
@@ -242,19 +261,34 @@ impl AppState {
         std::fs::write(target, bytes).map_err(|e| format!("{}: {e}", target.display()))
     }
 
-    /// The preview image of `page` as PNG; with `only`, just those elements are drawn in
-    /// the page's frame (MAC-001: a macro's preview).
+    /// The preview image of `page` as PNG; with `only`, just those elements, as large as
+    /// they fit (MAC-001: a macro's preview, NEWS-007: the section that is inserted).
     pub fn preview_png(
         &mut self,
         page: seized_core::object::ObjectId,
         only: Option<&std::collections::HashSet<seized_core::object::ObjectId>>,
     ) -> Result<Vec<u8>, String> {
         let mut prepared = self.prepare_output(&[page], false)?;
-        if let (Some(only), Some(p)) = (only, prepared.first_mut()) {
-            p.content.items.retain(|it| only.contains(&it.id));
+        let p = prepared.first_mut().ok_or("the page is gone")?;
+        let mut area = None;
+        if let Some(only) = only {
+            let drawn = &mut p.content;
+            drawn.items.retain(|it| only.contains(&it.id));
+            let extent = drawn
+                .items
+                .iter()
+                .map(|it| it.outline().bounds())
+                .reduce(seized_geom::Rect::union);
+            // Lines to elements left out go; the grid step around keeps those at the rim.
+            drawn.connections.retain(|it| {
+                extent.is_some_and(|e| e.expand(4.0).contains_rect(it.outline().bounds()))
+            });
+            area = extent.map(section);
         }
-        let p = prepared.first().ok_or("the page is gone")?;
-        self.with_renderer(p, PREVIEW_WIDTH, |r, page, o| r.page(page, o))
+        self.with_renderer(p, PREVIEW_WIDTH, |r, page, o| {
+            let o = raster::Options { area, ..o.clone() };
+            r.page(page, &o)
+        })
     }
 
     /// The pixels of prepared page `p` `width` wide (RGBA, width, height): what agents see
@@ -279,6 +313,7 @@ impl AppState {
         ) -> Result<T, String>,
     ) -> Result<T, String> {
         let options = raster::Options {
+            area: None,
             width,
             format: Format::Png,
             compression: Format::Png

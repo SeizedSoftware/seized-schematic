@@ -111,6 +111,8 @@ pub enum Tab {
     ConnectedStructures,
     /// A topology function's connection point pattern (CAB-060).
     Pattern,
+    /// A 3D placement's connection points (P3D-035).
+    Points3d,
     /// A wire harness or cable unit definition's name (CAB-075).
     Harness,
 }
@@ -185,6 +187,8 @@ pub struct ComponentDialog {
     pub path_type: String,
     /// A topology function's connection point pattern (CAB-060); none for others.
     pub pattern: Option<PatternEdit>,
+    /// A 3D placement's connection points (P3D-035); none for others.
+    pub points3d: Option<crate::connection_points3d_ui::PointsTab>,
     /// The configure-properties window, open.
     pub configure: Option<ConfigureDialog>,
     /// The Display tab (DEV-053); none without a symbol.
@@ -288,11 +292,9 @@ impl AppState {
                 local: seized_core::topology::local_pattern(o).is_some(),
                 rows: seized_core::topology::pattern(&s.doc, o, &self.completion()),
             }),
+            points3d: self.points_tab(o),
             configure: None,
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             layer: o
                 .get(seized_core::layers::LAYER_KEY)
                 .and_then(Value::as_int),
@@ -638,6 +640,9 @@ impl AppState {
                 usize::from(seized_core::plc::CPU_NAMES),
             ));
         }
+        if let Some(t) = &d.points3d {
+            changes.extend(self.point_table_changes(o, t)?);
+        }
         // CAB-060: a topology function's local pattern, stored or removed.
         if let Some(p) = &d.pattern {
             use seized_core::topology as tp;
@@ -867,8 +872,11 @@ impl AppState {
             .map(|(b, v)| (*b, v.as_str()))
             .collect();
         // ADR-0065: the Parts tab's rows, the project's copies and the first part's data.
+        let mut system = Vec::new();
         if let Some(tab) = &d.parts {
-            changes.extend(self.parts_changes(d.id, tab)?);
+            let edit = self.parts_changes(d.id, tab)?;
+            changes.extend(edit.user);
+            system = edit.system;
         }
         let p = self.project.as_ref().ok_or("no project is open")?;
         changes.extend(seized_core::identifier_db::register(
@@ -907,7 +915,7 @@ impl AppState {
                 &label,
                 seized_core::command::Edit {
                     user: changes,
-                    system: Vec::new(),
+                    system,
                 },
                 |doc| {
                     let mut derived = seized_core::adoption::refresh(doc, &before, &completion);
@@ -2111,6 +2119,9 @@ pub fn dialog_ui(
         if d.pattern.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Pattern, i.tr("Connection point pattern"));
         }
+        if d.points3d.is_some() {
+            ui.selectable_value(&mut d.tab, Tab::Points3d, i.tr("Connection point pattern"));
+        }
         ui.selectable_value(&mut d.tab, Tab::SymbolData, i.tr("Symbol / function data"));
         if d.display.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Display, i.tr("Display"));
@@ -2133,6 +2144,11 @@ pub fn dialog_ui(
         Tab::ConnectedStructures => connected_structures_tab(state, ui, i, d),
         Tab::Harness => harness_tab(state, ui, i, d),
         Tab::Pattern => pattern_tab(state, ui, i, d),
+        Tab::Points3d => {
+            if let Some(t) = d.points3d.as_mut() {
+                crate::connection_points3d_ui::tab_ui(state, ui, i, d.id, t);
+            }
+        }
         Tab::Device => device_tab(state, ui, i, d),
         Tab::Parts => {
             if let Some(mut tab) = d.parts.take() {
@@ -2439,7 +2455,11 @@ pub fn dialog_ui(
                             });
                             d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
                                 choosing: true,
-                                min_points,
+                                offer: crate::function_definitions_ui::Offer {
+                                    min_points,
+                                    point_type: def.and_then(seized_core::plc::point_type),
+                                    ..Default::default()
+                                },
                                 keep_logic: d.keep_logic,
                                 selected: seized_core::function_definitions::library()
                                     .definitions

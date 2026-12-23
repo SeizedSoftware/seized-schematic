@@ -43,12 +43,12 @@ Unter **Extras** bindet **Artikeldaten zuordnen…** Eigenschaften an Daten des 
 <a id="insert-macro"></a>
 ### Ein Makro einfügen
 
-1. Wählen Sie {cmd:insert.macro} und die Datei, oder ziehen Sie das Makro aus dem [Einfügezentrum](devices.md#insert-center).
+1. Wählen Sie {cmd:insert.macro} und ein Makro der Liste, oder nehmen Sie das Makro aus dem [Einfügezentrum](devices.md#insert-center). Die Vorschau zeigt das Bild, die **Beschreibung** und das **Quellprojekt**. **Andere Datei…** öffnet ein Makro außerhalb des Makroordners.
 2. Wählen Sie die **Variante** und klicken Sie auf die Position. Mit Strg und einer Mausbewegung gehen Sie vor dem Klick durch die Varianten.
 3. Der **Einfügemodus** fragt, was mit den [Betriebsmittelkennzeichen](glossary.md#device-tag) geschieht: behalten oder neu nummerieren.
 4. Hat das Makro Platzhalterobjekte, wählen Sie für jedes einen Wertesatz.
 
-{cmd:page.insert_macro} fügt Seitenmakros ein.
+{cmd:page.insert_macro} fügt Seitenmakros ein. Hier wählt Strg und ein Klick mehrere, und die Vorschau zeigt auch die **Anzahl Seiten**. Danach sagen Sie für jedes Makro, wohin seine Seiten kommen.
 
 <a id="update-macros"></a>
 ### Eingefügte Makros aktualisieren und tauschen
@@ -69,6 +69,8 @@ Das gilt für Makros, die mit ihrem Makrokasten eingefügt wurden.
 5. {cmd:macros.generate} schreibt alle Dateien.
 
 Alles im Kasten gehört zum Makro. {cmd:edit.macro_box_assign} wählt den Inhalt stattdessen von Hand.
+
+{cmd:edit.group_device} fasst die mehrpolige Hauptfunktion eines Betriebsmittels und seine Paarquerverweis-Hauptfunktion zu einer Gerätegruppe zusammen. Eine Gerätegruppe bleibt zusammen: Platzierung löschen und erneut platzieren umfasst alle ihre Funktionen.
 
 <a id="placeholders"></a>
 ### Ein Makro konfigurierbar machen

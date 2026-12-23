@@ -7,6 +7,7 @@ use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
 use crate::symbol::{Symbol, SymbolLibrary, VariantName};
 use crate::value::Value;
+use std::rc::Rc;
 
 pub const LIBRARY_CLASS: &str = "symbol_library";
 pub const SYMBOL_CLASS: &str = "symbol";
@@ -82,6 +83,56 @@ pub fn symbols(doc: &Document, lib: ObjectId) -> Result<Vec<Symbol>, String> {
         .collect::<Result<Vec<_>, _>>()?;
     v.sort_by_key(|s| s.number);
     Ok(v)
+}
+
+thread_local! {
+    /// Parsed symbol copies by the hash of their text: components are drawn every frame.
+    static PARSED: std::cell::RefCell<std::collections::HashMap<u64, Rc<Symbol>>> =
+        Default::default();
+}
+
+/// Symbol copy `o` parsed, once per text.
+pub fn parsed(o: &Object) -> Option<Rc<Symbol>> {
+    use std::hash::{Hash, Hasher};
+    let text = o.text(DATA_KEY);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let key = h.finish();
+    PARSED.with(|p| {
+        if let Some(s) = p.borrow().get(&key) {
+            return Some(s.clone());
+        }
+        let s = Rc::new(Symbol::from_toml(text).ok()?);
+        p.borrow_mut().insert(key, s.clone());
+        Some(s)
+    })
+}
+
+/// The first symbol of the project's libraries, by library and number, showing exactly
+/// `definition`, with its library's name; symbols locked against new placement left out.
+pub fn showing(doc: &Document, definition: &str) -> Option<(String, Rc<Symbol>)> {
+    libraries(doc).into_iter().find_map(|lib| {
+        doc.children(lib.id)
+            .filter(|o| o.class == SYMBOL_CLASS)
+            .filter_map(parsed)
+            .filter(|s| !s.prevent_placement && s.function.as_deref() == Some(definition))
+            .min_by_key(|s| s.number)
+            .map(|s| (lib.name, s))
+    })
+}
+
+/// [`showing`]; without one, the first symbol showing the general definition of its group
+/// (a coil's for a power contactor's coil).
+pub fn for_definition(doc: &Document, definition: &str) -> Option<(String, Rc<Symbol>)> {
+    showing(doc, definition).or_else(|| {
+        let (group, _) = definition.rsplit_once('/')?;
+        crate::function_definitions::library()
+            .definitions
+            .iter()
+            .filter(|d| d.general && !d.deprecated)
+            .filter(|d| d.key.rsplit_once('/').is_some_and(|(g, _)| g == group))
+            .find_map(|d| showing(doc, &d.key))
+    })
 }
 
 /// The project's connection definition point symbols (CAB-019: chosen for cables and

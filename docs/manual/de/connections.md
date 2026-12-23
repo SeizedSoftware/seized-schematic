@@ -68,7 +68,16 @@ Strg und eine Mausbewegung dreht das Symbol vor dem Platzieren. Ein Doppelklick 
 
 Beide zeigen, wo ihr Partner ist. Strg und Klick springt dorthin. Mehrere Stellen mit einem Namen bilden eine Kette in der Reihenfolge der Seiten. Mit **Sternquelle** speist eine Stelle alle anderen.
 
-{cmd:data.interruption_points} listet die Stellen auf. **Sortieren…** ändert die Reihenfolge einer Kette.
+{cmd:data.interruption_points} listet die Stellen auf. **Sortieren…** ändert die Reihenfolge einer Kette. In den Eigenschaften einer Stelle gibt **Neues BKZ suchen** den nächsten freien Namen.
+
+<a id="smart-connect"></a>
+### Einen Schaltungsteil auf eine andere Seite verschieben
+
+1. Schalten Sie **Smart Connect** in den Benutzereinstellungen ein.
+2. Schneiden Sie den Teil aus. Jede Linie, die aus ihm herausführte, endet nun in einer nummerierten Unterbrechungsstelle.
+3. Fügen Sie den Teil auf der anderen Seite mit **Nicht verändern** ein. Er bekommt Stellen mit denselben Namen, alle Verbindungen bleiben also bestehen.
+
+Die Projekteinstellungen haben unter **Smart Connect** je Gewerk eine Seite; der Seitentyp wählt sie aus. Sie legen fest, wie die Stellen gezählt werden und welches **Schema der Unterbrechungsstellen-Symbole** sie verwenden. **Schemata der Unterbrechungsstellen-Symbole…** bearbeitet die Schemata: Symbol, Variante, Eigenschaftenanordnung und Abstand je Richtung des Anschlusses, auf der Quellseite und auf der Zielseite.
 
 <a id="navigator"></a>
 ### Im Verbindungs-Navigator arbeiten

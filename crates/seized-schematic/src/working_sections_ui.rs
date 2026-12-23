@@ -330,6 +330,7 @@ fn export_schemes(state: &AppState, sections: &Sections) -> Result<(), String> {
 /// Reads page filter schemes from a file the user chooses and adds a section for each
 /// (PRJ-077).
 fn import_schemes(state: &mut AppState, sections: &mut Sections) -> Result<(), String> {
+    use seized_core::scheme::{SameName, SchemeOrigin};
     let start = state.projects_dir.clone();
     let Some(path) = state
         .picker
@@ -340,7 +341,7 @@ fn import_schemes(state: &mut AppState, sections: &mut Sections) -> Result<(), S
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut set = state.page_filter.schemes.clone();
     let names = set
-        .import(&text, seized_core::scheme::SchemeOrigin::Project, false)
+        .import(&text, SchemeOrigin::Project, SameName::Refuse)
         .map_err(|e| e.to_string())?;
     state.save_scheme_set(&set)?;
     state.page_filter.schemes = set;
