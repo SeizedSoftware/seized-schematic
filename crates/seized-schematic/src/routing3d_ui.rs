@@ -93,10 +93,10 @@ pub fn meshes(
     }
     if network {
         let net = r3::network(doc, space, tolerance);
-        for (a, b, _, _) in &net.edges {
+        for e in &net.edges {
             out.extend(bar(
-                net.nodes[*a],
-                net.nodes[*b],
+                net.nodes[e.a],
+                net.nodes[e.b],
                 PATH_THICKNESS,
                 PATH_COLOR,
             ));
@@ -351,11 +351,11 @@ pub fn tracking_meshes(
     let net = r3::network(doc, space, tolerance);
     net.edges
         .iter()
-        .filter(|e| reached.contains(&e.3))
-        .filter_map(|(a, b, _, _)| {
+        .filter(|e| reached.contains(&e.source))
+        .filter_map(|e| {
             bar(
-                net.nodes[*a],
-                net.nodes[*b],
+                net.nodes[e.a],
+                net.nodes[e.b],
                 PATH_THICKNESS * 2.0,
                 TRACKED_COLOR,
             )

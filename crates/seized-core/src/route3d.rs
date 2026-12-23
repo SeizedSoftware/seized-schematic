@@ -16,7 +16,7 @@ use crate::function::Function;
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
 use crate::routing;
-use crate::routing3d::{self as r3, Network};
+use crate::routing3d::{self as r3, Edge, Network};
 use crate::topology as tp;
 use crate::value::Value;
 use seized_geom::view3d::{Vec3, v3};
@@ -113,11 +113,11 @@ fn filtered(doc: &Document, net: &Network, value: &str) -> Option<Network> {
             !f.trim().is_empty() && !f.split(',').any(|v| v.trim() == value.trim())
         })
     };
-    if !net.edges.iter().any(|e| refused(e.3)) {
+    if !net.edges.iter().any(|e| refused(e.source)) {
         return None;
     }
     let mut out = net.clone();
-    out.edges.retain(|e| !refused(e.3));
+    out.edges.retain(|e| !refused(e.source));
     Some(out)
 }
 
@@ -207,8 +207,12 @@ fn with_ranges(
             .collect();
         for (k, &a) in inside.iter().enumerate() {
             for &b in &inside[k + 1..] {
-                let l = c.distance(out.nodes[a], out.nodes[b], o.orthogonal_ranges);
-                out.edges.push((a, b, l, *id));
+                out.edges.push(Edge {
+                    a,
+                    b,
+                    length: c.distance(out.nodes[a], out.nodes[b], o.orthogonal_ranges),
+                    source: *id,
+                });
             }
         }
     }
@@ -219,9 +223,9 @@ fn with_ranges(
 /// edge of a node, RTE-018).
 fn nearest_linked(net: &Network, p: Vec3) -> Option<usize> {
     let mut linked = vec![false; net.nodes.len()];
-    for (a, b, ..) in &net.edges {
-        linked[*a] = true;
-        linked[*b] = true;
+    for e in &net.edges {
+        linked[e.a] = true;
+        linked[e.b] = true;
     }
     (0..net.nodes.len()).filter(|i| linked[*i]).min_by(|x, y| {
         (net.nodes[*x] - p)
@@ -248,15 +252,15 @@ pub(crate) fn shortest(net: &Network, from: usize, to: usize) -> Option<(Vec<usi
             break;
         }
         done.insert(node);
-        for (a, b, l, _) in &net.edges {
-            let next = if *a == node {
-                *b
-            } else if *b == node {
-                *a
+        for e in &net.edges {
+            let next = if e.a == node {
+                e.b
+            } else if e.b == node {
+                e.a
             } else {
                 continue;
             };
-            let nd = d + l;
+            let nd = d + e.length;
             if dist.get(&next).is_none_or(|old| nd < *old) {
                 dist.insert(next, nd);
                 prev.insert(next, node);
@@ -315,13 +319,13 @@ fn through(
 fn track_of(net: &Network, nodes: &[usize]) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     for w in nodes.windows(2) {
-        if let Some((.., s)) = net
+        if let Some(e) = net
             .edges
             .iter()
-            .find(|(a, b, ..)| (*a == w[0] && *b == w[1]) || (*a == w[1] && *b == w[0]))
-            && out.last() != Some(s)
+            .find(|e| (e.a == w[0] && e.b == w[1]) || (e.a == w[1] && e.b == w[0]))
+            && out.last() != Some(&e.source)
         {
-            out.push(*s);
+            out.push(e.source);
         }
     }
     out
@@ -442,8 +446,8 @@ fn route_one(
     let entry_node = entry.and_then(|e| {
         net.edges
             .iter()
-            .filter(|x| x.3 == e)
-            .flat_map(|x| [x.0, x.1])
+            .filter(|x| x.source == e)
+            .flat_map(|x| [x.a, x.b])
             .min_by(|a, b| {
                 (net.nodes[*a] - ps)
                     .length()
@@ -656,13 +660,13 @@ pub fn tracked(
     let groups: BTreeSet<usize> = net
         .edges
         .iter()
-        .filter(|e| e.3 == from)
-        .map(|e| comp[e.0])
+        .filter(|e| e.source == from)
+        .map(|e| comp[e.a])
         .collect();
     net.edges
         .iter()
-        .filter(|e| groups.contains(&comp[e.0]))
-        .map(|e| e.3)
+        .filter(|e| groups.contains(&comp[e.a]))
+        .map(|e| e.source)
         .collect()
 }
 

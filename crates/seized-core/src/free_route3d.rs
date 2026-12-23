@@ -482,7 +482,7 @@ mod tests {
         assert!((ra::end_direction(&pts, false) - dir).length() < 1e-6);
         // Not part of the network: no other connection runs along it.
         let net = crate::routing3d::network(&p.s.doc, p.space, crate::routing3d::DEFAULT_TOLERANCE);
-        assert!(net.edges.iter().all(|e| e.3 != curve));
+        assert!(net.edges.iter().all(|e| e.source != curve));
         // A new control point far off: Route keeps the curve and the length grows.
         let more = ra::add_point(&pts, v3(350.0, 900.0, 0.0));
         p.s.commit("point", vec![ra::set_curve(curve, &more).unwrap()])

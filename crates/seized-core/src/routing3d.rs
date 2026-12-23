@@ -441,7 +441,17 @@ pub fn all_paths(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<Path> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Network {
     pub nodes: Vec<Vec3>,
-    pub edges: Vec<(usize, usize, f64, ObjectId)>,
+    pub edges: Vec<Edge>,
+}
+
+/// A piece of a path between nodes `a` and `b` of a network.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edge {
+    pub a: usize,
+    pub b: usize,
+    pub length: f64,
+    /// The duct, path or aid it is a piece of.
+    pub source: ObjectId,
 }
 
 impl Network {
@@ -461,8 +471,8 @@ impl Network {
             }
             r
         }
-        for (a, b, _, _) in &self.edges {
-            let (ra, rb) = (find(&mut parent, *a), find(&mut parent, *b));
+        for e in &self.edges {
+            let (ra, rb) = (find(&mut parent, e.a), find(&mut parent, e.b));
             if ra != rb {
                 parent[ra] = rb;
             }
@@ -478,8 +488,8 @@ impl Network {
         let of = |s: ObjectId| -> Vec<usize> {
             self.edges
                 .iter()
-                .filter(|e| e.3 == s)
-                .map(|e| comp[e.0])
+                .filter(|e| e.source == s)
+                .map(|e| comp[e.a])
                 .collect()
         };
         let (ca, cb) = (of(a), of(b));
@@ -542,8 +552,12 @@ pub fn network(doc: &Document, space: ObjectId, tolerance: f64) -> Network {
         for w in on.windows(2) {
             let (a, b) = (w[0].1, w[1].1);
             if a != b {
-                let l = (net.nodes[b] - net.nodes[a]).length();
-                net.edges.push((a, b, l, p.source));
+                net.edges.push(Edge {
+                    a,
+                    b,
+                    length: (net.nodes[b] - net.nodes[a]).length(),
+                    source: p.source,
+                });
             }
         }
     }

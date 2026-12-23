@@ -96,13 +96,13 @@ pub fn fill(doc: &Document, space: ObjectId, tolerance: f64, limit: f64, alert: 
             let nodes: Vec<usize> = net
                 .edges
                 .iter()
-                .filter(|e| e.3 == p.source)
-                .flat_map(|e| [e.0, e.1])
+                .filter(|e| e.source == p.source)
+                .flat_map(|e| [e.a, e.b])
                 .collect();
             net.edges
                 .iter()
-                .filter(|e| nodes.contains(&e.0) || nodes.contains(&e.1))
-                .filter_map(|e| available.get(&e.3).copied())
+                .filter(|e| nodes.contains(&e.a) || nodes.contains(&e.b))
+                .filter_map(|e| available.get(&e.source).copied())
                 .fold(0.0, f64::max)
         };
         available.insert(p.source, value);
