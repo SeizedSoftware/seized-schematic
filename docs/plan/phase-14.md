@@ -31,7 +31,6 @@ counts them. Seized Draft and the repository split (ADR-0033) stay parked; they 
   delivered, 825 in part and 218 not started. In part can mean one missing detail or most of the requirement: the row says.
 * KNOWN-GAPS is also out of date the other way: several actions refuse because "layout spaces come with the 3D phase",
   which is finished (T14.3).
-* Layout spaces have no picking in the 3D view: only the harness modules read clicks (T14.8).
 * There is no user documentation (the Help page says so), no licence, no installer, no release workflow, no application
   icon, no crash handler, no changelog and no tag.
 * New projects get about 50 IEC symbols and a few forms; no macros, parts or sample projects are delivered.
@@ -676,8 +675,8 @@ T14.5: CLD-014 ECA-003 ECA-014 HLIB-001 SYS-002 SYS-011 SYS-012 SYS-014 SYS-015 
 T14.6: UI-004 UI-005
 T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
-  NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-025~ P3D-027..033~
-  P3D-036~ P3D-038..042~ P3D-045~ P3D-048~ PART-022~ PART-023~ PART-031~ PDAT-018~
+  NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
+  P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
 T14.9: P3D-035~ PART-028~ RTE-012~ RTE-013~ RTE-019~ UI-012~
 T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-004..007~ RTE-009..011~
   RTE-014..018~ RTE-020..024~ RTE-026..039~

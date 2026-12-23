@@ -108,10 +108,14 @@ pub enum NavList {
     Topology,
     /// The wire harness navigator (CAB-075): definitions and components.
     Harness,
+    /// The layout space navigator (P3D-003): the items of its layout spaces.
+    LayoutSpaces,
+    /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
+    MountingLayout,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 13] = [
+    pub const ALL: [NavList; 15] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -125,6 +129,8 @@ impl NavList {
         NavList::Segments,
         NavList::Topology,
         NavList::Harness,
+        NavList::LayoutSpaces,
+        NavList::MountingLayout,
     ];
 
     /// The scheme group of its filters.
@@ -143,6 +149,8 @@ impl NavList {
             NavList::Segments => "filter.segments",
             NavList::Topology => "filter.topology",
             NavList::Harness => "filter.wire_harnesses",
+            NavList::LayoutSpaces => "filter.layout_spaces",
+            NavList::MountingLayout => "filter.mounting_layout_3d",
         }
     }
 
@@ -177,6 +185,8 @@ impl NavList {
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
             NavList::Topology => seized_core::topology::nav_kind(o).is_some(),
             NavList::Harness => seized_core::harness::is_listed(o),
+            NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
+            NavList::MountingLayout => !seized_core::placement3d::is_item(o),
         }
     }
 

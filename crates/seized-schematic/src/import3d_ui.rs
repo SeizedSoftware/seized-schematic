@@ -11,7 +11,8 @@ use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_core::value::Value;
 use seized_geom::drawn::{Drawn, Placed};
-use seized_geom::model3d::Model;
+use seized_geom::model3d::{Model, Rigid};
+use seized_geom::pick3d::{Body, Picker};
 use seized_io::step::{self, Progress};
 
 use crate::export3d_scheme_ui::{Chosen, field};
@@ -237,35 +238,56 @@ impl AppState {
             .iter()
             .flat_map(|b| b.members.iter().copied())
             .collect();
-        let items: Vec<(String, seized_geom::model3d::Rigid, Highlight)> =
-            p3::items_in(&s.doc, space)
-                .into_iter()
-                .filter(|o| !simplified.contains(&o.id))
-                // DEV-058: fully transparent items are not drawn.
-                .filter(|o| {
-                    !o.text(p3::MODEL_KEY).is_empty()
-                        && m3_visible(o)
-                        && !seized_core::devices3d::hidden(&s.doc, o)
-                })
-                .map(|o| {
-                    (
-                        o.text(p3::MODEL_KEY).to_string(),
-                        p3::world(&s.doc, o),
-                        if self.view3d.collisions.contains(&o.id) {
-                            Highlight::Colliding
-                        } else if let Some(state) = fill.get(&o.id) {
-                            Highlight::Fill(*state)
-                        } else if self.selection3d.contains(&o.id) {
-                            Highlight::Selected
-                        } else {
-                            Highlight::None
-                        },
-                    )
-                })
-                .collect();
+        // P3D-012: with one mounting surface activated its item and what stands on it.
+        let only: Option<std::collections::HashSet<ObjectId>> = self
+            .view3d
+            .active_surface
+            .and_then(|id| s.doc.get(id))
+            .map(|surface| {
+                let mut on = seized_core::arrange3d::standing_on(&s.doc, surface);
+                on.extend(surface.parent);
+                on
+            });
+        // P3D-004: only the mounting panels or the doors.
+        let kind = self
+            .view3d
+            .only
+            .map(|k| seized_core::devices3d::with_definition(&s.doc, space, k.definition()));
+        let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
+            .into_iter()
+            .filter(|o| !simplified.contains(&o.id))
+            // DEV-058: fully transparent items are not drawn.
+            .filter(|o| {
+                !o.text(p3::MODEL_KEY).is_empty()
+                    && m3_visible(o)
+                    && !seized_core::devices3d::hidden(&s.doc, o)
+            })
+            .filter(|o| {
+                [&only, &kind]
+                    .iter()
+                    .all(|set| set.as_ref().is_none_or(|on| on.contains(&o.id)))
+            })
+            .map(|o| {
+                (
+                    o.id,
+                    o.text(p3::MODEL_KEY).to_string(),
+                    p3::world(&s.doc, o),
+                    if self.view3d.collisions.contains(&o.id) {
+                        Highlight::Colliding
+                    } else if let Some(state) = fill.get(&o.id) {
+                        Highlight::Fill(*state)
+                    } else if self.selection3d.contains(&o.id) {
+                        Highlight::Selected
+                    } else {
+                        Highlight::None
+                    },
+                )
+            })
+            .collect();
         let mut key: Vec<crate::viewport3d::ItemKey> = items
             .iter()
-            .map(|(h, t, sel)| crate::viewport3d::item_key(h, t, *sel))
+            // By its id too: a picked item is never one the scene showed before.
+            .map(|(id, h, t, sel)| crate::viewport3d::item_key(&format!("{id} {h}"), t, *sel))
             .collect();
         // The mounting aids (P3D-033), keyed by their own frames and sizes.
         let mut aids = if self.view3d.show_aids {
@@ -336,7 +358,11 @@ impl AppState {
         let mut missing = Vec::new();
         // P3D-011: placements at 50 % transparency in the drilling view.
         let alpha = if self.view3d.drilling_view { 0.5 } else { 1.0 };
-        for (hash, t, highlight) in &items {
+        let mut bodies = Vec::new();
+        for (id, hash, t, highlight) in &items {
+            if let Ok(model) = self.model3d(hash) {
+                bodies.push(Body::new(*id, model, *t));
+            }
             let mut color = match highlight {
                 Highlight::Colliding => crate::collision3d_ui::COLLISION_COLOR,
                 Highlight::Selected => SELECTED_COLOR,
@@ -358,7 +384,7 @@ impl AppState {
         for b in &blocks {
             models.push(Placed {
                 model: Arc::new(Drawn::new(&Model::cuboid(b.min, b.max))),
-                at: seized_geom::model3d::Rigid::IDENTITY,
+                at: Rigid::IDENTITY,
                 color: ITEM_COLOR,
                 own_colors: true,
             });
@@ -367,6 +393,7 @@ impl AppState {
             self.status = format!("A 3D model could not be loaded: {e}");
         }
         self.view3d.set_items(key, aids, models);
+        self.view3d.picker = Arc::new(Picker { bodies });
     }
 
     /// The project's import settings (P3D-048).
@@ -555,11 +582,11 @@ impl AppState {
         }
     }
 
-    /// Unite (P3D-026): the selected items become one, their models concatenated in the
-    /// first one's coordinates and stored as a new model.
-    pub fn unite_items(&mut self, ids: &[ObjectId]) -> Result<ObjectId, String> {
+    /// Unite (P3D-026): the selected items become one, their models concatenated and stored as
+    /// a new model whose origin is `handle`, a frame in the first item's coordinates.
+    pub fn unite_items(&mut self, ids: &[ObjectId], handle: &Rigid) -> Result<ObjectId, String> {
         let s = self.session().ok_or("no project is open")?;
-        let items: Vec<(String, seized_geom::model3d::Rigid)> = {
+        let items: Vec<(String, Rigid)> = {
             let first = s
                 .doc
                 .get(*ids.first().ok_or("Select the items to unite")?)
@@ -574,24 +601,19 @@ impl AppState {
                 })
                 .collect()
         };
+        let to_handle = handle.inverse();
         let mut merged = Model::default();
         for (hash, t) in &items {
             if hash.is_empty() {
                 continue;
             }
-            merged.append(&self.model3d(hash)?.transformed(t));
+            merged.append(&self.model3d(hash)?.transformed(&to_handle.then_inner(t)));
         }
         let hash = seized_store::models::store(&self.project_file()?, &merged)?;
         self.models3d.insert(hash.clone(), Arc::new(merged));
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let (id, changes) = p3::unite(doc, ids, &hash)?;
-        let label = self.i18n.tr("Unite").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())?;
+        let (id, changes) = p3::unite(doc, ids, &hash, handle)?;
+        self.commit_3d("Unite", changes)?;
         self.selection3d = vec![id];
         Ok(id)
     }
@@ -768,7 +790,7 @@ fn preview(ctx: &egui::Context, k: usize, model: &Model) -> egui::TextureHandle 
     }
     let placed = Placed {
         model: Arc::new(Drawn::new(model)),
-        at: seized_geom::model3d::Rigid::IDENTITY,
+        at: Rigid::IDENTITY,
         color: ITEM_COLOR,
         own_colors: true,
     };
@@ -958,8 +980,8 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         )
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, _| {
-            let ids = s.selection3d.clone();
-            s.unite_items(&ids).map(|_| ()).map_err(crate::actions::fail)
+            s.start_tool3d(crate::tools3d_ui::Command::Unite)
+                .map_err(crate::actions::fail)
         },
     );
     r.enabled_when("layout_space.unite", |s| {
@@ -1023,7 +1045,7 @@ mod tests {
         s.sync_view3d();
         assert_eq!(s.view3d.scene.models.len(), 2);
         // Protected: uniting is refused until the protection is lifted.
-        assert!(s.unite_items(&ids).is_err());
+        assert!(s.unite_items(&ids, &Rigid::IDENTITY).is_err());
         s.project
             .as_mut()
             .unwrap()
@@ -1044,7 +1066,7 @@ mod tests {
                     .len()
             })
             .sum();
-        let one = s.unite_items(&ids).unwrap();
+        let one = s.unite_items(&ids, &Rigid::IDENTITY).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
             p3::items_in(doc, space)

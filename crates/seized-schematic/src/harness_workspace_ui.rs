@@ -471,7 +471,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_pattern_ui::section(state, ui, &i, document, &mut p.patterns, &mut asks);
             crate::harness_visibility_ui::section(state, ui, &i, &mut p.view, &mut asks);
             crate::harness_search_ui::section(state, ui, &i, &mut p.find, &mut asks);
-            crate::harness_search_ui::views_section(state, ui, &i, document, &mut asks);
+            crate::layout_copy_ui::views_section(state, ui, &i, document, &mut asks);
             crate::harness_instructions_ui::section(
                 state,
                 ui,

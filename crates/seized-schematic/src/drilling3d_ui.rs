@@ -162,10 +162,8 @@ pub fn meshes(doc: &Document, space: ObjectId, inherit: bool) -> Vec<Mesh> {
     out
 }
 
-/// The cut-out dialog in a surface's context menu (P3D-019): type, subtype, dimensions,
-/// angle, outline or pattern. Returns which insert was asked: false single, true pattern.
-pub fn dialog(ui: &mut egui::Ui, c: &mut CutoutUi, i: &I18n, edit: bool) -> Option<bool> {
-    let mut ask = None;
+/// The fields of a cut-out (P3D-019): type, subtype, dimensions, angle and outline.
+pub fn cutout_fields(ui: &mut egui::Ui, c: &mut CutoutUi, i: &I18n) {
     crate::widgets::choice(ui, "cutout_kind", i.tr(c.kind.name()), |ui| {
         for k in DrillType::ALL.iter().copied() {
             ui.selectable_value(&mut c.kind, k, i.tr(k.name()));
@@ -196,26 +194,6 @@ pub fn dialog(ui: &mut egui::Ui, c: &mut CutoutUi, i: &I18n, edit: bool) -> Opti
     if c.kind == DrillType::Outline {
         ui.add(egui::TextEdit::singleline(&mut c.outline).hint_text(i.tr("Outline file")));
     }
-    if ui
-        .add_enabled(edit, egui::Button::new(i.tr("Cut-out")))
-        .clicked()
-    {
-        ask = Some(false);
-    }
-    ui.horizontal(|ui| {
-        ui.add(
-            egui::TextEdit::singleline(&mut c.pattern)
-                .hint_text(i.tr("Drilling pattern"))
-                .desired_width(100.0),
-        );
-        if ui
-            .add_enabled(edit, egui::Button::new(i.tr("From drilling pattern")))
-            .clicked()
-        {
-            ask = Some(true);
-        }
-    });
-    ask
 }
 
 #[cfg(test)]
