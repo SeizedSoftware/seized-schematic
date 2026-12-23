@@ -33,6 +33,8 @@ const CONDUCTORS_PART_KEY: &str = "part.number_of_connections";
 /// The tab shown: the segment's own data, or a tab its definition can hide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tab {
+    /// The segment template's own data.
+    Template,
     #[default]
     Segment,
     Data(DataTab),
@@ -54,6 +56,8 @@ pub enum Choosing {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Over {
     List(Choosing, Pick),
+    /// The subordinate templates taken so far (PRE-030).
+    Children(Vec<String>, Pick),
     Subclass(crate::subclass_ui::SubclassPick),
     /// The part whose cable type is planned (PRE-010).
     CableType(Box<crate::parts_editor::PartsEditor>),
@@ -86,11 +90,35 @@ pub struct SegmentDialog {
     pub pages: Marked,
     /// The macro last read, with what it offers (PRE-015).
     pub macro_data: Option<MacroData>,
+    /// The template edited: the segment only stands for it (PRE-030).
+    pub template: Option<crate::segment_template_ui::TemplateHead>,
     pub over: Option<Over>,
     pub error: Option<String>,
 }
 
 impl SegmentDialog {
+    /// On segment `id` of `doc`.
+    pub fn on(doc: &Document, id: ObjectId) -> SegmentDialog {
+        let rows = pr::rows(doc, id);
+        SegmentDialog {
+            id,
+            draft: Draft::new(doc),
+            tab: Tab::default(),
+            parts: PartsTab {
+                selected: rows.len(),
+                rows,
+                ..Default::default()
+            },
+            plc: Marked::default(),
+            templates: Marked::default(),
+            pages: Marked::default(),
+            macro_data: None,
+            template: None,
+            over: None,
+            error: None,
+        }
+    }
+
     pub fn segment(&self) -> Option<&Object> {
         self.draft.doc().get(self.id)
     }
@@ -179,23 +207,7 @@ impl AppState {
         if doc.get(id).is_none_or(|o| o.class != sg::CLASS) {
             return;
         }
-        let rows = pr::rows(doc, id);
-        let d = SegmentDialog {
-            id,
-            draft: Draft::new(doc),
-            tab: Tab::default(),
-            parts: PartsTab {
-                selected: rows.len(),
-                rows,
-                ..Default::default()
-            },
-            plc: Marked::default(),
-            templates: Marked::default(),
-            pages: Marked::default(),
-            macro_data: None,
-            over: None,
-            error: None,
-        };
+        let d = SegmentDialog::on(doc, id);
         self.dialog = Some(Dialog::Segment(Box::new(d)));
     }
 
@@ -214,6 +226,9 @@ impl AppState {
                 ));
             }
         }
+        if d.template.is_some() {
+            return self.apply_template(d);
+        }
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = d.draft.changes(doc);
         self.segment_system_step("Segment properties", changes)
@@ -227,6 +242,14 @@ fn shown_tabs(d: &SegmentDialog, basic: Basic) -> Vec<Tab> {
     let Some(o) = d.segment() else {
         return Vec::new();
     };
+    if let Some(t) = &d.template {
+        if t.is_block() || t.template.kind == st::Kind::Substance {
+            return vec![Tab::Template];
+        }
+        if t.template.kind == st::Kind::PipeClass {
+            return vec![Tab::Template, Tab::Data(DataTab::Parts)];
+        }
+    }
     let definition = sg::definition_of(doc, o).map(Definition::of);
     let filled = |t: DataTab| match t {
         DataTab::Plc => !pl::plc_rows(doc, o.id).is_empty(),
@@ -238,7 +261,10 @@ fn shown_tabs(d: &SegmentDialog, basic: Basic) -> Vec<Tab> {
     let data = DataTab::ALL.iter().copied().filter(|t| {
         t.applies_to(basic) && (definition.as_ref().is_none_or(|x| x.shows(*t)) || filled(*t))
     });
-    std::iter::once(Tab::Segment)
+    d.template
+        .iter()
+        .map(|_| Tab::Template)
+        .chain([Tab::Segment])
         .chain(data.map(Tab::Data))
         .collect()
 }
@@ -255,12 +281,16 @@ pub fn segment_ui(
     };
     let tabs = shown_tabs(d, basic);
     if !tabs.contains(&d.tab) {
-        d.tab = Tab::Segment;
+        d.tab = tabs[0];
     }
     let before = d.tab;
     ui.horizontal(|ui| {
         for t in tabs {
             let label = match t {
+                Tab::Template => d
+                    .template
+                    .as_ref()
+                    .map_or("Segment template", |t| t.template.kind.label()),
                 Tab::Segment => basic.name(),
                 Tab::Data(t) => t.name(),
             };
@@ -278,6 +308,7 @@ pub fn segment_ui(
     ui.allocate_ui(egui::vec2(720.0, 440.0), |ui| {
         ui.set_min_size(egui::vec2(720.0, 440.0));
         match d.tab {
+            Tab::Template => crate::segment_template_ui::template_tab(state, ui, i, d),
             Tab::Segment => {
                 egui::ScrollArea::vertical()
                     .id_salt("segment_tab")
@@ -405,21 +436,27 @@ fn segment_tab(
             } else {
                 property(state, ui, i, d, definition(sg::DESIGNATION_KEY), true);
             }
-            let full = d
-                .segment()
-                .map(|o| sg::full_designation(d.draft.doc(), o))
-                .unwrap_or_default();
-            ui.label(i.tr("Full designation"));
-            ui.label(full);
-            ui.end_row();
+            if d.template.is_none() {
+                let full = d
+                    .segment()
+                    .map(|o| sg::full_designation(d.draft.doc(), o))
+                    .unwrap_or_default();
+                ui.label(i.tr("Full designation"));
+                ui.label(full);
+                ui.end_row();
+            }
             property(state, ui, i, d, definition(sg::DESCRIPTION_KEY), true);
-            template_field(ui, i, d);
+            if d.template.is_none() {
+                template_field(ui, i, d);
+            }
             if matches!(
                 basic,
                 Basic::PipingPlanningObject | Basic::CablePlanningObject
             ) {
                 shown.extend([graphics::SOURCE_KEY, graphics::TARGET_KEY]);
-                end_fields(ui, i, d);
+                if d.template.is_none() {
+                    end_fields(ui, i, d);
+                }
             }
             if basic != Basic::StructureSegment {
                 shown.push(sg::TECHNICAL_KEY);
@@ -700,6 +737,31 @@ fn elsewhere(key: &str) -> bool {
         || [pl::MACRO_KEY, pl::VARIANT_KEY].contains(&key)
 }
 
+/// The properties of a pipe class or substance (PRE-032): `own`, then what the user's
+/// configuration of its general definition adds.
+pub(crate) fn other_template_properties(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut SegmentDialog,
+    own: &[&str],
+) {
+    let configured = d
+        .segment()
+        .and_then(|o| sg::definition_of(d.draft.doc(), o))
+        .is_some_and(|o| !Definition::of(o).config.properties.is_empty());
+    egui::Grid::new("template_own_properties")
+        .num_columns(2)
+        .show(ui, |ui| {
+            for key in own {
+                property(state, ui, i, d, definition(key), true);
+            }
+        });
+    if configured {
+        properties(state, ui, i, d, own);
+    }
+}
+
 /// The properties group (PRE-006): the definition's properties in their order, protected
 /// ones greyed; without any, the usual ones.
 fn properties(
@@ -854,6 +916,16 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut SegmentDial
                 keep = false;
                 if !ids.is_empty() {
                     result = choose_entries(state, d, what, &ids);
+                }
+            }
+        }
+        Over::Children(chosen, pick) => {
+            let answer =
+                crate::segment_template_ui::children_window(state, ctx, i, d, chosen, pick);
+            if let Some(names) = answer {
+                keep = false;
+                if let Some(t) = &mut d.template {
+                    t.template.children.extend(names);
                 }
             }
         }

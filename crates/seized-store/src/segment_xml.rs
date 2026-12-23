@@ -167,17 +167,16 @@ mod tests {
     #[test]
     fn templates_round_trip() {
         let t = Template {
-            name: "Pump 1".into(),
-            description: "line 1\nline 2".into(),
-            kind: Kind::Segment,
-            definition: "ACME.Pump".into(),
+            description: MlText::single(Lang::new("en"), "line 1\nline 2"),
             values: [
                 ("ACME.my-value".to_string(), V::Bool(true)),
                 ("material".to_string(), V::Text(String::new())),
             ]
             .into(),
-            parts: vec![("P-1".into(), "2".into())],
             children: vec!["Motor".into()],
+            ..Template::new(Kind::Segment, "Pump 1", "ACME.Pump")
+                .with_parts(&[("P-1", "2")])
+                .unwrap()
         };
         let back = templates_from_xml(&templates_to_xml(std::slice::from_ref(&t))).unwrap();
         assert_eq!(back, [t]);

@@ -1497,7 +1497,7 @@ struct Out {
 enum Dropped {
     Segments(Vec<ObjectId>, DropAs),
     Part(String, String),
-    Template(ObjectId, bool),
+    Templates(Vec<ObjectId>, bool),
 }
 
 /// Takes what is dropped on row `id`, a segment or the project.
@@ -1510,17 +1510,18 @@ fn drop_on(ui: &egui::Ui, r: &egui::Response, id: ObjectId, out: &mut Out) {
     } else if let Some(p) = r.dnd_release_payload::<DraggedPart>() {
         // PRE-017: a planning object of the part.
         out.dropped = Some((id, Dropped::Part(p.0.clone(), p.1.clone())));
-    } else if let Some(t) = r.dnd_release_payload::<crate::segment_template_ui::DraggedTemplate>() {
+    } else if let Some(t) = r.dnd_release_payload::<crate::segment_template_ui::DraggedTemplates>()
+    {
         // PRE-030: a new segment, or with Ctrl+Shift the assignment to this one.
         let assign = keys.command && keys.shift;
-        out.dropped = Some((id, Dropped::Template(t.0, assign)));
+        out.dropped = Some((id, Dropped::Templates(t.0.clone(), assign)));
     }
     let over = r.contains_pointer()
         && (egui::DragAndDrop::has_payload_of_type::<DraggedSegments>(ui.ctx())
             || egui::DragAndDrop::has_payload_of_type::<DraggedPart>(ui.ctx())
-            || egui::DragAndDrop::has_payload_of_type::<crate::segment_template_ui::DraggedTemplate>(
-                ui.ctx(),
-            ));
+            || egui::DragAndDrop::has_payload_of_type::<
+                crate::segment_template_ui::DraggedTemplates,
+            >(ui.ctx()));
     if over {
         ui.painter().rect_stroke(
             r.rect,
@@ -1713,8 +1714,12 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         let r = match what {
             Dropped::Segments(ids, how) => state.drop_segments(parent, &ids, how),
             Dropped::Part(number, variant) => state.ask_new_device(parent, &number, &variant),
-            Dropped::Template(t, true) => state.assign_template(parent, t),
-            Dropped::Template(t, false) => state.segment_from_template(parent, t).map(|_| ()),
+            Dropped::Templates(t, true) => {
+                t.iter().try_for_each(|t| state.assign_template(parent, *t))
+            }
+            Dropped::Templates(t, false) => t
+                .iter()
+                .try_for_each(|t| state.segment_from_template(parent, *t).map(|_| ())),
         };
         if let Err(e) = r {
             state.status = e;

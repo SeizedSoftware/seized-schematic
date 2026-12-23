@@ -302,7 +302,6 @@ impl PropertyRegistry {
         let c = st::CLASS;
         for (k, n) in [
             (st::NAME_KEY, "Identifying name"),
-            (st::DESCRIPTION_KEY, "Description"),
             (st::KIND_KEY, "Template kind"),
             (st::VALUES_KEY, "Template values"),
             (st::CHILDREN_KEY, "Subordinate templates"),
@@ -311,6 +310,21 @@ impl PropertyRegistry {
             self.define(
                 c,
                 PropertyDef::new(k, n, ValueType::Text).category("Segment template"),
+            );
+        }
+        self.define(
+            c,
+            PropertyDef::new(st::DESCRIPTION_KEY, "Description", ValueType::MlText)
+                .category("Segment template"),
+        );
+        for (k, n) in [
+            (st::NOMINAL_PRESSURE_KEY, "Nominal pressure level"),
+            (st::MATERIAL_KEY, "Material"),
+            (st::STANDARD_KEY, "Standard"),
+        ] {
+            self.define(
+                crate::segments::CLASS,
+                PropertyDef::new(k, n, ValueType::Text).category("Pipe class"),
             );
         }
         self.define(
@@ -326,9 +340,9 @@ impl PropertyRegistry {
         self.define(
             crate::segments::CLASS,
             PropertyDef::new(
-                st::PARTS_FILLED_KEY,
-                "Parts from the segment template",
-                ValueType::Bool,
+                st::HELD_FILLED_KEY,
+                "Data from the segment template",
+                ValueType::Text,
             )
             .read_only()
             .category("Segment template"),

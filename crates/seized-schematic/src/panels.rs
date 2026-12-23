@@ -403,6 +403,16 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 state.status = e;
             }
         }
+        // PRE-030: a segment template dropped here makes a segment and places it.
+        if let Some(t) =
+            response.dnd_release_payload::<crate::segment_template_ui::DraggedTemplates>()
+            && let Some(t) = t.0.first()
+        {
+            state.focus_page(id);
+            if let Err(e) = state.drop_template_on_page(*t) {
+                state.status = e;
+            }
+        }
         // UI-022, FUN-027: a part dropped here inserts its device; with Ctrl+Shift held it
         // starts assigning the part to devices (FUN-016).
         if let Some(part) = response.dnd_release_payload::<crate::device_insert_ui::DraggedPart>() {

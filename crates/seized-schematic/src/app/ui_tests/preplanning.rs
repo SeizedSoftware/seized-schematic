@@ -358,10 +358,7 @@ fn a_segments_properties_show_what_ok_will_store() {
                 (pl::MACRO_ID_FUNCTION_KEY.to_string(), text("7")),
             ]
             .into(),
-            description: String::new(),
-            kind: st::Kind::Segment,
-            parts: Vec::new(),
-            children: Vec::new(),
+            ..st::Template::new(st::Kind::Segment, "", "")
         },
     )
     .unwrap();

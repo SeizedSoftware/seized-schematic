@@ -818,15 +818,13 @@ mod tests {
         s.commit("def", vec![ch]).unwrap();
         let (hall, ch) = sg::new_segment(&s.doc, root, "ACME.Hall", "H1").unwrap();
         s.commit("hall", vec![ch]).unwrap();
-        let t = st::Template {
-            name: "Pump".into(),
-            description: String::new(),
-            kind: st::Kind::Segment,
-            definition: Basic::PlanningObject.builtin_name(),
-            values: Default::default(),
-            parts: vec![("P-1".into(), "1".into())],
-            children: Vec::new(),
-        };
+        let t = st::Template::new(
+            st::Kind::Segment,
+            "Pump",
+            &Basic::PlanningObject.builtin_name(),
+        )
+        .with_parts(&[("P-1", "1")])
+        .unwrap();
         // The hall may hold planning objects.
         let object = sg::definition(&s.doc, &Basic::PlanningObject.builtin_name()).unwrap();
         let mut od = Definition::of(object);

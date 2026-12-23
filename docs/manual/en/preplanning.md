@@ -64,10 +64,19 @@ Double-click a segment. The dialog has the tabs its definition shows. **OK** sto
 A definition in use cannot be deleted. **Do not use anymore** keeps it from being offered for new segments. **Export…** and **Import…** carry definitions to other projects.
 
 <a id="templates"></a>
-<!-- help: panel:Segment templates; #segment_template -->
+<!-- help: panel:Segment templates; Segment template; #template_children_choice; #template_superfluous -->
 ### Use templates
 
-* {cmd:data.segment_template_navigator} holds templates: segments with values, parts and segments below them. Assign one to a segment, or create a segment from it. **Reset to segment template** restores its values. Pipe classes and substances are there too.
+{cmd:data.segment_template_navigator} holds templates: segments with values, parts, PLC addresses, function templates and segments below them. Below **Other templates** it holds pipe classes and substances.
+
+* To make a template, choose **New segment template** in the context menu of a segment definition, or drag a segment from the pre-planning navigator into the tree.
+* The window of a template has the tabs of a segment of its definition. The first tab holds its name, its description and the **Subordinate segment templates**. Their order is the order of the segments made from them.
+* To make a segment from a template, drag it into the pre-planning navigator or onto a pre-planning or P&I page. Subordinate templates make segments below it.
+* To assign a template to a segment that exists, hold Ctrl and Shift while you drop it there, or choose it in the segment's window. Only empty fields are filled. Values that differ from the template are highlighted.
+* **Reset to segment template** restores the template's values at a segment. **Update segments** brings changes of a template to the segments made with it. What you entered by hand stays.
+* Drag an unused template onto another definition of the same kind to change it, or hold Ctrl to copy it.
+* Select several templates and choose **Properties** to change the subordinate templates they share.
+* A pipe class with parts offers only these parts at the segments, connections and devices of the pipe class.
 
 <a id="import"></a>
 <!-- help: Import pre-planning data -->

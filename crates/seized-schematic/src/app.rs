@@ -919,6 +919,7 @@ impl SeizedSchematicApp {
             Dialog::DeleteStoredProperties(_) => "Delete stored part properties",
             Dialog::AddPart(_) => "Add part",
             Dialog::Reroute(_) => "Change route",
+            Dialog::Segment(d) if d.template.is_some() => "Segment template",
             Dialog::Segment(_) => "Segment",
             Dialog::MacroPlacement(_) => "Select representation type and variant",
             Dialog::UpdateDetailed(_) => "Update detailed planning",
@@ -2950,6 +2951,7 @@ mod ui_tests {
     mod preplanning_graphics;
     mod preplanning_placing;
     mod preplanning_settings;
+    mod preplanning_templates;
     mod projects;
     mod property_model;
     mod routing3d;

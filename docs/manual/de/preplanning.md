@@ -63,7 +63,16 @@ Eine verwendete Definition kann nicht gelöscht werden. Mit **Nicht mehr verwend
 <a id="templates"></a>
 ### Vorlagen verwenden
 
-* {cmd:data.segment_template_navigator} enthält Vorlagen: Segmente mit Werten, Artikeln und Segmenten darunter. Weisen Sie eine einem Segment zu, oder legen Sie ein Segment daraus an. **Auf Segmentvorlage zurücksetzen** stellt ihre Werte wieder her. Rohrklassen und Stoffe stehen ebenfalls dort.
+{cmd:data.segment_template_navigator} enthält Vorlagen: Segmente mit Werten, Artikeln, SPS-Adressen, Funktionsschablonen und Segmenten darunter. Unter **Sonstige Vorlagen** stehen Rohrklassen und Stoffe.
+
+* Eine Vorlage legen Sie mit **Neue Segmentvorlage** im Kontextmenü einer Segmentdefinition an, oder Sie ziehen ein Segment aus dem Vorplanungsnavigator in den Baum.
+* Das Fenster einer Vorlage hat die Reiter eines Segments ihrer Definition. Der erste Reiter enthält Name und Beschreibung und unter **Untergeordnete Segmentvorlagen** die Vorlagen darunter. Deren Reihenfolge ist die der daraus erzeugten Segmente.
+* Für ein Segment aus einer Vorlage ziehen Sie sie in den Vorplanungsnavigator oder auf eine Vorplanungs- oder R&I-Seite. Untergeordnete Vorlagen erzeugen Segmente darunter.
+* Einem vorhandenen Segment weisen Sie eine Vorlage zu, indem Sie sie mit gedrückten Tasten Strg und Umschalt darauf ablegen oder im Fenster des Segments auswählen. Nur leere Felder werden gefüllt. Werte, die von der Vorlage abweichen, sind hervorgehoben.
+* **Auf Segmentvorlage zurücksetzen** stellt an einem Segment die Werte der Vorlage wieder her. **Segmente aktualisieren** bringt Änderungen einer Vorlage zu den damit erzeugten Segmenten. Von Hand Eingegebenes bleibt.
+* Ziehen Sie eine unbenutzte Vorlage auf eine andere Definition derselben Art, um sie zu ändern. Mit Strg wird sie kopiert.
+* Markieren Sie mehrere Vorlagen und wählen Sie **Eigenschaften**, um ihre gemeinsamen untergeordneten Vorlagen zu ändern.
+* Eine Rohrklasse mit Artikeln bietet an den Segmenten, Verbindungen und Betriebsmitteln der Rohrklasse nur diese Artikel an.
 
 <a id="import"></a>
 ### Eine Liste importieren

@@ -104,6 +104,8 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The segment template navigator (PRE-031): its templates, as the segments they make.
+    Templates,
     /// The comments navigator (PRJ-074).
     Comments,
     /// The 2D panel layout navigator (GED-073): the parts of the devices and their
@@ -116,7 +118,7 @@ pub enum NavList {
 }
 
 impl NavList {
-    pub const ALL: [NavList; 15] = [
+    pub const ALL: [NavList; 16] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -128,6 +130,7 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::Templates,
         NavList::Comments,
         NavList::PanelLayout,
         NavList::LayoutSpaces,
@@ -148,6 +151,7 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::Templates => "filter.segment_templates",
             NavList::Comments => "filter.comments",
             NavList::PanelLayout => "filter.panel_layout",
             NavList::LayoutSpaces => "filter.layout_spaces",
@@ -163,7 +167,7 @@ impl NavList {
             NavList::Interruptions => seized_core::interruption::CLASS,
             NavList::DeviceList => seized_core::device_list::CLASS,
             NavList::Macros => seized_core::macro_box::CLASS,
-            NavList::Segments => seized_core::segments::CLASS,
+            NavList::Segments | NavList::Templates => seized_core::segments::CLASS,
             NavList::Comments => seized_core::comment::CLASS,
             _ => seized_core::function::CLASS,
         }
@@ -182,7 +186,7 @@ impl NavList {
             NavList::Cables => (cable::is_cable(o) && !cable::is_conduit(o)) || cable::is_shield(o),
             NavList::Plc => plc::is_point(o) || plc::is_box(o),
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
-            NavList::Bom | NavList::PanelLayout => false,
+            NavList::Bom | NavList::PanelLayout | NavList::Templates => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
             NavList::Comments => seized_core::comment::is(o),
             NavList::LayoutSpaces => seized_core::placement3d::is_item(o),

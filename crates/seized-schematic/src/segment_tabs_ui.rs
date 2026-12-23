@@ -425,7 +425,7 @@ pub struct MacroData {
 }
 
 impl MacroData {
-    fn read(path: Option<PathBuf>, name: &str, variant: &str) -> MacroData {
+    pub(crate) fn read(path: Option<PathBuf>, name: &str, variant: &str) -> MacroData {
         let mut data = MacroData {
             of: (name.to_string(), variant.to_string()),
             ..Default::default()
@@ -456,6 +456,16 @@ impl MacroData {
             });
         data.error = result.err();
         data
+    }
+
+    /// The planned values `text` with those of changed value sets taken again; none when
+    /// nothing changed.
+    pub(crate) fn refreshed_values(self, text: &str) -> Result<Option<String>, String> {
+        if let Some(e) = self.error {
+            return Err(e);
+        }
+        let mut planned = serde_json::from_str(text).unwrap_or_default();
+        Ok((pm::refresh(&mut planned, &self.offered) > 0).then(|| pm::planned_text(&planned)))
     }
 }
 
