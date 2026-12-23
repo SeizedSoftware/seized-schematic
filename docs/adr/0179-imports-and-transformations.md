@@ -52,3 +52,13 @@ values, update extension points.
   spec mentions is not needed, since the reader checks the nesting itself.
 * Re-importing the same file into a project is idempotent for components (they are addressed by name) and
   overwrites values.
+
+## Amendment (T14.27)
+
+* **`.xls` workbooks are read** with `calamine`, which reads the old binary format and has no native code. The newer
+  formats keep the workbook reader of ADR-0061.
+* **A header is skipped before the scheme**, a number of rows or everything up to the cell that ends the header
+  (ECT-033), so stylesheets need not know it.
+* **XML with a document type declaration is refused** before it reaches the XSLT processor. A declaration can name
+  external entities, and with them a file sent to a job could read others on the server.
+* **The wizard asks for the kind of file first** (ECM-006); it decides the dialogs' file types and which fields apply.

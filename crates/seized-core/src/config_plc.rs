@@ -19,9 +19,6 @@ pub const DISCIPLINE: &str = "System.Plc.PlcDiscipline";
 pub const LIBRARY: &str = "Plc";
 /// A function-block parameter's variable kind.
 pub const KIND_KEY: &str = "config_parameter.plc_kind";
-/// The replace-parameter tokens of a new PLC discipline (ECF-044).
-pub const REPLACE_START: &str = "M8B_";
-pub const REPLACE_END: &str = "_M8E";
 
 /// A variable kind (ECF-044).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -24,7 +24,7 @@ type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
 /// The shared common model's file (ECM-031): a user setting.
 pub const COMMON_MODEL_SETTING: &str = "user.configurator.common_model";
 /// The modular system's version parameter and the update plug-ins' folder (ECM-033).
-pub const VERSION_PARAMETER_SETTING: &str = "user.configurator.version_parameter";
+pub const VERSION_PARAMETER_VAR: &str = "config_model.version_parameter";
 pub const UPDATE_PLUGINS_SETTING: &str = "user.configurator.update_plugins";
 
 /// An import waiting in the synchronize view (ECM-030).
@@ -422,7 +422,7 @@ impl AppState {
     /// The modular system's version (ECM-033): the version parameter's literal, empty when
     /// none is set.
     pub fn config_model_version(&self) -> String {
-        let path = self.settings.text(VERSION_PARAMETER_SETTING);
+        let path = self.model_var(VERSION_PARAMETER_VAR);
         let Some((class, param)) = path.trim().rsplit_once('.') else {
             return String::new();
         };
@@ -1445,11 +1445,7 @@ mod tests {
             .unwrap();
         let root = cm::mechatronic_root_of(s.config_doc().unwrap(), p).unwrap();
         s.drop_config_class(root, "L.Line").unwrap();
-        s.settings
-            .set(
-                VERSION_PARAMETER_SETTING,
-                Value::Text("L.Line.Version".into()),
-            )
+        s.set_model_variable(VERSION_PARAMETER_VAR, "L.Line.Version")
             .unwrap();
         assert_eq!(s.config_model_version(), "Line V1.0");
         let file = tmp.path().join("p.csv");

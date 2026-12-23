@@ -84,6 +84,11 @@ pub enum FileKind {
     TaskFilters,
     /// Model variables (ECA-033).
     ModelVariables,
+    /// Configurator projects and their templates (ECM-006).
+    Imx,
+    ExcelWorkbook,
+    /// How an import is transformed: a stylesheet or a schema file (ECM-006).
+    ImportScheme,
 }
 
 impl FileKind {
@@ -131,6 +136,9 @@ impl FileKind {
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
+            FileKind::Imx => ("IMX", &["imx"]),
+            FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),
+            FileKind::ImportScheme => ("Stylesheet or schema", &["xsl", "xslt", "xml"]),
             FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
             FileKind::PlotFrame => (
                 "Seized Schematic plot frame",

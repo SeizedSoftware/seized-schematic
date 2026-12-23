@@ -359,8 +359,9 @@ pub fn create(doc: &Document, lib: ObjectId, name: &str, plc: bool) -> Result<Ve
     parser.parent = Some(lib);
     let mut d = Parser::default();
     if plc {
-        d.start = crate::config_plc::REPLACE_START.into();
-        d.end = crate::config_plc::REPLACE_END.into();
+        d.start =
+            crate::config_model_vars::get(doc, crate::config_model_vars::PLC_REPLACE_START_KEY);
+        d.end = crate::config_model_vars::get(doc, crate::config_model_vars::PLC_REPLACE_END_KEY);
     }
     for (k, v) in [
         (cm::NAME_KEY, parser_name.as_str()),

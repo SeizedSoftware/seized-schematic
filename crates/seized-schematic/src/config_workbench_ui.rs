@@ -34,7 +34,7 @@ pub const PERSPECTIVE_SETTING: &str = "user.configurator.perspective";
 /// The message log's retention (ECM-022) and the file-system name check (ECA-051).
 pub const LOG_ACTIVITIES_SETTING: &str = "user.configurator.log_activities";
 pub const LOG_HOURS_SETTING: &str = "user.configurator.log_hours";
-pub const NAME_CHECK_SETTING: &str = "user.configurator.name_check";
+pub const NAME_CHECK_VAR: &str = "config_model.name_check";
 /// How many files the history keeps.
 const HISTORY: usize = 10;
 
@@ -1062,6 +1062,7 @@ impl AppState {
             let c = cc::remove_installed(&planned, *r)?;
             step(&mut planned, c, &mut cs);
         }
+        let mut order = Vec::new();
         for d in draft.installed.iter().filter(|d| !d.inherited) {
             let old =
                 d.id.and_then(|x| saved.installed.iter().find(|s| s.id == Some(x)));
@@ -1086,6 +1087,7 @@ impl AppState {
                     x
                 }
             };
+            order.push(iid);
             if old.map_or(!d.disabler.is_empty(), |o| o.disabler != d.disabler) {
                 let c = cc::set_disabler(&planned, iid, &d.disabler)?;
                 step(&mut planned, vec![c], &mut cs);
@@ -1099,6 +1101,19 @@ impl AppState {
                     step(&mut planned, vec![c], &mut cs);
                 }
             }
+        }
+        // ECT-014: the order of the list, stored only once it is not the one there already.
+        let stands: Vec<ObjectId> = planned
+            .get(id)
+            .map(|c| cc::installed(&planned, c))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|o| o.parent == Some(id))
+            .map(|o| o.id)
+            .collect();
+        if order != stands {
+            let c = cc::order_installed(&planned, &order);
+            step(&mut planned, c, &mut cs);
         }
         for d in draft.placeholders.iter().filter(|d| !d.inherited) {
             let old =
@@ -2788,14 +2803,9 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         return;
     }
     let dirty = state.config_editor_dirty(id);
-    let default_comment = state
-        .settings
-        .text("user.configurator.default_comment")
-        .to_string();
+    let default_comment = state.model_var("config_model.default_comment").to_string();
     // ECM-046: the preferences may keep macro editing to the external program.
-    let edit_externally = state
-        .settings
-        .bool("user.configurator.edit_macros_externally");
+    let edit_externally = state.model_flag("config_model.edit_macros_externally");
     // ECA-045: where a relative image lies.
     let image_folder = state.config_image_folder().ok().flatten();
     // ECT-013: a class without an image of its own shows its architecture component's.
@@ -3044,8 +3054,8 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
 }
 
 /// The Installed components page (ECM-011, ECT-014, ECT-017): every installed component with
-/// its name, class, disabler and the values set on it; inherited ones read-only; Remove and
-/// Duplicate; classes added from the list or dropped from the library catalog, a repeated
+/// its name, class, disabler and the values set on it; inherited ones read-only; Move up,
+/// Move down, Remove and Duplicate; classes added from the list or dropped from the library catalog, a repeated
 /// one numbered.
 fn installed_page(
     ui: &mut egui::Ui,
@@ -3076,6 +3086,10 @@ fn installed_page(
     let (_, dropped) = ui.dnd_drop_zone::<DraggedClass, ()>(egui::Frame::default(), |ui| {
         let mut remove = None;
         let mut duplicate = None;
+        let mut swap = None;
+        let own: Vec<usize> = (0..d.installed.len())
+            .filter(|k| !d.installed[*k].inherited)
+            .collect();
         for (k, inst) in d.installed.iter_mut().enumerate() {
             ui.horizontal(|ui| {
                 let nl = ui.label(i.tr("Name"));
@@ -3090,6 +3104,18 @@ fn installed_page(
                 if inst.inherited {
                     ui.weak(i.tr("Inherited"));
                 } else {
+                    // Past inherited ones: those stand where their own class puts them.
+                    let at = own.iter().position(|o| *o == k).unwrap_or_default();
+                    let up = at.checked_sub(1).map(|a| own[a]);
+                    let down = own.get(at + 1).copied();
+                    for (label, to) in [("Move up", up), ("Move down", down)] {
+                        if ui
+                            .add_enabled(to.is_some(), egui::Button::new(i.tr(label)).small())
+                            .clicked()
+                        {
+                            swap = to.map(|to| (k, to));
+                        }
+                    }
                     if ui.small_button(i.tr("Duplicate")).clicked() {
                         duplicate = Some(k);
                     }
@@ -3121,6 +3147,9 @@ fn installed_page(
                         }
                     });
             }
+        }
+        if let Some((a, b)) = swap {
+            d.installed.swap(a, b);
         }
         if let Some(k) = duplicate {
             let mut copy = d.installed[k].clone();
@@ -3422,6 +3451,30 @@ mod tests {
                 "a repeated install is numbered"
             );
         }
+        s.save_config_editor(feeder).unwrap();
+        let doc = s.config_doc().unwrap();
+        let c = doc.get(feeder).unwrap();
+        let names: Vec<&str> = cc::installed(doc, c).into_iter().map(cm::name).collect();
+        assert_eq!(names, ["Pump", "Pump_1"]);
+        // ECT-014: moved up, it stands and is instantiated first.
+        use egui_kittest::kittest::Queryable as _;
+        s.config_draft(feeder).unwrap().page = 2;
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 500.0))
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| editor(s, ui, feeder),
+                s,
+            );
+        h.get_all_by_label("Move up").last().unwrap().click();
+        h.run();
+        let mut s = h.into_state();
+        s.save_config_editor(feeder).unwrap();
+        assert!(!s.config_editor_dirty(feeder));
+        let doc = s.config_doc().unwrap();
+        let c = doc.get(feeder).unwrap();
+        let names: Vec<&str> = cc::installed(doc, c).into_iter().map(cm::name).collect();
+        assert_eq!(names, ["Pump_1", "Pump"]);
+        s.config_draft(feeder).unwrap().installed.swap(0, 1);
         s.save_config_editor(feeder).unwrap();
         let doc = s.config_doc().unwrap();
         let c = doc.get(feeder).unwrap();

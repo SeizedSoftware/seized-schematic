@@ -17,19 +17,16 @@ use crate::state::AppState;
 /// The name of the bundled macro project template (ECA-044): the program's own defaults.
 pub const BUNDLED_TEMPLATE: &str = "IEC_bsc";
 
-fn setting(s: &AppState, k: &str) -> String {
-    s.settings
-        .text(&format!("user.configurator.{k}"))
-        .trim()
-        .to_string()
+fn variable(s: &AppState, k: &str) -> String {
+    s.model_var(&format!("config_model.{k}")).trim().to_string()
 }
 
 impl AppState {
     /// The parts database the configurator reads (ECA-043): the application's own when the
     /// server, catalog and user are empty; another is not opened from here yet.
     pub fn config_parts_db(&self) -> Result<&seized_core::object::Document, String> {
-        let server = setting(self, "parts_db_server");
-        let catalog = setting(self, "parts_db_catalog");
+        let server = variable(self, "parts_db_server");
+        let catalog = variable(self, "parts_db_catalog");
         if !server.is_empty() || !catalog.is_empty() {
             return Err(format!(
                 "The parts database {server}/{catalog} is opened through Parts management; \
@@ -44,7 +41,7 @@ impl AppState {
 
     /// The parts mapping file (ECU-049).
     fn parts_mapping_file(&self) -> Result<PathBuf, String> {
-        let v = self.settings.text("user.configurator.parts_mapping_file");
+        let v = self.model_var("config_model.parts_mapping_file");
         let p = PathBuf::from(
             self.project_path_vars()
                 .expand(v.trim())
@@ -63,7 +60,7 @@ impl AppState {
     pub fn get_parts_data(&mut self, component: ObjectId) -> Result<usize, String> {
         self.log_config_action("Get parts data");
         let doc = self.config_doc().ok_or("Choose a model file")?.clone();
-        let filter_name = setting(self, "parts_filter_parameter");
+        let filter_name = variable(self, "parts_filter_parameter");
         let filter: Vec<(String, String)> = if cc::has_parameter(&doc, component, &filter_name) {
             match cc::value(&doc, component, &filter_name)? {
                 Datum::Map(_, m) => m
@@ -108,7 +105,7 @@ impl AppState {
             Datum::Map(_, m) => m.len(),
             _ => 0,
         };
-        let data_name = setting(self, "parts_data_parameter");
+        let data_name = variable(self, "parts_data_parameter");
         let c = cc::set_value(&doc, component, &data_name, &map)?;
         self.config_commit("Get parts data", vec![c])?;
         Ok(n)
@@ -124,13 +121,13 @@ impl AppState {
         let pkg = seized_store::parts_xml::from_xml(&text)?;
         let (columns, rows) = cp::table(&pkg);
         let doc = self.config_doc().ok_or("Choose a model file")?;
-        let name = setting(self, "parts_data_source");
+        let name = variable(self, "parts_data_source");
         let id = seized_core::config_action::named(doc, &name)
             .filter(|o| o.class == seized_core::config_source::SOURCE_CLASS)
             .map(|o| o.id)
             .ok_or_else(|| format!("There is no data source {name}"))?;
         let src = seized_core::config_source::source(doc, id, &|k| std::env::var(k).ok())?;
-        let table = match setting(self, "parts_table") {
+        let table = match variable(self, "parts_table") {
             t if t.is_empty() => "parts".to_string(),
             t => t,
         };
@@ -161,7 +158,7 @@ impl AppState {
             if !v.trim().is_empty() {
                 return v.trim().to_string();
             }
-            let p = setting(self, k);
+            let p = variable(self, k);
             plan.diagram
                 .filter(|d| cc::has_parameter(&doc, *d, &p))
                 .and_then(|d| cc::value(&doc, d, &p).ok())
@@ -235,7 +232,7 @@ impl AppState {
         project: ObjectId,
         target: &str,
     ) -> Result<PathBuf, String> {
-        let template = setting(self, "archive_template");
+        let template = variable(self, "archive_template");
         if !template.is_empty() && template != BUNDLED_TEMPLATE {
             return Err(format!(
                 "Archives are generated on the bundled template {BUNDLED_TEMPLATE}, not {template}"
@@ -250,7 +247,7 @@ impl AppState {
         }
         let doc = self.config_doc().ok_or("Choose a model file")?.clone();
         let d = plan.diagram.ok_or("The project has no schematic")?;
-        let attributes = setting(self, "part_attributes_parameter");
+        let attributes = variable(self, "part_attributes_parameter");
         let attrs: Vec<(String, String)> = match cc::has_parameter(&doc, d, &attributes)
             .then(|| cc::value(&doc, d, &attributes))
             .transpose()?
@@ -273,7 +270,7 @@ impl AppState {
             .filter(|v| !v.trim().is_empty())
             .ok_or_else(|| format!("{attributes} names no part_number"))?;
         let macro_name = {
-            let p = setting(self, "macro_path_parameter");
+            let p = variable(self, "macro_path_parameter");
             cc::has_parameter(&doc, d, &p)
                 .then(|| cc::value(&doc, d, &p).ok())
                 .flatten()
@@ -649,11 +646,7 @@ mod tests {
             )],
         )
         .unwrap();
-        s.settings
-            .set(
-                "user.configurator.parts_data_source",
-                Value::Text("L.PartsDb".into()),
-            )
+        s.set_model_variable("config_model.parts_data_source", "L.PartsDb")
             .unwrap();
         s.run_config_command("customizing.sync_parts_xml_to_db", &[Datum::Str(name)])
             .unwrap();
@@ -666,11 +659,7 @@ mod tests {
             "{shown}"
         );
         // ECA-043: a parts database named in the variables is not opened from here.
-        s.settings
-            .set(
-                "user.configurator.parts_db_server",
-                Value::Text("srv".into()),
-            )
+        s.set_model_variable("config_model.parts_db_server", "srv")
             .unwrap();
         assert!(s.config_parts_db().is_err());
     }
@@ -716,11 +705,7 @@ mod tests {
         // No schematic pages: the macro archive needs exactly one.
         let e = s.generate_macro_archive(p, "archives").unwrap_err();
         assert!(e.contains("exactly one page"), "{e}");
-        s.settings
-            .set(
-                "user.configurator.archive_template",
-                Value::Text("Mine".into()),
-            )
+        s.set_model_variable("config_model.archive_template", "Mine")
             .unwrap();
         assert!(
             s.generate_macro_archive(p, "archives")

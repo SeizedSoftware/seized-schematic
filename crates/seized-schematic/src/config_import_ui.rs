@@ -11,8 +11,9 @@ use seized_core::action::{ActionDef, ActionError, Channels, Param};
 use seized_core::config_imx::{self as imx, Imx, Target};
 use seized_core::config_model as cm;
 use seized_core::object::ObjectId;
-use seized_io::config_table::{self as table, BuiltIn};
+use seized_io::config_table::{self as table, BuiltIn, Header};
 
+use crate::picker::FileKind;
 use crate::state::AppState;
 
 /// The component this module logs as (ECA-032).
@@ -21,7 +22,7 @@ const LOG_COMPONENT: &str = "ModelImport";
 /// The program applying stylesheets (ADR-0179).
 pub const XSLT_SETTING: &str = "user.configurator.xslt_processor";
 /// The map parameter a JSON file goes into by default (ECU-082).
-pub const JSON_SETTING: &str = "user.configurator.json_parameter";
+pub const JSON_VAR: &str = "config_model.json_parameter";
 
 /// The scheme chosen in the wizard (ECM-006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -34,16 +35,55 @@ pub enum SchemeChoice {
     Typed,
 }
 
+/// The kind of file the wizard imports (ECM-006): its first choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImportSource {
+    #[default]
+    Excel,
+    Csv,
+    Imx,
+    Xml,
+}
+
+impl ImportSource {
+    pub const ALL: [ImportSource; 4] = [
+        ImportSource::Excel,
+        ImportSource::Csv,
+        ImportSource::Imx,
+        ImportSource::Xml,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            ImportSource::Excel => "Excel",
+            ImportSource::Csv => "CSV",
+            ImportSource::Imx => "IMX",
+            ImportSource::Xml => "XML",
+        }
+    }
+
+    fn kind(self) -> FileKind {
+        match self {
+            ImportSource::Excel => FileKind::ExcelWorkbook,
+            ImportSource::Csv => FileKind::Csv,
+            ImportSource::Imx => FileKind::Imx,
+            ImportSource::Xml => FileKind::Xml,
+        }
+    }
+}
+
 /// The import wizard's fields (ECT-031, ECM-006).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportWizard {
-    /// The source: IMX, XML, CSV, xlsx or xlsm.
+    pub source: ImportSource,
     pub file: String,
     pub scheme: SchemeChoice,
     /// The customer's stylesheet or schema file.
     pub scheme_file: String,
     /// The map parameter the key/value scheme fills.
     pub map_parameter: String,
+    /// Where the header of a table for a built-in scheme ends ([`Header::parse`]).
+    pub header: String,
     /// A template whose `<importFragment/>` the import fills; empty for none.
     pub template: String,
     pub delimiter: String,
@@ -56,15 +96,44 @@ pub struct ImportWizard {
 impl Default for ImportWizard {
     fn default() -> Self {
         ImportWizard {
+            source: ImportSource::default(),
             file: String::new(),
             scheme: SchemeChoice::default(),
             scheme_file: String::new(),
             map_parameter: String::new(),
+            header: String::new(),
             template: String::new(),
             delimiter: ";".into(),
             new_project: false,
             name: String::new(),
         }
+    }
+}
+
+impl ImportWizard {
+    /// Imports as the fields say.
+    fn run(&self, s: &mut AppState, into: &ImportInto) -> Result<(), String> {
+        let file = Path::new(self.file.trim());
+        let template = self.template.trim();
+        let template = (!template.is_empty()).then(|| Path::new(template));
+        if self.source == ImportSource::Imx {
+            return s.import_imx(file, template, into).map(drop);
+        }
+        let built_in = |b| Scheme::BuiltIn(b, Header::parse(&self.header));
+        let scheme = match self.scheme {
+            _ if self.source == ImportSource::Xml => {
+                Scheme::File(PathBuf::from(self.scheme_file.trim()))
+            }
+            SchemeChoice::Custom => Scheme::File(PathBuf::from(self.scheme_file.trim())),
+            SchemeChoice::KeyValue => built_in(BuiltIn::KeyValue {
+                parameter: self.map_parameter.trim().to_string(),
+            }),
+            SchemeChoice::Parameter => built_in(BuiltIn::Parameter),
+            SchemeChoice::Typed => built_in(BuiltIn::Typed),
+        };
+        let sep = self.delimiter.chars().next().unwrap_or(';');
+        s.import_config_table(file, &scheme, template, sep, into)
+            .map(drop)
     }
 }
 
@@ -86,20 +155,22 @@ pub enum ImportInto {
 pub enum Scheme {
     /// A stylesheet (`.xsl`, `.xslt`) run by the XSLT processor, or a spreadsheet schema file.
     File(PathBuf),
-    BuiltIn(BuiltIn),
+    /// A built-in one over the rows below the table's header.
+    BuiltIn(BuiltIn, Header),
 }
 
 impl Scheme {
     /// The scheme a command names: `KeyValue` (or `KeyValue:<map parameter>`), `Parameter`,
-    /// `Typed`, else a file.
-    pub fn parse(text: &str) -> Scheme {
+    /// `Typed`, else a file; `header` is where the table's header ends ([`Header::parse`]).
+    pub fn parse(text: &str, header: &str) -> Scheme {
         let t = text.trim();
+        let built_in = |b| Scheme::BuiltIn(b, Header::parse(header));
         match t.split_once(':').map_or((t, None), |(a, b)| (a, Some(b))) {
-            ("KeyValue", p) => Scheme::BuiltIn(BuiltIn::KeyValue {
+            ("KeyValue", p) => built_in(BuiltIn::KeyValue {
                 parameter: p.unwrap_or("KeyValue").trim().to_string(),
             }),
-            ("Parameter", None) => Scheme::BuiltIn(BuiltIn::Parameter),
-            ("Typed", None) => Scheme::BuiltIn(BuiltIn::Typed),
+            ("Parameter", None) => built_in(BuiltIn::Parameter),
+            ("Typed", None) => built_in(BuiltIn::Typed),
             _ => Scheme::File(PathBuf::from(t)),
         }
     }
@@ -232,12 +303,12 @@ impl AppState {
                         std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))?;
                     table::schema_fragment(&table::parse_schema(&text)?, &sheets)?
                 }
-                Scheme::BuiltIn(b) => {
+                Scheme::BuiltIn(b, header) => {
                     let rows = sheets
                         .first()
                         .map(|s| s.rows.as_slice())
                         .unwrap_or_default();
-                    table::built_in(b, rows)
+                    table::built_in(b, header.skip(rows)?)
                 }
             }
         };
@@ -269,7 +340,7 @@ impl AppState {
     ) -> Result<(), String> {
         self.log_config_action(&format!("Import {}", file.display()));
         let parameter = match parameter.trim() {
-            "" => self.settings.text(JSON_SETTING).trim().to_string(),
+            "" => self.model_var(JSON_VAR).trim().to_string(),
             p => p.to_string(),
         };
         let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -303,8 +374,8 @@ impl AppState {
     }
 }
 
-/// The import wizard (ECT-031, ECM-006): the source, its scheme, an optional template, a new
-/// project's name or the selected project.
+/// The import wizard (ECT-031, ECM-006): what kind of file, the file, its scheme, an optional
+/// template, a new project's name or the selected project.
 pub(crate) fn wizard(
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
@@ -315,59 +386,51 @@ pub(crate) fn wizard(
     egui::CollapsingHeader::new(i.tr("Import"))
         .id_salt("config_import")
         .show(ui, |ui| {
-            let imx_source = Path::new(w.file.trim())
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("imx"));
             egui::Grid::new("config_import_grid").show(ui, |ui| {
-                let l = ui.label(i.tr("File"));
-                ui.text_edit_singleline(&mut w.file).labelled_by(l.id);
+                let l = ui.label(i.tr("Import type"));
+                egui::ComboBox::from_id_salt("config_import_type")
+                    .selected_text(i.tr(w.source.label()))
+                    .show_ui(ui, |ui| {
+                        for s in ImportSource::ALL {
+                            ui.selectable_value(&mut w.source, s, i.tr(s.label()));
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
                 ui.end_row();
-                if !imx_source {
-                    let shown = |s: SchemeChoice| match s {
-                        SchemeChoice::Custom => i.tr("Customer scheme"),
-                        SchemeChoice::KeyValue => i.tr("Key/value scheme"),
-                        SchemeChoice::Parameter => i.tr("Parameter scheme"),
-                        SchemeChoice::Typed => i.tr("Typed parameter scheme"),
-                    };
-                    let l = ui.label(i.tr("Scheme"));
-                    egui::ComboBox::from_id_salt("config_import_scheme")
-                        .selected_text(shown(w.scheme))
-                        .show_ui(ui, |ui| {
-                            for s in [
-                                SchemeChoice::Custom,
-                                SchemeChoice::KeyValue,
-                                SchemeChoice::Parameter,
-                                SchemeChoice::Typed,
-                            ] {
-                                ui.selectable_value(&mut w.scheme, s, shown(s));
-                            }
-                        })
-                        .response
-                        .labelled_by(l.id);
-                    ui.end_row();
-                    match w.scheme {
-                        SchemeChoice::Custom => {
-                            let l = ui.label(i.tr("Scheme file"));
-                            ui.text_edit_singleline(&mut w.scheme_file)
-                                .labelled_by(l.id);
-                            ui.end_row();
-                        }
-                        SchemeChoice::KeyValue => {
-                            let l = ui.label(i.tr("Map parameter"));
-                            ui.text_edit_singleline(&mut w.map_parameter)
-                                .labelled_by(l.id);
-                            ui.end_row();
-                        }
-                        _ => {}
+                file_row(ui, i, "File", &mut w.file, w.source.kind(), asks, |w| {
+                    &mut w.file
+                });
+                match w.source {
+                    ImportSource::Imx => {}
+                    ImportSource::Xml => {
+                        file_row(
+                            ui,
+                            i,
+                            "Scheme file",
+                            &mut w.scheme_file,
+                            FileKind::ImportScheme,
+                            asks,
+                            |w| &mut w.scheme_file,
+                        );
                     }
+                    ImportSource::Excel | ImportSource::Csv => scheme_rows(ui, i, w, asks),
+                }
+                if w.source == ImportSource::Csv {
                     let l = ui.label(i.tr("Separator"));
                     ui.add(egui::TextEdit::singleline(&mut w.delimiter).desired_width(20.0))
                         .labelled_by(l.id);
                     ui.end_row();
                 }
-                let l = ui.label(i.tr("Template"));
-                ui.text_edit_singleline(&mut w.template).labelled_by(l.id);
-                ui.end_row();
+                file_row(
+                    ui,
+                    i,
+                    "Template",
+                    &mut w.template,
+                    FileKind::Imx,
+                    asks,
+                    |w| &mut w.template,
+                );
                 ui.checkbox(&mut w.new_project, i.tr("Create new project"));
                 let l = ui.label(i.tr("Name"));
                 ui.add_enabled(w.new_project, egui::TextEdit::singleline(&mut w.name))
@@ -387,27 +450,92 @@ pub(crate) fn wizard(
                 && let Some(into) = into
             {
                 let w = w.clone();
-                asks.push(Box::new(move |s: &mut AppState| {
-                    let file = PathBuf::from(w.file.trim());
-                    let template = PathBuf::from(w.template.trim());
-                    let t = (!w.template.trim().is_empty()).then_some(template.as_path());
-                    if imx_source {
-                        return s.import_imx(&file, t, &into).map(drop);
-                    }
-                    let scheme = match w.scheme {
-                        SchemeChoice::Custom => Scheme::File(PathBuf::from(w.scheme_file.trim())),
-                        SchemeChoice::KeyValue => Scheme::BuiltIn(BuiltIn::KeyValue {
-                            parameter: w.map_parameter.trim().to_string(),
-                        }),
-                        SchemeChoice::Parameter => Scheme::BuiltIn(BuiltIn::Parameter),
-                        SchemeChoice::Typed => Scheme::BuiltIn(BuiltIn::Typed),
-                    };
-                    let sep = w.delimiter.chars().next().unwrap_or(';');
-                    s.import_config_table(&file, &scheme, t, sep, &into)
-                        .map(drop)
-                }));
+                asks.push(Box::new(move |s: &mut AppState| w.run(s, &into)));
             }
         });
+}
+
+/// A row of the wizard naming a file: its path, typed or chosen in a dialog showing files of
+/// `kind`; `field` is where the chosen one goes.
+fn file_row(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    label: &str,
+    path: &mut String,
+    kind: FileKind,
+    asks: &mut Vec<crate::config_workbench_ui::Ask>,
+    field: fn(&mut ImportWizard) -> &mut String,
+) {
+    let l = ui.label(i.tr(label));
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(path).labelled_by(l.id);
+        if ui.button(i.tr("Browse…")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| {
+                let start = s.config_base_dir();
+                if let Some(p) = s.picker.open_file(&start, kind) {
+                    *field(&mut s.workbench()?.import) = p.display().to_string();
+                }
+                Ok(())
+            }));
+        }
+    });
+    ui.end_row();
+}
+
+/// The wizard's rows choosing how a table is transformed.
+fn scheme_rows(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    w: &mut ImportWizard,
+    asks: &mut Vec<crate::config_workbench_ui::Ask>,
+) {
+    let shown = |s: SchemeChoice| match s {
+        SchemeChoice::Custom => i.tr("Customer scheme"),
+        SchemeChoice::KeyValue => i.tr("Key/value scheme"),
+        SchemeChoice::Parameter => i.tr("Parameter scheme"),
+        SchemeChoice::Typed => i.tr("Typed parameter scheme"),
+    };
+    let l = ui.label(i.tr("Scheme"));
+    egui::ComboBox::from_id_salt("config_import_scheme")
+        .selected_text(shown(w.scheme))
+        .show_ui(ui, |ui| {
+            for s in [
+                SchemeChoice::Custom,
+                SchemeChoice::KeyValue,
+                SchemeChoice::Parameter,
+                SchemeChoice::Typed,
+            ] {
+                ui.selectable_value(&mut w.scheme, s, shown(s));
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    ui.end_row();
+    if w.scheme == SchemeChoice::Custom {
+        file_row(
+            ui,
+            i,
+            "Scheme file",
+            &mut w.scheme_file,
+            FileKind::ImportScheme,
+            asks,
+            |w| &mut w.scheme_file,
+        );
+        return;
+    }
+    if w.scheme == SchemeChoice::KeyValue {
+        let l = ui.label(i.tr("Map parameter"));
+        ui.text_edit_singleline(&mut w.map_parameter)
+            .labelled_by(l.id);
+        ui.end_row();
+    }
+    let l = ui.label(i.tr("Header ends"));
+    ui.text_edit_singleline(&mut w.header)
+        .on_hover_text(i.tr(
+            "The number of header rows, or the text of the cell that ends the header; empty for no header",
+        ))
+        .labelled_by(l.id);
+    ui.end_row();
 }
 
 /// The import commands (ECU-071 to ECU-074, ECU-082).
@@ -438,6 +566,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         PROJECT,
         INTO,
     ];
+    const HEADER: Param = Param::optional(
+        "Header",
+        "For a built-in scheme: the number of header rows, or the text of the cell ending the header",
+        "",
+    );
     // ECT-034: a form link passes the scheme, the template, the file, the separator and the
     // component, in this order.
     const CSV: &[Param] = &[
@@ -447,6 +580,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         Param::optional("Delimiter", "The separator", ";"),
         INTO,
         PROJECT,
+        HEADER,
     ];
     const XML: &[Param] = &[
         Param::required("Scheme", "The stylesheet (.xsl)"),
@@ -458,9 +592,10 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     const EXCEL: &[Param] = &[
         SCHEME,
         TEMPLATE,
-        Param::required("File", "The workbook (.xlsx, .xlsm)"),
+        Param::required("File", "The workbook (.xls, .xlsx, .xlsm)"),
         INTO,
         PROJECT,
+        HEADER,
     ];
     const JSON: &[Param] = &[
         Param::required("File", "The JSON file"),
@@ -556,7 +691,7 @@ fn run_table(s: &mut AppState, get: &dyn Fn(&str) -> String, sep: char) -> Resul
     let t = (!template.trim().is_empty()).then(|| Path::new(template.trim()));
     s.import_config_table(
         Path::new(get("File").trim()),
-        &Scheme::parse(&get("Scheme")),
+        &Scheme::parse(&get("Scheme"), &get("Header")),
         t,
         sep,
         &into,
@@ -745,7 +880,7 @@ mod tests {
             seized_io::list_file::write_xlsx(&[("Table1", rows(&[["a", "1"], ["b", "2"]]))]),
         )
         .unwrap();
-        let scheme = Scheme::parse("KeyValue:Pairs");
+        let scheme = Scheme::parse("KeyValue:Pairs", "");
         for _ in 0..2 {
             s.import_config_table(
                 &book,
@@ -771,7 +906,7 @@ mod tests {
                 vec![(str("a"), str("1")), (str("b"), str("2"))]
             )
         );
-        // ADR-0179: an old binary workbook is refused by name.
+        // A file that is no workbook is refused by name.
         let old = tmp.path().join("pairs.xls");
         std::fs::write(&old, b"x").unwrap();
         let e = s
@@ -787,6 +922,66 @@ mod tests {
     }
 
     #[test]
+    fn the_wizard_imports_a_typed_table_below_its_header() {
+        // ECT-033 AC with a header block; ECM-006: the type of file first, the files chosen in
+        // a dialog of that type.
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let template = lookup_model(&mut s, tmp.path());
+        let csv = tmp.path().join("values.csv");
+        std::fs::write(
+            &csv,
+            "Machine;Feeder\nName;Value;Type;#end\nFlag;true;Boolean\nCount;7;Integer\nRatio;2.5;Double\nLabel;7;String\n",
+        )
+        .unwrap();
+        s.picker = Box::new(crate::picker::NoPicker {
+            file: Some(csv.clone()),
+            ..Default::default()
+        });
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(700.0, 500.0))
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| {
+                    let i = s.i18n.clone();
+                    let mut asks = Vec::new();
+                    wizard(ui, &i, &mut s.workbench().unwrap().import, None, &mut asks);
+                    for a in asks {
+                        a(s).unwrap();
+                    }
+                },
+                s,
+            );
+        h.get_by_label("Import").click();
+        h.run();
+        h.get_by_label("Import type").click();
+        h.run();
+        h.get_by_label("CSV").click();
+        h.run();
+        h.get_all_by_label("Browse…").next().unwrap().click();
+        h.run();
+        {
+            let w = &mut h.state_mut().workbench().unwrap().import;
+            assert_eq!(w.source, ImportSource::Csv);
+            assert_eq!(w.file, csv.display().to_string());
+            w.scheme = SchemeChoice::Typed;
+            w.template = template.display().to_string();
+            w.header = "#end".into();
+            w.new_project = true;
+            w.name = "P".into();
+        }
+        h.run();
+        h.get_by_label("Header ends");
+        h.get_all_by_label("Import").last().unwrap().click();
+        h.run();
+        let s = h.state();
+        assert_eq!(value(s, "P.F", "Flag"), Datum::Bool(true));
+        assert_eq!(value(s, "P.F", "Count"), Datum::Int(7));
+        assert_eq!(value(s, "P.F", "Ratio"), Datum::Real(2.5));
+        assert_eq!(value(s, "P.F", "Label"), Datum::Str("7".into()));
+    }
+
+    #[test]
     fn the_parameter_schemes_and_a_form_link() {
         // ECM-007 AC: `GripperA;1`-style rows give text formulas; ECT-033 AC: the typed scheme
         // gives typed values; ECT-034 AC: a form link fills the map with the key/value
@@ -799,7 +994,7 @@ mod tests {
         let into = ImportInto::Project("V".into());
         s.import_config_table(
             &csv,
-            &Scheme::parse("Parameter"),
+            &Scheme::parse("Parameter", ""),
             Some(&template),
             ';',
             &into,
@@ -811,8 +1006,14 @@ mod tests {
             "Flag;true;Boolean\nCount;7;Integer\nRatio;2.5;Double\nLabel;Feeder;String\n",
         )
         .unwrap();
-        s.import_config_table(&csv, &Scheme::parse("Typed"), Some(&template), ';', &into)
-            .unwrap();
+        s.import_config_table(
+            &csv,
+            &Scheme::parse("Typed", ""),
+            Some(&template),
+            ';',
+            &into,
+        )
+        .unwrap();
         assert_eq!(value(&s, "V.F", "Flag"), Datum::Bool(true));
         assert_eq!(value(&s, "V.F", "Count"), Datum::Int(7));
         assert_eq!(value(&s, "V.F", "Ratio"), Datum::Real(2.5));
@@ -852,7 +1053,7 @@ mod tests {
                 std::fs::write(&c, "").unwrap();
                 c
             },
-            &Scheme::parse("Parameter"),
+            &Scheme::parse("Parameter", ""),
             Some(&template),
             ';',
             &ImportInto::Project("J".into()),
@@ -864,9 +1065,7 @@ mod tests {
             r#"{"order": "A-1", "positions": [{"pos": 1, "part": "Motor"}, {"pos": 2, "part": "Fuse"}]}"#,
         )
         .unwrap();
-        s.settings
-            .set(JSON_SETTING, Value::Text("Data".into()))
-            .unwrap();
+        s.set_model_variable(JSON_VAR, "Data").unwrap();
         let ctx = seized_core::action::ActionContext::from([
             ("File".to_string(), file.display().to_string()),
             ("Component".to_string(), "J.F".to_string()),

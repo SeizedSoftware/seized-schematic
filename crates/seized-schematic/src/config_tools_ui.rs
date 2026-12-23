@@ -209,11 +209,7 @@ impl AppState {
     }
 
     fn name_check_level(&self) -> NameCheck {
-        NameCheck::of(
-            &self
-                .settings
-                .text(crate::config_workbench_ui::NAME_CHECK_SETTING),
-        )
+        NameCheck::of(&self.model_var(crate::config_workbench_ui::NAME_CHECK_VAR))
     }
 
     /// Runs the search the search view is set to (ECM-019, ECM-022, ECA-051); the results
@@ -1072,11 +1068,7 @@ mod tests {
         .unwrap();
         assert_eq!(s.convert_config_names().unwrap(), 1);
         assert_eq!(cm::name(s.config_doc().unwrap().get(bad).unwrap()), "a_b");
-        s.settings
-            .set(
-                crate::config_workbench_ui::NAME_CHECK_SETTING,
-                Value::Text("error".into()),
-            )
+        s.set_model_variable(crate::config_workbench_ui::NAME_CHECK_VAR, "error")
             .unwrap();
         s.config_workbench.as_mut().unwrap().tools.search = Search::Model;
         assert_eq!(s.run_config_search().unwrap(), 0, "a valid model");
