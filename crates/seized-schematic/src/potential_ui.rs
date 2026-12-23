@@ -268,10 +268,7 @@ impl AppState {
                 .map_or(CrossSectionUnit::AsInProject, CrossSectionUnit::from_code),
             color: o.text(cd::COLOR_KEY).to_string(),
             variant: seized_core::component::SymbolRef::of(o).map_or(VariantName::A, |r| r.variant),
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             line: crate::definition_point_ui::LineFormat::of(o),
             tab: Tab::Potential,
             error: None,

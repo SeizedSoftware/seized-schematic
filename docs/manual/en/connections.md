@@ -72,7 +72,17 @@ Ctrl and moving the mouse turns the symbol before you place it. A double-click o
 
 Both show where their partner is. Ctrl and click jumps there. Several points of one name form a chain in page order. With **Star source** one point feeds all others.
 
-{cmd:data.interruption_points} lists the points. **Sort…** changes the order of a chain.
+{cmd:data.interruption_points} lists the points. **Sort…** changes the order of a chain. In a point's properties, **Find new DT** gives the next free name.
+
+<a id="smart-connect"></a>
+<!-- help: Interruption point symbol schemes -->
+### Move a part of a circuit to another page
+
+1. Switch on **Smart connect** in the user settings.
+2. Cut the part. Each line that led out of it now ends in a numbered interruption point.
+3. Paste the part on the other page with **Do not modify**. It gets points of the same names, so all connections remain.
+
+The project settings under **Smart connect** have a page for each trade, chosen by the type of the page. They say how the points are counted and which **Interruption point symbol scheme** they use. **Interruption point symbol schemes…** edits the schemes: the symbol, variant, property arrangement and distance for each direction of the connection point, on the source page and on the target page.
 
 <a id="navigator"></a>
 <!-- help: panel:Connections; New connection; Delete connections; Interconnect devices -->

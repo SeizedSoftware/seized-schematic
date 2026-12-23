@@ -1470,7 +1470,10 @@ pub fn properties_dialog_ui(
                 {
                     d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
                         choosing: true,
-                        min_points: Some(points),
+                        offer: crate::function_definitions_ui::Offer {
+                            min_points: Some(points),
+                            ..Default::default()
+                        },
                         selected: definitions()
                             .definitions
                             .iter()

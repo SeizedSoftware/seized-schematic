@@ -2046,16 +2046,12 @@ fn placed_texts(
         let layer_id = layer_of(p);
         let value = p.shown(&value);
         // UI-047: in a macro project block properties and cross-references show as set.
-        let value = match seized_core::macro_box::display_of(o.settings, &p.property) {
-            seized_core::macro_box::Display::Value => value,
-            seized_core::macro_box::Display::Hide => String::new(),
-            seized_core::macro_box::Display::Name => {
-                let name = seized_core::props::PropertyRegistry::shared()
-                    .get(seized_core::function::CLASS, &p.property)
-                    .map_or_else(|| p.property.clone(), |d| d.name.clone());
-                format!("<{name}>")
-            }
-        };
+        let value = seized_core::macro_box::shown(
+            o.settings,
+            seized_core::props::PropertyRegistry::shared(),
+            &p.property,
+            value,
+        );
         // DEV-056: automatic path coordinates replace the base point's.
         let x = match (p.auto_x, auto_x) {
             (true, Some(x)) => x,

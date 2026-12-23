@@ -199,12 +199,16 @@ impl AppState {
         self.symbol_for_definition(&definition)
     }
 
-    /// The first symbol of the project's libraries, in list order, showing `definition`.
+    /// [`seized_core::project_symbols::showing`] in the open project: library and number.
+    pub fn symbol_showing(&self, definition: &str) -> Option<(String, u32)> {
+        seized_core::project_symbols::showing(&self.session()?.doc, definition)
+            .map(|(library, s)| (library, s.number))
+    }
+
+    /// [`seized_core::project_symbols::for_definition`] in the open project.
     pub fn symbol_for_definition(&self, definition: &str) -> Option<(String, u32)> {
-        rows(self)
-            .into_iter()
-            .find(|r| r.symbol.function.as_deref() == Some(definition))
-            .map(|r| (r.library, r.symbol.number))
+        seized_core::project_symbols::for_definition(&self.session()?.doc, definition)
+            .map(|(library, s)| (library, s.number))
     }
 }
 

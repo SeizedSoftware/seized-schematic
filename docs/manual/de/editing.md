@@ -46,7 +46,7 @@ Die Liste bleibt bis zur nächsten Suche. {cmd:edit.insert_into_results} fügt d
 <a id="block-edit"></a>
 ### Eine Eigenschaft mehrerer Objekte ändern
 
-Wählen Sie die Objekte und öffnen Sie **Eigenschaften**. Unterschiedliche Werte erscheinen als `<<...>>`. Was Sie darüber tippen, gilt für alle; was Sie lassen, bleibt, wie es ist. Enthält die Auswahl verschiedene Arten von Objekten, wählen Sie zuerst die Art.
+Wählen Sie die Objekte und wählen Sie {cmd:edit.properties}. Unterschiedliche Werte erscheinen als `<<...>>`. Was Sie darüber tippen, gilt für alle; was Sie lassen, bleibt, wie es ist. Enthält die Auswahl verschiedene Arten von Objekten, wählen Sie zuerst die Art. Busports und SPS-Anschlüsse zählen als zwei Arten: Die **Objektauswahl** fragt, welche davon Sie bearbeiten möchten.
 
 <a id="global"></a>
 ### Ein Betriebsmittel von überall ändern
