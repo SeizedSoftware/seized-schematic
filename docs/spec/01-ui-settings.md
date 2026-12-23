@@ -526,7 +526,7 @@ Per user and per dialog: size, position, screen resolution at save time, minimis
 ### UI-052 Remote access setting `[later]`
 **Shall:** A workstation setting shall enable remote control of the application via a client.
 **Details:**
-- Checkbox "Allow remote access via remote client", off by default for security. Client and application must run on the same computer.
+- Checkbox "Allow remote access", off by default for security. The application listens on the local computer only unless another interface is set; every call needs a token (ADR-0223).
 **Acceptance:** Off by default; a remote call is refused until enabled.
 
 ### UI-053 SQL Server database driver selection `[later]`
