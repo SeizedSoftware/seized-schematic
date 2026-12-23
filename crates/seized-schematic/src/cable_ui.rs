@@ -75,37 +75,13 @@ fn unit<C: seized_core::format::Choice>(
 /// The Type field's part selection (CAB-030): the chosen part becomes the cable's main
 /// cable part, overwriting type and number of connections without asking.
 pub fn type_chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ComponentDialog) {
-    let Some(mut ed) = d.type_chooser.take() else {
-        return;
-    };
-    let mut keep = true;
-    let mut chosen = None;
-    egui::Window::new(i.tr("Part selection"))
-        .id(egui::Id::unique("cable_type_chooser"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    chosen = state.parts_chosen(&ed).first().copied();
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
-    if let Some(id) = chosen {
-        let part = state.parts.as_ref().and_then(|db| {
-            let p = seized_core::parts::Part(db.session.doc.get(id)?);
-            Some((p.number().to_string(), p.variant().to_string()))
-        });
+    let part =
+        crate::parts_editor::choose_part(state, ctx, i, "cable_type_chooser", &mut d.type_chooser);
+    if let Some((n, v)) = part {
         let dt = state
             .session()
             .and_then(|s| cb::cable_of(&s.doc, d.id, &state.completion()).map(|x| x.dt));
-        if let (Some((n, v)), Some(dt)) = (part, dt) {
+        if let Some(dt) = dt {
             match state.set_cable_part(&dt, &n, &v) {
                 Ok(()) => {
                     // The tab shows what the part wrote; Apply keeps it.
@@ -118,9 +94,6 @@ pub fn type_chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut
                 Err(e) => d.error = Some(e),
             }
         }
-    }
-    if keep {
-        d.type_chooser = Some(ed);
     }
 }
 
@@ -135,12 +108,7 @@ pub fn cable_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Componen
         .on_disabled_hover_text(i.tr("Open a parts database first"))
         .clicked()
     {
-        d.type_chooser = Some(Box::new(crate::parts_editor::PartsEditor {
-            read_only: true,
-            choosing: true,
-            prop_tree: true,
-            ..Default::default()
-        }));
+        d.type_chooser = Some(Box::new(crate::parts_editor::PartsEditor::chooser()));
     }
     checkbox(
         ui,

@@ -31,4 +31,5 @@ must not take part in connection logic.
 ## Consequences
 
 * A special symbol of the user's own is made, stored and exchanged as any symbol.
-* The report type for functional diagrams stays a record report: it fills texts, it does not draw symbols.
+* The symbol-based report for functional diagrams draws each device's symbol, reduced to its cell as functional placing
+  does. The text-based one only fills texts.
