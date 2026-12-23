@@ -32,8 +32,7 @@ const fn rule(key: &'static str, group: &'static str, label: &'static str) -> Ru
 }
 
 /// The rules the core carries out, in the order they run (PRJ-041…043).
-pub const RULES: [Rule; 28] = [
-    // PRJ-041: project data.
+pub const RULES: &[Rule] = &[
     rule(
         "general.messages",
         "Remove project data",
@@ -50,7 +49,18 @@ pub const RULES: [Rule; 28] = [
         "Remove project data",
         "Unused symbol libraries",
     ),
+    rule("general.forms", "Remove project data", "Unused forms"),
+    rule(
+        "general.plot_frames",
+        "Remove project data",
+        "Unused plot frames",
+    ),
     rule("general.parts", "Remove project data", "Unused parts"),
+    rule(
+        "general.part_variants",
+        "Remove project data",
+        "Unused part variants",
+    ),
     rule(
         "general.languages",
         "Remove project data",
@@ -73,36 +83,80 @@ pub const RULES: [Rule; 28] = [
         "Macro property of components",
     ),
     rule(
+        "general.wire_fabrication",
+        "Remove project data",
+        "Output data of manufactured connections",
+    ),
+    rule(
+        "general.automatic_pages",
+        "Remove project data",
+        "\"Automatically generated\" property of pages",
+    ),
+    rule(
+        "general.unrouted",
+        "Remove project data",
+        "Connections not on the routing path network (topology)",
+    ),
+    rule(
         "general.user_properties",
         "Remove project data",
         "User-defined properties marked \"do not use anymore\"",
+    ),
+    rule(
+        "general.selection_lists",
+        "Remove project data",
+        "Unused entries in selection lists of user-defined properties",
+    ),
+    rule(
+        "general.segment_definitions",
+        "Remove project data",
+        "Unused segment definitions marked \"do not use anymore\"",
+    ),
+    rule(
+        "general.segment_values",
+        "Remove project data",
+        "Segment properties not configured in the segment definition",
+    ),
+    rule(
+        "general.segment_links",
+        "Remove project data",
+        "Invalid links of segments",
+    ),
+    rule(
+        "general.plc_structure",
+        "Remove project data",
+        "PLC structure data at PLC auxiliary functions",
+    ),
+    rule(
+        "general.plc_guids",
+        "Remove project data",
+        "Identifiers from the PLC data exchange",
+    ),
+    rule(
+        "general.bus_data",
+        "Remove project data",
+        "Bus data at bus ports not in single-line representation",
+    ),
+    rule(
+        "general.arrangements",
+        "Remove project data",
+        "Unused user-defined property arrangements",
     ),
     rule(
         "general.definition_points",
         "Remove project data",
         "Connection definition points without connections",
     ),
-    // PRJ-042: unplaced functions and connections, placed objects.
+    rule("devices.spare", "Revise devices", "Remove spare devices"),
     rule(
-        "unplaced.terminals",
-        "Remove unplaced functions",
-        "Terminals",
+        "devices.duplicates",
+        "Revise devices",
+        "Remove unplaced duplicate functions",
     ),
     rule(
-        "unplaced.strips_empty",
-        "Remove unplaced functions",
-        "Terminal strip definitions without terminals",
-    ),
-    rule("unplaced.pins", "Remove unplaced functions", "Plugs (pins)"),
-    rule(
-        "unplaced.plugs_empty",
-        "Remove unplaced functions",
-        "Plug definitions without pins",
-    ),
-    rule(
-        "unplaced.plc",
-        "Remove unplaced functions",
-        "PLC boxes and PLC connection points",
+        "devices.surplus",
+        "Revise devices",
+        "Remove unplaced surplus device functions",
     ),
     rule(
         "unplaced.cables",
@@ -115,9 +169,60 @@ pub const RULES: [Rule; 28] = [
         "Device boxes",
     ),
     rule(
+        "unplaced.device_points",
+        "Remove unplaced functions",
+        "Device connection points",
+    ),
+    rule(
+        "unplaced.plc_boxes",
+        "Remove unplaced functions",
+        "PLC boxes",
+    ),
+    rule(
+        "unplaced.plc_points",
+        "Remove unplaced functions",
+        "PLC connection points",
+    ),
+    rule(
+        "unplaced.terminals",
+        "Remove unplaced functions",
+        "Terminals",
+    ),
+    rule("unplaced.pins", "Remove unplaced functions", "Plugs (pins)"),
+    rule(
+        "unplaced.strips_filled",
+        "Remove unplaced functions",
+        "Terminal strip definitions with terminals",
+    ),
+    rule(
+        "unplaced.plugs_filled",
+        "Remove unplaced functions",
+        "Plug definitions with pins",
+    ),
+    rule(
+        "unplaced.single_line",
+        "Remove unplaced functions",
+        "Single-line functions",
+    ),
+    rule(
+        "unplaced.external",
+        "Remove unplaced functions",
+        "Functions of external representation",
+    ),
+    rule(
         "unplaced.other",
         "Remove unplaced functions",
         "All other functions",
+    ),
+    rule(
+        "unplaced.strips_empty",
+        "Remove unplaced functions",
+        "Terminal strip definitions without terminals",
+    ),
+    rule(
+        "unplaced.plugs_empty",
+        "Remove unplaced functions",
+        "Plug definitions without pins",
     ),
     rule(
         "connections.incorrect",
@@ -125,9 +230,14 @@ pub const RULES: [Rule; 28] = [
         "Incorrect (missing ends)",
     ),
     rule(
-        "connections.all",
+        "connections.duplicate",
         "Remove unplaced connections",
-        "All unplaced connections",
+        "Duplicate",
+    ),
+    rule(
+        "connections.other",
+        "Remove unplaced connections",
+        "All other connections",
     ),
     rule(
         "placed.placeholders",
@@ -139,28 +249,145 @@ pub const RULES: [Rule; 28] = [
         "Remove placed functions",
         "Macro boxes",
     ),
-    // PRJ-043.
+    rule(
+        "placed.strips_empty",
+        "Remove placed functions",
+        "Terminal strip definitions without terminals",
+    ),
+    rule(
+        "placed.plugs_empty",
+        "Remove placed functions",
+        "Plug definitions without pins",
+    ),
+    rule(
+        "unplaced_devices.general",
+        "Remove completely unplaced devices",
+        "General devices",
+    ),
+    rule(
+        "unplaced_devices.strips",
+        "Remove completely unplaced devices",
+        "Terminal strips",
+    ),
+    rule(
+        "unplaced_devices.plugs",
+        "Remove completely unplaced devices",
+        "Plugs",
+    ),
+    rule(
+        "unplaced_devices.plc",
+        "Remove completely unplaced devices",
+        "PLC",
+    ),
+    rule(
+        "unplaced_devices.cables",
+        "Remove completely unplaced devices",
+        "Cables",
+    ),
+    rule(
+        "no_main.general",
+        "Remove unplaced functions without main functions",
+        "General devices",
+    ),
+    rule(
+        "no_main.strips",
+        "Remove unplaced functions without main functions",
+        "Terminal strips / terminals",
+    ),
+    rule(
+        "no_main.plugs",
+        "Remove unplaced functions without main functions",
+        "Plugs / pins",
+    ),
+    rule(
+        "no_main.plc",
+        "Remove unplaced functions without main functions",
+        "PLC devices / connection points",
+    ),
+    rule(
+        "no_main.cables",
+        "Remove unplaced functions without main functions",
+        "Cables / connections in cable",
+    ),
     rule("comments.all", "Comments", "Remove all comments"),
+    rule(
+        "nets.invalid_connections",
+        "Net definition points",
+        "Delete invalid connections",
+    ),
+    rule(
+        "nets.merge",
+        "Net definition points",
+        "Merge net definition points",
+    ),
+    rule(
+        "nets.superfluous",
+        "Net definition points",
+        "Remove superfluous net definition points",
+    ),
+    rule(
+        "nets.all",
+        "Net definition points",
+        "Remove all net definition points and correct connection symbols",
+    ),
     rule(
         "revision.comparison_results",
         "Revision control",
         "Results of property comparison",
     ),
     rule(
-        "protection.all",
-        "Protection",
-        "Device protection and change protection",
-    ), // NEWS-017, ADR-0129.
+        "3d.no_main",
+        "3D data",
+        "Remove part placements without main function",
+    ),
+    rule(
+        "3d.points",
+        "3D data",
+        "Remove unused connection points at part placements",
+    ),
+    rule(
+        "3d.routes",
+        "3D data",
+        "Remove routing connections made invalid by net optimization",
+    ),
+    rule("3d.unplaced", "3D data", "Remove unplaced functions"),
+    rule("3d.surfaces", "3D data", "Remove empty mounting surfaces"),
     rule(
         "3d.view_references",
         "3D data",
         "Remove invalid items and connections from layout space views",
     ),
+    rule("protection.device", "Protection", "Device protection"),
+    rule(
+        "protection.manual",
+        "Protection",
+        "Manual change protection",
+    ),
+    rule(
+        "protection.subproject",
+        "Protection",
+        "Automatic change protection: filed-off subprojects",
+    ),
+    rule(
+        "protection.pre_planning",
+        "Protection",
+        "Automatic change protection: pages from macros in pre-planning",
+    ),
+    rule(
+        "protection.import_3d",
+        "Protection",
+        "Automatic change protection: import of 3D layout spaces",
+    ),
+    rule(
+        "protection.working_section",
+        "Protection",
+        "Automatic change protection: completed working sections",
+    ),
 ];
 
 /// The rules the program carries out outside the document (files and schemes), after
 /// the document's: their keys and labels.
-pub const APP_RULES: [Rule; 2] = [
+pub const APP_RULES: &[Rule] = &[
     rule(
         "general.stored_files",
         "Remove project data",
@@ -171,7 +398,25 @@ pub const APP_RULES: [Rule; 2] = [
         "Remove project data",
         "Project-specific navigator filter schemes",
     ),
+    rule(
+        "general.search_results",
+        "Remove project data",
+        "List of search results",
+    ),
+    rule(
+        "reorganize.project",
+        "Reorganize project",
+        "Reorganize project database",
+    ),
+    rule(ADVANCED_REORGANIZE, "Reorganize project", "Advanced mode"),
 ];
+
+/// The rule ticking its node leaves alone (PRJ-040): it regenerates the connections, so it
+/// is ticked by itself.
+pub const ADVANCED_REORGANIZE: &str = "reorganize.advanced";
+
+/// The scheme value naming the page filter scheme that limits a run (PRJ-040, PRJ-044).
+pub const FILTER_KEY: &str = "filter";
 
 /// The shipped compression schemes: the default one ticks nothing.
 pub fn default_schemes() -> crate::scheme::SchemeSet {
@@ -193,6 +438,13 @@ pub struct Context<'a> {
     pub connections: &'a crate::connection::Options,
     /// The project's translation languages; empty keeps every language.
     pub translation_languages: &'a [String],
+    /// How pages sort: the first net definition point of a net is the graphically first.
+    pub pages: &'a crate::page::PageStructure,
+    /// The texts of the project's settings: the forms and plot frames they name are used.
+    pub settings: &'a [String],
+    /// Whether the run may touch an object (PRJ-040): a filter or a working section leaves
+    /// the others alone.
+    pub scope: &'a dyn Fn(&Document, &Object) -> bool,
 }
 
 /// What one rule did.
@@ -268,7 +520,7 @@ fn remove_tree(doc: &Document, ids: impl IntoIterator<Item = ObjectId>) -> Vec<C
     order.into_iter().rev().map(Change::Remove).collect()
 }
 
-fn clear(o: &Object, key: &str) -> Option<Change> {
+pub(crate) fn clear(o: &Object, key: &str) -> Option<Change> {
     o.get(key).is_some().then(|| Change::SetProp {
         id: o.id,
         key: key.into(),
@@ -277,8 +529,21 @@ fn clear(o: &Object, key: &str) -> Option<Change> {
     })
 }
 
+/// The changes removing those of `ids` in scope with everything below them, and how many.
+pub(crate) fn removed(
+    doc: &Document,
+    ctx: &Context<'_>,
+    mut ids: Vec<ObjectId>,
+) -> (Vec<Change>, usize) {
+    ids.retain(|id| doc.get(*id).is_some_and(|o| (ctx.scope)(doc, o)));
+    ids.sort();
+    ids.dedup();
+    let n = ids.len();
+    (remove_tree(doc, ids), n)
+}
+
 /// The unplaced functions of `doc` whose report role `role` says.
-fn unplaced(doc: &Document, role: impl Fn(Option<ReportRole>) -> bool) -> Vec<&Object> {
+pub(crate) fn unplaced(doc: &Document, role: impl Fn(Option<ReportRole>) -> bool) -> Vec<&Object> {
     doc.of_class(crate::function::CLASS)
         .filter(|o| !Function(o).is_placed(doc))
         .filter(|o| role(Function(o).definition().map(|d| d.report)))
@@ -288,10 +553,8 @@ fn unplaced(doc: &Document, role: impl Fn(Option<ReportRole>) -> bool) -> Vec<&O
 /// The changes of rule `key` on `doc` and how many objects it touched.
 fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
     use ReportRole as R;
-    let removed = |ids: Vec<ObjectId>| {
-        let n = ids.len();
-        (remove_tree(doc, ids), n)
-    };
+    let removed = |ids: Vec<ObjectId>| removed(doc, ctx, ids);
+    let in_scope = |o: &&Object| (ctx.scope)(doc, o);
     let of_class = |c: &str| doc.of_class(c).map(|o| o.id).collect::<Vec<_>>();
     match key {
         "general.messages" => {
@@ -336,9 +599,12 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
             removed(ids)
         }
         "general.parts" => {
-            let c = crate::parts_sync::reorganize(doc);
-            let n = c.iter().filter(|c| matches!(c, Change::Remove(_))).count();
-            (c, n)
+            let (parts, _) = crate::parts_sync::unused(doc);
+            removed(parts)
+        }
+        "general.part_variants" => {
+            let (_, variants) = crate::parts_sync::unused(doc);
+            removed(variants)
         }
         "general.languages" if !ctx.translation_languages.is_empty() => {
             let keep: BTreeSet<&str> = ctx
@@ -370,6 +636,7 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
             // Groups inside groups: the outermost first, so each dissolves into the page.
             let groups: Vec<&Object> = doc
                 .iter()
+                .filter(in_scope)
                 .filter(|o| crate::groups::is_group(o))
                 .filter(|o| {
                     !o.parent
@@ -387,6 +654,7 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
         "general.protected_groups" => {
             let c: Vec<Change> = doc
                 .iter()
+                .filter(in_scope)
                 .filter_map(|o| clear(o, crate::groups::PROTECTED_KEY))
                 .collect();
             let n = c.len();
@@ -395,6 +663,7 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
         "general.macro_property" => {
             let c: Vec<Change> = doc
                 .iter()
+                .filter(in_scope)
                 .flat_map(|o| {
                     [
                         clear(o, crate::macros::FUNCTION_MACRO_KEY),
@@ -423,95 +692,25 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
         }
         "unplaced.terminals" => removed(ids(unplaced(doc, |r| r == Some(R::Terminal)))),
         "unplaced.pins" => removed(ids(unplaced(doc, |r| r == Some(R::Pin)))),
-        "unplaced.plc" => removed(ids(unplaced(doc, |r| {
-            matches!(r, Some(R::PlcBox | R::PlcPoint))
-        }))),
         "unplaced.cables" => removed(ids(unplaced(doc, |r| {
             matches!(r, Some(R::Cable | R::Shield))
         }))),
         "unplaced.device_boxes" => removed(ids(unplaced(doc, |r| r == Some(R::DeviceBox)))),
-        "unplaced.strips_empty" => {
-            let ids: Vec<ObjectId> = crate::terminal::strips(doc, ctx.completion)
-                .into_iter()
-                .filter(|s| s.terminals.is_empty())
-                .filter_map(|s| s.definition)
-                .filter(|d| doc.get(*d).is_some_and(|o| !Function(o).is_placed(doc)))
-                .collect();
-            removed(ids)
-        }
-        "unplaced.plugs_empty" => {
-            let ids: Vec<ObjectId> = crate::plug::plugs(doc, ctx.completion)
-                .into_iter()
-                .filter(|p| p.pins.is_empty())
-                .flat_map(|p| p.definitions)
-                .filter(|d| doc.get(*d).is_some_and(|o| !Function(o).is_placed(doc)))
-                .collect();
-            removed(ids)
-        }
-        "unplaced.other" => removed(ids(unplaced(doc, |r| {
-            !matches!(
-                r,
-                Some(
-                    R::Terminal
-                        | R::TerminalStrip
-                        | R::Pin
-                        | R::Plug
-                        | R::PlcBox
-                        | R::PlcPoint
-                        | R::Cable
-                        | R::Shield
-                        | R::DeviceBox
-                )
-            )
-        }))),
-        "connections.incorrect" | "connections.all" => {
-            let incorrect = key == "connections.incorrect";
-            let ids: Vec<ObjectId> = doc
-                .of_class(crate::connection::CLASS)
-                .filter(|o| crate::unplaced::is_unplaced(o))
-                .filter(|o| {
-                    !incorrect
-                        || crate::connection::ConnectionRef::of(o)
-                            .is_some_and(|c| c.source().is_none() || c.target().is_none())
-                })
-                .map(|o| o.id)
-                .collect();
-            removed(ids)
-        }
         "placed.placeholders" => removed(of_class(crate::placeholder::CLASS)),
         "placed.macro_boxes" => removed(of_class(crate::macro_box::CLASS)),
         "comments.all" => {
-            let ids = of_class(crate::comment::CLASS);
+            let mut ids = of_class(crate::comment::CLASS);
+            ids.retain(|id| doc.get(*id).is_some_and(|o| in_scope(&o)));
             let n = ids.len();
             (crate::comment::delete(doc, &ids), n)
         }
         "revision.comparison_results" => removed(of_class(crate::compare::RESULT_CLASS)),
         "3d.view_references" => crate::saved_views3d::compress(doc),
-        "protection.all" => {
-            use crate::protection as p;
-            let mut c = Vec::new();
-            let mut n = 0;
-            for o in doc.iter() {
-                let mut any = false;
-                for key in [p::SOURCES_KEY, p::SUSPENDED_KEY] {
-                    if let Some(ch) = clear(o, key) {
-                        c.push(ch);
-                        any = true;
-                    }
-                }
-                if matches!(o.get(p::DEVICE_KEY), Some(Value::Bool(true))) {
-                    c.push(p::set_device(o.id, false));
-                    any = true;
-                }
-                n += usize::from(any);
-            }
-            (c, n)
-        }
-        _ => (Vec::new(), 0),
+        _ => crate::compress_rules::run(key, doc, ctx),
     }
 }
 
-fn ids(v: Vec<&Object>) -> Vec<ObjectId> {
+pub(crate) fn ids(v: Vec<&Object>) -> Vec<ObjectId> {
     v.into_iter().map(|o| o.id).collect()
 }
 
@@ -580,6 +779,9 @@ mod tests {
             completion: &completion,
             connections: &options,
             translation_languages: &[],
+            pages: &crate::page::PageStructure::default(),
+            settings: &[],
+            scope: &|_, _| true,
         };
         let ticked: BTreeSet<String> = ["general.layers", "comments.all"]
             .into_iter()

@@ -729,6 +729,42 @@ mod tests {
     use seized_geom::Point;
 
     #[test]
+    fn a_temporary_reference_is_deleted_without_the_right_a_kept_one_is_not() {
+        // PDAT-041 AC, from project management and from the File menu.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_management_db(&tmp.path().join("management.db"))
+            .unwrap();
+        s.create_project(tmp.path(), "P").unwrap();
+        let mut made = Vec::new();
+        for (name, temporary) in [("Kept", false), ("Temporary", true), ("Opened", true)] {
+            let d = ReferenceDialog {
+                dir: tmp.path().display().to_string(),
+                name: name.into(),
+                temporary,
+                error: None,
+            };
+            made.push(s.generate_reference(&d).unwrap());
+        }
+        s.rights = seized_core::rights::Effective::Some(Default::default());
+        let e = s
+            .management_delete(std::slice::from_ref(&made[0]))
+            .unwrap_err();
+        assert!(e.contains("no right to delete reference projects"), "{e}");
+        s.management_delete(std::slice::from_ref(&made[1])).unwrap();
+        assert!(made[0].exists() && !made[1].exists());
+        s.close_project();
+        s.open_project(&made[2], seized_store::project_file::OpenMode::ReadOnly)
+            .unwrap();
+        s.delete_active_project().unwrap();
+        assert!(!made[2].exists());
+
+        s.rights = seized_core::rights::Effective::All;
+        s.management_delete(std::slice::from_ref(&made[0])).unwrap();
+        assert!(!made[0].exists());
+    }
+
+    #[test]
     fn a_reference_compares_to_one_row_for_one_changed_function_text() {
         // T6.14 AC (PDAT-042): two projects differing by one function text give exactly one
         // change row; PDAT-041: the reference is a write-protected copy the original lists;

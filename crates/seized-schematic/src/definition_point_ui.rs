@@ -953,7 +953,7 @@ pub fn dialog_ui(
         }
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Data => data_tab(state, ui, i, d),
         Tab::Display => {
             let lang = state.lang.clone();
@@ -982,7 +982,7 @@ pub fn dialog_ui(
                 ui.radio_value(&mut d.variant, v, i.tr(name));
             }
         }
-    }
+    });
     // CON-034: the list of connections to use, best first; a click uses one.
     if let Some(list) = d.existing.clone() {
         ui.separator();

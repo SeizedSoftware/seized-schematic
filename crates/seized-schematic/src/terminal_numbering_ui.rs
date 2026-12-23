@@ -108,6 +108,7 @@ impl AppState {
             &c,
             &self.page_structure,
         );
+        let changes = self.within_section(changes);
         let n = changes
             .iter()
             .filter(|ch| {

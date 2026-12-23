@@ -778,15 +778,20 @@ pub fn property_grid(
             .filter_map(|id| s.doc.get(*id))
             .any(|o| seized_core::protection::protected(&s.doc, o))
     });
+    // PRJ-054: so do objects another user is editing.
+    let held = src == GridDoc::Project && state.held_by_others(objs);
     let mut text_action: Option<(Vec<ObjectId>, String, u16, TextAction)> = None;
     // API-032: the custom editor to run once the grid is drawn.
     let mut editor_request: Option<GridEdit> = None;
+    // UI-032: the table's properties to copy, or the copied ones to paste.
+    let mut clipboard: Option<ClipboardAction> = None;
     // The user-defined property whose selection list to update (UI-032).
     let mut list_update: Option<String> = None;
     let read_only_project = match src {
         GridDoc::Project => !state.can_edit(),
         GridDoc::Parts | GridDoc::Library => state.grid_session(src).is_none_or(|s| s.read_only),
-    } || protected;
+    } || protected
+        || held;
     let mut edit = None;
     let translation = state.part_translation();
     let values = common_values(
@@ -850,6 +855,7 @@ pub fn property_grid(
                         ui.strong(&name);
                         ui.label(&def.description);
                     });
+                clipboard_menu(state, &label, &i, !read_only_project, &mut clipboard);
                 if label.clicked() {
                     state.prop_ui.info = Some((class.to_string(), def.key.clone()));
                 }
@@ -1159,6 +1165,13 @@ pub fn property_grid(
     {
         state.prop_ui.message = Some(e);
     }
+    match clipboard {
+        Some(ClipboardAction::Copy) => state.copy_properties(src, objs, rows),
+        Some(ClipboardAction::Paste) => {
+            state.prop_ui.message = state.paste_properties(src, class, objs).err();
+        }
+        None => {}
+    }
     if let Some(key) = list_update {
         state.update_user_list(&key);
     }
@@ -1172,6 +1185,128 @@ pub fn property_grid(
     edit
 }
 
+/// What the pop-up menu of a property's name does (UI-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClipboardAction {
+    Copy,
+    Paste,
+}
+
+/// The pop-up menu of a property table's names (UI-032).
+fn clipboard_menu(
+    state: &AppState,
+    name: &egui::Response,
+    i: &I18n,
+    editable: bool,
+    action: &mut Option<ClipboardAction>,
+) {
+    name.context_menu(|ui| {
+        if ui
+            .button(i.tr("Copy properties"))
+            .on_hover_text(i.tr("Copy the table's properties with their values"))
+            .clicked()
+        {
+            *action = Some(ClipboardAction::Copy);
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                editable && !state.property_clipboard.is_empty(),
+                egui::Button::new(i.tr("Paste properties / values")),
+            )
+            .on_hover_text(
+                i.tr("Shown properties take the copied values, the others are added to the table"),
+            )
+            .clicked()
+        {
+            *action = Some(ClipboardAction::Paste);
+            ui.close();
+        }
+    });
+}
+
+/// Whether property `key` says which object it is: copied to another object it would make
+/// the two one.
+fn identifies(class: &str, key: &str) -> bool {
+    seized_core::page::is_identity_key(key)
+        || seized_core::identifier::Block::from_key(key).is_some()
+        || (class == seized_core::parts::CLASS
+            && [
+                seized_core::parts::NUMBER_KEY,
+                seized_core::parts::VARIANT_KEY,
+            ]
+            .contains(&key))
+}
+
+impl AppState {
+    /// Copies the filled, changeable properties of a table with their values (UI-032); what
+    /// several objects differ in, and what identifies one, is left out.
+    fn copy_properties(&mut self, src: GridDoc, objs: &[ObjectId], rows: &[(PropertyDef, u16)]) {
+        let Some(class) = self
+            .grid_session(src)
+            .and_then(|s| s.doc.get(*objs.first()?))
+            .map(|o| o.class.clone())
+        else {
+            return;
+        };
+        self.property_clipboard = rows
+            .iter()
+            .filter(|(d, slot)| {
+                *slot == 0
+                    && seized_core::external_edit::changeable(d)
+                    && !identifies(&class, &d.key)
+            })
+            .filter_map(|(d, slot)| {
+                let v = common_value(self, src, objs, &d.key, *slot).ok()??;
+                let text = seized_core::external_edit::cell(Some(&v), &self.lang);
+                Some((d.key.clone(), text))
+            })
+            .collect();
+    }
+
+    /// Gives `objs` of `class` the copied properties the class has (UI-032), as one step:
+    /// all of them, or none when one is refused.
+    fn paste_properties(
+        &mut self,
+        src: GridDoc,
+        class: &str,
+        objs: &[ObjectId],
+    ) -> Result<(), String> {
+        let copied = self.property_clipboard.clone();
+        let session = self.grid_session(src).ok_or("no project is open")?;
+        let mark = session.history.mark();
+        let edits: Vec<(PropertyDef, String)> = copied
+            .into_iter()
+            .filter_map(|(k, text)| Some((session.registry.get(class, &k)?.clone(), text)))
+            .filter(|(d, _)| {
+                seized_core::external_edit::changeable(d)
+                    && !identifies(class, &d.key)
+                    && !(src == GridDoc::Parts && self.part_property_protected(&d.key))
+            })
+            .collect();
+        let lang = self.lang.clone();
+        let label = self.i18n.tr("Paste properties / values").to_string();
+        let result = edits.into_iter().try_for_each(|(def, text)| {
+            let current = common_value(self, src, objs, &def.key, 0).ok().flatten();
+            let value = seized_core::props::parse_value(&def, &text, current.as_ref(), &lang)
+                .map_err(|e| format!("{}: {e}", def.name))?;
+            store_property(self, src, objs, &def, 0, value)
+        });
+        let session = match src {
+            GridDoc::Project => self.project.as_mut().map(|p| &mut p.session),
+            GridDoc::Parts => self.parts.as_mut().map(|p| &mut p.session),
+            GridDoc::Library => self.harness_library.as_mut().map(|l| &mut l.db.session),
+        }
+        .ok_or("no project is open")?;
+        if result.is_ok() {
+            session.history.squash_since(mark, &label);
+        } else {
+            session.roll_back_since(mark).map_err(|e| e.to_string())?;
+        }
+        result
+    }
+}
+
 /// Parses and stores an edit made in a property grid; errors go to `prop_ui.message`.
 pub fn apply_edit(
     state: &mut AppState,
@@ -1183,26 +1318,38 @@ pub fn apply_edit(
         .ok()
         .flatten();
     let result = seized_core::props::parse_value(&def, &text, current.as_ref(), &fmt.lang)
-        .and_then(|v| match src {
-            GridDoc::Project => state.set_property(&objs, &def.key, slot, v),
-            GridDoc::Parts => state.set_part_property(&objs, &def.key, slot, v),
-            GridDoc::Library => state.library_commit(
-                &def.name,
-                objs.iter()
-                    .map(|id| seized_core::command::Change::SetProp {
-                        id: *id,
-                        key: def.key.clone(),
-                        slot,
-                        value: v.clone(),
-                    })
-                    .collect(),
-            ),
-        });
+        .and_then(|v| store_property(state, src, &objs, &def, slot, v));
     // EDT-057: a typed value joins a self-extending list.
     if result.is_ok() && matches!(def.editor, Editor::Suggest(_)) {
         state.extend_user_list(&def.key, &text);
     }
     state.prop_ui.message = result.err();
+}
+
+/// Gives property `def` of `objs` value `v` in the document they are from.
+fn store_property(
+    state: &mut AppState,
+    src: GridDoc,
+    objs: &[ObjectId],
+    def: &PropertyDef,
+    slot: u16,
+    v: Option<Value>,
+) -> Result<(), String> {
+    match src {
+        GridDoc::Project => state.set_property(objs, &def.key, slot, v),
+        GridDoc::Parts => state.set_part_property(objs, &def.key, slot, v),
+        GridDoc::Library => state.library_commit(
+            &def.name,
+            objs.iter()
+                .map(|id| seized_core::command::Change::SetProp {
+                    id: *id,
+                    key: def.key.clone(),
+                    slot,
+                    value: v.clone(),
+                })
+                .collect(),
+        ),
+    }
 }
 
 /// Configure-properties dialog (UI-035): pick and order the properties of each object class

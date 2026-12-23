@@ -494,7 +494,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
         }
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Point => {
             egui::Grid::new("interruption_point")
                 .num_columns(2)
@@ -534,6 +534,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
                     ui.label("");
                     ui.checkbox(&mut d.all_references, i.tr("Display all cross-references"));
                     ui.end_row();
+                    crate::component_ui::external_reference_row(state, ui, i, d.id);
                 });
             // CON-019: the names in use; a choice takes the name (and the first point's
             // description); a single point chosen in the tree gives its editable data.
@@ -570,7 +571,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
                 ui.radio_value(&mut d.variant, v, i.tr(name));
             }
         }
-    }
+    });
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }

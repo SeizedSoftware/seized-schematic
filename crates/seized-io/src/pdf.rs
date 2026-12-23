@@ -86,6 +86,11 @@ pub struct Options {
     pub margins: Option<Margins>,
     /// PDF/A-1b for long-term archiving (PAGE-047).
     pub pdfa: bool,
+    /// The file can be read, printed and copied from, not changed (PAGE-047). Not with
+    /// PDF/A, which allows no encryption.
+    pub read_only: bool,
+    /// Laid out so that a browser shows the first page while the rest loads (PAGE-047).
+    pub quick_web: bool,
     pub draw: DrawOptions,
     /// When the document was made (seconds since the Unix epoch); PDF/A requires it.
     pub created: i64,
@@ -891,11 +896,18 @@ pub fn export<R: Resources>(
         Some(mm) => zoom_jumps(&pdf, zoom_factor(mm)).unwrap_or(pdf),
         None => pdf,
     };
-    // PAGE-043: no red frames in PDF/A, which allows no JavaScript.
-    if o.pdfa || frames.is_empty() {
-        return Ok(pdf);
+    // PAGE-043: no red frames in PDF/A, which allows no JavaScript, nor in a file that may
+    // not be changed: showing one changes its annotation.
+    let read_only = o.read_only && !o.pdfa;
+    let pdf = if o.pdfa || read_only || frames.is_empty() {
+        pdf
+    } else {
+        frame_jumps(&pdf, &frames).unwrap_or(pdf)
+    };
+    if read_only || o.quick_web {
+        return crate::pdf_finish::finish(&pdf, read_only, o.quick_web);
     }
-    Ok(frame_jumps(&pdf, &frames).unwrap_or(pdf))
+    Ok(pdf)
 }
 
 fn bounds(points: &[Point]) -> (Point, Point) {
@@ -1232,6 +1244,8 @@ mod tests {
             size: OutputSize::Original,
             margins: None,
             pdfa: false,
+            read_only: false,
+            quick_web: false,
             draw: DrawOptions {
                 qr_shift_jis: false,
                 text_box_mm: None,
@@ -1366,6 +1380,8 @@ mod tests {
             &pages,
             &Options {
                 pdfa: true,
+                read_only: false,
+                quick_web: false,
                 ..options
             },
             &mut Test,
@@ -1499,6 +1515,8 @@ mod tests {
             size: OutputSize::Original,
             margins: None,
             pdfa: false,
+            read_only: false,
+            quick_web: false,
             draw: DrawOptions {
                 qr_shift_jis: false,
                 text_box_mm: None,

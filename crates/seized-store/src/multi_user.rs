@@ -60,12 +60,19 @@ pub fn with_pages(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
     set.into_iter().collect()
 }
 
-/// The page `id` is on, through its parent chain in `doc` (itself for a page); in harness
-/// projects the document plays the page's part (ADR-0155: the document is the lock unit).
+/// The page `id` is on, through its parent chain in `doc` (itself for a page). A layout
+/// space plays the page's part for what it holds (PRJ-054), as in harness projects the
+/// document does (ADR-0155: the document is the lock unit).
 fn page_of(doc: &Document, mut id: ObjectId) -> Option<ObjectId> {
     for _ in 0..64 {
         let o = doc.get(id)?;
-        if o.class == class::PAGE || o.class == seized_core::harness_project::DOCUMENT_CLASS {
+        if [
+            class::PAGE,
+            seized_core::harness_project::DOCUMENT_CLASS,
+            seized_core::layout_space::CLASS,
+        ]
+        .contains(&o.class.as_str())
+        {
             return Some(id);
         }
         id = o.parent?;

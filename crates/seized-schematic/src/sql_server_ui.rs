@@ -8,10 +8,7 @@ use seized_core::value::Value;
 use seized_store::sql_server::{Kind, Login, Server};
 
 use crate::i18n::I18n;
-use crate::parts_ui::{
-    DATABASE_SETTING, SOURCE_FILE, SOURCE_SERVER, SOURCE_SETTING, SQL_CATALOG_SETTING,
-    SQL_LOGIN_SETTING, SQL_SERVER_SETTING, SQL_USER_SETTING,
-};
+use crate::parts_ui::{DATABASE_SETTING, SOURCE_FILE, SOURCE_SERVER, SOURCE_SETTING};
 use crate::state::AppState;
 
 /// The SQL Server dialog: the connection as edited, and what it reported last.
@@ -24,21 +21,43 @@ pub struct SqlServerDialog {
 }
 
 impl AppState {
-    /// The parts database's server as the settings and the session's password give it.
-    pub fn sql_server(&self) -> Server {
-        let s = &self.settings;
+    /// The server the settings below `prefix` name, with the session's `password`.
+    pub fn server_of(&self, prefix: &str, password: &str) -> Server {
+        let text = |k: &str| self.settings.text(&format!("{prefix}.{k}")).to_string();
         Server {
-            server: s.text(SQL_SERVER_SETTING).to_string(),
-            catalog: s.text(SQL_CATALOG_SETTING).to_string(),
-            login: if s.text(SQL_LOGIN_SETTING) == "server" {
+            server: text("sql_server"),
+            catalog: text("sql_catalog"),
+            login: if text("sql_login") == "server" {
                 Login::Server
             } else {
                 Login::Integrated
             },
-            user: s.text(SQL_USER_SETTING).to_string(),
-            password: self.sql_password.clone(),
+            user: text("sql_user"),
+            password: password.to_string(),
             connection_string: String::new(),
         }
+    }
+
+    /// Stores `server`, but for its password, in the settings below `prefix`.
+    pub fn store_server(&mut self, prefix: &str, server: &Server) -> Result<(), String> {
+        let login = match server.login {
+            Login::Server => "server",
+            Login::Integrated => "integrated",
+        };
+        for (k, v) in [
+            ("sql_server", server.server.trim()),
+            ("sql_catalog", server.catalog.trim()),
+            ("sql_login", login),
+            ("sql_user", server.user.trim()),
+        ] {
+            self.set_setting(&format!("{prefix}.{k}"), Value::Text(v.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The parts database's server as the settings and the session's password give it.
+    pub fn sql_server(&self) -> Server {
+        self.server_of("user.parts", &self.sql_password)
     }
 
     pub fn sql_server_dialog(&self) -> SqlServerDialog {
@@ -53,19 +72,8 @@ impl AppState {
     /// kept for the session, the open parts database closed so the next use opens the
     /// server's.
     pub fn use_sql_server_parts(&mut self, server: &Server) -> Result<(), String> {
-        let login = match server.login {
-            Login::Server => "server",
-            Login::Integrated => "integrated",
-        };
-        for (k, v) in [
-            (SOURCE_SETTING, SOURCE_SERVER),
-            (SQL_SERVER_SETTING, server.server.trim()),
-            (SQL_CATALOG_SETTING, server.catalog.trim()),
-            (SQL_LOGIN_SETTING, login),
-            (SQL_USER_SETTING, server.user.trim()),
-        ] {
-            self.set_setting(k, Value::Text(v.to_string()))?;
-        }
+        self.set_setting(SOURCE_SETTING, Value::Text(SOURCE_SERVER.into()))?;
+        self.store_server("user.parts", server)?;
         self.sql_password = server.password.clone();
         self.parts = None;
         Ok(())
@@ -162,6 +170,44 @@ impl AppState {
     }
 }
 
+/// Where a database lies and how to log in.
+pub fn connection_fields(ui: &mut egui::Ui, i: &I18n, server: &mut Server) {
+    egui::Grid::new("sql_server").num_columns(2).show(ui, |ui| {
+        let l = ui.label(i.tr("Server"));
+        ui.text_edit_singleline(&mut server.server)
+            .labelled_by(l.id)
+            .on_hover_text(i.tr("host, host,port or host\\instance,port"));
+        ui.end_row();
+        let l = ui.label(i.tr("Database"));
+        ui.text_edit_singleline(&mut server.catalog)
+            .labelled_by(l.id);
+        ui.end_row();
+        ui.label(i.tr("Login"));
+        ui.horizontal(|ui| {
+            ui.radio_value(
+                &mut server.login,
+                Login::Integrated,
+                i.tr("Operating system"),
+            );
+            ui.radio_value(&mut server.login, Login::Server, i.tr("Server login"));
+        });
+        ui.end_row();
+        let server_login = server.login == Login::Server;
+        let l = ui.label(i.tr("User"));
+        ui.add_enabled(server_login, egui::TextEdit::singleline(&mut server.user))
+            .labelled_by(l.id);
+        ui.end_row();
+        let l = ui.label(i.tr("Password"));
+        ui.add_enabled(
+            server_login,
+            egui::TextEdit::singleline(&mut server.password).password(true),
+        )
+        .labelled_by(l.id)
+        .on_hover_text(i.tr("Kept for this session only, never stored"));
+        ui.end_row();
+    });
+}
+
 /// The SQL Server dialog; true when it closes.
 pub fn dialog_ui(
     state: &mut AppState,
@@ -169,42 +215,10 @@ pub fn dialog_ui(
     i: &I18n,
     d: &mut SqlServerDialog,
 ) -> bool {
-    egui::Grid::new("sql_server").num_columns(2).show(ui, |ui| {
-        let l = ui.label(i.tr("Server"));
-        ui.text_edit_singleline(&mut d.server.server)
-            .labelled_by(l.id)
-            .on_hover_text(i.tr("host, host,port or host\\instance,port"));
-        ui.end_row();
-        let l = ui.label(i.tr("Database"));
-        ui.text_edit_singleline(&mut d.server.catalog)
-            .labelled_by(l.id);
-        ui.end_row();
-        ui.label(i.tr("Login"));
-        ui.horizontal(|ui| {
-            ui.radio_value(
-                &mut d.server.login,
-                Login::Integrated,
-                i.tr("Operating system"),
-            );
-            ui.radio_value(&mut d.server.login, Login::Server, i.tr("Server login"));
-        });
-        ui.end_row();
-        let server_login = d.server.login == Login::Server;
-        let l = ui.label(i.tr("User"));
-        ui.add_enabled(server_login, egui::TextEdit::singleline(&mut d.server.user))
-            .labelled_by(l.id);
-        ui.end_row();
-        let l = ui.label(i.tr("Password"));
-        ui.add_enabled(
-            server_login,
-            egui::TextEdit::singleline(&mut d.server.password).password(true),
-        )
-        .labelled_by(l.id)
-        .on_hover_text(i.tr("Kept for this session only, never stored"));
-        ui.end_row();
+    connection_fields(ui, i, &mut d.server);
+    ui.horizontal(|ui| {
         let l = ui.label(i.tr("Name of a new parts database"));
         ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
-        ui.end_row();
     });
     ui.horizontal(|ui| {
         if ui.button(i.tr("Test connection")).clicked() {
@@ -348,10 +362,8 @@ mod tests {
         assert_eq!(s.sql_server().catalog, "Parts");
         assert_eq!(s.sql_server().password, "secret");
         assert!(s.parts.is_none(), "the next use opens the server's");
-        assert!(
-            !s.settings.text(SQL_USER_SETTING).is_empty()
-                && s.settings.text(SQL_SERVER_SETTING) == "db01,1450"
-        );
+        assert_eq!(s.sql_server().user, "parts");
+        assert_eq!(s.sql_server().server, "db01,1450");
         // A connection string stands alone.
         let mut c = ActionContext::from([
             ("DataSourceType", "1"),

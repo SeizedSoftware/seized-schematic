@@ -1,15 +1,15 @@
 //! Project management database (T1.24; spec PRJ-016, PRJ-017, PRJ-021).
 //!
-//! An embedded SQLite file (default `Projects.db`) listing the directories loaded into
-//! project management and the projects found below them, with a copy of each project's
-//! properties so the dialog can show and filter them without opening every project. SQL
-//! server databases come with Phase 12.
+//! The directories loaded into project management and the projects found below them, with a
+//! copy of each project's properties so the dialog can show and filter them without opening
+//! every project. They lie in an SQLite file (default `Projects.db`) or in an SQL Server
+//! database several users share (ADR-0260).
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use seized_core::value::Value;
 
 use crate::project_file::{self, PROJECT_EXT};
@@ -38,9 +38,43 @@ impl ManagedProject {
     }
 }
 
-pub struct Management {
-    conn: Connection,
+/// A directory loaded into project management.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Directory {
+    pub path: PathBuf,
+    /// Its subdirectories are searched too.
+    pub below: bool,
 }
+
+/// A change of the lists.
+pub(crate) enum Edit {
+    PutDirectory {
+        path: String,
+        below: bool,
+    },
+    /// Forgets a directory and every project found below it.
+    RemoveDirectory(String),
+    PutProject {
+        path: String,
+        directory: String,
+        properties: String,
+    },
+    RemoveProject(String),
+    ClearProjects,
+}
+
+/// Where the lists lie.
+pub(crate) trait Lists {
+    /// The loaded directories, sorted by path.
+    fn directories(&self) -> Result<Vec<Directory>>;
+    /// Every project's path, directory and properties (JSON), sorted by path.
+    fn projects(&self) -> Result<Vec<[String; 3]>>;
+    /// Makes `edits`, all or none.
+    fn apply(&mut self, edits: &[Edit]) -> Result<()>;
+}
+
+/// The lists in an SQLite file.
+struct FileLists(Connection);
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS directories (
@@ -54,11 +88,68 @@ const SCHEMA: &str = "
     );
 ";
 
+impl Lists for FileLists {
+    fn directories(&self) -> Result<Vec<Directory>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT path, below FROM directories ORDER BY path")?;
+        let rows = stmt.query_map([], |r| {
+            Ok(Directory {
+                path: r.get::<_, String>(0)?.into(),
+                below: r.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    fn projects(&self) -> Result<Vec<[String; 3]>> {
+        let mut stmt = self
+            .0
+            .prepare("SELECT path, directory, properties FROM projects ORDER BY path")?;
+        let rows = stmt.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    fn apply(&mut self, edits: &[Edit]) -> Result<()> {
+        let tx = self.0.transaction()?;
+        for e in edits {
+            match e {
+                Edit::PutDirectory { path, below } => tx.execute(
+                    "INSERT OR REPLACE INTO directories (path, below) VALUES (?1, ?2)",
+                    params![path, below],
+                )?,
+                Edit::RemoveDirectory(path) => {
+                    tx.execute("DELETE FROM projects WHERE directory = ?1", [path])?;
+                    tx.execute("DELETE FROM directories WHERE path = ?1", [path])?
+                }
+                Edit::PutProject {
+                    path,
+                    directory,
+                    properties,
+                } => tx.execute(
+                    "INSERT OR REPLACE INTO projects (path, directory, properties) VALUES (?1, ?2, ?3)",
+                    params![path, directory, properties],
+                )?,
+                Edit::RemoveProject(path) => {
+                    tx.execute("DELETE FROM projects WHERE path = ?1", [path])?
+                }
+                Edit::ClearProjects => tx.execute("DELETE FROM projects", [])?,
+            };
+        }
+        Ok(tx.commit()?)
+    }
+}
+
+/// A project management database.
+pub struct Management {
+    lists: Box<dyn Lists>,
+}
+
 impl Management {
-    /// Creates a new database (fails if the file exists).
+    /// Creates a new database file (fails if it exists).
     pub fn create(path: &Path) -> Result<Self> {
         if path.exists() {
-            return Err(StoreError::Corrupt(format!(
+            return Err(StoreError::Failed(format!(
                 "{} already exists",
                 path.display()
             )));
@@ -66,7 +157,7 @@ impl Management {
         Self::open(path)
     }
 
-    /// Opens a database, creating its tables if needed.
+    /// Opens a database file, creating its tables if needed.
     pub fn open(path: &Path) -> Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
@@ -82,20 +173,38 @@ impl Management {
                 [],
             )?;
         }
-        Ok(Self { conn })
+        Ok(Self {
+            lists: Box::new(FileLists(conn)),
+        })
+    }
+
+    /// The database on `server` (PRJ-016). Nothing is connected yet: each operation is a
+    /// connection of its own, as the parts database's are (ADR-0105).
+    pub fn on_server(server: &crate::sql_server::Server) -> Self {
+        Self {
+            lists: Box::new(crate::sql_server::ServerLists(server.clone())),
+        }
     }
 
     /// Loaded directories, sorted.
     pub fn directories(&self) -> Result<Vec<PathBuf>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT path FROM directories ORDER BY path")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows
-            .collect::<std::result::Result<Vec<_>, _>>()?
+        Ok(self
+            .lists
+            .directories()?
             .into_iter()
-            .map(PathBuf::from)
+            .map(|d| d.path)
             .collect())
+    }
+
+    /// The entries of `projects` found in `dir`.
+    fn found(dir: &Path, below: bool, projects: &[PathBuf]) -> Vec<Edit> {
+        let directory = Edit::PutDirectory {
+            path: key(dir),
+            below,
+        };
+        std::iter::once(directory)
+            .chain(projects.iter().map(|p| project_entry(p, dir)))
+            .collect()
     }
 
     /// Loads a directory (PRJ-017): with `below` every project below it, at any depth, else
@@ -103,45 +212,29 @@ impl Management {
     pub fn load_directory(&mut self, dir: &Path, below: bool) -> Result<usize> {
         let found = find_projects(dir, below)?;
         if found.is_empty() {
-            return Err(StoreError::Corrupt(format!(
+            return Err(StoreError::Failed(format!(
                 "{} contains no project",
                 dir.display()
             )));
         }
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT OR REPLACE INTO directories (path, below) VALUES (?1, ?2)",
-            params![key(dir), below],
-        )?;
-        for p in &found {
-            tx.execute(
-                "INSERT OR REPLACE INTO projects (path, directory, properties) VALUES (?1, ?2, ?3)",
-                params![key(p), key(dir), properties_json(p)],
-            )?;
-        }
-        tx.commit()?;
+        self.lists.apply(&Self::found(dir, below, &found))?;
         Ok(found.len())
     }
 
     /// Re-reads every loaded directory (PRJ-021 "Update data"): new projects appear, deleted
-    /// ones go, properties are refreshed.
+    /// ones go, properties are refreshed. The directories are read before anything is
+    /// changed, so that others sharing the database never see it empty.
     pub fn update(&mut self) -> Result<()> {
-        let dirs = self.directories()?;
-        self.conn.execute("DELETE FROM projects", [])?;
-        for d in dirs {
-            let below = self.conn.query_row(
-                "SELECT below FROM directories WHERE path = ?1",
-                params![d.to_string_lossy()],
-                |r| r.get(0),
-            )?;
-            if d.is_dir() && !find_projects(&d, below)?.is_empty() {
-                self.load_directory(&d, below)?;
+        let mut edits = vec![Edit::ClearProjects];
+        for d in self.lists.directories()? {
+            let found = find_projects(&d.path, d.below)?;
+            if found.is_empty() {
+                edits.push(Edit::RemoveDirectory(key(&d.path)));
             } else {
-                self.conn
-                    .execute("DELETE FROM directories WHERE path = ?1", params![key(&d)])?;
+                edits.extend(Self::found(&d.path, d.below, &found));
             }
         }
-        Ok(())
+        self.lists.apply(&edits)
     }
 
     /// Adds one project (created, copied or moved by project management) under the loaded
@@ -155,72 +248,37 @@ impl Management {
         else {
             return Ok(());
         };
-        self.conn.execute(
-            "INSERT OR REPLACE INTO projects (path, directory, properties) VALUES (?1, ?2, ?3)",
-            params![key(path), key(&dir), properties_json(path)],
-        )?;
-        Ok(())
+        self.lists.apply(&[project_entry(path, &dir)])
     }
 
     /// Forgets projects (PRJ-017 "Remove from project management"; files stay).
     pub fn remove_projects(&mut self, paths: &[PathBuf]) -> Result<()> {
-        for p in paths {
-            self.conn
-                .execute("DELETE FROM projects WHERE path = ?1", params![key(p)])?;
-        }
-        Ok(())
+        let edits: Vec<Edit> = paths.iter().map(|p| Edit::RemoveProject(key(p))).collect();
+        self.lists.apply(&edits)
     }
 
     /// Forgets a loaded directory and every project found below it.
     pub fn remove_directory(&mut self, dir: &Path) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM projects WHERE directory = ?1",
-            params![key(dir)],
-        )?;
-        self.conn
-            .execute("DELETE FROM directories WHERE path = ?1", params![key(dir)])?;
-        Ok(())
+        self.lists.apply(&[Edit::RemoveDirectory(key(dir))])
     }
 
     /// Every managed project, sorted by path.
     pub fn projects(&self) -> Result<Vec<ManagedProject>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT path, directory, properties FROM projects ORDER BY path")?;
-        let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (path, directory, props) = row?;
-            out.push(ManagedProject {
+        let rows = self.lists.projects()?;
+        Ok(rows
+            .into_iter()
+            .map(|[path, directory, props]| ManagedProject {
                 path: path.into(),
                 directory: directory.into(),
                 properties: serde_json::from_str(&props).unwrap_or_default(),
-            });
-        }
-        Ok(out)
+            })
+            .collect())
     }
 
     /// One project, if managed.
     pub fn project(&self, path: &Path) -> Result<Option<ManagedProject>> {
-        let row = self
-            .conn
-            .query_row(
-                "SELECT directory, properties FROM projects WHERE path = ?1",
-                params![key(path)],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-            )
-            .optional()?;
-        Ok(row.map(|(directory, props)| ManagedProject {
-            path: path.to_path_buf(),
-            directory: directory.into(),
-            properties: serde_json::from_str(&props).unwrap_or_default(),
-        }))
+        let path = PathBuf::from(key(path));
+        Ok(self.projects()?.into_iter().find(|p| p.path == path))
     }
 
     /// Load project information (PRJ-021): the projects a project list (as "Output project
@@ -229,9 +287,9 @@ impl Management {
     /// left out. Returns how many were loaded.
     pub fn load_project_list_xml(&mut self, xml: &str) -> Result<usize> {
         let doc = roxmltree::Document::parse(xml)
-            .map_err(|e| StoreError::Corrupt(format!("not a project list: {e}")))?;
+            .map_err(|e| StoreError::Failed(format!("not a project list: {e}")))?;
         if doc.root_element().tag_name().name() != "projects" {
-            return Err(StoreError::Corrupt("not a project list".into()));
+            return Err(StoreError::Failed("not a project list".into()));
         }
         let listed: Vec<(PathBuf, PathBuf)> = doc
             .root_element()
@@ -247,18 +305,20 @@ impl Management {
             })
             .filter(|(p, _)| p.is_file())
             .collect();
-        let tx = self.conn.transaction()?;
+        let mut known = self.directories()?;
+        let mut edits = Vec::new();
         for (path, dir) in &listed {
-            tx.execute(
-                "INSERT OR IGNORE INTO directories (path) VALUES (?1)",
-                params![key(dir)],
-            )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO projects (path, directory, properties) VALUES (?1, ?2, ?3)",
-                params![key(path), key(dir), properties_json(path)],
-            )?;
+            // A directory loaded already keeps whether its subdirectories are searched.
+            if !known.contains(dir) {
+                known.push(dir.clone());
+                edits.push(Edit::PutDirectory {
+                    path: key(dir),
+                    below: true,
+                });
+            }
+            edits.push(project_entry(path, dir));
         }
-        tx.commit()?;
+        self.lists.apply(&edits)?;
         Ok(listed.len())
     }
 
@@ -326,6 +386,14 @@ fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+fn project_entry(path: &Path, directory: &Path) -> Edit {
+    Edit::PutProject {
+        path: key(path),
+        directory: key(directory),
+        properties: properties_json(path),
+    }
+}
+
 /// The project's properties as JSON (empty when they cannot be read).
 fn properties_json(path: &Path) -> String {
     let map: BTreeMap<String, Value> = project_file::preview(path)
@@ -367,16 +435,51 @@ mod tests {
     fn loading_a_directory_finds_nested_projects() {
         // PRJ-017 acceptance: a folder with nested projects; the tree mirrors the folders.
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plants");
+        plants(tmp.path());
+        let m = Management::create(&tmp.path().join(DEFAULT_FILE)).unwrap();
+        directories_are_managed(m, tmp.path());
+    }
+
+    /// PRJ-016 against a real server: `SEIZED_TEST_SQL_SERVER` names it as a connection
+    /// string with user and password; the test creates its database and leaves it there.
+    #[test]
+    fn directories_are_managed_on_a_server() {
+        use crate::sql_server::{Kind, Login, Server};
+        let Ok(connection_string) = std::env::var("SEIZED_TEST_SQL_SERVER") else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        plants(tmp.path());
+        let server = Server {
+            catalog: format!("Projects_{}", std::process::id()),
+            login: Login::Server,
+            connection_string,
+            ..Server::default()
+        };
+        server.create(Kind::Management, "").unwrap();
+        directories_are_managed(Management::on_server(&server), tmp.path());
+        let parts = Server {
+            catalog: "master".into(),
+            ..server
+        };
+        assert!(Management::on_server(&parts).projects().is_err());
+    }
+
+    /// Three projects in nested folders below `plants` in `dir`.
+    fn plants(dir: &Path) {
+        let root = dir.join("plants");
         for sub in ["north", "south/old"] {
             fs::create_dir_all(root.join(sub)).unwrap();
         }
         drop(create(&root.join("north"), "N1", &env()).unwrap());
         drop(create(&root.join("south/old"), "S1", &env()).unwrap());
         drop(create(&root, "Top", &env()).unwrap());
-        let mut m = Management::create(&tmp.path().join(DEFAULT_FILE)).unwrap();
+    }
+
+    fn directories_are_managed(mut m: Management, dir: &Path) {
+        let root = dir.join("plants");
         assert!(
-            m.load_directory(&tmp.path().join("plants/north/N1.sschdata"), true)
+            m.load_directory(&dir.join("plants/north/N1.sschdata"), true)
                 .is_err(),
             "no project inside"
         );
@@ -400,7 +503,7 @@ mod tests {
         assert!(xml.contains("name=\"S1\""));
         // PRJ-021: Load project information reads the list back into another management,
         // leaving out a listed project that is gone.
-        let mut other = Management::create(&tmp.path().join("other.db")).unwrap();
+        let mut other = Management::create(&dir.join("other.db")).unwrap();
         let gone = xml.replacen("Top.ssch", "Gone.ssch", 1);
         assert_eq!(other.load_project_list_xml(&gone).unwrap(), 2);
         assert_eq!(other.projects().unwrap().len(), 2);

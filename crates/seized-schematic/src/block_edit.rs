@@ -106,6 +106,40 @@ impl AppState {
         self.edit_properties(ids)
     }
 
+    /// Properties dialog `d` with the project's data as it is now (PRJ-054: the user who
+    /// held it is done); a dialog that reads the project as it draws stays itself.
+    pub(crate) fn reopened(&mut self, d: Dialog) -> Dialog {
+        match &d {
+            Dialog::BlockEdit(_) => return d,
+            Dialog::PageProperties { ids, .. } => {
+                return self.page_properties_for(ids.clone()).unwrap_or(d);
+            }
+            Dialog::Text(t) => {
+                if let crate::text_ui::TextTarget::Edit(id) = t.target {
+                    self.open_text(id);
+                }
+            }
+            Dialog::Hyperlink(h) => {
+                if let Some(id) = h.id {
+                    self.open_hyperlink_dialog(id);
+                }
+            }
+            Dialog::Comment(c) => {
+                if let crate::comment_ui::Target::Edit(id) = c.target
+                    && let Err(e) = self.ask_edit_comment(id)
+                {
+                    self.status = e;
+                }
+            }
+            _ => {
+                if let Some(id) = d.edited().first() {
+                    self.open_properties(*id, d.is_global());
+                }
+            }
+        }
+        self.dialog.take().unwrap_or(d)
+    }
+
     /// The properties dialog of object `id`, by its class; `global`: Properties (global)
     /// where the class has it (DEV-047, CON-020).
     pub fn open_properties(&mut self, id: ObjectId, global: bool) {
@@ -117,13 +151,6 @@ impl AppState {
         else {
             return;
         };
-        // PRJ-054, PRJ-055: the object and its page are locked while the dialog edits them;
-        // held by another user, the conflict window says by whom and the dialog still
-        // opens for viewing (its OK is refused while they hold it).
-        if let Some(doc) = self.session().map(|s| &s.doc) {
-            let ids = seized_store::multi_user::with_pages(doc, &[id]);
-            let _ = self.lock_objects(&ids);
-        }
         match class.as_str() {
             function::CLASS if global => self.open_component_global(id),
             function::CLASS => self.open_component(id),
@@ -202,33 +229,42 @@ pub fn dialog_ui(
     });
     ui.separator();
     let mut edit = None;
-    if let Some(t) = types.iter().find(|t| t.key == chosen) {
-        let ObjectType {
-            key, class, objs, ..
-        } = t;
-        ui.strong(format!("{} ({})", i.tr(&t.label), objs.len()));
-        let rows = if key == property_panel::ALL_COMPONENTS {
-            property_panel::common_component_rows(state)
-        } else {
-            property_panel::rows_for(state, property_panel::GridDoc::Project, class, objs, d.mode)
-        };
-        let find = d.find.to_lowercase();
-        egui::ScrollArea::vertical()
-            .id_salt("block_edit_rows")
-            .max_height(360.0)
-            .show(ui, |ui| {
-                edit = property_panel::property_grid(
+    crate::multi_user_ui::fields(ui, i, |ui| {
+        if let Some(t) = types.iter().find(|t| t.key == chosen) {
+            let ObjectType {
+                key, class, objs, ..
+            } = t;
+            ui.strong(format!("{} ({})", i.tr(&t.label), objs.len()));
+            let rows = if key == property_panel::ALL_COMPONENTS {
+                property_panel::common_component_rows(state)
+            } else {
+                property_panel::rows_for(
                     state,
                     property_panel::GridDoc::Project,
-                    ui,
-                    ("block_edit_grid", class),
                     class,
                     objs,
-                    &rows,
-                    &find,
-                );
-            });
-    }
+                    d.mode,
+                )
+            };
+            let find = d.find.to_lowercase();
+            egui::ScrollArea::vertical()
+                .id_salt("block_edit_rows")
+                .max_height(360.0)
+                .vscroll(crate::multi_user_ui::scrolls(ui))
+                .show(ui, |ui| {
+                    edit = property_panel::property_grid(
+                        state,
+                        property_panel::GridDoc::Project,
+                        ui,
+                        ("block_edit_grid", class),
+                        class,
+                        objs,
+                        &rows,
+                        &find,
+                    );
+                });
+        }
+    });
     if let Some(e) = edit {
         let fmt = state.display_format();
         property_panel::apply_edit(state, property_panel::GridDoc::Project, e, &fmt);

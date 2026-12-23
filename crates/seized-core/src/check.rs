@@ -232,6 +232,10 @@ pub mod numbers {
     pub const VERIFY_PROPERTY: u32 = 16102;
     pub const VERIFY_STRUCTURE: u32 = 16103;
     pub const VERIFY_LAYER: u32 = 16104;
+    /// PRJ-081: raised by storing a subproject back, never by a check run.
+    pub const SUBPROJECT_ORIGINAL_CHANGED: u32 = 25001;
+    pub const SUBPROJECT_OUTSIDE_SECTION: u32 = 25002;
+    pub const SUBPROJECT_KEPT: u32 = 25003;
     /// API-002, ADR-0220: what a plugin's verification found.
     pub const PLUGIN: u32 = 18101;
 }
@@ -1041,7 +1045,28 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 66] = [
+static REPORTED: [Reported; 69] = [
+    reported(
+        numbers::SUBPROJECT_ORIGINAL_CHANGED,
+        "Subproject {1}: {2} was changed in the original after the subproject was filed off",
+        "Storing the subproject back replaces this object, so what was changed here is lost (PRJ-081). Note the change before storing, or stop.",
+        Category::Warning,
+        raised_elsewhere,
+    ),
+    reported(
+        numbers::SUBPROJECT_OUTSIDE_SECTION,
+        "Subproject {1}: {2} is outside the working section",
+        "The subproject holds an object the criteria of its working section do not cover (PRJ-081). It comes into the original as it is; correct its structure identifiers in the subproject to keep it in the section.",
+        Category::Warning,
+        raised_elsewhere,
+    ),
+    reported(
+        numbers::SUBPROJECT_KEPT,
+        "Subproject {1}: {2} was deleted in the subproject but holds objects of other working sections",
+        "The original keeps the object, because segments outside the subproject's working section lie below it (PRJ-081). Delete or move those first.",
+        Category::Warning,
+        raised_elsewhere,
+    ),
     reported(
         numbers::TERMINAL_POINT_TARGETS,
         "Terminal {1}: point {2} has {3} targets, at most {4}",
@@ -1460,7 +1485,7 @@ static REPORTED: [Reported; 66] = [
         "Setting {1}: {2} in the comparison project, {3} here",
         "Project verification (PRJ-066) found a project setting the settings comparison scheme compares that differs from the comparison project. Set it back, or agree on the change.",
         Category::Warning,
-        raised_by_verification,
+        raised_elsewhere,
     ),
     reported(
         numbers::PLACEMENT_PART_MISSING,
@@ -1481,21 +1506,21 @@ static REPORTED: [Reported; 66] = [
         "{1} {2}: {3}",
         "Project verification (PRJ-066) found an object whose properties, as the properties comparison scheme compares them, differ from the comparison project, or an object only one of them has.",
         Category::Warning,
-        raised_by_verification,
+        raised_elsewhere,
     ),
     reported(
         numbers::VERIFY_STRUCTURE,
         "Project structure: {1}",
         "Project verification (PRJ-067) found a difference in the project structure: a structure setting or a structure identifier of the comparison project.",
         Category::Warning,
-        raised_by_verification,
+        raised_elsewhere,
     ),
     reported(
         numbers::VERIFY_LAYER,
         "Layer {1}: {2}",
         "Project verification (PRJ-067) found a layer that differs from the comparison project's, is missing, or is new.",
         Category::Warning,
-        raised_by_verification,
+        raised_elsewhere,
     ),
     reported(
         numbers::PLUGIN,
@@ -1861,16 +1886,17 @@ fn placement_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
     out
 }
 
-/// Verification messages are raised by project verification (`crate::verification`), never
-/// by a check run.
-fn raised_by_verification(_: &CheckContext<'_>) -> Vec<Issue> {
+/// Messages raised by project verification (`crate::verification`) or by storing a
+/// subproject, never by a check run.
+fn raised_elsewhere(_: &CheckContext<'_>) -> Vec<Issue> {
     Vec::new()
 }
 
-/// A stored message raised outside a check run (project verification): `number` of
-/// `category` with `args`, about `object` on `page` where given.
+/// A stored message raised outside a check run by `generator` ("Project verification"):
+/// `number` of `category` with `args`, about `object` on `page` where given.
 pub fn raised_message(
     root: ObjectId,
+    generator: &str,
     number: u32,
     category: Category,
     args: &[String],
@@ -1885,7 +1911,7 @@ pub fn raised_message(
     p.insert_raw(TYPE_KEY, 0, Value::Int(CheckType::Offline.code()));
     p.insert_raw(ARGS_KEY, 0, Value::Text(args.join("\u{1f}")));
     p.insert_raw(COMPLETED_KEY, 0, Value::Bool(false));
-    p.insert_raw(GENERATOR_KEY, 0, Value::Text("Project verification".into()));
+    p.insert_raw(GENERATOR_KEY, 0, Value::Text(generator.into()));
     if let Some(id) = object {
         p.insert_raw(OBJECT_KEY, 0, Value::Text(id.to_string()));
     }
