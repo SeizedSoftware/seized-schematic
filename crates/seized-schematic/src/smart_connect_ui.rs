@@ -91,6 +91,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Sche
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         "interruption_schemes",
         &names,

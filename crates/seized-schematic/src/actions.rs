@@ -1523,7 +1523,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     r.enabled_when("edit.paste", |s: &AppState| {
         s.can_edit()
             && ((s.editor_has_keys() && (!s.clipboards.is_empty() || s.pasted_text.is_some()))
-                || s.page_clipboard.is_some())
+                || !s.page_clipboards.is_empty())
     });
     r.register(
         def(
@@ -3261,6 +3261,18 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, _| s.exchange_devices().map_err(fail),
     );
     r.enabled_when("data.exchange_devices", |s| s.exchange_pair().is_some());
+    r.register(
+        def(
+            "edit.properties",
+            "Object properties",
+            "Open the properties of the selected objects",
+            Some("Ctrl+D"),
+        ),
+        |s: &mut AppState, _| s.edit_selection_properties().map_err(fail),
+    );
+    r.enabled_when("edit.properties", |s| {
+        s.can_edit() && !s.element_selection.ids.is_empty()
+    });
     r.register(
         def(
             "edit.properties_global",
@@ -5949,6 +5961,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("edit.open_hyperlink"),
                             button("edit.direct_editing"),
                             button("edit.global_editing"),
+                            button("edit.properties"),
                             button("edit.properties_global"),
                             button("edit.dock_text"),
                             button("edit.undock_text"),

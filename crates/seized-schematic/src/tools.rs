@@ -1607,6 +1607,7 @@ impl AppState {
         // other symbols (the Insert device options) goes on with it.
         if !matches!(&tool, Tool::PlaceSymbol { existing, .. } if !existing.is_empty()) {
             self.inserting_device = None;
+            self.inserting_functions = false;
         }
         // CAB-012: a cable insertion starts its own tools; any other command ends it.
         if !self.starting_cable_step {
@@ -1866,7 +1867,10 @@ impl AppState {
                 self.tools.cancel();
                 self.insert_form_area(page, kind, &shape)
             }
-            Outcome::Transform(t) => self.transform_elements(page, &t, ctrl),
+            Outcome::Transform(by) if ctrl => {
+                self.duplicate(crate::element_edit::Copying::Transformed { page, by })
+            }
+            Outcome::Transform(t) => self.transform_elements(page, &t, false),
             Outcome::Stretch { window, d } => self.stretch_elements(page, window, d),
             Outcome::Place(offset) => self.place_clipboard(page, offset),
             Outcome::AskScale(origin) => {

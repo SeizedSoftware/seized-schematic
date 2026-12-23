@@ -8,6 +8,9 @@ use std::cell::RefCell;
 use seized_core::adoption::Snapshot;
 use seized_core::object::{Object, ObjectId};
 
+use crate::i18n::I18n;
+use crate::state::AppState;
+
 /// The user setting for several clipboards (GED-024).
 pub const MULTIPLE_SETTING: &str = "user.graphics.multiple_clipboards";
 /// "Do not show description dialog" (MAC-025): several clipboards without asking.
@@ -16,15 +19,12 @@ pub const NO_DESCRIPTION_SETTING: &str = "user.graphics.no_clipboard_description
 /// How many clipboards are kept; the oldest goes first.
 const KEEP: usize = 20;
 
-/// Copied elements, with the description they were copied under.
+/// Copied elements (GED-024).
 #[derive(Debug, Clone)]
-pub struct Clip {
-    pub description: String,
+pub struct Elements {
     pub objects: Vec<Object>,
     /// The copied components' DTs as displayed where they were (ADR-0022).
     pub dts: Snapshot,
-    /// When it was copied (MAC-025: the paste chooser's Date/time), seconds since 1970.
-    pub at: i64,
     /// What smart connect cut (ADR-0104): pasted once in the same project, the cut points
     /// get their interruption points.
     pub smart: Option<SmartCut>,
@@ -38,60 +38,67 @@ pub struct SmartCut {
     pub ends: Vec<(ObjectId, usize, String)>,
 }
 
-/// The element clipboards and the one pasted.
-#[derive(Debug, Clone, Default)]
-pub struct Clipboards {
-    clips: Vec<Clip>,
+/// What was copied, with the description it was copied under.
+#[derive(Clone)]
+pub struct Clip<T> {
+    pub description: String,
+    pub content: T,
+    /// When it was copied (MAC-025: the paste chooser's Date/time), seconds since 1970.
+    pub at: i64,
+    /// Its picture (PNG) for the paste chooser; made only with several clipboards.
+    pub preview: Option<Vec<u8>>,
+    /// The picture loaded for display.
+    texture: Option<egui::TextureHandle>,
+}
+
+impl<T> Clip<T> {
+    pub fn new(description: String, content: T, at: i64, preview: Option<Vec<u8>>) -> Clip<T> {
+        Clip {
+            description,
+            content,
+            at,
+            preview,
+            texture: None,
+        }
+    }
+}
+
+/// The clipboards of one kind (elements or pages) and the one pasted.
+#[derive(Clone)]
+pub struct Clipboards<T> {
+    clips: Vec<Clip<T>>,
     chosen: usize,
 }
 
-impl Clipboards {
-    /// Copied `objects`, with their components' DTs `dts`, become the clipboard pasted
-    /// next: a new one when `several`, else the only one.
-    pub fn put(
-        &mut self,
-        several: bool,
-        description: String,
-        objects: Vec<Object>,
-        dts: Snapshot,
-        at: i64,
-    ) {
+impl<T> Default for Clipboards<T> {
+    fn default() -> Self {
+        Clipboards {
+            clips: Vec::new(),
+            chosen: 0,
+        }
+    }
+}
+
+impl<T> Clipboards<T> {
+    /// `clip` becomes the clipboard pasted next: a new one when `several`, else the only one.
+    pub fn put(&mut self, several: bool, clip: Clip<T>) {
         if !several {
             self.clips.clear();
         }
-        self.clips.push(Clip {
-            description,
-            objects,
-            dts,
-            at,
-            smart: None,
-        });
+        self.clips.push(clip);
         if self.clips.len() > KEEP {
             self.clips.remove(0);
         }
         self.chosen = self.clips.len() - 1;
     }
 
-    /// The elements to paste.
-    pub fn current(&self) -> Option<&Vec<Object>> {
-        self.clips.get(self.chosen).map(|c| &c.objects)
+    /// What is pasted.
+    pub fn current(&self) -> Option<&T> {
+        self.clips.get(self.chosen).map(|c| &c.content)
     }
 
-    /// Notes smart connect's cut ends on the clipboard pasted next (ADR-0104).
-    pub fn set_smart(&mut self, cut: SmartCut) {
-        if let Some(c) = self.clips.get_mut(self.chosen) {
-            c.smart = Some(cut);
-        }
-    }
-
-    /// The pasted clipboard's smart connect ends, taken: they are used by one paste only.
-    pub fn take_smart(&mut self) -> Option<SmartCut> {
-        self.clips.get_mut(self.chosen).and_then(|c| c.smart.take())
-    }
-
-    /// The DTs noted with the elements to paste.
-    pub fn current_dts(&self) -> Option<&Snapshot> {
-        self.clips.get(self.chosen).map(|c| &c.dts)
+    pub fn current_mut(&mut self) -> Option<&mut T> {
+        self.clips.get_mut(self.chosen).map(|c| &mut c.content)
     }
 
     /// Pastes clipboard `n` from now on (the chooser, GED-024).
@@ -109,12 +116,50 @@ impl Clipboards {
         }
     }
 
-    pub fn list(&self) -> &[Clip] {
+    /// The picture of clipboard `n`, loaded the first time.
+    fn picture(&mut self, ctx: &egui::Context, n: usize) -> Option<egui::TextureId> {
+        let clip = self.clips.get_mut(n)?;
+        if clip.texture.is_none() {
+            clip.texture =
+                crate::image_ui::png_texture(ctx, "paste_chooser", clip.preview.as_deref()?);
+        }
+        clip.texture.as_ref().map(egui::TextureHandle::id)
+    }
+
+    pub fn list(&self) -> &[Clip<T>] {
         &self.clips
     }
 
     pub fn is_empty(&self) -> bool {
         self.clips.is_empty()
+    }
+}
+
+/// The description asked for before copying or cutting (GED-024).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DescribeClip {
+    /// Pages, not elements.
+    pub pages: bool,
+    pub cut: bool,
+    pub text: String,
+}
+
+/// The paste chooser (GED-024, MAC-025).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChooseClip {
+    /// Pages, not elements.
+    pub pages: bool,
+    pub chosen: usize,
+    pub preview: bool,
+}
+
+impl ChooseClip {
+    pub fn new(pages: bool, chosen: usize) -> Self {
+        ChooseClip {
+            pages,
+            chosen,
+            preview: true,
+        }
     }
 }
 
@@ -166,7 +211,44 @@ impl SystemClipboard for OsClipboard {
     }
 }
 
-impl crate::state::AppState {
+impl AppState {
+    /// Whether copying asks for a description first: with several clipboards, unless the
+    /// user wants none (GED-024, MAC-025).
+    pub(crate) fn describes_clips(&self) -> bool {
+        self.settings.bool(MULTIPLE_SETTING) && !self.settings.bool(NO_DESCRIPTION_SETTING)
+    }
+
+    /// Puts copied `elements` of `page` (none: unplaced functions) on the element clipboard.
+    pub(crate) fn put_elements(
+        &mut self,
+        description: String,
+        elements: Elements,
+        page: Option<ObjectId>,
+    ) {
+        let several = self.settings.bool(MULTIPLE_SETTING);
+        let preview = page.filter(|_| several).and_then(|p| {
+            let only = elements.objects.iter().map(|o| o.id).collect();
+            self.preview_png(p, Some(&only)).ok()
+        });
+        let clip = Clip::new(description, elements, self.env.now(), preview);
+        self.clipboards.put(several, clip);
+    }
+
+    /// Puts copied `pages` on the page clipboard; `first` is the page its picture shows.
+    pub(crate) fn put_pages(
+        &mut self,
+        description: String,
+        pages: crate::page_copy_ui::PageClipboard,
+        first: Option<ObjectId>,
+    ) {
+        let several = self.settings.bool(MULTIPLE_SETTING);
+        let preview = first
+            .filter(|_| several)
+            .and_then(|p| self.preview_png(p, None).ok());
+        let clip = Clip::new(description, pages, self.env.now(), preview);
+        self.page_clipboards.put(several, clip);
+    }
+
     /// Copies the selected rows of the page list (GED-024): an HTML table with the column
     /// headers for spreadsheets, and plain text without them.
     pub fn copy_page_cells(&mut self) -> Result<(), String> {
@@ -193,6 +275,137 @@ impl crate::state::AppState {
                 seized_core::value::Value::MlText(content),
             )],
         });
+    }
+}
+
+/// The dialog asking for a clipboard's description; true when it closes.
+pub fn describe_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut DescribeClip,
+) -> bool {
+    let l = ui.label(i.tr("Description"));
+    ui.text_edit_singleline(&mut d.text)
+        .labelled_by(l.id)
+        .request_focus();
+    match crate::app::ok_cancel(ui, i, "OK") {
+        Some(true) => {
+            let text = d.text.trim().to_string();
+            let done = if d.pages {
+                state.store_page_clip(d.cut, text)
+            } else {
+                state.store_clip(d.cut, text)
+            };
+            if let Err(e) = done {
+                state.status = e;
+            }
+            true
+        }
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// The paste chooser; true when it closes. Description, type, date and time, a delete button
+/// and the picture of the chosen one (MAC-025); the newest first, as the last copied is the
+/// likeliest.
+pub fn choose_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ChooseClip) -> bool {
+    ui.label(i.tr("Choose the clipboard to paste"));
+    let fmt = state.display_format();
+    let row = |description: &str, kind: &str, n: usize, at: i64| {
+        (
+            description.to_string(),
+            format!("{} ({n})", i.tr(kind)),
+            seized_core::value::Value::DateTime(at).display(&fmt),
+        )
+    };
+    let clips: Vec<(String, String, String)> = if d.pages {
+        let list = state.page_clipboards.list().iter();
+        list.map(|c| row(&c.description, "Pages", c.content.copies.len(), c.at))
+            .collect()
+    } else {
+        let list = state.clipboards.list().iter();
+        list.map(|c| row(&c.description, "Elements", c.content.objects.len(), c.at))
+            .collect()
+    };
+    let mut remove = None;
+    egui::ScrollArea::vertical()
+        .max_height(240.0)
+        .show(ui, |ui| {
+            egui::Grid::new("paste_chooser")
+                .num_columns(4)
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Description", "Type", "Date/time", ""] {
+                        ui.strong(i.tr(h));
+                    }
+                    ui.end_row();
+                    for (k, (description, kind, at)) in clips.iter().enumerate().rev() {
+                        let shown = if description.is_empty() {
+                            "–"
+                        } else {
+                            description.as_str()
+                        };
+                        ui.selectable_value(&mut d.chosen, k, shown);
+                        ui.label(kind);
+                        ui.label(at);
+                        if ui.small_button("×").on_hover_text(i.tr("Delete")).clicked() {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    if let Some(k) = remove {
+        let left = if d.pages {
+            state.page_clipboards.remove(k);
+            state.page_clipboards.list().len()
+        } else {
+            state.clipboards.remove(k);
+            state.clipboards.list().len()
+        };
+        d.chosen = left.saturating_sub(1);
+        if left == 0 {
+            return true;
+        }
+    }
+    ui.checkbox(&mut d.preview, i.tr("Preview"));
+    if d.preview {
+        let picture = if d.pages {
+            state.page_clipboards.picture(ui.ctx(), d.chosen)
+        } else {
+            state.clipboards.picture(ui.ctx(), d.chosen)
+        };
+        match picture {
+            Some(t) => {
+                ui.add(egui::Image::from_texture((t, egui::vec2(280.0, 198.0))));
+            }
+            None => {
+                ui.weak(i.tr("No preview"));
+            }
+        }
+    }
+    match crate::app::ok_cancel(ui, i, "Paste") {
+        Some(true) => {
+            let done = if d.pages {
+                state.page_clipboards.choose(d.chosen);
+                // The structure dialog takes this one's place.
+                match state.paste_chosen_pages() {
+                    Ok(()) => return false,
+                    Err(e) => Err(e),
+                }
+            } else {
+                state.clipboards.choose(d.chosen);
+                state.place_chosen_clip()
+            };
+            if let Err(e) = done {
+                state.status = e;
+            }
+            true
+        }
+        Some(false) => true,
+        None => false,
     }
 }
 
@@ -259,16 +472,16 @@ mod tests {
 
     #[test]
     fn one_clipboard_is_overwritten_several_are_kept() {
-        let o = |n: usize| vec![Object::new("x"); n];
+        let clip = |content: u8| Clip::new(String::new(), content, 0, None);
         let mut c = Clipboards::default();
-        c.put(false, String::new(), o(1), Snapshot::default(), 0);
-        c.put(false, String::new(), o(2), Snapshot::default(), 0);
+        c.put(false, clip(1));
+        c.put(false, clip(2));
         assert_eq!(c.list().len(), 1);
-        assert_eq!(c.current().unwrap().len(), 2);
-        c.put(true, "pumps".into(), o(3), Snapshot::default(), 0);
+        assert_eq!(c.current(), Some(&2));
+        c.put(true, clip(3));
         assert_eq!(c.list().len(), 2);
         c.choose(0);
-        assert_eq!(c.current().unwrap().len(), 2);
+        assert_eq!(c.current(), Some(&2));
     }
 
     #[test]
@@ -282,5 +495,45 @@ mod tests {
         assert!(html.contains("<th>Description &lt;x&gt;</th>"));
         assert!(html.contains("<td>Power &amp; supply</td>"));
         assert_eq!(cells_text(&rows), "=A1/1\tPower & supply\n=A1/2\tMotor");
+    }
+
+    #[test]
+    fn pages_copied_twice_are_both_offered_with_a_picture() {
+        // MAC-025 AC for pages: with several clipboards, copy twice with descriptions;
+        // Paste shows both rows, and the chosen one goes on to the structure dialog. The
+        // element clipboards are others.
+        use crate::state::Dialog;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        s.set_setting(MULTIPLE_SETTING, seized_core::value::Value::Bool(true))
+            .unwrap();
+        for (page, name) in [("1", "motors"), ("2", "supply")] {
+            let t = seized_core::PageType::SchematicMultiLine;
+            let id = s.create_page(page, t, "", "", "").unwrap();
+            s.selected_page = Some(id);
+            s.copy_pages(false).unwrap();
+            let Some(Dialog::ClipDescription(d)) = s.dialog.take() else {
+                panic!("a description is asked for");
+            };
+            assert!(d.pages);
+            s.store_page_clip(d.cut, name.into()).unwrap();
+        }
+        let list = s.page_clipboards.list();
+        let names: Vec<&str> = list.iter().map(|c| c.description.as_str()).collect();
+        assert_eq!(names, ["motors", "supply"]);
+        assert!(list.iter().all(|c| c.preview.is_some()));
+        assert!(s.clipboards.is_empty());
+        s.open_paste_dialog().unwrap();
+        let Some(Dialog::ChooseClip(d)) = s.dialog.take() else {
+            panic!("the chooser opens");
+        };
+        assert!(d.pages && d.chosen == 1);
+        s.page_clipboards.choose(0);
+        s.paste_chosen_pages().unwrap();
+        let Some(Dialog::PastePages(d)) = s.dialog.take() else {
+            panic!("the structure dialog opens");
+        };
+        assert_eq!(d.rows[0].name, "1");
     }
 }

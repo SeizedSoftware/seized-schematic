@@ -126,6 +126,11 @@ impl Pattern {
         Some(out)
     }
 
+    /// Whether the term separates a connection point from its device.
+    fn names_a_point(&self) -> bool {
+        self.tokens.contains(&Token::Char(':'))
+    }
+
     /// Whether the term has wildcards (a set counts).
     pub fn has_wildcards(&self) -> bool {
         self.tokens.iter().any(|t| !matches!(t, Token::Char(_)))
@@ -212,10 +217,19 @@ impl DtTerm {
         }
     }
 
-    /// Whether function `o` matches (its full DT stored on it).
+    /// Whether function `o` matches by its full DT stored on it, or, for a term naming a
+    /// connection point (`X1:2`), by its DT with one of its designations (EDT-035).
     pub fn matches(&self, o: &Object, c: &crate::device_tag::Completion) -> bool {
+        let device = o.text(Block::Device.key());
+        let is = |p: &Pattern| {
+            p.matches(device)
+                || (p.names_a_point()
+                    && designations(o)
+                        .iter()
+                        .any(|d| p.matches(&format!("{device}:{d}"))))
+        };
         match self {
-            DtTerm::Plain(p) => p.matches(o.text(Block::Device.key())),
+            DtTerm::Plain(p) => is(p),
             DtTerm::Invalid => false,
             DtTerm::Structured { blocks, device } => {
                 // The structure the device's category uses, in order; the term must give
@@ -233,19 +247,41 @@ impl DtTerm {
                 blocks
                     .iter()
                     .all(|(b, v)| o.text(b.key()).eq_ignore_ascii_case(v))
-                    && device.matches(o.text(Block::Device.key()))
+                    && is(device)
             }
         }
     }
 }
 
+/// What a function's connection points are called: a terminal's or pin's designation, and
+/// the designation of each connection point.
+fn designations(o: &Object) -> Vec<&str> {
+    let points = o
+        .props
+        .iter()
+        .filter(|(k, ..)| *k == crate::symbol::POINT_DESIGNATION)
+        .filter_map(|(.., v)| v.as_text());
+    [o.text(crate::terminal::DESIGNATION_KEY)]
+        .into_iter()
+        .chain(points)
+        .filter(|d| !d.is_empty())
+        .collect()
+}
+
 /// Where a search looks (EDT-035).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
-    /// Device tags (EDT-033).
+    /// What components are called: device tags (EDT-033), with their connection points; the
+    /// names of interruption points and potentials, the designations of connection
+    /// definition points and PLC addresses.
     pub dt: bool,
-    /// Every other text property of functions (EDT-035: all properties of all components).
+    /// Every other text property of components (EDT-035: all properties of all components),
+    /// the names and origin of macro boxes and the names of placeholder objects.
     pub properties: bool,
+    /// The variables and value sets of placeholder objects.
+    pub placeholders: bool,
+    /// Segments and planning objects.
+    pub planning: bool,
     /// Texts placed on pages.
     pub texts: bool,
     /// Page properties, not the page name (EDT-032).
@@ -254,6 +290,8 @@ pub struct Scope {
     pub project: bool,
     /// Unplaced functions too.
     pub unplaced: bool,
+    /// Layout spaces too: their data and the 3D items in them.
+    pub layout_space: bool,
     /// Only on these pages; empty: every page.
     pub on_pages: Vec<ObjectId>,
     /// Hidden project options too (MAC-029): what switched-off options hold.
@@ -265,10 +303,13 @@ impl Default for Scope {
         Scope {
             dt: true,
             properties: true,
+            placeholders: true,
+            planning: true,
             texts: true,
             pages: true,
             project: true,
             unplaced: true,
+            layout_space: true,
             on_pages: Vec::new(),
             hidden_options: false,
         }
@@ -284,14 +325,41 @@ pub struct Hit {
     pub text: String,
 }
 
-/// Properties never searched as "all properties" (EDT-032, EDT-035): the DT's parts,
-/// searched as the DT; what names a page or project; connection point designations and
-/// descriptions; and internal references nobody reads as text (the symbol a component
-/// shows, its arrangement).
+/// Lists of objects and values stored as text, not written by the user.
+const DATA_OF_REFERENCES: [&str; 8] = [
+    crate::connection::DEFINITION_POINTS_KEY,
+    crate::cable::DEFINED_BY_KEY,
+    crate::planning::DOCUMENTS_KEY,
+    crate::planning::PAGES_KEY,
+    crate::planning::VALUES_KEY,
+    crate::planning::LINK_KEY,
+    crate::segments::DEFINITION_KEY,
+    crate::segments::LINK_TARGET_KEY,
+];
+
+/// The texts of a macro box a search reads (EDT-035).
+const MACRO_BOX_KEYS: [&str; 5] = [
+    crate::macro_box::NAME_KEY,
+    crate::macro_box::VERSION_KEY,
+    crate::macro_box::SOURCE_PROJECT_KEY,
+    crate::macro_box::SOURCE_REFERENCE_KEY,
+    crate::macro_box::DESCRIPTION_KEY,
+];
+
+/// Properties never searched as "all properties" (EDT-032, EDT-035): the DT's parts, the
+/// designations and names, searched as what a component is called; what names a page,
+/// layout space or project; connection point descriptions; and internal references nobody
+/// reads as text (the symbol a component shows, its arrangement, what a segment refers to).
 fn excluded(key: &str) -> bool {
     DEVICE_BLOCKS.iter().any(|b| b.key() == key)
         || matches!(key, "page_name" | "project_name")
+        || DATA_OF_REFERENCES.contains(&key)
         || [
+            crate::layout_space::NAME_KEY,
+            crate::terminal::DESIGNATION_KEY,
+            crate::connection_data::DESIGNATION_KEY,
+            crate::potential::NAME_KEY,
+            crate::potential::SIGNAL_KEY,
             crate::symbol::POINT_DESIGNATION,
             crate::function::POINT_DESCRIPTION,
             crate::component::LIBRARY_KEY,
@@ -486,9 +554,111 @@ pub fn counterpiece(
     candidates.first().map(|x| x.id)
 }
 
+/// A text a search reads: the property, its slot and the text.
+type Read = (String, u16, String);
+
+/// What component `o` is called, when the term matches it (EDT-035: DT/designation).
+fn names(
+    o: &Object,
+    dt: &DtTerm,
+    pattern: &Pattern,
+    c: &crate::device_tag::Completion,
+) -> Vec<Read> {
+    let own = |keys: &[&str]| -> Vec<Read> {
+        texts(o)
+            .into_iter()
+            .filter(|(k, _, t)| keys.contains(&k.as_str()) && pattern.matches(t))
+            .collect()
+    };
+    let tag = |text: String| (Block::Device.key().to_string(), 0, text);
+    match o.class.as_str() {
+        crate::function::CLASS => {
+            let mut out = own(&[crate::plc::ADDRESS_KEY]);
+            if dt.matches(o, c) {
+                out.insert(0, tag(crate::function::Function(o).device_tag(&c.syntax)));
+            }
+            out
+        }
+        crate::interruption::CLASS if dt.matches(o, c) => {
+            vec![tag(crate::interruption::name_text(o, &c.syntax))]
+        }
+        // A definition point in a cable finds the cable, by the DT it gives.
+        crate::definition_point::CLASS => {
+            let mut out = own(&[crate::connection_data::DESIGNATION_KEY]);
+            if crate::cable::passes_dt(o) && dt.matches(o, c) {
+                out.push(tag(crate::device_tag::full(
+                    &crate::device_tag::blocks_of(o),
+                    &c.syntax,
+                )));
+            }
+            out
+        }
+        crate::potential::CLASS => own(&[crate::potential::NAME_KEY, crate::potential::SIGNAL_KEY]),
+        _ => Vec::new(),
+    }
+}
+
+/// The texts of `o` the scope reads that match (EDT-035).
+fn matching(
+    o: &Object,
+    scope: &Scope,
+    dt: &DtTerm,
+    pattern: &Pattern,
+    c: &crate::device_tag::Completion,
+) -> Vec<Read> {
+    use crate::props::class;
+    let of = |wanted: &dyn Fn(&str) -> bool| -> Vec<Read> {
+        texts(o)
+            .into_iter()
+            .filter(|(k, _, t)| wanted(k) && pattern.matches(t))
+            .collect()
+    };
+    let all = |k: &str| !excluded(k);
+    match o.class.as_str() {
+        crate::function::CLASS
+        | crate::interruption::CLASS
+        | crate::definition_point::CLASS
+        | crate::potential::CLASS => {
+            let mut out = Vec::new();
+            if scope.dt {
+                out = names(o, dt, pattern, c);
+            }
+            if scope.properties {
+                // An address found as such is one entry.
+                let more = of(&|k| all(k) && !(scope.dt && k == crate::plc::ADDRESS_KEY));
+                out.extend(more);
+            }
+            out
+        }
+        crate::macro_box::CLASS if scope.properties => of(&|k| MACRO_BOX_KEYS.contains(&k)),
+        crate::placeholder::CLASS => {
+            let mut out = Vec::new();
+            if scope.properties {
+                out = of(&|k| k == crate::placeholder::NAME_KEY);
+            }
+            if scope.placeholders {
+                let texts = crate::placeholder::Data::of(o).texts();
+                out.extend(
+                    (0u16..)
+                        .zip(texts)
+                        .filter(|(_, t)| pattern.matches(t))
+                        .map(|(k, t)| (crate::placeholder::DATA_KEY.to_string(), k, t)),
+                );
+            }
+            out
+        }
+        crate::segments::CLASS if scope.planning => of(&all),
+        class::TEXT if scope.texts => of(&|k| k == crate::text::CONTENT_KEY),
+        class::PAGE if scope.pages => of(&all),
+        class::PROJECT if scope.project => of(&all),
+        crate::layout_space::CLASS if scope.layout_space => of(&all),
+        _ => Vec::new(),
+    }
+}
+
 /// Searches `doc` for `term` (EDT-032…035): hits in graphical order, page by page (top to
-/// bottom, left to right), then the unplaced functions, the page data in page order and
-/// the project data (EDT-037).
+/// bottom, left to right), then the unplaced functions, the layout spaces, the
+/// pre-planning, the page data in page order and the project data (EDT-037).
 pub fn search(
     doc: &Document,
     term: &str,
@@ -501,117 +671,54 @@ pub fn search(
     use crate::props::class;
     let pattern = Pattern::new(term, match_case, whole);
     let dt = DtTerm::new(term, &c.syntax, match_case, whole);
-    let wanted = |page: Option<ObjectId>| match page {
-        Some(p) => scope.on_pages.is_empty() || scope.on_pages.contains(&p),
-        None => scope.unplaced,
-    };
-    let mut placed: Vec<(GraphicKey, Hit)> = Vec::new();
-    let mut rest: Vec<Hit> = Vec::new();
-    let mut push = |o: &Object, hit: Hit| match graphic_key(doc, o, page_order) {
-        Some(k) => placed.push((k, hit)),
-        None => rest.push(hit),
+    let in_location = |o: &Object| {
+        let page = match o.class.as_str() {
+            class::PAGE => Some(o.id),
+            _ => page_of(doc, o),
+        };
+        match page {
+            Some(p) => scope.on_pages.is_empty() || scope.on_pages.contains(&p),
+            None if crate::placement3d::is_item(o) => scope.layout_space,
+            None => o.class != crate::function::CLASS || scope.unplaced,
+        }
     };
     // MAC-029: what switched-off options hold only when the search location asks for it.
     let hidden = crate::options::Hidden::of(doc);
+    let mut placed: Vec<(GraphicKey, Hit)> = Vec::new();
+    let mut rest: Vec<Hit> = Vec::new();
     for o in doc.iter() {
-        if !scope.hidden_options && hidden.hides(doc, o) {
+        if (!scope.hidden_options && hidden.hides(doc, o)) || !in_location(o) {
             continue;
         }
-        let page = page_of(doc, o);
-        if o.class == crate::function::CLASS {
-            if !wanted(page) {
-                continue;
-            }
-            if scope.dt && dt.matches(o, c) {
-                push(
-                    o,
-                    Hit {
-                        id: o.id,
-                        key: Block::Device.key().into(),
-                        slot: 0,
-                        text: crate::function::Function(o).device_tag(&c.syntax),
-                    },
-                );
-            }
-            if scope.properties {
-                for (key, slot, text) in texts(o) {
-                    if !excluded(&key) && pattern.matches(&text) {
-                        push(
-                            o,
-                            Hit {
-                                id: o.id,
-                                key,
-                                slot,
-                                text,
-                            },
-                        );
-                    }
-                }
-            }
-        } else if o.class == class::TEXT {
-            if scope.texts && wanted(page) {
-                for (key, slot, text) in texts(o)
-                    .into_iter()
-                    .filter(|(k, ..)| k == crate::text::CONTENT_KEY)
-                {
-                    if pattern.matches(&text) {
-                        push(
-                            o,
-                            Hit {
-                                id: o.id,
-                                key,
-                                slot,
-                                text,
-                            },
-                        );
-                    }
-                }
-            }
-        } else if o.class == class::PAGE {
-            if scope.pages && (scope.on_pages.is_empty() || scope.on_pages.contains(&o.id)) {
-                for (key, slot, text) in texts(o) {
-                    if !excluded(&key) && pattern.matches(&text) {
-                        push(
-                            o,
-                            Hit {
-                                id: o.id,
-                                key,
-                                slot,
-                                text,
-                            },
-                        );
-                    }
-                }
-            }
-        } else if o.class == class::PROJECT && scope.project {
-            for (key, slot, text) in texts(o) {
-                if !excluded(&key) && pattern.matches(&text) {
-                    push(
-                        o,
-                        Hit {
-                            id: o.id,
-                            key,
-                            slot,
-                            text,
-                        },
-                    );
-                }
-            }
+        let hits = matching(o, scope, &dt, &pattern, c)
+            .into_iter()
+            .map(|(key, slot, text)| Hit {
+                id: o.id,
+                key,
+                slot,
+                text,
+            });
+        match graphic_key(doc, o, page_order) {
+            Some(k) => placed.extend(hits.map(|h| (k, h))),
+            None => rest.extend(hits),
         }
     }
     placed.sort_by_key(|(k, h)| (*k, h.id));
-    // After the page objects: the unplaced functions, then page data in page order, then
-    // project data.
-    let rank = |h: &Hit| match doc.get(h.id).map(|o| o.class.as_str()) {
-        Some(crate::function::CLASS) => (0, 0),
-        Some(class::PAGE) => (
-            1,
+    // After the page objects: the unplaced functions, the layout spaces, the pre-planning,
+    // then page data in page order, then project data.
+    let rank = |h: &Hit| match doc.get(h.id).map(|o| (o, o.class.as_str())) {
+        Some((o, _)) if crate::placement3d::is_item(o) => (1, 0),
+        Some((_, crate::function::CLASS)) => (0, 0),
+        Some((_, crate::layout_space::CLASS)) => (1, 0),
+        Some((_, crate::segments::CLASS)) => (2, 0),
+        Some((_, class::PAGE)) => (
+            3,
             page_order
                 .iter()
                 .position(|x| *x == h.id)
                 .unwrap_or(usize::MAX),
         ),
-        _ => (2, 0),
+        _ => (4, 0),
     };
     rest.sort_by_key(rank);
     placed.into_iter().map(|(.., h)| h).chain(rest).collect()
@@ -902,5 +1009,153 @@ mod tests {
             .map(|(.., t)| t)
             .collect();
         assert_eq!(found, ["Coil, general"]);
+    }
+
+    #[test]
+    fn everything_with_a_name_is_found_where_the_scope_says() {
+        // EDT-035: terminals as DT:terminal, interruption points, connection and potential
+        // definition points, PLC addresses, macro boxes, placeholder objects, pre-planning
+        // and layout spaces, each under its own check box.
+        use crate::placeholder as ph;
+        let (mut doc, page, ids) = device_k1();
+        let c = crate::device_tag::Completion::default();
+        let root = doc.get(page).unwrap().parent.unwrap();
+        let mut set = |id: ObjectId, key: &str, slot: u16, text: &str| {
+            let change = crate::command::Change::SetProp {
+                id,
+                key: key.into(),
+                slot,
+                value: Some(Value::Text(text.into())),
+            };
+            crate::compress::apply_to(&mut doc, &change);
+        };
+        set(ids[0], crate::symbol::POINT_DESIGNATION, 2, "A2");
+        set(ids[1], crate::plc::ADDRESS_KEY, 0, "I0.7");
+        let mut add = |class: &str, parent: ObjectId, props: &[(&str, &str)]| {
+            let mut o = Object::new(class);
+            o.parent = Some(parent);
+            for (k, v) in props {
+                o.props.insert_raw(k, 0, Value::Text((*v).into()));
+            }
+            let id = o.id;
+            doc.insert(o);
+            id
+        };
+        let interruption = add(
+            crate::interruption::CLASS,
+            page,
+            &[(Block::Device.key(), "L1")],
+        );
+        let point = add(
+            crate::definition_point::CLASS,
+            page,
+            &[(crate::connection_data::DESIGNATION_KEY, "W17")],
+        );
+        let potential = add(
+            crate::potential::CLASS,
+            page,
+            &[(crate::potential::NAME_KEY, "24V")],
+        );
+        let macro_box = add(
+            crate::macro_box::CLASS,
+            page,
+            &[(crate::macro_box::NAME_KEY, "Feeder")],
+        );
+        let data = ph::Data {
+            variables: vec![ph::Variable {
+                name: "Size".into(),
+                modifiable: false,
+            }],
+            sets: vec![ph::ValueSet {
+                name: "Small".into(),
+                values: [("Size".to_string(), "Mini".to_string())].into(),
+            }],
+            ..Default::default()
+        };
+        let placeholder = add(
+            ph::CLASS,
+            page,
+            &[(ph::NAME_KEY, "Rating"), (ph::DATA_KEY, &data.to_text())],
+        );
+        let segment = add(
+            crate::segments::CLASS,
+            root,
+            &[(crate::segments::DESIGNATION_KEY, "Boiler")],
+        );
+        let space = add(
+            crate::layout_space::CLASS,
+            root,
+            &[(crate::layout_space::DESCRIPTION_KEY, "Cabinet door")],
+        );
+        let find = |term: &str, scope: &Scope| -> Vec<ObjectId> {
+            search(&doc, term, false, true, scope, &c, &[page])
+                .into_iter()
+                .map(|h| h.id)
+                .collect()
+        };
+        let none = Scope {
+            dt: false,
+            properties: false,
+            placeholders: false,
+            planning: false,
+            layout_space: false,
+            texts: false,
+            pages: false,
+            project: false,
+            ..Default::default()
+        };
+        let named = Scope {
+            dt: true,
+            ..none.clone()
+        };
+        let properties = Scope {
+            properties: true,
+            ..none.clone()
+        };
+        let placeholders = Scope {
+            placeholders: true,
+            ..none.clone()
+        };
+        let planning = Scope {
+            planning: true,
+            ..none.clone()
+        };
+        let spaces = Scope {
+            layout_space: true,
+            ..none.clone()
+        };
+        for (term, scope, id) in [
+            ("K1:A2", &named, ids[0]),
+            ("I0.7", &named, ids[1]),
+            ("L1", &named, interruption),
+            ("W17", &named, point),
+            ("24V", &named, potential),
+            ("Feeder", &properties, macro_box),
+            ("Rating", &properties, placeholder),
+            ("Size", &placeholders, placeholder),
+            ("Small", &placeholders, placeholder),
+            ("Mini", &placeholders, placeholder),
+            ("Boiler", &planning, segment),
+            ("Cabinet door", &spaces, space),
+        ] {
+            assert_eq!(find(term, scope), [id], "{term}");
+            assert_eq!(find(term, &Scope::default()), [id], "{term} by default");
+            assert!(find(term, &none).is_empty(), "{term} without its scope");
+        }
+        // A plain number is not a connection point.
+        assert!(find("A2", &named).is_empty());
+        // EDT-040: the value set renamed stays the one assigned last; a variable's name,
+        // which expressions refer to, stays.
+        let mut o = doc.get(placeholder).unwrap().clone();
+        o.props
+            .insert_raw(ph::LAST_SET_KEY, 0, Value::Text("Small".into()));
+        assert_eq!(data.texts(), ["Size", "Small", "Mini"]);
+        assert!(data.clone().set_text(&o, 0, "Width").is_none());
+        let changes = data.set_text(&o, 1, "Compact").unwrap();
+        assert!(changes.contains(&crate::command::Change::set(
+            placeholder,
+            ph::LAST_SET_KEY,
+            Value::Text("Compact".into()),
+        )));
     }
 }

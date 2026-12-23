@@ -506,6 +506,7 @@ where
     let names: Vec<String> = e.schemes.keys().cloned().collect();
     let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         id,
         &names,

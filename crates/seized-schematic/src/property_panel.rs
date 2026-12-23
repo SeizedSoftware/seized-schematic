@@ -136,6 +136,12 @@ pub const DIFFERENT: &str = "<<...>>";
 /// The type of all components together (EDT-042: function-independent block editing).
 pub const ALL_COMPONENTS: &str = "function:*";
 
+/// The type of bus ports (NEWS-015).
+pub const BUS_PORT_TYPE: &str = "function:Bus port";
+
+/// The type of normal PLC connection points (NEWS-015).
+pub const PLC_POINT_TYPE: &str = "function:PLC connection point";
+
 /// The properties every kind of component has, which function-independent block editing
 /// offers (EDT-042).
 pub const COMMON_COMPONENT_KEYS: [&str; 3] = [
@@ -161,6 +167,11 @@ pub fn object_type(o: &seized_core::object::Object) -> (String, String) {
     if o.class == seized_core::function::CLASS
         && let Some(d) = seized_core::function::Function(o).definition()
     {
+        // NEWS-015: bus ports and normal PLC connection points share a category, but are
+        // object types of their own.
+        if seized_core::plc::is_bus_port_definition(d) {
+            return (BUS_PORT_TYPE.into(), "Bus port".into());
+        }
         let category = d.path[2].clone();
         return (format!("function:{category}"), category);
     }

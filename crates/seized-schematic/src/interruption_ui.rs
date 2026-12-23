@@ -242,10 +242,7 @@ impl AppState {
             star_source: ip::is_star_source(o),
             all_references: matches!(o.get(ip::ALL_KEY), Some(Value::Bool(true))),
             variant: seized_core::component::SymbolRef::of(o).map_or(VariantName::A, |r| r.variant),
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             existing: false,
             existing_tree: false,
             full_dt: None,

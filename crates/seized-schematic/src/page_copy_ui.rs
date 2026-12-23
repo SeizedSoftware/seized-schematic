@@ -173,9 +173,26 @@ impl CopyFromDialog {
 }
 
 impl AppState {
-    /// Puts the selected pages on the page clipboard (PAGE-017); with `cut` they are then
-    /// deleted, as one undoable step.
+    /// Copy or cut the selected pages: with several clipboards their description is asked
+    /// for first (MAC-025).
     pub fn copy_pages(&mut self, cut: bool) -> Result<(), String> {
+        if self.selection().is_empty() {
+            return Err("no page selected".into());
+        }
+        if self.describes_clips() {
+            self.dialog = Some(Dialog::ClipDescription(crate::clipboard::DescribeClip {
+                pages: true,
+                cut,
+                ..Default::default()
+            }));
+            return Ok(());
+        }
+        self.store_page_clip(cut, String::new())
+    }
+
+    /// Puts the selected pages on the page clipboard (PAGE-017), under `description` with
+    /// several clipboards; with `cut` they are then deleted, as one undoable step.
+    pub fn store_page_clip(&mut self, cut: bool, description: String) -> Result<(), String> {
         let ids = self.selection();
         let s = self.session().ok_or("no project is open")?;
         let copies = copy_pages(&s.doc, &ids, &self.page_structure, &self.completion());
@@ -184,11 +201,12 @@ impl AppState {
         }
         let n = copies.len();
         let project = self.project.as_ref().expect("has a session").path.clone();
-        self.page_clipboard = Some(PageClipboard {
+        let clip = PageClipboard {
             copies,
             structure: self.page_structure.clone(),
             project,
-        });
+        };
+        self.put_pages(description, clip, ids.first().copied());
         if cut {
             self.delete_pages(&ids)?;
             self.status = format!("Cut {n} page(s)");
@@ -198,11 +216,25 @@ impl AppState {
         Ok(())
     }
 
-    /// Opens the structure adaptation dialog for the clipboard's pages (PAGE-019).
+    /// Paste for pages: with several clipboards holding pages, which one (MAC-025).
     pub fn open_paste_dialog(&mut self) -> Result<(), String> {
+        let n = self.page_clipboards.list().len();
+        if self.settings.bool(crate::clipboard::MULTIPLE_SETTING) && n > 1 {
+            self.dialog = Some(Dialog::ChooseClip(crate::clipboard::ChooseClip::new(
+                true,
+                n - 1,
+            )));
+            return Ok(());
+        }
+        self.paste_chosen_pages()
+    }
+
+    /// Opens the structure adaptation dialog for the chosen clipboard's pages (PAGE-019).
+    pub(crate) fn paste_chosen_pages(&mut self) -> Result<(), String> {
         let clipboard = self
-            .page_clipboard
-            .clone()
+            .page_clipboards
+            .current()
+            .cloned()
             .ok_or("there are no copied pages")?;
         self.dialog = Some(Dialog::PastePages(self.paste_dialog_for(clipboard)?));
         Ok(())

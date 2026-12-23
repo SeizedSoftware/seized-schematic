@@ -508,6 +508,7 @@ impl AppState {
         let pixels = r.rgba(
             &p.page(),
             &seized_io::raster::Options {
+                area: None,
                 width: 900,
                 format: seized_io::raster::Format::Png,
                 compression: "default".into(),

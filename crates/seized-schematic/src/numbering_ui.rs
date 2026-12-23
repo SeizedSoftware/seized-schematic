@@ -245,8 +245,20 @@ pub(crate) enum SchemeAsk {
     New,
     Copy,
     Delete,
-    Import,
+    /// Import, from the toolbar of this id.
+    Import(String),
+    /// The scheme an import would have replaced is replaced (NEWS-009).
+    Overwrite,
     Export,
+}
+
+/// A scheme file whose name the schemes already have (NEWS-009), until the user decided.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndecidedImport {
+    /// The toolbar asking.
+    toolbar: String,
+    name: String,
+    text: String,
 }
 
 /// A scheme selector with its toolbar (NUM-023, NUM-036): New and Copy take the name and
@@ -255,6 +267,7 @@ pub(crate) enum SchemeAsk {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scheme_toolbar(
     ui: &mut egui::Ui,
+    state: &AppState,
     i: &I18n,
     id: &str,
     names: &[String],
@@ -292,7 +305,7 @@ pub(crate) fn scheme_toolbar(
         }
         if exchange {
             if ui.button(i.tr("Import…")).clicked() {
-                ask = Some(SchemeAsk::Import);
+                ask = Some(SchemeAsk::Import(id.to_string()));
             }
             if ui
                 .add_enabled(selected.is_some(), egui::Button::new(i.tr("Export…")))
@@ -326,6 +339,14 @@ pub(crate) fn scheme_toolbar(
             ask = Some(SchemeAsk::Copy);
         }
     });
+    let undecided = state.undecided_import.borrow().clone();
+    if let Some(u) = undecided.filter(|u| u.toolbar == id) {
+        match crate::widgets::ask_overwrite(ui, i, &u.name) {
+            Some(true) => ask = Some(SchemeAsk::Overwrite),
+            Some(false) => *state.undecided_import.borrow_mut() = None,
+            None => {}
+        }
+    }
     ask
 }
 
@@ -401,7 +422,17 @@ where
             }
             Ok(None)
         }
-        SchemeAsk::Import => {
+        SchemeAsk::Overwrite => {
+            let Some(u) = state.undecided_import.take() else {
+                return Ok(None);
+            };
+            let (key, s) = n::import_scheme::<T>(&u.text)?;
+            let v = s.value.clone();
+            add(schemes, selected, key, s);
+            Ok(Some(v))
+        }
+        SchemeAsk::Import(toolbar) => {
+            *state.undecided_import.borrow_mut() = None;
             let Some(path) = state
                 .picker
                 .open_file(&state.projects_dir, crate::picker::FileKind::Scheme)
@@ -411,6 +442,14 @@ where
             let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
             let (key, s) = n::import_scheme::<T>(&text)?;
             valid(&s.value)?;
+            if schemes.contains_key(&key) {
+                *state.undecided_import.borrow_mut() = Some(UndecidedImport {
+                    toolbar,
+                    name: key,
+                    text,
+                });
+                return Ok(None);
+            }
             let v = s.value.clone();
             add(schemes, selected, key, s);
             Ok(Some(v))
@@ -444,6 +483,7 @@ pub fn formats_ui(
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         "online_scheme",
         &names,
@@ -794,6 +834,7 @@ pub fn identifiers_ui(
     let names: Vec<String> = d.sets.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
+        state,
         i,
         "identifier_sets",
         &names,
@@ -893,6 +934,15 @@ fn identifier_set_action(
         &current,
         |_| Ok(()),
     )?;
+    let undecided = state
+        .undecided_import
+        .borrow()
+        .as_ref()
+        .map(|u| u.name.clone());
+    if undecided.is_some_and(|n| fixed.contains(&n.as_str())) {
+        *state.undecided_import.borrow_mut() = None;
+        return Err("A shipped identifier set cannot change".into());
+    }
     if fixed.iter().any(|k| sets.get(*k) != d.sets.get(*k)) {
         return Err("A shipped identifier set cannot change".into());
     }
@@ -1285,6 +1335,7 @@ pub fn device_numbering_ui(
                 .map_or_else(Format::default, |s| s.value.clone());
             if let Some(ask) = scheme_toolbar(
                 ui,
+                state,
                 i,
                 "offline_format",
                 &names,
@@ -1683,7 +1734,7 @@ mod tests {
             "M"
         );
         let mut d = s.identifiers_dialog();
-        identifier_set_action(&s, SchemeAsk::Import, &mut d, &fixed).unwrap();
+        identifier_set_action(&s, SchemeAsk::Import(String::new()), &mut d, &fixed).unwrap();
         assert_eq!(d.scheme.as_deref(), Some("Customer"));
         s.save_identifiers(&d).unwrap();
         assert_eq!(n::active_identifier_set(&s.settings), exported);
@@ -1704,7 +1755,9 @@ mod tests {
         )
         .unwrap();
         let mut d = s.identifiers_dialog();
-        assert!(identifier_set_action(&s, SchemeAsk::Import, &mut d, &fixed).is_err());
+        assert!(
+            identifier_set_action(&s, SchemeAsk::Import(String::new()), &mut d, &fixed).is_err()
+        );
         assert!(!d.sets["NFPA 79"].value.is_empty());
     }
 
@@ -1764,7 +1817,7 @@ mod tests {
         let mut chosen = None;
         let loaded = scheme_action(
             &s,
-            SchemeAsk::Import,
+            SchemeAsk::Import(String::new()),
             &mut d3.schemes,
             &mut chosen,
             &mut String::new(),
@@ -1775,6 +1828,28 @@ mod tests {
         .unwrap();
         assert_eq!(chosen.as_deref(), Some("Dotted"));
         assert_eq!(loaded, Some(back.schemes["Dotted"].value.clone()));
+        // NEWS-009: with a changed scheme of that name, importing asks; only "Overwrite"
+        // replaces it.
+        let changed = BTreeMap::new();
+        d3.schemes.get_mut("Dotted").unwrap().value = changed.clone();
+        let mut run = |ask| {
+            scheme_action(
+                &s,
+                ask,
+                &mut d3.schemes,
+                &mut None,
+                &mut String::new(),
+                &mut String::new(),
+                &changed,
+                valid_groups,
+            )
+            .unwrap();
+            d3.schemes["Dotted"].value.clone()
+        };
+        assert_eq!(run(SchemeAsk::Import("t".into())), changed, "kept");
+        assert!(s.undecided_import.borrow().is_some(), "the toolbar asks");
+        assert_eq!(run(SchemeAsk::Overwrite), back.schemes["Dotted"].value);
+        assert!(s.undecided_import.borrow().is_none());
     }
 
     #[test]

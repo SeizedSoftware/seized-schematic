@@ -134,6 +134,18 @@ pub struct InsertCenter {
     pub focus_find: bool,
     /// The information table's sort, which the tiles follow (DEV-004).
     pub sort: crate::table::Sort,
+    /// The part chosen in the Devices folder.
+    pub device: Option<(String, String)>,
+    /// What inserting it shows (NEWS-007).
+    device_preview: Option<HeldPreview>,
+}
+
+/// The preview of a part and the revision of the project it was read at.
+#[derive(Debug, Clone, PartialEq)]
+struct HeldPreview {
+    part: (String, String),
+    revision: u64,
+    preview: Option<crate::device_insert_ui::DevicePreview>,
 }
 
 /// The scheme group of the insert center (DEV-016).
@@ -1268,8 +1280,6 @@ fn tile_grid(state: &mut AppState, ui: &mut egui::Ui, tiles: &[Tile]) {
         });
 }
 
-/// One tile: the drawing, the name, the favorite star and the variant badge (DEV-002); a
-/// variant tile (`shown`) names its variant.
 /// What the tiles of a frame mark: favorites and tagged symbols, read once (they are
 /// settings text, not worth parsing per tile).
 struct Marks {
@@ -1277,6 +1287,8 @@ struct Marks {
     tags: seized_core::tags::Tags,
 }
 
+/// One tile: the drawing, the name, the favorite star and the variant badge (DEV-002); a
+/// variant tile (`shown`) names its variant.
 fn tile_ui(
     state: &mut AppState,
     ui: &mut egui::Ui,
@@ -1399,8 +1411,8 @@ fn tile_ui(
     }
 }
 
-/// The Devices folder (FUN-027): the parts of the parts database with function templates,
-/// accessories left out, the parts pre-filter and Find applied; double-click inserts the
+/// The Devices folder (FUN-027): the parts of the parts database with function templates, or
+/// with a schematic macro when macros are considered, accessories left out, the parts pre-filter and Find applied; double-click inserts the
 /// part's device.
 fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     if state.parts_database().is_err() {
@@ -1420,6 +1432,9 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
             .and_then(|s| seized_core::filter::Filter::from_values(&s.values).ok())
     };
     let needle = state.insert_center.find.trim().to_lowercase();
+    let consider = state
+        .settings
+        .bool(crate::device_insert_ui::CONSIDER_MACRO_SETTING);
     let Some(db) = state.parts.as_ref() else {
         return;
     };
@@ -1428,7 +1443,10 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         .filter(|p| !seized_core::part_structure::is_accessory(p))
         // PART-026: supplemental parts are never inserted on their own.
         .filter(|p| !seized_core::parts::is_supplemental(p))
-        .filter(|p| !seized_core::function_template::templates(doc, p.id).is_empty())
+        .filter(|p| {
+            !seized_core::function_template::templates(doc, p.id).is_empty()
+                || (consider && state.macro_of_part(p).is_some_and(|(f, _)| f.is_file()))
+        })
         .filter(|p| prefilter.as_ref().is_none_or(|f| f.matches(p, &fmt)))
         .map(|p| {
             let part = seized_core::parts::Part(p);
@@ -1452,6 +1470,7 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         ui.weak(i.tr("No part with function templates"));
     }
     let mut chosen = None;
+    device_preview(state, ui, i);
     egui::ScrollArea::vertical()
         .id_salt("insert_center_devices")
         .show(ui, |ui| {
@@ -1461,12 +1480,16 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 } else {
                     format!("{n} ({v})  {t}")
                 };
+                let key = Some((n.clone(), v.clone()));
                 let r = ui
-                    .selectable_label(false, label)
+                    .selectable_label(state.insert_center.device == key, label)
                     .interact(egui::Sense::drag())
                     .on_hover_text(i.tr("Double-click inserts the device"));
                 // UI-022: dragged onto a page, the device is inserted there.
                 crate::device_insert_ui::drag_part(ui, &r, n, v);
+                if r.clicked() {
+                    state.insert_center.device = key;
+                }
                 if r.double_clicked() {
                     chosen = Some((n.clone(), v.clone()));
                 }
@@ -1477,6 +1500,35 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     {
         state.status = e;
     }
+}
+
+/// What inserting the chosen part puts on the cursor (NEWS-007), above the list; read again
+/// when the project changed, since the next device gets another DT.
+fn device_preview(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let Some(part) = state.insert_center.device.clone() else {
+        return;
+    };
+    let revision = state.session().map_or(0, |s| s.doc.revision());
+    let held = state
+        .insert_center
+        .device_preview
+        .take()
+        .filter(|h| h.part == part && h.revision == revision)
+        .unwrap_or_else(|| HeldPreview {
+            preview: state.device_preview(&part.0, &part.1),
+            part,
+            revision,
+        });
+    if let Some(p) = &held.preview {
+        egui::ScrollArea::vertical()
+            .id_salt("insert_center_device_preview")
+            .max_height(200.0)
+            .show(ui, |ui| {
+                crate::device_insert_ui::device_preview_ui(state, ui, i, p);
+            });
+        ui.separator();
+    }
+    state.insert_center.device_preview = Some(held);
 }
 
 #[cfg(test)]

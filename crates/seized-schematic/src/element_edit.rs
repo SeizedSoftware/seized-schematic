@@ -44,6 +44,31 @@ impl Copied {
     }
 }
 
+/// What an answered insertion mode dialog goes on to make (NUM-027, NUM-028).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Copying {
+    /// The clipboard or the macro at the cursor, moved by `offset`.
+    Paste { page: ObjectId, offset: Point },
+    /// The selection, `total` in all, each `offset` from the one before (GED-024).
+    Duplicate {
+        page: ObjectId,
+        offset: Point,
+        total: u32,
+    },
+    /// One copy of the selection, moved, turned or mirrored by `by`.
+    Transformed { page: ObjectId, by: Transform },
+}
+
+impl Copying {
+    fn page(self) -> ObjectId {
+        match self {
+            Copying::Paste { page, .. }
+            | Copying::Duplicate { page, .. }
+            | Copying::Transformed { page, .. } => page,
+        }
+    }
+}
+
 /// The dialog an edit command asks its last value in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EditDialog {
@@ -113,9 +138,11 @@ pub fn edit_dialog_ui(
                 EditAsk::Scale { origin, factor } => {
                     state.transform_elements(d.page, &Transform::scale(factor, origin), false)
                 }
-                EditAsk::Duplicate { offset, total } => {
-                    state.duplicate_elements(d.page, offset, total)
-                }
+                EditAsk::Duplicate { offset, total } => state.duplicate(Copying::Duplicate {
+                    page: d.page,
+                    offset,
+                    total,
+                }),
                 EditAsk::Grid { rows, columns } => state.grid_elements(d.page, rows, columns),
             };
             if let Err(e) = done {
@@ -966,13 +993,11 @@ impl AppState {
         }
         // GED-024: with several clipboards, each gets a description first, unless the user
         // asks for none (MAC-025).
-        if self.settings.bool(crate::clipboard::MULTIPLE_SETTING)
-            && !self.settings.bool(crate::clipboard::NO_DESCRIPTION_SETTING)
-        {
-            self.dialog = Some(Dialog::ClipDescription {
+        if self.describes_clips() {
+            self.dialog = Some(Dialog::ClipDescription(crate::clipboard::DescribeClip {
                 cut,
-                text: String::new(),
-            });
+                ..Default::default()
+            }));
             return Ok(());
         }
         self.store_clip(cut, String::new())
@@ -1005,14 +1030,17 @@ impl AppState {
         }
         // The groups go along, so cut and paste keep them (ADR-0011); the DTs as displayed
         // here, so pasted components keep them (ADR-0022).
-        let several = self.settings.bool(crate::clipboard::MULTIPLE_SETTING);
         let (objects, dts) = self.copy_set(&elements);
-        let now = self.env.now();
-        self.clipboards.put(several, description, objects, dts, now);
+        let clip = crate::clipboard::Elements {
+            objects,
+            dts,
+            smart: None,
+        };
+        self.put_elements(description, clip, Some(page));
         if cut {
             let (smart, points) = self.smart_cut(page, &elements)?;
-            if let Some(smart) = smart {
-                self.clipboards.set_smart(smart);
+            if let Some(clip) = self.clipboards.current_mut() {
+                clip.smart = smart;
             }
             self.delete_elements_with(points)?;
         }
@@ -1092,7 +1120,7 @@ impl AppState {
         if !keep {
             return Ok(Vec::new());
         }
-        let Some(cut) = self.clipboards.take_smart() else {
+        let Some(cut) = self.clipboards.current_mut().and_then(|c| c.smart.take()) else {
             return Ok(Vec::new());
         };
         let p = self.project.as_ref().ok_or("no project is open")?;
@@ -1144,9 +1172,10 @@ impl AppState {
         if self.settings.bool(crate::clipboard::MULTIPLE_SETTING)
             && self.clipboards.list().len() > 1
         {
-            self.dialog = Some(Dialog::ChooseClip {
-                chosen: self.clipboards.list().len() - 1,
-            });
+            self.dialog = Some(Dialog::ChooseClip(crate::clipboard::ChooseClip::new(
+                false,
+                self.clipboards.list().len() - 1,
+            )));
             return Ok(());
         }
         self.place_chosen_clip()
@@ -1178,7 +1207,7 @@ impl AppState {
         self.inserting
             .as_ref()
             .map(|i| &i.objects)
-            .or(self.clipboards.current())
+            .or(self.clipboards.current().map(|c| &c.objects))
     }
 
     /// Inserts the clipboard (or the elements being inserted, PAGE-030) on `page`, moved by
@@ -1194,14 +1223,7 @@ impl AppState {
             && online.copy_mode == seized_core::numbering::CopyMode::Prompt
             && self.paste_mode.is_none()
         {
-            self.dialog = Some(Dialog::InsertionMode {
-                page,
-                offset,
-                mode: seized_core::numbering::CopyMode::Number,
-                number_prefix: online.number_prefix,
-                number_circuit: online.fluid_number_circuit,
-                always: false,
-            });
+            self.ask_insertion_mode(Copying::Paste { page, offset });
             return Ok(());
         }
         let t = Transform::translate(offset);
@@ -1213,10 +1235,10 @@ impl AppState {
         };
         let (mut objects, note) = match &inserting {
             Some(i) => (i.objects.clone(), i.dts.clone()),
-            None => (
-                self.clipboards.current().cloned().unwrap_or_default(),
-                self.clipboards.current_dts().cloned().unwrap_or_default(),
-            ),
+            None => match self.clipboards.current() {
+                Some(c) => (c.objects.clone(), c.dts.clone()),
+                None => Default::default(),
+            },
         };
         // MD-025: a form's own elements keep their logic only on form pages; elsewhere they
         // become plain graphics.
@@ -1310,6 +1332,16 @@ impl AppState {
                     self.settings
                         .bool(seized_core::macro_box::NESTED_BOXES_SETTING),
                 );
+                // FUN-026: what the part's macro holds in its other variants, unplaced.
+                if let Some((number, variant)) = inserting.as_ref().and_then(|i| i.part.clone())
+                    && let Some((main, others)) =
+                        self.other_variant_functions(&changes, (&number, &variant), file, *letter)?
+                {
+                    copied
+                        .follow
+                        .push((main, others.iter().map(|o| o.id).collect()));
+                    changes.extend(others.into_iter().map(Change::Insert));
+                }
                 if inserting.as_ref().is_some_and(|i| !i.targets.is_empty()) {
                     system = self.place_targets(page, &mut changes, &mut ids, &mut copied)?;
                     "Place function"
@@ -1502,6 +1534,50 @@ impl AppState {
             out.extend(pr::new_references(f, &rows)?);
         }
         Ok(out)
+    }
+
+    fn ask_insertion_mode(&mut self, copy: Copying) {
+        let online = self.completion().online;
+        self.dialog = Some(Dialog::InsertionMode {
+            copy,
+            mode: seized_core::numbering::CopyMode::Number,
+            number_prefix: online.number_prefix,
+            number_circuit: online.fluid_number_circuit,
+            always: false,
+        });
+    }
+
+    /// Duplicates the selection as `copy` says (NUM-027): in the project's insertion mode,
+    /// not the last paste's; "with prompt" asks first when devices are among the elements.
+    pub(crate) fn duplicate(&mut self, copy: Copying) -> Result<(), String> {
+        self.paste_mode = None;
+        let page = copy.page();
+        if self.completion().online.copy_mode == seized_core::numbering::CopyMode::Prompt
+            && self
+                .selected_elements(page)
+                .iter()
+                .any(|o| o.class == seized_core::function::CLASS)
+        {
+            self.ask_insertion_mode(copy);
+            return Ok(());
+        }
+        self.make_copy(copy)
+    }
+
+    /// Makes `copy`, numbered in the mode chosen.
+    pub(crate) fn make_copy(&mut self, copy: Copying) -> Result<(), String> {
+        let done = match copy {
+            // Further clicks of the paste reuse the mode.
+            Copying::Paste { page, offset } => return self.place_clipboard(page, offset),
+            Copying::Duplicate {
+                page,
+                offset,
+                total,
+            } => self.duplicate_elements(page, offset, total),
+            Copying::Transformed { page, by } => self.transform_elements(page, &by, true),
+        };
+        self.paste_mode = None;
+        done
     }
 
     /// The insertion mode chosen in its dialog (NUM-028): for this paste, and with "always use"
@@ -1823,6 +1899,25 @@ mod tests {
         assert_eq!(dt(&s, pasted(&s)), "K2");
         s.set_setting(n::COPY_MODE_SETTING, Value::Text("prompt".into()))
             .unwrap();
+        // NUM-027: the duplicate command asks too, each time.
+        let copy = Copying::Duplicate {
+            page,
+            offset: pt(200.0, 0.0),
+            total: 2,
+        };
+        s.element_selection.ids = [coil].into_iter().collect();
+        s.duplicate(copy).unwrap();
+        assert!(
+            matches!(&s.dialog, Some(Dialog::InsertionMode { copy: c, .. }) if *c == copy),
+            "asked before duplicating"
+        );
+        s.dialog = None;
+        s.choose_insertion_mode(CopyMode::Flag, false, false, false)
+            .unwrap();
+        s.make_copy(copy).unwrap();
+        assert_eq!(dt(&s, pasted(&s)), "?K3");
+        assert_eq!(s.paste_mode, None, "the next one asks again");
+        s.project.as_mut().unwrap().session.undo().unwrap();
         s.place_chosen_clip().unwrap();
         s.place_clipboard(page, pt(0.0, -80.0)).unwrap();
         assert!(

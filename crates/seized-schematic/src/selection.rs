@@ -27,7 +27,7 @@ impl ElementSelection {
     }
 
     /// Starts over on `page` when the selection was on another one.
-    fn on_page(&mut self, page: ObjectId) {
+    pub(crate) fn on_page(&mut self, page: ObjectId) {
         if self.page != Some(page) {
             self.ids.clear();
             self.page = Some(page);

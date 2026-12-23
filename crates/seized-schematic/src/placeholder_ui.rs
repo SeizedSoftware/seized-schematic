@@ -164,14 +164,7 @@ impl AppState {
             return;
         };
         let data = Data::of(o);
-        let display = {
-            let doc = &self.session().expect("checked above").doc;
-            crate::arrangement_ui::Display::new(
-                ph::arrangements(doc, o),
-                seized_core::project_arrangements::for_symbol(doc, &ph::arrangement_subject()),
-            )
-            .with_class(ph::CLASS)
-        };
+        let display = self.placeholder_display(o).expect("a project is open");
         self.dialog = Some(Dialog::Placeholder(PlaceholderDialog {
             id,
             tab: PlaceholderTab::Assignment,

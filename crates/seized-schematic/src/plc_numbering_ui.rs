@@ -285,6 +285,7 @@ fn settings_window(
             let names: Vec<String> = d.schemes.keys().cloned().collect();
             if let Some(ask) = scheme_toolbar(
                 ui,
+                state,
                 i,
                 "plc_numbering_schemes",
                 &names,

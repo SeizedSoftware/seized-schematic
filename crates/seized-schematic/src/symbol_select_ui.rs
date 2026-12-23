@@ -197,12 +197,27 @@ impl AppState {
         self.symbol_for_definition(&definition)
     }
 
-    /// The first symbol of the project's libraries, in list order, showing `definition`.
-    pub fn symbol_for_definition(&self, definition: &str) -> Option<(String, u32)> {
+    /// The first symbol of the project's libraries, in list order, showing exactly
+    /// `definition`.
+    pub fn symbol_showing(&self, definition: &str) -> Option<(String, u32)> {
         rows(self)
             .into_iter()
             .find(|r| r.symbol.function.as_deref() == Some(definition))
             .map(|r| (r.library, r.symbol.number))
+    }
+
+    /// [`Self::symbol_showing`]; without one, the first symbol showing the general
+    /// definition of its group (a coil's for a power contactor's coil).
+    pub fn symbol_for_definition(&self, definition: &str) -> Option<(String, u32)> {
+        let lib = seized_core::function_definitions::library();
+        self.symbol_showing(definition).or_else(|| {
+            let (group, _) = definition.rsplit_once('/')?;
+            lib.definitions
+                .iter()
+                .filter(|d| d.general && !d.deprecated)
+                .filter(|d| d.key.rsplit_once('/').is_some_and(|(g, _)| g == group))
+                .find_map(|d| self.symbol_showing(&d.key))
+        })
     }
 }
 

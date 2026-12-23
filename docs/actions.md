@@ -2917,6 +2917,12 @@ Previous entry: Go to the previous search result on a page
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.properties`
+
+Object properties: Open the properties of the selected objects
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+D.
+
 ## `edit.properties_global`
 
 Properties (global): Open the selected component's properties; a changed DT changes the whole device

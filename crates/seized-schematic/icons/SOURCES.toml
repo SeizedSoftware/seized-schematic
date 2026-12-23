@@ -185,6 +185,7 @@
 "edit.paste" = { kind = "tabler", from = "clipboard" }
 "edit.plug" = { kind = "own", from = "plug + pencil" }
 "edit.previous_result" = { kind = "tabler-derived", from = "search + badge prev" }
+"edit.properties" = { kind = "own", from = "list + gear" }
 "edit.properties_global" = { kind = "own", from = "global-properties" }
 "edit.protection" = { kind = "tabler", from = "lock" }
 "edit.redo" = { kind = "tabler", from = "arrow-forward-up" }
