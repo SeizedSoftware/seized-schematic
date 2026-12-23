@@ -866,7 +866,9 @@ impl WebOptions {
 }
 
 struct Session {
-    state: AppState,
+    /// On the heap: the whole program's state is large, and the map moves its entries over the
+    /// stack.
+    state: Box<AppState>,
     file: PathBuf,
     instance: ObjectId,
     last: Instant,
@@ -984,14 +986,14 @@ impl WebConfigurator {
         o: &WebOptions,
         base: &Path,
         dir: &Path,
-    ) -> Result<(AppState, PathBuf, ObjectId), String> {
+    ) -> Result<(Box<AppState>, PathBuf, ObjectId), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let file = dir.join(format!("{}.sscm", o.model));
         std::fs::copy(base, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let mut state = AppState::with_config(
+        let mut state = Box::new(AppState::with_config(
             Box::new(seized_store::project_file::SystemEnv),
             seized_store::settings_store::ConfigDirs::at(&o.config),
-        );
+        ));
         state.open_config_model(&file)?;
         let doc = state
             .config_doc()
