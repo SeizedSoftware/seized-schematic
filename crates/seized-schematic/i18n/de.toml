@@ -8724,3 +8724,6 @@
 "The PDF does not name the project pages it shows. Assign them:" = "Die PDF nennt die gezeigten Projektseiten nicht. Bitte zuordnen:"
 "PDF page" = "PDF-Seite"
 "Do not import" = "Nicht importieren"
+"The PDF can be read and printed, not changed" = "Das PDF kann gelesen und gedruckt, aber nicht geändert werden"
+"PDF/A allows no protection against changes" = "PDF/A erlaubt keinen Schutz vor Änderungen"
+"Optimise for quick web display" = "Für schnelle Webanzeige optimieren"

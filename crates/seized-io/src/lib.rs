@@ -25,6 +25,7 @@ pub mod output;
 pub mod paint;
 pub mod pdf;
 pub mod pdf_comments;
+mod pdf_finish;
 pub mod plc_aml;
 pub mod qr;
 pub mod raster;
