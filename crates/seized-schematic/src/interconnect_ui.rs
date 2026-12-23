@@ -575,7 +575,14 @@ fn side_ui(
         .session()
         .map(|s| interconnect::function_text(&s.doc, &c, &side.device, &lang))
         .unwrap_or_default();
-    ui.weak(if text.is_empty() { "–" } else { &text });
+    ui.weak(if fixed && points.is_empty() {
+        // FLU-013: placed functions are connected on their pages.
+        i.tr("The device has no unplaced multi-line functions")
+    } else if text.is_empty() {
+        "–"
+    } else {
+        &text
+    });
 
     let mut memory = state.table_memory(table);
     let extra = memory.extra.clone();
@@ -827,6 +834,10 @@ fn connections_ui(
         .map(|t| i.tr(t).to_string())
         .collect();
     let mut memory = state.table_memory(TABLE);
+    if memory.widths.is_empty() {
+        // An empty table would fit its columns to their headings, too narrow for a DT.
+        memory.widths = vec![200.0, 200.0, 120.0, 100.0, 160.0];
+    }
     let mut clicked = None;
     let out = ui
         .allocate_ui(egui::vec2(2.0 * SIDE.x, CONNECTIONS_HEIGHT), |ui| {

@@ -180,7 +180,7 @@ circuits = [["Reversing control", 0, 0, { 24V = "24VS", -Q1 = "-Q2", -K1 = "-K4"
 
 [[sample]]
 name = "Hydraulics"
-description = "Sample after ISO 1219-2: a power unit and two cylinders, with configured hose lines"
+description = "Sample after ISO 1219-2"
 frame = "A3 landscape"
 library = "Fluid_Symbol"
 forms = ["Conduit and line plan"]
@@ -203,16 +203,16 @@ function = "1"
 description = "Clamp"
 circuits = [["Cylinder with 4-3 way valve", 0, 0, { -QM1 = "-H1.1", -RP1 = "-H1.2", -RP2 = "-H1.3", -MM1 = "-H1.4" }]]
 hoses = [
-  { line = [84, 184, 104, 184], tag = "-H1.5", pressure = 160, diameter = 10, hose_type = "1SN", length = 800, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
-  { line = [112, 184, 136, 184], tag = "-H1.6", pressure = 160, diameter = 10, hose_type = "1SN", length = 850, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
+  { line = [84, 228, 104, 228], tag = "-H1.5", pressure = 160, diameter = 10, hose_type = "1SN", length = 800, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
+  { line = [108, 208, 132, 208], tag = "-H1.6", pressure = 160, diameter = 10, hose_type = "1SN", length = 850, manufacturer = "Sample", date = [2027, 1], left = ["N", "L"], right = ["N90", "L"], torsion = 0 },
 ]
 [[sample.pages]]
 name = "3"
 page = "fluid"
 function = "1"
 description = "Lift"
-circuits = [["Cylinder with 4-3 way valve", 0, 0, { -QM1 = "-H2.1", -RP1 = "-H2.2", -RP2 = "-H2.3", -MM1 = "-H2.4" }]]
+circuits = [["Cylinder with 4-3 way valve", 0, 0, { -QM1 = "-H2.1", -RP1 = "-H2.2", -RP2 = "-H2.3", -MM1 = "-H2.4", Clamp = "Lift", "Clamp, open and close" = "Lift, up and down" }]]
 hoses = [
-  { line = [84, 184, 104, 184], tag = "-H2.5", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
-  { line = [112, 184, 136, 184], tag = "-H2.6", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
+  { line = [84, 228, 104, 228], tag = "-H2.5", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
+  { line = [108, 208, 132, 208], tag = "-H2.6", pressure = 200, diameter = 12, hose_type = "2SN", length = 1250, manufacturer = "Sample", date = [2027, 1], left = ["N45", "S"], right = ["N90", "S"], torsion = 90 },
 ]

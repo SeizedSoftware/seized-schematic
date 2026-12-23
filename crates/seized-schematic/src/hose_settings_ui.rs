@@ -271,7 +271,9 @@ enum Ask {
 /// A text field `width` wide, named `label` for screen readers.
 fn field(ui: &mut egui::Ui, i: &I18n, label: &str, text: &mut String, width: f32) {
     let shown = text.clone();
-    ui.add(egui::TextEdit::singleline(text).desired_width(width))
+    // Within a grid a field gets no wider than its column's heading, unless it takes a size.
+    let size = egui::vec2(width, ui.spacing().interact_size.y);
+    ui.add_sized(size, egui::TextEdit::singleline(text))
         .widget_info(|| egui::WidgetInfo::text_edit(true, "", &shown, i.tr(label)));
 }
 
@@ -309,7 +311,6 @@ fn general_tab(ui: &mut egui::Ui, i: &I18n, sc: &mut Scheme) -> Option<Ask> {
             ui.end_row();
             ui.label(i.tr("Format type code"));
             ui.horizontal(|ui| {
-                ui.monospace(hose::preview(sc));
                 if ui
                     .button("…")
                     .on_hover_text(i.tr("Format type code"))
@@ -317,6 +318,8 @@ fn general_tab(ui: &mut egui::Ui, i: &I18n, sc: &mut Scheme) -> Option<Ask> {
                 {
                     ask = Some(Ask::Format);
                 }
+                let code = egui::RichText::new(hose::preview(sc)).monospace();
+                ui.add(egui::Label::new(code).truncate());
             });
             ui.end_row();
         });

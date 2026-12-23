@@ -817,7 +817,7 @@ fn edit_window(h: &mut HoseConfig, state: &mut AppState, i: &I18n, ctx: &egui::C
                 ui.end_row();
                 fitting_rows(ui, i, &mut e, &scheme, &mut state.images);
                 let l = ui.label(i.tr("Torsion angle"));
-                ui.horizontal(|ui| {
+                picture_cell(ui, 72.0, |ui| {
                     let hint = e.shown(Field::Torsion, "");
                     ui.add(
                         egui::TextEdit::singleline(&mut e.torsion_text)
@@ -915,6 +915,16 @@ fn hose_type_row(ui: &mut egui::Ui, i: &I18n, e: &mut Edit, scheme: &Scheme) {
     ui.end_row();
 }
 
+/// A grid cell with a picture `height` high beside its field: a plain row starts out as high
+/// as a field, so the picture would hang into the next row.
+fn picture_cell(ui: &mut egui::Ui, height: f32, content: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        content,
+    );
+}
+
 /// The two fittings with their pictures (FLU-046).
 fn fitting_rows(
     ui: &mut egui::Ui,
@@ -959,7 +969,7 @@ fn fitting_rows(
         };
         let mixed = e.is_mixed(field);
         let mut open = false;
-        ui.horizontal(|ui| {
+        picture_cell(ui, 48.0, |ui| {
             open = ui.button(format!("{shown} …")).labelled_by(l.id).clicked();
             if let Some(f) = fitting.filter(|_| !mixed) {
                 let (rect, r) =

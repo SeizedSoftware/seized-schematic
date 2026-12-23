@@ -1279,6 +1279,7 @@ const NOT_IN_TABLE: [&str; 15] = [
 fn editable(def: &seized_core::props::PropertyDef) -> bool {
     use seized_core::value::ValueType as T;
     !def.read_only
+        && !def.internal
         && def.slots == seized_core::props::Slots::Single
         && matches!(
             def.value_type,
@@ -2106,7 +2107,7 @@ pub fn dialog_ui(
             Some(ReportRole::Cable) => {
                 // FLU-033: a conduit's or line's tab, "(Device)" in global mode.
                 let title = if d.definition.starts_with(seized_core::cable::CONDUIT_GROUP) {
-                    let t = i.tr("Conduit / line");
+                    let t = i.tr("Conduit / line data");
                     if d.global {
                         format!("{t} ({})", i.tr("Device"))
                     } else {

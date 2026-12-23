@@ -300,6 +300,9 @@ pub fn defining_points(doc: &Document) -> (Vec<ObjectId>, Vec<(ObjectId, ObjectI
     (counted, ignored)
 }
 
+/// What a multi-line connection takes over of its single-line connection's cable.
+type CableData = Vec<(&'static str, Value)>;
+
 /// The changes bringing the "Multi-line (automatic)" connections in line with the pairs of
 /// the defining points (FLU-012): one per pair, with its designation and colour; those of
 /// pairs, points or connections gone are removed.
@@ -315,13 +318,13 @@ pub fn sync(doc: &Document, options: &Options) -> Vec<Change> {
     }
     let (points, _) = defining_points(doc);
     let c = Completion::default();
-    let mut wanted: Vec<(ObjectId, End, End, Pair, Vec<(&'static str, Value)>)> = Vec::new();
+    let mut wanted: Vec<(ObjectId, End, End, Pair, CableData)> = Vec::new();
     for p in points.iter().filter_map(|id| doc.get(*id)) {
         let Some(line) = single_line_connection(doc, p.id) else {
             continue;
         };
         // FLU-013: the cable is the single-line connection's.
-        let cable: Vec<(&'static str, Value)> = CABLE_KEYS
+        let cable: CableData = CABLE_KEYS
             .iter()
             .filter_map(|k| Some((*k, line.0.get(k)?.clone())))
             .collect();

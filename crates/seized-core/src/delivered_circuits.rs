@@ -143,7 +143,7 @@ fn iec() -> String {
 }
 
 /// A circuit on a page of a sample project: its name, how far it is moved, and the DTs and
-/// interruption points it shows under another name there.
+/// interruption points and function texts it shows under another name there.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Use(
     pub String,
@@ -534,8 +534,11 @@ impl Drawing<'_> {
                 }
             }
             if !text.is_empty() {
-                o.props
-                    .insert_raw(crate::function::FUNCTION_TEXT_KEY, 0, english(text));
+                o.props.insert_raw(
+                    crate::function::FUNCTION_TEXT_KEY,
+                    0,
+                    english(&self.renamed(text)),
+                );
             }
         }
         Ok(changes)

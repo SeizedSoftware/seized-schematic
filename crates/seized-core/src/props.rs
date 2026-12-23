@@ -3534,6 +3534,12 @@ impl PropertyRegistry {
     /// FLU-016: a function's subtrade, a text in the project's languages (the catalogue has it
     /// on connections).
     fn define_trades(&mut self) {
+        // FLU-016: a trade is chosen by name.
+        for class in [crate::function::CLASS, class::PAGE] {
+            if let Some(d) = self.get(class, crate::trade::KEY).cloned() {
+                self.define(class, d.choices::<crate::trade::Trade>());
+            }
+        }
         // FLU-028: a connection's trade, derived from its ends by the update.
         if let Some(d) = self.get(crate::function::CLASS, crate::trade::KEY).cloned() {
             self.define(crate::connection::CLASS, d.read_only());
@@ -4578,16 +4584,6 @@ impl PropertyRegistry {
                     PropertyDef::new(crate::cable::ASSOCIATION_KEY, "Connection association", Int)
                         .choices::<crate::cable::Association>(),
                 );
-                // FLU-016: a trade is chosen by name.
-                for class in [
-                    crate::function::CLASS,
-                    crate::connection::CLASS,
-                    class::PAGE,
-                ] {
-                    if let Some(d) = r.get(class, crate::trade::KEY).cloned() {
-                        r.define(class, d.choices::<crate::trade::Trade>());
-                    }
-                }
                 // PLC-005: a PLC point template's signal range.
                 r.define(
                     crate::function_template::CLASS,
@@ -6260,6 +6256,21 @@ pub fn parse_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trade_is_chosen_by_name() {
+        for class in [
+            crate::function::CLASS,
+            crate::connection::CLASS,
+            class::PAGE,
+        ] {
+            let d = PropertyRegistry::shared().get(class, crate::trade::KEY);
+            assert!(
+                matches!(&d.unwrap().editor, Editor::Choice(c) if !c.is_empty()),
+                "{class}"
+            );
+        }
+    }
 
     #[test]
     fn slots_accept_ranges() {

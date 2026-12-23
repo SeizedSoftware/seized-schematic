@@ -29,9 +29,12 @@ pub const TORSION_KEY: &str = "torsion_angle";
 /// free properties.
 pub const CONFIGURATION_KEY: &str = "hose_line_configuration";
 
+/// A hose type, its standard, and its maximum working pressure by nominal diameter.
+type Rating = (&'static str, &'static str, &'static [(f64, f64)]);
+
 /// The maximum working pressures (bar) of the hose types the built-in scheme offers, by nominal
 /// diameter. EN 854, EN 853, EN 857, EN 856 and ISO 3862 give them.
-const RATINGS: [(&str, &str, &[(f64, f64)]); 12] = {
+const RATINGS: [Rating; 12] = {
     const DN: [f64; 11] = NOMINAL_DIAMETERS;
     const fn wire(p: [f64; 11]) -> [(f64, f64); 11] {
         let mut out = [(0.0, 0.0); 11];

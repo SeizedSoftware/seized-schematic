@@ -5331,6 +5331,8 @@
 "Use trade identifier as identifier (media code)" = "Gewerkekennbuchstabe als Kennbuchstabe (Mediencode)"
 "Show identifier (media code) in the graphic" = "Kennbuchstabe (Mediencode) in der Grafik anzeigen"
 "Conduit / line" = "Schlauchpaket / Leitung"
+"The device has no unplaced multi-line functions" = "Das Betriebsmittel hat keine unplatzierten allpoligen Funktionen"
+"Conduit / line data" = "Schlauchpaket- / Leitungsdaten"
 "Conduit" = "Schlauchpaket"
 "Default symbol of conduit definition points" = "Standardsymbol der Schlauchpaket-Definitionspunkte"
 "Configure hose lines" = "Schlauchleitungen konfigurieren"
