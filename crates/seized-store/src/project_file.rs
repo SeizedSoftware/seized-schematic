@@ -179,6 +179,8 @@ pub enum ProjectError {
     NotFound(PathBuf),
     InvalidName(String),
     BadProjectFile(String),
+    /// What was asked for cannot be done with the project's content; the message says why.
+    Refused(String),
     /// Opened elsewhere in a conflicting mode; holder details when known.
     Locked(Option<LockInfo>),
     NotOpenable(ProjectState),
@@ -195,6 +197,7 @@ impl std::fmt::Display for ProjectError {
             ProjectError::NotFound(p) => write!(f, "project not found: {}", p.display()),
             ProjectError::InvalidName(n) => write!(f, "'{n}' is not a valid project name"),
             ProjectError::BadProjectFile(e) => write!(f, "invalid project file: {e}"),
+            ProjectError::Refused(e) => f.write_str(e),
             ProjectError::Locked(Some(l)) => write!(
                 f,
                 "the project is open exclusively by {} on {}",

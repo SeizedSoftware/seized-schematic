@@ -26,6 +26,70 @@ CREATE TABLE IF NOT EXISTS do_not_translate (word TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS autocorrect (word TEXT PRIMARY KEY, replacement TEXT NOT NULL);
 ";
 
+/// Where an open dictionary is kept: a file, or a database on a server (ADR-0262). Every edit
+/// is written through at once.
+pub trait DictionaryStore {
+    /// The whole dictionary: languages in their order, keywords by id.
+    fn load(&self) -> Result<Dictionary>;
+
+    /// Adds language `code` to the managed languages (TRN-002), last.
+    fn add_language(&mut self, code: &str) -> Result<()>;
+
+    /// Removes language `code` and every keyword text in it (TRN-002).
+    fn remove_language(&mut self, code: &str) -> Result<()>;
+
+    /// Deletes keywords `ids` with their texts (TRN-008).
+    fn delete_keywords(&mut self, ids: &[i64]) -> Result<()>;
+
+    fn delete_do_not_translate(&mut self, word: &str) -> Result<()>;
+
+    fn delete_autocorrect(&mut self, word: &str) -> Result<()>;
+
+    /// [`DictionaryStore::save_keywords`] of texts already checked.
+    fn write_keywords(&mut self, keywords: &[Keyword]) -> Result<Vec<i64>>;
+
+    /// [`DictionaryStore::save_do_not_translate`] of a word already checked.
+    fn write_do_not_translate(&mut self, old: Option<&str>, word: &str) -> Result<()>;
+
+    /// [`DictionaryStore::save_autocorrect`] of words already checked.
+    fn write_autocorrect(&mut self, old: Option<&str>, word: &str, replacement: &str)
+    -> Result<()>;
+
+    /// Saves `k` (TRN-008): a new keyword when its id is 0, else its comment and texts
+    /// replaced; empty texts are dropped. Returns its id. Refuses texts with line breaks or
+    /// tabs.
+    fn save_keyword(&mut self, k: &Keyword) -> Result<i64> {
+        Ok(self.save_keywords(std::slice::from_ref(k))?[0])
+    }
+
+    /// Saves `keywords` as [`DictionaryStore::save_keyword`] does, in one transaction (an
+    /// import, TRN-012…014). Returns their ids.
+    fn save_keywords(&mut self, keywords: &[Keyword]) -> Result<Vec<i64>> {
+        check(keywords.iter().flat_map(|k| k.texts.values()))?;
+        self.write_keywords(keywords)
+    }
+
+    /// Puts `word` on the do-not-translate list (TRN-010), replacing `old` when given.
+    fn save_do_not_translate(&mut self, old: Option<&str>, word: &str) -> Result<()> {
+        check([word])?;
+        self.write_do_not_translate(old, word)
+    }
+
+    /// Saves AutoCorrect entry `word` → `replacement` (TRN-011), replacing `old` when given.
+    fn save_autocorrect(&mut self, old: Option<&str>, word: &str, replacement: &str) -> Result<()> {
+        check([word, replacement])?;
+        self.write_autocorrect(old, word, replacement)
+    }
+}
+
+/// Refuses texts a dictionary cannot hold (TRN-005).
+fn check(texts: impl IntoIterator<Item = impl AsRef<str>>) -> Result<()> {
+    texts
+        .into_iter()
+        .try_for_each(|t| seized_core::dictionary::check_text(t.as_ref()))
+        .map_err(StoreError::Corrupt)
+}
+
 /// An open dictionary file.
 pub struct DictionaryFile {
     conn: Connection,
@@ -47,7 +111,7 @@ impl DictionaryFile {
             "INSERT INTO meta (key, value) VALUES ('format', ?1), ('version', ?2)",
             params![FORMAT, VERSION.to_string()],
         )?;
-        let f = DictionaryFile { conn };
+        let mut f = DictionaryFile { conn };
         for l in languages {
             f.add_language(l)?;
         }
@@ -88,9 +152,10 @@ impl DictionaryFile {
         }
         Ok(DictionaryFile { conn })
     }
+}
 
-    /// The whole dictionary: languages in their order, keywords by id.
-    pub fn load(&self) -> Result<Dictionary> {
+impl DictionaryStore for DictionaryFile {
+    fn load(&self) -> Result<Dictionary> {
         let mut d = Dictionary::default();
         let mut s = self
             .conn
@@ -145,8 +210,7 @@ impl DictionaryFile {
         Ok(d)
     }
 
-    /// Adds language `code` to the managed languages (TRN-002), last.
-    pub fn add_language(&self, code: &str) -> Result<()> {
+    fn add_language(&mut self, code: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO language (code, position)
              VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM language))",
@@ -155,8 +219,7 @@ impl DictionaryFile {
         Ok(())
     }
 
-    /// Removes language `code` and every keyword text in it (TRN-002).
-    pub fn remove_language(&mut self, code: &str) -> Result<()> {
+    fn remove_language(&mut self, code: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM language WHERE code = ?1", params![code])?;
         tx.execute("DELETE FROM text WHERE language = ?1", params![code])?;
@@ -164,19 +227,7 @@ impl DictionaryFile {
         Ok(())
     }
 
-    /// Saves `k` (TRN-008): a new keyword when its id is 0, else its comment and texts
-    /// replaced; empty texts are dropped. Returns its id. Refuses texts with line breaks or
-    /// tabs.
-    pub fn save_keyword(&mut self, k: &Keyword) -> Result<i64> {
-        Ok(self.save_keywords(std::slice::from_ref(k))?[0])
-    }
-
-    /// Saves `keywords` as [`DictionaryFile::save_keyword`] does, in one transaction (an
-    /// import, TRN-012…014). Returns their ids.
-    pub fn save_keywords(&mut self, keywords: &[Keyword]) -> Result<Vec<i64>> {
-        for t in keywords.iter().flat_map(|k| k.texts.values()) {
-            seized_core::dictionary::check_text(t).map_err(StoreError::Corrupt)?;
-        }
+    fn write_keywords(&mut self, keywords: &[Keyword]) -> Result<Vec<i64>> {
         let tx = self.conn.transaction()?;
         let mut ids = Vec::with_capacity(keywords.len());
         for k in keywords {
@@ -206,8 +257,7 @@ impl DictionaryFile {
         Ok(ids)
     }
 
-    /// Deletes keywords `ids` with their texts (TRN-008).
-    pub fn delete_keywords(&mut self, ids: &[i64]) -> Result<()> {
+    fn delete_keywords(&mut self, ids: &[i64]) -> Result<()> {
         let tx = self.conn.transaction()?;
         for id in ids {
             tx.execute("DELETE FROM text WHERE keyword = ?1", params![id])?;
@@ -217,9 +267,7 @@ impl DictionaryFile {
         Ok(())
     }
 
-    /// Puts `word` on the do-not-translate list (TRN-010), replacing `old` when given.
-    pub fn save_do_not_translate(&mut self, old: Option<&str>, word: &str) -> Result<()> {
-        seized_core::dictionary::check_text(word).map_err(StoreError::Corrupt)?;
+    fn write_do_not_translate(&mut self, old: Option<&str>, word: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         if let Some(o) = old {
             tx.execute("DELETE FROM do_not_translate WHERE word = ?1", params![o])?;
@@ -232,7 +280,7 @@ impl DictionaryFile {
         Ok(())
     }
 
-    pub fn delete_do_not_translate(&self, word: &str) -> Result<()> {
+    fn delete_do_not_translate(&mut self, word: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM do_not_translate WHERE word = ?1",
             params![word],
@@ -240,16 +288,12 @@ impl DictionaryFile {
         Ok(())
     }
 
-    /// Saves AutoCorrect entry `word` → `replacement` (TRN-011), replacing `old` when given.
-    pub fn save_autocorrect(
+    fn write_autocorrect(
         &mut self,
         old: Option<&str>,
         word: &str,
         replacement: &str,
     ) -> Result<()> {
-        for t in [word, replacement] {
-            seized_core::dictionary::check_text(t).map_err(StoreError::Corrupt)?;
-        }
         let tx = self.conn.transaction()?;
         if let Some(o) = old {
             tx.execute("DELETE FROM autocorrect WHERE word = ?1", params![o])?;
@@ -262,7 +306,7 @@ impl DictionaryFile {
         Ok(())
     }
 
-    pub fn delete_autocorrect(&self, word: &str) -> Result<()> {
+    fn delete_autocorrect(&mut self, word: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM autocorrect WHERE word = ?1", params![word])?;
         Ok(())

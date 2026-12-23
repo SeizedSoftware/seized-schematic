@@ -2255,7 +2255,10 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             "Create, open and edit the dictionary used for translation",
             None,
         ),
-        |s: &mut AppState, _| s.ask_dictionary().map_err(fail),
+        |s: &mut AppState, _| {
+            s.ask_dictionary();
+            Ok(())
+        },
     );
     // TRN-016, TRN-017, TRN-023, TRN-024, TRN-029: translating projects.
     r.register(
