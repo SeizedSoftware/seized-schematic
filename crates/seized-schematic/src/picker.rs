@@ -70,6 +70,8 @@ pub enum FileKind {
     Csv,
     /// A window, symbol or page macro (MAC-001, ADR-0086).
     Macro,
+    /// A pre-planning macro (PRE-019).
+    PreplanningMacro,
     /// A dictionary (TRN-001, ADR-0091).
     Dictionary,
     /// A dictionary exchange file or missing-word list (TRN-014).
@@ -132,6 +134,10 @@ impl FileKind {
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
             FileKind::Macro => ("Seized Schematic macro", &["sschwm", "sschsm", "sschpm"]),
+            FileKind::PreplanningMacro => (
+                "Seized Schematic pre-planning macro",
+                &[seized_store::preplanning_macro::EXTENSION],
+            ),
             FileKind::PlotFrame => (
                 "Seized Schematic plot frame",
                 &[seized_core::plot_frame::EXTENSION],

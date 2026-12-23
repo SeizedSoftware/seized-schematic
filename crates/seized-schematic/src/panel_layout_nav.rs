@@ -672,28 +672,6 @@ fn questions(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
-/// Selects row `id` as `keys` ask: alone, added or taken away with Ctrl, up to it with Shift
-/// in the order `order` of the rows.
-fn select(nav: &mut PanelLayoutNav, id: ObjectId, keys: egui::Modifiers, order: &[ObjectId]) {
-    let at = |x: ObjectId| order.iter().position(|o| *o == x);
-    let from = nav.anchor.filter(|_| keys.shift).and_then(at);
-    if let (Some(a), Some(b)) = (from, at(id)) {
-        nav.selected = order[a.min(b)..=a.max(b)].to_vec();
-        return;
-    }
-    nav.anchor = Some(id);
-    if keys.command {
-        match nav.selected.iter().position(|x| *x == id) {
-            Some(k) => {
-                nav.selected.remove(k);
-            }
-            None => nav.selected.push(id),
-        }
-    } else {
-        nav.selected = vec![id];
-    }
-}
-
 /// A click on a row, with the keys held.
 type Click = Option<(ObjectId, egui::Modifiers)>;
 
@@ -869,7 +847,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         panel_tree::ids(&tree)
     };
     if let Some((id, keys)) = click {
-        select(&mut state.panel_layout_nav, id, keys, &order);
+        let nav = &mut state.panel_layout_nav;
+        crate::nav_commands::select(&mut nav.selected, &mut nav.anchor, id, keys, &order);
     }
     if let Some(a) = ask {
         run(state, a, order);

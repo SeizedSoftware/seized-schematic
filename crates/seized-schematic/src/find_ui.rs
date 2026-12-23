@@ -228,6 +228,14 @@ impl AppState {
         Ok(self.results.go_to.len())
     }
 
+    /// Shows the Go to list with `list`, standing on its first entry.
+    pub fn show_go_to_list(&mut self, list: Vec<ObjectId>) {
+        self.results.go_to_cursor = (!list.is_empty()).then_some(0);
+        self.results.go_to = list;
+        self.results.list = List::GoTo;
+        self.results.open = true;
+    }
+
     /// Goes forward (`step` 1) or back (-1) through the Go to list.
     pub fn step_go_to(&mut self, step: i64) -> Result<(), String> {
         let len = self.results.go_to.len() as i64;

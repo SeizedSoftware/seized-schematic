@@ -1436,6 +1436,53 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+impl crate::state::AppState {
+    /// A chooser of one part of the parts database, for [`part_window`].
+    pub fn part_chooser(&mut self) -> Result<Box<PartsEditor>, String> {
+        self.parts_database()?;
+        Ok(Box::new(PartsEditor {
+            read_only: true,
+            choosing: true,
+            prop_tree: true,
+            ..Default::default()
+        }))
+    }
+}
+
+/// The part selection window `id` while `open` holds a chooser (FUN-036); OK gives the
+/// chosen part's number and variant (the first, when several are marked).
+pub fn part_window(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    id: &str,
+    open: &mut Option<Box<PartsEditor>>,
+) -> Option<(String, String)> {
+    let mut ed = open.take()?;
+    let mut answer = None;
+    let id = egui::Id::unique(id);
+    crate::help::name_dialog(ctx, id, "part_selection");
+    egui::Window::new(i.tr("Part selection"))
+        .id(id)
+        .default_size([520.0, 520.0])
+        .show(ctx, |ui| {
+            toolbar(state, ui, i, &mut ed);
+            ui.separator();
+            navigation(state, ui, i, &mut ed);
+            ui.separator();
+            answer = chooser_ok_cancel(ui, i, &mut ed);
+        });
+    if answer.is_none() {
+        *open = Some(ed);
+        return None;
+    }
+    let id = answer
+        .filter(|ok| *ok)
+        .and_then(|_| state.parts_chosen(&ed).first().copied())?;
+    let p = seized_core::parts::Part(state.parts.as_ref()?.session.doc.get(id)?);
+    Some((p.number().to_string(), p.variant().to_string()))
+}
+
 /// A chooser's OK and Cancel (FUN-049): OK also when the comparison's Select part
 /// confirmed it (PART-032).
 pub(crate) fn chooser_ok_cancel(ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEditor) -> Option<bool> {

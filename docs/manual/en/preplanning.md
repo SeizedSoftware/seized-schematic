@@ -24,7 +24,7 @@ A segment definition says which kinds of segments exist in the project, which da
 ## Proceed as follows
 
 <a id="navigator"></a>
-<!-- help: panel:Pre-planning; Segment; Delete planning objects -->
+<!-- help: panel:Pre-planning; #preplanning_tree_view; Segment; Delete planning objects -->
 ### Build the plant structure
 
 1. Open {cmd:data.preplanning_navigator}.
@@ -32,14 +32,29 @@ A segment definition says which kinds of segments exist in the project, which da
 3. Enter designation and data. **Number PCT loops** gives loops their numbers.
 4. **New device (planning object)…** creates a planning object from a part.
 
-**Insert link** shows a segment at a second place in the tree without doubling it.
+**Insert link** shows a segment at a second place in the tree without doubling it. Dragging a segment moves it, with Ctrl held it is copied, with Ctrl+Shift held a link is made.
+
+**Tree view…** chooses what the tree shows below the segments: PLC addresses, function templates, linked functions, pages, documents.
+
+<a id="definitions"></a>
+<!-- help: Configure segment definitions -->
+### Define the kinds of segments
+
+{cmd:data.segment_definitions} changes the kinds of segments of the project. The program's own definitions can be changed but not deleted.
+
+1. Enter the identifying name with your company's abbreviation in front, for example `ACME.Pump`, choose the basic definition and click **New**. **Copy** takes the settings of the selected definition.
+2. Under **Configuration** set the displayed name, the icon, the display format and where segments of this kind can be inserted.
+3. Under **Segment properties** choose the properties the segments show, in their order, with default values.
+4. Under **Numbering / availability** set how designations are counted and which data the segments have.
+5. **OK** stores all changes as one step, **Cancel** drops them.
+
+A definition in use cannot be deleted. **Do not use anymore** keeps it from being offered for new segments. **Export…** and **Import…** carry definitions to other projects.
 
 <a id="templates"></a>
-<!-- help: panel:Segment templates; #segment_template; Configure segment definitions -->
+<!-- help: panel:Segment templates; #segment_template -->
 ### Use templates
 
 * {cmd:data.segment_template_navigator} holds templates: segments with values, parts and segments below them. Assign one to a segment, or create a segment from it. **Reset to segment template** restores its values. Pipe classes and substances are there too.
-* {cmd:data.segment_definitions} changes the kinds of segments: name, letters, symbol and allowed positions. They can be exported to other projects.
 
 <a id="import"></a>
 <!-- help: Import pre-planning data -->

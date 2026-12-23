@@ -36,7 +36,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::Macros => crate::macro_nav::show(state, ui),
         Tab::Placeholders => crate::placeholder_nav::show(state, ui),
         Tab::PanelLayout => crate::panel_layout_nav::show(state, ui),
-        Tab::Preplanning => crate::preplanning_ui::show(state, ui),
+        Tab::Preplanning => crate::segment_nav_ui::show(state, ui),
         Tab::Topology => crate::topology_nav::show(state, ui),
         Tab::Harnesses => crate::harness_nav::show(state, ui),
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),

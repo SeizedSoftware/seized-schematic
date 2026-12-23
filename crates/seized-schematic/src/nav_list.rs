@@ -38,6 +38,42 @@ pub struct List<'a> {
     pub titles: &'a [&'a str],
 }
 
+/// A cell of a list: the navigator's own column, or a configured property's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cell<'a> {
+    Own(usize),
+    Property(&'a str),
+}
+
+/// A cell typed in place: the text once it is entered (Enter, or leaving the field) and
+/// differs from `text`; Escape leaves it as it was.
+pub fn typed_cell(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    text: &str,
+) -> Option<String> {
+    let id = ui.make_persistent_id(id_salt);
+    let mut typed = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| text.to_string());
+    let r = ui.add(
+        egui::TextEdit::singleline(&mut typed)
+            .id(id.with("field"))
+            .desired_width(f32::INFINITY)
+            .frame(egui::Frame::NONE),
+    );
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, typed));
+        return None;
+    }
+    if r.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(id));
+        let kept = !ui.input(|inp| inp.key_pressed(egui::Key::Escape));
+        return (kept && typed != text).then_some(typed);
+    }
+    None
+}
+
 impl List<'_> {
     /// Draws `rows` (in the navigator's order; the list's sorting applies on top).
     /// `own(id, column)` gives the texts of the navigator's columns, column 0 included (it
@@ -69,6 +105,37 @@ impl List<'_> {
         about: impl Fn(ObjectId) -> Vec<ObjectId>,
         own: impl Fn(ObjectId, usize) -> String,
         mut first: impl FnMut(&mut egui::Ui, ObjectId, String),
+    ) -> ListOut {
+        self.show_cells(
+            state,
+            ui,
+            i,
+            mode,
+            rows,
+            about,
+            own,
+            |ui, id, cell, text| {
+                if cell == Cell::Own(0) {
+                    first(ui, id, text);
+                } else {
+                    ui.label(text);
+                }
+            },
+        )
+    }
+
+    /// [`List::show_about`] with every cell drawn by `cell(ui, id, cell, text)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_cells(
+        &self,
+        state: &AppState,
+        ui: &mut egui::Ui,
+        i: &I18n,
+        mode: &ListMode,
+        rows: &[ObjectId],
+        about: impl Fn(ObjectId) -> Vec<ObjectId>,
+        own: impl Fn(ObjectId, usize) -> String,
+        mut cell: impl FnMut(&mut egui::Ui, ObjectId, Cell<'_>, String),
     ) -> ListOut {
         let mut memory = state.table_memory(self.id);
         let extra = memory.extra.clone();
@@ -132,13 +199,17 @@ impl List<'_> {
                             if let Some(r) = &revision {
                                 crate::icons::badge(ui, crate::icons::ui::REVISION, r);
                             }
-                            first(ui, rows[row], text);
+                            cell(ui, rows[row], Cell::Own(0), text);
                         });
                     } else {
-                        first(ui, rows[row], text);
+                        cell(ui, rows[row], Cell::Own(0), text);
                     }
                 } else {
-                    ui.label(text);
+                    let at = match c.checked_sub(n_own) {
+                        Some(k) => Cell::Property(&extra[k]),
+                        None => Cell::Own(c),
+                    };
+                    cell(ui, rows[row], at, text);
                 }
             },
         );

@@ -1074,19 +1074,15 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         }
     }
     if choose {
-        match state.parts_database() {
-            Ok(_) => {
-                state.bom_nav.chooser = Some(Box::new(PartsEditor {
-                    read_only: true,
-                    choosing: true,
-                    prop_tree: true,
-                    ..Default::default()
-                }))
-            }
+        match state.part_chooser() {
+            Ok(ed) => state.bom_nav.chooser = Some(ed),
             Err(e) => state.bom_nav.error = Some(e),
         }
     }
-    if let Some((number, variant)) = chooser(state, ui.ctx(), i) {
+    let mut ed = state.bom_nav.chooser.take();
+    let chosen = crate::parts_editor::part_window(state, ui.ctx(), i, "bom_chooser", &mut ed);
+    state.bom_nav.chooser = ed;
+    if let Some((number, variant)) = chosen {
         match &mut form {
             Form::AddPart {
                 number: n,
@@ -1122,38 +1118,6 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         None if !cancel => state.bom_nav.form = Some(form),
         None => state.bom_nav.chooser = None,
     }
-}
-
-/// The open form's part chooser (FUN-036); OK gives the chosen part (the first, when
-/// several are marked).
-fn chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n) -> Option<(String, String)> {
-    let mut ed = state.bom_nav.chooser.take()?;
-    let mut keep = true;
-    let mut chosen = None;
-    egui::Window::new(i.tr("Part selection"))
-        .id(egui::Id::unique("bom_chooser"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    chosen = state.parts_chosen(&ed).first().copied();
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
-    if keep {
-        state.bom_nav.chooser = Some(ed);
-    }
-    let id = chosen?;
-    let db = state.parts.as_ref()?;
-    let p = seized_core::parts::Part(db.session.doc.get(id)?);
-    Some((p.number().to_string(), p.variant().to_string()))
 }
 
 #[cfg(test)]

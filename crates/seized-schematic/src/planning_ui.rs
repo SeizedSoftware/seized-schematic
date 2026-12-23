@@ -182,19 +182,16 @@ impl AppState {
     }
 
     /// New device (planning object) (PRE-017): a planning object holding part `number`
-    /// `variant` below `parent`, of the first planning object definition allowed there;
+    /// `variant` below `parent`, of definition `definition`;
     /// its tab opens.
     pub fn new_device_planning_object(
         &mut self,
         parent: ObjectId,
+        definition: &str,
         number: &str,
         variant: &str,
     ) -> Result<ObjectId, String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let definition = pl::part_definitions(doc, parent)
-            .into_iter()
-            .next()
-            .ok_or("No planning object can be placed here")?;
         // The part must be in the project to read its templates: copied from the database.
         let wanted = [(number.to_string(), variant.to_string())];
         let mut changes = match self.parts.as_ref() {
@@ -203,7 +200,7 @@ impl AppState {
             }
             _ => Vec::new(),
         };
-        let (id, made) = pl::new_from_part(doc, parent, &definition, number, number, variant)?;
+        let (id, made) = pl::new_from_part(doc, parent, definition, number, number, variant)?;
         changes.extend(made);
         if !self.can_edit() {
             return Err("the project is open read-only".into());
@@ -213,7 +210,7 @@ impl AppState {
         p.session
             .commit(&label, changes)
             .map_err(|e| e.to_string())?;
-        self.preplanning_nav.selected = Some(id);
+        self.preplanning_nav.selected = vec![id];
         self.open_segment(id);
         Ok(id)
     }
@@ -488,38 +485,6 @@ impl AppState {
         let label = self.i18n.tr("Split").to_string();
         self.commit_on_page(page, label, changes)
     }
-
-    /// Create pre-planning macro (PRE-019): segment `seg` and its sub-structure into `path`.
-    pub fn save_preplanning_macro(
-        &mut self,
-        seg: ObjectId,
-        path: &std::path::Path,
-        description: &str,
-        overwrite: bool,
-    ) -> Result<(), seized_store::preplanning_macro::SaveError> {
-        let doc = &self
-            .session()
-            .ok_or_else(|| {
-                seized_store::preplanning_macro::SaveError::Failed("no project is open".into())
-            })?
-            .doc;
-        let objects = pl::subtree(doc, seg);
-        seized_store::preplanning_macro::save(path, description, &objects, overwrite)
-    }
-
-    /// Insert pre-planning macro (PRE-019): the macro at `path` below segment `parent`.
-    pub fn insert_preplanning_macro(
-        &mut self,
-        parent: ObjectId,
-        path: &std::path::Path,
-    ) -> Result<(), String> {
-        let (_, objects) = seized_store::preplanning_macro::read(path)?;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = pl::insert_subtree(doc, parent, &objects)?;
-        let label = self.i18n.tr("Insert pre-planning macro").to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        p.session.commit(&label, changes).map_err(|e| e.to_string())
-    }
 }
 
 /// The PLC tab (PRE-013).
@@ -734,7 +699,7 @@ pub fn templates_tab(
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use crate::preplanning_ui::NewSegment;
+    use crate::segment_nav_ui::NewSegment;
     use crate::state::Dialog;
     use seized_core::segments::{self as sg, Basic};
 
@@ -825,7 +790,9 @@ mod tests {
             .clone();
         let (_, c) = seized_core::function_template::add(&db.session.doc, part, &coil).unwrap();
         db.session.commit("t", vec![c]).unwrap();
-        let m = s.new_device_planning_object(hw, "K.1", "").unwrap();
+        let m = s
+            .new_device_planning_object(hw, &Basic::PlanningObject.builtin_name(), "K.1", "")
+            .unwrap();
         let doc = &s.session().unwrap().doc;
         let o = doc.get(m).unwrap();
         assert_eq!(sg::basic_of(doc, o), Some(Basic::PlanningObject));
@@ -998,29 +965,5 @@ mod tests {
             .commit("delete", vec![Change::Remove(element)])
             .unwrap_err();
         assert!(err.to_string().contains("change-protected"), "{err}");
-        // Pre-planning macro.
-        let path = tmp.path().join("plant.sschppm");
-        s.save_preplanning_macro(b, &path, "A plant", false)
-            .unwrap();
-        assert_eq!(
-            s.save_preplanning_macro(b, &path, "A plant", false),
-            Err(seized_store::preplanning_macro::SaveError::Exists)
-        );
-        let other = s
-            .create_segment(&NewSegment {
-                parent: None,
-                definition: structure,
-                designation: "C".into(),
-            })
-            .unwrap();
-        s.insert_preplanning_macro(other, &path).unwrap();
-        let doc = &s.session().unwrap().doc;
-        let copy = seized_core::segments::children(doc, other);
-        assert_eq!(copy.len(), 1);
-        assert_eq!(
-            seized_core::segments::children(doc, copy[0].id).len(),
-            4,
-            "M and F0…F2"
-        );
     }
 }

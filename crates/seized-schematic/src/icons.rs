@@ -64,6 +64,24 @@ pub mod ui {
     pub const DEVICE_PROTECTION: &str = "ui/device-protection";
     pub const CHANGE_PROTECTION: &str = "ui/change-protection";
     pub const FAULT: &str = "ui/fault";
+    // The pre-planning navigator (PRE-011).
+    pub const SEGMENT_STRUCTURE: &str = "ui/segment-structure";
+    pub const SEGMENT_PLANNING_OBJECT: &str = "ui/segment-planning-object";
+    pub const SEGMENT_PCT_LOOP: &str = "ui/segment-pct-loop";
+    pub const SEGMENT_PCT_FUNCTION: &str = "ui/segment-pct-function";
+    pub const SEGMENT_CONTAINER: &str = "ui/segment-container";
+    pub const SEGMENT_PIPING: &str = "ui/segment-piping";
+    pub const SEGMENT_CABLE: &str = "ui/segment-cable";
+    pub const SEGMENT_PIPE_CLASS: &str = "ui/segment-pipe-class";
+    pub const SEGMENT_SUBSTANCE: &str = "ui/segment-substance";
+    pub const SEGMENT_LINK: &str = "ui/segment-link";
+    pub const SEGMENT_PLACED_SEVERAL: &str = "ui/segment-placed-several";
+    pub const SEGMENT_MACRO: &str = "ui/segment-macro";
+    pub const TEMPLATE_MAIN: &str = "ui/template-main";
+    pub const TEMPLATE_AUXILIARY: &str = "ui/template-auxiliary";
+    pub const SEGMENT_PLC_ADDRESS: &str = "ui/segment-plc-address";
+    pub const SEGMENT_UNASSIGNED: &str = "ui/segment-unassigned";
+    pub const PIPING_DEFINITION: &str = "ui/piping-definition";
     /// A revision marker (PDAT-047: changed objects in the navigators).
     pub const REVISION: &str = "ui/revision";
     /// A project filed off for external editing, and an archived one (PRJ-048).
@@ -108,6 +126,22 @@ pub mod ui {
             PageType::Topology => FUNCTION_TOPOLOGY,
             // PRE-022: structure boxes on pre-planning pages, as on overviews.
             PageType::PrePlanning => PAGE_OVERVIEW,
+        }
+    }
+
+    /// The icon of a basic segment definition (PRE-005).
+    pub fn segment(b: seized_core::segments::Basic) -> &'static str {
+        use seized_core::segments::Basic as B;
+        match b {
+            B::StructureSegment => SEGMENT_STRUCTURE,
+            B::PlanningObject => SEGMENT_PLANNING_OBJECT,
+            B::PctLoop => SEGMENT_PCT_LOOP,
+            B::PctLoopFunction => SEGMENT_PCT_FUNCTION,
+            B::Container => SEGMENT_CONTAINER,
+            B::PipingPlanningObject => SEGMENT_PIPING,
+            B::CablePlanningObject => SEGMENT_CABLE,
+            B::PipeClass => SEGMENT_PIPE_CLASS,
+            B::Substance => SEGMENT_SUBSTANCE,
         }
     }
 
@@ -361,6 +395,23 @@ mod tests {
             ui::BLOCK_LOCATION,
             ui::BLOCK_DOCUMENT_TYPE,
             ui::BLOCK_USER_DEFINED,
+            ui::SEGMENT_STRUCTURE,
+            ui::SEGMENT_PLANNING_OBJECT,
+            ui::SEGMENT_PCT_LOOP,
+            ui::SEGMENT_PCT_FUNCTION,
+            ui::SEGMENT_CONTAINER,
+            ui::SEGMENT_PIPING,
+            ui::SEGMENT_CABLE,
+            ui::SEGMENT_PIPE_CLASS,
+            ui::SEGMENT_SUBSTANCE,
+            ui::SEGMENT_LINK,
+            ui::SEGMENT_PLACED_SEVERAL,
+            ui::SEGMENT_MACRO,
+            ui::TEMPLATE_MAIN,
+            ui::TEMPLATE_AUXILIARY,
+            ui::SEGMENT_PLC_ADDRESS,
+            ui::SEGMENT_UNASSIGNED,
+            ui::PIPING_DEFINITION,
             ui::PROJECT,
             ui::DEVICE,
             ui::FUNCTION_MULTI_LINE,

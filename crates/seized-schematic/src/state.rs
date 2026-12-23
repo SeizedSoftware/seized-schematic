@@ -209,7 +209,7 @@ pub enum Dialog {
     /// A segment's tab (PRE-002, PRE-003).
     Segment(crate::preplanning_ui::SegmentDialog),
     /// Configure segment definitions (PRE-006).
-    SegmentDefinitions(crate::preplanning_ui::DefinitionsDialog),
+    SegmentDefinitions(crate::segment_definitions_ui::DefinitionsDialog),
     /// Synchronize parts (FUN-045).
     PartsSync(crate::parts_sync_ui::SyncDialog),
     /// Delete stored part properties (FUN-047).
@@ -557,7 +557,7 @@ pub struct AppState {
     pub hose: Option<crate::hose_ui::HoseConfig>,
     /// The hose line configurator settings (FLU-048, FLU-049).
     pub hose_settings: Option<crate::hose_ui::HoseSettings>,
-    pub preplanning_nav: crate::preplanning_ui::PreplanningNav,
+    pub preplanning_nav: crate::segment_nav_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,
     pub template_nav: crate::segment_template_ui::TemplateNav,

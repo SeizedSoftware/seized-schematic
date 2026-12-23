@@ -1528,7 +1528,7 @@ impl SeizedSchematicApp {
                     keep = !crate::preplanning_ui::segment_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::SegmentDefinitions(d) => {
-                    keep = !crate::preplanning_ui::definitions_ui(&mut self.state, ui, &i, d);
+                    keep = !crate::segment_definitions_ui::definitions_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PartsSync(d) => {
                     keep = !crate::parts_sync_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -2802,6 +2802,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
         crate::segment_template_ui::window(&mut self.state, &ctx);
+        crate::segment_nav_ui::windows(&mut self.state, &ctx);
         crate::preplanning_ui::planning_deletion_window(&mut self.state, &ctx);
         crate::standard_change_ui::window(&mut self.state, &ctx);
         crate::rights_ui::window(&mut self.state, &ctx);
@@ -2936,6 +2937,7 @@ mod ui_tests {
     mod manual;
     mod panel_layout;
     mod pilot_cabinet;
+    mod preplanning;
     mod property_model;
     mod sequence;
     mod view3d_mouse;

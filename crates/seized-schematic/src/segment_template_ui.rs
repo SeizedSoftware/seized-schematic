@@ -5,12 +5,17 @@
 use eframe::egui;
 use seized_core::action::ActionRegistry;
 use seized_core::command::Change;
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, ObjectId};
 use seized_core::segment_template::{self as st, Kind, Template};
 use seized_core::segments as sg;
 use seized_core::value::Value;
 
+use crate::picker::FileKind;
 use crate::state::AppState;
+
+/// A segment template dragged from the navigator (PRE-030).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraggedTemplate(pub ObjectId);
 
 /// The navigator's state (PRE-031).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -19,8 +24,6 @@ pub struct TemplateNav {
     pub find: String,
     /// The definition "New segment template" makes a template of.
     pub definition: String,
-    /// The exchange file typed.
-    pub file: String,
     pub edit: Option<TemplateDialog>,
 }
 
@@ -41,21 +44,6 @@ pub struct TemplateDialog {
 }
 
 impl AppState {
-    fn template_step(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
-        if changes.is_empty() {
-            return Ok(());
-        }
-        if !self.can_edit() {
-            return Err("the project is open read-only".into());
-        }
-        let label = self.i18n.tr(label).to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        // Template bookkeeping is read-only at segments: a system step, still guarded.
-        p.session
-            .commit_system(&label, changes)
-            .map_err(|e| e.to_string())
-    }
-
     /// New segment template / pipe class / substance (PRE-031): the dialog on an empty one.
     pub fn new_template(&mut self, kind: Kind, definition: &str) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -131,14 +119,14 @@ impl AppState {
             Some(id) => (id, st::update(doc, id, &t)?),
             None => st::create(doc, root, &t)?,
         };
-        self.template_step("Segment template", changes)?;
+        self.segment_system_step("Segment template", changes)?;
         Ok(id)
     }
 
     pub fn delete_templates(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = st::delete(doc, ids)?;
-        self.template_step("Delete", changes)?;
+        self.segment_system_step("Delete", changes)?;
         self.template_nav.selected.retain(|x| !ids.contains(x));
         Ok(())
     }
@@ -147,7 +135,7 @@ impl AppState {
         let root = self.project_root()?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let (copy, changes) = st::duplicate(doc, root, id)?;
-        self.template_step("Duplicate", changes)?;
+        self.segment_system_step("Duplicate", changes)?;
         Ok(copy)
     }
 
@@ -155,28 +143,43 @@ impl AppState {
     pub fn assign_template(&mut self, seg: ObjectId, template: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = st::assign(doc, seg, template)?;
-        self.template_step("Assign segment template", changes)
+        self.segment_system_step("Assign segment template", changes)
     }
 
-    /// The delete button of the template field (PRE-030).
-    pub fn unassign_template(&mut self, seg: ObjectId) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = st::unassign(doc, seg)?;
-        self.template_step("Remove segment template", changes)
+    /// Remove segment template (PRE-030) from those of segments `ids` that have one.
+    pub fn unassign_templates(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        self.templated_step("Remove segment template", ids, st::unassign)
     }
 
-    /// Reset to segment template (PRE-030).
-    pub fn reset_to_template(&mut self, seg: ObjectId) -> Result<(), String> {
+    /// Reset to segment template (PRE-030), those of segments `ids` that have one.
+    pub fn reset_to_templates(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        self.templated_step("Reset to segment template", ids, st::reset)
+    }
+
+    fn templated_step(
+        &mut self,
+        label: &str,
+        ids: &[ObjectId],
+        of: fn(&Document, ObjectId) -> Result<Vec<Change>, String>,
+    ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = st::reset(doc, seg)?;
-        self.template_step("Reset to segment template", changes)
+        let mut changes = Vec::new();
+        for id in ids {
+            if doc
+                .get(*id)
+                .is_some_and(|o| !o.text(st::SEGMENT_KEY).is_empty())
+            {
+                changes.extend(of(doc, *id)?);
+            }
+        }
+        self.segment_system_step(label, changes)
     }
 
     /// Update segments (PRE-031).
     pub fn update_template_segments(&mut self, template: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = st::update_segments(doc, template)?;
-        self.template_step("Update segments", changes)
+        self.segment_system_step("Update segments", changes)
     }
 
     /// A segment dragged to the navigator (PRE-030): a new template of its data.
@@ -190,7 +193,7 @@ impl AppState {
         let name = st::free_name(doc, o.text(sg::DESIGNATION_KEY));
         let t = st::from_segment(doc, o, &name);
         let (id, changes) = st::create(doc, root, &t)?;
-        self.template_step("New segment template", changes)?;
+        self.segment_system_step("New segment template", changes)?;
         Ok(id)
     }
 
@@ -214,26 +217,40 @@ impl AppState {
         );
         let designation = sg::new_counter(doc, &o);
         let (id, changes) = st::instantiate(doc, parent, template, &designation)?;
-        self.template_step("New segment", changes)?;
+        self.segment_system_step("New segment", changes)?;
         Ok(id)
     }
 
-    pub fn export_segment_templates(&self, ids: &[ObjectId], path: &str) -> Result<(), String> {
+    /// Export (PRE-031): templates `ids`, all without any, to an XML file asked for.
+    pub fn export_segment_templates(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let ids: Vec<ObjectId> = if ids.is_empty() {
             st::templates(doc).into_iter().map(|o| o.id).collect()
         } else {
             ids.to_vec()
         };
-        std::fs::write(path, st::export(doc, &ids)).map_err(|e| format!("{path}: {e}"))
+        let text = seized_store::segment_xml::templates_to_xml(&st::exported(doc, &ids));
+        let Some(file) =
+            self.picker
+                .save_file(&self.projects_dir, "segment_templates.xml", FileKind::Xml)
+        else {
+            return Ok(());
+        };
+        std::fs::write(&file, text).map_err(|e| format!("{}: {e}", file.display()))
     }
 
-    pub fn import_segment_templates(&mut self, path: &str) -> Result<(), String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    /// Import (PRE-031): the templates of an XML file asked for.
+    pub fn import_segment_templates(&mut self) -> Result<(), String> {
+        let Some(file) = self.picker.open_file(&self.projects_dir, FileKind::Xml) else {
+            return Ok(());
+        };
+        let text =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let list = seized_store::segment_xml::templates_from_xml(&text)?;
         let root = self.project_root()?;
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = st::import(doc, root, &text)?;
-        self.template_step("Import", changes)
+        let changes = st::import(doc, root, list)?;
+        self.segment_system_step("Import", changes)
     }
 }
 
@@ -298,8 +315,6 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
-        let l = ui.label(i.tr("File"));
-        ui.text_edit_singleline(&mut nav.file).labelled_by(l.id);
         if ui.button(i.tr("Export")).clicked() {
             ask = Some(Ask::Export);
         }
@@ -315,7 +330,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         ui.text_edit_singleline(&mut nav.find).labelled_by(l.id);
     });
     let find = nav.find.to_lowercase();
-    let segment = state.preplanning_nav.selected;
+    let segment = state.selected_segment();
     let templates: Vec<(ObjectId, Kind, String, String, String, bool)> = st::templates(doc)
         .into_iter()
         .map(|o| {
@@ -432,7 +447,6 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             });
     });
     let definition = nav.definition.clone();
-    let file = nav.file.clone();
     let selected = nav.selected.clone();
     state.template_nav = nav;
     let r = match ask {
@@ -449,8 +463,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             None => Err("Select a segment in the pre-planning navigator".into()),
         },
         Some(Ask::UpdateSegments(t)) => state.update_template_segments(t),
-        Some(Ask::Export) => state.export_segment_templates(&selected, file.trim()),
-        Some(Ask::Import) => state.import_segment_templates(file.trim()),
+        Some(Ask::Export) => state.export_segment_templates(&selected),
+        Some(Ask::Import) => state.import_segment_templates(),
         None => Ok(()),
     };
     if let Err(e) = r {
@@ -681,7 +695,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use crate::preplanning_ui::NewSegment;
+    use crate::segment_nav_ui::NewSegment;
 
     #[test]
     fn templates_from_the_app() {
@@ -733,8 +747,7 @@ mod tests {
         let made = s.segment_from_template(area, t).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(doc.get(made).unwrap().text(st::SEGMENT_KEY), "Drive");
-        s.unassign_template(m1).unwrap();
-        s.unassign_template(made).unwrap();
+        s.unassign_templates(&[m1, made]).unwrap();
         s.delete_templates(&[t]).unwrap();
     }
 }

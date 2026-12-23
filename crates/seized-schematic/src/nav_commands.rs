@@ -143,6 +143,34 @@ pub fn menu(
     ask
 }
 
+/// Selects row `id` as `keys` ask: alone, added or taken away with Ctrl, up to it with Shift
+/// in the order `order` of the rows, `anchor` being where that starts.
+pub fn select(
+    selected: &mut Vec<ObjectId>,
+    anchor: &mut Option<ObjectId>,
+    id: ObjectId,
+    keys: egui::Modifiers,
+    order: &[ObjectId],
+) {
+    let at = |x: ObjectId| order.iter().position(|o| *o == x);
+    let from = anchor.filter(|_| keys.shift).and_then(at);
+    if let (Some(a), Some(b)) = (from, at(id)) {
+        *selected = order[a.min(b)..=a.max(b)].to_vec();
+        return;
+    }
+    *anchor = Some(id);
+    if keys.command {
+        match selected.iter().position(|x| *x == id) {
+            Some(k) => {
+                selected.remove(k);
+            }
+            None => selected.push(id),
+        }
+    } else {
+        *selected = vec![id];
+    }
+}
+
 impl AppState {
     /// Synchronize selection (EDT-038): the objects selected in the editor (else in the
     /// device navigator) are selected in every navigator listing them, and their pages in

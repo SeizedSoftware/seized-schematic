@@ -31,13 +31,27 @@ Eine Segmentdefinition sagt, welche Arten von Segmenten es im Projekt gibt, welc
 3. Geben Sie Bezeichnung und Daten ein. **EMSR-Stellen nummerieren** gibt den PLT-Stellen ihre Nummern.
 4. **Neues Gerät (Planungsobjekt)…** legt ein Planungsobjekt aus einem Artikel an.
 
-**Verknüpfung einfügen** zeigt ein Segment an einer zweiten Stelle des Baums, ohne es zu verdoppeln.
+**Verknüpfung einfügen** zeigt ein Segment an einer zweiten Stelle des Baums, ohne es zu verdoppeln. Ein Segment wird durch Ziehen verschoben, mit gedrückter Strg-Taste kopiert, mit gedrückten Tasten Strg+Umschalt verknüpft.
+
+**Baumansicht…** legt fest, was der Baum unter den Segmenten zeigt: SPS-Adressen, Funktionsschablonen, verknüpfte Funktionen, Seiten, Dokumente.
+
+<a id="definitions"></a>
+### Die Arten von Segmenten festlegen
+
+{cmd:data.segment_definitions} ändert die Arten von Segmenten des Projekts. Die mitgelieferten Definitionen lassen sich ändern, aber nicht löschen.
+
+1. Geben Sie den identifizierenden Namen mit vorangestelltem Firmenkürzel ein, zum Beispiel `ACME.Pumpe`, wählen Sie die Basisdefinition und klicken Sie auf **Neu**. **Kopieren** übernimmt die Einstellungen der ausgewählten Definition.
+2. Unter **Konfiguration** stehen der angezeigte Name, das Symbol, das Anzeigeformat und die Stellen, an denen solche Segmente eingefügt werden können.
+3. Unter **Segmenteigenschaften** wählen Sie die Eigenschaften, die die Segmente zeigen, ihre Reihenfolge und ihre Standardwerte.
+4. Unter **Nummerierung / Verfügbarkeit** legen Sie fest, wie Bezeichnungen gezählt werden und welche Daten die Segmente haben.
+5. **OK** speichert alle Änderungen als einen Schritt, **Abbrechen** verwirft sie.
+
+Eine verwendete Definition kann nicht gelöscht werden. Mit **Nicht mehr verwenden** wird sie für neue Segmente nicht mehr angeboten. **Exportieren…** und **Importieren…** übertragen Definitionen in andere Projekte.
 
 <a id="templates"></a>
 ### Vorlagen verwenden
 
 * {cmd:data.segment_template_navigator} enthält Vorlagen: Segmente mit Werten, Artikeln und Segmenten darunter. Weisen Sie eine einem Segment zu, oder legen Sie ein Segment daraus an. **Auf Segmentvorlage zurücksetzen** stellt ihre Werte wieder her. Rohrklassen und Stoffe stehen ebenfalls dort.
-* {cmd:data.segment_definitions} ändert die Arten von Segmenten: Name, Buchstaben, Symbol und erlaubte Stellen. Sie lassen sich in andere Projekte exportieren.
 
 <a id="import"></a>
 ### Eine Liste importieren

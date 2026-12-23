@@ -5,41 +5,13 @@
 
 use eframe::egui;
 use seized_core::command::Change;
-use seized_core::format::Choice;
 use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::object::ObjectId;
-use seized_core::segments::{self as sg, Basic, Definition};
+use seized_core::segments::{self as sg, Basic};
 use seized_core::value::{MlText, Value};
 
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
-
-/// The navigator's state.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct PreplanningNav {
-    pub selected: Option<ObjectId>,
-    /// "New segment" asked: the definitions offered below the selection.
-    pub new_segment: Option<NewSegment>,
-    /// The list view instead of the tree (PRE-011).
-    pub list: bool,
-    /// The segment copied, for Insert link (PRE-018).
-    pub copied: Option<ObjectId>,
-    /// New device (planning object) asked below the segment: the part number typed
-    /// (PRE-017).
-    pub new_device: Option<(ObjectId, String)>,
-    /// Create (false) or insert (true) a pre-planning macro at the segment: the file and
-    /// description typed (PRE-019).
-    pub macro_file: Option<(ObjectId, bool, String, String)>,
-}
-
-/// New structure segment / planning object (PRE-002, PRE-003): its definition and
-/// designation.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct NewSegment {
-    pub parent: Option<ObjectId>,
-    pub definition: String,
-    pub designation: String,
-}
 
 /// The segment tab (PRE-002, PRE-003) as edited.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,19 +40,6 @@ pub struct PctFields {
     pub number: String,
 }
 
-/// The Configure segment definitions dialog (PRE-006).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct DefinitionsDialog {
-    pub selected: Option<ObjectId>,
-    pub edit: Option<Definition>,
-    /// New definition: its name and basic kind.
-    pub new_name: String,
-    pub new_basic: i64,
-    pub only_deprecated: bool,
-    pub file: String,
-    pub error: Option<String>,
-}
-
 impl AppState {
     fn preplanning_step(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
         if !self.can_edit() {
@@ -107,30 +66,6 @@ impl AppState {
         if !changes.is_empty() {
             let _ = p.session.commit_system("Segment definitions", changes);
         }
-    }
-
-    /// The definitions a new segment below `parent` may have (PRE-005).
-    pub fn definitions_below(&self, parent: ObjectId) -> Vec<String> {
-        let Some(s) = self.session() else {
-            return Vec::new();
-        };
-        sg::definitions(&s.doc)
-            .into_iter()
-            .map(|d| d.text(sg::NAME_KEY).to_string())
-            .filter(|n| sg::insert_problem(&s.doc, parent, n).is_none())
-            .collect()
-    }
-
-    /// New segment (PRE-002, PRE-003): of `d.definition` below `d.parent` (the project when
-    /// none).
-    pub fn create_segment(&mut self, d: &NewSegment) -> Result<ObjectId, String> {
-        let p = self.project.as_ref().ok_or("no project is open")?;
-        let parent = d.parent.unwrap_or(p.root);
-        let (id, change) =
-            sg::new_segment(&p.session.doc, parent, &d.definition, d.designation.trim())?;
-        self.preplanning_step("New segment", vec![change])?;
-        self.preplanning_nav.selected = Some(id);
-        Ok(id)
     }
 
     /// Opens segment `id`'s tab.
@@ -194,7 +129,7 @@ impl AppState {
                         .props
                         .insert_raw(k, 0, Value::Text(v.trim().to_string()));
                 }
-                text(sg::DESIGNATION_KEY, &pct::compose(&probe));
+                text(sg::DESIGNATION_KEY, &pct::compose(doc, &probe));
             }
             None => text(sg::DESIGNATION_KEY, d.designation.trim()),
         }
@@ -244,334 +179,6 @@ impl AppState {
             Value::Text(d.components[k].clone()),
         );
         d.components[k] = sg::new_counter(&s.doc, &probe);
-    }
-
-    /// Opens Configure segment definitions (PRE-006; not in multi-user operation).
-    pub fn open_segment_definitions(&mut self) -> Result<(), String> {
-        // PRE-006: not in multi-user operation: the project-wide lock, or a refusal.
-        self.lock_project()?;
-        self.dialog = Some(Dialog::SegmentDefinitions(DefinitionsDialog::default()));
-        Ok(())
-    }
-
-    /// Creates the user definition named `name` of basic kind `basic` (PRE-006), the
-    /// built-in definition's settings as its start.
-    pub fn new_segment_definition(&mut self, name: &str, basic: Basic) -> Result<ObjectId, String> {
-        let p = self.project.as_ref().ok_or("no project is open")?;
-        // A user definition starts from its kind's built-in settings: it goes where they go.
-        let mut d = Definition::builtin(basic);
-        d.name = name.trim().to_string();
-        d.displayed = d.name.clone();
-        let (id, change) = sg::create_definition(&p.session.doc, p.root, &d, &self.lang)?;
-        let changes = vec![change];
-        self.preplanning_step("New segment definition", changes)?;
-        Ok(id)
-    }
-}
-
-impl AppState {
-    /// Whether segment `o` passes the navigator's filter (PRE-011).
-    pub fn segment_passes(&self, o: &seized_core::object::Object) -> bool {
-        self.nav_passes(crate::filter_ui::NavList::Segments, o)
-    }
-
-    /// Delete (PRE-012): `ids` with their sub-branches; links to deleted segments go too.
-    pub fn delete_segments(&mut self, ids: &[ObjectId]) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = sg::delete(doc, ids);
-        self.preplanning_step("Delete segments", changes)?;
-        self.preplanning_nav.selected = None;
-        Ok(())
-    }
-
-    /// Number PCT loops (PRE-040): the loops and loop functions of segments `ids` and their
-    /// branches, loops first so their functions can take the new numbers; how many changed.
-    pub fn number_pct_loops(&mut self, ids: &[ObjectId]) -> Result<usize, String> {
-        use seized_core::pct;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let n = pct::Numbering::from_settings(&self.settings);
-        let changes = pct::number_branch(doc, ids, &n);
-        let count = changes
-            .iter()
-            .filter(|c| matches!(c, Change::SetProp { key, .. } if key == pct::NUMBER_KEY))
-            .count();
-        self.preplanning_step("Number PCT loops", changes)?;
-        Ok(count)
-    }
-
-    /// Duplicate (PRE-012): the segment with its sub-structure, numbers incremented.
-    pub fn duplicate_segment(&mut self, id: ObjectId) -> Result<ObjectId, String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let (copy, changes) = sg::duplicate(doc, id)?;
-        self.preplanning_step("Duplicate segment", changes)?;
-        self.preplanning_nav.selected = Some(copy);
-        Ok(copy)
-    }
-
-    /// Insert link (PRE-018): the copied segment linked below `parent`.
-    pub fn insert_segment_link(&mut self, parent: ObjectId) -> Result<ObjectId, String> {
-        let target = self
-            .preplanning_nav
-            .copied
-            .ok_or("Copy the segment to link first")?;
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let (id, change) = sg::new_link(doc, parent, target)?;
-        self.preplanning_step("Insert link", vec![change])?;
-        Ok(id)
-    }
-
-    /// A list cell typed in place (PRE-011): the designation or description of segment
-    /// `id`.
-    pub fn set_segment_cell(&mut self, id: ObjectId, key: &str, text: &str) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let o = doc.get(id).ok_or("No such segment")?;
-        let value = if key == sg::DESCRIPTION_KEY {
-            let mut m = match o.get(key) {
-                Some(Value::MlText(m)) => m.clone(),
-                _ => MlText::new(),
-            };
-            m.set(self.lang.clone(), text.trim());
-            Value::MlText(m)
-        } else {
-            Value::Text(text.trim().to_string())
-        };
-        if o.get(key) == Some(&value) {
-            return Ok(());
-        }
-        self.preplanning_step("Segment properties", vec![Change::set(id, key, value)])
-    }
-}
-
-enum Ask {
-    New(ObjectId),
-    NewDevice(ObjectId),
-    Place(ObjectId),
-    Generate(ObjectId),
-    Assign(ObjectId),
-    Split,
-    MacroFile(ObjectId, bool),
-    Copy(ObjectId),
-    Link(ObjectId),
-    Duplicate(ObjectId),
-    /// PRE-009: exchange source and target of a connection planning object.
-    Exchange(ObjectId),
-    /// PRE-024: the Update detailed planning dialog for this segment.
-    UpdateDetailed(ObjectId),
-    /// PRE-037: the import dialog below this segment.
-    Import(ObjectId),
-    /// PRE-030: the segment's template assignment removed, reset; a template made of it.
-    RemoveTemplate(ObjectId),
-    ResetTemplate(ObjectId),
-    NewTemplate(ObjectId),
-    /// PRE-033: the protection dialog on the segment.
-    Protection(ObjectId),
-    /// PRE-040: number the PCT loops and loop functions of the segment's branch.
-    NumberLoops(ObjectId),
-    Delete(ObjectId),
-    Properties(ObjectId),
-    GoTo(ObjectId),
-}
-
-fn menu(
-    ui: &mut egui::Ui,
-    i: &I18n,
-    state: &AppState,
-    id: ObjectId,
-    link: bool,
-    ask: &mut Option<Ask>,
-) {
-    let edit = state.can_edit();
-    let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, a: Ask| {
-        if ui
-            .add_enabled(enabled, egui::Button::new(i.tr(label)))
-            .clicked()
-        {
-            *ask = Some(a);
-            ui.close();
-        }
-    };
-    if link {
-        item(ui, true, "Go to (cross-referenced)", Ask::GoTo(id));
-        item(ui, edit, "Delete", Ask::Delete(id));
-        return;
-    }
-    item(ui, edit, "New segment…", Ask::New(id));
-    item(
-        ui,
-        edit,
-        "New device (planning object)…",
-        Ask::NewDevice(id),
-    );
-    item(ui, true, "Copy", Ask::Copy(id));
-    item(
-        ui,
-        edit && state.preplanning_nav.copied.is_some(),
-        "Insert link",
-        Ask::Link(id),
-    );
-    item(ui, edit, "Duplicate", Ask::Duplicate(id));
-    item(ui, edit, "Number PCT loops", Ask::NumberLoops(id));
-    let connection_object = state
-        .session()
-        .and_then(|s| {
-            s.doc
-                .get(id)
-                .map(|o| seized_core::segment_graphics::is_connection_object(&s.doc, o))
-        })
-        .unwrap_or(false);
-    item(
-        ui,
-        edit && connection_object,
-        "Exchange source and target",
-        Ask::Exchange(id),
-    );
-    item(ui, edit, "Delete", Ask::Delete(id));
-    item(ui, true, "Properties", Ask::Properties(id));
-    item(ui, edit, "Protection…", Ask::Protection(id));
-    ui.separator();
-    // PRE-030.
-    let templated = state
-        .session()
-        .and_then(|s| s.doc.get(id))
-        .is_some_and(|o| {
-            !o.text(seized_core::segment_template::SEGMENT_KEY)
-                .is_empty()
-        });
-    item(
-        ui,
-        edit,
-        "New segment template from segment",
-        Ask::NewTemplate(id),
-    );
-    item(
-        ui,
-        edit && templated,
-        "Reset to segment template",
-        Ask::ResetTemplate(id),
-    );
-    item(
-        ui,
-        edit && templated,
-        "Remove segment template",
-        Ask::RemoveTemplate(id),
-    );
-    ui.separator();
-    // PRE-020, PRE-021, PRE-025: detailed planning.
-    item(
-        ui,
-        edit && state.selected_page.is_some(),
-        "Place",
-        Ask::Place(id),
-    );
-    item(ui, edit, "Generate new page from macro", Ask::Generate(id));
-    // PRE-024, PRE-037.
-    item(
-        ui,
-        edit,
-        "Update detailed planning…",
-        Ask::UpdateDetailed(id),
-    );
-    item(ui, edit, "Import pre-planning data…", Ask::Import(id));
-    item(ui, edit, "Assign", Ask::Assign(id));
-    item(ui, edit, "Split", Ask::Split);
-    // PRE-019.
-    item(
-        ui,
-        true,
-        "Create pre-planning macro…",
-        Ask::MacroFile(id, false),
-    );
-    item(
-        ui,
-        edit,
-        "Insert pre-planning macro…",
-        Ask::MacroFile(id, true),
-    );
-}
-
-fn run(state: &mut AppState, root: ObjectId, a: Ask) {
-    let r = match a {
-        Ask::New(parent) => {
-            let definition = state
-                .definitions_below(parent)
-                .into_iter()
-                .next()
-                .unwrap_or_default();
-            state.preplanning_nav.new_segment = Some(NewSegment {
-                parent: Some(parent),
-                definition,
-                designation: String::new(),
-            });
-            Ok(())
-        }
-        Ask::Place(id) => match state.selected_page {
-            // PRE-022: on a pre-planning page the segment is placed as a box.
-            // PRE-046: a piping planning object goes onto a line of a P&I page.
-            Some(page)
-                if state.is_pid_page(page)
-                    && state
-                        .session()
-                        .and_then(|s| s.doc.get(id))
-                        .is_some_and(|o| {
-                            sg::basic_of(&state.session().expect("checked").doc, o)
-                                == Some(Basic::PipingPlanningObject)
-                        }) =>
-            {
-                state.start_tool(crate::tools::Tool::PlacePipingPoint { object: Some(id) });
-                Ok(())
-            }
-            // PRE-044, PRE-045: on a P&I page too (loops as instruments, segments as boxes).
-            Some(page) if state.is_segment_page(page) => state.start_segment_box(id),
-            Some(page) => state.place_planning_object(page, id).map(|_| ()),
-            None => Err("Open the page to place on".into()),
-        },
-        Ask::Generate(id) => state.generate_pages_from_macros(&[id]).map(|_| ()),
-        Ask::Assign(id) => state.assign_segment_to_selection(id),
-        Ask::Split => state.split_selection(),
-        Ask::MacroFile(id, insert) => {
-            state.preplanning_nav.macro_file = Some((id, insert, String::new(), String::new()));
-            Ok(())
-        }
-        Ask::NewDevice(parent) => {
-            state.preplanning_nav.new_device = Some((parent, String::new()));
-            Ok(())
-        }
-        Ask::Copy(id) => {
-            state.preplanning_nav.copied = Some(id);
-            Ok(())
-        }
-        Ask::Link(parent) => state.insert_segment_link(parent).map(|_| ()),
-        Ask::Duplicate(id) => state.duplicate_segment(id).map(|_| ()),
-        Ask::Exchange(id) => state.exchange_segment_ends(id),
-        Ask::UpdateDetailed(id) => {
-            state.planning_update = Some((vec![id], Default::default()));
-            Ok(())
-        }
-        Ask::Import(id) => {
-            state.open_import(id);
-            Ok(())
-        }
-        Ask::RemoveTemplate(id) => state.unassign_template(id),
-        Ask::ResetTemplate(id) => state.reset_to_template(id),
-        Ask::NewTemplate(id) => state.template_from_segment(id).map(|_| ()),
-        Ask::Protection(id) => state.open_protection(vec![id]),
-        Ask::NumberLoops(id) => state.number_pct_loops(&[id]).map(|_| ()),
-        Ask::Delete(id) => state.delete_segments(&[id]),
-        Ask::Properties(id) => {
-            state.open_segment(id);
-            Ok(())
-        }
-        Ask::GoTo(link) => {
-            let target = state
-                .session()
-                .and_then(|s| s.doc.get(link))
-                .and_then(sg::link_target);
-            state.preplanning_nav.selected = target.or(Some(root));
-            Ok(())
-        }
-    };
-    if let Err(e) = r {
-        state.status = e;
     }
 }
 
@@ -639,220 +246,6 @@ pub fn planning_deletion_window(state: &mut AppState, ctx: &egui::Context) {
     }
     if !cancel {
         state.planning_deletion = Some(rows);
-    }
-}
-
-/// The pre-planning navigator (PRE-011): tree or list, filtered.
-pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
-    let i = state.i18n.clone();
-    let Some(root) = state.project.as_ref().map(|p| p.root) else {
-        ui.weak(i.tr("No project is open."));
-        return;
-    };
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.preplanning_nav.list, false, i.tr("Tree"));
-        ui.selectable_value(&mut state.preplanning_nav.list, true, i.tr("List"));
-        let parent = state.preplanning_nav.selected.unwrap_or(root);
-        if ui
-            .add_enabled(state.can_edit(), egui::Button::new(i.tr("New segment…")))
-            .clicked()
-        {
-            run(state, root, Ask::New(parent));
-        }
-        if ui.button(i.tr("Segment definitions…")).clicked()
-            && let Err(e) = state.open_segment_definitions()
-        {
-            state.status = e;
-        }
-    });
-    crate::filter_ui::nav_selector(state, ui, crate::filter_ui::NavList::Segments);
-    if let Some(mut n) = state.preplanning_nav.new_segment.clone() {
-        let offered = state.definitions_below(n.parent.unwrap_or(root));
-        let mut done = false;
-        egui::ComboBox::from_label(i.tr("Segment definition"))
-            .selected_text(n.definition.clone())
-            .show_ui(ui, |ui| {
-                for d in &offered {
-                    ui.selectable_value(&mut n.definition, d.clone(), d);
-                }
-            });
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("Designation"));
-            ui.text_edit_singleline(&mut n.designation)
-                .labelled_by(l.id);
-            if ui.button(i.tr("OK")).clicked() {
-                match state.create_segment(&n) {
-                    Ok(_) => done = true,
-                    Err(e) => state.status = e,
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                done = true;
-            }
-        });
-        state.preplanning_nav.new_segment = (!done).then_some(n);
-    }
-    if let Some((parent, mut number)) = state.preplanning_nav.new_device.clone() {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("Part number"));
-            ui.text_edit_singleline(&mut number).labelled_by(l.id);
-            if ui.button(i.tr("OK")).clicked() {
-                match state.new_device_planning_object(parent, number.trim(), "") {
-                    Ok(_) => done = true,
-                    Err(e) => state.status = e,
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                done = true;
-            }
-        });
-        state.preplanning_nav.new_device = (!done).then_some((parent, number));
-    }
-    if let Some((seg, insert, mut file, mut description)) = state.preplanning_nav.macro_file.clone()
-    {
-        let mut done = false;
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("File"));
-            ui.text_edit_singleline(&mut file).labelled_by(l.id);
-            if !insert {
-                let l = ui.label(i.tr("Description"));
-                ui.text_edit_singleline(&mut description).labelled_by(l.id);
-            }
-            if ui.button(i.tr("OK")).clicked() {
-                let path = std::path::PathBuf::from(file.trim());
-                let r = if insert {
-                    state.insert_preplanning_macro(seg, &path)
-                } else {
-                    match state.save_preplanning_macro(seg, &path, &description, false) {
-                        Ok(()) => Ok(()),
-                        // Never overwritten unasked.
-                        Err(seized_store::preplanning_macro::SaveError::Exists) => {
-                            Err("The file exists: choose another name".to_string())
-                        }
-                        Err(seized_store::preplanning_macro::SaveError::Failed(e)) => Err(e),
-                    }
-                };
-                match r {
-                    Ok(()) => done = true,
-                    Err(e) => state.status = e,
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                done = true;
-            }
-        });
-        state.preplanning_nav.macro_file = (!done).then_some((seg, insert, file, description));
-    }
-    ui.separator();
-    let Some(s) = state.session() else { return };
-    let doc = s.doc.clone();
-    let pass = |o: &seized_core::object::Object| state.segment_passes(o);
-    let mut dropped: Option<(ObjectId, String, String)> = None;
-    let mut ask = None;
-    let mut pick = None;
-    let mut edits: Vec<(ObjectId, &'static str, String)> = Vec::new();
-    let syntax = state.completion().syntax.clone();
-    let lang = state.lang.clone();
-    egui::ScrollArea::both().show(ui, |ui| {
-        if !state.preplanning_nav.list {
-            for (id, depth) in sg::tree_rows(&doc, root, &pass) {
-                let Some(o) = doc.get(id) else { continue };
-                let link = sg::is_link(o);
-                let label = if link {
-                    let t = sg::link_target(o).and_then(|t| doc.get(t));
-                    format!(
-                        "-> {}",
-                        t.map_or_else(String::new, |t| sg::full_designation(&doc, t))
-                    )
-                } else {
-                    let kind = sg::basic_of(&doc, o).map_or("", |b| b.name());
-                    format!("{} ({})", o.text(sg::DESIGNATION_KEY), i.tr(kind))
-                };
-                ui.horizontal(|ui| {
-                    ui.add_space(depth as f32 * 14.0);
-                    let r = ui.selectable_label(state.preplanning_nav.selected == Some(id), label);
-                    if r.clicked() {
-                        pick = Some(id);
-                    }
-                    if r.double_clicked() {
-                        ask = Some(if link {
-                            Ask::GoTo(id)
-                        } else {
-                            Ask::Properties(id)
-                        });
-                    }
-                    r.context_menu(|ui| menu(ui, &i, state, id, link, &mut ask));
-                    // PRE-017: a part dropped on a segment makes a planning object below it.
-                    if let Some(part) =
-                        r.dnd_release_payload::<crate::device_insert_ui::DraggedPart>()
-                    {
-                        dropped = Some((id, part.0.clone(), part.1.clone()));
-                    }
-                });
-            }
-            return;
-        }
-        // The list (PRE-011): definition, designation, description and two identifiers,
-        // the designation and description typed in place.
-        let columns = [
-            "Segment definition",
-            "Designation",
-            "Description",
-            "Function designation",
-            "Location designation",
-        ];
-        egui::Grid::new("preplanning_list")
-            .striped(true)
-            .num_columns(5)
-            .show(ui, |ui| {
-                for c in columns {
-                    ui.strong(i.tr(c));
-                }
-                ui.end_row();
-                for id in sg::list_rows(&doc, &pass) {
-                    let Some(o) = doc.get(id) else { continue };
-                    let r = ui.selectable_label(
-                        state.preplanning_nav.selected == Some(id),
-                        o.text(sg::DEFINITION_KEY),
-                    );
-                    if r.clicked() {
-                        pick = Some(id);
-                    }
-                    r.context_menu(|ui| menu(ui, &i, state, id, false, &mut ask));
-                    for key in [sg::DESIGNATION_KEY, sg::DESCRIPTION_KEY] {
-                        let mut text = match o.get(key) {
-                            Some(Value::MlText(m)) => m.get(&lang, &lang).unwrap_or("").to_string(),
-                            _ => o.text(key).to_string(),
-                        };
-                        let before = text.clone();
-                        let e = ui.text_edit_singleline(&mut text);
-                        if e.lost_focus() && text != before {
-                            edits.push((id, key, text));
-                        }
-                    }
-                    for b in [Block::FunctionDesignation, Block::LocationDesignation] {
-                        ui.label(sg::complete(&doc, o, b, &syntax));
-                    }
-                    ui.end_row();
-                }
-            });
-    });
-    if let Some(id) = pick {
-        state.preplanning_nav.selected = Some(id);
-    }
-    if let Some((parent, number, variant)) = dropped
-        && let Err(e) = state.new_device_planning_object(parent, &number, &variant)
-    {
-        state.status = e;
-    }
-    for (id, key, text) in edits {
-        if let Err(e) = state.set_segment_cell(id, key, &text) {
-            state.status = e;
-        }
-    }
-    if let Some(a) = ask {
-        run(state, root, a);
     }
 }
 
@@ -1039,154 +432,6 @@ pub fn segment_ui(
     done
 }
 
-/// Configure segment definitions; true when it closes.
-pub fn definitions_ui(
-    state: &mut AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &mut DefinitionsDialog,
-) -> bool {
-    let Some(s) = state.session() else {
-        return true;
-    };
-    let lang = state.lang.clone();
-    let defs: Vec<(ObjectId, Definition)> = sg::definitions(&s.doc)
-        .into_iter()
-        .map(|o| (o.id, Definition::of(o, &lang)))
-        .filter(|(_, x)| !d.only_deprecated || x.do_not_use)
-        .collect();
-    ui.checkbox(
-        &mut d.only_deprecated,
-        i.tr("Only display \"do not use anymore\""),
-    );
-    ui.horizontal(|ui| {
-        egui::ScrollArea::vertical()
-            .max_height(260.0)
-            .show(ui, |ui| {
-                for basic in Basic::ALL {
-                    ui.strong(i.tr(basic.name()));
-                    for (id, x) in defs.iter().filter(|(_, x)| x.basic() == *basic) {
-                        if ui
-                            .selectable_label(d.selected == Some(*id), format!("  {}", x.name))
-                            .clicked()
-                        {
-                            d.selected = Some(*id);
-                            d.edit = Some(x.clone());
-                        }
-                    }
-                }
-            });
-        if let Some(e) = d.edit.as_mut() {
-            ui.vertical(|ui| {
-                ui.label(format!("{}: {}", i.tr("Identifying name"), e.name));
-                ui.horizontal(|ui| {
-                    let l = ui.label(i.tr("Displayed name"));
-                    ui.text_edit_singleline(&mut e.displayed).labelled_by(l.id);
-                });
-                ui.horizontal(|ui| {
-                    let l = ui.label(i.tr("Preceding sign"));
-                    ui.text_edit_singleline(&mut e.sign).labelled_by(l.id);
-                });
-                ui.checkbox(
-                    &mut e.sign_at_start,
-                    i.tr("Preceding sign also at the beginning"),
-                );
-                ui.checkbox(&mut e.do_not_use, i.tr("Do not use anymore"));
-                ui.label(i.tr("Can be inserted in"));
-                for (_, other) in &defs {
-                    let mut on = e.insert_in.contains(&other.name);
-                    if ui.checkbox(&mut on, &other.name).changed() {
-                        if on {
-                            e.insert_in.push(other.name.clone());
-                        } else {
-                            e.insert_in.retain(|n| *n != other.name);
-                        }
-                    }
-                }
-            });
-        }
-    });
-    ui.separator();
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("New definition"));
-        ui.text_edit_singleline(&mut d.new_name).labelled_by(l.id);
-        egui::ComboBox::from_id_salt("segdef_basic")
-            .selected_text(i.tr(Basic::from_code(d.new_basic).name()))
-            .show_ui(ui, |ui| {
-                for b in Basic::ALL {
-                    ui.selectable_value(&mut d.new_basic, b.code(), i.tr(b.name()));
-                }
-            });
-        if ui.button(i.tr("New")).clicked() {
-            match state.new_segment_definition(&d.new_name, Basic::from_code(d.new_basic)) {
-                Ok(id) => {
-                    d.selected = Some(id);
-                    d.new_name.clear();
-                    d.error = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
-        if ui
-            .add_enabled(d.selected.is_some(), egui::Button::new(i.tr("Delete")))
-            .clicked()
-            && let Some(id) = d.selected
-        {
-            let r = state
-                .session()
-                .ok_or_else(|| "no project is open".to_string())
-                .and_then(|s| sg::delete_definition(&s.doc, id))
-                .and_then(|c| state.preplanning_step("Delete segment definition", c));
-            match r {
-                Ok(()) => {
-                    d.selected = None;
-                    d.edit = None;
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
-    });
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("File"));
-        ui.text_edit_singleline(&mut d.file).labelled_by(l.id);
-        if ui
-            .add_enabled(d.selected.is_some(), egui::Button::new(i.tr("Export")))
-            .clicked()
-            && let Some(id) = d.selected
-            && let Err(e) = state.export_segment_definitions(&[id], &d.file)
-        {
-            d.error = Some(e);
-        }
-        if ui.button(i.tr("Import")).clicked()
-            && let Err(e) = state.import_segment_definitions(&d.file)
-        {
-            d.error = Some(e);
-        }
-    });
-    if let Some(e) = &d.error {
-        ui.colored_label(ui.visuals().error_fg_color, e);
-    }
-    let mut done = false;
-    ui.horizontal(|ui| {
-        let apply = ui.button(i.tr("Apply")).clicked();
-        let ok = ui.button(i.tr("OK")).clicked();
-        if (apply || ok)
-            && let (Some(id), Some(e)) = (d.selected, d.edit.clone())
-        {
-            let r = state
-                .session()
-                .map(|s| sg::set_definition(&s.doc, id, &e, &lang))
-                .unwrap_or_default();
-            d.error = state.preplanning_step("Segment definition", r).err();
-        }
-        done = ok && d.error.is_none();
-        if ui.button(i.tr("Cancel")).clicked() {
-            done = true;
-        }
-    });
-    done
-}
-
 impl AppState {
     /// PRE-060: the unplaced functions connected to the selected placed function, placed in
     /// a row to its right with their definitions' first symbols; how many were placed.
@@ -1351,28 +596,6 @@ impl AppState {
         });
         Ok(())
     }
-
-    /// Exports definitions `ids` to `file` (PRE-006).
-    pub fn export_segment_definitions(
-        &mut self,
-        ids: &[ObjectId],
-        file: &str,
-    ) -> Result<(), String> {
-        if file.trim().is_empty() {
-            return Err("Enter the file".into());
-        }
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let text = sg::export(doc, ids, &self.lang);
-        std::fs::write(file.trim(), text).map_err(|e| e.to_string())
-    }
-
-    /// Imports the definitions of `file` the project lacks (PRE-006).
-    pub fn import_segment_definitions(&mut self, file: &str) -> Result<(), String> {
-        let text = std::fs::read_to_string(file.trim()).map_err(|e| e.to_string())?;
-        let p = self.project.as_ref().ok_or("no project is open")?;
-        let changes = sg::import(&p.session.doc, p.root, &text, &self.lang)?;
-        self.preplanning_step("Import segment definitions", changes)
-    }
 }
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
@@ -1471,6 +694,8 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use crate::segment_nav_ui::NewSegment;
+    use seized_core::format::Choice;
 
     #[test]
     fn a_pct_loop_from_the_app() {
@@ -1616,68 +841,6 @@ mod tests {
                 .all(|d| *d != structure),
             "PRE-002"
         );
-        // PRE-006.
-        s.new_segment_definition("ACME.Pump.Type1", Basic::PlanningObject)
-            .unwrap();
-        assert!(
-            s.new_segment_definition("Pump", Basic::PlanningObject)
-                .is_err()
-        );
-        assert!(
-            s.new_segment_definition("SeizedSoftware.Pump", Basic::PlanningObject)
-                .is_err()
-        );
-        let file = tmp.path().join("defs.json");
-        let id = sg::definition(&s.session().unwrap().doc, "ACME.Pump.Type1")
-            .unwrap()
-            .id;
-        s.export_segment_definitions(&[id], file.to_str().unwrap())
-            .unwrap();
-        assert!(
-            std::fs::read_to_string(&file)
-                .unwrap()
-                .contains("ACME.Pump.Type1")
-        );
-    }
-
-    #[test]
-    fn navigator_commands_duplicate_link_and_edit_in_place() {
-        // PRE-012: duplicating "M1" gives "M2"; PRE-018: a link deleted keeps its target,
-        // the target deleted takes its links; PRE-011: a list cell typed in place.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
-        s.create_project(tmp.path(), "P").unwrap();
-        let structure = Basic::StructureSegment.builtin_name();
-        let new = |s: &mut AppState, parent: Option<ObjectId>, def: &str, d: &str| {
-            s.create_segment(&NewSegment {
-                parent,
-                definition: def.into(),
-                designation: d.into(),
-            })
-            .unwrap()
-        };
-        let a = new(&mut s, None, &structure, "A1");
-        let m = new(&mut s, Some(a), &Basic::PlanningObject.builtin_name(), "M1");
-        let copy = s.duplicate_segment(a).unwrap();
-        let doc = &s.session().unwrap().doc;
-        assert_eq!(doc.get(copy).unwrap().text(sg::DESIGNATION_KEY), "A2");
-        assert_eq!(sg::children(doc, copy)[0].text(sg::DESIGNATION_KEY), "M2");
-        // Links.
-        s.preplanning_nav.copied = Some(m);
-        let link = s.insert_segment_link(copy).unwrap();
-        s.delete_segments(&[link]).unwrap();
-        assert!(s.session().unwrap().doc.get(m).is_some());
-        let link = s.insert_segment_link(copy).unwrap();
-        s.delete_segments(&[a]).unwrap();
-        let doc = &s.session().unwrap().doc;
-        assert!(doc.get(link).is_none() && doc.get(m).is_none());
-        // In place.
-        s.set_segment_cell(copy, sg::DESCRIPTION_KEY, "Line 2")
-            .unwrap();
-        s.set_segment_cell(copy, sg::DESIGNATION_KEY, "B").unwrap();
-        let o = s.session().unwrap().doc.get(copy).unwrap().clone();
-        assert_eq!(o.text(sg::DESIGNATION_KEY), "B");
-        assert!(matches!(o.get(sg::DESCRIPTION_KEY), Some(Value::MlText(_))));
     }
 
     #[test]
@@ -1736,7 +899,6 @@ mod tests {
     fn a_loop_placed_on_a_pid_page_shows_its_matrix_symbol() {
         // PRE-044 acceptance through Place: PCT type "PLC / control room" draws the matrix
         // cell's instrument, a diamond in a square with a line across, on a P&I page.
-        use seized_core::format::Choice;
         use seized_core::pct;
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
@@ -1782,7 +944,7 @@ mod tests {
             )
             .unwrap();
         s.selected_page = Some(page);
-        run(&mut s, area, Ask::Place(l));
+        s.place_preplanned(l).unwrap();
         let rect = seized_geom::Shape::Rectangle {
             corner: seized_geom::pt(50.0, 50.0),
             width: 20.0,

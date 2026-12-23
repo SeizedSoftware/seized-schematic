@@ -379,14 +379,14 @@ mod tests {
             )
             .unwrap();
         let area = s
-            .create_segment(&crate::preplanning_ui::NewSegment {
+            .create_segment(&crate::segment_nav_ui::NewSegment {
                 parent: None,
                 definition: Basic::StructureSegment.builtin_name(),
                 designation: "A1".into(),
             })
             .unwrap();
         let po = s
-            .create_segment(&crate::preplanning_ui::NewSegment {
+            .create_segment(&crate::segment_nav_ui::NewSegment {
                 parent: Some(area),
                 definition: Basic::PipingPlanningObject.builtin_name(),
                 designation: "P1".into(),
