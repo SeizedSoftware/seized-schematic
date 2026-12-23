@@ -1,6 +1,6 @@
 # ADR-0111: Wire harnesses and cable units
 
-**Status:** accepted (2026-11-19) · **Spec:** CAB-070, CAB-071, CAB-075, NEWS-014 (T7.21); CAB-072…074, RPT-016~ (T7.22)
+**Status:** accepted (2026-11-19), refined by ADR-0266 · **Spec:** CAB-070, CAB-071, CAB-075, NEWS-014 (T7.21); CAB-072…074, RPT-016~ (T7.22)
 · **Builds on:** ADR-0057 (cables), ADR-0065 (part references), ADR-0106 (functions with a geometry of their own)
 
 ## Context

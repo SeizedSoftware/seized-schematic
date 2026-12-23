@@ -1,6 +1,6 @@
 # ADR-0110: Topology
 
-**Status:** accepted (2026-11-18) · **Spec:** CAB-040, CAB-041, CAB-042, CAB-048, CAB-053, CAB-059, GED-051 (T7.16);
+**Status:** accepted (2026-11-18), refined by ADR-0265 · **Spec:** CAB-040, CAB-041, CAB-042, CAB-048, CAB-053, CAB-059, GED-051 (T7.16);
 CAB-043…047, CAB-049, CAB-051, CAB-054, CAB-056, CAB-060 (T7.17, T7.18); CAB-058, CAB-062, FDEF-054 (T7.19); CAB-050, CAB-052, CAB-055, CAB-057, CAB-061, CAB-063, API-053 (T7.20) · **Builds on:** ADR-0018
 (functions and components), ADR-0106 (functions with a geometry of their own)
 

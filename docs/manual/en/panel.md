@@ -71,13 +71,14 @@ The context menu of the layout space navigator hides, copies, turns, groups and 
 * A part without a model is shown as a box of its size.
 
 <a id="route-wires"></a>
-<!-- help: panel:Wiring manager -->
+<!-- help: panel:Wiring manager; Bundle routing connections -->
 ### Route the wires in 3D
 
 1. Place ducts, and routing paths where wires run outside ducts.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length.
 4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
+5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 
 Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge.
 
