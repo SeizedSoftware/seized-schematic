@@ -14,6 +14,7 @@ use seized_core::placement3d as p3;
 use seized_core::routing3d as r3;
 use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
+use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::i18n::I18n;
@@ -286,6 +287,9 @@ pub struct Tools3d {
     pub arrangement: ar::Arrangement,
     /// Lines run along the axes of their surface only.
     pub free_angle: bool,
+    /// Extended handle logic is switched off: devices whose handle permits certain mounting
+    /// points only are placed freely as well (P3D-013).
+    pub free_handles: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
     /// How far a handle, mounting point or base point being defined is turned about the
@@ -921,6 +925,7 @@ impl AppState {
     ) {
         self.tools3d.measured = None;
         self.tools3d.measure_hidden = false;
+        self.tools3d.free_handles = false;
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -968,8 +973,17 @@ impl AppState {
     /// What the mouse at `c` picks for the running command's step.
     fn under_mouse(&self, r: &Running, c: &Click) -> Option<Pick> {
         let (want, _) = *r.command.steps().get(r.picks.len())?;
-        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
         let doc = &self.session()?.doc;
+        if let Some(names) = self.permitted(r) {
+            let ray = c.ray();
+            let near = self.points_named(doc, &names).into_iter();
+            return near
+                .map(|p| (ray.beside(p.at), p))
+                .filter(|((_, beside), _)| *beside <= self.view3d.reach())
+                .min_by(|((_, a), _), ((_, b), _)| a.total_cmp(b))
+                .map(|(_, p)| p);
+        }
+        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
         if want == Want::Drop && r.items.iter().any(|id| stands_free(doc, *id)) {
             // An enclosure is not hung on another one's panel: it stays on the ground.
             let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
@@ -1252,17 +1266,52 @@ impl AppState {
     }
 
     /// The arrangement of what is placed on `surface`: on a rail, held by its middle.
-    fn arrangement_on(&self, doc: &Document, surface: ObjectId) -> ar::Arrangement {
+    fn arrangement_on(&self, doc: &Document, r: &Running, surface: ObjectId) -> ar::Arrangement {
         let mut a = self.tools3d.arrangement;
-        if doc
-            .get(surface)
-            .and_then(|s| ar::centre_line(doc, s))
-            .is_some()
+        a.graphical |= self.permitted(r).is_some();
+        if !a.graphical
+            && doc
+                .get(surface)
+                .and_then(|s| ar::centre_line(doc, s))
+                .is_some()
         {
             a.handle.row = 1;
             a.offset.1 = 0.0;
         }
         a
+    }
+
+    /// The mounting points the devices in hand may go to (P3D-028); none when they go
+    /// anywhere.
+    fn permitted(&self, r: &Running) -> Option<Vec<String>> {
+        if r.command != Command::Devices || self.tools3d.free_handles {
+            return None;
+        }
+        let body = self.tools3d.bodies.get(r.devices.first()?)?;
+        body.body.handle.as_ref()?.permitted.clone()
+    }
+
+    /// The mounting points called one of `names`, with the mounting surface each lies on.
+    fn points_named(&self, doc: &Document, names: &[String]) -> Vec<Pick> {
+        let bodies = self.view3d.picker.bodies.iter();
+        bodies
+            .flat_map(|b| lg::of_item(doc, b.id).into_iter().map(|o| (b.id, o)))
+            .filter(|(_, o)| lg::kind(o) == Some(Kind::MountingPoint))
+            .filter(|(_, o)| names.iter().any(|n| n == o.text(lg::NAME_KEY)))
+            .filter_map(|(item, o)| {
+                let w = lg::world(doc, o);
+                let normal = w.apply_direction(v3(0.0, 0.0, 1.0));
+                let surface = ar::surface_at(doc, item, w.translation, normal)?;
+                let on = lg::world(doc, surface).inverse().apply(w.translation);
+                Some(Pick {
+                    item: Some(item),
+                    surface: Some((surface.id, (on.x, on.y))),
+                    normal,
+                    snap: Some(SnapKind::Aid),
+                    ..Pick::at(w.translation)
+                })
+            })
+            .collect()
     }
 
     /// The devices the next click places, with their sizes.
@@ -1316,7 +1365,7 @@ impl AppState {
                     .iter()
                     .map(|d| d.function)
                     .collect();
-                let a = self.arrangement_on(doc, surface);
+                let a = self.arrangement_on(doc, r, surface);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
                 self.mounting_nav
                     .selected
@@ -1534,10 +1583,10 @@ impl AppState {
         match (r.command, surface, world) {
             (Command::Devices, Some(s), Some(w)) => {
                 let devices = self.next_devices(doc, r);
-                let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+                let sizes: Vec<_> = devices.iter().map(d3::ToPlace::footprint).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
                 let boxes: Vec<(Rigid, Vec3, Vec3)> =
-                    ar::row(&sizes, at, &self.arrangement_on(doc, s.id))
+                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id))
                         .iter()
                         .zip(&devices)
                         .map(|(t, d)| {
@@ -2030,6 +2079,14 @@ impl AppState {
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
+                let points = self.points_named(&s.doc, &names).into_iter();
+                marks.extend(points.map(|p| Mark3d::Point {
+                    at: p.at,
+                    color: SNAP_COLOR,
+                    filled: false,
+                }));
+            }
             let ends = (r.command == Command::LineUpEnd).then(|| self.rail_ends(&r.items));
             marks.extend(
                 ends.flatten()
@@ -2703,14 +2760,39 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
         Command::Devices => {
+            let handle = state.handle_in_hand();
+            let restricted = handle.as_ref().is_some_and(|h| h.permitted.is_some());
+            if restricted {
+                let mut on = !state.tools3d.free_handles;
+                ui.checkbox(&mut on, i.tr("Extended handle logic"));
+                state.tools3d.free_handles = !on;
+            }
+            let fixed = restricted && !state.tools3d.free_handles;
             let a = &mut state.tools3d.arrangement;
-            egui::ComboBox::from_label(i.tr("Handle"))
-                .selected_text(i.tr(a.handle.label()))
-                .show_ui(ui, |ui| {
-                    for h in Handle::ALL {
-                        ui.selectable_value(&mut a.handle, h, i.tr(h.label()));
-                    }
-                });
+            const GRAPHICAL: &str = "Graphical macro";
+            let graphical = fixed || (a.graphical && handle.is_some());
+            let label = if graphical {
+                GRAPHICAL
+            } else {
+                a.handle.label()
+            };
+            ui.add_enabled_ui(!fixed, |ui| {
+                egui::ComboBox::from_label(i.tr("Handle"))
+                    .selected_text(i.tr(label))
+                    .show_ui(ui, |ui| {
+                        if handle.is_some()
+                            && ui.selectable_label(graphical, i.tr(GRAPHICAL)).clicked()
+                        {
+                            a.graphical = true;
+                        }
+                        for h in Handle::ALL {
+                            let on = !graphical && a.handle == h;
+                            if ui.selectable_label(on, i.tr(h.label())).clicked() {
+                                (a.handle, a.graphical) = (h, false);
+                            }
+                        }
+                    });
+            });
             egui::ComboBox::from_label(i.tr("Placing mode"))
                 .selected_text(i.tr(a.mode.label()))
                 .show_ui(ui, |ui| {
@@ -3105,6 +3187,12 @@ impl AppState {
         .unwrap_or_default()
     }
 
+    /// The handle the 3D macro of the device in hand defines.
+    fn handle_in_hand(&self) -> Option<d3::BodyHandle> {
+        let next = self.tools3d.running.as_ref()?.devices.first()?;
+        self.tools3d.bodies.get(next)?.body.handle.clone()
+    }
+
     fn next_handle_3d(&mut self) {
         let Some(r) = &self.tools3d.running else {
             return;
@@ -3114,8 +3202,15 @@ impl AppState {
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];
         } else {
-            let h = &mut self.tools3d.arrangement.handle;
-            *h = h.next();
+            // The handle of the 3D macro comes after the last of the nine.
+            let own = self.handle_in_hand().is_some();
+            let a = &mut self.tools3d.arrangement;
+            if own && !a.graphical && a.handle.next() == Handle::LOWER_LEFT {
+                a.graphical = true;
+            } else {
+                a.handle = a.handle.next();
+                a.graphical = false;
+            }
         }
     }
 

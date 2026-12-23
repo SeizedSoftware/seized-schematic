@@ -115,6 +115,8 @@ impl PlacingMode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arrangement {
     pub handle: Handle,
+    /// Held by the handle its 3D macro defines instead, where it has one ("graphical macro").
+    pub graphical: bool,
     /// Degrees about the surface's Z, counter-clockwise.
     pub angle: f64,
     /// Added to the picked point, in the surface's axes.
@@ -128,6 +130,7 @@ impl Default for Arrangement {
     fn default() -> Self {
         Arrangement {
             handle: Handle::LOWER_LEFT,
+            graphical: false,
             angle: 0.0,
             offset: (0.0, 0.0, 0.0),
             mode: PlacingMode::LeftToRight,
@@ -144,15 +147,33 @@ fn frame(x: f64, y: f64, z: f64, angle: f64) -> Rigid {
     }
 }
 
-/// The frames of items `sizes` (width, height) on a surface, in its coordinates, when the
+/// What an item takes up on the surface it stands on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Footprint {
+    /// Width and height.
+    pub size: (f64, f64),
+    /// The handle its 3D macro defines, from its lower left.
+    pub graphical: Option<(f64, f64)>,
+}
+
+impl Footprint {
+    /// Where arrangement `a` holds it, from its lower left.
+    pub fn held(&self, a: &Arrangement) -> (f64, f64) {
+        self.graphical
+            .filter(|_| a.graphical)
+            .unwrap_or_else(|| a.handle.on(self.size))
+    }
+}
+
+/// The frames of `items` on a surface, in its coordinates, when the
 /// first one's handle is put at `at` (P3D-013): each next one follows in the placing mode's
 /// direction at the distance, all with the same handle.
-pub fn row(sizes: &[(f64, f64)], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> {
+pub fn row(items: &[Footprint], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> {
     let (dx, dy) = a.mode.direction();
     let turn = lg::about_z(a.angle);
     // An item's extent along the direction, from its handle.
-    let extent = |size: (f64, f64)| {
-        let (hx, hy) = a.handle.on(size);
+    let extent = |item: &Footprint| {
+        let (size, (hx, hy)) = (item.size, item.held(a));
         [(0.0, 0.0), (size.0, 0.0), size, (0.0, size.1)]
             .map(|(x, y)| turn.apply(v3(x - hx, y - hy, 0.0)))
             .iter()
@@ -162,10 +183,10 @@ pub fn row(sizes: &[(f64, f64)], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> 
             })
     };
     let mut along = 0.0;
-    let mut out = Vec::with_capacity(sizes.len());
-    for (k, size) in sizes.iter().enumerate() {
+    let mut out = Vec::with_capacity(items.len());
+    for (k, item) in items.iter().enumerate() {
         if k > 0 {
-            let (before, now) = (extent(sizes[k - 1]), extent(*size));
+            let (before, now) = (extent(&items[k - 1]), extent(item));
             along += match a.reference {
                 DistanceReference::Edges => before.1 + a.distance - now.0,
                 DistanceReference::Centers => {
@@ -173,7 +194,7 @@ pub fn row(sizes: &[(f64, f64)], at: (f64, f64), a: &Arrangement) -> Vec<Rigid> 
                 }
             };
         }
-        let (hx, hy) = a.handle.on(*size);
+        let (hx, hy) = item.held(a);
         out.push(
             frame(
                 at.0 + a.offset.0 + dx * along,
@@ -731,7 +752,11 @@ mod tests {
         // P3D-013 AC: 10 mm between edges, then centre distances, by any handle.
         let sizes = [(40.0, 90.0), (20.0, 60.0), (30.0, 90.0)];
         let boxes = |a: &Arrangement| -> Vec<((f64, f64), (f64, f64))> {
-            row(&sizes, (100.0, 200.0), a)
+            let items = sizes.map(|size| Footprint {
+                size,
+                graphical: None,
+            });
+            row(&items, (100.0, 200.0), a)
                 .iter()
                 .zip(sizes)
                 .map(|(t, s)| rect_of(t, s))

@@ -127,7 +127,7 @@ impl AppState {
                 .iter()
                 .map(|f| to_place(doc, *f, &bodies, &patterns, fallback))
                 .collect();
-            let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+            let sizes: Vec<_> = devices.iter().map(ToPlace::footprint).collect();
             let frames = seized_core::arrange3d::row(&sizes, at, a);
             d3::place_devices_at(doc, s, &devices, &frames, store)
         })
