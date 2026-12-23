@@ -61,12 +61,14 @@ pub struct Viewport3d {
     items_key: Vec<ItemKey>,
     /// The mounting aids are shown (P3D-033).
     pub show_aids: bool,
-    /// Connection point designations and directions shown (RTE-012).
+    /// Connection points shown with their designations, their items see-through (RTE-012).
     pub show_points: bool,
+    /// The connection points' directions shown (RTE-012).
+    pub show_directions: bool,
+    /// The connection points of the items shown while either is on, kept with the scene.
+    pub points: Vec<(ObjectId, seized_core::routing3d::Point)>,
     /// The routing path network shown (RTE-013).
     pub show_network: bool,
-    /// The open layout space's routing network is outdated (UI-012~, ADR-0121).
-    pub network_outdated: bool,
     /// Routing path network tracking from this duct or path (RTE-020).
     pub tracking: Option<ObjectId>,
     /// The items the last refused command would have made collide (P3D-037).
@@ -243,8 +245,9 @@ impl Default for Viewport3d {
             items_key: Vec::new(),
             show_aids: false,
             show_points: false,
+            show_directions: false,
+            points: Vec::new(),
             show_network: false,
-            network_outdated: false,
             tracking: None,
             collisions: Vec::new(),
             show_fill: false,
@@ -946,13 +949,6 @@ impl Viewport3d {
                 self.go_to(p.view(), animate);
             }
             ui.toggle_value(&mut self.rotate_mode, i.tr("Rotate viewing angle"));
-            // UI-012~: the routing network marker.
-            if self.network_outdated {
-                ui.colored_label(
-                    egui::Color32::from_rgb(200, 120, 0),
-                    i.tr("Routing network outdated"),
-                );
-            }
             if let Some(p) = self.at {
                 ui.monospace(format!("X {:.1}  Y {:.1}  Z {:.1}", p.x, p.y, p.z));
             }

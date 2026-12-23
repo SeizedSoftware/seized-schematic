@@ -211,8 +211,7 @@ fn search_direction(frame: &Rigid, p: &r3::Point) -> Vec3 {
 }
 
 /// Where a connection leaves placement `item` at point `designation` (P3D-035, RTE-027):
-/// the pattern's point, else a point derived from the designation: odd ones at the top
-/// centre, even ones at the bottom centre, a safety amount outside.
+/// the pattern's point, else its default one.
 pub(crate) fn end_point(
     doc: &Document,
     item: &Object,
@@ -232,20 +231,28 @@ pub(crate) fn end_point(
             extra: p.extra,
         };
     }
+    let (at, up) = default_point(doc, item, designation);
+    let direction = w.apply_direction(up);
+    EndPoint {
+        position: w.apply(at),
+        direction,
+        routing: None,
+        search: direction,
+        extra: 0.0,
+    }
+}
+
+/// Where connection point `designation` of placement `item` lies while nothing places it, and
+/// the direction it points in, in the item's coordinates (P3D-035): at the top centre for an
+/// odd one, at the bottom centre for an even one, a safety amount outside.
+pub(crate) fn default_point(doc: &Document, item: &Object, designation: &str) -> (Vec3, Vec3) {
     let size = item_size(doc, item).unwrap_or((40.0, 80.0, 60.0));
     let (y, up) = if at_top(designation) {
         (size.1 + SAFETY_AMOUNT, 1.0)
     } else {
         (-SAFETY_AMOUNT, -1.0)
     };
-    let direction = w.apply_direction(v3(0.0, up, 0.0));
-    EndPoint {
-        position: w.apply(v3(size.0 / 2.0, y, size.2 / 2.0)),
-        direction,
-        routing: None,
-        search: direction,
-        extra: 0.0,
-    }
+    (v3(size.0 / 2.0, y, size.2 / 2.0), v3(0.0, up, 0.0))
 }
 
 /// A cuboid placement's width, height and depth (P3D-018): its placement area's size and
@@ -983,6 +990,37 @@ pub(crate) mod tests {
             fid
         }
 
+        /// Gives function `f` the part RELAY, whose pattern `New(1)` has the point A1 at
+        /// (5, 80, 30), directed up. Returns the pattern and the point.
+        pub(crate) fn with_pattern(&mut self, f: ObjectId) -> (ObjectId, ObjectId) {
+            let mut store = Object::new(crate::parts::DATABASE_CLASS);
+            store.parent = Some(self.root);
+            let sid = store.id;
+            self.s
+                .commit_system("store", vec![Change::Insert(store)])
+                .unwrap();
+            let (part, c) = crate::parts::new_part(&self.s.doc, sid, "RELAY", "").unwrap();
+            self.s.commit_system("part", vec![c]).unwrap();
+            let (pattern, c) = crate::part_data::new_pattern(&self.s.doc, sid);
+            self.s.commit_system("pattern", vec![c]).unwrap();
+            let (point, c) = crate::part_data::add_point(&self.s.doc, pattern, "A1");
+            self.s.commit_system("point", vec![c]).unwrap();
+            let mut ch = vec![Change::set(
+                part,
+                crate::part_data::PATTERN_KEY,
+                Value::Text("New(1)".into()),
+            )];
+            for (k, v) in r3::POSITION_KEYS.iter().zip([5.0, 80.0, 30.0]) {
+                ch.push(Change::set(point, k, Value::Coord(v)));
+            }
+            ch.push(Change::set(point, r3::VECTOR_KEYS[1], Value::Coord(1.0)));
+            self.s.commit_system("data", ch).unwrap();
+            let row = crate::part_reference::Row::new("RELAY", "");
+            let refs = crate::part_reference::new_references(f, &[row]).unwrap();
+            self.s.commit_system("ref", refs).unwrap();
+            (pattern, point)
+        }
+
         pub(crate) fn wire(&mut self, a: ObjectId, b: ObjectId, color: &str) -> ObjectId {
             let mut k = Object::new(connection::CLASS);
             k.parent = Some(self.root);
@@ -1142,11 +1180,12 @@ pub(crate) mod tests {
             .unwrap()
             .0
             .id;
-        let c = r3::define_point(
+        let c = crate::point_pattern3d::define_point(
             &p.s.doc,
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 0.0, 60.0),
+            v3(0.0, 0.0, 1.0),
             &Completion::default(),
         );
         p.s.commit("point", c).unwrap();
@@ -1373,11 +1412,12 @@ pub(crate) mod tests {
         let b = p.device("-K2", (600.0, 600.0));
         let c = Completion::default();
         let item = placement_of(&p.s.doc, a, &c).unwrap().0.id;
-        let ch = r3::define_point(
+        let ch = crate::point_pattern3d::define_point(
             &p.s.doc,
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 0.0, 60.0),
+            v3(0.0, 0.0, 1.0),
             &Completion::default(),
         );
         p.s.commit("point", ch).unwrap();
@@ -1819,11 +1859,12 @@ pub(crate) mod tests {
             .unwrap()
             .0
             .id;
-        let c = r3::define_point(
+        let c = crate::point_pattern3d::define_point(
             &p.s.doc,
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(20.0, 90.0, 30.0),
+            v3(0.0, 0.0, 1.0),
             &Completion::default(),
         );
         p.s.commit("point", c).unwrap();
@@ -1944,11 +1985,12 @@ pub(crate) mod tests {
     fn point_at(p: &mut P, f: ObjectId, at: (f64, f64, f64), vector: (f64, f64, f64)) -> ObjectId {
         let c = Completion::default();
         let item = item_of(p, f);
-        let ch = r3::define_point(
+        let ch = crate::point_pattern3d::define_point(
             &p.s.doc,
             p.s.doc.get(item).unwrap(),
             "A1",
             v3(at.0, at.1, at.2),
+            v3(0.0, 0.0, 1.0),
             &c,
         );
         p.s.commit("point", ch).unwrap();
@@ -2214,30 +2256,7 @@ pub(crate) mod tests {
         p.duct((0.0, 730.0), (800.0, 730.0));
         let a = p.device("-K1", (100.0, 600.0));
         let b = p.device("-K2", (200.0, 600.0));
-        let mut store = Object::new(crate::parts::DATABASE_CLASS);
-        store.parent = Some(p.root);
-        let sid = store.id;
-        p.s.commit_system("store", vec![Change::Insert(store)])
-            .unwrap();
-        let (part, c) = crate::parts::new_part(&p.s.doc, sid, "RELAY", "").unwrap();
-        p.s.commit_system("part", vec![c]).unwrap();
-        let (pattern, c) = crate::part_data::new_pattern(&p.s.doc, sid);
-        p.s.commit_system("pattern", vec![c]).unwrap();
-        let (point, c) = crate::part_data::add_point(&p.s.doc, pattern, "A1");
-        p.s.commit_system("point", vec![c]).unwrap();
-        let mut ch = vec![Change::set(
-            part,
-            crate::part_data::PATTERN_KEY,
-            Value::Text("New(1)".into()),
-        )];
-        for (k, v) in r3::POSITION_KEYS.iter().zip([5.0, 80.0, 30.0]) {
-            ch.push(Change::set(point, k, Value::Coord(v)));
-        }
-        ch.push(Change::set(point, r3::VECTOR_KEYS[1], Value::Coord(1.0)));
-        p.s.commit_system("data", ch).unwrap();
-        let row = crate::part_reference::Row::new("RELAY", "");
-        let refs = crate::part_reference::new_references(a, &[row]).unwrap();
-        p.s.commit_system("ref", refs).unwrap();
+        p.with_pattern(a);
         let k = p.wire(a, b, "BK");
         // From 5 mm beside the left edge, 50 below the centre line: 50 + 115 + 40.
         assert_eq!(routed_length(&mut p, k, &Options::default()), 205.0);
