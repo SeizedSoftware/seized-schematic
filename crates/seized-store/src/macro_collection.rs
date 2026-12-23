@@ -1,5 +1,5 @@
-//! The macro collection (T6.2; spec DEV-013): an index of the window and symbol macros below
-//! the macro directory, feeding the insert center.
+//! The macro collection (T6.2; spec DEV-013): an index of the macros below the macro
+//! directory, feeding the insert center and, with its page macros, the macro choice.
 //!
 //! The directories to include and the exceptions are folders below the macro root; none
 //! included means the whole root. A macro in an excluded folder is left out even when an
@@ -83,7 +83,7 @@ pub fn scan(spec: &Spec) -> (Vec<Entry>, Vec<String>) {
     files.dedup();
     let mut out = Vec::new();
     for path in files {
-        let Some(kind) = Kind::of_path(&path).filter(|k| *k != Kind::Page) else {
+        let Some(kind) = Kind::of_path(&path) else {
             continue;
         };
         match crate::macro_file::variants(&path) {
@@ -200,7 +200,8 @@ mod tests {
         };
         let (all, problems) = scan(&spec);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(all.len(), 4, "page macros are no part of it");
+        assert_eq!(all.len(), 5);
+        assert_eq!(folder(&all, Kind::Page, "").1[0].name, "Sheet");
         let (subs, here) = folder(&all, Kind::Window, "");
         assert_eq!(subs, ["drives", "generated"]);
         assert_eq!(

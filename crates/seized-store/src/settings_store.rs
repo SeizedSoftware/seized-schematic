@@ -270,10 +270,82 @@ pub fn exportable(settings: &Settings, with_project: bool) -> Vec<&'static str> 
         .collect()
 }
 
+/// User settings without a page in the dialog that an export takes only when chosen
+/// (UI-044: other settings areas), by the area's name. What only this computer or session
+/// means something to (recent files, loaded plugins, remembered passwords) is in none.
+pub const OTHER_AREAS: &[(&str, &[&str])] = &[
+    ("Dialog memory", &["user.tables"]),
+    (
+        "Current workspace",
+        &["user.workspace.last", "user.workspace.flyouts"],
+    ),
+    (
+        "Ribbon",
+        &["user.ribbon.customization", "user.ribbon.minimized"],
+    ),
+    ("Keyboard shortcuts", &["user.keys.overrides"]),
+    ("Filters", &["user.filter.pages", "user.messages.filter"]),
+    (
+        "Tree and list configurations",
+        &[
+            "user.navigator.columns",
+            seized_core::device_tree::FORMAT_SETTING,
+            "user.table_edit.scheme",
+            "user.plug_editor.columns",
+            "user.plug_editor.column_scheme",
+            "user.connection_points.columns",
+            "user.connection_points.column_scheme",
+        ],
+    ),
+    (
+        "Property configuration",
+        &[
+            seized_core::function::TABLE_SETTING,
+            "user.properties.function_table_scheme",
+        ],
+    ),
+    (
+        "Favorites",
+        &["user.insert_center.favorites", "user.insert_center.scheme"],
+    ),
+    (
+        "Change of standard",
+        &[
+            "user.standard_change.master_data",
+            "user.standard_change.schemes",
+        ],
+    ),
+];
+
+/// Whether setting `d` lies on page `node` of the settings dialog or a page below it.
+pub fn is_below(d: &seized_core::settings::SettingDef, node: &str) -> bool {
+    !d.is_hidden()
+        && d.page_path()
+            .strip_prefix(node)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The settings an export of page `node` and its lower pages takes (UI-044), with the chosen
+/// areas of [`OTHER_AREAS`].
+pub fn exportable_below(settings: &Settings, node: &str, other: &[&str]) -> Vec<&'static str> {
+    settings
+        .registry
+        .iter()
+        .filter(|d| is_below(d, node) && d.path != LANGUAGE)
+        .map(|d| d.path)
+        .chain(
+            OTHER_AREAS
+                .iter()
+                .filter(|(area, _)| other.contains(area))
+                .flat_map(|(_, paths)| paths.iter().copied()),
+        )
+        .collect()
+}
+
 /// The interface language, which settings exchange leaves alone (HLIB-065).
 pub const LANGUAGE: &str = "user.gui.language";
 
-/// Applies an import file (UI-044, HLIB-065). With `backup`, the current values of the
+/// Applies an import file (UI-044, HLIB-065), or with `only` those of its settings. With `backup`, the current values of the
 /// settings the file holds are first written there, an import file of its own. The
 /// interface language in a file is left out. Returns (applied count, rejected keys with
 /// reasons).
@@ -281,10 +353,14 @@ pub fn import_into(
     settings: &mut Settings,
     path: &Path,
     allow_project: bool,
+    only: Option<&[&str]>,
     backup: Option<&Path>,
 ) -> Result<(usize, Vec<String>), SettingsIoError> {
     let mut values = read_layer_file(path)?;
     values.remove(LANGUAGE);
+    if let Some(only) = only {
+        values.retain(|k, _| only.contains(&k.as_str()));
+    }
     if let Some(b) = backup {
         let keys: Vec<&str> = values.keys().map(String::as_str).collect();
         write_layer_file(b, &export_values(settings, &keys))?;
@@ -523,7 +599,7 @@ mod tests {
         write_export(&file, &export_values(&a, &["user.undo.limit"]), true).unwrap();
 
         let mut b = Settings::new(SettingsRegistry::standard());
-        let (n, rejected) = import_into(&mut b, &file, false, None).unwrap();
+        let (n, rejected) = import_into(&mut b, &file, false, None, None).unwrap();
         assert_eq!((n, rejected.len()), (3, 0));
         assert_eq!(b.text("user.display.length_unit"), "in");
         assert_eq!(b.int("user.undo.limit"), 50);
@@ -534,12 +610,89 @@ mod tests {
             false,
         )
         .unwrap();
-        let (n, rejected) = import_into(&mut b, &file, false, None).unwrap();
+        let (n, rejected) = import_into(&mut b, &file, false, None, None).unwrap();
         assert_eq!(
             (n, rejected.len()),
             (0, 1),
             "overwritten file; project needs open project"
         );
+    }
+
+    #[test]
+    fn an_area_goes_with_dialog_memory_and_is_extended_with_shortcuts() {
+        // UI-044 AC: a node with its lower pages and dialog memory, then the shortcuts
+        // added; another account gets both.
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("User Display.toml");
+        let mut a = Settings::new(SettingsRegistry::standard());
+        for (k, v) in [
+            ("user.display.length_unit", "in"),
+            ("user.tables", "memory"),
+            ("user.keys.overrides", "keys"),
+        ] {
+            a.set(k, Value::Text(v.into())).unwrap();
+        }
+        let first = exportable_below(&a, "User/Display", &["Dialog memory"]);
+        assert!(first.contains(&"user.tables") && !first.contains(&"user.keys.overrides"));
+        assert!(!first.contains(&"user.undo.limit"), "another area");
+        write_export(&file, &export_values(&a, &first), false).unwrap();
+        let second = exportable_below(&a, "User/Display/Units", &["Keyboard shortcuts"]);
+        write_export(&file, &export_values(&a, &second), true).unwrap();
+
+        let mut b = Settings::new(SettingsRegistry::standard());
+        import_into(&mut b, &file, false, None, None).unwrap();
+        assert_eq!(b.text("user.display.length_unit"), "in");
+        assert_eq!(b.text("user.tables"), "memory");
+        assert_eq!(b.text("user.keys.overrides"), "keys");
+
+        // Only one area of a file.
+        let mut c = Settings::new(SettingsRegistry::standard());
+        let only = exportable_below(&c, "User/Display", &[]);
+        import_into(&mut c, &file, false, Some(&only), None).unwrap();
+        assert_eq!(c.text("user.display.length_unit"), "in");
+        assert_eq!(c.text("user.tables"), "");
+    }
+
+    #[test]
+    fn every_hidden_user_setting_is_in_an_area_or_stays_here() {
+        // A new hidden setting must be put in an area of the export or named here.
+        const HERE_ONLY: &[&str] = &[
+            seized_core::automated::LAST_SCHEME_SETTING,
+            seized_core::dictionary::RECENT_SETTING,
+            "user.templates.recent",
+            "user.management.sql_recent",
+            "user.backup.per_project",
+            "user.insert_center.recent",
+            "user.labeling.scheme",
+            "user.session.last_project",
+            "user.session.last_page",
+            "user.app.version_seen",
+            "user.app.compatibility_seen",
+            "user.recent.projects",
+            "user.recent.pinned",
+            "user.harness.recent_libraries",
+            "user.harness.pinned_libraries",
+            "user.harness.remembered_passwords",
+            "user.scripts.loaded",
+            "user.plugins.loaded",
+            "user.addons.registered",
+            "user.addons.listed",
+        ];
+        let s = Settings::new(SettingsRegistry::standard());
+        let hidden: Vec<&str> = s
+            .registry
+            .iter()
+            .filter(|d| d.is_hidden() && d.layer == Layer::User)
+            .map(|d| d.path)
+            .collect();
+        let areas = OTHER_AREAS.iter().flat_map(|(_, p)| p.iter().copied());
+        let known: Vec<&str> = areas.chain(HERE_ONLY.iter().copied()).collect();
+        for p in &hidden {
+            assert!(known.contains(p), "{p} is in no area");
+        }
+        for p in &known {
+            assert!(hidden.contains(p), "{p} is no hidden user setting");
+        }
     }
 
     #[test]
@@ -555,7 +708,7 @@ mod tests {
         write_export(&file, &export_values(&s, &paths), false).unwrap();
         s.set("user.undo.limit", Value::Int(7)).unwrap();
         s.set(LANGUAGE, Value::Text("de".into())).unwrap();
-        let (n, rejected) = import_into(&mut s, &file, false, Some(&backup)).unwrap();
+        let (n, rejected) = import_into(&mut s, &file, false, None, Some(&backup)).unwrap();
         assert!(rejected.is_empty(), "{rejected:?}");
         assert_eq!(n, paths.len());
         assert_ne!(s.int("user.undo.limit"), 7);

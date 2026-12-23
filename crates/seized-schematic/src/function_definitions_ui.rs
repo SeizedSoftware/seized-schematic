@@ -3,6 +3,7 @@
 
 use crate::i18n::I18n;
 use seized_core::function_definitions::{Definition, Library, Node, Points, library};
+use seized_core::plc::PointType;
 use seized_core::point_logic::{Field, PointLogic};
 
 /// The dialog's state.
@@ -20,6 +21,12 @@ pub struct DefinitionsDialog {
     pub choosing: bool,
     /// The function keeps its connection point logic with the new definition.
     pub keep_logic: bool,
+    pub offer: Offer,
+}
+
+/// Which definitions the dialog offers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Offer {
     /// Choosing for a component: only definitions with at least this many connection
     /// points (or a variable count) are offered, so its symbol's points stay assigned
     /// (FUN-010).
@@ -27,6 +34,21 @@ pub struct DefinitionsDialog {
     /// Choosing a function template's definition: general definitions, which stand for a
     /// group, are not offered (PART-021).
     pub exact_only: bool,
+    /// Choosing for a bus port or a normal PLC connection point: definitions of its own
+    /// type only (NEWS-015).
+    pub point_type: Option<PointType>,
+}
+
+impl Offer {
+    fn includes(&self, def: &Definition) -> bool {
+        !(self.exact_only && def.general)
+            && self
+                .min_points
+                .is_none_or(|m| def.point_count().is_none_or(|n| n >= m))
+            && self
+                .point_type
+                .is_none_or(|t| seized_core::plc::point_type(def) == Some(t))
+    }
 }
 
 /// What a frame of the dialog ended with.
@@ -103,25 +125,23 @@ pub fn dialog_ui(ui: &mut egui::Ui, i: &I18n, d: &mut DefinitionsDialog) -> Answ
     }
 }
 
-/// Whether a definition shows under a filter: any name on its path contains it.
-fn visible(def: &Definition, needle: &str, min_points: Option<usize>, exact_only: bool) -> bool {
-    !(exact_only && def.general)
+/// Whether an offered definition shows under a filter: any name on its path contains it.
+fn visible(def: &Definition, needle: &str, offer: &Offer) -> bool {
+    offer.includes(def)
         && (needle.is_empty() || def.path.iter().any(|n| n.to_lowercase().contains(needle)))
-        && min_points.is_none_or(|m| def.point_count().is_none_or(|n| n >= m))
 }
 
 fn tree(ui: &mut egui::Ui, i: &I18n, lib: &Library, needle: &str, d: &mut DefinitionsDialog) {
     let filtering = !needle.is_empty();
-    // Branches the point filter empties go too (FUN-010), without opening the others.
-    let hiding = filtering || d.min_points.is_some() || d.exact_only;
-    let min_points = d.min_points;
-    let exact_only = d.exact_only;
+    // Branches the offer empties go too (FUN-010), without opening the others.
+    let offer = d.offer;
+    let hiding = filtering || offer != Offer::default();
     let mut any = false;
     for disc in &lib.disciplines {
         let defs = |n: &Node| -> Vec<usize> {
             let mut out = Vec::new();
             collect(n, &mut out);
-            out.retain(|x| visible(&lib.definitions[*x], needle, min_points, exact_only));
+            out.retain(|x| visible(&lib.definitions[*x], needle, &offer));
             out
         };
         if hiding && defs(disc).is_empty() {
@@ -308,24 +328,30 @@ fn point_data(ui: &mut egui::Ui, i: &I18n, def: &Definition) {
 
 #[cfg(test)]
 mod tests {
-    use super::visible;
+    use super::{Offer, visible};
     use seized_core::function_definitions::library;
+    use seized_core::plc::{PointType, point_type};
 
     #[test]
     fn the_point_filter_hides_definitions_with_fewer_points() {
         // FUN-010 acceptance: for a 6-point symbol, 2-point definitions are not offered;
         // definitions with a variable number of points are.
         let lib = library();
+        let of = |min_points| Offer {
+            min_points,
+            ..Offer::default()
+        };
         let count = |m| {
+            let offer = of(m);
             lib.definitions
                 .iter()
-                .filter(|d| visible(d, "", m, false))
+                .filter(|d| visible(d, "", &offer))
                 .count()
         };
         assert_eq!(count(None), lib.definitions.len());
         assert!(count(Some(6)) < count(None));
         for d in &lib.definitions {
-            let shown = visible(d, "", Some(6), false);
+            let shown = visible(d, "", &of(Some(6)));
             match d.point_count() {
                 Some(n) => assert_eq!(shown, n >= 6, "{}", d.key),
                 None => assert!(shown, "{}", d.key),
@@ -338,8 +364,30 @@ mod tests {
         // PART-021: a function template needs an exact definition.
         let lib = library();
         assert!(lib.definitions.iter().any(|d| d.general));
+        let offer = Offer {
+            exact_only: true,
+            ..Offer::default()
+        };
         for d in &lib.definitions {
-            assert_eq!(visible(d, "", None, true), !d.general, "{}", d.key);
+            assert_eq!(visible(d, "", &offer), !d.general, "{}", d.key);
+        }
+    }
+
+    #[test]
+    fn bus_ports_and_plc_points_are_offered_their_own_definitions() {
+        // NEWS-015: an input becomes an output, never a network / bus cable point.
+        for t in [PointType::Point, PointType::BusPort] {
+            let offer = Offer {
+                point_type: Some(t),
+                ..Offer::default()
+            };
+            let shown: Vec<_> = library()
+                .definitions
+                .iter()
+                .filter(|d| visible(d, "", &offer))
+                .collect();
+            assert!(shown.len() > 1);
+            assert!(shown.iter().all(|d| point_type(d) == Some(t)));
         }
     }
 }

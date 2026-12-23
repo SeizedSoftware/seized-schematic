@@ -83,6 +83,9 @@ fn is_report(p: &Object) -> bool {
 
 fn project_rules() -> Rules {
     vec![
+        one(crate::revision::LATEST_KEY, |c, _| {
+            text(crate::revision::revisions(c.doc).pop()?.name)
+        }),
         one("total_no_of_pages", |c, _| {
             count(c.doc.of_class(class::PAGE).count())
         }),

@@ -11,6 +11,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d as m3;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::routing3d as r3;
 use seized_geom::model3d::Rigid;
 use seized_geom::pick3d::{Body, FaceHit, Ray, SnapKind, SnapPoint};
 use seized_geom::view3d::{Vec3, v3};
@@ -47,6 +48,12 @@ pub enum Want {
     Face,
     /// A length-variable item: a rail or a duct.
     LengthItem,
+    /// Any point, the snap points of the routing paths first (RTE-013).
+    PathPoint,
+    /// A manual routing path.
+    Path,
+    /// A connection point, else the item that has the face under the mouse (P3D-035).
+    ConnectionPoint,
 }
 
 /// Something picked.
@@ -61,10 +68,12 @@ pub struct Pick {
     pub face: Option<usize>,
     pub edge: Option<(Vec3, Vec3)>,
     pub snap: Option<SnapKind>,
+    /// The connection point picked.
+    pub point: Option<ObjectId>,
 }
 
 impl Pick {
-    fn at(at: Vec3) -> Pick {
+    pub(crate) fn at(at: Vec3) -> Pick {
         Pick {
             at,
             item: None,
@@ -73,6 +82,7 @@ impl Pick {
             face: None,
             edge: None,
             snap: None,
+            point: None,
         }
     }
 
@@ -112,6 +122,16 @@ fn ground(ray: &Ray, z: f64) -> Vec3 {
     };
     let p = p.unwrap_or(origin);
     v3(p.x, p.y, z)
+}
+
+/// Which of two points the mouse means, by how far along the ray and beside it they lie: the
+/// one nearer the ray, of two in line the front one.
+fn nearer(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
+    if (a.1 - b.1).abs() < 1e-6 {
+        a.0.total_cmp(&b.0)
+    } else {
+        a.1.total_cmp(&b.1)
+    }
 }
 
 /// The lines around box `lo..hi` at `t`.
@@ -299,6 +319,32 @@ impl AppState {
             .filter(|s| s.id.is_none_or(|id| !l.without.contains(&id)))
     }
 
+    /// The snap point of a routing path under the mouse (RTE-013): seen through what is in
+    /// front, since a duct's path lies inside it.
+    fn path_snap_3d(&self, doc: &Document, space: ObjectId, ray: &Ray) -> Option<Vec3> {
+        let reach = self.view3d.reach();
+        r3::all_paths(doc, space, self.routing_tolerance())
+            .iter()
+            .flat_map(r3::Path::snap_points)
+            .map(|p| (ray.beside(p), p))
+            .filter(|((_, beside), _)| *beside <= reach)
+            .min_by(|(a, _), (b, _)| nearer(*a, *b))
+            .map(|(_, p)| p)
+    }
+
+    /// The connection point under the mouse while the view shows them (RTE-012), with its
+    /// item.
+    pub(crate) fn connection_point_3d(&self, ray: &Ray) -> Option<&(ObjectId, r3::Point)> {
+        let reach = self.view3d.reach();
+        self.view3d
+            .points
+            .iter()
+            .map(|p| (ray.beside(p.1.position), p))
+            .filter(|((_, beside), _)| *beside <= reach)
+            .min_by(|(a, _), (b, _)| nearer(*a, *b))
+            .map(|(_, p)| p)
+    }
+
     /// The point of a mounting surface under the mouse. What stands in front and has no
     /// mounting surface, a door say, is looked through: the preview shows where it goes.
     fn surface_pick(
@@ -387,7 +433,38 @@ impl AppState {
                     ..Pick::at(at)
                 })
             }
-            Want::Point => {
+            Want::Path => {
+                let reach = self.view3d.reach();
+                r3::manual_paths(doc, space)
+                    .into_iter()
+                    .map(|p| (ray.nearest_on(p.a, p.b), p))
+                    .map(|(at, p)| (ray.beside(at), at, p))
+                    .filter(|((_, beside), ..)| *beside <= reach)
+                    .min_by(|(a, ..), (b, ..)| nearer(*a, *b))
+                    .map(|(_, at, p)| Pick {
+                        item: Some(p.source),
+                        edge: Some((p.a, p.b)),
+                        ..Pick::at(at)
+                    })
+            }
+            Want::ConnectionPoint => match self.connection_point_3d(&ray) {
+                Some((item, p)) => Some(Pick {
+                    item: Some(*item),
+                    normal: p.direction,
+                    point: Some(p.id),
+                    ..Pick::at(p.position)
+                }),
+                None => picker.face(&ray).as_ref().map(from_face),
+            },
+            Want::PathPoint | Want::Point => {
+                if want == Want::PathPoint
+                    && let Some(at) = self.path_snap_3d(doc, space, &ray)
+                {
+                    return Some(Pick {
+                        snap: Some(SnapKind::Aid),
+                        ..Pick::at(at)
+                    });
+                }
                 let face = picker.face(&ray);
                 if let Some(s) = snap() {
                     return Some(Pick {

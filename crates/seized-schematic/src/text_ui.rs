@@ -225,7 +225,7 @@ pub fn text_dialog_ui(
         ui.selectable_value(&mut d.tab, Tab::Format, i.tr("Format"));
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Text if d.special.is_some() => {
             let s = d.special.as_ref().expect("special");
             let (class, what) = match s {
@@ -408,7 +408,7 @@ pub fn text_dialog_ui(
                 ui.checkbox(&mut b.fitting, i.tr("Text fitting permitted"));
             });
         }
-    }
+    });
     match crate::app::ok_cancel(ui, i, "OK") {
         // GED-042: excluding a translated text from translation asks first.
         Some(true) if d.no_translate && d.translated() => {

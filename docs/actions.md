@@ -109,7 +109,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -135,7 +135,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -164,7 +164,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -178,7 +178,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `COMPLETEPROJECT` | 1 exports the whole parts database, 0 the parts marked in parts management | yes | 1 | 0, 1 |
 | `CONFIGSCHEME` | The external editing scheme of parts; Parts without | yes | Parts |  |
-| `LANGUAGE` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `LANGUAGE` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `DESTINATION` | The file | no |  |  |
 
 ## `ExportRibbon`
@@ -238,7 +238,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -252,7 +252,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `ProjectLink` | The project; the current one without | yes |  |  |
 | `DataConfigurationFile` | The externally edited file | no |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `ProgressTitle` | Accepted: no progress window is shown | yes |  |  |
 
 ## `FormatComponentTexts`
@@ -451,7 +451,7 @@ Channels: menus, command line, scripts.
 | `DATACONFIGURATIONFILE` | The externally edited parts file | no |  |  |
 | `IMPORTMODE` | 0 adds new parts only, 1 updates existing ones only, 2 both | yes | 1 | 0, 1, 2 |
 | `IDENTIFYBYNAMEINSTEADOFID` | 1 identifies parts by part number and variant | yes | 0 | 0, 1 |
-| `LANGUAGE` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `LANGUAGE` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `SHOWIMPORTMESSAGES` | Accepted: the summary goes to the system messages | yes |  |  |
 | `PROGRESSTITLE` | Accepted: no progress window is shown | yes |  |  |
 
@@ -548,8 +548,10 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `PartNr` | The part number | no |  |  |
+| `PartNr` | The part number; needed without PropertyIndex | yes |  |  |
 | `PartVariant` | The part variant | yes |  |  |
+| `ProjectId` | The project to insert into, as edit finds it; empty: the current one | yes |  |  |
+| `PropertyIndex` | 1 to 50: the project part at this place of the bill of materials; 0: none, PartNr counts | yes | 0 |  |
 
 ## `InsertModelView`
 
@@ -2165,6 +2167,12 @@ Delete revision markers…: Delete revision markers or revision data of the sele
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.revision_delete_permanently`
+
+Delete permanently: Delete the selected deletion markers with what they store; Delete puts them back
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `data.revision_deleted_pages`
 
 Deleted pages…: The pages deleted in the revision project, with their revision data
@@ -2920,6 +2928,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Previous entry: Go to the previous search result on a page
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.properties`
+
+Object properties: Open the properties of the selected objects
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+D.
 
 ## `edit.properties_global`
 
@@ -4843,6 +4857,12 @@ Project management…: Manage the projects in the project folders
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `project.management_database`
+
+Project management database…: Choose or create the file or SQL Server database project management keeps its lists in
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `project.new`
 
 New project…: Create a new project; without a name the New project page opens
@@ -5006,9 +5026,39 @@ Delete route: Remove the routes of every connection routed in a layout space
 
 Channels: menus, command line, scripts.
 
+## `routing3d.direction_automatic`
+
+Routing direction: automatic: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_down`
+
+Routing direction: down: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_left`
+
+Routing direction: left: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_right`
+
+Routing direction: right: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.direction_up`
+
+Routing direction: up: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.generate`
 
-Generate routing path network: Join the wire ducts and routing paths of the open layout space into the routing path network
+Generate routing path network: Join the wire ducts and routing paths of the chosen layout spaces, else of the open one, into their routing path networks
 
 Channels: menus, command line, scripts.
 
@@ -5146,6 +5196,7 @@ Channels: menus, command line, scripts.
 | `SCHEME` | FILEOFF: the working section's page filter scheme | yes |  |  |
 | `DESTINATIONPATH` | FILEOFF: the folder; the project's without | yes |  |  |
 | `EXPANDONLY` | FILEOFF: 1 lets the subproject only be extended | yes | 0 | 0, 1 |
+| `STOREANYWAY` | STORE: 1 stores although the section was changed in the original or the subproject holds more than it | yes | 0 | 0, 1 |
 
 ## `synchronize`
 
@@ -5481,9 +5532,15 @@ Cable connection points: Mark the cable connection points with an arrow
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.connection_directions_3d`
+
+Connection point directions: Show the direction wires leave each connection point in as a red arrow
+
+Channels: menus, command line, scripts.
+
 ## `view.connection_points_3d`
 
-Connection point designations and directions: Show the connection points of 3D placements as red cuboids with their directions
+Connection point designations: Show the connection points of 3D placements as red cuboids with their designations, the placements see-through
 
 Channels: menus, command line, scripts.
 
@@ -5791,6 +5848,18 @@ Change length: Lengthen or shorten a rail or duct at one end
 
 Channels: menus, command line, scripts.
 
+## `view3d.connection_point`
+
+Define connection point: Define a connection point of an item by a face and a point
+
+Channels: menus, command line, scripts.
+
+## `view3d.connection_point_direction`
+
+Change connection point direction: Make the wires of a connection point, or of all points of an item, leave at right angles to a picked face
+
+Channels: menus, command line, scripts.
+
 ## `view3d.cutout`
 
 Cut-out: Place cut-outs on a mounting surface
@@ -6018,6 +6087,18 @@ Channels: menus, command line, scripts.
 Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
+
+## `view3d.routing_path`
+
+Draw routing path: Draw routing paths from point to point, on from the end of the last one until Esc
+
+Channels: menus, command line, scripts.
+
+## `view3d.routing_path_properties`
+
+Routing path properties: Give a routing path its cross-section and its length
+
+Channels: menus, command line, scripts.
 
 ## `view3d.saved_view_1`
 

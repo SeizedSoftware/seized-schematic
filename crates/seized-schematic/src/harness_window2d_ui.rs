@@ -1072,6 +1072,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 tracked: (&tracked, egui::Color32::TRANSPARENT),
                 selected: &w.selection,
                 agent_marked: &[],
+                unit_of: &|id| id,
                 window: None,
                 base: None,
                 background: seized_core::color::Background::from_key(

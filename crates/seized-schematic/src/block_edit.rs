@@ -20,6 +20,14 @@ pub struct BlockEditDialog {
     pub find: String,
 }
 
+/// The object selection before the properties of a selection holding bus ports and PLC
+/// connection points (NEWS-015): which of its types to edit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectSelectionDialog {
+    pub types: Vec<ObjectType>,
+    pub chosen: usize,
+}
+
 /// What the objects of a block edit belong to: these never mix (EDT-042: pages only within
 /// the page navigator, projects only in project management).
 #[derive(PartialEq)]
@@ -57,7 +65,17 @@ impl AppState {
                     .into(),
             );
         }
-        if let [id] = found[..] {
+        let types = property_panel::object_types(doc, &found);
+        let has = |k: &str| types.iter().any(|t| t.key == k);
+        if has(property_panel::BUS_PORT_TYPE) && has(property_panel::PLC_POINT_TYPE) {
+            self.dialog = Some(Dialog::ObjectSelection(ObjectSelectionDialog {
+                types: types
+                    .into_iter()
+                    .filter(|t| t.key != property_panel::ALL_COMPONENTS)
+                    .collect(),
+                chosen: 0,
+            }));
+        } else if let [id] = found[..] {
             self.open_properties(id, false);
         } else if first == Kind::Page {
             self.dialog = Some(self.page_properties_for(found).ok_or("Select entries")?);
@@ -72,6 +90,56 @@ impl AppState {
         Ok(())
     }
 
+    /// The objects Properties opens for the graphical editor's selection: a component's
+    /// function for each element belonging to one, else the element itself.
+    fn selection_properties(&self) -> Vec<ObjectId> {
+        self.element_selection
+            .ids
+            .iter()
+            .map(|id| self.properties_target(*id).unwrap_or(*id))
+            .collect()
+    }
+
+    /// Properties of the graphical editor's selection (`edit.properties`).
+    pub fn edit_selection_properties(&mut self) -> Result<(), String> {
+        let ids = self.selection_properties();
+        self.edit_properties(ids)
+    }
+
+    /// Properties dialog `d` with the project's data as it is now (PRJ-054: the user who
+    /// held it is done); a dialog that reads the project as it draws stays itself.
+    pub(crate) fn reopened(&mut self, d: Dialog) -> Dialog {
+        match &d {
+            Dialog::BlockEdit(_) => return d,
+            Dialog::PageProperties { ids, .. } => {
+                return self.page_properties_for(ids.clone()).unwrap_or(d);
+            }
+            Dialog::Text(t) => {
+                if let crate::text_ui::TextTarget::Edit(id) = t.target {
+                    self.open_text(id);
+                }
+            }
+            Dialog::Hyperlink(h) => {
+                if let Some(id) = h.id {
+                    self.open_hyperlink_dialog(id);
+                }
+            }
+            Dialog::Comment(c) => {
+                if let crate::comment_ui::Target::Edit(id) = c.target
+                    && let Err(e) = self.ask_edit_comment(id)
+                {
+                    self.status = e;
+                }
+            }
+            _ => {
+                if let Some(id) = d.edited().first() {
+                    self.open_properties(*id, d.is_global());
+                }
+            }
+        }
+        self.dialog.take().unwrap_or(d)
+    }
+
     /// The properties dialog of object `id`, by its class; `global`: Properties (global)
     /// where the class has it (DEV-047, CON-020).
     pub fn open_properties(&mut self, id: ObjectId, global: bool) {
@@ -83,13 +151,6 @@ impl AppState {
         else {
             return;
         };
-        // PRJ-054, PRJ-055: the object and its page are locked while the dialog edits them;
-        // held by another user, the conflict window says by whom and the dialog still
-        // opens for viewing (its OK is refused while they hold it).
-        if let Some(doc) = self.session().map(|s| &s.doc) {
-            let ids = seized_store::multi_user::with_pages(doc, &[id]);
-            let _ = self.lock_objects(&ids);
-        }
         match class.as_str() {
             function::CLASS if global => self.open_component_global(id),
             function::CLASS => self.open_component(id),
@@ -112,6 +173,31 @@ impl AppState {
                 }));
             }
         }
+    }
+}
+
+/// The object selection dialog (NEWS-015); true when it closes. OK opens the properties of
+/// the objects of the chosen type.
+pub fn object_selection_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut ObjectSelectionDialog,
+) -> bool {
+    ui.label(i.tr("The selection holds different kinds of objects. Edit:"));
+    for (k, t) in d.types.iter().enumerate() {
+        let text = format!("{} ({})", i.tr(&t.label), t.objs.len());
+        ui.radio_value(&mut d.chosen, k, text);
+    }
+    match crate::app::ok_cancel(ui, i, "OK") {
+        Some(true) => {
+            if let Err(e) = state.edit_properties(d.types[d.chosen].objs.clone()) {
+                state.status = e;
+            }
+            true
+        }
+        Some(false) => true,
+        None => false,
     }
 }
 
@@ -143,33 +229,42 @@ pub fn dialog_ui(
     });
     ui.separator();
     let mut edit = None;
-    if let Some(t) = types.iter().find(|t| t.key == chosen) {
-        let ObjectType {
-            key, class, objs, ..
-        } = t;
-        ui.strong(format!("{} ({})", i.tr(&t.label), objs.len()));
-        let rows = if key == property_panel::ALL_COMPONENTS {
-            property_panel::common_component_rows(state)
-        } else {
-            property_panel::rows_for(state, property_panel::GridDoc::Project, class, objs, d.mode)
-        };
-        let find = d.find.to_lowercase();
-        egui::ScrollArea::vertical()
-            .id_salt("block_edit_rows")
-            .max_height(360.0)
-            .show(ui, |ui| {
-                edit = property_panel::property_grid(
+    crate::multi_user_ui::fields(ui, i, |ui| {
+        if let Some(t) = types.iter().find(|t| t.key == chosen) {
+            let ObjectType {
+                key, class, objs, ..
+            } = t;
+            ui.strong(format!("{} ({})", i.tr(&t.label), objs.len()));
+            let rows = if key == property_panel::ALL_COMPONENTS {
+                property_panel::common_component_rows(state)
+            } else {
+                property_panel::rows_for(
                     state,
                     property_panel::GridDoc::Project,
-                    ui,
-                    ("block_edit_grid", class),
                     class,
                     objs,
-                    &rows,
-                    &find,
-                );
-            });
-    }
+                    d.mode,
+                )
+            };
+            let find = d.find.to_lowercase();
+            egui::ScrollArea::vertical()
+                .id_salt("block_edit_rows")
+                .max_height(360.0)
+                .vscroll(crate::multi_user_ui::scrolls(ui))
+                .show(ui, |ui| {
+                    edit = property_panel::property_grid(
+                        state,
+                        property_panel::GridDoc::Project,
+                        ui,
+                        ("block_edit_grid", class),
+                        class,
+                        objs,
+                        &rows,
+                        &find,
+                    );
+                });
+        }
+    });
     if let Some(e) = edit {
         let fmt = state.display_format();
         property_panel::apply_edit(state, property_panel::GridDoc::Project, e, &fmt);
@@ -178,7 +273,7 @@ pub fn dialog_ui(
         ui.colored_label(ui.visuals().warn_fg_color, m);
     }
     ui.separator();
-    ui.button(i.tr("Close")).clicked()
+    ui.button(i.tr("Close")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 #[cfg(test)]
@@ -187,6 +282,66 @@ mod tests {
     use crate::actions::tests::test_state;
     use seized_core::PageType;
     use seized_geom::pt;
+
+    #[test]
+    fn a_texts_format_properties_lead_with_the_layer() {
+        // NEWS-008: the layer first; the text display properties of the Format group are
+        // offered beside it.
+        use seized_core::text as t;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let rows = property_panel::rows_for(
+            &s,
+            property_panel::GridDoc::Project,
+            seized_core::props::class::TEXT,
+            &[],
+            Mode::All,
+        );
+        let format: Vec<&str> = rows
+            .iter()
+            .filter(|(d, _)| d.category == "Format")
+            .map(|(d, _)| d.key.as_str())
+            .collect();
+        assert_eq!(format[0], seized_core::layers::LAYER_KEY);
+        for k in [t::ANGLE_KEY, t::ROW_SPACING_KEY] {
+            assert!(format.contains(&k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_selection_of_a_bus_port_and_a_plc_input_asks_which_to_edit() {
+        // NEWS-015 acceptance: one PLC input and one bus port selected in the graphical
+        // editor; Properties asks first, then opens the dialog of the type chosen.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let page = s
+            .create_page("1", PageType::SchematicMultiLine, "", "", "")
+            .unwrap();
+        let [input, port] = [(60.0, 35), (120.0, 52)].map(|(x, n)| {
+            s.place_symbol(
+                page,
+                pt(x, 200.0),
+                "IEC_Symbol",
+                n,
+                seized_core::symbol::VariantName::A,
+            )
+            .unwrap()
+        });
+        s.dialog = None;
+        s.element_selection.on_page(page);
+        s.element_selection.ids = [input, port].into_iter().collect();
+        s.edit_selection_properties().unwrap();
+        let Some(Dialog::ObjectSelection(d)) = &s.dialog else {
+            panic!("the object selection opens");
+        };
+        let labels: Vec<&str> = d.types.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["PLC connection point", "Bus port"]);
+        let objs = d.types[1].objs.clone();
+        s.edit_properties(objs).unwrap();
+        assert!(matches!(&s.dialog, Some(Dialog::Component(d)) if d.id == port));
+    }
 
     #[test]
     fn a_navigator_selection_of_two_types_lets_the_user_choose_one() {

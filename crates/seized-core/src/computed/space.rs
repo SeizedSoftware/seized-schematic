@@ -8,7 +8,7 @@ use crate::function::CLASS as FUNCTION;
 use crate::identifier::Block;
 use crate::object::Object;
 use crate::value::Value;
-use crate::{devices3d, layout_space, mechanics3d, model_view, placement3d};
+use crate::{devices3d, layout_space, mechanics3d, model_view, placement3d, routing3d};
 
 pub(super) fn rules() -> Vec<(&'static str, Rules)> {
     vec![
@@ -17,6 +17,12 @@ pub(super) fn rules() -> Vec<(&'static str, Rules)> {
         (FUNCTION, item_rules()),
         (FUNCTION, mechanical_rules()),
         (crate::drilling::CUTOUT_CLASS, cutout_rules()),
+        (
+            routing3d::PATH_CLASS,
+            vec![one(routing3d::PATH_AUTOMATIC_LENGTH_KEY, |_, o| {
+                Some(Value::Dec(routing3d::automatic_length(o)))
+            })],
+        ),
     ]
 }
 
@@ -283,7 +289,7 @@ pub(super) fn points(ctx: &Context<'_>, o: &Object, of: &str) -> Vec<Option<Valu
         return Vec::new();
     }
     let key = format!("cpp_point.{of}");
-    crate::routing3d::point_objects(ctx.doc, o, &ctx.completion)
+    routing3d::point_objects(ctx.doc, o, &ctx.completion)
         .into_iter()
         .map(|p| p.get(&key).cloned())
         .collect()

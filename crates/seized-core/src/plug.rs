@@ -326,39 +326,47 @@ pub fn counterpiece(doc: &Document, f: &Object, c: &Completion) -> Option<Object
     }
 }
 
-/// The check messages of plugs (TRM-038): pins without designation, designations used
-/// twice on one end of a plug, and more than one plug definition of an end.
-pub fn messages(doc: &Document, c: &Completion) -> Vec<String> {
+/// The conditions the check run reports about plugs (TRM-038, FUN-053): a pin without
+/// designation, a designation used twice on one end of a plug, and more than one plug
+/// definition of an end. Each is about the later object, as with terminals.
+pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
+    use crate::check::{Issue, numbers as n};
     let mut out = Vec::new();
     for p in plugs(doc, c) {
-        let mut seen: Vec<(PinEnd, String)> = Vec::new();
+        let mut seen: Vec<(PinEnd, &str)> = Vec::new();
         for o in p.pins.iter().filter_map(|id| doc.get(*id)) {
             let d = terminal::designation(o);
             if d.is_empty() {
-                out.push(format!("Plug {}: a pin has no designation", p.key));
+                out.push(Issue::new(
+                    o.id,
+                    n::PIN_WITHOUT_DESIGNATION,
+                    [p.key.clone()],
+                ));
                 continue;
             }
             let e = end(o);
-            if seen.iter().any(|(x, y)| *x == e && y == d) {
-                out.push(format!(
-                    "Plug {}: pin designation {d} used twice ({})",
-                    p.key,
-                    e.label()
+            if seen.contains(&(e, d)) {
+                out.push(Issue::new(
+                    o.id,
+                    n::PIN_DUPLICATE,
+                    [format!("{}:{d}", p.key)],
                 ));
+            } else {
+                seen.push((e, d));
             }
-            seen.push((e, d.to_string()));
         }
         for e in PinEnd::ALL {
-            let n = p
+            let of_end: Vec<ObjectId> = p
                 .definitions
                 .iter()
-                .filter(|d| doc.get(**d).is_some_and(|o| gender(o) == e))
-                .count();
-            if n > 1 {
-                out.push(format!(
-                    "Plug {}: {n} plug definitions ({})",
-                    p.key,
-                    e.label()
+                .copied()
+                .filter(|d| doc.get(*d).is_some_and(|o| gender(o) == e))
+                .collect();
+            if of_end.len() > 1 {
+                out.push(Issue::new(
+                    of_end[1],
+                    n::PLUG_DEFINITIONS,
+                    [p.key.clone(), of_end.len().to_string()],
                 ));
             }
         }
@@ -504,14 +512,30 @@ mod tests {
     }
 
     #[test]
-    fn messages_report_missing_and_duplicate_designations() {
+    fn issues_name_missing_and_duplicate_designations_and_definitions() {
+        use crate::check::numbers as n;
         let mut s = session();
         function(&mut s, "Male pin, 2 connection points", "X1", "1");
         function(&mut s, "Male pin, 2 connection points", "X1", "1");
+        // The counterpart shares the designation by nature.
         function(&mut s, "Female pin, 2 connection points", "X1", "1");
-        function(&mut s, "Female pin, 2 connection points", "X1", "");
-        let m = messages(&s.doc, &Completion::default());
-        assert_eq!(m.len(), 2, "{m:?}");
+        let bare = function(&mut s, "Female pin, 2 connection points", "X1", "");
+        for _ in 0..2 {
+            function(&mut s, "Plug definition for male pins", "X1", "");
+        }
+        let mut got = issues(&s.doc, &Completion::default());
+        got.sort_by_key(|i| i.number);
+        let numbers: Vec<u32> = got.iter().map(|i| i.number).collect();
+        assert_eq!(
+            numbers,
+            [
+                n::PIN_WITHOUT_DESIGNATION,
+                n::PIN_DUPLICATE,
+                n::PLUG_DEFINITIONS
+            ]
+        );
+        assert_eq!(got[0].object, bare);
+        assert_eq!(got[2].args[1], "2");
     }
 
     #[test]

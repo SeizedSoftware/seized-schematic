@@ -214,7 +214,7 @@ pub fn terminate_routed(
             .into_iter()
             .find(|p| p.text(pd::POINT_DESIGNATION_KEY) == designation)
         {
-            let (c, m) = terminate(doc, k, end, p, legacy);
+            let (c, m) = terminate(doc, k, end, &p, legacy);
             changes.extend(c);
             messages.extend(m);
         }

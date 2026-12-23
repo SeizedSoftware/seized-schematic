@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, RichText};
 use seized_core::value::Value;
 use seized_store::basic_project::{self, CopyScope};
-use seized_store::management::{DEFAULT_FILE, ManagedProject, Management};
+use seized_store::management::ManagedProject;
 use seized_store::project_file::{self, OpenMode, ProjectError};
 
 use crate::i18n::I18n;
@@ -22,15 +22,85 @@ pub struct ManagementUi {
     /// Text of the Rename field and the Move target field.
     pub rename: String,
     pub move_target: String,
-    /// A rename onto an existing project, waiting for confirmation (PRJ-018).
-    pub confirm_overwrite: Option<(PathBuf, String)>,
+    /// An operation waiting for confirmation, and why it asks (PRJ-018, PRJ-079).
+    pub confirm: Option<(Operation, String)>,
     pub message: Option<String>,
     /// Edit mode (PRJ-024): the selected project's text properties being edited.
     pub editing: Option<BTreeMap<String, String>>,
     /// The tab shown for the selected project (PRJ-024).
     pub tab: Tab,
+    /// Edit mode of the Structure tab: the selected project's structure being edited
+    /// (PRJ-026).
+    pub structure: Option<StructureDraft>,
     /// The selected project's data, read for the Statistics and Status tabs.
     pub loaded: Option<Loaded>,
+}
+
+/// A project's structure as edited in project management.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructureDraft {
+    pub path: PathBuf,
+    pub edit: Box<crate::info_page::StructureEdit>,
+}
+
+/// What project management does to project files (PRJ-018).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Operation {
+    /// The project and its new name; `overwrite` replaces the project having it.
+    Rename {
+        path: PathBuf,
+        name: String,
+        overwrite: bool,
+    },
+    Move {
+        paths: Vec<PathBuf>,
+        target: PathBuf,
+    },
+    Delete(Vec<PathBuf>),
+}
+
+impl Operation {
+    fn paths(&self) -> &[PathBuf] {
+        match self {
+            Operation::Rename { path, .. } => std::slice::from_ref(path),
+            Operation::Move { paths, .. } | Operation::Delete(paths) => paths,
+        }
+    }
+
+    /// The button going on with it.
+    fn go_on(&self) -> &'static str {
+        match self {
+            Operation::Rename {
+                overwrite: true, ..
+            } => "Replace",
+            Operation::Rename { .. } => "Rename",
+            Operation::Move { .. } => "Move",
+            Operation::Delete(_) => "Delete",
+        }
+    }
+}
+
+/// Whether the project at `path` is a subproject, or has subprojects filed off: renamed,
+/// moved or deleted, the two would no longer find each other (PRJ-079).
+fn has_subproject_link(path: &Path) -> bool {
+    use seized_core::working_section as ws;
+    let Ok(db) = seized_store::ProjectDb::open(
+        &project_file::data_dir_of(path).join(project_file::DB_FILE),
+        true,
+    ) else {
+        return false;
+    };
+    let layer = seized_store::settings_store::read_project_layer(&db);
+    let sections = layer
+        .get(ws::SETTING)
+        .and_then(seized_core::value::Value::as_text)
+        .map(ws::Sections::from_text)
+        .unwrap_or_default();
+    sections.sections.iter().any(|s| s.subproject > 0)
+        || db.load().is_ok_and(|doc| {
+            doc.of_class(seized_core::props::class::PROJECT)
+                .any(|p| !p.text(crate::subprojects_ui::SUBPROJECT_OF_KEY).is_empty())
+        })
 }
 
 /// The tabs of a selected project (PRJ-024, PRJ-025, PRJ-036, PRJ-038).
@@ -38,7 +108,7 @@ pub struct ManagementUi {
 pub enum Tab {
     #[default]
     Properties,
-    /// The project's structure schemes (PRJ-026), read-only here.
+    /// The project's structure schemes (PRJ-026).
     Structure,
     Statistics,
     Status,
@@ -75,16 +145,72 @@ fn read_doc(path: &Path) -> Result<Loaded, String> {
 }
 
 /// The Structure tab of a project in project management (PRJ-026): its page scheme with each
-/// block's state and the device scheme of each category, as its settings give them.
-fn structure_view(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    values: &seized_core::settings::LayerValues,
-) {
-    use seized_core::device_structure::{DeviceCategory, DeviceStructures, STRUCTURE_BLOCKS};
+/// block's state and the device scheme of each category, as its settings give them; Edit
+/// makes them changeable, Save gives them to the project.
+fn structure_tab(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut ManagementUi) {
+    let Some(loaded) = m.loaded.clone() else {
+        ui.weak(i.tr("The project's data cannot be read."));
+        return;
+    };
     let mut settings = state.settings.clone();
-    settings.load_layer(seized_core::settings::Layer::Project, values.clone());
+    settings.load_layer(
+        seized_core::settings::Layer::Project,
+        loaded.settings.as_ref().clone(),
+    );
+    let edited = m.structure.take().filter(|d| d.path == loaded.path);
+    let Some(mut draft) = edited else {
+        structure_view(ui, i, &settings);
+        if ui.button(i.tr("Edit")).clicked() {
+            m.structure = Some(StructureDraft {
+                path: loaded.path,
+                edit: Box::new(crate::info_page::StructureEdit::of(&settings)),
+            });
+        }
+        return;
+    };
+    let syntax = seized_core::page::PageStructure::from_settings(&settings)
+        .map_or_else(|_| state.page_structure.syntax.clone(), |s| s.syntax);
+    let edit = &mut *draft.edit;
+    egui::ScrollArea::vertical()
+        .id_salt("management_structure")
+        .max_height(300.0)
+        .show(ui, |ui| {
+            crate::info_page::page_structure_ui(
+                state,
+                ui,
+                i,
+                edit,
+                seized_core::scheme::SchemeOrigin::User,
+                &syntax,
+                &mut m.message,
+            );
+            ui.separator();
+            ui.strong(i.tr("Devices"));
+            crate::info_page::extended_reference_ui(ui, i, &mut edit.extended, true);
+            crate::info_page::device_structures_ui(state, ui, i, edit, &settings, &syntax);
+        });
+    let mut done = false;
+    ui.horizontal(|ui| {
+        if ui.button(i.tr("Save")).clicked() {
+            // Opened for it unless it is open: every device tag follows (ADR-0023).
+            match state.with_project(&draft.path, |s| s.apply_structure(&draft.edit)) {
+                Ok(()) => {
+                    m.loaded = None;
+                    m.message = None;
+                    done = true;
+                }
+                Err(e) => m.message = Some(e),
+            }
+        }
+        done |= ui.button(i.tr("Cancel")).clicked();
+    });
+    if !done {
+        m.structure = Some(draft);
+    }
+}
+
+fn structure_view(ui: &mut egui::Ui, i: &I18n, settings: &seized_core::settings::Settings) {
+    use seized_core::device_structure::{DeviceCategory, DeviceStructures, STRUCTURE_BLOCKS};
     ui.strong(i.tr("Pages"));
     let name = settings.text("project.structure.page_scheme");
     let scheme =
@@ -108,7 +234,7 @@ fn structure_view(
         });
     ui.separator();
     ui.strong(i.tr("Devices"));
-    let devices = DeviceStructures::from_settings(&settings);
+    let devices = DeviceStructures::from_settings(settings);
     egui::Grid::new("management_device_structure")
         .striped(true)
         .show(ui, |ui| {
@@ -270,27 +396,6 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
-    /// The project management database of the user settings (PRJ-016).
-    pub fn management_db(&self) -> Result<Management, String> {
-        let path = self.settings.text("user.management.database");
-        if path.trim().is_empty() {
-            return Err(
-                "No project management database is set up. Create one or select one.".into(),
-            );
-        }
-        Management::open(Path::new(path.trim())).map_err(|e| e.to_string())
-    }
-
-    /// Creates a project management database in `dir` and makes it the active one.
-    pub fn create_management_db(&mut self, dir: &Path) -> Result<(), String> {
-        let path = dir.join(DEFAULT_FILE);
-        Management::create(&path).map_err(|e| e.to_string())?;
-        self.set_setting(
-            "user.management.database",
-            seized_core::value::Value::Text(path.display().to_string()),
-        )
-    }
-
     /// Loads a directory into project management (PRJ-017), with `below` its subdirectories
     /// too.
     pub fn management_load(&mut self, dir: &Path, below: bool) -> Result<usize, String> {
@@ -341,23 +446,36 @@ impl AppState {
         Ok(())
     }
 
+    /// Refuses moving the project at `path` to the trash when its state protects it: filed
+    /// off, or completed. A reference project is completed by nature; the right to delete
+    /// reference projects decides on it, a temporary one needs none (PDAT-041).
+    fn check_deletable(&self, path: &Path) -> Result<(), String> {
+        let named = |e: String| format!("{}: {e}", path.display());
+        let state = project_file::read_project_file(path)
+            .map(|f| f.state)
+            .map_err(|e| named(e.to_string()))?;
+        match state {
+            project_file::ProjectState::Completed => {
+                let doc = project_file::db_path_of(path)
+                    .and_then(|db| Ok(seized_store::ProjectDb::open(&db, true)?.load()?))
+                    .map_err(|e| named(e.to_string()))?;
+                if !seized_core::revision::is_reference_project(&doc) {
+                    return Err(named(ProjectError::Protected(state).to_string()));
+                }
+                self.check_reference_delete(&doc).map_err(named)
+            }
+            project_file::ProjectState::FiledOff => {
+                Err(named(ProjectError::Protected(state).to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Moves managed projects to the trash (PRJ-018).
     pub fn management_delete(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         // PRJ-002: filed-off and completed projects cannot be deleted here.
         for p in paths {
-            let state = project_file::read_project_file(p)
-                .map(|f| f.state)
-                .map_err(|e| e.to_string())?;
-            if matches!(
-                state,
-                project_file::ProjectState::FiledOff | project_file::ProjectState::Completed
-            ) {
-                return Err(format!(
-                    "{}: {}",
-                    p.display(),
-                    ProjectError::Protected(state)
-                ));
-            }
+            self.check_deletable(p)?;
         }
         for p in paths {
             project_file::delete(p, self.env.as_ref()).map_err(|e| e.to_string())?;
@@ -428,26 +546,25 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         .open(&mut open)
         .default_size([820.0, 480.0])
         .show(ctx, |ui| {
-            let db = match state.management_db() {
-                Ok(db) => db,
+            let projects = match state.managed_projects() {
+                Ok(projects) => projects,
                 Err(e) => {
                     // PRJ-016: without a database, say so and offer to set one up.
                     ui.label(i.tr(&e));
-                    database_buttons(state, ui, &i, &mut ui_state);
+                    ui.horizontal(|ui| {
+                        database_button(state, ui, &i);
+                        if ui.button(i.tr("Try again")).clicked() {
+                            state.management_shown.take();
+                        }
+                    });
                     return;
                 }
             };
             ui.horizontal(|ui| {
-                ui.weak(format!(
-                    "{}: {}",
-                    i.tr("Database"),
-                    state.settings.text("user.management.database")
-                ));
-                database_buttons(state, ui, &i, &mut ui_state);
+                ui.weak(format!("{}: {}", i.tr("Database"), state.management_name()));
+                database_button(state, ui, &i);
             });
             ui.separator();
-            let projects = db.projects().unwrap_or_default();
-            drop(db);
             commands(state, ui, &i, &mut ui_state);
             ui.separator();
             ui.horizontal_top(|ui| {
@@ -471,14 +588,11 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
     state.management_open = open;
 }
 
-fn database_buttons(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut ManagementUi) {
-    if ui
-        .button(i.tr("New database…"))
-        .on_hover_text(i.tr("Create a project management database in a folder"))
-        .clicked()
-        && let Some(dir) = state.picker.pick_folder(&state.projects_dir)
-    {
-        m.message = state.create_management_db(&dir).err();
+fn database_button(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    if ui.button(i.tr("Project management database…")).clicked() {
+        state.dialog = Some(crate::state::Dialog::ManagementDatabase(
+            state.management_database_dialog(),
+        ));
     }
 }
 
@@ -656,8 +770,7 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             .on_hover_text(i.tr("Move the selected projects to the trash"))
             .clicked()
         {
-            result = state.management_delete(&selected);
-            m.selected.clear();
+            result = start(state, i, m, Operation::Delete(selected.clone()));
         }
         if ui
             .add_enabled(
@@ -736,17 +849,12 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             .clicked()
             && let Some(p) = &one
         {
-            match state.management_rename(p, &m.rename, false) {
-                Ok(new) => {
-                    m.selected = BTreeSet::from([new]);
-                    m.rename.clear();
-                }
-                // PRJ-018: renaming onto an existing project asks first.
-                Err(ProjectError::Exists(_)) => {
-                    m.confirm_overwrite = Some((p.clone(), m.rename.trim().to_string()));
-                }
-                Err(e) => result = Err(e.to_string()),
-            }
+            let op = Operation::Rename {
+                path: p.clone(),
+                name: m.rename.trim().to_string(),
+                overwrite: false,
+            };
+            result = start(state, i, m, op);
         }
         ui.separator();
         let l = ui.label(i.tr("Move to"));
@@ -764,36 +872,89 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, m: &mut Managemen
             )
             .clicked()
         {
-            result = state.management_move(&selected, Path::new(m.move_target.trim()));
-            m.selected.clear();
+            let op = Operation::Move {
+                paths: selected.clone(),
+                target: PathBuf::from(m.move_target.trim()),
+            };
+            result = start(state, i, m, op);
         }
     });
-    if let Some((path, name)) = m.confirm_overwrite.clone() {
-        ui.horizontal(|ui| {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                format!(
-                    "{} {name}. {}",
-                    i.tr("A project exists named"),
-                    i.tr("Replace it (it goes to the trash)?")
-                ),
-            );
-            if ui.button(i.tr("Replace")).clicked() {
-                match state.management_rename(&path, &name, true) {
-                    Ok(new) => {
-                        m.selected = BTreeSet::from([new]);
-                        m.rename.clear();
-                    }
-                    Err(e) => result = Err(e.to_string()),
-                }
-                m.confirm_overwrite = None;
+    if let Some((op, why)) = m.confirm.clone() {
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(ui.visuals().warn_fg_color, why);
+            if ui.button(i.tr(op.go_on())).clicked() {
+                m.confirm = None;
+                result = run(state, i, m, op);
             }
             if ui.button(i.tr("Cancel")).clicked() {
-                m.confirm_overwrite = None;
+                m.confirm = None;
             }
         });
     }
-    m.message = result.err();
+    // What failed stays readable until something else is clicked.
+    if let Err(e) = result {
+        m.message = Some(e);
+    } else if ui.input(|inp| inp.pointer.any_pressed()) {
+        m.message = None;
+    }
+}
+
+/// Runs `op`, asking first when it takes a subproject or its original apart (PRJ-079).
+fn start(
+    state: &mut AppState,
+    i: &I18n,
+    m: &mut ManagementUi,
+    op: Operation,
+) -> Result<(), String> {
+    if let Some(p) = op.paths().iter().find(|p| has_subproject_link(p)) {
+        let name = p.file_stem().unwrap_or_default().to_string_lossy();
+        let why = i.tr(
+            "is a subproject or has subprojects filed off. Renamed, moved or deleted, it can no longer be stored back.",
+        );
+        m.confirm = Some((op.clone(), format!("{name} {why}")));
+        return Ok(());
+    }
+    run(state, i, m, op)
+}
+
+fn run(state: &mut AppState, i: &I18n, m: &mut ManagementUi, op: Operation) -> Result<(), String> {
+    match op {
+        Operation::Rename {
+            path,
+            name,
+            overwrite,
+        } => match state.management_rename(&path, &name, overwrite) {
+            Ok(new) => {
+                m.selected = BTreeSet::from([new]);
+                m.rename.clear();
+                Ok(())
+            }
+            // PRJ-018: renaming onto an existing project asks first.
+            Err(ProjectError::Exists(_)) if !overwrite => {
+                let why = format!(
+                    "{} {name}. {}",
+                    i.tr("A project exists named"),
+                    i.tr("Replace it (it goes to the trash)?")
+                );
+                let op = Operation::Rename {
+                    path,
+                    name,
+                    overwrite: true,
+                };
+                m.confirm = Some((op, why));
+                Ok(())
+            }
+            Err(e) => Err(e.to_string()),
+        },
+        Operation::Move { paths, target } => {
+            m.selected.clear();
+            state.management_move(&paths, &target)
+        }
+        Operation::Delete(paths) => {
+            m.selected.clear();
+            state.management_delete(&paths)
+        }
+    }
 }
 
 fn project_tree(
@@ -946,12 +1107,7 @@ fn details(
                 }
                 let doc = m.loaded.as_ref().map(|l| l.doc.clone());
                 if m.tab == Tab::Structure {
-                    match m.loaded.as_ref().map(|l| l.settings.clone()) {
-                        Some(values) => structure_view(state, ui, i, &values),
-                        None => {
-                            ui.weak(i.tr("The project's data cannot be read."));
-                        }
-                    }
+                    structure_tab(state, ui, i, m);
                     return;
                 }
                 match (m.tab, doc) {
@@ -1118,5 +1274,38 @@ mod tests {
             "B stays current"
         );
         assert_eq!(s.open_projects().count(), 1, "A is closed again");
+    }
+
+    #[test]
+    fn the_structure_of_a_closed_project_is_changed() {
+        // PRJ-026: opened for the change and closed again; its device tags follow, the open
+        // project keeps its own structure.
+        use seized_core::device_structure::DeviceCategory;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "A").unwrap();
+        let a = s.project.as_ref().unwrap().path.clone();
+        s.close_project();
+        s.create_project(tmp.path(), "B").unwrap();
+        let before = crate::info_page::StructureEdit::of(&s.settings);
+        let mut edit = before.clone();
+        let other = s
+            .device_schemes
+            .iter()
+            .filter_map(|d| crate::state::device_scheme_of(d).ok())
+            .find(|d| d != before.devices.of(DeviceCategory::General))
+            .unwrap();
+        edit.devices.set(DeviceCategory::General, other.clone());
+        s.with_project(&a, |s| s.apply_structure(&edit)).unwrap();
+        assert!(!crate::info_page::StructureEdit::of(&s.settings).differs(&before));
+        assert_eq!(s.open_projects().count(), 1);
+        let mut settings = s.settings.clone();
+        let loaded = read_doc(&a).unwrap();
+        settings.load_layer(
+            seized_core::settings::Layer::Project,
+            loaded.settings.as_ref().clone(),
+        );
+        let now = crate::info_page::StructureEdit::of(&settings);
+        assert_eq!(now.devices.of(DeviceCategory::General), &other);
     }
 }
