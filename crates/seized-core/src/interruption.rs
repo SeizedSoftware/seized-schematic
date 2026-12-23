@@ -324,12 +324,14 @@ pub fn cross_reference(doc: &Document, o: &Object, st: &PageStructure, x: &XrefS
     if !x.display || !has_name(o) {
         return String::new();
     }
+    let external = o.text(crate::xref::EXTERNAL_KEY);
     let group = group(doc, o);
-    let all_others = is_star_source(o) || matches!(o.get(ALL_KEY), Some(Value::Bool(true)));
-    let shown: Vec<&Object> = if all_others {
-        group.iter().filter(|p| p.id != o.id).copied().collect()
+    // PRJ-079: a pair's counterpart may be in the original project; what the points left in
+    // the subproject pair it with instead is not its counterpart.
+    let shown = if external.is_empty() || refers_to_all(o) {
+        referenced(doc, o)
     } else {
-        partners(doc, o)
+        Vec::new()
     };
     let star = group.iter().any(|p| is_star_source(p));
     let with_targets = if star {
@@ -353,7 +355,24 @@ pub fn cross_reference(doc: &Document, o: &Object, st: &PageStructure, x: &XrefS
             r
         })
         .collect();
+    let refs = crate::xref::with_external(refs, external);
     crate::xref::layout(&refs, x.per_line, x.by_column)
+}
+
+/// Whether `o` refers to every other point of its name: a star source, or one asked to.
+fn refers_to_all(o: &Object) -> bool {
+    is_star_source(o) || matches!(o.get(ALL_KEY), Some(Value::Bool(true)))
+}
+
+/// The points `o` refers to, in their order.
+pub fn referenced<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
+    if refers_to_all(o) {
+        let mut all = group(doc, o);
+        all.retain(|p| p.id != o.id);
+        all
+    } else {
+        partners(doc, o)
+    }
 }
 
 /// How a new interruption point is placed.

@@ -15,7 +15,7 @@ use crate::identifier::Block;
 use crate::identifier::Syntax;
 use crate::object::{Document, Object, ObjectId};
 use crate::page::NaturalKey;
-use crate::value::{Lang, Value};
+use crate::value::{Lang, MlText, Value};
 
 /// Object class of a structure identifier.
 pub const CLASS: &str = "structure_identifiers";
@@ -433,6 +433,28 @@ fn replace_ignore_case(text: &str, find: &str, with: &str) -> String {
     out
 }
 
+/// The change giving identifier `o` the structure description `text` in `lang`; none when
+/// it has it.
+fn describe(o: &Object, text: &str, lang: &Lang) -> Option<Change> {
+    let old = o.get(DESCRIPTION_KEY).and_then(Value::as_ml);
+    let mut m = old.cloned().unwrap_or_default();
+    m.set(lang.clone(), text.trim());
+    (old.unwrap_or(&MlText::default()) != &m).then(|| Change::SetProp {
+        id: o.id,
+        key: DESCRIPTION_KEY.into(),
+        slot: 0,
+        value: (!m.is_empty()).then_some(Value::MlText(m)),
+    })
+}
+
+/// The changes giving the stored identifiers of `rows` their structure descriptions, and
+/// nothing else (PRJ-054: what several users may edit at the same time).
+pub fn describe_all(doc: &Document, rows: &[DraftRow], lang: &Lang) -> Vec<Change> {
+    rows.iter()
+        .filter_map(|r| describe(doc.get(r.id?)?, &r.description, lang))
+        .collect()
+}
+
 /// The changes that make the block's table equal to `rows` (PDAT-004 to PDAT-010, PDAT-012):
 /// new rows are created, rows missing from the draft deleted (refused while pages use them),
 /// renamed rows rename the value on every page, rows with equal values merge into the first,
@@ -483,15 +505,6 @@ pub fn apply_draft(
             continue;
         }
         kept.insert(value.clone(), position);
-        let description = |obj: Option<&Object>| {
-            let mut m = obj
-                .and_then(|o| o.get(DESCRIPTION_KEY))
-                .and_then(Value::as_ml)
-                .cloned()
-                .unwrap_or_default();
-            m.set(lang.clone(), r.description.trim());
-            m
-        };
         match r.id.and_then(|id| current.get(&id)) {
             Some(i) => {
                 let id = i.id();
@@ -501,15 +514,7 @@ pub fn apply_draft(
                 if i.position() != position as i64 {
                     changes.push(Change::set(id, POSITION_KEY, Value::Int(position as i64)));
                 }
-                let m = description(Some(i.0));
-                if i.0.get(DESCRIPTION_KEY).and_then(Value::as_ml) != Some(&m) {
-                    changes.push(Change::SetProp {
-                        id,
-                        key: DESCRIPTION_KEY.into(),
-                        slot: 0,
-                        value: (!m.is_empty()).then_some(Value::MlText(m)),
-                    });
-                }
+                changes.extend(describe(i.0, &r.description, lang));
             }
             None => {
                 let mut obj = Object::new(CLASS);
@@ -520,7 +525,8 @@ pub fn apply_draft(
                     .insert_raw(IDENTIFIER_KEY, 0, Value::Text(value.clone()));
                 obj.props
                     .insert_raw(POSITION_KEY, 0, Value::Int(position as i64));
-                let m = description(None);
+                let mut m = MlText::default();
+                m.set(lang.clone(), r.description.trim());
                 if !m.is_empty() {
                     obj.props.insert_raw(DESCRIPTION_KEY, 0, Value::MlText(m));
                 }

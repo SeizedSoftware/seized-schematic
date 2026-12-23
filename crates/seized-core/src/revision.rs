@@ -11,6 +11,8 @@ use crate::object::{Document, Object, ObjectId};
 use crate::props::class;
 use crate::value::{MlText, Value};
 
+pub use crate::revision_marks::*;
+
 /// The project's revision state ([`State`] code).
 pub const STATE_KEY: &str = "revision.state";
 /// The project is write-protected (a completed project, PDAT-051).
@@ -23,6 +25,14 @@ pub const PROJECT_REVISION_USER_KEY: &str = "revision_created_by_change_tracking
 pub const PROJECT_REVISION_DATE_KEY: &str = "revision_date_change_tracking";
 /// Catalogue: the highest revision index of the pages (PDAT-038).
 pub const HIGHEST_INDEX_KEY: &str = "highest_revision_index_change_tracking";
+
+/// The latest revision's name: computed, so formats reach it (PDAT-052: marker texts).
+pub const LATEST_KEY: &str = "revision.latest_name";
+
+/// What a draft page's change was and why, as asked when it was made (PDAT-052); completing
+/// the page takes them over where the dialog leaves them empty.
+pub const DRAFT_DESCRIPTION_KEY: &str = "revision.draft_description";
+pub const DRAFT_REASON_KEY: &str = "revision.draft_reason";
 
 /// Page properties (catalogue): the draft mark, and the revision data of each completion,
 /// one slot per completion (1…): its index, description, reason, user, date and revision.
@@ -100,84 +110,16 @@ pub const MARKER_TEXT_KEY: &str = "revision.marker_text";
 /// session's derived stage can read it; on when a revision is generated.
 pub const DELETION_MARKERS_KEY: &str = "revision.deletion_markers";
 
-/// The template of the automatic marker text (EDT-048, PDAT-052): a project property, so the
-/// session's derived stage can read it; `<revision>` stands for the latest revision's name.
+/// The template of the automatic marker text (EDT-048, PDAT-052): a block format as text,
+/// evaluated on the marked element. A project property, so it goes with the project.
 pub const MARKER_TEMPLATE_KEY: &str = "revision.marker_template";
-/// The pages deleted in the revision project (PDAT-049): one per line, tab-separated: page,
-/// revision, user, date (seconds), index, description, reason.
-pub const DELETED_PAGES_KEY: &str = "revision.deleted_pages";
-
-/// A deleted page as listed (PDAT-049).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct DeletedPage {
-    pub page: String,
-    pub revision: String,
-    pub user: String,
-    pub date: i64,
-    pub index: String,
-    pub description: String,
-    pub reason: String,
-}
-
-/// The project's deleted pages (PDAT-049).
-pub fn deleted_pages(doc: &Document) -> Vec<DeletedPage> {
-    project(doc)
-        .map(|p| {
-            p.text(DELETED_PAGES_KEY)
-                .lines()
-                .map(|l| {
-                    let f: Vec<&str> = l.split('\t').collect();
-                    let at = |k: usize| f.get(k).copied().unwrap_or("").to_string();
-                    DeletedPage {
-                        page: at(0),
-                        revision: at(1),
-                        user: at(2),
-                        date: at(3).parse().unwrap_or(0),
-                        index: at(4),
-                        description: at(5),
-                        reason: at(6),
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The change writing `pages` as the project's deleted pages (PDAT-049: index, description
-/// and reason edited).
-pub fn set_deleted_pages(doc: &Document, pages: &[DeletedPage]) -> Option<Change> {
-    let clean = |t: &str| t.replace(['\t', '\n'], " ");
-    let text = pages
-        .iter()
-        .map(|d| {
-            [
-                clean(&d.page),
-                clean(&d.revision),
-                clean(&d.user),
-                d.date.to_string(),
-                clean(&d.index),
-                clean(&d.description),
-                clean(&d.reason),
-            ]
-            .join("\t")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    project(doc).map(|p| Change::set(p.id, DELETED_PAGES_KEY, Value::Text(text)))
-}
-
-/// A deletion marker (PDAT-049): where a placed object was deleted, with what it was.
-pub const DELETION_CLASS: &str = "deletion_marker";
-pub const DELETED_NAME_KEY: &str = "deletion.name";
-pub const DELETED_CLASS_KEY: &str = "deletion.class";
-pub const DELETED_BY_KEY: &str = "deletion.user";
-pub const DELETED_AT_KEY: &str = "deletion.date";
-
 crate::format::choice_enum!(
     /// What happened to an object since the last completed state (PDAT-047).
     Marker {
         Added = 1 => "Added",
         Changed = 2 => "Changed",
+        /// A text of an updated report the report did not hold before (PDAT-048).
+        NewInReport = 3 => "New in report",
     }
 );
 
@@ -186,6 +128,11 @@ pub const SHOW_MARKERS_SETTING: &str = "user.revision.show_markers";
 pub const ADDED_COLOR_SETTING: &str = "user.revision.added_color";
 pub const CHANGED_COLOR_SETTING: &str = "user.revision.changed_color";
 pub const DELETED_COLOR_SETTING: &str = "user.revision.deleted_color";
+pub const REPORT_COLOR_SETTING: &str = "user.revision.report_color";
+/// User settings (PDAT-048): each changed element of a group has a marker of its own, else
+/// the group has one; and marker texts stand beside the marker, else inside it.
+pub const INDIVIDUAL_SETTING: &str = "user.revision.mark_individually";
+pub const TEXT_OUTSIDE_SETTING: &str = "user.revision.text_outside_marker";
 /// User settings (PDAT-048): markers keep a fixed size instead of adjusting to the object,
 /// and that size (or, adjusting, the minimum size) in mm.
 pub const FIXED_SIZE_SETTING: &str = "user.revision.fixed_size";
@@ -216,6 +163,10 @@ pub const WIDTH_SETTING: &str = "project.revision.index_width";
 pub const FILLER_SETTING: &str = "project.revision.index_filler";
 pub const ALWAYS_COMPLETE_SETTING: &str = "project.revision.always_complete";
 pub const NEVER_COMPLETE_SETTING: &str = "project.revision.never_complete";
+/// Project settings (PDAT-052): every edit that makes a page a draft asks what was changed,
+/// and every edit that marks objects asks for the marker text.
+pub const PROMPT_DESCRIPTION_SETTING: &str = "project.revision.prompt_description";
+pub const PROMPT_TEXT_SETTING: &str = "project.revision.prompt_marker_text";
 /// Project setting (PDAT-039): completing the project writes a PDF of it.
 pub const PDF_ON_COMPLETION_SETTING: &str = "project.revision.pdf_on_completion";
 /// User setting (MAC-025, PDAT-036): pasted pages and inserted page macros keep their
@@ -232,20 +183,30 @@ crate::format::choice_enum!(
 );
 
 /// A stored date: seconds since the epoch.
-fn date_of(v: &Value) -> Option<i64> {
+pub(crate) fn date_of(v: &Value) -> Option<i64> {
     match v {
         Value::DateTime(d) => Some(*d),
         _ => None,
     }
 }
 
-fn project(doc: &Document) -> Option<&Object> {
+pub(crate) fn project(doc: &Document) -> Option<&Object> {
     doc.of_class(class::PROJECT).next()
 }
 
 /// Whether `doc` is a reference project (PDAT-041): it names the project it was made from.
 pub fn is_reference_project(doc: &Document) -> bool {
     project(doc).is_some_and(|p| !p.text(ORIGINAL_KEY).is_empty())
+}
+
+/// Whether deleting `doc` needs the right to delete reference projects (PDAT-041): a
+/// reference project does, unless it was made as a temporary one.
+pub fn is_kept_reference(doc: &Document) -> bool {
+    is_reference_project(doc)
+        && !project(doc)
+            .and_then(|p| p.get(TEMPORARY_REFERENCE_KEY))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
 }
 
 /// The project's state.
@@ -373,7 +334,8 @@ pub fn is_bookkeeping(key: &str) -> bool {
             | MARKER_TEXT_KEY
             | DELETION_MARKERS_KEY
             | MARKER_TEMPLATE_KEY
-            | DELETED_PAGES_KEY
+            | DRAFT_DESCRIPTION_KEY
+            | DRAFT_REASON_KEY
             | REFERENCES_KEY
             | TEMPORARY_REFERENCE_KEY
             | ORIGINAL_KEY
@@ -404,8 +366,10 @@ pub fn mark_drafts(doc: &Document, applied: &[Change], inverse: &[Change]) -> Ve
     if state(doc) != State::Revision {
         return Vec::new();
     }
+    let replaced = crate::revision_marks::replaced(doc, applied, inverse);
     edited_pages(doc, applied, inverse)
         .into_iter()
+        .filter(|p| !replaced.iter().any(|r| r.new.id == *p && r.unchanged()))
         .filter(|p| {
             doc.get(*p)
                 .is_some_and(|o| !matches!(o.get(DRAFT_KEY), Some(Value::Bool(true))))
@@ -495,225 +459,16 @@ pub fn strip_inserted(changes: &mut [Change]) {
     }
 }
 
-/// The marker an object has (PDAT-047).
-pub fn marker(o: &Object) -> Option<Marker> {
-    o.get(MARKER_KEY)
-        .and_then(Value::as_int)
-        .filter(|c| *c != 0)
-        .map(Marker::from_code)
-}
-
-/// Whether `o` is a page element markers apply to (PDAT-047): placed, not a marker itself.
-fn markable(doc: &Document, o: &Object) -> bool {
-    o.class != DELETION_CLASS
-        && crate::graphics::ELEMENT_CLASSES.contains(&o.class.as_str())
-        && o.parent
-            .and_then(|p| doc.get(p))
-            .is_some_and(|p| p.class == class::PAGE)
-}
-
-/// The derived changes of an edit in a revision project (PDAT-047, PDAT-049): page
-/// elements it inserted marked added, those it changed marked changed (an added one stays
-/// added), and for each placed one it deleted a deletion marker at its place, when the
-/// project creates them. `author` and `now` name who deleted and when.
-pub fn mark_changes(
-    doc: &Document,
-    applied: &[Change],
-    inverse: &[Change],
-    author: &str,
-    now: i64,
-) -> Vec<Change> {
-    if state(doc) != State::Revision {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut marked: BTreeSet<ObjectId> = BTreeSet::new();
-    // EDT-048: the automatic marker text from the project's template.
-    let latest = revisions(doc)
-        .last()
-        .map(|r| r.name.clone())
-        .unwrap_or_default();
-    let text = project(doc)
-        .map(|p| p.text(MARKER_TEMPLATE_KEY).replace("<revision>", &latest))
-        .unwrap_or_default();
-    let mut mark = |o: &Object, m: Marker, out: &mut Vec<Change>| {
-        if marked.insert(o.id) && marker(o) != Some(Marker::Added) && marker(o) != Some(m) {
-            out.push(Change::set(o.id, MARKER_KEY, Value::Int(m.code())));
-            if !text.is_empty() && o.text(MARKER_TEXT_KEY) != text {
-                out.push(Change::set(
-                    o.id,
-                    MARKER_TEXT_KEY,
-                    Value::Text(text.clone()),
-                ));
-            }
-        }
-    };
-    let mut gone_pages: Vec<DeletedPage> = Vec::new();
-    let deletions = project(doc)
-        .is_some_and(|p| matches!(p.get(DELETION_MARKERS_KEY), Some(Value::Bool(true))));
-    for c in applied {
-        match c {
-            Change::Insert(o) => {
-                if let Some(o) = doc.get(o.id).filter(|o| markable(doc, o)) {
-                    mark(o, Marker::Added, &mut out);
-                }
-            }
-            Change::SetProp { id, key, .. } if !is_bookkeeping(key) => {
-                if let Some(o) = doc.get(*id).filter(|o| markable(doc, o)) {
-                    mark(o, Marker::Changed, &mut out);
-                }
-            }
-            Change::SetParent { id, .. } => {
-                if let Some(o) = doc.get(*id).filter(|o| markable(doc, o)) {
-                    mark(o, Marker::Changed, &mut out);
-                }
-            }
-            Change::Remove(id) => {
-                let Some(o) = inverse.iter().find_map(|x| match x {
-                    Change::Insert(o) if o.id == *id => Some(o),
-                    _ => None,
-                }) else {
-                    continue;
-                };
-                // PDAT-049: a deleted page is listed.
-                if o.class == class::PAGE {
-                    gone_pages.push(DeletedPage {
-                        // The project's page structure is a setting the commit stage does not
-                        // see: every page block counts, so the name keeps all of its
-                        // identifiers.
-                        page: crate::page::PageRef(o)
-                            .full_name(&crate::page::PageStructure::default()),
-                        revision: latest.clone(),
-                        user: author.to_string(),
-                        date: now,
-                        description: "Page deleted".into(),
-                        ..Default::default()
-                    });
-                    continue;
-                }
-                if !deletions {
-                    continue;
-                }
-                let Some(page) = o
-                    .parent
-                    .filter(|p| doc.get(*p).is_some_and(|p| p.class == class::PAGE))
-                else {
-                    continue;
-                };
-                if o.class == DELETION_CLASS
-                    || !crate::graphics::ELEMENT_CLASSES.contains(&o.class.as_str())
-                {
-                    continue;
-                }
-                let at = crate::graphics::shape_of(o)
-                    .map(|s| s.bounds().min)
-                    .unwrap_or_default();
-                let name = crate::identifier::DEVICE_BLOCKS
-                    .iter()
-                    .map(|b| o.text(b.key()))
-                    .filter(|t| !t.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("");
-                let mut d = Object::new(DELETION_CLASS);
-                d.parent = Some(page);
-                d.props.insert_raw(
-                    crate::graphics::GEOMETRY_KEY,
-                    0,
-                    Value::Shape(seized_geom::Shape::Point { at }),
-                );
-                d.props.insert_raw(DELETED_NAME_KEY, 0, Value::Text(name));
-                d.props
-                    .insert_raw(DELETED_CLASS_KEY, 0, Value::Text(o.class.clone()));
-                d.props
-                    .insert_raw(DELETED_BY_KEY, 0, Value::Text(author.to_string()));
-                d.props.insert_raw(DELETED_AT_KEY, 0, Value::DateTime(now));
-                out.push(Change::Insert(d));
-            }
-            _ => {}
-        }
-    }
-    if !gone_pages.is_empty() {
-        let mut all = deleted_pages(doc);
-        all.extend(gone_pages);
-        out.extend(set_deleted_pages(doc, &all));
-    }
-    out
-}
-
-/// Delete revision markers (PDAT-050) on `pages` (all when none): the objects' markers and
-/// texts cleared, the deletion markers removed.
-pub fn clear_markers(doc: &Document, pages: Option<&[ObjectId]>) -> Vec<Change> {
-    let on = |o: &Object| {
-        o.parent
-            .is_some_and(|p| pages.is_none_or(|ps| ps.contains(&p)))
-    };
-    let mut out = Vec::new();
-    for o in doc.iter().filter(|o| on(o)) {
-        if o.class == DELETION_CLASS {
-            out.push(Change::Remove(o.id));
-        } else {
-            unmark(o, &mut out);
-        }
-    }
-    out
-}
-
-/// Delete the revision markers of `objects` (MAC-030: of a project option's or section's
-/// objects).
-pub fn clear_object_markers(doc: &Document, objects: &[ObjectId]) -> Vec<Change> {
-    let mut out = Vec::new();
-    for o in objects.iter().filter_map(|id| doc.get(*id)) {
-        unmark(o, &mut out);
-    }
-    out
-}
-
-/// Give `objects` revision marker `m` with note `text` (CON-051, CAB-075: Edit revision
-/// marker), or delete theirs without one.
-pub fn set_object_markers(
-    doc: &Document,
-    objects: &[ObjectId],
-    m: Option<Marker>,
-    text: &str,
-) -> Vec<Change> {
-    let Some(m) = m else {
-        return clear_object_markers(doc, objects);
-    };
-    let text = text.trim();
-    objects
-        .iter()
-        .filter(|id| doc.get(**id).is_some())
-        .flat_map(|id| {
-            [
-                Change::set(*id, MARKER_KEY, Value::Int(m.code())),
-                Change::SetProp {
-                    id: *id,
-                    key: MARKER_TEXT_KEY.into(),
-                    slot: 0,
-                    value: (!text.is_empty()).then(|| Value::Text(text.into())),
-                },
-            ]
-        })
-        .collect()
-}
-
-fn unmark(o: &Object, out: &mut Vec<Change>) {
-    for key in [MARKER_KEY, MARKER_TEXT_KEY] {
-        if o.get(key).is_some() {
-            out.push(Change::SetProp {
-                id: o.id,
-                key: key.into(),
-                slot: 0,
-                value: None,
-            });
-        }
-    }
-}
-
 /// Delete revision data (PDAT-050) of `pages`: their completions erased and their draft
 /// marks cleared.
 pub fn clear_data(doc: &Document, pages: &[ObjectId]) -> Vec<Change> {
     let mut out = Vec::new();
+    let clear = |id: ObjectId, key: &str| Change::SetProp {
+        id,
+        key: key.into(),
+        slot: 0,
+        value: None,
+    };
     for p in pages.iter().filter_map(|p| doc.get(*p)) {
         for slot in completions(p) {
             for key in [
@@ -734,6 +489,11 @@ pub fn clear_data(doc: &Document, pages: &[ObjectId]) -> Vec<Change> {
         }
         if p.get(DRAFT_KEY).is_some() {
             out.push(Change::set(p.id, DRAFT_KEY, Value::Bool(false)));
+        }
+        for key in [DRAFT_DESCRIPTION_KEY, DRAFT_REASON_KEY] {
+            if p.get(key).is_some() {
+                out.push(clear(p.id, key));
+            }
         }
     }
     out
@@ -816,11 +576,21 @@ pub fn complete_pages(
         };
         out.push(Change::set(*p, DRAFT_KEY, Value::Bool(false)));
         out.push(at(INDEX_KEY, Some(Value::Text(data.index.clone()))));
-        for (k, v) in [
-            (DESCRIPTION_KEY, &data.description),
-            (REASON_KEY, &data.reason),
+        for (k, v, draft) in [
+            (DESCRIPTION_KEY, &data.description, DRAFT_DESCRIPTION_KEY),
+            (REASON_KEY, &data.reason, DRAFT_REASON_KEY),
         ] {
-            out.push(at(k, (!v.is_empty()).then(|| Value::MlText(v.clone()))));
+            let asked = page.get(draft).and_then(Value::as_ml);
+            let v = if v.is_empty() { asked } else { Some(v) };
+            out.push(at(k, v.map(|v| Value::MlText(v.clone()))));
+            if asked.is_some() {
+                out.push(Change::SetProp {
+                    id: *p,
+                    key: draft.into(),
+                    slot: 0,
+                    value: None,
+                });
+            }
         }
         out.push(at(USER_KEY, Some(Value::Text(data.user.clone()))));
         out.push(at(DATE_KEY, Some(Value::DateTime(data.date))));
@@ -1276,12 +1046,12 @@ pub fn indices(doc: &Document) -> Vec<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command::Session;
     use crate::props::PropertyRegistry;
 
-    fn project() -> (Session, ObjectId, ObjectId) {
+    pub(crate) fn project() -> (Session, ObjectId, ObjectId) {
         let mut s = Session::new(Document::new(), PropertyRegistry::standard());
         let root = Object::new(class::PROJECT);
         let r = root.id;
@@ -1472,124 +1242,6 @@ mod tests {
         let c = edit_revision(&s.doc, revisions(&s.doc)[0].id, "Base", &MlText::default()).unwrap();
         s.commit_system("rename", c).unwrap();
         assert_eq!(pages_of(&s.doc, "Base").len(), 2);
-    }
-
-    #[test]
-    fn edits_leave_revision_markers_and_deletions_a_deletion_marker() {
-        // PDAT-047: an inserted element is marked added (and stays so when changed), an
-        // older one changed; PDAT-049 AC: deleting a function in a revision project leaves a
-        // marker with its tag and user; PDAT-050: deleting the markers clears them.
-        let (mut s, root, page) = project();
-        s.author = "alice".into();
-        let mut old = Object::new(crate::function::CLASS);
-        old.parent = Some(page);
-        old.props.insert_raw(
-            crate::graphics::GEOMETRY_KEY,
-            0,
-            Value::Shape(seized_geom::Shape::Point {
-                at: seized_geom::Point::new(10.0, 20.0),
-            }),
-        );
-        old.props.insert_raw(
-            crate::identifier::Block::Device.key(),
-            0,
-            Value::Text("K1".into()),
-        );
-        let old_id = old.id;
-        s.commit("old", vec![Change::Insert(old)]).unwrap();
-        let (_, c) = generate(&s.doc, root, "R1", &MlText::default(), "me", 1).unwrap();
-        s.commit_system("rev", c).unwrap();
-        assert!(
-            marker(s.doc.get(old_id).unwrap()).is_none(),
-            "before the revision: none"
-        );
-        let mut new = Object::new(crate::function::CLASS);
-        new.parent = Some(page);
-        let new_id = new.id;
-        s.commit("new", vec![Change::Insert(new)]).unwrap();
-        let text = |t: &str| Value::MlText(MlText::single(crate::value::Lang::new("en"), t));
-        s.commit(
-            "edit",
-            vec![
-                Change::set(new_id, crate::function::FUNCTION_TEXT_KEY, text("a")),
-                Change::set(old_id, crate::function::FUNCTION_TEXT_KEY, text("b")),
-            ],
-        )
-        .unwrap();
-        assert_eq!(marker(s.doc.get(new_id).unwrap()), Some(Marker::Added));
-        assert_eq!(marker(s.doc.get(old_id).unwrap()), Some(Marker::Changed));
-        s.commit("delete", vec![Change::Remove(old_id)]).unwrap();
-        let d = s
-            .doc
-            .of_class(DELETION_CLASS)
-            .next()
-            .expect("a deletion marker");
-        assert_eq!(d.parent, Some(page));
-        assert_eq!(d.text(DELETED_NAME_KEY), "K1");
-        assert_eq!(d.text(DELETED_BY_KEY), "alice");
-        assert_eq!(
-            crate::graphics::shape_of(d).map(|sh| sh.bounds().min),
-            Some(seized_geom::Point::new(10.0, 20.0))
-        );
-        let c = clear_markers(&s.doc, None);
-        s.commit_system("clear", c).unwrap();
-        assert!(s.doc.of_class(DELETION_CLASS).next().is_none());
-        assert!(marker(s.doc.get(new_id).unwrap()).is_none());
-    }
-
-    #[test]
-    fn markers_take_the_template_text_and_deleted_pages_are_listed() {
-        // EDT-048, PDAT-052: the marker text comes from the project's template; PDAT-049: a
-        // page deleted in a revision project is listed with its revision, user and date,
-        // and the list's index, description and reason are edited.
-        let (mut s, root, page) = project();
-        s.author = "bob".into();
-        let (_, c) = generate(&s.doc, root, "R1", &MlText::default(), "me", 1).unwrap();
-        s.commit_system("rev", c).unwrap();
-        s.commit_system(
-            "template",
-            vec![Change::set(
-                root,
-                MARKER_TEMPLATE_KEY,
-                Value::Text("Changed in <revision>".into()),
-            )],
-        )
-        .unwrap();
-        let mut f = Object::new(crate::function::CLASS);
-        f.parent = Some(page);
-        let fid = f.id;
-        s.commit("new", vec![Change::Insert(f)]).unwrap();
-        assert_eq!(
-            s.doc.get(fid).unwrap().text(MARKER_TEXT_KEY),
-            "Changed in R1"
-        );
-        let mut gone = Object::new(class::PAGE);
-        gone.parent = Some(root);
-        gone.props
-            .insert_raw("page_name", 0, Value::Text("9".into()));
-        gone.props.insert_raw(
-            crate::identifier::Block::FunctionDesignation.key(),
-            0,
-            Value::Text("A1".into()),
-        );
-        let gid = gone.id;
-        s.commit("page", vec![Change::Insert(gone)]).unwrap();
-        assert!(deleted_pages(&s.doc).is_empty());
-        s.commit("delete", vec![Change::Remove(gid)]).unwrap();
-        let mut list = deleted_pages(&s.doc);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].page, "=A1/9", "the full name");
-        assert_eq!(list[0].revision, "R1");
-        assert_eq!(list[0].user, "bob");
-        assert!(list[0].date > 0);
-        list[0].index = "B".into();
-        list[0].reason = "obsolete\tpage".into();
-        let c: Vec<_> = set_deleted_pages(&s.doc, &list).into_iter().collect();
-        s.commit_system("edit", c).unwrap();
-        let back = deleted_pages(&s.doc);
-        assert_eq!(back[0].index, "B");
-        assert_eq!(back[0].reason, "obsolete page", "separators are cleaned");
-        assert_eq!(back[0].page, "=A1/9");
     }
 
     #[test]

@@ -738,6 +738,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     } else {
         project_name(p)
     };
+    let title = state.section_title(title);
     // UI-046: an additional navigator shows the open projects of its group only.
     if let Some(g) = state.nav_group
         && state

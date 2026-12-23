@@ -375,6 +375,7 @@ impl TopologyEdit {
                 Box::new(FilterDialog {
                     target: FilterTarget::Functions,
                     scheme: String::new(),
+                    activate: false,
                     filter: ts::filter_of(o),
                     name: String::new(),
                     message: None,
@@ -759,39 +760,42 @@ pub fn pattern_tab(
     let local = p.local;
     let columns = Column::of(&p.columns);
     let mut remove = None;
-    egui::ScrollArea::both().max_height(320.0).show(ui, |ui| {
-        egui::Grid::new("component_pattern")
-            .striped(true)
-            .show(ui, |ui| {
-                for h in ["Row", "Status"] {
-                    ui.strong(i.tr(h));
-                }
-                let titles: Vec<egui::Id> = columns
-                    .iter()
-                    .map(|(_, title)| ui.strong(i.tr(title)).id)
-                    .collect();
-                ui.end_row();
-                for (k, (row, status)) in p.rows.iter_mut().enumerate() {
-                    ui.label((k + 1).to_string());
-                    ui.label(i.tr(match status {
-                        Status::Unchanged => "As the part",
-                        Status::PartOnly => "On the part only",
-                        Status::FunctionOnly => "On the function only",
-                    }));
-                    for ((column, _), title) in columns.iter().zip(&titles) {
-                        let on = *status != Status::PartOnly && (local || column.identifies());
-                        ui.add_enabled_ui(on, |ui| column.ui(ui, i, row, *title));
+    egui::ScrollArea::both()
+        .vscroll(crate::multi_user_ui::scrolls(ui))
+        .max_height(320.0)
+        .show(ui, |ui| {
+            egui::Grid::new("component_pattern")
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in ["Row", "Status"] {
+                        ui.strong(i.tr(h));
                     }
-                    if ui
-                        .add_enabled(local, egui::Button::new(i.tr("Remove")))
-                        .clicked()
-                    {
-                        remove = Some(k);
-                    }
+                    let titles: Vec<egui::Id> = columns
+                        .iter()
+                        .map(|(_, title)| ui.strong(i.tr(title)).id)
+                        .collect();
                     ui.end_row();
-                }
-            });
-    });
+                    for (k, (row, status)) in p.rows.iter_mut().enumerate() {
+                        ui.label((k + 1).to_string());
+                        ui.label(i.tr(match status {
+                            Status::Unchanged => "As the part",
+                            Status::PartOnly => "On the part only",
+                            Status::FunctionOnly => "On the function only",
+                        }));
+                        for ((column, _), title) in columns.iter().zip(&titles) {
+                            let on = *status != Status::PartOnly && (local || column.identifies());
+                            ui.add_enabled_ui(on, |ui| column.ui(ui, i, row, *title));
+                        }
+                        if ui
+                            .add_enabled(local, egui::Button::new(i.tr("Remove")))
+                            .clicked()
+                        {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
     if let Some(k) = remove {
         p.rows.remove(k);
     }

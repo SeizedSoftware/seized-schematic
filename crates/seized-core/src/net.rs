@@ -738,10 +738,11 @@ pub fn invalid(doc: &Document, ndp: &Object) -> Vec<u32> {
 }
 
 /// The changes removing what [`invalid`] lists (CON-046: on project compression): a chain is
-/// cut at its invalid points, and data and target orders naming one go. Also how many IDs.
-pub fn remove_invalid(doc: &Document) -> (Vec<Change>, usize) {
+/// cut at its invalid points, and data and target orders naming one go. Of the
+/// definition points `which` takes; also how many IDs.
+pub fn remove_invalid(doc: &Document, which: impl Fn(&Object) -> bool) -> (Vec<Change>, usize) {
     let (mut out, mut n) = (Vec::new(), 0);
-    for o in doc.of_class(CLASS) {
+    for o in doc.of_class(CLASS).filter(|o| which(o)) {
         let gone = invalid(doc, o);
         if gone.is_empty() {
             continue;
@@ -1010,7 +1011,7 @@ pub(crate) mod tests {
         s.commit_system("update", changes).unwrap();
     }
 
-    fn top_line_middle(s: &Session, page: ObjectId) -> Point {
+    pub(crate) fn top_line_middle(s: &Session, page: ObjectId) -> Point {
         let (a, b) = connection::page_lines(&s.doc, page)
             .into_iter()
             .max_by(|x, y| x.0.y.max(x.1.y).total_cmp(&y.0.y.max(y.1.y)))
@@ -1308,7 +1309,7 @@ pub(crate) mod tests {
         n.set(Change::Insert(new));
         assert_eq!(n.wired(), [(0, 1, true), (1, 2, true)]);
         n.set(Change::Remove(n.coils[1]));
-        let (changes, gone) = remove_invalid(&n.s.doc);
+        let (changes, gone) = remove_invalid(&n.s.doc, |_| true);
         assert_eq!(gone, 1);
         n.s.commit("compress", changes).unwrap();
         assert!(chains(n.s.doc.get(ndp).unwrap()).is_empty());

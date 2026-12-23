@@ -182,7 +182,9 @@ impl FormatEditor {
 
 /// Whether property `key` holds a block format: an object's own or the project's.
 pub fn is_format_key(key: &str) -> bool {
-    key == seized_core::block_format::FORMAT_KEY || key.starts_with("block_property_format_")
+    key == seized_core::block_format::FORMAT_KEY
+        || key.starts_with("block_property_format_")
+        || key == seized_core::revision::MARKER_TEMPLATE_KEY
 }
 
 /// The class a format in property `key` of a `owner` object formats.

@@ -59,7 +59,7 @@ Das Programm fragt auch, wenn das Projekt in einem Ordner liegt, den ein Synchro
 {cmd:app.backstage} öffnet die Seite **Informationen**.
 
 * **Eigenschaften** bearbeitet die Daten des Projekts, etwa Auftragsnummer und Kunde. **Neu…** fügt eine Eigenschaft hinzu. **Umbenennen** benennt das Projekt mit seinen Dateien um.
-* Die Einstellungen der Struktur dort legen fest, welche Kennzeichen Seiten und Betriebsmittel benennen und welche Vorzeichen und Trennzeichen gelten.
+* Die Einstellungen der Struktur dort legen fest, welche Kennzeichen Seiten und Betriebsmittel benennen und welche Vorzeichen und Trennzeichen gelten. Auch die Projektverwaltung ändert sie, auf ihrer Registerkarte **Struktur**.
 * **Statistik** zählt die Seiten nach Seitentyp und zeigt, wer das Projekt geöffnet hat.
 
 {cmd:project.read_customer_data} übernimmt eine Adresse aus der Artikeldatenbank.
@@ -115,12 +115,23 @@ Geben Sie ein Kennzeichen ein, das es noch nicht gibt, etwa im Dialog einer Seit
 
 **Aus der Projektverwaltung entfernen** nimmt ein Projekt nur aus der Liste.
 
+<a id="management-database"></a>
+### Die Projektverwaltung auf einem Server teilen
+
+Die Liste der Projekte liegt in einer Datei oder in einer Datenbank auf einem SQL Server, die mehrere Personen gemeinsam benutzen. {cmd:project.management_database} legt das fest.
+
+1. Wählen Sie **SQL Server** und geben Sie Server, Datenbank und Anmeldung an.
+2. **Neu** legt die Datenbank an und benutzt sie von da an. Hat das schon jemand getan, probiert **Verbindung testen** sie aus, und **OK** benutzt sie.
+3. **Zuletzt verwendet** bietet die letzten fünfzehn Datenbanken an. Passwörter werden nicht gespeichert: Geben Sie Ihres nach jedem Start einmal ein.
+
+Die Projekte selbst bleiben in ihren Ordnern. Alle müssen diese Ordner unter demselben Pfad erreichen, etwa über dasselbe Netzlaufwerk.
+
 <a id="synchronize"></a>
 ### Ein Projekt in Ordnung halten
 
 * {cmd:project.sync_data} übernimmt Einstellungen und [Schemata](glossary.md#scheme) aus einem anderen Projekt.
-* {cmd:tools.compress} entfernt Daten, die das Projekt nicht mehr braucht, etwa nicht platzierte Objekte oder unbenutzte Stammdaten, so weit das gewählte Schema es vorsieht.
-* {cmd:tools.clean_up} berichtigt Klemmen- und Steckerdaten nach einem Schema.
+* {cmd:tools.compress} entfernt Daten, die das Projekt nicht mehr braucht, etwa nicht platzierte Objekte, unbenutzte Stammdaten, Verlegeverbindungen ohne Draht oder die Ergebnisse eines Vergleichs, so weit das gewählte Schema es vorsieht. Ein **Filter** beschränkt das auf einen Teil des Projekts. Die Systemmeldungen nennen, was entfernt wurde.
+* {cmd:tools.clean_up} berichtigt Klemmen, Stecker, Verbindungen und SPS-Daten nach einem Schema. Es schreibt zum Beispiel Anschlussbezeichnungen aus der SPS-Übersicht in die Schaltplanseiten zurück.
 * {cmd:project.reorganize} verkleinert die Datenbank des Projekts, nachdem viel gelöscht wurde.
 
 <a id="revise"></a>
@@ -133,10 +144,18 @@ Geben Sie ein Kennzeichen ein, das es noch nicht gibt, etwa im Dialog einer Seit
 
 {cmd:data.revision_edit} listet die Revisionen mit ihren Seiten auf, führt sie zusammen und löscht die letzte. {cmd:data.revision_deleted_pages} zeigt, was inzwischen gelöscht wurde. {cmd:data.revision_delete_markers} entfernt die Markierungen von ausgewählten Seiten oder dem Projekt. Im Topologie- und im Kabelbaum-Navigator ändert **Revisionsmarkierung bearbeiten…** die Markierung der ausgewählten Einträge.
 
+Wie genau Änderungen verfolgt werden, legen die Projekteinstellungen fest:
+
+* **Beschreibung der Seitenänderung immer abfragen** und **Markierungstext immer abfragen** öffnen nach einer Bearbeitung den Dialog **Änderung beschreiben**. Brechen Sie ihn ab, bleibt der automatische Text.
+* **Geänderte Elemente in Gruppen einzeln markieren** umgibt jedes Element mit einer Wolke; sonst hat die Gruppe eine.
+* Texte, die eine Auswertung vorher nicht enthielt, haben eine eigene Farbe.
+
+Eine Löschmarkierung zeigt, wo etwas gelöscht wurde und von wem. Löschen Sie die Markierung, kommt sie wieder; {cmd:data.revision_delete_permanently} entfernt sie endgültig. Eine Revisionsübersicht führt gelöschte Seiten auf, wenn in ihrem Formular **Gelöschte Seiten ausgeben** eingeschaltet ist.
+
 <a id="compare"></a>
 ### Ein Projekt mit einem früheren Stand vergleichen
 
-1. {cmd:data.reference_generate} erstellt die schreibgeschützte Kopie. Tun Sie das, wenn Sie ein Projekt übergeben.
+1. {cmd:data.reference_generate} erstellt die schreibgeschützte Kopie. Tun Sie das, wenn Sie ein Projekt übergeben. Eine temporäre darf jeder löschen; für die anderen braucht es das Recht, Referenzprojekte zu löschen.
 2. Wählen Sie später {cmd:data.compare_projects}, das Referenzprojekt und was verglichen wird.
 3. Die Ergebnisse nennen zu jeder Abweichung den alten und den neuen Wert. **Gehe zu (Grafik)** zeigt das Objekt auf seiner Seite. **Auf alten Wert zurücksetzen** nimmt eine Änderung zurück.
 4. {cmd:data.revision_add_markers} markiert die Abweichungen auf den Seiten.
@@ -151,7 +170,7 @@ Geben Sie ein Kennzeichen ein, das es noch nicht gibt, etwa im Dialog einer Seit
 
 * Wählen Sie Objekte aus und dann {cmd:edit.protection}. **Änderungsschutz** verbietet, sie zu ändern und zu löschen. **Geräteschutz** bewahrt ihr [Betriebsmittelkennzeichen](glossary.md#device-tag) vor einer neuen Nummerierung.
 * {cmd:edit.device_protection_on} und {cmd:edit.device_protection_off} tun Letzteres direkt.
-* Das Konfliktfenster erscheint, wenn Sie etwas bearbeiten, das gerade jemand anders bearbeitet. Es nennt die Person, mit Telefon und E-Mail, falls eingetragen. Schließen Sie es; die Daten bleiben lesbar.
+* Das Konfliktfenster erscheint, wenn Sie etwas bearbeiten, das gerade jemand anders bearbeitet. Es nennt die Person, mit Telefon und E-Mail, falls eingetragen. Wählen Sie sie aus und dann **E-Mail-Nachricht senden**, um ihnen zu schreiben. Schließen Sie das Fenster, bleiben die Daten lesbar: Eigenschaften öffnen sich grau, bis die andere Person fertig ist.
 
 <a id="rights"></a>
 ### Benutzer und Rechte einrichten
@@ -161,14 +180,24 @@ Geben Sie ein Kennzeichen ein, das es noch nicht gibt, etwa im Dialog einer Seit
 <a id="sections"></a>
 ### Ein Projekt unter Bearbeitern aufteilen
 
-* {cmd:project.working_sections}: Ein Arbeitsbereich im Projekt ist ein Teil, den ein Seitenfilter beschreibt. Aktivieren Sie Ihren, und Sie ändern nur diesen Teil. {cmd:project.working_sections_admin} legt die Teile für alle fest.
-* {cmd:project.subprojects} lagert einen Teil als eigenes Projekt aus, etwa für einen Zulieferer. Im Hauptprojekt ist er gesperrt, bis **Zurückspeichern** ihn zurückholt.
+* {cmd:project.working_sections}: Ein Arbeitsbereich im Projekt ist ein Teil, den ein Seitenfilter beschreibt, mit seinen Seiten, Bauräumen und Segmenten der Vorplanung. Aktivieren Sie Ihren, und Sie ändern nur diesen Teil; auch Nummerierung, Auswertungen und das Aktualisieren der Verbindungen halten sich daran. Navigatoren zeigen % vor dem Projektnamen. **Vorübergehend im gesamten Projekt arbeiten** hebt die Grenze auf, bis Sie es ausschalten.
+* {cmd:project.working_sections_admin} legt die Teile für alle fest. Die Schaltfläche in der Spalte der Bearbeiter öffnet **Bearbeiter auswählen** mit den Benutzern der Rechteverwaltung.
+* {cmd:project.subprojects} lagert einen Teil als eigenes Projekt aus, etwa für einen Zulieferer. Im Hauptprojekt ist er gesperrt, bis **Zurückspeichern** ihn zurückholt. Mit **Nur erweitern** lässt sich das Teilprojekt ergänzen, aber nichts darin ändern. Verweise auf den Rest des Projekts bleiben als Text erhalten.
+* **Zurückspeichern** fragt nach, wenn das Hauptprojekt inzwischen geändert wurde oder das Teilprojekt mehr enthält als seinen Teil. Die Meldungen nennen jedes Objekt. Benennen, verschieben oder löschen Sie bis dahin keines der beiden Projekte: Das Programm warnt davor, weil sie einander sonst verlieren.
 
 <a id="exchange"></a>
 ### Projektdaten mit anderen Programmen austauschen
 
 * {cmd:project.export_xml} schreibt das ganze Projekt in eine Austauschdatei, {cmd:project.import_xml} macht daraus ein Projekt.
-* {cmd:data.external_edit} schreibt Seiten, Funktionen, Verbindungen oder Artikel in eine Tabelle, die Sie in einer Tabellenkalkulation bearbeiten. Das Schema bestimmt Dateityp und Spalten und welche Spalten geändert werden dürfen. {cmd:data.external_import} liest die Datei zurück und ändert nur, was dort geändert wurde.
+* {cmd:data.external_edit} schreibt eine Art von Objekten in eine Tabelle, die Sie in einer Tabellenkalkulation bearbeiten: Seiten, Funktionen, Kabel, Verbindungen, Texte, Artikel, Adressen und andere. Das Schema bestimmt Dateityp und Spalten. **Alle Projektsprachen** gibt jeder Sprache eine Spalte. {cmd:data.external_import} liest die Datei zurück und ändert nur, was dort geändert wurde.
+
+So legen Sie in der Tabelle neue Seiten, Funktionen oder Artikel an:
+
+1. Kopieren Sie eine Zeile und setzen Sie die Nummer hinter dem `/` in der ersten Spalte auf `0`, zum Beispiel `17/0`.
+2. Ändern Sie, was das Objekt benennt: den vollständigen Seitennamen, das Betriebsmittelkennzeichen oder die Artikelnummer.
+3. Erweitern Sie den benannten Bereich `ImportRange` im Namens-Manager der Tabellenkalkulation auf die neuen Zeilen. Zeilen außerhalb werden nicht gelesen.
+
+Funktionsschablonen, Zubehör und andere Unterobjekte eines Artikels haben Zeilen unter ihrem Artikel, mit dem Schlüssel in der zweiten Spalte. Eine Vorlagenmappe formatiert die Ausgabe: ihre Zelle `#H#` die Überschriften, `###` die Daten. Auf einem zweiten Blatt formatieren die Zellen `#ID#`, `#RO#` und `#RW#` die Schlüssel, die Spalten zur Information und die änderbaren.
 
 ## Referenz
 

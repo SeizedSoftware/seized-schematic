@@ -468,6 +468,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
     let (mut ok, mut apply, mut cancel) = (false, false, false);
     let mut ask = None;
+    crate::multi_user_ui::set_held_by(ctx, state.dialog_held_by());
     egui::Window::new(i.tr("Net definition point"))
         .default_width(620.0)
         .show(ctx, |ui| {
@@ -476,24 +477,32 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 ui.selectable_value(&mut d.connections_tab, true, i.tr("Net connections"));
             });
             ui.separator();
-            egui::ScrollArea::vertical()
-                .max_height(460.0)
-                .show(ui, |ui| {
-                    if d.connections_tab {
-                        ask = connections_tab(state, ui, &i, &mut d);
-                    } else {
-                        definition_tab(state, ui, &i, &mut d);
-                    }
-                });
+            crate::multi_user_ui::fields(ui, &i, |ui| {
+                egui::ScrollArea::vertical()
+                    .vscroll(crate::multi_user_ui::scrolls(ui))
+                    .max_height(460.0)
+                    .show(ui, |ui| {
+                        if d.connections_tab {
+                            ask = connections_tab(state, ui, &i, &mut d);
+                        } else {
+                            definition_tab(state, ui, &i, &mut d);
+                        }
+                    });
+            });
             if let Some(e) = &d.error {
                 ui.colored_label(ui.visuals().error_fg_color, i.tr(e));
             }
             ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
-                apply = ui.button(i.tr("Apply")).clicked();
+                let may = !crate::multi_user_ui::view_only(ui.ctx());
+                ok = ui.add_enabled(may, egui::Button::new(i.tr("OK"))).clicked();
+                apply = ui
+                    .add_enabled(may, egui::Button::new(i.tr("Apply")))
+                    .clicked();
                 cancel = ui.button(i.tr("Cancel")).clicked();
             });
         });
+    crate::multi_user_ui::set_held_by(ctx, None);
+    state.dialog_refresh |= crate::multi_user_ui::refresh_pressed(ctx);
     if cancel {
         return;
     }

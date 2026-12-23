@@ -35,6 +35,10 @@ pub struct PdfScheme {
     pub use_margins: bool,
     /// PDF/A-1b (PAGE-047).
     pub pdfa: bool,
+    /// The file cannot be changed (PAGE-047); not with PDF/A, which allows no encryption.
+    pub read_only: bool,
+    /// Laid out for quick web display (PAGE-047).
+    pub quick_web: bool,
     /// Bookmarks by page type rather than by structure identifier.
     pub outline_by_type: bool,
     /// Copy documents linked from outside the project next to the PDF.
@@ -83,6 +87,8 @@ impl Default for PdfScheme {
             invert_white: false,
             use_margins: false,
             pdfa: false,
+            read_only: false,
+            quick_web: false,
             outline_by_type: false,
             copy_linked: false,
             per_page: false,
@@ -116,6 +122,8 @@ impl PdfScheme {
             ("invert_white".into(), Value::Bool(self.invert_white)),
             ("use_margins".into(), Value::Bool(self.use_margins)),
             ("pdfa".into(), Value::Bool(self.pdfa)),
+            ("read_only".into(), Value::Bool(self.read_only)),
+            ("quick_web".into(), Value::Bool(self.quick_web)),
             ("outline_by_type".into(), Value::Bool(self.outline_by_type)),
             ("copy_linked".into(), Value::Bool(self.copy_linked)),
             ("per_page".into(), Value::Bool(self.per_page)),
@@ -156,6 +164,8 @@ impl PdfScheme {
             invert_white: flag("invert_white"),
             use_margins: flag("use_margins"),
             pdfa: flag("pdfa"),
+            read_only: flag("read_only"),
+            quick_web: flag("quick_web"),
             outline_by_type: flag("outline_by_type"),
             copy_linked: flag("copy_linked"),
             per_page: flag("per_page"),
@@ -445,6 +455,8 @@ impl AppState {
             },
             margins: d.values.use_margins.then_some(d.margins),
             pdfa: d.values.pdfa,
+            read_only: d.values.read_only,
+            quick_web: d.values.quick_web,
             draw: self.draw_options(),
             created: self.env.now(),
             jump_zoom_mm: d.values.use_zoom.then_some(d.values.zoom_mm),
@@ -702,7 +714,23 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
                 ui.weak(i.tr("In order; the first names the bookmarks too"));
                 crate::pdf_device_ui::languages_list(state, ui, i, &mut d.values.languages);
             });
-        ui.checkbox(&mut d.values.pdfa, i.tr("Archiving format PDF/A-1b"));
+        if ui
+            .checkbox(&mut d.values.pdfa, i.tr("Archiving format PDF/A-1b"))
+            .changed()
+            && d.values.pdfa
+        {
+            d.values.read_only = false;
+        }
+        ui.add_enabled(
+            !d.values.pdfa,
+            egui::Checkbox::new(&mut d.values.read_only, i.tr("Read-only")),
+        )
+        .on_disabled_hover_text(i.tr("PDF/A allows no protection against changes"))
+        .on_hover_text(i.tr("The PDF can be read and printed, not changed"));
+        ui.checkbox(
+            &mut d.values.quick_web,
+            i.tr("Optimise for quick web display"),
+        );
         ui.checkbox(
             &mut d.values.simplified_jumps,
             i.tr("Simplified jump function"),
