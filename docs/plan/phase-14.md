@@ -130,7 +130,9 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
    screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
-   more. macOS runs on `main` after the merge.
+   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green on a commit that holds the
+   newest `main`; do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower number
+   goes first. Edit KNOWN-GAPS last, just before the pull request is made ready: most conflicts are there.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
