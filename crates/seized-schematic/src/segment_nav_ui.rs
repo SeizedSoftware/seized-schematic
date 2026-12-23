@@ -15,7 +15,7 @@ use seized_core::segment_graphics as graphics;
 use seized_core::segment_tree as tree;
 use seized_core::segments::{self as sg, Basic, Definition};
 use seized_core::value::Value;
-use seized_core::{function, function_template, pct, piping, planning as pl};
+use seized_core::{function, function_template as ft, pct, piping, planning as pl};
 
 use seized_store::preplanning_macro::SaveError;
 
@@ -500,7 +500,7 @@ fn segment_behind(doc: &Document, o: &Object) -> Option<ObjectId> {
     match o.class.as_str() {
         sg::CLASS => Some(o.id),
         sg::LINK_CLASS => sg::link_target(o),
-        pl::PLC_CLASS | function_template::CLASS => o
+        pl::PLC_CLASS | ft::CLASS => o
             .parent
             .filter(|p| doc.get(*p).is_some_and(|p| p.class == sg::CLASS)),
         _ => pl::linked_segment(o).filter(|s| doc.get(*s).is_some()),
@@ -675,15 +675,20 @@ impl<'a> Builder<'a> {
                     .copied()
                     .collect::<Vec<_>>()
                     .join("  ");
+                let text = if text.is_empty() {
+                    self.state.i18n.tr("PLC address").to_string()
+                } else {
+                    text
+                };
                 children.push(self.leaf(r.id, Kind::Plc, text));
             }
         }
         if self.shown.templates {
             for (t, _) in pl::templates(self.doc, o) {
-                let key = function::Function(t).definition_key().to_string();
-                let name = seized_core::function_definitions::library()
-                    .get(&key)
-                    .map_or(key.clone(), |d| self.state.i18n.tr(d.name()).to_string());
+                let name = template_definition(t).map_or_else(
+                    || t.text(ft::DEFINITION_KEY).to_string(),
+                    |d| self.state.i18n.tr(d.name()).to_string(),
+                );
                 children.push(self.leaf(t.id, Kind::Template(o.id), name));
             }
         }
@@ -824,7 +829,7 @@ fn icons(ui: &mut egui::Ui, i: &I18n, doc: &Document, n: &Node) {
         Kind::Link => show(icon::SEGMENT_LINK, "Link"),
         Kind::AutomaticLink => show(icon::SEGMENT_LINK, "Connection planning object"),
         Kind::Plc => show(icon::SEGMENT_PLC_ADDRESS, "PLC address"),
-        Kind::Template(_) if function::Function(o).is_main() => {
+        Kind::Template(_) if template_definition(o).is_some_and(|d| d.main) => {
             show(icon::TEMPLATE_MAIN, "Function template (main function)");
         }
         Kind::Template(_) => show(
@@ -902,7 +907,7 @@ fn items_of(doc: &Document, ids: &[ObjectId], owner: Option<ObjectId>) -> Vec<It
             match o.class.as_str() {
                 sg::CLASS => Some(Item::segment(o.id)),
                 sg::LINK_CLASS => sg::link_target(o).map(Item::segment),
-                pl::PLC_CLASS | function_template::CLASS => Some(Item {
+                pl::PLC_CLASS | ft::CLASS => Some(Item {
                     segment: segment_behind(doc, o).or(owner)?,
                     part: Some(o.id),
                 }),
@@ -1676,6 +1681,13 @@ const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
     ],
 };
 
+/// The function definition template `t` stands for.
+fn template_definition(
+    t: &Object,
+) -> Option<&'static seized_core::function_definitions::Definition> {
+    seized_core::function_definitions::library().get(t.text(ft::DEFINITION_KEY))
+}
+
 /// The pre-planning navigator (PRE-011): tree or list, filtered.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
@@ -1683,7 +1695,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         ui.weak(i.tr("No project is open."));
         return;
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         state.preplanning_nav.mode.bar(ui, &i);
         let parent = state.selected_segment().unwrap_or(root);
         if ui

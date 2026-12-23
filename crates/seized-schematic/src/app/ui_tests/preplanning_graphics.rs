@@ -284,10 +284,12 @@ fn loops_of_a_macro_are_sorted_in_the_select_structure_window() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut h, page) = project(tmp.path(), PageType::ProcessInstrumentation);
     let s = &mut h.state_mut().state;
-    let (file, _, _) = loops(s, page);
+    let (file, _, [one, _]) = loops(s, page);
     let b = segment(s, None, Basic::StructureSegment, "B");
     let there = segment(s, Some(b), Basic::PctLoop, "T 7");
     s.insert_macro(&file, 'A').unwrap();
+    let box_of = placements(s, one)[0];
+    assert_eq!(s.element_tooltip(box_of).as_deref(), Some("A T 1"));
     s.place_clipboard(page, pt(100.0, 100.0)).unwrap();
     assert!(placements(s, there).is_empty(), "asked first");
     let d = s.structure_sort.as_mut().unwrap();

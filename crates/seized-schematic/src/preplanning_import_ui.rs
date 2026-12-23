@@ -854,7 +854,11 @@ fn field_row(
     combo(ui, "Property", &mut f.property, &choices.properties);
     let r = ui.checkbox(&mut f.identifying, "");
     name_control(r, &name("Identifying"));
-    let r = ui.add(egui::TextEdit::singleline(&mut f.filter).desired_width(80.0));
+    let r = ui.add(
+        egui::TextEdit::singleline(&mut f.filter)
+            .desired_width(120.0)
+            .min_size(egui::vec2(120.0, 0.0)),
+    );
     name_control(r, &name("Filter")).on_hover_text(i.tr("A value, or a comparison such as > 100"));
 }
 
@@ -1007,7 +1011,7 @@ fn sync_row(
             }
         }
     }
-    ui.label(&r.definition);
+    ui.label(state.definition_title(&r.definition));
     ui.label(&r.name);
 }
 

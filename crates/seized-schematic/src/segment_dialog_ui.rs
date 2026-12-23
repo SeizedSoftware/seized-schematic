@@ -775,11 +775,11 @@ fn identifiers(
                 let Some(o) = d.segment() else { return };
                 let mut text = o.text(key).to_string();
                 let complete = sg::complete(d.draft.doc(), o, b, &syntax);
-                if ui
-                    .text_edit_singleline(&mut text)
-                    .labelled_by(l.id)
-                    .changed()
-                {
+                // Not the last column: the grid would squeeze the field.
+                let field = egui::TextEdit::singleline(&mut text)
+                    .desired_width(160.0)
+                    .min_size(egui::vec2(160.0, 0.0));
+                if ui.add(field).labelled_by(l.id).changed() {
                     d.set_text(key, &text);
                 }
                 if ui

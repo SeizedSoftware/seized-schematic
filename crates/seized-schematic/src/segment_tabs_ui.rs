@@ -143,6 +143,10 @@ pub fn plc(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut SegmentDialog)
                         let changed = ui
                             .add_enabled_ui(key != pl::COUNTER_KEY || input, |ui| {
                                 let name = hidden_label(ui, &name);
+                                // The grid would squeeze the field to its title's width.
+                                if key != pl::COUNTER_KEY {
+                                    ui.set_min_width(110.0);
+                                }
                                 let salt = ("segment_plc", r.id, key);
                                 crate::value_field::show(ui, i, &fmt, salt, name, def, &mut v)
                             })

@@ -162,6 +162,14 @@ fn the_tree_shows_what_belongs_to_a_segment_and_its_display_format() {
     let m = segment(s, Some(a), Basic::PlanningObject, "M1");
     let doc = &s.session().unwrap().doc;
     let (row, change) = pl::new_plc_row(doc, m, None).unwrap();
+    // A template is named by its definition, an address without data by its kind.
+    let (_, empty) = pl::new_plc_row(doc, m, None).unwrap();
+    let main = seized_core::function_definitions::library()
+        .definitions
+        .iter()
+        .find(|d| d.main)
+        .unwrap();
+    let (_, template) = seized_core::function_template::add(doc, m, &main.key).unwrap();
     let page = s
         .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
         .unwrap();
@@ -178,6 +186,8 @@ fn the_tree_shows_what_belongs_to_a_segment_and_its_display_format() {
         "t",
         vec![
             change,
+            empty,
+            template,
             Change::set(row, pl::ADDRESS_KEY, Value::Text("I0.0".into())),
             pl::link(coil, m),
         ],
@@ -186,6 +196,8 @@ fn the_tree_shows_what_belongs_to_a_segment_and_its_display_format() {
     s.insert_segment_links(a, &[m]).unwrap();
     h.run_steps(4);
     h.get_by_label_contains("I0.0");
+    assert!(h.query_all_by_label("PLC address").count() > 0);
+    h.get_by_label(main.name());
     h.get_by_label("Link");
     assert!(h.query_by_label("Non-assigned detailed planning").is_none());
     // The definition's own text.
