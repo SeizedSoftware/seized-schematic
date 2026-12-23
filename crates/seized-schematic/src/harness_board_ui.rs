@@ -310,9 +310,18 @@ impl AppState {
     ) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let t = seized_core::harness_board_template::from_file(&text)?;
+        self.fill_from_template(board, &t)
+    }
+
+    /// Template `t` applied to `board`.
+    pub fn fill_from_template(
+        &mut self,
+        board: ObjectId,
+        t: &seized_core::harness_board_template::Template,
+    ) -> Result<(), String> {
         let read = |f: &str| std::fs::read_to_string(f).ok();
         self.board_tables(board, "Apply template", |d, n| {
-            seized_core::harness_board_template::apply(d, n, &t, &read)
+            seized_core::harness_board_template::apply(d, n, t, &read)
         })
     }
 
@@ -374,6 +383,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(o) = doc.get(board) else { return };
     let i = state.i18n.clone();
     let fmt = state.display_format();
+    let bg =
+        seized_core::color::Background::from_key(&state.settings.text("user.graphics.background"));
     let groups = hb::tree(doc, o);
     let mut asks: Vec<Ask> = Vec::new();
     let mut collapsed: BTreeSet<String> = ctx
@@ -384,47 +395,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .id(egui::Id::unique("harness_board_window"))
         .default_width(320.0)
         .show(ctx, |ui| {
-            // HDOC-002: General info; name and dates read-only.
-            egui::CollapsingHeader::new(i.tr("General info"))
-                .id_salt("harness_board_info")
-                .show(ui, |ui| {
-                    egui::Grid::new("harness_board_info_grid").show(ui, |ui| {
-                        ui.label(i.tr("Name"));
-                        ui.label(o.text(hpj::NAME_KEY));
-                        ui.end_row();
-                        for (k, label) in [
-                            (hpj::CREATED_KEY, "Creation date"),
-                            (hpj::MODIFIED_KEY, "Last modification"),
-                        ] {
-                            ui.label(i.tr(label));
-                            ui.label(o.get(k).map(|v| v.display(&fmt)).unwrap_or_default());
-                            ui.end_row();
-                        }
-                        for (k, label) in [
-                            (hpj::CREATOR_KEY, "Creator"),
-                            (hd::REVISION_KEY, "Revision"),
-                            (hb::SCALE_KEY, "Scale"),
-                            (hpj::DESCRIPTION_KEY, "Description"),
-                        ] {
-                            let l = ui.label(i.tr(label));
-                            let mut t = o.text(k).to_string();
-                            let left = crate::widgets::kept(ui, (board, k), &mut t, |ui, t| {
-                                let field = if k == hpj::DESCRIPTION_KEY {
-                                    crate::widgets::multiline(t)
-                                } else {
-                                    egui::TextEdit::singleline(t)
-                                };
-                                ui.add(field).labelled_by(l.id)
-                            });
-                            if left {
-                                asks.push(Box::new(move |s: &mut AppState| {
-                                    s.set_board_info(board, k, &t)
-                                }));
-                            }
-                            ui.end_row();
-                        }
-                    });
-                });
+            general_info(ui, &i, &fmt, o, true, &mut asks);
             // HDOC-014: a cable drawing's dimensions with or without the connectors.
             if nb::is_cable_drawing(o) {
                 let mut with = seized_core::harness_cable_drawing::with_connectors(o);
@@ -449,7 +420,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             bound_section(ui, doc, &i, board, &selected, &mut asks);
             segments_section(ui, doc, o, &i, board, &mut asks);
             dims_section(ui, doc, o, &i, board, &mut asks);
-            tables_section(ui, doc, o, &i, board, &mut asks);
+            crate::harness_table_ui::section(ui, doc, o, &i, bg, &mut asks);
             crate::harness_display_ui::section(
                 ui,
                 doc,
@@ -517,6 +488,62 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             state.report_error(e);
         }
     }
+}
+
+/// The General info of 2D document or report `o` (HDOC-002): name and dates read-only; the
+/// scale for a drawing only.
+pub(crate) fn general_info(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    fmt: &seized_core::value::DisplayFormat,
+    o: &seized_core::object::Object,
+    scale: bool,
+    asks: &mut Vec<Ask>,
+) {
+    let board = o.id;
+    egui::CollapsingHeader::new(i.tr("General info"))
+        .id_salt("harness_board_info")
+        .show(ui, |ui| {
+            egui::Grid::new("harness_board_info_grid").show(ui, |ui| {
+                ui.label(i.tr("Name"));
+                ui.label(o.text(hpj::NAME_KEY));
+                ui.end_row();
+                for (k, label) in [
+                    (hpj::CREATED_KEY, "Creation date"),
+                    (hpj::MODIFIED_KEY, "Last modification"),
+                ] {
+                    ui.label(i.tr(label));
+                    ui.label(o.get(k).map(|v| v.display(fmt)).unwrap_or_default());
+                    ui.end_row();
+                }
+                for (k, label) in [
+                    (hpj::CREATOR_KEY, "Creator"),
+                    (hd::REVISION_KEY, "Revision"),
+                    (hb::SCALE_KEY, "Scale"),
+                    (hpj::DESCRIPTION_KEY, "Description"),
+                ] {
+                    if k == hb::SCALE_KEY && !scale {
+                        continue;
+                    }
+                    let l = ui.label(i.tr(label));
+                    let mut t = o.text(k).to_string();
+                    let left = crate::widgets::kept(ui, (board, k), &mut t, |ui, t| {
+                        let field = if k == hpj::DESCRIPTION_KEY {
+                            crate::widgets::multiline(t)
+                        } else {
+                            egui::TextEdit::singleline(t)
+                        };
+                        ui.add(field).labelled_by(l.id)
+                    });
+                    if left {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_board_info(board, k, &t)
+                        }));
+                    }
+                    ui.end_row();
+                }
+            });
+        });
 }
 
 /// HDOC-006: the layers, highest first, with their toggles and commands.
@@ -1077,315 +1104,6 @@ fn dims_section(
         });
 }
 
-/// HDOC-023, HDOC-025, HDOC-026: board tables, their columns, and balloons.
-fn tables_section(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    o: &seized_core::object::Object,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(page) = ObjectId::parse(o.text(nb::PAGE_KEY)) else {
-        return;
-    };
-    egui::CollapsingHeader::new(i.tr("Tables and balloons"))
-        .id_salt("harness_board_tables")
-        .show(ui, |ui| {
-            let id = egui::Id::unique(("harness_board_table", board));
-            let (mut k, mut x, mut y): (usize, f64, f64) =
-                ui.data(|d| d.get_temp(id)).unwrap_or((0, 20.0, 200.0));
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt(("board_table_kind", board))
-                    .selected_text(i.tr(btab::Kind::ALL[k].label()))
-                    .show_ui(ui, |ui| {
-                        for (n, kind) in btab::Kind::ALL.iter().enumerate() {
-                            ui.selectable_value(&mut k, n, i.tr(kind.label()));
-                        }
-                    });
-                ui.label("X");
-                ui.add(egui::DragValue::new(&mut x).suffix(" mm"));
-                ui.label("Y");
-                ui.add(egui::DragValue::new(&mut y).suffix(" mm"));
-            });
-            ui.data_mut(|d| d.insert_temp(id, (k, x, y)));
-            let kind = btab::Kind::ALL[k];
-            // The subject: a control point (content) or a connectable object; or the notes
-            // file with its separator (HDOC-027, HDOC-028).
-            let subject_id = egui::Id::unique(("harness_board_subject", board));
-            let mut subject: Option<ObjectId> = ui.data(|d| d.get_temp(subject_id)).flatten();
-            let choices: Vec<ObjectId> = match kind {
-                btab::Kind::Content => bb::positions_on_page(doc, page).into_keys().collect(),
-                btab::Kind::Connector => nb::sources(o)
-                    .iter()
-                    .flat_map(|s| seized_core::harness_groups::members(doc, s.document, s.harness))
-                    .filter(|m| doc.get(*m).is_some_and(|p| p.class == hd::PLACEMENT_CLASS))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let name = |c: ObjectId| match kind {
-                btab::Kind::Content => bb::point_label(doc, c),
-                _ => doc
-                    .get(c)
-                    .map(|p| p.text(hd::NAME_KEY).to_string())
-                    .unwrap_or_default(),
-            };
-            if !choices.is_empty() {
-                if subject.is_none_or(|x| !choices.contains(&x)) {
-                    subject = Some(choices[0]);
-                }
-                egui::ComboBox::from_id_salt(("board_table_subject", board))
-                    .selected_text(subject.map(name).unwrap_or_default())
-                    .show_ui(ui, |ui| {
-                        for c in &choices {
-                            ui.selectable_value(&mut subject, Some(*c), name(*c));
-                        }
-                    });
-            }
-            ui.data_mut(|d| d.insert_temp(subject_id, subject));
-            let notes_id = egui::Id::unique(("harness_board_notes", board));
-            let (mut file, mut sep): (String, String) = ui
-                .data(|d| d.get_temp(notes_id))
-                .unwrap_or((String::new(), ";".into()));
-            if kind == btab::Kind::Notes {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Notes file"));
-                    ui.text_edit_singleline(&mut file);
-                    ui.label(i.tr("Separator"));
-                    ui.add(egui::TextEdit::singleline(&mut sep).desired_width(20.0));
-                });
-            }
-            ui.data_mut(|d| d.insert_temp(notes_id, (file.clone(), sep.clone())));
-            if ui.button(i.tr("Place table")).clicked() {
-                let subject = subject.filter(|_| kind.needs_subject());
-                asks.push(Box::new(move |s: &mut AppState| {
-                    let notes = if kind == btab::Kind::Notes {
-                        let text = std::fs::read_to_string(file.trim())
-                            .map_err(|e| format!("{}: {e}", file.trim()))?;
-                        Some((
-                            file.trim().to_string(),
-                            text,
-                            sep.chars().next().unwrap_or(';'),
-                        ))
-                    } else {
-                        None
-                    };
-                    let spec = btab::Spec {
-                        subject,
-                        notes,
-                        ..btab::Spec::new(kind)
-                    };
-                    s.board_tables(board, "Place table", |d, n| {
-                        btab::place(d, n, &spec, seized_geom::Point::new(x, y))
-                    })
-                }));
-            }
-            // HDOC-019: each placed table's filter, as text.
-            for g in btab::tables(doc, page) {
-                let gid = g.id;
-                let label = btab::Kind::of(g.text(btab::KIND_KEY)).map_or("", |k| k.label());
-                let mut t = g.text(btab::FILTER_KEY).to_string();
-                ui.horizontal(|ui| {
-                    let l = ui.label(format!("{} – {}", i.tr(label), i.tr("Filter")));
-                    if crate::widgets::kept_line(ui, gid, &l, &mut t) {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            let f = seized_core::table_filter::parse(&t)?;
-                            s.board_tables(board, "Filter", |d, n| btab::set_filter(d, n, gid, f))
-                        }));
-                    }
-                });
-            }
-            raster_controls(ui, doc, i, board, asks);
-            header_controls(ui, doc, i, board, page, asks);
-            template_controls(ui, i, board, asks);
-            // HDOC-023: Columns, for the selected tables of the kind, else all of it.
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i.tr("Columns"));
-                for (key, caption) in kind.columns() {
-                    for (label, shown) in [("Show", true), ("Hide", false)] {
-                        if ui
-                            .small_button(format!("{} {}", i.tr(label), i.tr(caption)))
-                            .clicked()
-                        {
-                            let key = *key;
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                let groups = s.chosen_board_tables(board, kind);
-                                s.board_tables(board, "Columns", |d, n| {
-                                    Ok(btab::set_column(d, n, &groups, key, shown))
-                                })
-                            }));
-                        }
-                    }
-                }
-            });
-            // HDOC-025: balloons.
-            ui.horizontal(|ui| {
-                if ui.button(i.tr("Balloons for all")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_tables(board, "Balloons", |d, n| btab::balloons(d, n, None))
-                    }));
-                }
-                if ui.button(i.tr("Balloons for selected")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        let only = s.selected_board_placements();
-                        if only.is_empty() {
-                            return Err("Select the parts' symbols on the board".into());
-                        }
-                        s.board_tables(board, "Balloons", |d, n| btab::balloons(d, n, Some(&only)))
-                    }));
-                }
-            });
-        });
-}
-
-/// HDOC-033: each drawing header's fields, locked to the General info or unlocked with an
-/// own value.
-fn header_controls(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    page: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(o) = doc.get(board) else { return };
-    for g in btab::tables(doc, page)
-        .into_iter()
-        .filter(|g| btab::Kind::of(g.text(btab::KIND_KEY)) == Some(btab::Kind::Header))
-    {
-        let gid = g.id;
-        let spec = btab::Spec::of(g);
-        ui.separator();
-        ui.label(i.tr("Drawing header"));
-        for (field, value) in btab::header_fields(o) {
-            let own = spec
-                .header
-                .iter()
-                .find(|(f, _)| f == field)
-                .map(|(_, v)| v.clone());
-            ui.horizontal(|ui| {
-                let mut locked = own.is_none();
-                ui.label(i.tr(field));
-                if ui.checkbox(&mut locked, i.tr("Lock value")).changed() {
-                    let v = (!locked).then(|| value.clone());
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_tables(board, "Lock value", |d, n| {
-                            btab::set_header_field(d, n, gid, field, v.as_deref())
-                        })
-                    }));
-                }
-                if let Some(mut t) = own.clone() {
-                    let r = ui.text_edit_singleline(&mut t);
-                    if r.lost_focus() && Some(&t) != own.as_ref() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_tables(board, "Header", |d, n| {
-                                btab::set_header_field(d, n, gid, field, Some(&t))
-                            })
-                        }));
-                    }
-                } else {
-                    ui.weak(value);
-                }
-            });
-        }
-    }
-}
-
-/// HDOC-009: save the drawing as a template, or apply one.
-fn template_controls(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    ui.separator();
-    let id = egui::Id::unique(("harness_board_template", board));
-    let mut path: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    ui.horizontal(|ui| {
-        ui.label(i.tr("Template"));
-        ui.text_edit_singleline(&mut path);
-        let p = std::path::PathBuf::from(path.trim());
-        if ui.button(i.tr("Save as template")).clicked() {
-            let p = p.clone();
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.save_board_template(board, &p)
-            }));
-        }
-        if ui.button(i.tr("Apply template")).clicked() {
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.apply_board_template(board, &p)
-            }));
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, path));
-}
-
-/// HDOC-034: the raster, one per drawing.
-fn raster_controls(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::harness_board_raster::{self as br, Raster};
-    ui.separator();
-    if let Some(r) = br::of_board(doc, board) {
-        let rid = r.id;
-        ui.horizontal(|ui| {
-            ui.label(i.tr("Raster"));
-            if ui.small_button(i.tr("Remove")).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.board_bound(board, "Remove raster", |d, page| {
-                        let key = rid.0.to_string();
-                        let mut v: Vec<seized_core::command::Change> =
-                            seized_core::graphics::elements(d, page)
-                                .into_iter()
-                                .filter(|e| e.text(nb::OF_KEY) == key)
-                                .map(|e| seized_core::command::Change::Remove(e.id))
-                                .collect();
-                        v.push(seized_core::command::Change::Remove(rid));
-                        Ok(v)
-                    })
-                }));
-            }
-        });
-        return;
-    }
-    let id = egui::Id::unique(("harness_board_raster", board));
-    let (mut x, mut y, mut w, mut h, mut cols, mut rows): (f64, f64, f64, f64, u32, u32) = ui
-        .data(|d| d.get_temp(id))
-        .unwrap_or((10.0, 10.0, 800.0, 400.0, 8, 4));
-    ui.horizontal_wrapped(|ui| {
-        for (v, label) in [
-            (&mut x, "X"),
-            (&mut y, "Y"),
-            (&mut w, "Width"),
-            (&mut h, "Height"),
-        ] {
-            ui.label(i.tr(label));
-            ui.add(egui::DragValue::new(v).suffix(" mm"));
-        }
-        ui.label(i.tr("Columns"));
-        ui.add(egui::DragValue::new(&mut cols).range(1..=52));
-        ui.label(i.tr("Rows"));
-        ui.add(egui::DragValue::new(&mut rows).range(1..=52));
-        if ui.button(i.tr("Place raster")).clicked() {
-            let r = Raster {
-                at: seized_geom::Point::new(x, y),
-                size: (w, h),
-                columns: cols,
-                rows,
-                reverse: false,
-            };
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.board_tables(board, "Place raster", |d, n| br::place(d, n, r))
-            }));
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, (x, y, w, h, cols, rows)));
-}
-
 /// HDOC-010: the environment's grids.
 fn environment_section(
     ui: &mut egui::Ui,
@@ -1729,7 +1447,8 @@ mod tests {
         let page = s.board_page(board).unwrap();
         let doc = s.project_doc().unwrap();
         for g in btab::tables(doc, page) {
-            assert_eq!(btab::hidden(g), ["variant"]);
+            let cells = seized_core::harness_table::of(doc, g.id).unwrap().cells;
+            assert_eq!(cells[0], ["No.", "Part number", "Quantity/length"]);
         }
     }
 
@@ -1741,11 +1460,12 @@ mod tests {
         let file = tmp.path().join("notes.txt");
         std::fs::write(&file, "Tape;Wrap every 50 mm\n").unwrap();
         let spec = btab::Spec {
-            notes: Some((
-                file.display().to_string(),
-                std::fs::read_to_string(&file).unwrap(),
-                ';',
-            )),
+            notes: Some(btab::Notes {
+                file: file.display().to_string(),
+                text: std::fs::read_to_string(&file).unwrap(),
+                separator: ';',
+                order: Vec::new(),
+            }),
             ..btab::Spec::new(btab::Kind::Notes)
         };
         s.board_tables(board, "Place table", |d, n| {
@@ -1777,7 +1497,9 @@ mod tests {
         .unwrap();
         let file = tmp.path().join("board.sst");
         s.save_board_template(board, &file).unwrap();
-        let w = s.nailboard_wizard_from_open().unwrap();
+        let w = s
+            .nailboard_wizard_from_open(hpj::DocKind::Nailboard)
+            .unwrap();
         let second = s.create_nailboard(&w).unwrap();
         s.apply_board_template(second, &file).unwrap();
         let page = s.board_page(second).unwrap();

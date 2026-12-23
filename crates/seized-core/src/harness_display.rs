@@ -200,6 +200,9 @@ pub struct DisplaySet {
     /// Item numbering by part type key (HDOC-015).
     #[serde(default)]
     pub numbering: BTreeMap<String, Numbering>,
+    /// The tables' defaults by table kind (HDOC-015).
+    #[serde(default)]
+    pub tables: BTreeMap<String, crate::harness_board_tables::Settings>,
 }
 
 impl DisplaySet {
@@ -209,6 +212,7 @@ impl DisplaySet {
             values: BTreeMap::new(),
             decorations: BTreeMap::new(),
             numbering: BTreeMap::new(),
+            tables: BTreeMap::new(),
         }
     }
 
@@ -875,8 +879,11 @@ mod tests {
         let c_row = rows.iter().find(|r| r[1] == "C").unwrap();
         assert_eq!(c_row[0], "A-1-3");
         assert_eq!(c_row[3], "3");
-        let cs = bt::balloons(&doc, doc.get(n).unwrap(), None).unwrap();
+        let cs = crate::harness_board_balloons::place(&doc, doc.get(n).unwrap(), None).unwrap();
         apply_raw(&mut doc, cs);
-        assert_eq!(bt::balloon_text(&doc, page, x1).as_deref(), Some("A-1-3"));
+        assert_eq!(
+            crate::harness_board_balloons::texts(&doc, page, x1).unwrap(),
+            ["A-1-3"]
+        );
     }
 }

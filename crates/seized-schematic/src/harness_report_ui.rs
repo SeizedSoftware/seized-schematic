@@ -1,19 +1,23 @@
 //! Harness reports in the desktop (T10.13, ADR-0159; spec HDOC-053, HDOC-055, HDOC-057,
 //! HDOC-058): the report wizard from the Reports node or an open workspace or workdesk, the
-//! report as a table (main and totals rows coloured, sorting by a header click, column
-//! order from the header menu), and the export to txt, csv, xml with its style sheet, and
-//! xlsx.
+//! report as a table with its info, source and search, the settings dialog (columns with
+//! their order and sorting, filter, the type's options), and the export to txt, csv, xml
+//! with its style sheet, and xlsx.
 
 use std::path::Path;
 
 use eframe::egui;
+use seized_core::command::Change;
 use seized_core::harness_groups as hg;
 use seized_core::harness_nailboard::Source;
+use seized_core::harness_options as opt;
 use seized_core::harness_project::{self as hpj, DocKind};
-use seized_core::harness_reports::{self as rep, ReportType, RowKind};
-use seized_core::object::ObjectId;
+use seized_core::harness_reports::{self as rep, ReportType, RowKind, Shown, Sort};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 
+use crate::harness_library_ui::Ask;
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The report wizard (HDOC-055).
@@ -28,14 +32,14 @@ pub struct NewReport {
     pub step: usize,
     /// A report template file to start from (HDOC-055); empty: the default settings.
     pub template: String,
+    /// The electrical configuration reported; empty: not specified.
+    pub configuration: String,
 }
 
 /// The report window: the open report, its sort and the export file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportWindow {
     pub report: ObjectId,
-    /// The column sorted by and whether descending.
-    pub sort: Option<(usize, bool)>,
     pub file: String,
     pub message: Option<String>,
     /// Text search (HDOC-054): the text, case-sensitive, find all, add to selection.
@@ -45,12 +49,30 @@ pub struct ReportWindow {
     pub add_to_selection: bool,
     /// The selected rows, by place in the shown order.
     pub selected: std::collections::BTreeSet<usize>,
-    /// The settings when the window opened, for Defaults (HDOC-056).
-    pub opened_settings: Vec<String>,
+    /// The settings being edited (HDOC-056).
+    pub settings: Option<ReportSettings>,
+    /// The source being removed, asked about first (HDOC-054).
+    pub removing: Option<Source>,
     /// Save as template's file (HDOC-055).
     pub template_file: String,
     /// External processing's output file (HDOC-051).
     pub processed_file: String,
+}
+
+/// The report settings dialog: its page, and the settings as it was opened, which Defaults
+/// goes back to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportSettings {
+    page: SettingsPage,
+    /// The report's columns, filter and settings, as stored.
+    opened: Vec<(&'static str, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsPage {
+    Columns,
+    Filter,
+    Options,
 }
 
 /// The wizard's steps (HDOC-055): no type with a template, no harnesses for the reports
@@ -95,6 +117,10 @@ impl AppState {
             chosen: all_sources(doc, &[d]),
             step: 0,
             template: String::new(),
+            configuration: doc
+                .get(d)
+                .map(|o| o.text(opt::SELECTED_KEY).to_string())
+                .unwrap_or_default(),
         })
     }
 
@@ -110,6 +136,7 @@ impl AppState {
             chosen: Vec::new(),
             step: 0,
             template: String::new(),
+            configuration: String::new(),
         })
     }
 
@@ -129,28 +156,26 @@ impl AppState {
             w.chosen.clone()
         };
         let mut changes = vec![
-            seized_core::command::Change::set(
-                id,
-                rep::TYPE_KEY,
-                Value::Text(w.report_type.key().into()),
-            ),
-            seized_core::command::Change::set(
+            Change::set(id, rep::TYPE_KEY, Value::Text(w.report_type.key().into())),
+            Change::set(
                 id,
                 rep::SOURCES_KEY,
                 Value::Text(rep::sources_text(&chosen)),
             ),
-            seized_core::command::Change::set(
+            Change::set(
                 id,
                 rep::COLUMNS_KEY,
                 Value::Text(w.report_type.default_columns().join(",")),
             ),
         ];
         // HDOC-067: the export header as the settings say, unless the template says.
-        changes.push(seized_core::command::Change::set(
+        changes.push(Change::set(
             id,
             rep::HEADER_KEY,
             Value::Bool(self.settings.bool(rep::HEADER_SETTING)),
         ));
+        let doc = self.project_doc()?;
+        changes.push(opt::select(doc, id, &w.configuration)?);
         if let Some(t) = &template {
             changes.extend(rep::from_template(id, t)?);
         }
@@ -162,14 +187,8 @@ impl AppState {
     }
 
     pub fn open_report(&mut self, id: ObjectId) {
-        let opened_settings = self
-            .session()
-            .and_then(|s| s.doc.get(id))
-            .map(rep::settings)
-            .unwrap_or_default();
         self.harness_report = Some(ReportWindow {
             report: id,
-            sort: None,
             file: String::new(),
             message: None,
             search: String::new(),
@@ -177,7 +196,8 @@ impl AppState {
             find_all: true,
             add_to_selection: false,
             selected: Default::default(),
-            opened_settings,
+            settings: None,
+            removing: None,
             template_file: String::new(),
             processed_file: String::new(),
         });
@@ -190,11 +210,50 @@ impl AppState {
         self.harness_project_commit("Report settings", vec![c])
     }
 
-    /// Defaults (HDOC-056): report `id`'s settings back to `keys`.
-    pub fn restore_report_settings(&mut self, id: ObjectId, keys: &[String]) -> Result<(), String> {
-        let c =
-            seized_core::command::Change::set(id, rep::SETTINGS_KEY, Value::Text(keys.join(",")));
-        self.harness_project_commit("Report settings", vec![c])
+    /// The settings dialog of the open report (HDOC-056) on `page`.
+    fn open_report_settings(&mut self, page: SettingsPage) -> Result<(), String> {
+        let id = self
+            .harness_report
+            .as_ref()
+            .ok_or("No report is open")?
+            .report;
+        let o = self.project_doc()?.get(id).ok_or("No such report")?;
+        let opened = [rep::COLUMNS_KEY, rep::FILTER_KEY, rep::SETTINGS_KEY]
+            .map(|k| (k, o.text(k).to_string()))
+            .to_vec();
+        if let Some(w) = &mut self.harness_report {
+            w.settings = Some(ReportSettings { page, opened });
+        }
+        Ok(())
+    }
+
+    /// Defaults (HDOC-056): report `id`'s columns, filter and settings back to `opened`.
+    fn restore_report_settings(
+        &mut self,
+        id: ObjectId,
+        opened: Vec<(&'static str, String)>,
+    ) -> Result<(), String> {
+        let changes = opened
+            .into_iter()
+            .map(|(k, v)| Change::set(id, k, Value::Text(v)))
+            .collect();
+        self.harness_project_commit("Report settings", changes)
+    }
+
+    /// The columns of report `id` changed by `change` (HDOC-053: order, sorting, hiding).
+    pub fn change_report_columns(
+        &mut self,
+        id: ObjectId,
+        change: impl FnOnce(&mut Vec<Shown>),
+    ) -> Result<(), String> {
+        let o = self.project_doc()?.get(id).ok_or("No such report")?;
+        let before = rep::shown(o);
+        let mut v = before.clone();
+        change(&mut v);
+        if v == before || v.is_empty() {
+            return Ok(());
+        }
+        self.harness_project_commit("Report columns", vec![rep::set_columns(id, &v)])
     }
 
     /// Add and Remove (HDOC-054): report `id`'s sources become `want`.
@@ -209,26 +268,6 @@ impl AppState {
         let doc = &self.session().ok_or("No project is open")?.doc;
         let t = rep::save_template(doc.get(id).ok_or("No such report")?)?;
         std::fs::write(path, rep::template_to_file(&t)).map_err(|e| e.to_string())
-    }
-
-    /// Moves column `k` of report `id` one place by `delta` (HDOC-053: column order).
-    pub fn move_report_column(
-        &mut self,
-        id: ObjectId,
-        k: usize,
-        delta: isize,
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let o = doc.get(id).ok_or("No such report")?;
-        let mut keys: Vec<&str> = rep::columns(o).iter().map(|c| c.key).collect();
-        let to = k as isize + delta;
-        if to < 0 || to as usize >= keys.len() {
-            return Ok(());
-        }
-        keys.swap(k, to as usize);
-        let c =
-            seized_core::command::Change::set(id, rep::COLUMNS_KEY, Value::Text(keys.join(",")));
-        self.harness_project_commit("Column order", vec![c])
     }
 
     /// Export (HDOC-058): report `id` to `path` in the format of its extension, in its
@@ -385,8 +424,13 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
                     }
                 }
                 _ => {
-                    ui.label(i.tr("Electrical configuration"));
-                    let _ = ui.radio(true, i.tr("Not specified"));
+                    crate::harness_nailboard_ui::configuration_choice(
+                        ui,
+                        &i,
+                        doc,
+                        w.parent,
+                        &mut w.configuration,
+                    );
                 }
             }
             ui.separator();
@@ -417,12 +461,13 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
-/// The report as a table (HDOC-053) with its export.
+/// The report as a table (HDOC-053) with its panels (HDOC-054) and exports.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(mut w) = state.harness_report.take() else {
         return;
     };
     let i = state.i18n.clone();
+    let fmt = state.display_format();
     // HDOC-049: an unreadable translation file shows untranslated, with its error.
     let tr = match state.harness_translations() {
         Ok(tr) => tr,
@@ -431,242 +476,496 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             None
         }
     };
-    let Some(s) = state.session() else { return };
-    let doc = &s.doc;
+    let Ok(doc) = state.project_doc() else { return };
     let Some(o) = doc.get(w.report) else {
         return;
     };
     let header = rep::header(o, tr.as_deref());
-    let mut rows = rep::display_rows(doc, o, tr.as_deref());
-    // Sorting keeps the totals row last.
-    if let Some((k, desc)) = w.sort {
-        let total = rows
-            .iter()
-            .position(|r| r.kind == RowKind::Totals)
-            .map(|p| rows.remove(p));
-        rows.sort_by(|a, b| {
-            let (x, y) = (&a.cells[k], &b.cells[k]);
-            let c = match (x.parse::<f64>(), y.parse::<f64>()) {
-                (Ok(p), Ok(q)) => p.total_cmp(&q),
-                _ => x.cmp(y),
-            };
-            if desc { c.reverse() } else { c }
-        });
-        rows.extend(total);
-    }
-    let title = o.text(hpj::NAME_KEY).to_string();
-    // HDOC-053: main rows followed by sub-entity rows are coloured.
-    let grouped = rows.iter().any(|r| r.kind == RowKind::Sub);
-    let rtype = rep::report_type(o);
-    let on: Vec<String> = rep::settings(o);
-    let have = rep::sources(o);
-    let offered = rep::offered(doc, o);
-    let name_of = |id: ObjectId| {
-        doc.get(id)
-            .map(|x| x.text(hpj::NAME_KEY).to_string())
-            .unwrap_or_default()
-    };
-    let source_label =
-        |src: &Source| format!("{} ({})", name_of(src.harness), name_of(src.document));
+    let rows = rep::display_rows(doc, o, tr.as_deref());
     let mut open = true;
-    let mut ask: Option<crate::harness_library_ui::Ask> = None;
+    let mut asks: Vec<Ask> = Vec::new();
     let id = w.report;
-    egui::Window::new(format!("{} – {title}", i.tr("Report")))
+    egui::Window::new(format!("{} – {}", i.tr("Report"), o.text(hpj::NAME_KEY)))
         .id(egui::Id::unique("harness_report"))
         .open(&mut open)
         .default_width(900.0)
         .show(ctx, |ui| {
-            egui::ScrollArea::both().max_height(420.0).show(ui, |ui| {
-                egui::Grid::new("harness_report_table")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for (k, h) in header.iter().enumerate() {
-                            let mark = match w.sort {
-                                Some((c, false)) if c == k => " ^",
-                                Some((c, true)) if c == k => " v",
-                                _ => "",
-                            };
-                            let r = ui.button(format!("{h}{mark}"));
-                            if r.clicked() {
-                                w.sort = match w.sort {
-                                    Some((c, false)) if c == k => Some((k, true)),
-                                    _ => Some((k, false)),
-                                };
-                            }
-                            // The header menu: column order.
-                            r.context_menu(|ui| {
-                                if ui.button(i.tr("Move left")).clicked() {
-                                    ask = Some(Box::new(move |s: &mut AppState| {
-                                        s.move_report_column(id, k, -1)
-                                    }));
-                                    ui.close();
-                                }
-                                if ui.button(i.tr("Move right")).clicked() {
-                                    ask = Some(Box::new(move |s: &mut AppState| {
-                                        s.move_report_column(id, k, 1)
-                                    }));
-                                    ui.close();
-                                }
-                            });
-                        }
-                        ui.end_row();
-                        for (k, r) in rows.iter().enumerate() {
-                            let bg = if w.selected.contains(&k) {
-                                Some(ui.visuals().selection.bg_fill)
-                            } else {
-                                match r.kind {
-                                    RowKind::Main if grouped => {
-                                        Some(egui::Color32::from_rgb(0x4c, 0xb0, 0x50))
-                                    }
-                                    RowKind::Main | RowKind::Sub => None,
-                                    RowKind::Totals => {
-                                        Some(egui::Color32::from_rgb(0xd9, 0xc8, 0x3a))
-                                    }
-                                }
-                            };
-                            for c in &r.cells {
-                                let mut t = egui::RichText::new(c);
-                                if let Some(col) = bg {
-                                    t = t.background_color(col.gamma_multiply(0.35));
-                                    if r.kind != RowKind::Sub {
-                                        t = t.strong();
-                                    }
-                                }
-                                if ui
-                                    .add(egui::Label::new(t).sense(egui::Sense::click()))
-                                    .clicked()
-                                    && !w.selected.remove(&k)
-                                {
-                                    w.selected.insert(k);
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    });
+            ui.horizontal(|ui| {
+                if ui.button(i.tr("Settings…")).clicked() {
+                    asks.push(Box::new(|s: &mut AppState| {
+                        s.open_report_settings(SettingsPage::Columns)
+                    }));
+                }
+                if let Some(f) = rep::filter(o) {
+                    ui.weak(format!("{}: {}", i.tr("Filter"), f.text()));
+                }
             });
+            egui::ScrollArea::both()
+                .max_height(420.0)
+                .show(ui, |ui| table(ui, &i, o, &header, &rows, &mut w, &mut asks));
             ui.separator();
-            // HDOC-054: text search.
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Search"));
-                ui.text_edit_singleline(&mut w.search);
-                ui.checkbox(&mut w.case_sensitive, i.tr("Case-sensitive"));
-                ui.checkbox(&mut w.find_all, i.tr("Find all"));
-                ui.checkbox(&mut w.add_to_selection, i.tr("Add to selection"));
-                if ui.button(i.tr("Find")).clicked() {
-                    if !w.add_to_selection {
-                        w.selected.clear();
-                    }
-                    w.selected
-                        .extend(rep::search(&rows, &w.search, w.case_sensitive, w.find_all));
-                }
-            });
-            // HDOC-056: the type's settings, Defaults back to how they were on opening.
-            if let Some(t) = rtype
-                && !t.settings().is_empty()
-            {
-                ui.horizontal_wrapped(|ui| {
-                    for (key, label) in t.settings() {
-                        let mut v = on.iter().any(|k| k == key);
-                        if ui.checkbox(&mut v, i.tr(label)).changed() {
-                            ask = Some(Box::new(move |s: &mut AppState| {
-                                s.set_report_setting(id, key, v)
-                            }));
-                        }
-                    }
-                    if ui.button(i.tr("Defaults")).clicked() {
-                        let keys = w.opened_settings.clone();
-                        ask = Some(Box::new(move |s: &mut AppState| {
-                            s.restore_report_settings(id, &keys)
-                        }));
-                    }
-                });
-            }
-            // HDOC-054: the report source.
-            ui.collapsing(i.tr("Report source"), |ui| {
-                if let Some(t) = rtype {
-                    ui.label(format!("{}: {}", i.tr("Report type"), i.tr(t.label())));
-                }
-                ui.label(format!("{}: {}", i.tr("Status"), i.tr("Up to date")));
-                if rtype.is_some_and(ReportType::project_wide) {
-                    ui.label(i.tr("Covers every workspace and workdesk of the variant"));
-                    return;
-                }
-                for src in &have {
-                    ui.horizontal(|ui| {
-                        ui.label(source_label(src));
-                        if ui.small_button(i.tr("Remove")).clicked() {
-                            let want: Vec<Source> =
-                                have.iter().copied().filter(|x| x != src).collect();
-                            ask = Some(Box::new(move |s: &mut AppState| {
-                                s.set_report_sources(id, &want)
-                            }));
-                        }
-                    });
-                }
-                ui.menu_button(i.tr("Add"), |ui| {
-                    for src in &offered {
-                        if ui.button(source_label(src)).clicked() {
-                            let mut want = have.clone();
-                            want.push(*src);
-                            ask = Some(Box::new(move |s: &mut AppState| {
-                                s.set_report_sources(id, &want)
-                            }));
-                            ui.close();
-                        }
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Save as template"));
-                ui.text_edit_singleline(&mut w.template_file);
-                if ui.button(i.tr("Save")).clicked() {
-                    let path = w.template_file.trim().to_string();
-                    ask = Some(Box::new(move |s: &mut AppState| {
-                        s.save_report_template(id, Path::new(&path))
-                    }));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Export to"));
-                ui.text_edit_singleline(&mut w.file);
-                if ui.button(i.tr("Export")).clicked() {
-                    let path = w.file.trim().to_string();
-                    ask = Some(Box::new(move |s: &mut AppState| {
-                        s.export_report(id, Path::new(&path))
-                    }));
-                }
-            })
-            .response
-            .on_hover_text(
-                i.tr("txt, csv, xml (with its style sheet) or xlsx, by the file's extension"),
-            );
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Process to"));
-                ui.text_edit_singleline(&mut w.processed_file);
-                if ui.button(i.tr("Process")).clicked() {
-                    let path = w.processed_file.trim().to_string();
-                    ask = Some(Box::new(move |s: &mut AppState| {
-                        s.process_report(id, Path::new(&path))
-                    }));
-                }
-            })
-            .response
-            .on_hover_text(i.tr(
-                "Through the program the settings name for this report type (External report processing)",
-            ));
+            search(ui, &i, &rows, &mut w);
+            crate::harness_board_ui::general_info(ui, &i, &fmt, o, false, &mut asks);
+            source(ui, doc, o, &i, &fmt, &mut w, &mut asks);
+            files(ui, &i, id, &mut w, &mut asks);
             if let Some(m) = &w.message {
                 ui.colored_label(ui.visuals().warn_fg_color, m);
             }
         });
+    settings(ctx, o, &i, &rows, &mut w, &mut asks);
     if !open {
         return;
     }
     state.harness_report = Some(w);
-    if let Some(a) = ask {
+    for a in asks {
         let r = a(state);
         if let Some(w) = &mut state.harness_report {
             w.message = r.err();
         }
+    }
+}
+
+/// A change of a report's columns.
+type ColumnChange = Box<dyn FnOnce(&mut Vec<Shown>)>;
+
+/// The table: a click on a header sorts by it, its menu has the rest (HDOC-053). A main row
+/// followed by sub rows is green, an empty row before it; the totals are yellow.
+fn table(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    o: &Object,
+    header: &[String],
+    rows: &[rep::Row],
+    w: &mut ReportWindow,
+    asks: &mut Vec<Ask>,
+) {
+    let id = o.id;
+    let shown = rep::shown(o);
+    let grouped = rows.iter().any(|r| r.kind == RowKind::Sub);
+    let mut change = |f: ColumnChange| {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.change_report_columns(id, f)
+        }));
+    };
+    // Sorting by a column from the header sorts by it alone.
+    let by = |k: usize, sort: Option<Sort>| -> ColumnChange {
+        Box::new(move |v| {
+            for (n, c) in v.iter_mut().enumerate() {
+                c.sort = sort.filter(|_| n == k);
+            }
+        })
+    };
+    let mut open_settings = None;
+    egui::Grid::new("harness_report_table")
+        .striped(!grouped)
+        .show(ui, |ui| {
+            for (k, h) in header.iter().enumerate() {
+                let sort = shown.get(k).and_then(|c| c.sort);
+                let mark = match sort {
+                    Some(Sort::Ascending) => " ^",
+                    Some(Sort::Descending) => " v",
+                    None => "",
+                };
+                let r = ui.button(format!("{h}{mark}"));
+                if r.clicked() {
+                    change(by(
+                        k,
+                        Some(match sort {
+                            Some(Sort::Ascending) => Sort::Descending,
+                            _ => Sort::Ascending,
+                        }),
+                    ));
+                }
+                r.context_menu(|ui| {
+                    for (label, sort) in [
+                        ("Sort ascending", Some(Sort::Ascending)),
+                        ("Sort descending", Some(Sort::Descending)),
+                        ("Clear sorting", None),
+                    ] {
+                        if ui.button(i.tr(label)).clicked() {
+                            change(by(k, sort));
+                        }
+                    }
+                    ui.separator();
+                    for (label, to) in [("Move left", k.wrapping_sub(1)), ("Move right", k + 1)] {
+                        let b = egui::Button::new(i.tr(label));
+                        if ui.add_enabled(to < header.len(), b).clicked() {
+                            change(Box::new(move |v| v.swap(k, to)));
+                        }
+                    }
+                    let b = egui::Button::new(i.tr("Hide column"));
+                    if ui.add_enabled(header.len() > 1, b).clicked() {
+                        change(Box::new(move |v| {
+                            v.remove(k);
+                        }));
+                    }
+                    ui.separator();
+                    for (label, page) in [
+                        ("Columns…", SettingsPage::Columns),
+                        ("Filter…", SettingsPage::Filter),
+                    ] {
+                        if ui.button(i.tr(label)).clicked() {
+                            open_settings = Some(page);
+                        }
+                    }
+                });
+            }
+            ui.end_row();
+            for (k, r) in rows.iter().enumerate() {
+                if grouped && k > 0 && r.kind == RowKind::Main {
+                    ui.label("");
+                    ui.end_row();
+                }
+                let bg = if w.selected.contains(&k) {
+                    Some(ui.visuals().selection.bg_fill)
+                } else {
+                    match r.kind {
+                        RowKind::Main if grouped => Some(egui::Color32::from_rgb(0x4c, 0xb0, 0x50)),
+                        RowKind::Main | RowKind::Sub => None,
+                        RowKind::Totals => Some(egui::Color32::from_rgb(0xd9, 0xc8, 0x3a)),
+                    }
+                };
+                for c in &r.cells {
+                    let mut t = egui::RichText::new(c);
+                    if let Some(col) = bg {
+                        t = t.background_color(col.gamma_multiply(0.35));
+                        if r.kind != RowKind::Sub {
+                            t = t.strong();
+                        }
+                    }
+                    if ui
+                        .add(egui::Label::new(t).sense(egui::Sense::click()))
+                        .clicked()
+                        && !w.selected.remove(&k)
+                    {
+                        w.selected.insert(k);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    if let Some(page) = open_settings {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.open_report_settings(page)
+        }));
+    }
+}
+
+/// Text search (HDOC-054).
+fn search(ui: &mut egui::Ui, i: &I18n, rows: &[rep::Row], w: &mut ReportWindow) {
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Search"));
+        ui.text_edit_singleline(&mut w.search).labelled_by(l.id);
+        ui.checkbox(&mut w.case_sensitive, i.tr("Case-sensitive"));
+        ui.checkbox(&mut w.find_all, i.tr("Find all"));
+        ui.checkbox(&mut w.add_to_selection, i.tr("Add to selection"));
+        if ui.button(i.tr("Find")).clicked() {
+            if !w.add_to_selection {
+                w.selected.clear();
+            }
+            w.selected
+                .extend(rep::search(rows, &w.search, w.case_sensitive, w.find_all));
+        }
+    });
+}
+
+/// The report source (HDOC-054): the type, the electrical configuration, and the harnesses
+/// with their documents. A report is worked out when it is shown, so it is up to date, as
+/// of the last change of its sources.
+fn source(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    o: &Object,
+    i: &I18n,
+    fmt: &seized_core::value::DisplayFormat,
+    w: &mut ReportWindow,
+    asks: &mut Vec<Ask>,
+) {
+    let id = o.id;
+    let Some(t) = rep::report_type(o) else { return };
+    let have = rep::sources(o);
+    let covered = rep::query(doc, o, t).sources;
+    let name = |id: ObjectId| {
+        doc.get(id)
+            .map(|x| x.text(hpj::NAME_KEY).to_string())
+            .unwrap_or_default()
+    };
+    let changed = |d: ObjectId| doc.get(d).and_then(|x| x.get(hpj::MODIFIED_KEY));
+    egui::CollapsingHeader::new(i.tr("Report source")).show(ui, |ui| {
+        egui::Grid::new("harness_report_info").show(ui, |ui| {
+            ui.label(i.tr("Report type"));
+            ui.label(i.tr(t.label()));
+            ui.end_row();
+            ui.label(i.tr("Status"));
+            ui.label(i.tr("Up to date"));
+            ui.end_row();
+            ui.label(i.tr("Last report update"));
+            let last = covered
+                .iter()
+                .filter_map(|s| match changed(s.document)? {
+                    Value::DateTime(t) => Some(*t),
+                    _ => None,
+                })
+                .max();
+            ui.label(last.map_or(String::new(), |t| Value::DateTime(t).display(fmt)));
+            ui.end_row();
+            let l = ui.label(i.tr("Electrical configuration"));
+            let current = o.text(opt::SELECTED_KEY).to_string();
+            let mut chosen = current.clone();
+            egui::ComboBox::from_id_salt("harness_report_configuration")
+                .selected_text(if chosen.is_empty() {
+                    i.tr(opt::NOT_SPECIFIED).to_string()
+                } else {
+                    chosen.clone()
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen, String::new(), i.tr(opt::NOT_SPECIFIED));
+                    for c in o
+                        .parent
+                        .map(|v| opt::configurations(doc, v))
+                        .unwrap_or_default()
+                    {
+                        let n = c.text(opt::NAME_KEY).to_string();
+                        ui.selectable_value(&mut chosen, n.clone(), n);
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            ui.end_row();
+            if chosen != current {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    let c = opt::select(s.project_doc()?, id, &chosen)?;
+                    s.harness_project_commit("Electrical configuration", vec![c])
+                }));
+            }
+        });
+        if t.project_wide() {
+            ui.label(i.tr("Covers every workspace and workdesk of the variant"));
+        }
+        egui::Grid::new("harness_report_sources")
+            .striped(true)
+            .show(ui, |ui| {
+                for h in ["Name", "Source", "Last update"] {
+                    ui.strong(i.tr(h));
+                }
+                ui.end_row();
+                for src in &covered {
+                    ui.label(name(src.harness));
+                    ui.label(name(src.document));
+                    ui.label(
+                        changed(src.document)
+                            .map(|v| v.display(fmt))
+                            .unwrap_or_default(),
+                    );
+                    if !t.project_wide() {
+                        if w.removing == Some(*src) {
+                            ui.label(i.tr("Remove from the report?"));
+                            if ui.button(i.tr("Yes")).clicked() {
+                                let want: Vec<Source> =
+                                    have.iter().copied().filter(|x| x != src).collect();
+                                w.removing = None;
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.set_report_sources(id, &want)
+                                }));
+                            }
+                            if ui.button(i.tr("No")).clicked() {
+                                w.removing = None;
+                            }
+                        } else if ui.small_button(i.tr("Remove")).clicked() {
+                            w.removing = Some(*src);
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        if t.project_wide() {
+            return;
+        }
+        ui.menu_button(i.tr("Add"), |ui| {
+            // Workspace and workdesk harnesses go together in a report.
+            let offered = rep::offered(doc, o);
+            for (k, label) in [
+                (DocKind::Workspace, "Workspaces"),
+                (DocKind::Workdesk, "Workdesks"),
+            ] {
+                let of: Vec<Source> = offered
+                    .iter()
+                    .copied()
+                    .filter(|s| doc.get(s.document).and_then(hpj::kind) == Some(k))
+                    .collect();
+                if of.is_empty() {
+                    continue;
+                }
+                ui.weak(i.tr(label));
+                for src in of {
+                    let text = format!("{} ({})", name(src.harness), name(src.document));
+                    if ui.button(text).clicked() {
+                        let mut want = have.clone();
+                        want.push(src);
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_report_sources(id, &want)
+                        }));
+                    }
+                }
+            }
+        });
+    });
+}
+
+/// Saving as a template (HDOC-055), the export (HDOC-058) and the external processing
+/// (HDOC-051).
+fn files(ui: &mut egui::Ui, i: &I18n, id: ObjectId, w: &mut ReportWindow, asks: &mut Vec<Ask>) {
+    type Run = fn(&mut AppState, ObjectId, &Path) -> Result<(), String>;
+    let commands: [(&str, &str, &mut String, &str, Run); 3] = [
+        (
+            "Save as template",
+            "Save",
+            &mut w.template_file,
+            "The columns, settings and translation, for other reports to start from",
+            |s, id, p| s.save_report_template(id, p),
+        ),
+        (
+            "Export to",
+            "Export",
+            &mut w.file,
+            "txt, csv, xml (with its style sheet) or xlsx, by the file's extension",
+            AppState::export_report,
+        ),
+        (
+            "Process to",
+            "Process",
+            &mut w.processed_file,
+            "Through the program the settings name for this report type (External report processing)",
+            |s, id, p| s.process_report(id, p),
+        ),
+    ];
+    egui::Grid::new("harness_report_files").show(ui, |ui| {
+        for (label, button, file, hint, run) in commands {
+            let l = ui.label(i.tr(label)).on_hover_text(i.tr(hint));
+            // In a grid a field is no wider than the space left, which is none here.
+            ui.add(egui::TextEdit::singleline(file).desired_width(400.0))
+                .labelled_by(l.id);
+            if ui.button(i.tr(button)).clicked() {
+                let path = file.trim().to_string();
+                asks.push(Box::new(move |s: &mut AppState| {
+                    run(s, id, Path::new(&path))
+                }));
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// The settings dialog (HDOC-056): columns, filter and the type's options; each change
+/// shows at once, Defaults takes back those made since it was opened.
+fn settings(
+    ctx: &egui::Context,
+    o: &Object,
+    i: &I18n,
+    rows: &[rep::Row],
+    w: &mut ReportWindow,
+    asks: &mut Vec<Ask>,
+) {
+    let (Some(mut d), Some(t)) = (w.settings.take(), rep::report_type(o)) else {
+        return;
+    };
+    let id = o.id;
+    let mut open = true;
+    let mut error = None;
+    egui::Window::new(i.tr("Report settings"))
+        .id(egui::Id::unique("harness_report_settings"))
+        .default_size([420.0, 420.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            egui::Panel::bottom("harness_report_settings_buttons").show(ui, |ui| {
+                if ui
+                    .button(i.tr("Defaults"))
+                    .on_hover_text(i.tr("Takes back the changes made since this was opened"))
+                    .clicked()
+                {
+                    let opened = d.opened.clone();
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.restore_report_settings(id, opened)
+                    }));
+                }
+            });
+            ui.horizontal(|ui| {
+                for (p, label) in [
+                    (SettingsPage::Columns, "Columns"),
+                    (SettingsPage::Filter, "Filter"),
+                    (SettingsPage::Options, "Options"),
+                ] {
+                    if p != SettingsPage::Options || !t.settings().is_empty() {
+                        ui.selectable_value(&mut d.page, p, i.tr(label));
+                    }
+                }
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| match d.page {
+                    SettingsPage::Columns => {
+                        let mut shown = rep::shown(o);
+                        if crate::harness_table_ui::columns_editor(
+                            ui,
+                            i,
+                            "report",
+                            t.columns(),
+                            &|k| rep::column(t, k),
+                            &mut shown,
+                        ) {
+                            asks.push(Box::new(move |s: &mut AppState| {
+                                s.change_report_columns(id, |v| *v = shown)
+                            }));
+                        }
+                    }
+                    SettingsPage::Filter => {
+                        let mut cells = vec![rep::header(o, None)];
+                        cells.extend(
+                            rows.iter()
+                                .filter(|r| r.kind != RowKind::Totals)
+                                .map(|r| r.cells.clone()),
+                        );
+                        let columns: Vec<crate::table_filter_ui::Column> =
+                            seized_core::table_filter::columns(&cells)
+                                .into_iter()
+                                // No row passes: nothing says what a column holds.
+                                .map(|(c, n)| (c, (cells.len() > 1).then_some(n)))
+                                .collect();
+                        let mut f = rep::filter(o);
+                        if crate::table_filter_ui::builder(
+                            ui,
+                            i,
+                            egui::Id::unique("harness_report_filter"),
+                            &columns,
+                            &mut f,
+                            &mut error,
+                        ) {
+                            asks.push(Box::new(move |s: &mut AppState| {
+                                s.harness_project_commit(
+                                    "Report filter",
+                                    vec![rep::set_filter(id, f.as_ref())],
+                                )
+                            }));
+                        }
+                    }
+                    SettingsPage::Options => {
+                        for (key, label) in t.settings() {
+                            let mut v = rep::setting(o, key);
+                            if ui.checkbox(&mut v, i.tr(label)).changed() {
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.set_report_setting(id, key, v)
+                                }));
+                            }
+                        }
+                    }
+                });
+        });
+    if let Some(e) = error {
+        w.message = Some(e);
+    }
+    if open {
+        w.settings = Some(d);
     }
 }
 
@@ -722,6 +1021,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                 chosen: all_sources(doc, &docs),
                 step: 0,
                 template: ctx.get("Template").unwrap_or("").to_string(),
+                configuration: String::new(),
             };
             s.create_report(&w).map(drop).map_err(ActionError::Failed)
         },
@@ -858,7 +1158,7 @@ mod tests {
             assert!(err.contains("broken template"), "{err}");
         }
         // Column order.
-        s.move_report_column(id, 0, 1).unwrap();
+        s.change_report_columns(id, |v| v.swap(0, 1)).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(rep::header(doc.get(id).unwrap(), None)[1], "Name");
         // T10.74: a connectable object report shows pin rows with its setting, back off with
@@ -874,12 +1174,14 @@ mod tests {
         };
         let plain = count(&s);
         assert_eq!(plain, 2);
+        s.open_report_settings(SettingsPage::Options).unwrap();
         s.set_report_setting(objects, "show_pins", true).unwrap();
         assert!(count(&s) > plain);
-        let opened = s.harness_report.as_ref().unwrap().opened_settings.clone();
-        s.restore_report_settings(objects, &opened).unwrap();
+        let window = s.harness_report.as_ref().unwrap();
+        let opened = window.settings.as_ref().unwrap().opened.clone();
+        s.restore_report_settings(objects, opened).unwrap();
         assert_eq!(count(&s), plain);
-        s.move_report_column(objects, 0, 1).unwrap();
+        s.change_report_columns(objects, |v| v.swap(0, 1)).unwrap();
         let t = tmp.path().join("objects.json");
         s.save_report_template(objects, &t).unwrap();
         let mut w = s.report_wizard_from_open().unwrap();
@@ -905,5 +1207,67 @@ mod tests {
         assert!(rep::sources(doc.get(all).unwrap()).is_empty());
         assert_eq!(rep::rows(doc, doc.get(all).unwrap()).len(), 1);
         assert!(s.set_report_sources(all, &have).is_err());
+    }
+
+    #[test]
+    fn a_report_is_sorted_filtered_and_renamed_in_its_window() {
+        // HDOC-053, HDOC-054, HDOC-056: the header sorts, the dialog has the columns and
+        // the filter, the info panel the revision.
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::{NodeT, Queryable};
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _, _) = crate::harness_nailboard_ui::tests::project(tmp.path());
+        let mut w = s.report_wizard_from_open().unwrap();
+        w.report_type = ReportType::WireHarnesses;
+        let id = s.create_report(&w).unwrap();
+        let mut h = Harness::builder()
+            .with_size([1300.0, 900.0])
+            .build_ui_state(
+                |ui: &mut egui::Ui, s: &mut crate::actions::tests::Checked| window(s, ui.ctx()),
+                s,
+            );
+        h.run();
+        let shown = |h: &Harness<'_, crate::actions::tests::Checked>| {
+            rep::shown(h.state().project_doc().unwrap().get(id).unwrap())
+        };
+        for want in [Sort::Ascending, Sort::Descending] {
+            h.get_all_by_label_contains("Name")
+                .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
+                .unwrap()
+                .click();
+            h.run();
+            assert_eq!(shown(&h)[0].sort, Some(want));
+        }
+        let rows = |h: &Harness<'_, crate::actions::tests::Checked>| -> Vec<String> {
+            let doc = h.state().project_doc().unwrap();
+            rep::rows(doc, doc.get(id).unwrap())
+                .into_iter()
+                .map(|r| r.cells[0].clone())
+                .collect()
+        };
+        assert_eq!(rows(&h), ["WH2", "WH1"]);
+        h.get_by_label("Settings…").click();
+        h.run();
+        let before = shown(&h).len();
+        // Below the fold of the dialog.
+        h.get_by_label("ERP number").scroll_to_me();
+        h.run();
+        h.get_by_label("ERP number").click();
+        h.run();
+        assert_eq!(shown(&h).len(), before + 1);
+        h.get_by_label("Defaults").click();
+        h.run();
+        assert_eq!(shown(&h).len(), before);
+        h.get_by_label("Filter").click();
+        h.run();
+        h.get_by_label("Add condition").click();
+        h.run();
+        let f = |h: &Harness<'_, crate::actions::tests::Checked>| {
+            rep::filter(h.state().project_doc().unwrap().get(id).unwrap())
+        };
+        assert_eq!(f(&h).unwrap().text(), "Name IS NOT BLANK");
+        h.get_by_label("Clear").click();
+        h.run();
+        assert_eq!(f(&h), None);
     }
 }

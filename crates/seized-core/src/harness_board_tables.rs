@@ -1,84 +1,109 @@
-//! Tables and balloons on nailboards (T10.67, T10.68; spec HDOC-019, HDOC-023, HDOC-025,
-//! HDOC-026, HDOC-027, HDOC-028, HLIB-076).
+//! Tables on nailboards and cable drawings (T10.67, T10.68, T14.24, ADR-0284; spec HDOC-015,
+//! HDOC-019, HDOC-023, HDOC-026, HDOC-027, HDOC-028, HDOC-033).
 //!
 //! A board table is a table (HLIB-062's group with its generated lines and texts) whose
-//! cells come from the board's harnesses, by its kind: the bills of materials, the
-//! accessory list, the wire list (with each wire's raster cells), the wire harnesses, the
-//! content at a control point, a connectable object's pins and wires, or drawing notes
-//! from a text file. It remembers its kind, its subject (the control point, the object or
-//! the notes), its hidden columns and its filter, and Update fills it again. Hiding a
-//! column in several tables of one kind hides it in each.
+//! rows are the entries the reports have for the drawing's own harnesses
+//! ([`crate::harness_report_types`]), with the item number and the raster position as
+//! columns only a drawing has; or the drawing's notes or header. Its group keeps what it
+//! shows as a [`Spec`], and Update fills it again.
 //!
-//! A balloon is a circle beside a part's symbol with the part's number in the bill of
-//! materials: its project BOM ID when it has one, else its row in the aggregated bill. A
-//! part kept out of bills of materials gets an empty balloon (HLIB-076). Running the
-//! command again adds the balloons that are missing, so a deleted one comes back.
+//! How a table looks and which columns, order and filter it has are its [`Settings`]: those
+//! the display configuration gives its kind, until the table is given its own.
 
-use seized_geom::{Point, Shape, pt};
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+
+use seized_geom::{Point, pt};
 
 use crate::command::Change;
+use crate::harness_attached as at;
 use crate::harness_doc as hd;
+use crate::harness_library::{self as hl, ItemType};
 use crate::harness_nailboard as nb;
-use crate::harness_path_parts::{self as pp, Line};
 use crate::harness_paths::{self as hpa, End, EndSide};
-use crate::harness_table::{self as ht, Table};
+use crate::harness_pins as pn;
+use crate::harness_protection as pr;
+use crate::harness_report_cells::{self as cells, Entry};
+use crate::harness_report_types::{self as types, Query};
+use crate::harness_reports::{Column, ReportType, RowKind, natural};
+pub use crate::harness_reports::{Shown, Sort};
+use crate::harness_table::{self as ht, LineStyle, Look, Table};
 use crate::object::{Document, Object, ObjectId};
 use crate::table_filter::Filter;
 use crate::value::Value;
 
 /// A board table's kind, [`Kind::key`], on its group.
 pub const KIND_KEY: &str = "harness_board_table.kind";
-/// Its hidden columns, space-separated keys.
-pub const HIDDEN_KEY: &str = "harness_board_table.hidden";
-/// Its subject: the control point of a content table, the placement of a connectable
-/// object table.
-pub const SUBJECT_KEY: &str = "harness_board_table.subject";
-/// Its filter (HDOC-019), as text.
-pub const FILTER_KEY: &str = "harness_board_table.filter";
-/// A notes table's file, its text as last read and its column separator (HDOC-027).
-pub const NOTES_FILE_KEY: &str = "harness_board_table.notes_file";
-pub const NOTES_TEXT_KEY: &str = "harness_board_table.notes_text";
-pub const NOTES_SEPARATOR_KEY: &str = "harness_board_table.notes_separator";
-/// A drawing header's unlocked fields (HDOC-033): `field<TAB>value` per line.
-pub const HEADER_KEY: &str = "harness_board_table.header";
-/// A balloon's part placement.
-pub const BALLOON_KEY: &str = "harness_board.balloon_of";
-const BALLOON_RADIUS: f64 = 4.0;
+/// What it shows, a [`Spec`] as JSON.
+pub const SPEC_KEY: &str = "harness_board_table.spec";
 const COLUMN_WIDTH: f64 = 30.0;
 const ROW_HEIGHT: f64 = 6.0;
+/// The accessory list's category for the accessories of an assembly its parts replace
+/// (HDOC-026).
+pub const OTHERS: &str = "Others";
 
 /// The board tables (HDOC-026, HDOC-027, HDOC-028).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// One row per part, with its quantity.
+    #[default]
     Bom,
-    /// One row per placed object.
+    /// One row per piece.
     BomSingleLine,
-    /// The accessories of the drawing's parts.
+    /// The assemblies and devices with their parts, accessories and total weight.
+    Assemblies,
+    /// The accessories of the drawing's parts by category.
     Accessories,
+    /// The accessories of one part.
+    PartAccessories,
     /// Every wire of the drawing, from and to, with its raster cells.
     WireList,
     /// The wire harnesses the drawing was built from.
     Harnesses,
+    /// The cable units the drawing was built from.
+    CableUnits,
     /// What leaves a control point.
     Content,
+    /// The surface protections and what they pass through.
+    Protections,
+    /// How each surface protection is drawn.
+    ProtectionLegend,
     /// A connectable object's pins and their wires.
     Connector,
+    /// A special component's pins and their wires.
+    Special,
     /// Notes from a text file.
     Notes,
     /// The drawing header: the General info's fields (HDOC-033).
     Header,
 }
 
+const fn col(key: &'static str, caption: &'static str) -> Column {
+    Column {
+        key: std::borrow::Cow::Borrowed(key),
+        caption: std::borrow::Cow::Borrowed(caption),
+    }
+}
+
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Bom,
         Kind::BomSingleLine,
+        Kind::Assemblies,
         Kind::Accessories,
+        Kind::PartAccessories,
         Kind::WireList,
         Kind::Harnesses,
+        Kind::CableUnits,
         Kind::Content,
+        Kind::Protections,
+        Kind::ProtectionLegend,
         Kind::Connector,
+        Kind::Special,
         Kind::Notes,
         Kind::Header,
     ];
@@ -87,11 +112,17 @@ impl Kind {
         match self {
             Kind::Bom => "bom",
             Kind::BomSingleLine => "bom_single_line",
+            Kind::Assemblies => "assemblies",
             Kind::Accessories => "accessories",
+            Kind::PartAccessories => "part_accessories",
             Kind::WireList => "wire_list",
             Kind::Harnesses => "harnesses",
+            Kind::CableUnits => "cable_units",
             Kind::Content => "content",
+            Kind::Protections => "protections",
+            Kind::ProtectionLegend => "protection_legend",
             Kind::Connector => "connector",
+            Kind::Special => "special",
             Kind::Notes => "notes",
             Kind::Header => "header",
         }
@@ -101,11 +132,17 @@ impl Kind {
         match self {
             Kind::Bom => "Bill of materials",
             Kind::BomSingleLine => "Bill of materials (single line)",
+            Kind::Assemblies => "Assembly and device content",
             Kind::Accessories => "Accessory list",
+            Kind::PartAccessories => "Part accessories",
             Kind::WireList => "Wire list",
             Kind::Harnesses => "Wire harnesses",
+            Kind::CableUnits => "Cable units",
             Kind::Content => "Bundle content",
+            Kind::Protections => "Surface protections",
+            Kind::ProtectionLegend => "Surface protection legend",
             Kind::Connector => "Connectable object",
+            Kind::Special => "Special component",
             Kind::Notes => "Drawing notes",
             Kind::Header => "Drawing header",
         }
@@ -115,177 +152,381 @@ impl Kind {
         Kind::ALL.into_iter().find(|x| x.key() == k)
     }
 
-    /// Whether the kind needs a subject: a control point (content) or a placement
-    /// (connectable object).
-    pub fn needs_subject(self) -> bool {
-        matches!(self, Kind::Content | Kind::Connector)
+    /// The kinds a nailboard, or with `cable_drawing` a cable drawing, offers (HDOC-027).
+    pub fn offered(cable_drawing: bool) -> impl Iterator<Item = Kind> {
+        Kind::ALL.into_iter().filter(move |k| match k {
+            Kind::Harnesses => !cable_drawing,
+            Kind::CableUnits => cable_drawing,
+            _ => true,
+        })
     }
 
-    /// Its columns: key and caption.
-    pub fn columns(self) -> &'static [(&'static str, &'static str)] {
+    /// What the kind is about, when it is about one thing: said when none is chosen.
+    pub fn subject(self) -> Option<&'static str> {
         match self {
-            Kind::Bom => &[
-                ("no", "No."),
-                ("part", "Part number"),
-                ("variant", "Variant"),
-                ("quantity", "Quantity"),
+            Kind::Content => Some("Choose the control point"),
+            Kind::Connector => Some("Choose the connectable object"),
+            Kind::Special => Some("Choose the special component"),
+            Kind::PartAccessories => Some("Choose the part"),
+            _ => None,
+        }
+    }
+
+    /// Whether placement `p` can be what a table of the kind is about.
+    pub fn takes(self, doc: &Document, p: &Object) -> bool {
+        let Some(t) = hd::item_type(p) else {
+            return false;
+        };
+        match self {
+            Kind::Connector => !t.is_special_component() && !pins_of(doc, p).is_empty(),
+            Kind::Special => t.is_special_component(),
+            Kind::PartAccessories => true,
+            _ => false,
+        }
+    }
+
+    /// The report whose columns and entries the kind has.
+    fn report(self) -> Option<ReportType> {
+        Some(match self {
+            Kind::Bom => ReportType::BomAggregated,
+            Kind::BomSingleLine => ReportType::BomSingleLine,
+            Kind::Assemblies => ReportType::AssemblyDevice,
+            Kind::Accessories | Kind::PartAccessories => ReportType::Accessory,
+            Kind::WireList | Kind::Content => ReportType::WireList,
+            Kind::Harnesses => ReportType::WireHarnesses,
+            Kind::CableUnits => ReportType::CableUnits,
+            Kind::Protections | Kind::ProtectionLegend => ReportType::SurfaceProtection,
+            Kind::Connector => ReportType::ConnectableObject,
+            Kind::Special => ReportType::SpecialComponents,
+            Kind::Notes | Kind::Header => return None,
+        })
+    }
+
+    /// Its columns: those a drawing adds, then its report's.
+    pub fn columns(self) -> &'static [Column] {
+        static ALL: LazyLock<Vec<Vec<Column>>> =
+            LazyLock::new(|| Kind::ALL.into_iter().map(Kind::registry).collect());
+        &ALL[self as usize]
+    }
+
+    fn registry(self) -> Vec<Column> {
+        let number = col("no", "No.");
+        let mut out = match self {
+            Kind::Notes => return vec![number, col("name", "Name"), col("note", "Note")],
+            Kind::Header => return vec![col("field", "Field"), col("value", "Value")],
+            Kind::Accessories => vec![number, col("category", "Category")],
+            Kind::WireList => vec![number, col("position", "Raster position")],
+            Kind::Content | Kind::Protections => vec![number, col("kind", "Kind")],
+            Kind::ProtectionLegend => vec![number, col("sample", "Sample")],
+            Kind::Connector | Kind::Special => vec![
+                number,
+                col("to_object", "To object"),
+                col("to_pin", "To pin"),
+                col("color", "Color"),
+                col("cross_section", "Cross-section"),
+                col("length", "Length"),
+                col("stripping_length", "Stripping length"),
             ],
-            Kind::BomSingleLine => &[
-                ("no", "No."),
-                ("name", "Name"),
-                ("part", "Part number"),
-                ("variant", "Variant"),
-            ],
-            Kind::Accessories => &[
-                ("host", "Host"),
-                ("part", "Part number"),
-                ("variant", "Variant"),
-                ("amount", "Amount"),
-            ],
+            _ => vec![number],
+        };
+        for c in self.report().map_or(&[][..], ReportType::columns) {
+            if !out.iter().any(|x| x.key == c.key) {
+                out.push(c.clone());
+            }
+        }
+        out
+    }
+
+    /// The columns it shows until it is told others.
+    pub fn default_columns(self) -> &'static [&'static str] {
+        match self {
+            Kind::Bom => &["no", "part_number", "variant", "quantity_length"],
+            Kind::BomSingleLine => &["no", "name", "part_number", "variant", "length"],
+            Kind::Assemblies => &["name", "part_number", "variant", "type", "total_weight"],
+            Kind::Accessories => &["category", "part_number", "variant", "amount"],
+            Kind::PartAccessories => &["no", "part_number", "variant", "amount"],
             Kind::WireList => &[
-                ("name", "Name"),
-                ("from_object", "From object"),
-                ("from_pin", "From pin"),
-                ("to_object", "To object"),
-                ("to_pin", "To pin"),
-                ("length", "Length"),
-                ("color", "Color"),
-                ("position", "Raster position"),
+                "name",
+                "from_object",
+                "from_pin",
+                "to_object",
+                "to_pin",
+                "length",
+                "color",
+                "position",
             ],
-            Kind::Harnesses => &[("name", "Name"), ("members", "Members")],
-            Kind::Content => &[("name", "Name"), ("kind", "Kind"), ("part", "Part number")],
-            Kind::Connector => &[
-                ("pin", "Pin"),
-                ("wire", "Wire"),
-                ("to_object", "To object"),
-                ("to_pin", "To pin"),
-            ],
-            Kind::Notes => &[("no", "No."), ("name", "Name"), ("note", "Note")],
-            Kind::Header => &[("field", "Field"), ("value", "Value")],
+            Kind::Harnesses | Kind::CableUnits => &["name", "part_number", "quantity"],
+            Kind::Content => &["name", "kind", "part_number"],
+            Kind::Protections => &["name", "kind", "part_number", "length"],
+            Kind::ProtectionLegend => &["sample", "part_number", "part_description"],
+            Kind::Connector | Kind::Special => &["pin", "wire", "to_object", "to_pin"],
+            Kind::Notes => &["no", "name", "note"],
+            Kind::Header => &["field", "value"],
+        }
+    }
+
+    /// Column `key` of the kind: its own, or a free property's or master data's.
+    pub fn column(self, key: &str) -> Option<Column> {
+        let own = self.columns().iter().find(|c| c.key == key).cloned();
+        own.or_else(|| crate::harness_reports::column(self.report()?, key))
+    }
+
+    /// The switches of its report type that a table of the kind has too (HDOC-028: show
+    /// cables, show cable content; HDOC-056).
+    pub fn options(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Kind::Bom => ReportType::BomAggregated.settings(),
+            Kind::WireList => ReportType::WireList.settings(),
+            _ => &[],
         }
     }
 }
 
-/// What a board table shows: its kind, subject, notes and filter.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Spec {
-    pub kind: Option<Kind>,
-    pub subject: Option<ObjectId>,
-    /// A notes table's file, its text and its separator.
-    pub notes: Option<(String, String, char)>,
+/// What a table's kind has by the display configuration, or a table of its own (HDOC-015,
+/// HDOC-023).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// A table of a connectable object or special component is placed by Update beside each
+    /// that has none (HDOC-015: place).
+    pub place: bool,
+    /// The columns shown, in order, those that sort in that order too; none: the kind's.
+    pub columns: Vec<Shown>,
+    /// The rows shown (HDOC-019).
     pub filter: Option<Filter>,
-    /// A header's unlocked fields and their own values.
+    /// Part types ([`ItemType::key`]) whose rows stand first, in this order, before any
+    /// column sorts (HDOC-015: sort by types).
+    pub types_first: Vec<String>,
+    pub use_title: bool,
+    /// The title; empty: the kind's name.
+    pub title: String,
+    pub use_header: bool,
+    pub use_note: bool,
+    pub note: String,
+    /// HDOC-023's flags, by what they show: pins no wire is on, and wires whose pin the part
+    /// does not have.
+    pub pins_without_wires: bool,
+    pub wires_without_pins: bool,
+    /// The kind's switched-on [`Kind::options`].
+    pub options: Vec<String>,
+    pub look: Look,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            place: false,
+            columns: Vec::new(),
+            filter: None,
+            types_first: Vec::new(),
+            use_title: true,
+            title: String::new(),
+            use_header: true,
+            use_note: false,
+            note: String::new(),
+            pins_without_wires: false,
+            wires_without_pins: false,
+            options: Vec::new(),
+            look: Look {
+                auto_fit: true,
+                ..Look::default()
+            },
+        }
+    }
+}
+
+impl Settings {
+    /// The columns a table of `kind` shows with these settings.
+    pub fn shown(&self, kind: Kind) -> Vec<Shown> {
+        if self.columns.is_empty() {
+            return kind
+                .default_columns()
+                .iter()
+                .map(|k| Shown::new(k))
+                .collect();
+        }
+        self.columns.clone()
+    }
+
+    /// Column `key` shown, last, or hidden; the last shown one stays.
+    pub fn show(&mut self, kind: Kind, key: &str, on: bool) {
+        let mut v = self.shown(kind);
+        let have = v.iter().position(|c| c.key == key);
+        match (have, on) {
+            (None, true) => v.push(Shown::new(key)),
+            (Some(k), false) if v.len() > 1 => {
+                v.remove(k);
+            }
+            _ => return,
+        }
+        // The widths were for the columns before.
+        self.look.widths.clear();
+        self.columns = v;
+    }
+}
+
+/// What `after` changed of `before`, on `on`: several tables edited together keep what the
+/// edit did not touch.
+pub fn take_changes(on: &mut Settings, before: &Settings, after: &Settings) {
+    use serde_json::Value as J;
+    fn take(on: &mut J, before: &J, after: &J) {
+        if before == after {
+            return;
+        }
+        match (on, before, after) {
+            (J::Object(o), J::Object(b), J::Object(a)) => {
+                for (k, v) in a {
+                    match (o.get_mut(k), b.get(k)) {
+                        (Some(x), Some(y)) => take(x, y, v),
+                        _ => {
+                            o.insert(k.clone(), v.clone());
+                        }
+                    }
+                }
+            }
+            (on, ..) => *on = after.clone(),
+        }
+    }
+    let json = |s: &Settings| serde_json::to_value(s).expect("table settings serialize");
+    let mut v = json(on);
+    take(&mut v, &json(before), &json(after));
+    *on = serde_json::from_value(v).expect("table settings read back");
+}
+
+/// A notes table's file (HDOC-027).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Notes {
+    pub file: String,
+    /// The file as last read.
+    pub text: String,
+    pub separator: char,
+    /// The notes in the order shown, by name, and whether each is; those of the file it does
+    /// not name follow in the file's order.
+    #[serde(default)]
+    pub order: Vec<(String, bool)>,
+}
+
+impl Notes {
+    /// The notes in order: name, text, whether shown.
+    pub fn list(&self) -> Vec<(String, String, bool)> {
+        let mut rest = notes(&self.text, self.separator);
+        let mut out = Vec::new();
+        for (name, on) in &self.order {
+            if let Some(k) = rest.iter().position(|(n, _)| n == name) {
+                let (n, t) = rest.remove(k);
+                out.push((n, t, *on));
+            }
+        }
+        out.extend(rest.into_iter().map(|(n, t)| (n, t, true)));
+        out
+    }
+}
+
+/// What a board table shows.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Spec {
+    pub kind: Kind,
+    /// Its name in the tree; empty: the kind's.
+    pub name: String,
+    /// The control point of a content table, the placement of a connectable object,
+    /// special component or part accessory table.
+    pub subject: Option<ObjectId>,
+    pub notes: Option<Notes>,
+    /// A header's unlocked fields and their own values (HDOC-033).
     pub header: Vec<(String, String)>,
+    /// HDOC-023's scale factor on the table's texts and cells, 1 as it is.
+    pub scale: Option<f64>,
+    /// Its own settings; none: the display configuration's.
+    pub own: Option<Settings>,
 }
 
 impl Spec {
     pub fn new(kind: Kind) -> Spec {
         Spec {
-            kind: Some(kind),
+            kind,
             ..Spec::default()
         }
     }
 
     /// The spec a table group carries.
-    pub fn of(g: &Object) -> Spec {
-        let file = g.text(NOTES_FILE_KEY);
-        Spec {
-            kind: Kind::of(g.text(KIND_KEY)),
-            subject: ObjectId::parse(g.text(SUBJECT_KEY)),
-            notes: (!file.is_empty()).then(|| {
-                (
-                    file.to_string(),
-                    g.text(NOTES_TEXT_KEY).to_string(),
-                    g.text(NOTES_SEPARATOR_KEY).chars().next().unwrap_or(';'),
-                )
-            }),
-            filter: crate::table_filter::parse(g.text(FILTER_KEY))
-                .ok()
-                .flatten(),
-            header: g
-                .text(HEADER_KEY)
-                .lines()
-                .filter_map(|l| l.split_once('\t'))
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .collect(),
-        }
+    pub fn of(g: &Object) -> Option<Spec> {
+        Kind::of(g.text(KIND_KEY))?;
+        serde_json::from_str(g.text(SPEC_KEY)).ok()
     }
 
-    /// The changes writing this spec onto group `g`.
-    fn store(&self, g: ObjectId, hidden: &[String]) -> Vec<Change> {
-        let text = |v: String| Value::Text(v);
-        let (file, notes, sep) = self.notes.clone().unwrap_or_default();
-        vec![
-            Change::set(g, KIND_KEY, text(self.kind.map_or("", Kind::key).into())),
-            Change::set(g, HIDDEN_KEY, text(hidden.join(" "))),
-            Change::set(
-                g,
-                SUBJECT_KEY,
-                text(self.subject.map(|s| s.to_string()).unwrap_or_default()),
-            ),
-            Change::set(
-                g,
-                FILTER_KEY,
-                text(self.filter.as_ref().map(Filter::text).unwrap_or_default()),
-            ),
-            Change::set(g, NOTES_FILE_KEY, text(file)),
-            Change::set(g, NOTES_TEXT_KEY, text(notes)),
-            Change::set(
-                g,
-                HEADER_KEY,
-                text(
-                    self.header
-                        .iter()
-                        .map(|(a, b)| format!("{a}\t{b}"))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
-            ),
-            Change::set(
-                g,
-                NOTES_SEPARATOR_KEY,
-                text(if sep == '\0' {
-                    String::new()
-                } else {
-                    sep.to_string()
-                }),
-            ),
+    fn store(&self, g: ObjectId) -> [Change; 2] {
+        let json = serde_json::to_string(self).expect("a table's spec serializes");
+        [
+            Change::set(g, KIND_KEY, Value::Text(self.kind.key().into())),
+            Change::set(g, SPEC_KEY, Value::Text(json)),
         ]
     }
-}
 
-/// The objects of `board`'s harnesses: their members and the accessories on them.
-fn objects<'d>(doc: &'d Document, board: &Object) -> Vec<&'d Object> {
-    nb::source_objects(doc, &nb::sources(board))
+    /// The settings it is drawn by on `board`.
+    pub fn settings(&self, doc: &Document, board: &Object) -> Settings {
+        self.own.clone().unwrap_or_else(|| {
+            crate::harness_display::active(doc, board)
+                .tables
+                .get(self.kind.key())
+                .cloned()
+                .unwrap_or_default()
+        })
+    }
+
+    /// Its name in the tree.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() {
+            self.kind.label()
+        } else {
+            &self.name
+        }
+    }
 }
 
 /// The aggregated bill of materials of `board`'s harnesses.
-pub fn bom(doc: &Document, board: &Object) -> Vec<Line> {
-    pp::bill_of_materials_of(doc, &objects(doc, board))
+pub fn bom(doc: &Document, board: &Object) -> Vec<Entry> {
+    entries_of(doc, board, ReportType::BomAggregated, &[])
 }
 
-/// The numbers of the bill's lines on `board` (HDOC-015, HDOC-025): by the display set's
-/// numbering of the part's type when it has one (its own counter per type, a range over the
-/// quantity when a delimiter is set, with prefix and suffix), else the project BOM ID, else
-/// the line's row.
-pub fn numbers(doc: &Document, board: &Object, lines: &[Line]) -> Vec<String> {
-    let set = crate::harness_display::active(doc, board);
-    let mut counters: std::collections::BTreeMap<String, usize> = Default::default();
-    lines
-        .iter()
-        .enumerate()
-        .map(|(row, l)| {
-            let t = crate::part_reference::stored(doc, &l.number, &l.variant)
-                .and_then(crate::harness_library::item_type)
+fn entries_of(doc: &Document, board: &Object, kind: ReportType, on: &[String]) -> Vec<Entry> {
+    types::entries(
+        doc,
+        &Query {
+            kind,
+            sources: nb::sources(board),
+            config: crate::harness_options::selected(doc, board).map(|c| c.id),
+            settings: on.to_vec(),
+        },
+    )
+}
+
+/// The item numbers of a drawing's parts (HDOC-015, HDOC-025): the No. column and the
+/// balloons.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Numbers(Vec<((String, String), String)>);
+
+impl Numbers {
+    /// The numbers of the bill's rows on `board`: by the display configuration's numbering
+    /// of the part's type when it has one (its own counter per type, a range over the
+    /// quantity when a delimiter is set, with prefix and suffix), else the project BOM ID,
+    /// else the row.
+    pub fn of(doc: &Document, board: &Object) -> Numbers {
+        let set = crate::harness_display::active(doc, board);
+        let mut counters: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut out = Vec::new();
+        for (row, e) in bom(doc, board).iter().enumerate() {
+            let t = crate::part_reference::stored(doc, &e.part.0, &e.part.1)
+                .and_then(hl::item_type)
                 .map(|t| t.key().to_string());
-            match t.as_ref().and_then(|t| Some((t, set.numbering.get(t)?))) {
+            let text = match t.as_ref().and_then(|t| Some((t, set.numbering.get(t)?))) {
                 Some((t, n)) => {
                     let next = counters.entry(t.clone()).or_insert(1);
                     let first = *next;
                     let span = if n.delimiter.is_empty() {
                         1
                     } else {
-                        l.quantity.max(1)
+                        (e.quantity.round() as usize).max(1)
                     };
                     *next += span;
                     let body = if span > 1 {
@@ -295,46 +536,27 @@ pub fn numbers(doc: &Document, board: &Object, lines: &[Line]) -> Vec<String> {
                     };
                     format!("{}{body}{}", n.prefix, n.suffix)
                 }
-                None => crate::harness_bom::id_of(doc, &l.number, &l.variant)
+                None => crate::harness_bom::id_of(doc, &e.part.0, &e.part.1)
                     .unwrap_or_else(|| (row + 1).to_string()),
+            };
+            // A row of several variants numbers each of them.
+            for o in &e.objects {
+                let part = doc.get(*o).map(cells::part_of).unwrap_or_default();
+                if part.0 == e.part.0 {
+                    out.push((part, text.clone()));
+                }
             }
-        })
-        .collect()
-}
+            out.push((e.part.clone(), text));
+        }
+        Numbers(out)
+    }
 
-/// The number part `number` (`variant`) goes by on `board` (HDOC-025): its line's in
-/// [`numbers`]; none when it is not in the bill.
-pub fn number_of(
-    doc: &Document,
-    board: &Object,
-    lines: &[Line],
-    number: &str,
-    variant: &str,
-) -> Option<String> {
-    let row = lines
-        .iter()
-        .position(|l| l.number == number && l.variant == variant)?;
-    numbers(doc, board, lines).into_iter().nth(row)
-}
-
-/// A wire end's object and pin names.
-fn end_names(doc: &Document, e: End) -> (String, String) {
-    match e {
-        End::Pin { placement, pin } => (
-            doc.get(placement)
-                .map(|o| o.text(hd::NAME_KEY).to_string())
-                .unwrap_or_default(),
-            doc.get(pin)
-                .map(|o| o.text(crate::harness_pins::DESIGNATION_KEY).to_string())
-                .unwrap_or_default(),
-        ),
-        End::Aux(a) => (
-            doc.get(a)
-                .map(|o| o.text(hd::NAME_KEY).to_string())
-                .unwrap_or_default(),
-            String::new(),
-        ),
-        End::Free(_) => (String::new(), String::new()),
+    /// The number of part `number` (`variant`); none when it is not in the bill.
+    pub fn get(&self, part: &(String, String)) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(p, _)| p == part)
+            .map(|(_, t)| t.as_str())
     }
 }
 
@@ -378,276 +600,484 @@ pub fn set_header_field(
     field: &str,
     value: Option<&str>,
 ) -> Result<Vec<Change>, String> {
-    let o = doc.get(g).ok_or("The header is gone")?;
-    let mut spec = Spec::of(o);
-    if spec.kind != Some(Kind::Header) {
+    let mut spec = doc.get(g).and_then(Spec::of).ok_or("The header is gone")?;
+    if spec.kind != Kind::Header {
         return Err("Not a drawing header".into());
     }
     spec.header.retain(|(f, _)| f != field);
     if let Some(v) = value {
-        spec.header
-            .push((field.to_string(), v.replace(['\n', '\t'], " ")));
+        spec.header.push((field.to_string(), v.to_string()));
     }
-    Ok(redraw(doc, board, o, &spec, &hidden(o)))
+    Ok(redraw(doc, board, g, &spec))
 }
 
-/// The rows of `spec`, each as column key and value.
-fn rows<'a>(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<(&'a str, String)>> {
-    let lines = bom(doc, board);
-    let mut rows: Vec<Vec<(&str, String)>> = Vec::new();
-    match spec.kind {
-        None => {}
-        Some(Kind::Bom) => {
-            for l in &lines {
-                rows.push(vec![
-                    (
-                        "no",
-                        number_of(doc, board, &lines, &l.number, &l.variant).unwrap_or_default(),
-                    ),
-                    ("part", l.number.clone()),
-                    ("variant", l.variant.clone()),
-                    ("quantity", l.quantity.to_string()),
-                ]);
-            }
-        }
-        Some(Kind::BomSingleLine) => {
-            for o in objects(doc, board)
-                .into_iter()
-                .filter(|o| o.class == hd::PLACEMENT_CLASS)
-            {
-                let (n, v) = (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY));
-                rows.push(vec![
-                    (
-                        "no",
-                        number_of(doc, board, &lines, n, v).unwrap_or_default(),
-                    ),
-                    ("name", o.text(hd::NAME_KEY).to_string()),
-                    ("part", n.to_string()),
-                    ("variant", v.to_string()),
-                ]);
-            }
-        }
-        Some(Kind::Accessories) => {
-            use crate::harness_accessories as ha;
-            for a in objects(doc, board)
-                .into_iter()
-                .filter(|o| o.class == ha::CLASS)
-            {
-                let host = ObjectId::parse(a.text(ha::HOST_KEY))
-                    .and_then(|h| doc.get(h))
-                    .map(|h| h.text(hd::NAME_KEY).to_string())
-                    .unwrap_or_default();
-                rows.push(vec![
-                    ("host", host),
-                    ("part", a.text(ha::PART_KEY).to_string()),
-                    ("variant", a.text(ha::VARIANT_KEY).to_string()),
-                    (
-                        "amount",
-                        match a.text(ha::AMOUNT_KEY) {
-                            "" => "1".to_string(),
-                            t => t.to_string(),
-                        },
-                    ),
-                ]);
-            }
-        }
-        Some(Kind::WireList) => {
-            // HDOC-028: where each end lies on the board, in the raster's cells.
-            let raster = crate::harness_board_raster::of_board(doc, board.id)
-                .map(crate::harness_board_raster::Raster::of);
-            let l = nb::layout(doc, board);
-            let at = |wire: ObjectId, side: EndSide| {
-                l.pins
-                    .iter()
-                    .find(|p| p.wire == wire && p.side == side)
-                    .map(|p| l.point(p.node))
-            };
-            for w in objects(doc, board)
-                .into_iter()
-                .filter(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "wire")
-            {
-                let (fo, fp) = end_names(doc, hpa::end(w, EndSide::A));
-                let (to, tp) = end_names(doc, hpa::end(w, EndSide::B));
-                let position = raster
-                    .map(|r| {
-                        crate::harness_board_raster::span(
-                            &r,
-                            at(w.id, EndSide::A),
-                            at(w.id, EndSide::B),
-                        )
-                    })
-                    .unwrap_or_default();
-                rows.push(vec![
-                    ("name", w.text(hd::NAME_KEY).to_string()),
-                    ("from_object", fo),
-                    ("from_pin", fp),
-                    ("to_object", to),
-                    ("to_pin", tp),
-                    (
-                        "length",
-                        format!(
-                            "{} mm",
-                            (crate::harness_routing::length(doc, w) * 10.0).round() / 10.0
-                        ),
-                    ),
-                    ("color", w.text(hpa::COLOR_KEY).to_string()),
-                    ("position", position),
-                ]);
-            }
-        }
-        Some(Kind::Harnesses) => {
-            for s in nb::sources(board) {
-                let n = crate::harness_groups::members(doc, s.document, s.harness).len();
-                rows.push(vec![
-                    (
-                        "name",
-                        doc.get(s.harness)
-                            .map(|h| h.text(hd::NAME_KEY).to_string())
-                            .unwrap_or_default(),
-                    ),
-                    ("members", n.to_string()),
-                ]);
-            }
-        }
-        Some(Kind::Content) => {
-            // HDOC-027: the paths running through the control point's place on the board.
-            let Some(cp) = spec.subject.and_then(|c| doc.get(c)) else {
-                return rows;
-            };
-            let at =
-                hpa::CP_POSITION_KEYS.map(|k| cp.get(k).and_then(Value::as_dec).unwrap_or(0.0));
-            for p in objects(doc, board)
-                .into_iter()
-                .filter(|o| o.class == hd::PATH_CLASS)
-            {
-                let through = hpa::points(doc, p).iter().any(|q| {
-                    (q.at.x - at[0]).abs() < 1e-6
-                        && (q.at.y - at[1]).abs() < 1e-6
-                        && (q.at.z - at[2]).abs() < 1e-6
-                }) || crate::harness_routing::routed(p)
-                    .iter()
-                    .any(|r| Some(r.organizer) == cp.parent);
-                if through {
-                    rows.push(vec![
-                        ("name", p.text(hd::NAME_KEY).to_string()),
-                        ("kind", p.text(hd::PATH_KIND_KEY).to_string()),
-                        ("part", p.text(hpa::PART_KEY).to_string()),
-                    ]);
-                }
-            }
-        }
-        Some(Kind::Connector) => {
-            let Some(pl) = spec.subject else { return rows };
-            for w in objects(doc, board)
-                .into_iter()
-                .filter(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "wire")
-            {
-                for (mine, other) in [(EndSide::A, EndSide::B), (EndSide::B, EndSide::A)] {
-                    if let End::Pin { placement, .. } = hpa::end(w, mine)
-                        && placement == pl
-                    {
-                        let (_, pin) = end_names(doc, hpa::end(w, mine));
-                        let (to, tp) = end_names(doc, hpa::end(w, other));
-                        rows.push(vec![
-                            ("pin", pin),
-                            ("wire", w.text(hd::NAME_KEY).to_string()),
-                            ("to_object", to),
-                            ("to_pin", tp),
-                        ]);
-                    }
-                }
-            }
-            rows.sort_by(|a, b| a[0].1.cmp(&b[0].1));
-        }
-        Some(Kind::Header) => {
-            for (field, value) in header_fields(board) {
-                let own = spec
-                    .header
-                    .iter()
-                    .find(|(f, _)| *f == field)
-                    .map(|(_, v)| v.clone());
-                rows.push(vec![
-                    ("field", field.to_string()),
-                    ("value", own.unwrap_or(value)),
-                ]);
-            }
-        }
-        Some(Kind::Notes) => {
-            if let Some((_, text, sep)) = &spec.notes {
-                for (k, (name, note)) in notes(text, *sep).into_iter().enumerate() {
-                    rows.push(vec![
-                        ("no", (k + 1).to_string()),
-                        ("name", name),
-                        ("note", note),
-                    ]);
-                }
-            }
-        }
-    }
-    rows
+fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
+    let (n, v) = cells::part_of(o);
+    crate::part_reference::stored(doc, &n, &v)
 }
 
-/// The table's cells: the header and a row per item passing the filter, hidden columns
-/// left out (the filter sees only the shown ones, HDOC-019).
-pub fn cells(doc: &Document, board: &Object, spec: &Spec, hidden: &[String]) -> Vec<Vec<String>> {
-    let Some(kind) = spec.kind else {
+fn pins_of<'d>(doc: &'d Document, p: &Object) -> Vec<&'d Object> {
+    stored(doc, p)
+        .map(|part| pn::top_pins(doc, part.id))
+        .unwrap_or_default()
+}
+
+fn name(o: &Object) -> &str {
+    o.text(hd::NAME_KEY)
+}
+
+/// The pins of placement `p` with the wires on them, a row per wire (HDOC-028): its far end
+/// under To object and To pin. With `lonely_pins` the pins without wires too, with
+/// `lonely_wires` the wires whose pin the part does not have.
+fn pin_rows(doc: &Document, p: &Object, lonely_pins: bool, lonely_wires: bool) -> Vec<Entry> {
+    let Some(document) = p.parent else {
         return Vec::new();
     };
-    let cols: Vec<(&str, &str)> = kind
-        .columns()
-        .iter()
-        .copied()
-        .filter(|(k, _)| !hidden.iter().any(|h| h == k))
-        .collect();
-    let mut out = vec![cols.iter().map(|(_, c)| c.to_string()).collect::<Vec<_>>()];
-    for r in rows(doc, board, spec) {
-        out.push(
-            cols.iter()
-                .map(|(k, _)| {
-                    r.iter()
-                        .find(|(rk, _)| rk == k)
-                        .map(|(_, v)| v.clone())
-                        .unwrap_or_default()
-                })
-                .collect(),
-        );
+    let wire = |w: ObjectId, side: EndSide| -> Option<Entry> {
+        let o = doc.get(w)?;
+        let e = Entry::of(doc, RowKind::Main, o);
+        let far = match side {
+            EndSide::A => "to",
+            EndSide::B => "from",
+        };
+        let near = match side {
+            EndSide::A => "from",
+            EndSide::B => "to",
+        };
+        let v = |key: &str| cells::cell(doc, &e, key);
+        let own = vec![
+            ("wire", name(o).to_string()),
+            ("to_object", v(&format!("{far}_object"))),
+            ("to_pin", v(&format!("{far}_pin"))),
+            ("stripping_length", v(&format!("stripping_length_{near}"))),
+        ];
+        Some(Entry { own, ..e })
+    };
+    let pins = pins_of(doc, p);
+    let mut out = Vec::new();
+    if let Some(part) = stored(doc, p) {
+        for pin in &pins {
+            let mut own = cells::pin_cells(doc, p, part, pin);
+            own.retain(|(k, _)| *k != "wire");
+            own.push(("name", name(p).to_string()));
+            let wires = at::wires_on(doc, document, p.id, pin.id);
+            for mut e in wires.iter().filter_map(|(w, s)| wire(*w, *s)) {
+                e.own.extend(own.clone());
+                out.push(e);
+            }
+            if wires.is_empty() && lonely_pins {
+                let mut e = Entry::new(RowKind::Main, Some(pin.id));
+                e.host = Some(p.id);
+                e.own = own;
+                out.push(e);
+            }
+        }
     }
-    match &spec.filter {
-        Some(f) => f.apply(out),
-        None => out,
+    if lonely_wires {
+        for w in doc.children(document).filter(|o| o.class == hd::PATH_CLASS) {
+            for side in [EndSide::A, EndSide::B] {
+                if let End::Pin { placement, pin } = hpa::end(w, side)
+                    && placement == p.id
+                    && !pins.iter().any(|x| x.id == pin)
+                    && let Some(e) = wire(w.id, side)
+                {
+                    out.push(e.with("name", name(p)));
+                }
+            }
+        }
     }
+    out
 }
 
-/// A table group's hidden columns.
-pub fn hidden(g: &Object) -> Vec<String> {
-    g.text(HIDDEN_KEY)
-        .split_whitespace()
-        .map(String::from)
+/// What leaves control point `cp` (HDOC-027): the paths through its place, and the
+/// protections on the segments beside it.
+fn content_rows(doc: &Document, objects: &[&Object], cp: &Object) -> Vec<Entry> {
+    let at = hpa::CP_POSITION_KEYS.map(|k| cp.get(k).and_then(Value::as_dec).unwrap_or(0.0));
+    let here = |q: &seized_geom::harness_path::ControlPoint| {
+        (q.at.x - at[0]).abs() < 1e-6
+            && (q.at.y - at[1]).abs() < 1e-6
+            && (q.at.z - at[2]).abs() < 1e-6
+    };
+    let mut out = Vec::new();
+    for o in objects {
+        let kind = if o.class == hd::PATH_CLASS {
+            let through = hpa::points(doc, o).iter().any(here)
+                || crate::harness_routing::routed(o)
+                    .iter()
+                    .any(|r| Some(r.organizer) == cp.parent);
+            through.then_some(match o.text(hd::PATH_KIND_KEY) {
+                "wire" => "Wire",
+                "cable" => "Cable",
+                "twist" => "Twist",
+                _ => "Bundle",
+            })
+        } else if o.class == pr::CLASS {
+            let covered = pr::covers(o);
+            let beside = covered.iter().any(|s| {
+                let Some(path) = doc.get(s.organizer) else {
+                    return false;
+                };
+                let p = hpa::points(doc, path);
+                p.get(s.index..=s.index + 1)
+                    .is_some_and(|ends| ends.iter().any(here))
+            });
+            beside.then_some("Surface protection")
+        } else {
+            None
+        };
+        if let Some(k) = kind {
+            out.push(Entry::of(doc, RowKind::Main, o).with("kind", k));
+        }
+    }
+    out
+}
+
+/// The accessory list (HDOC-026): each accessory under the part it serves; the own ones of
+/// an assembly or device its parts replace under Others, last, and its parts' accessories
+/// under it either way.
+fn accessory_rows(doc: &Document, board: &Object, on: &[String]) -> Vec<Entry> {
+    let mut out: Vec<Entry> = entries_of(doc, board, ReportType::Accessory, on)
+        .into_iter()
+        .map(|e| {
+            let host = e
+                .object
+                .and_then(|o| doc.get(o))
+                .and_then(|o| ObjectId::parse(o.text(crate::harness_accessories::HOST_KEY)))
+                .and_then(|h| doc.get(h));
+            let replaced = host
+                .and_then(|h| stored(doc, h))
+                .is_some_and(types::breaks_up);
+            let category = if replaced {
+                OTHERS
+            } else {
+                host.map_or("", name)
+            };
+            e.with("category", category)
+        })
+        .collect();
+    for p in nb::objects(doc, board) {
+        out.extend(
+            part_accessories_inside(doc, p)
+                .into_iter()
+                .map(|e| e.with("category", name(p)).with("host", name(p))),
+        );
+    }
+    out.sort_by_key(|e| {
+        let c = cells::cell(doc, e, "category");
+        (c == OTHERS, natural(&c))
+    });
+    out
+}
+
+/// Whether part `p` is made of other parts.
+pub fn is_assembly(p: &Object) -> bool {
+    matches!(
+        hl::item_type(p),
+        Some(ItemType::Assembly | ItemType::Device)
+    )
+}
+
+/// The accessories the parts of assembly or device `p` have inside it: the non-graphical
+/// items of its content.
+pub fn part_accessories_inside(doc: &Document, p: &Object) -> Vec<Entry> {
+    stored(doc, p)
+        .filter(|part| is_assembly(part))
+        .map(|part| types::contents(doc, part, p, RowKind::Main))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(i, _)| !i.graphical)
+        .map(|(_, e)| {
+            let n = cells::cell(doc, &e, "quantity_length");
+            e.with("amount", n)
+        })
         .collect()
 }
 
-/// The board table `spec` drawn with its top left corner at `at`, its size from its cells.
-fn draw(
-    page: ObjectId,
-    spec: &Spec,
-    cells: Vec<Vec<String>>,
-    hidden: &[String],
-    at: Point,
-) -> Vec<Change> {
-    let columns = cells.first().map_or(1, Vec::len).max(1);
-    let size = (
-        COLUMN_WIDTH * columns as f64,
-        ROW_HEIGHT * cells.len().max(1) as f64,
-    );
-    let t = Table {
-        title: spec.kind.map(|k| k.label().to_string()),
-        header: true,
-        cells,
-        ..Table::default()
+/// The accessories the part accessory table of placement `p` lists (HDOC-026): for an
+/// assembly or device by its two flags, its own (prefer its symbol) and its parts' (break
+/// up); for any other part its own.
+pub fn part_accessories(doc: &Document, p: &Object) -> Vec<Entry> {
+    let part = stored(doc, p);
+    let (own, inside) = match part.filter(|part| is_assembly(part)) {
+        Some(part) => (prefers_symbol(part), types::breaks_up(part)),
+        None => (true, false),
     };
-    let (g, mut out) = ht::add(page, &t, at, pt(at.x + size.0, at.y - size.1));
-    out.extend(spec.store(g, hidden));
+    let mut out = Vec::new();
+    if own && let Some(d) = p.parent {
+        out.extend(
+            crate::harness_accessories::of_host(doc, d, p.id)
+                .into_iter()
+                .map(|a| types::accessory(doc, RowKind::Main, a)),
+        );
+    }
+    if inside {
+        out.extend(part_accessories_inside(doc, p));
+    }
     out
+}
+
+/// Whether assembly or device part `p` is drawn as one symbol, its own (HWS-011).
+pub fn prefers_symbol(p: &Object) -> bool {
+    p.get(crate::harness_path_parts::PREFER_SYMBOL_KEY)
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// How protection `o` is drawn, as the legend's sample.
+fn sample_of(doc: &Document, set: &crate::harness_display::DisplaySet, o: &Object) -> String {
+    let own = || {
+        let part = stored(doc, o)?;
+        let c = part.text(crate::harness_special::COLOR_KEY);
+        crate::connection_data::rgba(c).map(|c| {
+            i64::from(crate::color::nearest_index(
+                [c[0], c[1], c[2]].map(|x| (x * 255.0).round() as u8),
+            ))
+        })
+    };
+    let color = Some(set.flag("protection.apply_color"))
+        .filter(|on| *on)
+        .and_then(|_| own())
+        .unwrap_or_else(|| set.color("protection.color"));
+    let line = set.text("protection.line_type");
+    use crate::format::{Choice, LineType};
+    ht::sample(LineStyle {
+        color,
+        line_type: LineType::ALL
+            .iter()
+            .find(|x| x.name() == line)
+            .map_or(0, |x| x.code()),
+        thickness: set.number("protection.thickness"),
+    })
+}
+
+/// The entries of `spec` on `board` (a header's and notes' as entries of their own cells).
+fn entries(doc: &Document, board: &Object, spec: &Spec, s: &Settings) -> Vec<Entry> {
+    let objects = || nb::objects(doc, board);
+    let subject = spec.subject.and_then(|c| doc.get(c));
+    let grouped = ["group_by_part".to_string()];
+    let kind = spec.kind;
+    let of = |on: &[String]| {
+        kind.report()
+            .map(|r| entries_of(doc, board, r, on))
+            .unwrap_or_default()
+    };
+    match kind {
+        Kind::Bom | Kind::BomSingleLine | Kind::WireList => of(&s.options),
+        Kind::Assemblies => of(&["show_sub_parts".into(), "show_accessories".into()]),
+        // HDOC-027: one row per part number, whatever else differs.
+        Kind::Harnesses | Kind::CableUnits => of(&grouped),
+        Kind::Accessories => accessory_rows(doc, board, &[]),
+        Kind::PartAccessories => subject
+            .map(|p| part_accessories(doc, p))
+            .unwrap_or_default(),
+        Kind::Content => subject
+            .map(|c| content_rows(doc, &objects(), c))
+            .unwrap_or_default(),
+        Kind::Connector | Kind::Special => subject
+            .map(|p| pin_rows(doc, p, s.pins_without_wires, s.wires_without_pins))
+            .unwrap_or_default(),
+        Kind::Protections => of(&[])
+            .into_iter()
+            .flat_map(|e| {
+                let inside = e
+                    .object
+                    .and_then(|o| doc.get(o))
+                    .map(|o| cells::passes_through(doc, o))
+                    .unwrap_or_default();
+                let below = inside.into_iter().filter_map(|id| {
+                    let o = doc.get(id)?;
+                    let t = hd::item_type(o).map_or("", ItemType::label);
+                    Some(Entry::of(doc, RowKind::Sub, o).with("kind", t))
+                });
+                std::iter::once(e.with("kind", "Surface protection"))
+                    .chain(below)
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+        Kind::ProtectionLegend => {
+            let set = crate::harness_display::active(doc, board);
+            let mut out: Vec<Entry> = Vec::new();
+            for e in of(&[]) {
+                if !out.iter().any(|x| x.part == e.part)
+                    && let Some(o) = e.object.and_then(|o| doc.get(o))
+                {
+                    let sample = sample_of(doc, &set, o);
+                    out.push(e.with("sample", sample));
+                }
+            }
+            out
+        }
+        Kind::Header => header_fields(board)
+            .into_iter()
+            .map(|(field, value)| {
+                let own = spec.header.iter().find(|(f, _)| *f == field);
+                Entry::new(RowKind::Main, None)
+                    .with("field", field)
+                    .with("value", own.map_or(value, |(_, v)| v.clone()))
+            })
+            .collect(),
+        Kind::Notes => spec
+            .notes
+            .iter()
+            .flat_map(Notes::list)
+            .filter(|(.., on)| *on)
+            .enumerate()
+            .map(|(k, (name, note, _))| {
+                Entry::new(RowKind::Main, None)
+                    .with("no", (k + 1).to_string())
+                    .with("name", name)
+                    .with("note", note)
+            })
+            .collect(),
+    }
+}
+
+/// What the cells of a drawing's own columns need, worked out once per table.
+struct Extra<'d> {
+    doc: &'d Document,
+    numbers: Option<Numbers>,
+    layout: Option<(
+        crate::harness_board_raster::Raster,
+        crate::harness_drawing_layout::Layout,
+    )>,
+}
+
+impl Extra<'_> {
+    fn cell(&self, e: &Entry, key: &str) -> String {
+        if let Some((_, v)) = e.own.iter().find(|(k, _)| *k == key) {
+            return v.clone();
+        }
+        match key {
+            "no" => self
+                .numbers
+                .as_ref()
+                .and_then(|n| n.get(&e.part))
+                .unwrap_or_default()
+                .to_string(),
+            // HDOC-028: where each end lies on the drawing, in the raster's cells.
+            "position" => self
+                .layout
+                .as_ref()
+                .zip(e.object)
+                .map(|((r, l), wire)| {
+                    let at = |side: EndSide| {
+                        l.pins
+                            .iter()
+                            .find(|p| p.wire == wire && p.side == side)
+                            .map(|p| l.point(p.node))
+                    };
+                    crate::harness_board_raster::span(r, at(EndSide::A), at(EndSide::B))
+                })
+                .unwrap_or_default(),
+            _ => {
+                let v = cells::cell(self.doc, e, key);
+                // On a drawing a length says its unit.
+                if key != "quantity_length" && key.contains("length") && v.parse::<f64>().is_ok() {
+                    format!("{v} mm")
+                } else {
+                    v
+                }
+            }
+        }
+    }
+}
+
+/// The table's cells: the header's captions and a row per item passing the filter, which
+/// sees only the shown columns (HDOC-019).
+pub fn cells(doc: &Document, board: &Object, spec: &Spec) -> Vec<Vec<String>> {
+    let s = spec.settings(doc, board);
+    let shown: Vec<(Shown, Column)> = s
+        .shown(spec.kind)
+        .into_iter()
+        .filter_map(|c| {
+            let column = spec.kind.column(&c.key)?;
+            Some((c, column))
+        })
+        .collect();
+    let has = |key: &str| shown.iter().any(|(c, _)| c.key == key);
+    let extra = Extra {
+        doc,
+        numbers: has("no").then(|| Numbers::of(doc, board)),
+        layout: crate::harness_board_raster::of_board(doc, board.id)
+            .filter(|_| has("position"))
+            .map(|r| {
+                (
+                    crate::harness_board_raster::Raster::of(r),
+                    nb::layout(doc, board),
+                )
+            }),
+    };
+    let captions: Vec<String> = shown.iter().map(|(_, c)| c.caption.to_string()).collect();
+    let rows = entries(doc, board, spec, &s)
+        .into_iter()
+        .map(|e| {
+            let row = shown.iter().map(|(_, c)| extra.cell(&e, &c.key)).collect();
+            (e, row)
+        })
+        .collect();
+    let place = |e: &Entry| {
+        let part = crate::part_reference::stored(doc, &e.part.0, &e.part.1);
+        let t = part
+            .and_then(hl::item_type)
+            .or_else(|| hd::item_type(doc.get(e.object?)?));
+        t.and_then(|t| s.types_first.iter().position(|k| k == t.key()))
+            .unwrap_or(usize::MAX)
+    };
+    let columns: Vec<Shown> = shown.into_iter().map(|(c, _)| c).collect();
+    let listed =
+        crate::harness_reports::arrange(rows, &columns, &captions, s.filter.as_ref(), &place);
+    std::iter::once(captions)
+        .chain(listed.into_iter().map(|(_, r)| r))
+        .collect()
+}
+
+/// The table `spec` is drawn as on `board`.
+fn table(doc: &Document, board: &Object, spec: &Spec) -> Table {
+    let s = spec.settings(doc, board);
+    let mut cells = cells(doc, board, spec);
+    if !s.use_header && !cells.is_empty() {
+        cells.remove(0);
+    }
+    let title = if s.title.is_empty() {
+        spec.kind.label()
+    } else {
+        &s.title
+    };
+    let mut look = s.look;
+    if let Some(k) = spec.scale {
+        for t in [
+            &mut look.content,
+            &mut look.header,
+            &mut look.title,
+            &mut look.note,
+        ] {
+            t.size *= k;
+        }
+    }
+    Table {
+        title: s.use_title.then(|| title.to_string()),
+        note: s.use_note.then_some(s.note),
+        header: s.use_header,
+        cells,
+        look,
+        ..Table::default()
+    }
+}
+
+/// The size table `t` is drawn in: what its texts need, else its box `had` with the rows as
+/// high as they were, else the usual cells.
+fn size_of(t: &Table, had: Option<((f64, f64), usize)>, scale: f64) -> (f64, f64) {
+    let rows = t.cells.len().max(1) as f64;
+    if t.look.auto_fit {
+        return t.fitted_size();
+    }
+    match had {
+        Some(((w, h), n)) => (w, h / n.max(1) as f64 * rows),
+        None => (
+            COLUMN_WIDTH * t.columns().max(1) as f64 * scale,
+            ROW_HEIGHT * rows * scale,
+        ),
+    }
 }
 
 /// Place a board table (HDOC-026, HDOC-027, HDOC-028) of `spec` with its top left corner at
@@ -658,35 +1088,18 @@ pub fn place(
     spec: &Spec,
     at: Point,
 ) -> Result<Vec<Change>, String> {
-    place_hiding(doc, board, spec, &[], at)
-}
-
-/// [`place`] with columns `hidden` (a template's tables, HDOC-009).
-pub fn place_hiding(
-    doc: &Document,
-    board: &Object,
-    spec: &Spec,
-    hidden: &[String],
-    at: Point,
-) -> Result<Vec<Change>, String> {
-    let kind = spec.kind.ok_or("Choose a table")?;
-    if kind.needs_subject() && spec.subject.is_none() {
-        return Err(match kind {
-            Kind::Content => "Choose the control point".into(),
-            _ => "Choose the connectable object".into(),
-        });
+    if let (Some(ask), None) = (spec.kind.subject(), spec.subject) {
+        return Err(ask.into());
     }
-    if kind == Kind::Notes && spec.notes.is_none() {
+    if spec.kind == Kind::Notes && spec.notes.is_none() {
         return Err("Choose the notes file".into());
     }
     let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
-    Ok(draw(
-        page,
-        spec,
-        cells(doc, board, spec, hidden),
-        hidden,
-        at,
-    ))
+    let t = table(doc, board, spec);
+    let (w, h) = size_of(&t, None, spec.scale.unwrap_or(1.0));
+    let (g, mut out) = ht::add(page, &t, at, pt(at.x + w, at.y - h));
+    out.extend(spec.store(g));
+    Ok(out)
 }
 
 /// The board tables on `page`.
@@ -696,55 +1109,88 @@ pub fn tables(doc: &Document, page: ObjectId) -> Vec<&Object> {
         .collect()
 }
 
-/// The top left corner of table group `g`.
-pub(crate) fn corner(doc: &Document, g: ObjectId) -> Option<Point> {
-    crate::groups::members(doc, g)
-        .iter()
-        .filter_map(|m| doc.get(*m))
-        .filter(|o| o.class != crate::props::class::TEXT)
-        .filter_map(crate::graphics::shape_of)
-        .map(Shape::bounds)
-        .reduce(seized_geom::Rect::union)
-        .map(|r| pt(r.min.x, r.max.y))
-}
-
-/// The changes drawing board table `g` again from `board`'s harnesses with `spec` and
-/// `hidden` columns, at the same top left corner (HDOC-050: Update refreshes tables fully).
-fn redraw(
-    doc: &Document,
-    board: &Object,
-    g: &Object,
-    spec: &Spec,
-    hidden: &[String],
-) -> Vec<Change> {
-    let (Some(page), Some(at)) = (g.parent, corner(doc, g.id)) else {
+/// The changes drawing board table `g` again from `board`'s harnesses with `spec`, at the
+/// same top left corner (HDOC-050: Update refreshes tables fully).
+pub fn redraw(doc: &Document, board: &Object, g: ObjectId, spec: &Spec) -> Vec<Change> {
+    let (Some(r), Some(before)) = (ht::bounds(doc, g), ht::of(doc, g)) else {
         return Vec::new();
     };
-    let mut out: Vec<Change> = crate::groups::members(doc, g.id)
-        .into_iter()
-        .map(Change::Remove)
-        .collect();
-    out.push(Change::Remove(g.id));
-    out.extend(draw(
-        page,
-        spec,
-        cells(doc, board, spec, hidden),
-        hidden,
-        at,
-    ));
+    let t = table(doc, board, spec);
+    let had = ((r.width(), r.height()), before.cells.len());
+    let (w, h) = size_of(&t, Some(had), 1.0);
+    let at = pt(r.min.x, r.max.y);
+    let mut out = ht::redraw(doc, g, &t, at, pt(at.x + w, at.y - h));
+    out.extend(spec.store(g));
     out
 }
 
-/// Update (HDOC-050): every board table of `board`'s page filled again.
-pub fn refresh(doc: &Document, board: &Object, page: ObjectId) -> Vec<Change> {
-    tables(doc, page)
-        .into_iter()
-        .flat_map(|g| redraw(doc, board, g, &Spec::of(g), &hidden(g)))
-        .collect()
+/// Update (HDOC-050): every board table of `board`'s page filled again, one whose subject
+/// left the drawing removed, and a table placed beside each connectable object and special
+/// component where the display configuration places them (HDOC-015).
+pub fn refresh(
+    doc: &Document,
+    board: &Object,
+    page: ObjectId,
+    symbols: &[(ObjectId, Point)],
+) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut about = Vec::new();
+    for g in tables(doc, page) {
+        let Some(spec) = Spec::of(g) else { continue };
+        if spec.subject.is_some_and(|s| doc.get(s).is_none()) {
+            out.extend(
+                crate::groups::members(doc, g.id)
+                    .into_iter()
+                    .chain([g.id])
+                    .map(Change::Remove),
+            );
+            continue;
+        }
+        about.push((spec.kind, spec.subject));
+        out.extend(redraw(doc, board, g.id, &spec));
+    }
+    for kind in [Kind::Connector, Kind::Special] {
+        if !Spec::new(kind).settings(doc, board).place {
+            continue;
+        }
+        for (o, at) in symbols {
+            let fits = doc.get(*o).is_some_and(|p| kind.takes(doc, p));
+            if fits && !about.contains(&(kind, Some(*o))) {
+                let spec = Spec {
+                    subject: Some(*o),
+                    ..Spec::new(kind)
+                };
+                out.extend(
+                    place(doc, board, &spec, pt(at.x + 15.0, at.y - 15.0)).unwrap_or_default(),
+                );
+            }
+        }
+    }
+    out
 }
 
-/// Columns (HDOC-023): column `column` hidden or shown in each of `groups` that has it, so
-/// several tables of one kind change together.
+/// Edit (HDOC-023): the settings of each of `groups` changed by `change`, which is told the
+/// table's kind; several tables of one type edit together. They become the tables' own.
+pub fn edit(
+    doc: &Document,
+    board: &Object,
+    groups: &[ObjectId],
+    change: &dyn Fn(Kind, &mut Settings),
+) -> Vec<Change> {
+    let mut out = Vec::new();
+    for g in groups {
+        let Some(mut spec) = doc.get(*g).and_then(Spec::of) else {
+            continue;
+        };
+        let mut s = spec.settings(doc, board);
+        change(spec.kind, &mut s);
+        spec.own = Some(s);
+        out.extend(redraw(doc, board, *g, &spec));
+    }
+    out
+}
+
+/// Columns (HDOC-023): column `column` hidden or shown in each of `groups` that has it.
 pub fn set_column(
     doc: &Document,
     board: &Object,
@@ -752,36 +1198,38 @@ pub fn set_column(
     column: &str,
     shown: bool,
 ) -> Vec<Change> {
-    let mut out = Vec::new();
-    for g in groups.iter().filter_map(|g| doc.get(*g)) {
-        let spec = Spec::of(g);
-        let Some(kind) = spec.kind else { continue };
-        if !kind.columns().iter().any(|(k, _)| *k == column) {
-            continue;
-        }
-        let mut h = hidden(g);
-        h.retain(|x| x != column);
-        if !shown {
-            h.push(column.to_string());
-        }
-        out.extend(redraw(doc, board, g, &spec, &h));
-    }
-    out
+    let of: Vec<ObjectId> = groups
+        .iter()
+        .copied()
+        .filter(|g| {
+            doc.get(*g)
+                .and_then(Spec::of)
+                .is_some_and(|s| s.kind.column(column).is_some())
+        })
+        .collect();
+    edit(doc, board, &of, &|kind, s| s.show(kind, column, shown))
 }
 
-/// Filter (HDOC-019): table `g` shows only the rows `filter` passes; none shows them all.
-pub fn set_filter(
-    doc: &Document,
-    board: &Object,
-    g: ObjectId,
-    filter: Option<Filter>,
-) -> Result<Vec<Change>, String> {
-    let o = doc.get(g).ok_or("The table is gone")?;
-    let spec = Spec {
-        filter,
-        ..Spec::of(o)
-    };
-    Ok(redraw(doc, board, o, &spec, &hidden(o)))
+/// Fit (HDOC-023): the cells of each of `groups` as large as their texts need, once.
+pub fn fit(doc: &Document, board: &Object, groups: &[ObjectId]) -> Vec<Change> {
+    let mut out = Vec::new();
+    for g in groups {
+        let (Some(r), Some(mut spec)) = (ht::bounds(doc, *g), doc.get(*g).and_then(Spec::of))
+        else {
+            continue;
+        };
+        let mut s = spec.settings(doc, board);
+        s.look.auto_fit = false;
+        let fitted = table(doc, board, &spec);
+        s.look.widths = fitted.fitted().0;
+        spec.own = Some(s);
+        let (w, h) = fitted.fitted_size();
+        let at = pt(r.min.x, r.max.y);
+        let t = table(doc, board, &spec);
+        out.extend(ht::redraw(doc, *g, &t, at, pt(at.x + w, at.y - h)));
+        out.extend(spec.store(*g));
+    }
+    out
 }
 
 /// The notes text of every notes table of `page` read again by `read` (HDOC-027: the file
@@ -794,90 +1242,14 @@ pub fn reread_notes(
     tables(doc, page)
         .into_iter()
         .filter_map(|g| {
-            let file = g.text(NOTES_FILE_KEY);
-            let text = read(file).filter(|_| !file.is_empty())?;
-            (text != g.text(NOTES_TEXT_KEY))
-                .then(|| Change::set(g.id, NOTES_TEXT_KEY, Value::Text(text)))
+            let mut spec = Spec::of(g)?;
+            let n = spec.notes.as_mut()?;
+            let text = read(&n.file).filter(|t| *t != n.text)?;
+            n.text = text;
+            Some(spec.store(g.id))
         })
+        .flatten()
         .collect()
-}
-
-/// Balloons (HDOC-025): one beside each part symbol of `board`'s page that has none, or only
-/// beside those of `only`. A part kept out of bills of materials gets an empty balloon.
-pub fn balloons(
-    doc: &Document,
-    board: &Object,
-    only: Option<&[ObjectId]>,
-) -> Result<Vec<Change>, String> {
-    let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
-    let have: Vec<ObjectId> = crate::graphics::elements(doc, page)
-        .into_iter()
-        .filter_map(|e| ObjectId::parse(e.text(BALLOON_KEY)))
-        .collect();
-    let l = nb::layout(doc, board);
-    let lines = bom(doc, board);
-    let mut out = Vec::new();
-    for (pl, n, _) in &l.symbols {
-        if have.contains(pl) || only.is_some_and(|o| !o.contains(pl)) {
-            continue;
-        }
-        let Some(o) = doc.get(*pl) else { continue };
-        let at = l.nodes[*n];
-        let center = pt(at[0] + 12.0, at[1] + 12.0);
-        let mut tag = |c: Change| {
-            if let Change::Insert(mut e) = c {
-                e.props
-                    .insert_raw(BALLOON_KEY, 0, Value::Text(pl.to_string()));
-                out.push(Change::Insert(e));
-            }
-        };
-        tag(crate::graphics::new_element(
-            page,
-            Shape::Circle {
-                center,
-                radius: BALLOON_RADIUS,
-            },
-        )
-        .1);
-        if let Some(no) = number_of(
-            doc,
-            board,
-            &lines,
-            o.text(hd::PART_KEY),
-            o.text(hd::VARIANT_KEY),
-        ) {
-            tag(crate::text::new_text(
-                page,
-                pt(
-                    center.x - BALLOON_RADIUS / 2.0,
-                    center.y - BALLOON_RADIUS / 2.0,
-                ),
-                [(crate::text::CONTENT_KEY, Value::Text(no))],
-            )
-            .1);
-        }
-    }
-    Ok(out)
-}
-
-/// The text of the balloon of placement `pl` on `page`, if it has one.
-pub fn balloon_text(doc: &Document, page: ObjectId, pl: ObjectId) -> Option<String> {
-    let key = pl.to_string();
-    let mut found = false;
-    let mut text = None;
-    for e in crate::graphics::elements(doc, page) {
-        if e.text(BALLOON_KEY) != key {
-            continue;
-        }
-        found = true;
-        if e.class == crate::props::class::TEXT {
-            text = e
-                .get(crate::text::CONTENT_KEY)
-                .and_then(Value::as_text)
-                .map(String::from);
-        }
-    }
-    found.then(|| text.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -885,9 +1257,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_groups as hg;
-    use crate::harness_library::ItemType;
     use crate::harness_nailboard::tests::document;
-    use crate::harness_paths::{self as hpa, Draft, End, PathKind};
+    use crate::harness_paths::{Draft, PathKind};
     use crate::harness_project::DocKind;
     use seized_geom::harness_path::Interpolation;
 
@@ -1007,7 +1378,10 @@ pub(crate) mod tests {
         let groups: Vec<ObjectId> = tables(&doc, page).iter().map(|g| g.id).collect();
         assert_eq!(groups.len(), 2);
         let t = ht::of(&doc, groups[0]).unwrap();
-        assert_eq!(t.cells[0], ["No.", "Part number", "Variant", "Quantity"]);
+        assert_eq!(
+            t.cells[0],
+            ["No.", "Part number", "Variant", "Quantity/length"]
+        );
         // C twice; D kept out of the bill.
         assert_eq!(t.cells.len(), 2);
         assert_eq!(t.cells[1], ["1", "C", "", "2"]);
@@ -1016,47 +1390,33 @@ pub(crate) mod tests {
         let after: Vec<ObjectId> = tables(&doc, page).iter().map(|g| g.id).collect();
         assert_eq!(after.len(), 2);
         for g in &after {
-            assert_eq!(header(&doc, *g), ["No.", "Part number", "Quantity"]);
+            assert_eq!(header(&doc, *g), ["No.", "Part number", "Quantity/length"]);
         }
         // Update fills them again and keeps the hidden column hidden.
         update(&mut doc, n);
         for g in tables(&doc, page) {
-            assert_eq!(header(&doc, g.id), ["No.", "Part number", "Quantity"]);
+            assert_eq!(
+                header(&doc, g.id),
+                ["No.", "Part number", "Quantity/length"]
+            );
         }
     }
 
     #[test]
-    fn a_deleted_balloon_returns_with_its_number_and_a_suppressed_part_gets_an_empty_one() {
-        // T10.67 AC: a deleted balloon returns with its number when the command is rerun;
-        // clearing the BOM flag shows an empty balloon.
-        let (mut doc, n, page, [x1, x2, x3]) = board();
-        let cs = balloons(&doc, doc.get(n).unwrap(), None).unwrap();
-        apply_raw(&mut doc, cs);
-        assert_eq!(balloon_text(&doc, page, x1).as_deref(), Some("1"));
-        assert_eq!(balloon_text(&doc, page, x2).as_deref(), Some("1"));
-        assert_eq!(
-            balloon_text(&doc, page, x3).as_deref(),
-            Some(""),
-            "kept out of the bill"
-        );
-        let key = x2.to_string();
-        let gone: Vec<Change> = crate::graphics::elements(&doc, page)
-            .into_iter()
-            .filter(|e| e.text(BALLOON_KEY) == key)
-            .map(|e| Change::Remove(e.id))
-            .collect();
-        apply_raw(&mut doc, gone);
-        assert_eq!(balloon_text(&doc, page, x2), None);
-        let cs = balloons(&doc, doc.get(n).unwrap(), None).unwrap();
-        assert_eq!(cs.len(), 2, "only the missing balloon: circle and number");
-        apply_raw(&mut doc, cs);
-        assert_eq!(balloon_text(&doc, page, x2).as_deref(), Some("1"));
-        // For selected objects only.
-        assert!(
-            balloons(&doc, doc.get(n).unwrap(), Some(&[x1]))
-                .unwrap()
-                .is_empty()
-        );
+    fn an_edit_of_several_tables_keeps_what_it_did_not_touch() {
+        let before = Settings::default();
+        let mut after = before.clone();
+        after.look.header.size = 5.0;
+        after.show(Kind::Bom, "variant", false);
+        let mut other = Settings {
+            title: "Parts".into(),
+            ..Settings::default()
+        };
+        other.look.header.color = 3;
+        take_changes(&mut other, &before, &after);
+        assert_eq!(other.title, "Parts");
+        assert_eq!((other.look.header.size, other.look.header.color), (5.0, 3));
+        assert_eq!(other.columns, after.columns);
     }
 
     fn body(doc: &Document, page: ObjectId, kind: Kind) -> Vec<Vec<String>> {
@@ -1073,11 +1433,12 @@ pub(crate) mod tests {
         // T10.68 AC: an edited notes file shows after Update.
         let (mut doc, n, page, _) = board();
         let spec = Spec {
-            notes: Some((
-                "notes.txt".into(),
-                "Tape;Wrap every 50 mm\nLabel;Print white".into(),
-                ';',
-            )),
+            notes: Some(Notes {
+                file: "notes.txt".into(),
+                text: "Tape;Wrap every 50 mm\nLabel;Print white".into(),
+                separator: ';',
+                order: Vec::new(),
+            }),
             ..Spec::new(Kind::Notes)
         };
         let cs = place(&doc, doc.get(n).unwrap(), &spec, pt(0.0, 100.0)).unwrap();
@@ -1085,7 +1446,7 @@ pub(crate) mod tests {
         assert_eq!(body(&doc, page, Kind::Notes).len(), 3);
         let edited = "Tape;Wrap every 50 mm\nLabel;Print white\nClip;Every 200 mm".to_string();
         let cs = reread_notes(&doc, page, &|f| (f == "notes.txt").then(|| edited.clone()));
-        assert_eq!(cs.len(), 1);
+        assert!(!cs.is_empty());
         apply_raw(&mut doc, cs);
         update(&mut doc, n);
         let rows = body(&doc, page, Kind::Notes);
@@ -1109,11 +1470,11 @@ pub(crate) mod tests {
             xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max),
         );
         let r = Raster {
-            at: pt(lo - 5.0, -1000.0),
+            at: (lo - 5.0, -1000.0),
             size: ((hi - lo) / 2.0 + 5.0, 2000.0),
             columns: 2,
             rows: 2,
-            reverse: false,
+            ..Raster::default()
         };
         let cs = br::place(&doc, doc.get(n).unwrap(), r).unwrap();
         apply_raw(&mut doc, cs);
@@ -1160,7 +1521,9 @@ pub(crate) mod tests {
         );
         let g = tables(&doc, page)[0].id;
         let f = crate::table_filter::parse("\"To object\" = X2").unwrap();
-        let cs = set_filter(&doc, doc.get(n).unwrap(), g, f).unwrap();
+        let cs = edit(&doc, doc.get(n).unwrap(), &[g], &|_, s| {
+            s.filter = f.clone()
+        });
         apply_raw(&mut doc, cs);
         assert_eq!(body(&doc, page, Kind::Connector).len(), 2);
         update(&mut doc, n);
@@ -1177,6 +1540,260 @@ pub(crate) mod tests {
                 pt(0.0, 0.0)
             )
             .is_err()
+        );
+    }
+
+    fn put(doc: &mut Document, n: ObjectId, spec: Spec) -> ObjectId {
+        let cs = place(doc, doc.get(n).unwrap(), &spec, pt(0.0, 100.0)).unwrap();
+        apply_raw(doc, cs);
+        let page = ObjectId::parse(doc.get(n).unwrap().text(nb::PAGE_KEY)).unwrap();
+        tables(doc, page)
+            .into_iter()
+            .find(|g| Spec::of(g).as_ref() == Some(&spec))
+            .unwrap()
+            .id
+    }
+
+    fn accessory(doc: &mut Document, host: ObjectId, h: ObjectId, part: &str) {
+        let mut a = Object::new(crate::harness_accessories::CLASS);
+        a.parent = doc.get(host).unwrap().parent;
+        for (k, v) in [
+            (crate::harness_accessories::HOST_KEY, host.0.to_string()),
+            (crate::harness_accessories::PART_KEY, part.to_string()),
+            (hg::MEMBER_KEY, h.0.to_string()),
+        ] {
+            a.props.insert_raw(k, 0, Value::Text(v));
+        }
+        doc.insert(a);
+    }
+
+    /// Part C an assembly with cap CAP inside it.
+    fn assembly(doc: &mut Document) -> ObjectId {
+        let c = doc
+            .of_class(crate::parts::CLASS)
+            .find(|p| p.text(crate::parts::NUMBER_KEY) == "C")
+            .unwrap()
+            .id;
+        let t = Value::Text(ItemType::Assembly.key().into());
+        apply_raw(doc, vec![Change::set(c, hl::TYPE_KEY, t)]);
+        let mut i = Object::new(crate::harness_window3d::CLASS);
+        i.parent = Some(c);
+        let ins = crate::harness_part_logic::Insert {
+            number: "CAP".into(),
+            variant: String::new(),
+            graphical: false,
+            length: None,
+        };
+        i.props.insert_raw(
+            crate::harness_part_logic::INSERT_KEY,
+            0,
+            Value::Text(serde_json::to_string(&ins).unwrap()),
+        );
+        doc.insert(i);
+        c
+    }
+
+    fn flags(doc: &mut Document, part: ObjectId, prefer: bool, up: bool) {
+        use crate::harness_path_parts as pp;
+        apply_raw(
+            doc,
+            vec![
+                Change::set(part, pp::PREFER_SYMBOL_KEY, Value::Bool(prefer)),
+                Change::set(part, pp::BREAK_UP_KEY, Value::Bool(up)),
+            ],
+        );
+    }
+
+    #[test]
+    fn break_up_moves_an_assembly_s_accessories_to_others() {
+        // HDOC-026 AC: toggle break-up and the accessory list changes category.
+        let (mut doc, n, _, [x1, ..]) = board();
+        let h = nb::sources(doc.get(n).unwrap())[0].harness;
+        let c = assembly(&mut doc);
+        accessory(&mut doc, x1, h, "SEAL");
+        let rows = |doc: &Document| -> Vec<(String, String)> {
+            cells(doc, doc.get(n).unwrap(), &Spec::new(Kind::Accessories))[1..]
+                .iter()
+                .map(|r| (r[0].clone(), r[1].clone()))
+                .collect()
+        };
+        let is = |c: &str, p: &str| (c.to_string(), p.to_string());
+        flags(&mut doc, c, false, false);
+        assert_eq!(
+            rows(&doc),
+            [is("X1", "SEAL"), is("X1", "CAP"), is("X2", "CAP")]
+        );
+        flags(&mut doc, c, false, true);
+        assert_eq!(
+            rows(&doc),
+            [is("X1", "CAP"), is("X2", "CAP"), is(OTHERS, "SEAL")]
+        );
+    }
+
+    #[test]
+    fn a_part_accessory_table_follows_the_two_flags() {
+        // HDOC-026: both on: its own and its parts'; break up: its parts'; prefer symbol:
+        // its own; both off: none.
+        let (mut doc, n, _, [x1, _, x3]) = board();
+        let h = nb::sources(doc.get(n).unwrap())[0].harness;
+        let c = assembly(&mut doc);
+        accessory(&mut doc, x1, h, "SEAL");
+        accessory(&mut doc, x3, h, "CLIP");
+        let rows = |doc: &Document, of: ObjectId| -> Vec<String> {
+            let spec = Spec {
+                subject: Some(of),
+                ..Spec::new(Kind::PartAccessories)
+            };
+            let c = cells(doc, doc.get(n).unwrap(), &spec);
+            c[1..].iter().map(|r| r[1].clone()).collect()
+        };
+        for (prefer, up, want) in [
+            (true, true, vec!["SEAL", "CAP"]),
+            (false, true, vec!["CAP"]),
+            (true, false, vec!["SEAL"]),
+            (false, false, vec![]),
+        ] {
+            flags(&mut doc, c, prefer, up);
+            assert_eq!(rows(&doc, x1), want, "{prefer} {up}");
+        }
+        assert_eq!(rows(&doc, x3), ["CLIP"], "a plain connector lists its own");
+    }
+
+    #[test]
+    fn unconnected_pins_and_wires_show_by_their_flags() {
+        // HDOC-023: connectable object tables.
+        let (mut doc, n, _, [x1, ..]) = board();
+        let part = stored(&doc, doc.get(x1).unwrap()).unwrap().id;
+        let mut pin = Object::new(pn::PIN_CLASS);
+        pin.parent = Some(part);
+        pin.props
+            .insert_raw(pn::DESIGNATION_KEY, 0, Value::Text("2".into()));
+        doc.insert(pin);
+        let spec = Spec {
+            subject: Some(x1),
+            ..Spec::new(Kind::Connector)
+        };
+        let g = put(&mut doc, n, spec.clone());
+        assert_eq!(ht::of(&doc, g).unwrap().cells.len(), 3);
+        let cs = edit(&doc, doc.get(n).unwrap(), &[g], &|_, s| {
+            s.pins_without_wires = true
+        });
+        apply_raw(&mut doc, cs);
+        let rows = ht::of(&doc, g).unwrap().cells;
+        assert_eq!(rows.last().unwrap()[..2], ["2".to_string(), String::new()]);
+        // The wires' pin leaves the part.
+        let first = pn::top_pins(&doc, part)[0].id;
+        apply_raw(&mut doc, vec![Change::Remove(first)]);
+        assert_eq!(cells(&doc, doc.get(n).unwrap(), &spec).len(), 1);
+        let own = Spec {
+            own: Some(Settings {
+                wires_without_pins: true,
+                ..Settings::default()
+            }),
+            ..spec
+        };
+        assert_eq!(cells(&doc, doc.get(n).unwrap(), &own).len(), 3);
+    }
+
+    #[test]
+    fn a_table_follows_the_display_configuration_until_it_has_its_own_settings() {
+        // HDOC-015: the defaults of a kind, types first before the columns' sorting.
+        let (mut doc, n, page, _) = board();
+        // Its wires are of a part, so they are in the bill of materials too.
+        let mut part = Object::new(crate::parts::CLASS);
+        part.parent = doc
+            .of_class(crate::parts::DATABASE_CLASS)
+            .next()
+            .map(|o| o.id);
+        for (k, v) in [
+            (crate::parts::NUMBER_KEY, "W"),
+            (crate::harness_library::TYPE_KEY, ItemType::Wire.key()),
+        ] {
+            part.props.insert_raw(k, 0, Value::Text(v.into()));
+        }
+        doc.insert(part);
+        let wires: Vec<ObjectId> = doc
+            .of_class(hd::PATH_CLASS)
+            .filter(|o| o.text(hd::PATH_KIND_KEY) == "wire")
+            .map(|o| o.id)
+            .collect();
+        for w in wires {
+            apply_raw(
+                &mut doc,
+                vec![Change::set(w, hpa::PART_KEY, Value::Text("W".into()))],
+            );
+        }
+        let g = put(&mut doc, n, Spec::new(Kind::BomSingleLine));
+        let mut set = crate::harness_display::DisplaySet::new("S");
+        let mut s = Settings {
+            title: "Parts".into(),
+            types_first: vec![ItemType::Wire.key().into()],
+            ..Settings::default()
+        };
+        s.columns = vec![Shown {
+            key: "name".into(),
+            sort: Some(Sort::Descending),
+        }];
+        set.tables.insert(Kind::BomSingleLine.key().into(), s);
+        let cs = crate::harness_display::put(&doc, set).unwrap();
+        apply_raw(&mut doc, cs);
+        let c = crate::harness_display::apply(&doc, n, "S").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        update(&mut doc, n);
+        let t = ht::of(&doc, g).unwrap();
+        assert_eq!(t.title.as_deref(), Some("Parts"));
+        let names: Vec<&str> = t.cells[1..].iter().map(|r| r[0].as_str()).collect();
+        let wires = names.iter().take_while(|n| !n.starts_with('X')).count();
+        assert_eq!(wires, 2, "{names:?}");
+        assert_eq!(names[wires..], ["X2", "X1"]);
+        // Its own from the first edit on; the display configuration's again when told.
+        let cs = set_column(&doc, doc.get(n).unwrap(), &[g], "part_number", true);
+        apply_raw(&mut doc, cs);
+        assert!(Spec::of(doc.get(g).unwrap()).unwrap().own.is_some());
+        let spec = Spec::new(Kind::BomSingleLine);
+        let cs = redraw(&doc, doc.get(n).unwrap(), g, &spec);
+        apply_raw(&mut doc, cs);
+        assert_eq!(ht::of(&doc, g).unwrap().cells[0], ["Name"]);
+        assert_eq!(tables(&doc, page).len(), 1);
+    }
+
+    #[test]
+    fn connector_tables_are_placed_by_update_where_the_configuration_says() {
+        // HDOC-015: place, for connectable object tables.
+        let (mut doc, n, page, _) = board();
+        let mut set = crate::harness_display::DisplaySet::new("S");
+        let s = Settings {
+            place: true,
+            ..Settings::default()
+        };
+        set.tables.insert(Kind::Connector.key().into(), s);
+        let cs = crate::harness_display::put(&doc, set).unwrap();
+        apply_raw(&mut doc, cs);
+        let c = crate::harness_display::apply(&doc, n, "S").unwrap();
+        apply_raw(&mut doc, vec![c]);
+        for _ in 0..2 {
+            update(&mut doc, n);
+            assert_eq!(tables(&doc, page).len(), 3, "one for each connector");
+        }
+    }
+
+    #[test]
+    fn notes_keep_their_order_and_ticks_when_the_file_grows() {
+        // HDOC-027: order and toggle each note.
+        let n = Notes {
+            file: String::new(),
+            text: "A;1\nB;2\nC;3".into(),
+            separator: ';',
+            order: vec![
+                ("B".into(), true),
+                ("A".into(), false),
+                ("Gone".into(), true),
+            ],
+        };
+        let list: Vec<(String, bool)> = n.list().into_iter().map(|(n, _, on)| (n, on)).collect();
+        assert_eq!(
+            list,
+            [("B".into(), true), ("A".into(), false), ("C".into(), true)]
         );
     }
 }

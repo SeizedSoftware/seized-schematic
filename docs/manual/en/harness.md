@@ -68,12 +68,12 @@ In the routing window choose what wires may use, for example bundles and cable d
 <!-- help: #harness_nailboard_wizard; #harness_nailboard_sources; #harness_board_window -->
 ### Create a nailboard
 
-1. {cmd:harness.nailboard_create} asks for the harnesses and the drawing style.
+1. {cmd:harness.nailboard_create} asks for a template, the harnesses, an electrical configuration and the display configuration.
 2. The nailboard is a page at a scale of 1:1. Move branches so that they fit the board; the lengths stay.
 3. The nailboard window has the display settings, tables and dimensions.
 4. After changes in 3D, update it under **Drawing source**. Your arrangement stays.
 
-{cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends.
+{cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends. It asks the same questions.
 
 <a id="harness-display"></a>
 <!-- help: #harness_display_configurations -->
@@ -88,11 +88,27 @@ In the routing window choose what wires may use, for example bundles and cable d
 
 A drawing changes when you choose the configuration in its nailboard window and click **Apply**. **Avoid display configuration** lets the selected objects keep their own look.
 
+<a id="harness-tables"></a>
+<!-- help: #harness_table_window -->
+### Place tables, item numbers and a raster on a drawing
+
+These are in the nailboard window, under **Tables and balloons** and **Raster**.
+
+1. Choose the kind of table, for example a parts list, a wire list or the drawing's notes, and click **Place table**. Tables of connectors and of other single parts also ask for the part.
+2. **Edit…** opens the settings of the table: its title, columns, filter, order and look. **Edit together…** changes every table of the kind.
+3. A table without settings of its own looks as the display configuration says. **Follow the display configuration** takes its own settings away again.
+4. **Balloons for all** puts the item number of the parts list beside every part. **Balloons for selected** does so for the parts you select. A balloon you move keeps its place beside its part.
+5. A raster divides the drawing into fields. Wire lists can then say in which field a part is.
+
+Tables, balloons and the raster are drawn again when you update the drawing.
+
+A filter is a list of conditions, joined by **And** or **Or**. A group in the list is joined the other way. You can also type the filter, for example `Length > 100 AND Color LIKE R*`.
+
 <a id="harness-reports"></a>
-<!-- help: #harness_report_wizard; #harness_report; #harness_bom_ids; #harness_translation_editor -->
+<!-- help: #harness_report_wizard; #harness_report; #harness_report_settings; #harness_bom_ids; #harness_translation_editor -->
 ### Create reports
 
-{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Choose the columns and their order, then **Export**. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
+{cmd:harness.report_create} creates a table, for example a parts list or a cutting list. Click a column header to sort by it, and right-click it to hide the column. **Settings…** has all columns, the filter and the options of the report. Then choose **Export**. A report shows, sorts and adds up the same rows on screen and in the file. **Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages.
 
 <a id="harness-library"></a>
 <!-- help: #harness_library; #harness_library_upgrade; New library; Connect to library; New part; Import external data; #harness_window2d; #harness_window3d -->
