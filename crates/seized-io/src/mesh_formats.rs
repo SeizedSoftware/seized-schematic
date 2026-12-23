@@ -229,8 +229,9 @@ type Mat = [f64; 16];
 /// A glTF mesh's triangles in file coordinates: positions and index triples.
 type Triangles = (Vec<Vec3>, Vec<[u32; 3]>);
 
-const IDENTITY: Mat = [
-    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+/// From glTF's metres, y upwards, to the project's millimetres, z upwards.
+const FROM_GLTF: Mat = [
+    1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0, 0.0, 0.0, -1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
 fn mat_mul(a: &Mat, b: &Mat) -> Mat {
@@ -301,8 +302,8 @@ fn apply(m: &Mat, p: Vec3) -> Vec3 {
 }
 
 /// glTF 2.0 (HLIB-055, HPRJ-042), as `.gltf` JSON with embedded buffers or binary `.glb`:
-/// its node tree, meshes in file coordinates (glTF metres are taken as given: our own writer
-/// stores mm), node `extras` as custom properties.
+/// its node tree, meshes turned from the format's metres with y upwards into millimetres with
+/// z upwards, node `extras` as custom properties.
 pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
     let (json, bin): (serde_json::Value, Option<&[u8]>) = if bytes.starts_with(b"glTF") {
         if bytes.len() < 20 {
@@ -485,7 +486,7 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
         .unwrap_or_default();
     let children = roots
         .into_iter()
-        .map(|k| walk(&json, k, &IDENTITY, 0, &mesh))
+        .map(|k| walk(&json, k, &FROM_GLTF, 0, &mesh))
         .collect::<Result<Vec<_>, _>>()?;
     let file = file_node(name, children);
     if file.parts().is_empty() {
@@ -678,10 +679,14 @@ mod tests {
         assert_eq!(n.parts().len(), 1);
         assert_eq!(bounds(&n).1, v3(10.0, 20.0, 30.0));
         let mut j: serde_json::Value = serde_json::from_str(&text).unwrap();
-        j["nodes"][0]["translation"] = serde_json::json!([100.0, 0.0, 0.0]);
+        // A node of another program: metres, y upwards.
+        let node = j["nodes"][0].as_object_mut().unwrap();
+        node.remove("matrix");
+        j["nodes"][0]["translation"] = serde_json::json!([0.0, 2.0, 0.0]);
         j["nodes"][0]["extras"] = serde_json::json!({"Supplier": "ACME"});
         let n = read_gltf("Box", j.to_string().as_bytes()).unwrap();
-        assert_eq!(bounds(&n).0, v3(100.0, 0.0, 0.0));
+        assert_eq!(bounds(&n).0, v3(0.0, -30000.0, 2000.0));
+        assert_eq!(bounds(&n).1, v3(10000.0, 0.0, 22000.0));
         assert_eq!(
             n.children[0].props,
             vec![("Supplier".to_string(), "ACME".to_string())]
