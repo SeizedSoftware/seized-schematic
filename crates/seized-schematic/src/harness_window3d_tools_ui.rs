@@ -15,6 +15,7 @@ use seized_geom::view3d::{Vec3, v3};
 use crate::harness_library_ui::Ask;
 use crate::harness_window3d_ui::{RenderMode, Window3d};
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 /// The design aids (HLIB-043).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -742,7 +743,7 @@ pub fn panel(
                 ui.label(i.tr("Circle distance"));
                 ui.add(egui::DragValue::new(&mut t.circle).range(0.0..=1000.0));
                 ui.label(i.tr("Text"));
-                ui.add(egui::TextEdit::singleline(&mut t.note).desired_width(80.0));
+                ui.add(text_field(&mut t.note, 80.0));
             });
             ui.horizontal(|ui| {
                 ui.label(i.tr("Align"));
@@ -756,7 +757,7 @@ pub fn panel(
                     }
                 }
                 ui.label(i.tr("Offset"));
-                ui.add(egui::TextEdit::singleline(&mut t.offset).desired_width(40.0));
+                ui.add(text_field(&mut t.offset, 40.0));
             });
             if ui
                 .selectable_label(matches!(t.tool, Tool::Measure { .. }), i.tr("Measure"))
@@ -821,7 +822,7 @@ pub fn panel(
         ui.horizontal(|ui| {
             for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
                 ui.label(*a);
-                ui.add(egui::TextEdit::singleline(&mut t.typed[k]).desired_width(40.0));
+                ui.add(text_field(&mut t.typed[k], 40.0));
             }
             if ui.button(i.tr("OK")).clicked() {
                 let p = [0, 1, 2].map(|k| num(&t.typed[k]).unwrap_or(0.0));
@@ -846,7 +847,7 @@ pub fn panel(
             } = &t.tool
                 && axis.len() == 2
             {
-                ui.add(egui::TextEdit::singleline(&mut t.angle).desired_width(40.0));
+                ui.add(text_field(&mut t.angle, 40.0));
                 if ui.button(i.tr("Finish")).clicked() {
                     let a = num(&t.angle).unwrap_or(0.0);
                     *ask = Some(Box::new(move |s: &mut AppState| {
@@ -892,10 +893,10 @@ pub fn panel(
                 ui.add(egui::DragValue::new(&mut p.odd_offset));
                 ui.end_row();
                 ui.label(i.tr("Name prefix"));
-                ui.add(egui::TextEdit::singleline(&mut p.prefix).desired_width(60.0));
+                ui.add(text_field(&mut p.prefix, 60.0));
                 ui.end_row();
                 ui.label(i.tr("Separator"));
-                ui.add(egui::TextEdit::singleline(&mut p.separator).desired_width(30.0));
+                ui.add(text_field(&mut p.separator, 30.0));
                 ui.end_row();
                 ui.label(i.tr("Starting index"));
                 ui.add(egui::DragValue::new(&mut p.start));

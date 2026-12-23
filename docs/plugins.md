@@ -194,6 +194,10 @@ Project settings are refused by `set_setting`, as for scripts. Use the `SetProje
 * `events`, `verifications`, `interactions`, `ribbon` and `xml_processors` are described under
   *What a plugin contributes*.
 * `methods` registers native configurator methods (see *Native configurator methods*).
+* One file may hold several plugins: `seized_manifest` then returns a JSON list of manifests instead of one. They are
+  loaded and unloaded together, and each is listed under its own name.
+* `modules` names the harness windows that offer the plugin in their *Plugins* menu.
+* A plugin file on a network share is refused, a mapped network drive included: plugins load from local storage only.
 * `seized_action` returns `{"params": {…}}`, which go back to the caller, or `{"error": "…"}`.
 
 ## What a plugin contributes (API-002)
