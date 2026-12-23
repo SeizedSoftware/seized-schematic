@@ -94,9 +94,10 @@ fn preview(f: &Format) -> String {
     )
 }
 
-impl AppState {
-    pub fn formats_dialog(&self) -> FormatsDialog {
-        let online = n::Online::from_settings(&self.settings);
+impl FormatsDialog {
+    /// The formats `settings` give a project.
+    pub fn of(settings: &seized_core::settings::Settings) -> FormatsDialog {
+        let online = n::Online::from_settings(settings);
         FormatsDialog {
             groups: n::GROUPS
                 .iter()
@@ -105,7 +106,7 @@ impl AppState {
             editing: None,
             element: None,
             error: None,
-            schemes: n::read_schemes(&self.settings.text(n::ONLINE_SCHEMES_SETTING)),
+            schemes: n::read_schemes(&settings.text(n::ONLINE_SCHEMES_SETTING)),
             scheme: None,
             name: String::new(),
             description: String::new(),
@@ -122,46 +123,67 @@ impl AppState {
         }
     }
 
-    /// Stores the groups' formats in the project (NUM-023); each must pass NUM-021's rules.
-    pub fn save_formats(&mut self, d: &FormatsDialog) -> Result<(), String> {
-        for (_, g) in &d.groups {
+    /// Shows `groups`, those left out with the default.
+    pub fn take_groups(&mut self, groups: &BTreeMap<String, Group>) {
+        for (key, g) in &mut self.groups {
+            *g = groups.get(key).cloned().unwrap_or_default();
+        }
+    }
+
+    /// The project settings the dialog stands for; each format must pass NUM-021's rules.
+    pub fn values(&self) -> Result<Vec<(&'static str, Value)>, String> {
+        for (_, g) in &self.groups {
             g.format.check()?;
         }
         // NUM-023: the Designations tab.
-        for (_, g) in &d.designations {
+        for (_, g) in &self.designations {
             g.format.check_designation()?;
         }
-        let designations: BTreeMap<&str, &Group> = d
-            .designations
-            .iter()
-            .map(|(k, g)| (k.as_str(), g))
-            .collect();
-        let text = toml::to_string(&designations).map_err(|e| e.to_string())?;
-        if text != self.settings.text(n::DESIGNATION_FORMATS_SETTING) {
-            self.set_setting(n::DESIGNATION_FORMATS_SETTING, Value::Text(text))?;
+        let groups = groups_map(&self.groups);
+        // The scheme being edited takes the edits too.
+        let mut schemes = self.schemes.clone();
+        if let Some(s) = self.scheme.as_ref().and_then(|k| schemes.get_mut(k)) {
+            s.value = groups.clone();
         }
-        for (key, want) in [
-            (n::SORT_CODES_SETTING, d.sort_codes),
-            (n::PLC_ADDRESSES_SETTING, d.plc_addresses),
-            (n::PROTECT_TERMINALS_SETTING, d.protect_terminals),
-            (n::PROTECT_PINS_SETTING, d.protect_pins),
-        ] {
-            if self.settings.bool(key) != want {
-                self.set_setting(key, Value::Bool(want))?;
+        let toml = |x: &BTreeMap<String, Group>| {
+            toml::to_string(x)
+                .map(Value::Text)
+                .map_err(|e| e.to_string())
+        };
+        Ok(vec![
+            (
+                n::DESIGNATION_FORMATS_SETTING,
+                toml(&groups_map(&self.designations))?,
+            ),
+            (n::SORT_CODES_SETTING, Value::Bool(self.sort_codes)),
+            (n::PLC_ADDRESSES_SETTING, Value::Bool(self.plc_addresses)),
+            (
+                n::PROTECT_TERMINALS_SETTING,
+                Value::Bool(self.protect_terminals),
+            ),
+            (n::PROTECT_PINS_SETTING, Value::Bool(self.protect_pins)),
+            (
+                n::ONLINE_SCHEMES_SETTING,
+                Value::Text(n::write_schemes(&schemes)),
+            ),
+            (n::GROUPS_SETTING, toml(&groups)?),
+        ])
+    }
+}
+
+impl AppState {
+    pub fn formats_dialog(&self) -> FormatsDialog {
+        FormatsDialog::of(&self.settings)
+    }
+
+    /// Stores the groups' formats in the project (NUM-023); each must pass NUM-021's rules.
+    pub fn save_formats(&mut self, d: &FormatsDialog) -> Result<(), String> {
+        for (key, value) in d.values()? {
+            if self.settings.get(key).ok() != Some(&value) {
+                self.set_setting(key, value)?;
             }
         }
-        let map = groups_map(&d.groups);
-        let text = toml::to_string(&map).map_err(|e| e.to_string())?;
-        // The scheme being edited takes the edits too.
-        let mut schemes = d.schemes.clone();
-        if let Some(s) = d.scheme.as_ref().and_then(|k| schemes.get_mut(k)) {
-            s.value = map;
-        }
-        let schemes = n::write_schemes(&schemes);
-        if schemes != self.settings.text(n::ONLINE_SCHEMES_SETTING) {
-            self.set_setting(n::ONLINE_SCHEMES_SETTING, Value::Text(schemes))?;
-        }
-        self.set_setting(n::GROUPS_SETTING, Value::Text(text))
+        Ok(())
     }
 
     pub fn designations_dialog(&self) -> DesignationsDialog {
@@ -480,6 +502,26 @@ pub fn formats_ui(
     i: &I18n,
     d: &mut FormatsDialog,
 ) -> bool {
+    match formats_editor(state, ui, i, d) {
+        Some(true) => match state.save_formats(d) {
+            Ok(()) => true,
+            Err(e) => {
+                d.error = Some(i.tr(&e).to_string());
+                false
+            }
+        },
+        Some(false) => true,
+        None => false,
+    }
+}
+
+/// The formats and their schemes; whether OK or Cancel was chosen.
+pub(crate) fn formats_editor(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut FormatsDialog,
+) -> Option<bool> {
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = scheme_toolbar(
         ui,
@@ -506,9 +548,7 @@ pub fn formats_ui(
         ) {
             Ok(Some(groups)) => {
                 // Every group, those the scheme leaves out with the default.
-                for (key, g) in &mut d.groups {
-                    *g = groups.get(key).cloned().unwrap_or_default();
-                }
+                d.take_groups(&groups);
                 d.editing = None;
                 d.element = None;
             }
@@ -538,17 +578,7 @@ pub fn formats_ui(
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }
-    match crate::app::ok_cancel(ui, i, "OK") {
-        Some(true) => match state.save_formats(d) {
-            Ok(()) => true,
-            Err(e) => {
-                d.error = Some(i.tr(&e).to_string());
-                false
-            }
-        },
-        Some(false) => true,
-        None => false,
-    }
+    crate::app::ok_cancel(ui, i, "OK")
 }
 
 /// The Designations tab (NUM-023): per point group whether new points are numbered and its
@@ -1177,6 +1207,52 @@ impl AppState {
         d.devices = devices.len();
         d.rows = rows;
         Ok(())
+    }
+
+    /// Numbers every device of the project with the online formats of its device group
+    /// (TRN-038); groups not numbered online keep their numbers. How many changed.
+    pub fn renumber_as_online(&mut self) -> Result<usize, String> {
+        use seized_core::device_structure::DeviceCategory;
+        let mut d = self.device_numbering_dialog(Vec::new())?;
+        d.entire_project = true;
+        self.numbering_rows(&mut d)?;
+        let online = n::Online::from_settings(&self.settings);
+        let devices = self.numbering_devices(&d)?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        // Offline numbering goes by identifier: the letters say which group a device is of.
+        let mut group_of = BTreeMap::new();
+        for x in &devices {
+            let Some(o) = doc.get(x.main) else { continue };
+            let group = n::group_of(DeviceCategory::of_function(o));
+            for id in off::identifiers(doc, std::slice::from_ref(x)) {
+                group_of.entry(id).or_insert(group);
+            }
+        }
+        for row in &mut d.rows {
+            let key = group_of.get(&row.identifier).copied().unwrap_or("general");
+            let group = online.group(key);
+            let label = n::GROUPS
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or(key, |(_, label)| *label);
+            let name = format!("{label} (online)");
+            *row = off::Row {
+                format: name.clone(),
+                enabled: group.enabled,
+                // Offline numbering takes the start value from its row.
+                start: group.format.counter().map_or(1, |c| c.start),
+                ..off::Row::new(&row.identifier)
+            };
+            d.formats.insert(
+                name,
+                n::Scheme {
+                    description: String::new(),
+                    value: group.format,
+                },
+            );
+        }
+        let proposals = self.numbering_preview(&d)?;
+        self.apply_device_numbering(&d, &proposals)
     }
 
     /// The preview of the dialog's numbering (NUM-037).

@@ -419,6 +419,25 @@ fn sample_parts() -> Result<seized_core::object::Document, String> {
     Ok(s.doc)
 }
 
+/// The delivered sample projects written below `dir` as basic projects, for tests of
+/// features working on whole projects.
+#[cfg(test)]
+pub(crate) fn sample_files(dir: &Path) -> Vec<PathBuf> {
+    let target = Target {
+        macros: dir.join("macros"),
+        templates: dir.join("templates"),
+        parts: dir.join("parts").join("Sample parts.spdb"),
+    };
+    let work = WorkFolder::new().unwrap();
+    dc::samples()
+        .iter()
+        .map(|sample| {
+            write_sample(&mut state_in(&work.0), &work.0, &target, sample).unwrap();
+            target.sample_file(sample)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

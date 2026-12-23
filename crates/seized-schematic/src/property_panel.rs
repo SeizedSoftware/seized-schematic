@@ -10,12 +10,14 @@ use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// A translation item of a multilingual field's pop-up menu (TRN-016).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextAction {
     /// Multilingual input / Translate: the dialog with the found words.
     Input,
     /// Remove translation: the value language-neutral again.
     Remove,
+    /// This part of the text kept out of translation, or let in again (TRN-004).
+    Exclude(String),
 }
 
 /// The document a property grid shows and edits: the open project's, the central parts
@@ -1146,9 +1148,21 @@ pub fn property_grid(
                     if def.value_type == ValueType::MlText {
                         let dependent =
                             matches!(&value, Ok(Some(Value::MlText(m))) if m.0.len() > 1);
+                        let marked = crate::widgets::marked_text(ui.ctx(), &r, &text);
                         crate::widgets::text_menu_with(&r, &mut text, &i, |ui| {
                             update_list(ui);
                             ui.separator();
+                            // TRN-004: the marked part of the text keeps out of translation.
+                            let excluded = objs
+                                .first()
+                                .and_then(|id| state.grid_session(src)?.doc.get(*id))
+                                .map(|o| seized_core::dictionary::fragments(o, &def.key, slot))
+                                .unwrap_or_default();
+                            if crate::translation_ui::exclude_item(ui, &i, &marked, &excluded) {
+                                let a = TextAction::Exclude(marked.clone());
+                                text_action = Some((objs.to_vec(), def.key.clone(), slot, a));
+                                ui.close();
+                            }
                             for (label, a, enabled) in [
                                 ("Multilingual input…", TextAction::Input, true),
                                 ("Translate…", TextAction::Input, true),

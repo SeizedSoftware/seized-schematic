@@ -3927,6 +3927,16 @@ impl PropertyRegistry {
     pub fn builtin() -> Self {
         use ValueType::*;
         let mut r = Self::new();
+        // TRN-004: any object's texts may have fragments that are not translated.
+        r.define(
+            class::OBJECT,
+            PropertyDef::new(
+                crate::dictionary::EXCLUDED_FRAGMENTS_KEY,
+                "Text excluded from translation",
+                Text,
+            )
+            .internal(),
+        );
         for d in [
             PropertyDef::new("project_name", "Project name", Text).read_only(),
             PropertyDef::new("project_description", "Project description", MlText),

@@ -16,6 +16,18 @@ pub const CURRENT_SETTING: &str = "user.translation.dictionary";
 pub const RECENT_SETTING: &str = "user.translation.recent_dictionaries";
 /// How many dictionaries the recent list keeps.
 pub const MAX_RECENT: usize = 15;
+/// User settings (TRN-001, ADR-0262): whether the dictionary is a file or in a database on an
+/// SQL Server, that database and its login, and the databases used last, one a line. The
+/// password is never stored.
+pub const SOURCE_SETTING: &str = "user.translation.dictionary_source";
+pub const SOURCE_FILE: &str = "file";
+pub const SOURCE_SERVER: &str = "server";
+pub const SOURCES: [&str; 2] = [SOURCE_FILE, SOURCE_SERVER];
+pub const SQL_SERVER_SETTING: &str = "user.translation.sql_server";
+pub const SQL_CATALOG_SETTING: &str = "user.translation.sql_catalog";
+pub const SQL_LOGIN_SETTING: &str = "user.translation.sql_login";
+pub const SQL_USER_SETTING: &str = "user.translation.sql_user";
+pub const RECENT_SERVERS_SETTING: &str = "user.translation.recent_servers";
 /// Project settings (TRN-005, TRN-006): the segmentation, whether a trailing end-of-sentence
 /// mark is dropped for the lookup, and the additional word separators.
 pub const SEGMENTATION_SETTING: &str = "project.translation.segmentation";
@@ -152,15 +164,119 @@ impl Default for Options {
     }
 }
 
+/// The object property holding the text fragments its texts exclude from translation
+/// (TRN-004, ADR-0262): per property key and slot the fragments, as JSON. They are beside the
+/// texts, not marks in them, so nothing that shows, prints or exports a text has to know.
+pub const EXCLUDED_FRAGMENTS_KEY: &str = "excluded_fragments";
+
+fn fragment_key(key: &str, slot: u16) -> String {
+    if slot == 0 {
+        key.to_string()
+    } else {
+        format!("{key}#{slot}")
+    }
+}
+
+type FragmentMap = BTreeMap<String, Vec<String>>;
+
+fn fragment_map(o: &crate::object::Object) -> FragmentMap {
+    match o.text(EXCLUDED_FRAGMENTS_KEY) {
+        "" => FragmentMap::new(),
+        text => serde_json::from_str(text).unwrap_or_default(),
+    }
+}
+
+/// The fragments of `o`'s text `key`, `slot` excluded from translation (TRN-004).
+pub fn fragments(o: &crate::object::Object, key: &str, slot: u16) -> Vec<String> {
+    fragment_map(o)
+        .remove(&fragment_key(key, slot))
+        .unwrap_or_default()
+}
+
+/// The value of [`EXCLUDED_FRAGMENTS_KEY`] that makes `fragments` the excluded ones of `o`'s
+/// text `key`, `slot`; `None` when `o` has none left.
+pub fn fragments_value(
+    o: &crate::object::Object,
+    key: &str,
+    slot: u16,
+    fragments: &[String],
+) -> Option<crate::value::Value> {
+    let mut map = fragment_map(o);
+    if fragments.is_empty() {
+        map.remove(&fragment_key(key, slot));
+    } else {
+        map.insert(fragment_key(key, slot), fragments.to_vec());
+    }
+    (!map.is_empty()).then(|| {
+        crate::value::Value::Text(serde_json::to_string(&map).expect("fragments serialise"))
+    })
+}
+
+/// A character of private use standing for excluded fragment `n` during a lookup.
+fn mark(n: usize) -> Option<char> {
+    char::from_u32(0xF0000 + u32::try_from(n).ok()?)
+}
+
+fn marked(c: char) -> Option<usize> {
+    let n = (c as u32).checked_sub(0xF0000)? as usize;
+    (n < MAX_PLACEHOLDERS).then_some(n)
+}
+
+/// `text` with each of `fragments` replaced by one character: a lookup then takes it as one
+/// value, whatever blanks, digits or punctuation it holds. The longest go first, so a
+/// fragment inside another does not split it.
+pub(crate) fn mask(text: &str, fragments: &[String]) -> String {
+    let mut order: Vec<usize> = (0..fragments.len().min(MAX_PLACEHOLDERS))
+        .filter(|n| !fragments[*n].is_empty())
+        .collect();
+    order.sort_by_key(|n| std::cmp::Reverse(fragments[*n].len()));
+    let mut out = text.to_string();
+    for n in order {
+        if let Some(m) = mark(n) {
+            out = out.replace(&fragments[n], &m.to_string());
+        }
+    }
+    out
+}
+
+/// `text` as a keyword that covers it whatever its excluded `fragments` are (TRN-004): they
+/// and the numbers as placeholders. Without fragments the text as it is.
+pub fn with_placeholders(text: &str, fragments: &[String]) -> String {
+    let masked = mask(text, fragments);
+    if masked == text {
+        return text.to_string();
+    }
+    pattern(&masked, false).map_or_else(|| text.to_string(), |(p, _)| p)
+}
+
+/// [`mask`] undone.
+pub(crate) fn unmask(text: &str, fragments: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match marked(c).and_then(|n| fragments.get(n)) {
+            Some(f) => out.push_str(f),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
 /// The byte ranges of the numbers in `text`, in order (TRN-007). Without `decimal` each digit
 /// run is a number; with it, a run of digits, signs, comma, point and slash holding a digit,
-/// without a trailing sign or separator (in "1-pole" only 1) or a leading separator.
+/// without a trailing sign or separator (in "1-pole" only 1) or a leading separator. A masked
+/// fragment is a value of its own (TRN-004).
 pub fn numbers(text: &str, decimal: bool) -> Vec<(usize, usize)> {
     let part = |c: char| c.is_ascii_digit() || (decimal && "+-,./".contains(c));
     let mut out = Vec::new();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut k = 0;
     while k < chars.len() {
+        if marked(chars[k].1).is_some() {
+            let end = chars.get(k + 1).map_or(text.len(), |(i, _)| *i);
+            out.push((chars[k].0, end));
+            k += 1;
+            continue;
+        }
         if !part(chars[k].1) {
             k += 1;
             continue;
@@ -371,7 +487,14 @@ impl Index {
     /// Every translation of `unit` (TRN-003, TRN-004): its exact keywords, else its
     /// placeholder keywords with the numbers put in.
     pub fn candidates(&self, unit: &str) -> Vec<Candidate> {
-        if let Some(c) = self.map.get(&fold(unit, self.options.match_case)) {
+        self.lookup(unit, &[])
+    }
+
+    /// [`Index::candidates`] of a unit in which `fragments` are masked (TRN-004): the exact
+    /// keyword has them in full, a placeholder one takes each as one value.
+    fn lookup(&self, unit: &str, fragments: &[String]) -> Vec<Candidate> {
+        let exact = unmask(unit, fragments);
+        if let Some(c) = self.map.get(&fold(&exact, self.options.match_case)) {
             return c.clone();
         }
         let Some((p, values)) = pattern(unit, self.options.decimal_numbers) else {
@@ -394,7 +517,15 @@ impl Index {
     /// into break opportunities; `None` when it is missing. A pure number passes through
     /// unless numbers are text, and the end mark is kept out of the lookup when the options
     /// say so.
-    fn unit(&self, unit: &str) -> Option<String> {
+    fn unit(&self, unit: &str, fragments: &[String]) -> Option<String> {
+        // Excluded fragments and what joins them have nothing to translate.
+        if unit.chars().any(|c| marked(c).is_some())
+            && !unit
+                .chars()
+                .any(|c| marked(c).is_none() && c.is_alphanumeric())
+        {
+            return Some(unit.to_string());
+        }
         if unit.trim().is_empty() {
             return Some(unit.to_string());
         }
@@ -402,7 +533,7 @@ impl Index {
             return Some(unit.to_string());
         }
         let (core, mark) = self.split_mark(unit);
-        let found = self.candidates(core).into_iter().next()?;
+        let found = self.lookup(core, fragments).into_iter().next()?;
         let mut out = found.text.replace(SEPARATOR, &BREAK.to_string());
         if !mark.is_empty() && !out.ends_with(END_MARKS) {
             out.push_str(mark);
@@ -431,18 +562,31 @@ impl Index {
 
     /// Translates `text` (TRN-004…007, TRN-010).
     pub fn translate(&self, text: &str) -> Translation {
+        self.translate_masked(text, &[])
+    }
+
+    /// [`Index::translate`] leaving `fragments` of `text` as they are (TRN-004).
+    pub fn translate_excluding(&self, text: &str, fragments: &[String]) -> Translation {
+        let mut t = self.translate_masked(&mask(text, fragments), fragments);
+        t.text = unmask(&t.text, fragments);
+        t
+    }
+
+    /// Translates a text in which `fragments` are masked; they stay masked in the result, so
+    /// a change of letter case cannot reach them.
+    pub(crate) fn translate_masked(&self, text: &str, fragments: &[String]) -> Translation {
         let mut t = Translation::default();
         match self.options.segmentation {
-            Segmentation::Entry => self.entry(text, &mut t),
+            Segmentation::Entry => self.entry(text, fragments, &mut t),
             Segmentation::Sentence => {
                 for (s, gap) in sentences(text) {
-                    self.entry(s, &mut t);
+                    self.entry(s, fragments, &mut t);
                     t.text.push_str(gap);
                 }
             }
             Segmentation::Word => {
                 for (s, gap) in sentences(text) {
-                    self.words(s, &mut t);
+                    self.words(s, fragments, &mut t);
                     t.text.push_str(gap);
                 }
             }
@@ -451,12 +595,12 @@ impl Index {
     }
 
     /// Translates `unit` as a whole, its leading and trailing blanks kept.
-    fn entry(&self, unit: &str, t: &mut Translation) {
+    fn entry(&self, unit: &str, fragments: &[String], t: &mut Translation) {
         let core = unit.trim();
         let lead = &unit[..unit.len() - unit.trim_start().len()];
         let trail = &unit[unit.trim_end().len()..];
         t.text.push_str(lead);
-        match self.unit(core) {
+        match self.unit(core, fragments) {
             Some(s) => t.text.push_str(&s),
             None => {
                 t.text.push_str(core);
@@ -468,8 +612,8 @@ impl Index {
 
     /// Word segmentation of one sentence (TRN-006): the sentence as a keyword, else word by
     /// word; with a word missing the sentence stays as it is.
-    fn words(&self, sentence: &str, t: &mut Translation) {
-        if let Some(s) = self.unit(sentence.trim()) {
+    fn words(&self, sentence: &str, fragments: &[String], t: &mut Translation) {
+        if let Some(s) = self.unit(sentence.trim(), fragments) {
             let lead = &sentence[..sentence.len() - sentence.trim_start().len()];
             let trail = &sentence[sentence.trim_end().len()..];
             t.text.push_str(lead);
@@ -483,7 +627,7 @@ impl Index {
             match token {
                 Token::Gap(g) => out.push_str(g),
                 Token::Word(w) if self.do_not_translate.contains(w) => out.push_str(w),
-                Token::Word(w) => match self.unit(w) {
+                Token::Word(w) => match self.unit(w, fragments) {
                     Some(s) => out.push_str(&s),
                     None => {
                         missing.push(self.export_form(w));
@@ -769,7 +913,7 @@ pub fn plan_import(
 /// texts in `langs`, each the entire entry with its numbers as placeholders and, when the
 /// options drop it, without its end-of-sentence mark; duplicates once.
 pub fn keywords_from_texts<'a>(
-    texts: impl IntoIterator<Item = &'a crate::value::MlText>,
+    texts: impl IntoIterator<Item = &'a SourceText>,
     langs: &[String],
     options: &Options,
 ) -> Vec<Keyword> {
@@ -783,9 +927,10 @@ pub fn keywords_from_texts<'a>(
     for t in texts {
         let mut k = Keyword::default();
         for l in langs {
-            let Some(text) = t.get_exact(&crate::value::Lang::new(l.as_str())) else {
+            let Some(text) = t.text.get_exact(&crate::value::Lang::new(l.as_str())) else {
                 continue;
             };
+            let text = mask(text, &t.excluded);
             let text = text.trim();
             if text.is_empty() || check_text(text).is_err() {
                 continue;
@@ -799,22 +944,43 @@ pub fn keywords_from_texts<'a>(
     out
 }
 
+/// A multilingual text and its fragments excluded from translation (TRN-004).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceText {
+    pub text: crate::value::MlText,
+    pub excluded: Vec<String>,
+}
+
+impl From<crate::value::MlText> for SourceText {
+    fn from(text: crate::value::MlText) -> SourceText {
+        SourceText {
+            text,
+            excluded: Vec::new(),
+        }
+    }
+}
+
 /// The multilingual texts of `objects` (TRN-012): every multilingual property value.
 pub fn texts_of<'a>(
     objects: impl IntoIterator<Item = &'a crate::object::Object>,
-) -> Vec<&'a crate::value::MlText> {
+) -> Vec<SourceText> {
     objects
         .into_iter()
-        .flat_map(|o| o.props.iter())
-        .filter_map(|(_, _, v)| v.as_ml())
+        .flat_map(|o| o.props.iter().map(move |p| (o, p)))
+        .filter_map(|(o, (key, slot, v))| {
+            Some(SourceText {
+                text: v.as_ml()?.clone(),
+                excluded: fragments(o, key, slot),
+            })
+        })
         .collect()
 }
 
 /// The languages `texts` are written in (TRN-012: the languages offered for import).
-pub fn languages_of<'a>(texts: impl IntoIterator<Item = &'a crate::value::MlText>) -> Vec<String> {
+pub fn languages_of<'a>(texts: impl IntoIterator<Item = &'a SourceText>) -> Vec<String> {
     let set: BTreeSet<String> = texts
         .into_iter()
-        .flat_map(|t| t.languages())
+        .flat_map(|t| t.text.languages())
         .map(|l| l.0.clone())
         .collect();
     set.into_iter().collect()
@@ -823,18 +989,18 @@ pub fn languages_of<'a>(texts: impl IntoIterator<Item = &'a crate::value::MlText
 /// The missing-word list of `texts` (TRN-014): the units of their `source` text that the
 /// indexes (one per target language) cannot translate, sorted, each once.
 pub fn missing_words<'a>(
-    texts: impl IntoIterator<Item = &'a crate::value::MlText>,
+    texts: impl IntoIterator<Item = &'a SourceText>,
     source: &str,
     indexes: &[Index],
 ) -> Vec<String> {
     let lang = crate::value::Lang::new(source);
     let mut out = BTreeSet::new();
     for t in texts {
-        let Some(text) = t.get_exact(&lang) else {
+        let Some(text) = t.text.get_exact(&lang) else {
             continue;
         };
         for i in indexes {
-            out.extend(i.translate(text).missing);
+            out.extend(i.translate_excluding(text, &t.excluded).missing);
         }
     }
     out.into_iter().collect()
@@ -879,6 +1045,55 @@ mod tests {
             segmentation: seg,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_excluded_fragment_is_one_placeholder_value() {
+        // TRN-004: "Emergency stop %0" translates every flagged fragment untouched.
+        let d = dict(&[
+            ("Emergency stop %0", "Arrêt d'urgence %0"),
+            ("Emergency stop +X", "Exact"),
+            ("stop", "arrêt"),
+        ]);
+        let f = |t: &str| vec![t.to_string()];
+        for seg in [
+            Segmentation::Word,
+            Segmentation::Sentence,
+            Segmentation::Entry,
+        ] {
+            let i = Index::new(&d, "en", "fr", with(seg));
+            for part in ["+A", "+B", "+AP", "cabinet no. 3"] {
+                let t = i.translate_excluding(&format!("Emergency stop {part}"), &f(part));
+                assert_eq!(t.text, format!("Arrêt d'urgence {part}"), "{seg:?}");
+                assert!(t.complete());
+            }
+            // The exact keyword comes first.
+            let t = i.translate_excluding("Emergency stop +X", &f("+X"));
+            assert_eq!(t.text, "Exact");
+            // Without a flag nothing covers the text.
+            assert!(!i.translate("Emergency stop +A").complete());
+        }
+        // Word by word a fragment passes through, words around it are looked up.
+        let i = Index::new(&d, "en", "fr", with(Segmentation::Word));
+        let t = i.translate_excluding("stop Main cabinet", &f("Main cabinet"));
+        assert_eq!(t.text, "arrêt Main cabinet");
+        // A missing-word list names it as a placeholder.
+        let i = Index::new(&d, "en", "fr", with(Segmentation::Entry));
+        let t = i.translate_excluding("Reset +A 7", &f("+A"));
+        assert_eq!(
+            (t.text.as_str(), t.missing),
+            ("Reset +A 7", f("Reset %0 %1"))
+        );
+    }
+
+    #[test]
+    fn excluded_fragments_are_stored_beside_their_text() {
+        let mut o = crate::object::Object::new("page");
+        let v = fragments_value(&o, "function_text", 2, &["+A".into()]).unwrap();
+        o.props.insert_raw(EXCLUDED_FRAGMENTS_KEY, 0, v);
+        assert_eq!(fragments(&o, "function_text", 2), ["+A"]);
+        assert!(fragments(&o, "function_text", 0).is_empty());
+        assert_eq!(fragments_value(&o, "function_text", 2, &[]), None);
     }
 
     #[test]
@@ -1074,6 +1289,7 @@ mod tests {
         a.set(Lang::new("de"), "Motor 3 ein.");
         let b = MlText::single(Lang::new("en"), "Motor 3 on.");
         let c = MlText::single(Lang::new("fr"), "Moteur");
+        let [a, b, c] = [a, b, c].map(SourceText::from);
         let k = keywords_from_texts([&a, &b, &c], &["en".into()], &Options::default());
         assert_eq!(k.len(), 1);
         assert_eq!(k[0].text("en"), "Motor %0 on");
@@ -1120,7 +1336,8 @@ mod tests {
         let t = [
             MlText::single(Lang::new("en"), "Motor fan 3"),
             MlText::single(Lang::new("en"), "fan"),
-        ];
+        ]
+        .map(SourceText::from);
         assert_eq!(missing_words(&t, "en", &[i]), ["fan"]);
     }
 

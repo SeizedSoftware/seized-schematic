@@ -2925,6 +2925,8 @@ mod ui_tests {
     mod projects;
     mod property_model;
     mod sequence;
+    mod standard_change;
+    mod translation;
     mod view3d_mouse;
 
     #[test]

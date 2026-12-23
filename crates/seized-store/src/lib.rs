@@ -11,6 +11,7 @@ pub mod config_model_store;
 pub mod data_source;
 pub mod device_list_xml;
 pub mod dictionary_exchange;
+pub mod dictionary_server;
 pub mod dictionary_store;
 pub mod documents;
 pub mod favorites_xml;

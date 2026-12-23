@@ -290,6 +290,13 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // TRN-038: what a change of standard stored for later runs.
+    if page == "User/Management" {
+        if ui.button(i.tr("Stored assignments…")).clicked() {
+            state.open_stored_assignments();
+        }
+        ui.separator();
+    }
     // MD-003: the folders come from the directory scheme chosen here.
     if page == "User/Paths" {
         crate::master_data_ui::directories(state, ui, &i);

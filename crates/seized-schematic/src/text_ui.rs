@@ -4,6 +4,7 @@
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::dictionary;
 use seized_core::format::Choice;
 use seized_core::layers::{Layers, TextBox};
 use seized_core::object::ObjectId;
@@ -66,6 +67,8 @@ pub struct TextDialog {
     pub layer: Option<i64>,
     /// The Translate / multilingual input panel is open (TRN-027, TRN-028).
     pub translating: bool,
+    /// The parts of the text excluded from translation (TRN-004).
+    pub excluded: Vec<String>,
 }
 
 impl TextDialog {
@@ -94,6 +97,7 @@ impl TextDialog {
             asking: false,
             focus_text: true,
             translating: false,
+            excluded: Vec::new(),
             layer: None,
         }
     }
@@ -131,6 +135,7 @@ impl TextDialog {
             asking: false,
             focus_text: true,
             translating: false,
+            excluded: dictionary::fragments(o, text::CONTENT_KEY, 0),
             layer: o
                 .get(seized_core::layers::LAYER_KEY)
                 .and_then(Value::as_int),
@@ -145,6 +150,15 @@ impl TextDialog {
             vec![
                 (text::CONTENT_KEY, Some(Value::MlText(self.content.clone()))),
                 (text::NO_TRANSLATE_KEY, Some(Value::Bool(self.no_translate))),
+                (
+                    dictionary::EXCLUDED_FRAGMENTS_KEY,
+                    dictionary::fragments_value(
+                        &seized_core::object::Object::new(class::TEXT),
+                        text::CONTENT_KEY,
+                        0,
+                        &self.excluded,
+                    ),
+                ),
                 (
                     text::ONE_LANGUAGE_KEY,
                     self.one_language.then_some(Value::Bool(true)),
@@ -256,7 +270,14 @@ pub fn text_dialog_ui(
                 r.request_focus();
             }
             // GED-041: the field's menu has special characters and line breaks (UI-032).
-            crate::widgets::text_menu(&r, &mut entry, i);
+            let marked = crate::widgets::marked_text(ui.ctx(), &r, &entry);
+            crate::widgets::text_menu_with(&r, &mut entry, i, |ui| {
+                if crate::translation_ui::exclude_item(ui, i, &marked, &d.excluded) {
+                    crate::translation_ui::toggle_excluded(&mut d.excluded, &marked);
+                    ui.close();
+                }
+            });
+            crate::translation_ui::excluded_ui(ui, i, &mut d.excluded);
             // TRN-021: AutoComplete from the dictionary.
             if let Some(c) = crate::translation_ui::autocomplete(state, ui, &d.lang, &entry) {
                 entry = c;
@@ -274,6 +295,7 @@ pub fn text_dialog_ui(
                     &d.lang,
                     &langs,
                     &mut d.content,
+                    &mut d.excluded,
                 );
             }
             ui.checkbox(&mut d.no_translate, i.tr("Do not translate automatically"));

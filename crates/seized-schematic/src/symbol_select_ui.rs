@@ -556,7 +556,7 @@ fn tree_view(ui: &mut egui::Ui, i: &I18n, d: &mut SymbolDialog, rows: &[Row], ch
 }
 
 /// A small drawing of `v`, fitted into a square.
-fn preview(ui: &mut egui::Ui, v: &Variant) {
+pub(crate) fn preview(ui: &mut egui::Ui, v: &Variant) {
     let size = 64.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let painter = ui.painter_at(rect);
