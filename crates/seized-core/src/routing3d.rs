@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::command::Change;
+use crate::device_tag::Completion;
 use crate::layout_space;
 use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
@@ -27,6 +28,9 @@ pub const VECTOR_KEYS: [&str; 3] = [
     "cpp_point.z_vector",
 ];
 pub const ROUTING_DIRECTION_KEY: &str = "cpp_point.routing_direction";
+/// The wire length reserved at a point, and its pattern's default for points without one.
+const EXTRA_LENGTH_KEY: &str = "cpp_point.additional_length";
+const EXTRA_LENGTH_DEFAULT_KEY: &str = "cpp.additional_length";
 
 /// Manual routing paths (RTE-013).
 pub const PATH_CLASS: &str = "routing_path3d";
@@ -109,6 +113,8 @@ pub struct Point {
     /// Unit direction; Z of the item without a vector.
     pub direction: Vec3,
     pub routing: RoutingDirection,
+    /// The wire length reserved at the point, mm (P3D-035: its additional length).
+    pub extra: f64,
     /// The point object (local or the part's pattern point).
     pub id: ObjectId,
 }
@@ -118,29 +124,58 @@ pub fn is_local(o: &Object) -> bool {
     matches!(o.get(LOCAL_KEY), Some(Value::Bool(true)))
 }
 
-/// The part pattern points of placement `item`: through its first part reference to the
-/// stored part's pattern (P3D-035).
-fn part_points(doc: &Document, item: ObjectId) -> Vec<&Object> {
-    let Some(r) = crate::part_reference::references(doc, item)
-        .into_iter()
-        .next()
-    else {
-        return Vec::new();
-    };
-    let Some(part) = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    ) else {
-        return Vec::new();
-    };
-    pd::pattern(doc, part.text(pd::PATTERN_KEY))
+/// The part pattern points of placement `item` (P3D-035): of the first part with a pattern,
+/// its own part references first, then those of its device's schematic functions, where a
+/// device placed from the 3D mounting layout navigator has its parts.
+fn part_points<'d>(doc: &'d Document, item: ObjectId, c: &Completion) -> Vec<&'d Object> {
+    std::iter::once(item)
+        .chain(crate::function::device_of(doc, item, c))
+        .flat_map(|f| crate::part_reference::references(doc, f))
+        .filter_map(|r| {
+            crate::part_reference::stored(
+                doc,
+                r.text(crate::part_reference::NUMBER_KEY),
+                r.text(crate::part_reference::VARIANT_KEY),
+            )
+        })
+        .find_map(|part| pd::pattern(doc, part.text(pd::PATTERN_KEY)))
         .map(|p| pd::points(doc, p.id))
         .unwrap_or_default()
 }
 
+/// The additional length of pattern point `o`: its own, else its pattern's default; only
+/// one of them counts, as in the topology (CAB-051).
+fn extra_length(doc: &Document, o: &Object) -> f64 {
+    let own = dec(o, EXTRA_LENGTH_KEY);
+    if own > 0.0 {
+        return own;
+    }
+    o.parent
+        .and_then(|p| doc.get(p))
+        .map_or(0.0, |p| dec(p, EXTRA_LENGTH_DEFAULT_KEY))
+}
+
+/// Copies of the part's points for placement `item`'s local pattern, each with the
+/// additional length it had through its pattern.
+fn local_copies(doc: &Document, item: ObjectId, c: &Completion) -> Vec<Object> {
+    part_points(doc, item, c)
+        .into_iter()
+        .map(|p| {
+            let mut copy = p.clone();
+            copy.id = ObjectId::new();
+            copy.parent = Some(item);
+            let extra = extra_length(doc, p);
+            if extra > 0.0 {
+                copy.props
+                    .insert_raw(EXTRA_LENGTH_KEY, 0, Value::Coord(extra));
+            }
+            copy
+        })
+        .collect()
+}
+
 /// The point objects placement `item` uses: its own with the local flag, else its part's.
-pub fn point_objects<'d>(doc: &'d Document, item: &Object) -> Vec<&'d Object> {
+pub fn point_objects<'d>(doc: &'d Document, item: &Object, c: &Completion) -> Vec<&'d Object> {
     if is_local(item) {
         let mut v: Vec<&Object> = doc
             .children(item.id)
@@ -153,14 +188,14 @@ pub fn point_objects<'d>(doc: &'d Document, item: &Object) -> Vec<&'d Object> {
         });
         v
     } else {
-        part_points(doc, item.id)
+        part_points(doc, item.id, c)
     }
 }
 
 /// The connection points of placement `item` in its layout space's coordinates.
-pub fn points(doc: &Document, item: &Object) -> Vec<Point> {
+pub fn points(doc: &Document, item: &Object, c: &Completion) -> Vec<Point> {
     let w = p3::world(doc, item);
-    point_objects(doc, item)
+    point_objects(doc, item, c)
         .into_iter()
         .map(|o| {
             let raw = vec_of(o, VECTOR_KEYS);
@@ -179,6 +214,7 @@ pub fn points(doc: &Document, item: &Object) -> Vec<Point> {
                         .and_then(Value::as_int)
                         .unwrap_or(0),
                 ),
+                extra: extra_length(doc, o),
                 id: o.id,
             }
         })
@@ -187,17 +223,16 @@ pub fn points(doc: &Document, item: &Object) -> Vec<Point> {
 
 /// The changes switching placement `item` to a local pattern (P3D-035): its part's points
 /// copied under it, the link to the part data cut. Nothing when it already is local.
-pub fn make_local(doc: &Document, item: &Object) -> Vec<Change> {
+pub fn make_local(doc: &Document, item: &Object, c: &Completion) -> Vec<Change> {
     if is_local(item) {
         return Vec::new();
     }
     let mut changes = vec![Change::set(item.id, LOCAL_KEY, Value::Bool(true))];
-    for p in part_points(doc, item.id) {
-        let mut copy = p.clone();
-        copy.id = ObjectId::new();
-        copy.parent = Some(item.id);
-        changes.push(Change::Insert(copy));
-    }
+    changes.extend(
+        local_copies(doc, item.id, c)
+            .into_iter()
+            .map(Change::Insert),
+    );
     changes
 }
 
@@ -225,9 +260,10 @@ pub fn define_point(
     item: &Object,
     designation: &str,
     position: Vec3,
+    c: &Completion,
 ) -> Vec<Change> {
-    let mut changes = make_local(doc, item);
-    let next = point_objects(doc, item).len() as i64
+    let mut changes = make_local(doc, item, c);
+    let next = point_objects(doc, item, c).len() as i64
         + changes
             .iter()
             .filter(|c| matches!(c, Change::Insert(o) if o.class == pd::POINT_CLASS))
@@ -261,6 +297,7 @@ pub fn set_routing_direction(
     doc: &Document,
     items: &[ObjectId],
     direction: RoutingDirection,
+    c: &Completion,
 ) -> Vec<Change> {
     let mut changes = Vec::new();
     for id in items {
@@ -268,7 +305,7 @@ pub fn set_routing_direction(
             continue;
         };
         if is_local(item) {
-            for p in point_objects(doc, item) {
+            for p in point_objects(doc, item, c) {
                 changes.push(Change::set(
                     p.id,
                     ROUTING_DIRECTION_KEY,
@@ -277,10 +314,7 @@ pub fn set_routing_direction(
             }
         } else {
             changes.push(Change::set(item.id, LOCAL_KEY, Value::Bool(true)));
-            for p in part_points(doc, item.id) {
-                let mut copy = p.clone();
-                copy.id = ObjectId::new();
-                copy.parent = Some(item.id);
+            for mut copy in local_copies(doc, item.id, c) {
                 copy.props
                     .insert_raw(ROUTING_DIRECTION_KEY, 0, Value::Int(direction.code()));
                 changes.push(Change::Insert(copy));
@@ -307,6 +341,17 @@ pub fn manual_path(space: ObjectId, a: Vec3, b: Vec3) -> Result<Object, String> 
     Ok(o)
 }
 
+/// Where a connection may enter the network at a path (ADR-0238).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// Anywhere along it, opposite the connection point.
+    Along,
+    /// At its ends only.
+    Ends,
+    /// Nowhere: it lies within a duct whose centre line is entered instead.
+    Closed,
+}
+
 /// A path of the network: stored or derived from a duct.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Path {
@@ -315,6 +360,9 @@ pub struct Path {
     /// The manual path or duct it comes from.
     pub source: ObjectId,
     pub automatic: bool,
+    pub entry: Entry,
+    /// The length given for a manual path instead of its geometric one (RTE-013).
+    pub fixed_length: Option<f64>,
 }
 
 impl Path {
@@ -323,9 +371,10 @@ impl Path {
         [self.a, (self.a + self.b) * 0.5, self.b]
     }
 
-    /// Its length: the stored one of a manual path where given, else geometric.
+    /// Its length: the one given for a manual path, else geometric.
     pub fn length(&self) -> f64 {
-        (self.b - self.a).length()
+        self.fixed_length
+            .unwrap_or_else(|| (self.b - self.a).length())
     }
 }
 
@@ -338,6 +387,8 @@ pub fn manual_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
             b: vec_of(o, PATH_END_KEYS),
             source: o.id,
             automatic: false,
+            entry: Entry::Along,
+            fixed_length: Some(dec(o, PATH_LENGTH_KEY)).filter(|l| *l > 0.0),
         })
         .collect()
 }
@@ -380,6 +431,13 @@ impl Duct {
     }
 }
 
+/// How far point `p` lies outside wire duct `source`; none when that is no wire duct.
+pub(crate) fn clearance(doc: &Document, source: ObjectId, p: Vec3) -> Option<f64> {
+    doc.get(source)
+        .filter(|o| m3::length_kind(o) == Some(m3::LengthKind::WireDuct))
+        .map(|o| Duct::of(doc, o).gap(p).0)
+}
+
 /// The paths derived from the wire ducts of `space` (RTE-019): each duct's centre line; from
 /// an end that meets another duct's side, a path to that duct's centre line; and a short
 /// transverse path at each end no other duct joins.
@@ -394,14 +452,16 @@ pub fn duct_paths(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<Path> 
         .collect();
     let mut out = Vec::new();
     for duct in &ducts {
-        let path = |a: Vec3, b: Vec3| Path {
+        let path = |a: Vec3, b: Vec3, entry: Entry| Path {
             a,
             b,
             source: duct.id,
             automatic: true,
+            entry,
+            fixed_length: None,
         };
         let [a, b] = duct.ends();
-        out.push(path(a, b));
+        out.push(path(a, b, Entry::Along));
         let others = || ducts.iter().filter(|d| d.id != duct.id);
         for end in [a, b] {
             // The network merges ends this close by itself.
@@ -413,14 +473,14 @@ pub fn duct_paths(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<Path> 
                 if gap <= tolerance {
                     joined = true;
                     if (centre - end).length() > tolerance {
-                        out.push(path(end, centre));
+                        out.push(path(end, centre, Entry::Closed));
                     }
                 }
             }
             if !joined {
-                // RTE-019: an open end takes connections from across the duct.
+                // RTE-019: an open end takes manual paths from across the duct.
                 let across = duct.frame.apply_direction(v3(0.0, duct.width / 2.0, 0.0));
-                out.push(path(end - across, end + across));
+                out.push(path(end - across, end + across, Entry::Closed));
             }
         }
     }
@@ -452,6 +512,7 @@ pub struct Edge {
     pub length: f64,
     /// The duct, path or aid it is a piece of.
     pub source: ObjectId,
+    pub entry: Entry,
 }
 
 impl Network {
@@ -535,6 +596,7 @@ pub fn network(doc: &Document, space: ObjectId, tolerance: f64) -> Network {
     for (p, own) in paths.iter().zip(&own) {
         let d = p.b - p.a;
         let len = d.length();
+        let stretch = p.length() / len.max(1e-9);
         let along = |n: Vec3| (n - p.a).dot(d) / (len * len);
         let mut on: Vec<(f64, usize)> = own
             .iter()
@@ -555,8 +617,9 @@ pub fn network(doc: &Document, space: ObjectId, tolerance: f64) -> Network {
                 net.edges.push(Edge {
                     a,
                     b,
-                    length: (net.nodes[b] - net.nodes[a]).length(),
+                    length: (net.nodes[b] - net.nodes[a]).length() * stretch,
                     source: p.source,
+                    entry: p.entry,
                 });
             }
         }
@@ -564,17 +627,22 @@ pub fn network(doc: &Document, space: ObjectId, tolerance: f64) -> Network {
     net
 }
 
+/// The rule connections enter the network by. A network recorded under another one shows as
+/// outdated, so that its connections are routed again (ADR-0238).
+const ENTRY_RULE: u8 = 2;
+
 /// The signature of the routing aids of `space` (ADR-0121): their geometry and the
 /// tolerance, compared with the one recorded at the last generation.
 pub fn signature(doc: &Document, space: ObjectId, tolerance: f64) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    ENTRY_RULE.hash(&mut h);
     tolerance.to_bits().hash(&mut h);
     let mut aids: BTreeMap<ObjectId, Vec<u64>> = BTreeMap::new();
     for p in all_paths(doc, space, tolerance) {
         aids.entry(p.source)
             .or_default()
-            .extend([p.a.x, p.a.y, p.a.z, p.b.x, p.b.y, p.b.z].map(f64::to_bits));
+            .extend([p.a.x, p.a.y, p.a.z, p.b.x, p.b.y, p.b.z, p.length()].map(f64::to_bits));
     }
     aids.hash(&mut h);
     format!("{:016x}", h.finish())
@@ -793,11 +861,18 @@ mod tests {
         );
         let id = item.id;
         s.commit("item", vec![Change::Insert(item)]).unwrap();
-        let c = define_point(&s.doc, s.doc.get(id).unwrap(), "A1", v3(10.0, 20.0, 30.0));
+        let none = Completion::default();
+        let c = define_point(
+            &s.doc,
+            s.doc.get(id).unwrap(),
+            "A1",
+            v3(10.0, 20.0, 30.0),
+            &none,
+        );
         s.commit("define", c).unwrap();
         let o = s.doc.get(id).unwrap();
         assert!(is_local(o));
-        let pts = points(&s.doc, o);
+        let pts = points(&s.doc, o, &none);
         assert_eq!(pts.len(), 1);
         assert!(close(pts[0].position, v3(110.0, 20.0, 30.0)));
         assert!(
@@ -814,20 +889,20 @@ mod tests {
             ],
         )
         .unwrap();
-        let d = points(&s.doc, s.doc.get(id).unwrap())[0].direction;
+        let d = points(&s.doc, s.doc.get(id).unwrap(), &none)[0].direction;
         assert!((d.z.atan2(d.x).to_degrees() - 63.43).abs() < 0.01, "{d:?}");
         s.commit(
             "down",
-            set_routing_direction(&s.doc, &[id], RoutingDirection::Down),
+            set_routing_direction(&s.doc, &[id], RoutingDirection::Down, &none),
         )
         .unwrap();
-        let p = &points(&s.doc, s.doc.get(id).unwrap())[0];
+        let p = &points(&s.doc, s.doc.get(id).unwrap(), &none)[0];
         assert_eq!(p.routing, RoutingDirection::Down);
         assert!(is_local(s.doc.get(id).unwrap()));
         // Unticking removes the copies.
         s.commit("unlocal", unmake_local(&s.doc, s.doc.get(id).unwrap()))
             .unwrap();
         assert!(!is_local(s.doc.get(id).unwrap()));
-        assert!(points(&s.doc, s.doc.get(id).unwrap()).is_empty());
+        assert!(points(&s.doc, s.doc.get(id).unwrap(), &none).is_empty());
     }
 }

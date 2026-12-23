@@ -78,7 +78,7 @@ fn axis(d: Vec3) -> Vec3 {
 }
 
 /// Drops repeated points and the middle of three collinear ones.
-fn simplify(points: Vec<Vec3>) -> Vec<Vec3> {
+pub(crate) fn simplify(points: Vec<Vec3>) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = Vec::new();
     for p in points {
         if out.last().is_some_and(|q| (*q - p).length() < 1e-6) {
@@ -324,22 +324,17 @@ fn ends<'d>(doc: &'d Document, k: &ConnectionRef<'_>, c: &Completion) -> Option<
     }
     let ds_name = crate::routing::designation(doc.get(s.function)?, s.point);
     let dt_name = crate::routing::designation(doc.get(t.function)?, t.point);
-    let (ps, ds) = crate::route3d::end_point(doc, si, &ds_name);
-    let (pt, dt) = crate::route3d::end_point(doc, ti, &dt_name);
-    let direction = crate::routing3d::points(doc, si)
-        .into_iter()
-        .find(|p| p.designation == ds_name)
-        .map(|p| p.routing.label().to_string())
-        .unwrap_or_default();
+    let from = crate::route3d::end_point(doc, si, &ds_name, c);
+    let to = crate::route3d::end_point(doc, ti, &dt_name, c);
     Some(Ends {
         source: si,
         target: ti,
         space,
-        ps,
-        ds,
-        pt,
-        dt,
-        direction,
+        ps: from.position,
+        ds: from.direction,
+        pt: to.position,
+        dt: to.direction,
+        direction: from.routing_label(),
     })
 }
 
@@ -478,7 +473,7 @@ mod tests {
         // It leaves the source along the source point's direction.
         let pts = ra::curve_points(p.s.doc.get(curve).unwrap());
         let item = crate::route3d::placement_of(&p.s.doc, a, &c).unwrap().0;
-        let (_, dir) = crate::route3d::end_point(&p.s.doc, item, "A1");
+        let dir = crate::route3d::end_point(&p.s.doc, item, "A1", &c).direction;
         assert!((ra::end_direction(&pts, false) - dir).length() < 1e-6);
         // Not part of the network: no other connection runs along it.
         let net = crate::routing3d::network(&p.s.doc, p.space, crate::routing3d::DEFAULT_TOLERANCE);

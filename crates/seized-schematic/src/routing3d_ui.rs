@@ -3,6 +3,7 @@
 
 use seized_core::action::{ActionContext, ActionError, Param};
 use seized_core::command::Change;
+use seized_core::device_tag::Completion;
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 use seized_core::routing3d::{self as r3, RoutingDirection};
@@ -71,17 +72,18 @@ pub fn meshes(
     points: bool,
     network: bool,
     tolerance: f64,
+    c: &Completion,
 ) -> Vec<Mesh> {
     let mut out = Vec::new();
     if points {
         for item in p3::items_in(doc, space) {
-            for p in r3::points(doc, item) {
+            for p in r3::points(doc, item, c) {
                 let h = POINT_SIZE / 2.0;
-                let mut c = Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), POINT_COLOR);
-                for q in &mut c.positions {
+                let mut cube = Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), POINT_COLOR);
+                for q in &mut cube.positions {
                     *q = *q + p.position;
                 }
-                out.push(c);
+                out.push(cube);
                 out.extend(bar(
                     p.position,
                     p.position + p.direction * ARROW_LENGTH,
@@ -169,7 +171,7 @@ impl AppState {
             .get(item)
             .filter(|o| p3::is_item(o))
             .ok_or("Select a 3D placement")?;
-        let changes = r3::define_point(doc, o, designation, at);
+        let changes = r3::define_point(doc, o, designation, at, &self.completion());
         self.commit_routing("Define connection point", changes)
     }
 
@@ -180,7 +182,7 @@ impl AppState {
         d: RoutingDirection,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = r3::set_routing_direction(doc, items, d);
+        let changes = r3::set_routing_direction(doc, items, d, &self.completion());
         self.commit_routing("Change routing direction", changes)
     }
 }

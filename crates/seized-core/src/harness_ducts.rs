@@ -18,7 +18,7 @@ use crate::harness_routing::{self as hr, Segment};
 use crate::harness_special as hs;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts::Part;
-use crate::routing3d::{Edge, Network};
+use crate::routing3d::{Edge, Entry, Network};
 use crate::value::Value;
 
 /// The ducts a duct is connected to (HWS-027), ids one per line.
@@ -162,6 +162,7 @@ pub(crate) fn link(
                                 b: y,
                                 length: (net.nodes[x] - net.nodes[y]).length(),
                                 source: d1,
+                                entry: Entry::Ends,
                             });
                             segs.insert((x, y), s);
                             segs.insert((y, x), s);
@@ -176,6 +177,7 @@ pub(crate) fn link(
                         b: n,
                         length: (net.nodes[n] - p).length(),
                         source: d2,
+                        entry: Entry::Ends,
                     });
                 }
             }

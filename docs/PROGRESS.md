@@ -176,14 +176,10 @@ and open decisions. The items below are covered there (T14.35, T14.9, and T14.4,
 
 1. **JT exchange (T9.7).** Blocked by ADR-0145: no reference JT files and no reader to verify against. The JT
    paths refuse with a message naming the ADR.
-2. **The entry into the 3D routing network.** The pilot cabinet (`app::ui_tests::pilot_cabinet`) is now built through
-   the user interface throughout: parts created in parts management and chosen on the Parts tab, the enclosure laid
-   out and wired in 3D, and the production order made from it. It shows that wires are too long: a connection enters
-   the network at its nearest node (ADR-0121), and a duct has nodes only at its ends, its middle and its junctions, so
-   two devices 10 mm apart get 613 mm of wire. Entering a duct opposite the connection point would need an ADR.
-   With it: a device placed from the 3D mounting layout navigator does not use the connection point pattern of its
-   part (P3D-035), because the pattern is looked up on the 3D item and the part reference stays on the schematic
-   function; its wires leave from points derived from the terminal designations instead.
+2. **Connection points in the 3D view (the rest of T14.9).** Wire lengths are right since ADR-0238: a connection enters a
+   duct opposite its connection point, and a placed device uses its part's connection point pattern. The pilot cabinet
+   (`app::ui_tests::pilot_cabinet`) checks its lengths against values worked out by hand. Open are the dialogs and the
+   picking of points and paths in the view, which need T14.8's pick service.
    ADR-0182, ADR-0191 to ADR-0193, ADR-0194 to ADR-0197, ADR-0198 to ADR-0213 are taken, and Phase 14
    reserves ADR-0214 to ADR-0321 per portion, so the next free ADR outside it is ADR-0322.
 3. **Phase 12** ([`plan/phase-12.md`](plan/phase-12.md)): the rule-based project generator and production guidance

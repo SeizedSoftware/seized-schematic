@@ -502,7 +502,7 @@ fn dual_prescribed(doc: &Document, e: connection::End, c: &Completion) -> bool {
         return false;
     };
     let designation = routing::designation(f, e.point);
-    crate::routing3d::point_objects(doc, item)
+    crate::routing3d::point_objects(doc, item, c)
         .into_iter()
         .find(|p| p.text(crate::part_data::POINT_DESIGNATION_KEY) == designation)
         .is_some_and(|p| {

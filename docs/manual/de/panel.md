@@ -70,7 +70,7 @@ Das Kontextmenü des Bauraum-Navigators verbirgt, kopiert, dreht, gruppiert und 
 
 1. Platzieren Sie Kanäle, und Verlegewege dort, wo Drähte außerhalb von Kanälen laufen.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
-3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge.
+3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
 4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
 
 Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand.

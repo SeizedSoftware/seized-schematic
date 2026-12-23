@@ -14,7 +14,7 @@ use crate::harness_doc as hd;
 use crate::harness_paths::{self as hpa, End, EndField, EndSide};
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
-use crate::routing3d::{Edge, Network};
+use crate::routing3d::{Edge, Entry, Network};
 use crate::value::Value;
 
 /// The segments a path is routed through, one `bundle-id index` per line, in order.
@@ -199,6 +199,7 @@ pub fn graph(
                     b: w[1],
                     length: span(doc, o, k),
                     source: o.id,
+                    entry: Entry::Ends,
                 });
                 let s = Segment {
                     organizer: o.id,

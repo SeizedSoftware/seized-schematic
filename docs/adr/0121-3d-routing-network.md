@@ -1,6 +1,6 @@
 # ADR-0121: The 3D routing network
 
-**Status:** accepted (2026-11-20) · **Spec:** P3D-035, RTE-012, RTE-013, RTE-019, UI-012~, PART-028~ (T8.7); RTE-001…028
+**Status:** accepted (2026-11-20); how connection points enter the network superseded by ADR-0238 · **Spec:** P3D-035, RTE-012, RTE-013, RTE-019, UI-012~, PART-028~ (T8.7); RTE-001…028
 (T8.8, T8.9) · **Builds on:** ADR-0110 (topology routing), ADR-0119 (3D scene model), ADR-0128 (device logic)
 
 ## Context
@@ -66,9 +66,7 @@ The network must follow every edit of ducts and paths without the user managing 
   * The main status bar's routing-network marker (UI-012) shows when the open layout space's current signature differs
     from the recorded one. This keeps the spec's explicit command and marker, which tell the user when to check.
   * Routing (T8.8) rebuilds from the current state whatever the marker says, so it never uses an outdated network.
-* **Connection points enter the network** along their routing direction:
-  * The entry runs from the point's position to the nearest network node.
-  * It is extended by the dynamic entry distance that T8.8's settings define.
+* **Connection points enter the network** opposite their position (ADR-0238), no longer at the nearest node.
 * **Routing reuses ADR-0110's shortest-path search,** with connection filters and manual track specifications, on this
   graph. 3D routing connections are derived objects with the same length and track keys as topology routing
   connections (T8.8).
