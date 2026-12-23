@@ -122,6 +122,8 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    (T14.1: 0214 to 0216, T14.36: 0319 to 0321). Unused numbers stay free.
 5. Write tests from the Acceptance lines first. Every new text gets its German translation, in a file of your portion
    (`crates/seized-schematic/i18n/de/t14-22.toml`), not in `general.toml`; `tools/check_i18n.py` checks them.
+   A new action says what it does for agents and other programs, with `.effect(…)` or `.ui_only()` on its definition; a
+   test names those that do not (ADR-0298).
 6. Your gap rows are in `docs/spec/gaps/t14-n.md` (section 8 of KNOWN-GAPS explains them). When a gap is closed, delete its text
    in the same pull request; when nothing of a requirement is left, take its ID out of the state and its `~` out of the mapping
    below; a row with no open ID is deleted or becomes `Decided`, with the reason for the deviation. Touch only your own
@@ -569,7 +571,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 
 **Owns.** `seized-schematic`: mcp, mcp_check, mcp_config, mcp_edit, mcp_live, mcp_prompts, mcp_read, mcp_review, mcp_view, mcp_conformance.
 
-**Gap rows.** 11, marked `Open T14.29` in section 8 of KNOWN-GAPS.
+**Gap rows.** 7 left of 11, marked `Open T14.29` in section 8 of KNOWN-GAPS.
 
 **Done when.** The conformance suite covers each new tool; a second recorded session (a wired cabinet) replays in CI. The common rules hold.
 
@@ -720,7 +722,7 @@ T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009~ ECC-013~ ECC-
 T14.27: ECA-064
 T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-032..039~
   BLD-041~ BLD-042~ BLD-044..051~
-T14.29: MCP-002..012~ MCP-014~
+T14.29: MCP-004..008~ MCP-011~ MCP-012~
 T14.30: CLD-001..013 CLD-016..026 NEWS-031 SYS-016 UI-026
 T14.31: CLD-051..059 CLD-029~ CLD-030~ CLD-038..044~ CLD-046~ CLD-060~ CLD-061~ CLD-064..067~ CLD-070~ CLD-072~
   CLD-074~ CLD-075~ CLD-078~ CLD-080~ CLD-082~ DEV-012~ MD-006~ PART-038~

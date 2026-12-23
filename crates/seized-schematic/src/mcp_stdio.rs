@@ -95,7 +95,7 @@ fn elicit<R: BufRead>(
     output.flush()?;
     let mut later = Vec::new();
     let mut allowed = false;
-    while let Some(line) = lines.input.next() {
+    for line in lines.input.by_ref() {
         let line = line?;
         let msg: J = serde_json::from_str(&line).unwrap_or_default();
         if msg["id"] == id.as_str() && msg.get("method").is_none() {
@@ -304,8 +304,12 @@ pub(crate) fn bridge(
                 });
             } else if ended {
                 // The user's list of connected agents says who still is.
-                if let Some(id) = session {
-                    let _ = instance.connect("DELETE", Some(&id), "");
+                // Closed before the instance has read it, the request could be lost.
+                if let Some(id) = session
+                    && let Ok(mut c) = instance.connect("DELETE", Some(&id), "")
+                    && c.set_read_timeout(Some(Duration::from_secs(2))).is_ok()
+                {
+                    let _ = std::io::copy(&mut c, &mut std::io::sink());
                 }
                 return Ok(());
             }

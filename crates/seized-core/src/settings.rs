@@ -5146,7 +5146,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(String::new()),
                 "Tokens",
-                "One client per line, agents and programs with remote access alike: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
+                "One client per line, agents and programs with remote access alike: its name, the hash of its bearer token and its profile (read, edit, files, external; edit when left out); a token typed here is replaced by its hash; delete a line to revoke it",
             ),
             def(
                 "user.mcp.stdio_profile",

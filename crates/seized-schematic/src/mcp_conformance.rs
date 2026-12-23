@@ -209,7 +209,7 @@ fn server(dir: &std::path::Path) -> (Checked, seized_core::object::ObjectId) {
 
 /// Checks a tool's structured result against its declared output schema: an object with the
 /// required properties, each of the declared type (MCP-014).
-fn conforms(schema: &J, result: &J) -> Result<(), String> {
+pub(crate) fn conforms(schema: &J, result: &J) -> Result<(), String> {
     let Some(obj) = result.as_object() else {
         return Err(format!("not an object: {result}"));
     };

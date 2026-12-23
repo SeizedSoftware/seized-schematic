@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::actions::tests::test_state;
+use crate::mcp_offer::offered_to_agents;
 use crate::mcp_stdio::{announcements, bridge, discovered, serve_stdio, stdio_args};
-use crate::mcp_tools::{action_tool, offered_to_agents};
+use crate::mcp_tools::action_tool;
 use seized_core::value::Value;
 
 fn request(token: Option<&str>, session: Option<&str>, body: J) -> Request {
@@ -212,7 +213,8 @@ fn loopback_http_and_the_stdio_bridge() {
         .collect();
     assert_eq!(lines.len(), 2, "{out}");
     assert_eq!(lines[1]["result"]["structuredContent"]["project"], "Plant");
-    assert!(s.mcp_status().unwrap().ends_with("· stdio"));
+    s.poll_mcp();
+    assert!(!s.mcp_status().unwrap().contains("stdio"), "it has left");
     // MCP-009: a session's event stream carries the notification of a change.
     let instance = discovered(&announcements(s.remote_dir.as_deref().unwrap())).unwrap();
     let page = s.page_index().unwrap().order()[0];
@@ -629,7 +631,8 @@ fn contract(d: &seized_core::action::ActionDef, tools: &[J]) -> Vec<String> {
         return out;
     };
     let props = t["inputSchema"]["properties"].as_object().unwrap();
-    if props.contains_key(crate::mcp_edit::DRY_RUN) != (d.effect_of() == Effect::Edit) {
+    if props.contains_key(crate::mcp_edit::DRY_RUN) != (crate::mcp_offer::effect(d) == Effect::Edit)
+    {
         out.push(format!("{}: dry_run offered against its effect", d.id));
     }
     let names: Vec<&str> = props
@@ -746,11 +749,19 @@ fn an_added_action_is_a_tool_at_once_and_runs_with_its_context() {
         list(&mut s).contains(&"AgentEcho".to_string()),
         "the same session sees it"
     );
-    let r = body(&s.handle_mcp_http(&request(
-        Some("W"),
-        Some(&writer),
-        tool("AgentEcho", json!({"text": "hi"})),
-    )));
+    // ADR-0298: a script's action may do anything, so it needs the external profile.
+    let echo = tool("AgentEcho", json!({"text": "hi"}));
+    let r = body(&s.handle_mcp_http(&request(Some("W"), Some(&writer), echo.clone())));
+    assert_eq!(r["result"]["structuredContent"]["needs"], "external");
+    s.settings
+        .set(
+            TOKENS_SETTING,
+            Value::Text("writer W edit\ntrusted T external\n".into()),
+        )
+        .unwrap();
+    s.poll_mcp();
+    let trusted = session(&mut s, "T");
+    let r = body(&s.handle_mcp_http(&request(Some("T"), Some(&trusted), echo)));
     assert_eq!(r["result"]["structuredContent"]["result"], "echo hi", "{r}");
     assert_eq!(r["result"]["structuredContent"]["context"]["text"], "hi");
     // An action acting outside the project needs the external profile.

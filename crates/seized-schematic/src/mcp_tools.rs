@@ -1,10 +1,11 @@
 //! The tools agents get (MCP-003, ADR-0195): the curated ones, each with its schemas, the
 //! profile it needs and what it does, and those made from the action registry.
 
-use seized_core::action::Effect;
+use seized_core::action::{ActionDef, Effect, Param};
 use serde_json::{Value as J, json};
 
 use crate::mcp::Caller;
+use crate::mcp_offer::{argument_text, offered_to_agents, offered_to_programs};
 use crate::state::AppState;
 
 /// Takes the `dry_run` flag out of `args` (ADR-0202).
@@ -15,67 +16,49 @@ pub(crate) fn take_dry_run(args: &mut J) -> bool {
         .unwrap_or(false)
 }
 
-/// Actions agents never get, whatever the registry says (ADR-0195, ADR-0197): they would
-/// reach the settings (the server's, the tokens, the profiles) or the rights.
-fn withheld(id: &str) -> bool {
-    id.starts_with("mcp.")
-        || id.starts_with("settings.")
-        || matches!(
-            id,
-            "SetSetting"
-                | "SetProjectSetting"
-                | "ImportSettings"
-                | "ExportSettings"
-                | "tools.automation_settings"
-        )
-}
-
-/// Whether action `def` is a tool (ADR-0195): scripts may call it, it is not for the window
-/// only, it is not withheld, and no curated tool has its name.
-pub fn offered_to_agents(def: &seized_core::action::ActionDef) -> bool {
-    def.channels.script && !def.ui_only && !withheld(def.id) && !curated().any(|t| t.name == def.id)
-}
-
-/// The tool of action `def` (ADR-0195): its parameters as text properties with their
-/// descriptions, allowed values and defaults; the calling context as its result.
-pub fn action_tool(def: &seized_core::action::ActionDef) -> J {
-    let mut properties = serde_json::Map::new();
-    let mut required = Vec::new();
-    for p in def.params {
-        let mut prop = json!({"type": "string", "description": p.description});
-        if !p.allowed.is_empty() {
-            prop["enum"] = json!(p.allowed);
-        }
-        if p.optional && !p.default.is_empty() {
-            prop["default"] = json!(p.default);
-        }
-        if !p.optional {
-            required.push(p.name);
-        }
-        properties.insert(p.name.to_string(), prop);
-    }
-    let effect = def.effect_of();
-    if effect == Effect::Edit {
+/// The input schema of action `def`, each parameter described by `param`.
+fn action_input(def: &ActionDef, param: fn(&Param) -> J) -> J {
+    let mut properties: serde_json::Map<String, J> = def
+        .params
+        .iter()
+        .map(|p| (p.name.to_string(), param(p)))
+        .collect();
+    let required: Vec<&str> = def
+        .params
+        .iter()
+        .filter(|p| !p.optional)
+        .map(|p| p.name)
+        .collect();
+    if crate::mcp_offer::effect(def) == Effect::Edit {
         properties.insert(crate::mcp_edit::DRY_RUN.into(), dry_run_schema());
     }
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        // A script's action declares no parameters and reads whatever its context holds; one
+        // that declares them takes nothing else (ADR-0202).
+        "additionalProperties": def.params.is_empty()
+    })
+}
+
+/// The tool of action `def` (ADR-0195, ADR-0298): its parameters as typed properties with
+/// their descriptions, allowed values and defaults; the calling context as its result.
+pub fn action_tool(def: &ActionDef) -> J {
+    let effect = crate::mcp_offer::effect(def);
     json!({
         "name": def.id,
         "title": def.label,
         "description": def.description,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required,
-            // A script's action declares no parameters and reads whatever its context
-            // holds; one that declares them takes nothing else (ADR-0202).
-            "additionalProperties": def.params.is_empty()
-        },
+        "inputSchema": action_input(def, crate::mcp_offer::param_schema),
         "outputSchema": {
             "type": "object",
             "properties": {
-                "result": {"type": "string", "description": "The action's textual answer, if any"},
-                "context": {"type": "object", "description": "The calling context after the call: its parameters and the results the action set"}
-            }
+                "result": {"type": ["string", "null"], "description": "The action's textual answer, if any"},
+                "context": {"type": "object", "description": "The calling context after the call: its parameters and the results the action set", "additionalProperties": {"type": "string"}},
+                "waits_for_user": {"type": "boolean", "description": "true: the action opened a dialog and goes on when the user answers it"}
+            },
+            "required": ["result", "context"]
         },
         "annotations": {"readOnlyHint": effect == Effect::Read, "openWorldHint": effect == Effect::External}
     })
@@ -186,26 +169,39 @@ pub(crate) fn curated() -> impl Iterator<Item = &'static Tool> {
 }
 
 impl AppState {
-    /// The input schema of tool `name`, if there is such a tool (ADR-0202).
-    pub(crate) fn tool_schema(&self, name: &str) -> Option<J> {
+    /// Action `name` where `caller` may call it: an agent gets those that do their work without
+    /// the window, another program every one (ADR-0298).
+    fn action_for(&self, caller: &Caller, name: &str) -> Option<&ActionDef> {
+        self.actions.get(name).filter(|d| {
+            if caller.is_program() {
+                offered_to_programs(d)
+            } else {
+                offered_to_agents(d)
+            }
+        })
+    }
+
+    /// The input schema of tool `name`, if `caller` has such a tool (ADR-0202).
+    pub(crate) fn tool_schema(&self, caller: &Caller, name: &str) -> Option<J> {
         if let Some(t) = curated().find(|t| t.name == name) {
             return Some(t.input_schema());
         }
-        self.actions
-            .get(name)
-            .filter(|d| offered_to_agents(d))
-            .map(|d| action_tool(d)["inputSchema"].clone())
+        // Another program's call holds texts, as a command line does (API-007).
+        let param = if caller.is_program() {
+            crate::mcp_offer::text_schema
+        } else {
+            crate::mcp_offer::param_schema
+        };
+        self.action_for(caller, name)
+            .map(|d| action_input(d, param))
     }
 
-    /// The profile tool `name` needs, if there is such a tool (ADR-0195, ADR-0197).
-    pub(crate) fn tool_effect(&self, name: &str) -> Option<Effect> {
+    /// The profile tool `name` needs, if `caller` has such a tool (ADR-0195, ADR-0197).
+    pub(crate) fn tool_effect(&self, caller: &Caller, name: &str) -> Option<Effect> {
         if let Some(t) = curated().find(|t| t.name == name) {
             return Some(t.effect);
         }
-        self.actions
-            .get(name)
-            .filter(|d| offered_to_agents(d))
-            .map(seized_core::action::ActionDef::effect_of)
+        self.action_for(caller, name).map(crate::mcp_offer::effect)
     }
 
     /// Runs tool `name` with `args`: a curated one, or an action through the scripts' channel
@@ -220,26 +216,28 @@ impl AppState {
             return (t.run)(self, caller, args);
         }
         let mut ctx = seized_core::action::ActionContext::new();
-        if let Some(o) = args.as_object() {
+        if let (Some(def), Some(o)) = (self.actions.get(name), args.as_object()) {
             for (k, v) in o {
-                let text = match v {
-                    J::String(t) => t.clone(),
-                    J::Null => continue,
-                    other => other.to_string(),
-                };
-                ctx.set(k, text);
+                if let Some(text) = argument_text(def, k, v) {
+                    ctx.set(k, text);
+                }
             }
         }
+        let dialog = self.dialog.is_some();
         self.run_action(Some(seized_core::action::Channel::Script), name, &mut ctx)
             .map_err(|e| e.to_string())?;
         let context: serde_json::Map<String, J> = ctx
             .params()
             .map(|(k, v)| (k.to_string(), J::String(v.to_string())))
             .collect();
-        Ok(json!({
+        let mut answer = json!({
             "result": ctx.get(seized_core::action::RESULT),
             "context": context
-        }))
+        });
+        if !dialog && self.dialog.is_some() {
+            answer["waits_for_user"] = J::Bool(true);
+        }
+        Ok(answer)
     }
 
     /// Every tool, the curated ones first, then the actions, by name (ADR-0195). Computed per
@@ -261,8 +259,12 @@ impl AppState {
         self.tool_list()
             .into_iter()
             .map(|mut t| {
-                let name = t["name"].as_str().unwrap_or("").to_string();
-                t["profile"] = json!(self.tool_effect(&name).map(Effect::key));
+                let name = t["name"].as_str().unwrap_or("");
+                let effect = curated()
+                    .find(|c| c.name == name)
+                    .map(|c| c.effect)
+                    .or_else(|| self.actions.get(name).map(crate::mcp_offer::effect));
+                t["profile"] = json!(effect.map(Effect::key));
                 t["requirements"] = json!(requirements(t["description"].as_str().unwrap_or("")));
                 t
             })
@@ -271,7 +273,7 @@ impl AppState {
 }
 
 /// The tools of the project, its pages, the user's view and the history.
-const TOOLS: [Tool; 27] = [
+const TOOLS: [Tool; 28] = [
     Tool {
         name: "project.tree",
         title: "Project tree",
@@ -281,6 +283,34 @@ const TOOLS: [Tool; 27] = [
         input: no_input,
         output: tree_output,
         run: |s, _, _| Ok(s.project_tree()),
+    },
+    Tool {
+        name: "objects.select",
+        title: "Select objects",
+        description: "Selects the elements `ids`, all on one page, or the pages `ids`, in the user's window, as a click does: the actions that work on the selection then work on these; `add` keeps what is selected",
+        effect: Effect::Read,
+        dry_run: false,
+        input: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "ids": {"type": "array", "items": {"type": "string"}, "description": "Objects of one page, or pages; none: nothing is selected"},
+                    "add": {"type": "boolean"}
+                },
+                "required": ["ids"]
+            })
+        },
+        output: || json!({"type": "object", "properties": {"selected": {"type": "integer"}}, "required": ["selected"]}),
+        run: |s, _, a| {
+            let ids: Vec<_> = a["ids"]
+                .as_array()
+                .ok_or("Give the ids as a list")?
+                .iter()
+                .map(object_id)
+                .collect::<Result<_, _>>()?;
+            s.select_objects(&ids, a["add"] == J::Bool(true))?;
+            Ok(json!({"selected": ids.len()}))
+        },
     },
     Tool {
         name: "objects.query",

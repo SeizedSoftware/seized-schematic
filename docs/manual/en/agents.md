@@ -29,7 +29,7 @@ A new client gets `edit`. An agent cannot change its own rights or the settings.
 ### Connect an agent
 
 1. Open the settings, page **AI agents (MCP)**, and switch on **Run the MCP server**.
-2. Type a name for the client and click **Create token**. The token is shown once. Copy it.
+2. Type a name for the client and click **Create token**. The token is shown once. Copy it: the settings keep only a hash, from which nobody can read it.
 3. In the agent enter the address from the status bar, for example `http://127.0.0.1:50123/mcp`, and the token.
 
 Many agents can start the program themselves. The command for them is `seized-schematic --mcp project.ssch`.
@@ -40,9 +40,18 @@ To withdraw a client's access, delete its line in the list of tokens.
 <!-- help: Agent request; #agent_batch -->
 ### Answer a request
 
-If an agent wants to delete many objects, or do something that cannot be undone, a window asks you first. **Allow** runs it, **Refuse** answers the agent with an error. A window with a progress bar shows longer work, and you can cancel it.
+If an agent wants to delete many objects, replace files or leave the open project, a window asks you first. **Allow** runs it, **Refuse** answers the agent with an error. A window with a progress bar shows longer work, and you can cancel it.
 
 **Stop agents** in the status bar ends all sessions at once.
+
+<a id="agent-sessions"></a>
+<!-- help: Connected agents -->
+### See who is connected
+
+1. Click the MCP entry in the status bar.
+2. The list names each connected agent, its program, its profile and its last call. Click the page to see what it worked on.
+3. Switch on **Follow** and the program opens the pages the agent works on.
+4. **End session** disconnects an agent. To keep it out, delete its token too.
 
 <a id="agent-review"></a>
 <!-- help: Review agent changes -->
@@ -59,4 +68,4 @@ A step that a later one builds on can only be rejected after the later one.
 <a id="agent-log"></a>
 ### The log
 
-Every call is written to `agent-audit.jsonl` in the folder of the project: time, client, tool, arguments and result. The command `mcp.export_audit` writes it as a CSV file, from a script or the command line.
+Every call is written to `agent-audit.jsonl` in the folder of the project: time, client, tool, arguments, result and undo step. The command `mcp.export_audit` writes it as a CSV file, from a script or the command line.

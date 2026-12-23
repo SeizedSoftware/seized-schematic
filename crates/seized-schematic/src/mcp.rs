@@ -67,6 +67,13 @@ pub struct Caller {
     pub can_ask: bool,
 }
 
+impl Caller {
+    /// Whether another program calls (API-002), not an agent: it has no session.
+    pub(crate) fn is_program(&self) -> bool {
+        self.session.is_empty()
+    }
+}
+
 /// Why an HTTP request is not answered at once.
 enum Waiting {
     /// It waits for the user (ADR-0197).
@@ -749,7 +756,7 @@ impl AppState {
         if name == "batch" {
             return self.start_batch(caller, id, params);
         }
-        let Some(effect) = self.tool_effect(name) else {
+        let Some(effect) = self.tool_effect(caller, name) else {
             return Reply::Answer(error(id, -32602, &format!("There is no tool {name}")));
         };
         let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -770,7 +777,7 @@ impl AppState {
         }
         // ADR-0202: the arguments are checked before anything runs.
         if let Err(e) = self
-            .tool_schema(name)
+            .tool_schema(caller, name)
             .map_or(Ok(()), |schema| crate::mcp_edit::validate(&schema, &args))
         {
             self.audit(caller, name, &args, ("invalid", &e), log);
@@ -887,7 +894,16 @@ impl AppState {
                 ));
             }
         }
-        None
+        // Another program decides for itself (API-002); an instance without a window has no
+        // project of a user to leave (ADR-0298).
+        if caller.is_program() {
+            return None;
+        }
+        let at_window = caller.session != STDIO_SESSION;
+        self.actions
+            .get(name)
+            .and_then(|def| self.action_question(def, args, at_window))
+            .map(|what| format!("Agent {} wants to {what}", caller.client))
     }
 
     /// Starts batch `params` (ADR-0196, ADR-0202): every call's tool, arguments and profile
@@ -901,7 +917,7 @@ impl AppState {
                 operation.map_or(J::Null, |(k, tool)| json!({"operation": k, "tool": tool}));
             refusal(id, kind, &text, &extra)
         };
-        if let Some(schema) = self.tool_schema("batch")
+        if let Some(schema) = self.tool_schema(caller, "batch")
             && let Err(e) = crate::mcp_edit::validate(&schema, &args)
         {
             self.audit(caller, "batch", &args, ("invalid", &e), log);
@@ -915,7 +931,7 @@ impl AppState {
             let name = c.get("name").and_then(J::as_str).unwrap_or("");
             let mut a = c.get("arguments").cloned().unwrap_or(json!({}));
             let checked = match self
-                .tool_effect(name)
+                .tool_effect(caller, name)
                 .filter(|_| !matches!(name, "batch" | "history.undo" | "history.redo"))
             {
                 None => Err(("unknown_tool", format!("There is no tool {name}"))),
@@ -927,12 +943,12 @@ impl AppState {
                         caller.profile.key()
                     ),
                 )),
-                Some(_) if dry_run && self.tool_effect(name) > Some(Effect::Edit) => Err((
+                Some(_) if dry_run && self.tool_effect(caller, name) > Some(Effect::Edit) => Err((
                     "dry_run_unsupported",
                     format!("{name} reaches outside the project: a dry run could not take it back"),
                 )),
                 Some(_) => self
-                    .tool_schema(name)
+                    .tool_schema(caller, name)
                     .map_or(Ok(()), |schema| crate::mcp_edit::validate(&schema, &a))
                     .and_then(|()| {
                         if take_dry_run(&mut a) {

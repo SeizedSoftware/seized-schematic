@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use seized_core::object::ObjectId;
 use serde_json::{Value as J, json};
 
+use crate::mcp_offer::offered_to_agents;
 use crate::mcp_read::{OBJECT_URI, PAGE_URI, PROJECT_URI};
-use crate::mcp_tools::offered_to_agents;
 use crate::state::AppState;
 
 /// What the user has selected on the open page.

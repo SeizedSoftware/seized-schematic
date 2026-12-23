@@ -224,6 +224,7 @@ mod mcp_config;
 mod mcp_conformance;
 mod mcp_edit;
 mod mcp_live;
+mod mcp_offer;
 mod mcp_prompts;
 mod mcp_read;
 mod mcp_review;
