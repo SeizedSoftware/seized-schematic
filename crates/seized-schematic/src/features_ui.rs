@@ -231,10 +231,10 @@ mod deployment_tests {
             .unwrap();
         drop(app);
         use seized_io::folder_archive::{self as fa, Kind, Paths};
-        let archive = fa::backup(&old, Kind::Configuration, "old").unwrap();
+        let archive = fa::backup(&old, Kind::Configuration, "old", None).unwrap();
         let new = tmp.path().join("new");
         assert_eq!(start(&new).state.settings.text("user.gui.language"), "en");
-        fa::restore(&archive, Kind::Configuration, &new, Paths::Relative, true).unwrap();
+        fa::restore(&[archive], Kind::Configuration, &new, Paths::Relative, true).unwrap();
         assert_eq!(start(&new).state.settings.text("user.gui.language"), "de");
     }
 
@@ -285,7 +285,7 @@ mod deployment_tests {
         old.export_config_model(&model, &[]).unwrap();
         std::fs::write(
             backup.join("resources.zip"),
-            fa::backup(&resources, Kind::Resources, "old").unwrap(),
+            fa::backup(&resources, Kind::Resources, "old", None).unwrap(),
         )
         .unwrap();
         // A new installation with its defaults, restored from the backup.
@@ -313,7 +313,7 @@ mod deployment_tests {
         assert!(libraries.contains(&"Motors".to_string()), "{libraries:?}");
         let restored = new_dir.join("resources");
         fa::restore(
-            &std::fs::read(backup.join("resources.zip")).unwrap(),
+            &[std::fs::read(backup.join("resources.zip")).unwrap()],
             Kind::Resources,
             &restored,
             Paths::Relative,

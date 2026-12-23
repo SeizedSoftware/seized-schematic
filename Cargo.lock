@@ -4665,6 +4665,7 @@ dependencies = [
  "seized-core",
  "seized-geom",
  "serde_json",
+ "sha2",
  "skrifa 0.42.1",
  "spade",
  "tempfile",
