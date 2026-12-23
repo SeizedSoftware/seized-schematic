@@ -120,18 +120,30 @@ pub const GO_TO: [(&str, seized_core::find::GoTo); 2] = [
     ),
 ];
 
+/// What a navigator's rows are, for the shared commands that fit them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    /// Functions of the project: Go to its other representations, Assign.
+    Functions,
+    /// 3D items, which have other representations but are no components to assign.
+    Items3d,
+    Other,
+}
+
 /// The shared entries of a row's menu for `these` (the selection when it holds the row).
-/// `functions`: the rows are functions, which Assign takes. `mode`: the navigator's view,
+/// `rows`: what they are. `mode`: the navigator's view,
 /// when it has a list: List with preselection in the tree, Select in tree in the list.
 pub fn menu(
     ui: &mut egui::Ui,
     i: &I18n,
     these: &[ObjectId],
-    functions: bool,
+    rows: Rows,
     mode: Option<&ListMode>,
 ) -> Option<Common> {
     let mut ask = None;
-    if functions && let Some(id) = these.first() {
+    if rows != Rows::Other
+        && let Some(id) = these.first()
+    {
         for (label, which) in GO_TO {
             if ui.button(i.tr(label)).clicked() {
                 ask = Some(Common::GoToList(*id, which));
@@ -159,7 +171,7 @@ pub fn menu(
         }
         _ => {}
     }
-    if functions && ui.button(i.tr("Assign")).clicked() {
+    if rows == Rows::Functions && ui.button(i.tr("Assign")).clicked() {
         ask = Some(Common::Assign(these.to_vec()));
         ui.close();
     }

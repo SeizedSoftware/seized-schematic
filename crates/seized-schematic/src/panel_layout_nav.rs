@@ -435,7 +435,13 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, ids: &[ObjectId], ask: &m
     item(ui, true, "Settings…", Do::Settings);
     if !functions.is_empty() {
         ui.separator();
-        if let Some(c) = crate::nav_commands::menu(ui, i, &functions, true, None) {
+        if let Some(c) = crate::nav_commands::menu(
+            ui,
+            i,
+            &functions,
+            crate::nav_commands::Rows::Functions,
+            None,
+        ) {
             *ask = Some(Do::Common(c));
         }
     }

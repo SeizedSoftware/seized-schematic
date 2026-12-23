@@ -1629,6 +1629,43 @@ impl AppState {
             .collect()
     }
 
+    /// The box in the scene around items `ids` with what is mounted on them; none when they
+    /// are not shown.
+    fn bounds_3d(&self, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
+        let doc = &self.session()?.doc;
+        let corners = self
+            .body_boxes(doc, ids)
+            .into_iter()
+            .flat_map(|(t, a, b)| [a, b, v3(a.x, b.y, a.z), v3(b.x, a.y, b.z)].map(|p| t.apply(p)));
+        corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
+            let (lo, hi) = b.unwrap_or((p, p));
+            Some((
+                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+            ))
+        })
+    }
+
+    /// Go to (graphic) (P3D-004): the first of the 3D items `ids` in its layout space, with
+    /// those standing there too selected and in sight.
+    pub fn go_to_items_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let space_of = |id: &ObjectId| p3::layout_space_of(doc, doc.get(*id)?);
+        let space = ids.iter().find_map(space_of).ok_or("No such element")?;
+        let here: Vec<ObjectId> = ids
+            .iter()
+            .filter(|id| space_of(id) == Some(space))
+            .copied()
+            .collect();
+        self.open_layout_space(space)?;
+        self.sync_view3d();
+        if let Some((lo, hi)) = self.bounds_3d(&here) {
+            self.view3d.zoom_to(lo, hi);
+        }
+        self.selection3d = here;
+        Ok(())
+    }
+
     /// Rotate 90° (P3D-025): the selected items turned on their surface about the middle of
     /// them all. While devices are being placed, the ones in hand turn.
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
@@ -1649,17 +1686,7 @@ impl AppState {
             .map_or(v3(0.0, 0.0, 1.0), |s| {
                 lg::world(doc, s).apply_direction(v3(0.0, 0.0, 1.0))
             });
-        let corners = self
-            .body_boxes(doc, &ids)
-            .into_iter()
-            .flat_map(|(t, a, b)| [a, b, v3(a.x, b.y, a.z), v3(b.x, a.y, b.z)].map(|p| t.apply(p)));
-        let bounds = corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
-            let (lo, hi) = b.unwrap_or((p, p));
-            Some((
-                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            ))
-        });
+        let bounds = self.bounds_3d(&ids);
         let (lo, hi) = bounds.ok_or("The selected items are not shown")?;
         let centre = (lo + hi) * 0.5;
         self.rotate_3d(&ids, centre, centre + axis, QUARTER)

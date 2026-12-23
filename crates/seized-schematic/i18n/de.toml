@@ -9057,6 +9057,11 @@
 "Placed in a layout space" = "In einem Bauraum platziert"
 "Placed in a layout space, not in the schematic" = "In einem Bauraum platziert, nicht im Schaltplan"
 "Only in the layout space, so deleted altogether: {0}" = "Nur im Bauraum vorhanden und damit ganz gelöscht: {0}"
+"Frame profile" = "Rahmenprofil"
+"Wall panel" = "Seitenwand"
+"Rail" = "Schiene"
+"Locked area for cut-outs" = "Sperrfläche für Ausbrüche"
+"Activated mounting surface" = "Aktivierte Montagefläche"
 
 # Connection points and routing paths in the 3D view (T14.9)
 "Length (automatic)" = "Länge (automatisch)"

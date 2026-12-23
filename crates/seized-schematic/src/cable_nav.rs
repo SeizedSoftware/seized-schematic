@@ -1195,7 +1195,13 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                 *ask = Some(Ask::PropertiesGlobal(o.id));
                 ui.close();
             }
-            if let Some(c) = crate::nav_commands::menu(ui, &i, &these, true, Some(&nav.mode)) {
+            if let Some(c) = crate::nav_commands::menu(
+                ui,
+                &i,
+                &these,
+                crate::nav_commands::Rows::Functions,
+                Some(&nav.mode),
+            ) {
                 *ask = Some(Ask::Common(c));
             }
             if line && ui.button(i.tr("Delete")).clicked() {

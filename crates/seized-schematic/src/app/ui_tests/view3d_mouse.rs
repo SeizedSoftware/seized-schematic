@@ -428,7 +428,7 @@ fn the_navigator_lists_filters_and_names_items_as_configured() {
         .active = Some(("Rails".into(), filter));
     h.run_steps(4);
     assert!(row(&h, "Mounting rail") && row(&h, "Mounting panel"));
-    h.state_mut().state.layout_copy_ui.list = true;
+    h.state_mut().state.layout_copy_ui.mode.list = true;
     h.run_steps(4);
     assert!(row(&h, "Mounting rail") && !row(&h, "Mounting panel"));
 }
@@ -659,6 +659,63 @@ fn the_placement_tab_names_an_item_and_attaches_it_to_the_one_below() {
     h.state_mut().state.start_tool3d(Command::Move).unwrap();
     let r = h.state().state.tools3d.running.clone().unwrap();
     assert_eq!(r.items(), [below]);
+}
+
+#[test]
+fn navigator_entries_have_icons_and_go_to_the_view_the_list_and_the_table() {
+    // P3D-003: an icon for each kind, locked areas below their surface. P3D-004: Go to
+    // (graphic), List with preselection, Select in tree, Edit in table.
+    use crate::nav_commands::Common;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
+    let area = {
+        let surface = doc(&h).get(panel).unwrap();
+        seized_core::collision3d::locked_area(surface, 10.0, 20.0, 100.0, 50.0).unwrap()
+    };
+    let locked = area.id;
+    let insert = vec![seized_core::command::Change::Insert(area)];
+    h.state_mut().state.commit_3d("area", insert).unwrap();
+    h.state_mut()
+        .run("data.layout_spaces_navigator", &mut ActionContext::new());
+    h.run_steps(6);
+    for icon in ["Mounting panel", "Rail", "Mounting surface", "Locked area"] {
+        let shown = h.query_all_by_role_and_label(Role::Image, icon).count();
+        assert!(shown > 0, "{icon}");
+    }
+    assert!(row(&h, "Locked area 100 × 50 mm (X 10, Y 20)"));
+    h.state_mut().state.delete_logic_element(locked).unwrap();
+    h.run_steps(3);
+    assert!(!row(&h, "Locked area 100 × 50 mm (X 10, Y 20)"));
+
+    let name = "MP1 Mounting rail";
+    h.get_by_role_and_label(Role::Button, name)
+        .click_secondary();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "List with preselection")
+        .click();
+    h.run_steps(4);
+    let mode = h.state().state.layout_copy_ui.mode.clone();
+    assert!(mode.list);
+    assert_eq!(mode.preselection, Some(vec![id]));
+    assert!(row(&h, name) && !row(&h, "MP1 Mounting panel"));
+    crate::nav_commands::run(
+        &mut h.state_mut().state,
+        Common::SelectInTree(id),
+        Some(|s| (&mut s.layout_copy_ui.mode, &mut s.selection3d)),
+    );
+    h.run_steps(4);
+    assert!(row(&h, "MP1 Mounting panel"));
+    assert_eq!(h.state().state.selection3d, [id]);
+
+    // Turned away, the item is brought into sight and selected.
+    h.state_mut().state.selection3d.clear();
+    h.state_mut().state.go_to_items_3d(&[id]).unwrap();
+    h.run_steps(40);
+    assert_eq!(h.state().state.selection3d, [id]);
+    h.state_mut().state.open_table_edit(vec![id]).unwrap();
+    h.run_steps(4);
+    assert!(h.state().state.table_edit.is_some());
 }
 
 #[test]

@@ -96,23 +96,12 @@ impl AppState {
         let groups = self.mounting_devices();
         let all = groups.iter().flat_map(|g| &g.devices);
         let devices: Vec<&Mounted> = all.filter(|d| ids.contains(&d.id)).collect();
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let items: Vec<(ObjectId, ObjectId)> = devices
-            .iter()
-            .flat_map(|d| &d.items)
-            .filter_map(|id| Some((*id, p3::layout_space_of(doc, doc.get(*id)?)?)))
-            .collect();
-        let Some((_, space)) = items.first().copied() else {
-            let first = devices.first().ok_or("No such element")?;
-            return self.go_to_function(first.id);
-        };
-        self.open_layout_space(space)?;
-        self.selection3d = items
-            .into_iter()
-            .filter(|(_, s)| *s == space)
-            .map(|(id, _)| id)
-            .collect();
-        Ok(())
+        let items: Vec<ObjectId> = devices.iter().flat_map(|d| d.items.clone()).collect();
+        if items.is_empty() {
+            let first = devices.first().ok_or("No such element")?.id;
+            return self.go_to_function(first);
+        }
+        self.go_to_items_3d(&items)
     }
 
     /// Delete (P3D-006): the placements of devices `ids` in the layout spaces, with what
@@ -181,7 +170,13 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, these: &[&Mounted], ask: 
         }
     }
     ui.separator();
-    if let Some(c) = crate::nav_commands::menu(ui, i, &ids, true, Some(&state.mounting_nav.mode)) {
+    if let Some(c) = crate::nav_commands::menu(
+        ui,
+        i,
+        &ids,
+        crate::nav_commands::Rows::Functions,
+        Some(&state.mounting_nav.mode),
+    ) {
         *ask = Some(Do::Common(c));
     }
 }
