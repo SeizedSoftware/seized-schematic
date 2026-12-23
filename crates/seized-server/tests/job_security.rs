@@ -1,5 +1,6 @@
 //! What a job server's workers may make it serve and delete (ADR-0311). A worker names its
-//! job's result folder, so without limits it names any folder the server process reaches.
+//! job's result folder, so without limits it names any folder the server process reaches. And
+//! where a request may make it call (ADR-0294).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use seized_core::cloud::{
     JobDefinitionInfo, JobFinished, JobProgress, NewAccount, Transport, WorkerRegistration,
 };
 use seized_core::cloud_access::Role;
-use seized_server::{InProcess, Options};
+use seized_server::{InProcess, Options, Origin};
 
 struct Server {
     tmp: tempfile::TempDir,
@@ -200,4 +201,100 @@ fn links_out_of_the_result_folder_are_not_followed() {
     assert_eq!(s.download(&job, 0), 404);
     s.clean_up();
     assert!(private.join("key").is_file());
+}
+
+/// The server over `data` allowing callbacks to `allowed`, and the callbacks it delivers.
+fn calling(
+    data: &Path,
+    token: &str,
+    allowed: &[&str],
+) -> (Arc<InProcess>, Client, std::sync::mpsc::Receiver<String>) {
+    let (tx, calls) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let options = Options {
+        callbacks: allowed.iter().map(|a| Origin::parse(a).unwrap()).collect(),
+        ..Default::default()
+    };
+    let deliver = Arc::new(move |href: &str, _: Vec<u8>| {
+        let _ = tx.lock().unwrap().send(href.to_string());
+    });
+    let server = Arc::new(InProcess::with_callback(data, options, deliver).unwrap());
+    let transport: Arc<dyn Transport> = server.clone();
+    let client = Client::with(transport, token);
+    (server, client, calls)
+}
+
+fn run_queued(c: &Client) {
+    let worker = c.register_worker(&registration()).unwrap().id;
+    while let Some(job) = c.take_job(&worker).unwrap() {
+        let finished = JobFinished {
+            ok: true,
+            name: "any_1".into(),
+            folder: None,
+            log: Vec::new(),
+            progress: JobProgress::default(),
+        };
+        c.finish_job(&worker, &job.id, &finished).unwrap();
+    }
+}
+
+#[test]
+fn a_request_cannot_choose_where_the_server_calls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = seized_server::init(tmp.path(), "Acme", "a@example.com", "Ada")
+        .unwrap()
+        .secret;
+    // Cloud metadata, the server's own computer, its network, and a host that only begins
+    // like the allowed one.
+    let hrefs = [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1:8650/",
+        "http://10.0.0.1/",
+        "https://erp.example.com@10.0.0.1/",
+    ];
+    for allowed in [&[][..], &["https://erp.example.com"]] {
+        let (server, c, calls) = calling(tmp.path(), &token, allowed);
+        c.register_worker(&registration()).unwrap();
+        for href in hrefs {
+            for key in ["callback", "portalCallback"] {
+                let body = serde_json::json!({key: {"href": href}});
+                // With a token, and without one: the definition has a web service trigger.
+                let refused = c.request_job("any.jmx", &body).is_err();
+                let (status, _) = server
+                    .raw(
+                        "POST",
+                        "/jobs/request/any.jmx",
+                        "application/json",
+                        body.to_string().into_bytes(),
+                    )
+                    .unwrap();
+                assert!(refused && status == 403, "{href}: {refused} {status}");
+            }
+        }
+        run_queued(&c);
+        assert_eq!(calls.try_iter().collect::<Vec<_>>(), [""; 0]);
+    }
+}
+
+#[test]
+fn a_callback_no_longer_allowed_is_not_sent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = seized_server::init(tmp.path(), "Acme", "a@example.com", "Ada")
+        .unwrap()
+        .secret;
+    let href = "https://erp.example.com/done";
+    let body = serde_json::json!({"callback": {"href": href}});
+    let queue = || {
+        let (_, c, calls) = calling(tmp.path(), &token, &["https://erp.example.com"]);
+        c.register_worker(&registration()).unwrap();
+        c.request_job("any.jmx", &body).unwrap();
+        (c, calls)
+    };
+    let (c, calls) = queue();
+    run_queued(&c);
+    assert_eq!(calls.try_iter().collect::<Vec<_>>(), [href]);
+    queue();
+    let (_, c, calls) = calling(tmp.path(), &token, &[]);
+    run_queued(&c);
+    assert_eq!(calls.try_iter().collect::<Vec<_>>(), [""; 0]);
 }

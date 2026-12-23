@@ -85,12 +85,14 @@ commands:
       [--public-alias <url>] [--private-alias <url>] [--expose create,status,admin]
       [--mail-on-success] [--mail-on-failure] [--mail-from <address>]
       [--mail-templates <folder>] [--results <folder>]...
+      [--callback <url>]...
       [--autostart <worker options>]
         run the job server and, with --autostart, a worker in the same process
         (ECA-012); the worker connects to --private-alias, else to the server's
         own address; finished jobs are removed after the clean-up days (30);
         results are offered for download and removed only below --success,
-        --failed and the --results folders (ADR-0311)
+        --failed and the --results folders (ADR-0311); a finished job's status
+        is sent only to the --callback addresses, http(s)://host[:port] (ADR-0294)
   plugin check <file.wasm>
         check a plug-in against the conformance checklist (ECT-004): file name,
         imports (only the host's), required exports, API version, manifest and
@@ -541,6 +543,7 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 "mail-from",
                 "mail-templates",
                 "results",
+                "callback",
             ];
             valued.extend_from_slice(WORKER_OPTIONS);
             let a = Args::parse(
@@ -577,6 +580,11 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                     .flat_map(|o| a.values(o))
                     .map(PathBuf::from)
                     .collect(),
+                callbacks: a
+                    .values("callback")
+                    .map(seized_server::Origin::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(Failure::Usage)?,
                 ..Default::default()
             };
             let days = options.cleanup_days;
@@ -1607,6 +1615,10 @@ mod tests {
         assert!(matches!(
             run_err(&["job-server", "--data", "d", "--autostart", "--token", "t"]),
             Failure::Usage(m) if m.contains("--jobs")
+        ));
+        assert!(matches!(
+            run_err(&["job-server", "--data", "d", "--callback", "https://x/hook"]),
+            Failure::Usage(m) if m.contains("https://x/hook")
         ));
         assert!(matches!(
             run_err(&[
