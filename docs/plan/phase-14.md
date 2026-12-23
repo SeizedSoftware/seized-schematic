@@ -129,8 +129,10 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    when the ledger and this plan disagree, and when a portion is ticked while it has open rows.
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
-   screen; and Windows and macOS are green too on the last pull request of the portion: they run once it is no
-   draft any more, and a job without a machine is asked for again by itself.
+   screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
+   more. macOS runs on `main` after the merge. Merge when Linux and Windows are green; take in `main`
+   again only when there is a conflict. Do not wait for macOS or start `ci.yml` by hand for it. Of two finished pull requests the lower number
+   goes first. Edit KNOWN-GAPS last, just before the pull request is made ready: most conflicts are there.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
@@ -702,7 +704,7 @@ T14.23: HLIB-047 HLIB-004~ HLIB-040~ HPRJ-003..005~ HPRJ-007~ HPRJ-008~ HPRJ-011
   HPRJ-019~ HPRJ-021..024~ HPRJ-026~ HPRJ-028..031~ HPRJ-033~ HPRJ-034~ HPRJ-038~ HPRJ-043~ HPRJ-045..048~
   HPRJ-051..056~ HPRJ-058..063~ HPRJ-065..074~ HPRJ-076..085~ HPRJ-087..092~ HPRJ-095..097~ HPRT-011~ HPRT-012~
   HPRT-022~ HWS-001..006~ HWS-008~ HWS-010..014~ HWS-017..021~ HWS-023~ HWS-025..043~ HWS-046..049~ HWS-051..053~
-T14.24: HDOC-001~ HDOC-006..016~ HDOC-019~ HDOC-020~ HDOC-022~ HDOC-023~ HDOC-025..037~ HDOC-039..044~ HDOC-046..050~
+T14.24: HDOC-001~ HDOC-006..010~ HDOC-012..015~ HDOC-019~ HDOC-020~ HDOC-022~ HDOC-023~ HDOC-025..037~ HDOC-039..044~ HDOC-046..050~
   HDOC-052..054~ HDOC-056~ HDOC-057~ HDOC-060..062~ HDOC-064~ HDOC-066..075~ HLIB-065~ HLIB-067..069~ HLIB-071~
   HLIB-072~
 T14.25: HLIB-024 HLIB-025 HDOC-017~ HDOC-045~ HLIB-008..010~ HLIB-013~ HLIB-016~ HLIB-017~ HLIB-022~ HLIB-023~

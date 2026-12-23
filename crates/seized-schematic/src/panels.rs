@@ -46,7 +46,7 @@ fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),
         Tab::Pipings => crate::piping_ui::show(state, ui),
         Tab::LayoutSpaces => crate::layout_space_ui::show(state, ui),
-        Tab::MountingLayout3d => crate::devices3d_ui::show(state, ui),
+        Tab::MountingLayout3d => crate::mounting_nav::show(state, ui),
         Tab::WiringManager => crate::wiring3d_ui::show(state, ui),
         Tab::View3d => crate::tools3d_ui::show(state, ui),
         Tab::ProjectOptions => crate::options_nav::show(state, ui),

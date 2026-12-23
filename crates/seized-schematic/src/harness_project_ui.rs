@@ -330,13 +330,13 @@ impl AppState {
                     Some(k) if k.is_3d() => {
                         self.open_harness_document(*id)?;
                     }
-                    Some(DocKind::Nailboard) => self.open_nailboard(*id)?,
+                    Some(DocKind::Nailboard | DocKind::CableDrawing) => self.open_nailboard(*id)?,
                     Some(DocKind::Report) => self.open_report(*id),
                     // HDOC-059: the project's copy, in its own application.
                     Some(DocKind::Attached) => {
                         crate::session::open_with_system(&self.attached_harness_file(*id)?)?;
                     }
-                    _ => {}
+                    _ => return Err("This document has no editor".into()),
                 }
                 if let Some(t) = &mut self.harness_structure {
                     t.open.insert(*id);
@@ -541,8 +541,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         ] {
                             ui.label(i.tr(label));
                             let mut text = o.text(key).to_string();
-                            let r = ui.text_edit_singleline(&mut text);
-                            if r.lost_focus() && text != o.text(key) {
+                            if crate::widgets::kept(ui, (id, key), &mut text, |ui, t| {
+                                ui.text_edit_singleline(t)
+                            }) {
                                 edits.push((id, key, text));
                             }
                             ui.end_row();

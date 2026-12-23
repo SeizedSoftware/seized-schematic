@@ -806,7 +806,7 @@ fn build_layout(h: &mut Checked) {
     }
 }
 
-/// Places devices `tags`, ticked in the 3D mounting layout navigator, `gap` apart by a click
+/// Places devices `tags`, selected in the 3D mounting layout navigator, `gap` apart by a click
 /// on rail `rail` (0 the upper one), `x` along it.
 fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) {
     let space = h.state().state.view3d.layout_space.unwrap();
@@ -817,8 +817,12 @@ fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) 
         .nth(rail)
         .unwrap()
         .0;
+    h.state_mut().state.mounting_nav.selected.clear();
     for tag in tags {
-        h.get_by_role_and_label(Role::CheckBox, tag).click();
+        // The tree names a device below its structure without it.
+        let name = &tag[tag.rfind('-').unwrap()..];
+        h.get_by_role_and_label(Role::Button, name)
+            .click_modifiers(egui::Modifiers::COMMAND);
         h.run_steps(2);
     }
     h.get_by_role_and_label(Role::Button, "Place devices")
@@ -826,10 +830,14 @@ fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) 
     h.run_steps(4);
     super::view3d_mouse::option(h, "Distance", gap);
     super::view3d_mouse::click_on(h, surface, (x, 17.5));
+    let groups = h.state().state.mounting_devices();
     for tag in tags {
-        let placed = format!("{tag}  (placed)");
+        let device = groups
+            .iter()
+            .flat_map(|g| &g.devices)
+            .find(|d| d.tag == *tag);
         assert!(
-            h.query_by_label(&placed).is_some(),
+            device.is_some_and(|d| !d.to_place()),
             "{tag}: {:?}",
             h.state().state.status
         );

@@ -176,7 +176,7 @@ pub struct List {
 /// is *Undefined* (or empty, which counts as undefined) or *Process engineering* never does;
 /// an item without a part (a placed cut-out's panel, a generated rail) does.
 pub fn production_relevant(doc: &Document, o: &Object) -> bool {
-    let Some(part) = dr::part_of(doc, o) else {
+    let Some(part) = crate::placement3d::part_of(doc, o) else {
         return true;
     };
     !matches!(

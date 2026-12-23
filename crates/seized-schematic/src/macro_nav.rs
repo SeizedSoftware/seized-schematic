@@ -427,7 +427,13 @@ fn context_menu(
     if !ids.contains(&first) {
         ids = vec![first];
     }
-    let common = crate::nav_commands::menu(ui, i, &ids, false, Some(&state.macro_nav.mode));
+    let common = crate::nav_commands::menu(
+        ui,
+        i,
+        &ids,
+        crate::nav_commands::Rows::Other,
+        Some(&state.macro_nav.mode),
+    );
     item(ui, is_box, "Properties", Ask::Properties(first));
     ui.separator();
     item(ui, state.can_edit() && is_box, "Delete", Ask::Delete);

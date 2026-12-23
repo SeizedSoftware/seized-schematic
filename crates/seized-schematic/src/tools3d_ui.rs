@@ -265,6 +265,8 @@ pub struct Tools3d {
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
     bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
+    /// The drilling patterns chosen above the view (P3D-018).
+    pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
     measured: Option<(Vec3, Vec3)>,
 }
@@ -297,7 +299,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.place_devices",
         "Place devices",
-        "Place the devices ticked in the 3D mounting layout navigator with the mouse",
+        "Place the devices selected in the 3D mounting layout navigator with the mouse",
         None,
         Command::Devices,
     ),
@@ -761,10 +763,16 @@ impl AppState {
             Vec::new()
         };
         let devices = if command == Command::Devices {
-            if self.place_ui.chosen.is_empty() {
-                return Err("Tick the devices to place in the 3D mounting layout navigator".into());
+            if self.mounting_nav.selected.is_empty() {
+                return Err(
+                    "Select the devices to place in the 3D mounting layout navigator".into(),
+                );
             }
-            self.place_ui.chosen.clone()
+            let devices = self.devices_to_place(&self.mounting_nav.selected);
+            if devices.is_empty() {
+                return Err("The selected devices are placed already".into());
+            }
+            devices
         } else {
             Vec::new()
         };
@@ -1064,7 +1072,13 @@ impl AppState {
             .take(n)
             .map(|f| {
                 let fallback = self.place_ui.dimensions;
-                crate::devices3d_ui::to_place(doc, *f, &self.tools3d.bodies, fallback)
+                crate::devices3d_ui::to_place(
+                    doc,
+                    *f,
+                    &self.tools3d.bodies,
+                    &self.tools3d.patterns,
+                    fallback,
+                )
             })
             .collect()
     }
@@ -1100,7 +1114,9 @@ impl AppState {
                     .collect();
                 let a = self.arrangement_on(doc, surface);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
-                self.place_ui.chosen.retain(|id| !functions.contains(id));
+                self.mounting_nav
+                    .selected
+                    .retain(|id| !functions.contains(id));
             }
             Command::Length(kind) => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -1621,6 +1637,43 @@ impl AppState {
             .collect()
     }
 
+    /// The box in the scene around items `ids` with what is mounted on them; none when they
+    /// are not shown.
+    fn bounds_3d(&self, ids: &[ObjectId]) -> Option<(Vec3, Vec3)> {
+        let doc = &self.session()?.doc;
+        let corners = self
+            .body_boxes(doc, ids)
+            .into_iter()
+            .flat_map(|(t, a, b)| [a, b, v3(a.x, b.y, a.z), v3(b.x, a.y, b.z)].map(|p| t.apply(p)));
+        corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
+            let (lo, hi) = b.unwrap_or((p, p));
+            Some((
+                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+            ))
+        })
+    }
+
+    /// Go to (graphic) (P3D-004): the first of the 3D items `ids` in its layout space, with
+    /// those standing there too selected and in sight.
+    pub fn go_to_items_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let space_of = |id: &ObjectId| p3::layout_space_of(doc, doc.get(*id)?);
+        let space = ids.iter().find_map(space_of).ok_or("No such element")?;
+        let here: Vec<ObjectId> = ids
+            .iter()
+            .filter(|id| space_of(id) == Some(space))
+            .copied()
+            .collect();
+        self.open_layout_space(space)?;
+        self.sync_view3d();
+        if let Some((lo, hi)) = self.bounds_3d(&here) {
+            self.view3d.zoom_to(lo, hi);
+        }
+        self.selection3d = here;
+        Ok(())
+    }
+
     /// Rotate 90° (P3D-025): the selected items turned on their surface about the middle of
     /// them all. While devices are being placed, the ones in hand turn.
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
@@ -1641,17 +1694,7 @@ impl AppState {
             .map_or(v3(0.0, 0.0, 1.0), |s| {
                 lg::world(doc, s).apply_direction(v3(0.0, 0.0, 1.0))
             });
-        let corners = self
-            .body_boxes(doc, &ids)
-            .into_iter()
-            .flat_map(|(t, a, b)| [a, b, v3(a.x, b.y, a.z), v3(b.x, a.y, b.z)].map(|p| t.apply(p)));
-        let bounds = corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
-            let (lo, hi) = b.unwrap_or((p, p));
-            Some((
-                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            ))
-        });
+        let bounds = self.bounds_3d(&ids);
         let (lo, hi) = bounds.ok_or("The selected items are not shown")?;
         let centre = (lo + hi) * 0.5;
         self.rotate_3d(&ids, centre, centre + axis, QUARTER)
@@ -1791,7 +1834,7 @@ impl AppState {
         if self.tools3d.running.as_ref().is_some_and(dropped) {
             return;
         }
-        let devices = self.devices_of(&functions.0);
+        let devices = self.devices_to_place(&self.devices_of(&functions.0));
         if devices.is_empty() {
             return;
         }
@@ -2205,6 +2248,42 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
         .labelled_by(l.id);
 }
 
+/// Which drilling pattern the devices the next click places use, for each part among them
+/// that has one for each way of mounting it (P3D-018).
+fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let mut choices: Vec<Vec<String>> = Vec::new();
+    if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
+        for d in state.next_devices(&s.doc, r) {
+            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.function);
+            if let Some(c) = c.filter(|c| !choices.contains(c)) {
+                choices.push(c);
+            }
+        }
+    }
+    for c in choices {
+        let chosen = state.tools3d.patterns.get(&c).unwrap_or(&c[0]).clone();
+        let shown = |p: &str| {
+            if p.is_empty() {
+                i.tr("Those of the part").to_string()
+            } else {
+                p.to_string()
+            }
+        };
+        let l = ui.label(i.tr("Used drilling pattern"));
+        egui::ComboBox::from_id_salt(("drilling_pattern", &c))
+            .selected_text(shown(&chosen))
+            .show_ui(ui, |ui| {
+                for p in c.iter().map(String::as_str).chain([""]) {
+                    if ui.selectable_label(chosen == p, shown(p)).clicked() {
+                        state.tools3d.patterns.insert(c.clone(), p.to_string());
+                    }
+                }
+            })
+            .response
+            .labelled_by(l.id);
+    }
+}
+
 /// The options of `command`.
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
@@ -2241,6 +2320,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
                 ui.add(egui::DragValue::new(v));
             }
+            pattern_options(state, ui, i);
         }
         Command::Length(kind) => {
             let m = &mut state.logic_ui.mechanics;

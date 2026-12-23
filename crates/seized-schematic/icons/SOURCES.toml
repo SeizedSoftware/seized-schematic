@@ -75,6 +75,7 @@
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }
 "harness.nailboard_create" = { kind = "own", from = "a board with a flattened harness" }
+"harness.display_configurations" = { kind = "own", from = "a board with a palette of two swatches beside its settings" }
 "harness.toggle_cutting" = { kind = "own", from = "a box with a dashed cutting line through it" }
 "harness.translation_editor" = { kind = "own", from = "a two-column table with a letter in each column" }
 "configurator.workbench" = { kind = "own", from = "three model blocks and a plus for building from them" }
@@ -427,6 +428,27 @@
 "ui/function-pid" = { kind = "tabler", from = "pipeline" }
 "ui/function-single-line" = { kind = "own", from = "coil-single-line" }
 "ui/function-topology" = { kind = "tabler", from = "route" }
+"ui/in-layout-space" = { kind = "own", from = "cube" }
+"ui/only-in-layout-space" = { kind = "own", from = "dashed cube + exclamation mark" }
+"ui/layout-space" = { kind = "own", from = "open room corner" }
+"ui/enclosure" = { kind = "own", from = "cabinet on feet" }
+"ui/frame-profile" = { kind = "own", from = "profile section" }
+"ui/wall-panel" = { kind = "own", from = "standing plate" }
+"ui/enclosure-door" = { kind = "own", from = "cabinet with open door" }
+"ui/mounting-panel" = { kind = "own", from = "plate with four holes" }
+"ui/rail" = { kind = "own", from = "mounting rail with slots" }
+"ui/wire-duct" = { kind = "own", from = "slotted duct" }
+"ui/locked-area" = { kind = "own", from = "crossed rectangle" }
+"ui/locked-area-cutouts" = { kind = "own", from = "rectangle + crossed hole" }
+"ui/cutout" = { kind = "own", from = "plate with a hole" }
+"ui/placement-area" = { kind = "own", from = "arrow onto a face" }
+"ui/handle-3d" = { kind = "own", from = "crosshair with a ring" }
+"ui/mounting-surface" = { kind = "own", from = "lying face" }
+"ui/mounting-surface-active" = { kind = "own", from = "lying face + check mark" }
+"ui/mounting-point" = { kind = "own", from = "ring with a point" }
+"ui/mounting-line" = { kind = "own", from = "line between two points" }
+"ui/mounting-grid" = { kind = "own", from = "grid" }
+"ui/base-point" = { kind = "own", from = "arrow onto a base line" }
 "ui/main-function" = { kind = "tabler", from = "crown" }
 "ui/page-external" = { kind = "tabler", from = "file-symlink" }
 "ui/page-fluid" = { kind = "tabler", from = "droplet" }
