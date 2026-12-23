@@ -202,3 +202,5 @@
 "Select a value set of a placeholder object, or plan placeholder values at a segment" = "Einen Wertesatz eines Platzhalterobjekts wählen oder Platzhalterwerte an einem Segment planen"
 "The names of the segment templates below a segment template, separated by semicolons" = "Die Namen der Segmentvorlagen unter einer Segmentvorlage, durch Semikolon getrennt"
 "The value of a variable in the value set a placeholder object or a segment has selected; the set's name comes back in ValueSet" = "Der Wert einer Variablen im gewählten Wertesatz eines Platzhalterobjekts oder Segments; der Name des Satzes kommt in ValueSet zurück"
+"Planned addresses are deleted at their segment" = "Geplante Adressen werden an ihrem Segment gelöscht"
+"Segment property" = "Segmenteigenschaft"

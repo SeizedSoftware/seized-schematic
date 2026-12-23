@@ -30,6 +30,27 @@ pub fn is_main(o: &Object) -> bool {
     matches!(o.get(MAIN_KEY), Some(Value::Bool(true)))
 }
 
+/// The segment page `page` tells about, in its plot frame too (PRE-014): the one placed on
+/// it, of several the graphically first, else the first it is assigned to.
+pub fn segment_of_page(doc: &Document, page: ObjectId) -> Option<&Object> {
+    let corner = |o: &Object| {
+        let b = crate::graphics::shape_of(o).map(Shape::bounds);
+        b.map_or((0.0, 0.0), |b| (-b.max.y, b.min.x))
+    };
+    doc.children(page)
+        .filter(|o| is(o))
+        .min_by(|a, b| {
+            let (a, b) = (corner(a), corner(b));
+            a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        })
+        .and_then(segment_of)
+        .and_then(|s| doc.get(s))
+        .or_else(|| {
+            doc.of_class(crate::segments::CLASS)
+                .find(|s| crate::planning::pages(doc, s).contains(&page))
+        })
+}
+
 /// Whether `o` lies on a page segments are drawn on: a pre-planning or P&I page.
 pub fn on_segment_page(doc: &Document, o: &Object) -> bool {
     matches!(

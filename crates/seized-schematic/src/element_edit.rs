@@ -552,7 +552,12 @@ impl AppState {
         draft.apply(rest);
         let follow = seized_core::segment_graphics::follow(doc, draft.doc(), page, &moved)?;
         draft.apply(follow);
-        Ok(draft.into_changes())
+        // PRE-028: what a moved box takes to another structure is numbered there.
+        Ok(seized_core::planning_update::with_moved_tags(
+            doc,
+            draft.into_changes(),
+            &self.completion(),
+        ))
     }
 
     /// Where the segments among `objects` go whose copies `changes` insert on `page`: with

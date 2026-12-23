@@ -140,6 +140,31 @@ fn device_tags(doc: &Document, seg: &Object, c: &Completion) -> Vec<Change> {
     out
 }
 
+/// `changes` with the new DTs of the functions linked to the segments they move below others
+/// (PRE-028), in the tree or by their boxes.
+pub fn with_moved_tags(doc: &Document, changes: Vec<Change>, c: &Completion) -> Vec<Change> {
+    let moved: Vec<ObjectId> = changes
+        .iter()
+        .filter(|c| matches!(c, Change::SetParent { .. }))
+        .map(Change::target)
+        .filter(|id| doc.get(*id).is_some_and(|o| o.class == sg::CLASS))
+        .collect();
+    if moved.is_empty() {
+        return changes;
+    }
+    let mut draft = crate::draft::Draft::new(doc);
+    draft.apply(changes);
+    for id in with_descendants(draft.doc(), &moved) {
+        let tags = draft
+            .doc()
+            .get(id)
+            .filter(|s| s.class == sg::CLASS)
+            .map(|seg| device_tags(draft.doc(), seg, c));
+        draft.apply(tags.unwrap_or_default());
+    }
+    draft.into_changes()
+}
+
 /// The part rows synchronised (PRE-027): the function's rows that are also the segment's
 /// in the function's order, with the segment's reference data, then the segment's others in
 /// the segment's order; rows only on the function are dropped.
@@ -377,6 +402,19 @@ mod tests {
         assert_eq!(
             s.doc.get(f).unwrap().text(Block::LocationDesignation.key()),
             "O2"
+        );
+        // PRE-028: moved to another area it is numbered again.
+        let kind = sg::Basic::StructureSegment.builtin_name();
+        let (other, ch) = sg::new_segment(&s.doc, root, &kind, "A2").unwrap();
+        s.commit("other", vec![ch]).unwrap();
+        let key = sg::component_key(Block::LocationDesignation);
+        let to = Change::set(other, key, Value::Text("O3".into()));
+        s.commit("loc", vec![to]).unwrap();
+        let ch = crate::segment_tree::move_to(&s.doc, &[po], other).unwrap();
+        s.commit("move", with_moved_tags(&s.doc, ch, &c)).unwrap();
+        assert_eq!(
+            s.doc.get(f).unwrap().text(Block::LocationDesignation.key()),
+            "O3"
         );
     }
 

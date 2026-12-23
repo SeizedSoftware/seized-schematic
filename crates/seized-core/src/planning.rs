@@ -603,6 +603,30 @@ mod tests {
             symbolic_address(&s.doc, s.doc.get(i1).unwrap()),
             "HK1HW2MA9I1"
         );
+        // The assignment list has it while no point does; an address given there, or read
+        // from a PLC program's list, comes back to the segment.
+        let lang = crate::value::Lang::new("en");
+        let list = |doc: &Document| {
+            let scheme = |_: &str| crate::plc_address::PlcScheme::default();
+            crate::plc_list::rows(
+                doc,
+                &Default::default(),
+                &lang,
+                &Default::default(),
+                &scheme,
+            )
+        };
+        let rows = list(&s.doc);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].planned && rows[0].is_free());
+        assert_eq!(rows[0].symbolic, "HK1HW2MA9I1");
+        assert!(crate::plc_list::delete(&[&rows[0]]).is_err());
+        let mut e = crate::plc_list::Edit::of(&rows[0]);
+        e.address = "I4.0".into();
+        let ch = crate::plc_list::apply_edit(&s.doc, &rows[0], &e, &lang);
+        s.commit("address", ch).unwrap();
+        assert_eq!(s.doc.get(i1).unwrap().text(ADDRESS_KEY), "I4.0");
+        assert_eq!(list(&s.doc)[0].address, "I4.0");
         let (i2, ch) = new_plc_row(&s.doc, ma, Some(i1)).unwrap();
         s.commit("row2", vec![ch]).unwrap();
         assert_eq!(s.doc.get(i2).unwrap().text(DATA_TYPE_KEY), "BOOL");

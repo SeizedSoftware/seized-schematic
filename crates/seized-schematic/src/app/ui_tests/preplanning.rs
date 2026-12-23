@@ -567,3 +567,62 @@ fn scripts_read_and_plan_placeholder_values_and_subordinate_templates() {
     let missing = [("Name", "Line"), ("Templates", "Nothing")];
     assert!(run(s, "SetSubordinateTemplates", &missing).is_err());
 }
+
+#[test]
+fn a_segments_pages_show_its_data_and_are_previewed() {
+    // PRE-014: a field of the plot frame shows the segment of the page: the one it is
+    // assigned to, or the graphically first one placed on it. The preview shows both.
+    use seized_core::plot_frame::{Field, PlotFrame, Source};
+    use seized_core::segment_graphics as graphics;
+    use seized_geom::{Shape, pt};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = navigator(tmp.path());
+    let s = &mut h.state_mut().state;
+    let hall = segment(s, None, Basic::StructureSegment, "Hall");
+    let yard = segment(s, None, Basic::StructureSegment, "Yard");
+    let kind = seized_core::PageType::PrePlanning;
+    let page = s.create_page("1", kind, "", "", "").unwrap();
+    let mut frame = PlotFrame::clone(&seized_core::plot_frame::built_in()[0]);
+    frame.fields = vec![Field {
+        at: pt(0.0, 0.0),
+        height: 2.5,
+        source: Source::Segment(sg::DESIGNATION_KEY.into()),
+    }];
+    frame.name = "Segments".into();
+    let doc = &s.session().unwrap().doc;
+    let mut changes = seized_core::plot_frame::store_copy(doc, &frame).unwrap();
+    changes.push(Change::set(
+        page,
+        "plot_frame_name",
+        Value::Text("Segments".into()),
+    ));
+    changes.push(pl::set_pages(hall, &[page]));
+    s.segment_system_step("t", changes).unwrap();
+    let shown = |s: &AppState| {
+        let doc = &s.session().unwrap().doc;
+        let page = seized_core::page::PageRef(doc.get(page).unwrap());
+        let fmt = s.display_format();
+        let view =
+            seized_io::scene::frame_view(doc, &page, &s.page_structure, None, &fmt, None, &|t| {
+                t.to_string()
+            });
+        view.fields[0].2.clone()
+    };
+    assert_eq!(shown(s), "Hall");
+    let doc = &s.session().unwrap().doc;
+    let shape = Shape::Rectangle {
+        corner: pt(20.0, 100.0),
+        width: 40.0,
+        height: 40.0,
+        angle: 0.0,
+    };
+    let changes = graphics::place(doc, yard, page, shape).unwrap();
+    s.segment_system_step("t", changes).unwrap();
+    assert_eq!(shown(s), "Yard");
+    for (id, marks) in [(hall, 0), (yard, 1)] {
+        s.preview_ids = vec![id];
+        let pages = s.object_preview();
+        assert_eq!(pages.len(), 1);
+        assert_eq!((pages[0].0, pages[0].1.len()), (page, marks));
+    }
+}

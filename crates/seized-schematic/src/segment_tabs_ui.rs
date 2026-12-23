@@ -208,6 +208,7 @@ pub fn addresses(state: &AppState) -> Vec<(ObjectId, AddressRow)> {
     state
         .assignment_rows()
         .into_iter()
+        .filter(|r| !r.planned)
         .filter_map(|r| Some((r.points.first().copied().or(r.free)?, r)))
         .collect()
 }

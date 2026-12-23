@@ -2302,6 +2302,12 @@ pub fn frame_view(
     let frame = seized_core::plot_frame::of(doc, p.0);
     let (first, suffix) = seized_core::plot_frame::stored(doc, p.0);
     let project = project.and_then(|id| doc.get(id));
+    let segment = frame
+        .fields
+        .iter()
+        .any(|f| matches!(f.source, Source::Segment(_)))
+        .then(|| seized_core::segment_graphics::segment_of_page(doc, p.0.id))
+        .flatten();
     let value = |o: Option<&seized_core::object::Object>, key: &str| {
         o.and_then(|o| o.get(key))
             .map(|v| v.display(fmt))
@@ -2318,6 +2324,15 @@ pub fn frame_view(
                     .map(|v| v.display(fmt))
                     .unwrap_or_default(),
                 Source::Project(k) => value(project, k),
+                Source::Segment(k) => segment
+                    .and_then(|s| {
+                        let settings = seized_core::settings::Settings::default();
+                        let mut c = seized_core::derived::Context::new(doc, &settings, fmt.clone());
+                        c.pages = st.clone();
+                        seized_core::derived::value(&c, s, k, 0)
+                    })
+                    .map(|v| v.display(fmt))
+                    .unwrap_or_default(),
                 Source::FullName => p.full_name(st),
                 Source::Sheet => sheet
                     .map(|(n, of)| format!("{n} / {of}"))

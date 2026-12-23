@@ -44,7 +44,7 @@ Double-click a segment. The dialog has the tabs its definition shows. **OK** sto
 
 * The first tab holds designation, description and identifiers. The column **Complete** shows an identifier with those of the segments above. **Determine new counter** numbers the product aspect.
 * A **Segment template** fills the empty fields. A label in the warning colour marks a value that differs from the template.
-* **PLC** lists the planned inputs and outputs. The symbolic address is put together from the segments above and the row. **Select for use…** takes an address the project has already. **Return** takes rows out and keeps their addresses in the assignment list.
+* **PLC** lists the planned inputs and outputs. The symbolic address is put together from the segments above and the row. **Select for use…** takes an address the project has already. **Return** takes rows out and keeps their addresses in the assignment list. Rows no PLC connection point has taken yet are in the [assignment list](plc.md#assignment-list) as **planned**, are exported with it, and take their addresses from an imported one.
 * **Documents / pages** holds files and project pages.
 * **Macro** names the macro for the schematic, and the values of its [placeholder objects](macros.md). A value set fills all values of a placeholder object. **Property reference…** takes a value from the segment instead.
 * **Parts** and **Function templates** describe the device. **Find…** copies the templates of a part without choosing the part.

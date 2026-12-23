@@ -346,6 +346,8 @@ impl AppState {
         match how {
             DropAs::Move => {
                 let changes = tree::move_to(doc, ids, parent)?;
+                let changes =
+                    seized_core::planning_update::with_moved_tags(doc, changes, &self.completion());
                 self.segment_system_step("Move segments", changes)
             }
             DropAs::Copy => {
@@ -1708,6 +1710,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     if let Some((id, keys)) = out.click {
         let nav = &mut state.preplanning_nav;
         crate::nav_commands::select(&mut nav.selected, &mut nav.anchor, id, keys, &out.order);
+        state.preview_ids = state.preplanning_nav.selected.clone();
     }
     if let Some((id, text, keep)) = out.renamed {
         state.preplanning_nav.rename = None;
