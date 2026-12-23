@@ -4580,7 +4580,10 @@ mod tests {
         let mut settings =
             crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
         for (k, v) in [
-            (crate::xref::DEVICE_TAG_LIST_SETTING, Value::Bool(true)),
+            (
+                crate::xref::OUTSIDE_PAIRS[0].to_device_tag_list,
+                Value::Bool(true),
+            ),
             (
                 crate::xref::DEVICE_TAG_LIST_MARKER_SETTING,
                 Value::Text(">".into()),
@@ -4628,7 +4631,7 @@ mod tests {
         assert!(text.starts_with(">/20"), "{text}");
         // Off in the display matrix, or not "always": no reference.
         let mut off = ctx.xref.clone();
-        off.matrix.device_tag_list = false;
+        off.matrix.to_device_tag_list.clear();
         assert!(crate::xref::device_tag_list_entries(&s.doc, f, &ctx.completion, &off).is_empty());
     }
 
