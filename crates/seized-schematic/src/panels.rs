@@ -1058,7 +1058,10 @@ fn editor_input(
         if key(egui::Key::Backspace) {
             if let Some(d) = state.insert_device_options() {
                 state.dialog = Some(crate::state::Dialog::PlaceDevice(d));
-            } else if let Some(d) = state.other_symbols_dialog() {
+            } else if let Some(d) = state
+                .other_symbols_dialog()
+                .or_else(|| state.loop_symbols_dialog())
+            {
                 state.dialog = Some(crate::state::Dialog::SymbolSelect(d));
             }
         }

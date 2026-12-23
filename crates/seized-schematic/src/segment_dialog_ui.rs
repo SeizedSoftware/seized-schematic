@@ -40,6 +40,8 @@ pub enum Tab {
     Data(DataTab),
     /// What the placement it was opened from shows (PRE-036).
     Display,
+    /// The symbol of a placed PCT loop (PRE-044).
+    Symbol,
 }
 
 /// What a selection window over the dialog chooses.
@@ -52,6 +54,8 @@ pub enum Choosing {
     Pages,
     /// The PLC address a planned row uses (PRE-013, "select for use").
     Address(ObjectId),
+    /// The symbol of a PCT loop (PRE-044).
+    LoopSymbol,
 }
 
 /// A window over the dialog.
@@ -96,6 +100,8 @@ pub struct SegmentDialog {
     pub template: Option<crate::segment_template_ui::TemplateHead>,
     /// The placement it was opened from, with its property arrangement (PRE-036).
     pub display: Option<(ObjectId, crate::arrangement_ui::Display)>,
+    /// The symbol library of that placement, when it is a PCT loop's (PRE-044).
+    pub symbol_library: Option<String>,
     pub over: Option<Over>,
     pub error: Option<String>,
 }
@@ -119,6 +125,7 @@ impl SegmentDialog {
             macro_data: None,
             template: None,
             display: None,
+            symbol_library: None,
             over: None,
             error: None,
         }
@@ -213,9 +220,9 @@ impl AppState {
             return;
         }
         let mut d = SegmentDialog::on(doc, id);
-        d.display = graphics::placements_of(doc, id)
-            .first()
-            .and_then(|o| Some((o.id, self.segment_display(o)?)));
+        let placed = graphics::placements_of(doc, id).first().copied();
+        d.display = placed.and_then(|o| Some((o.id, self.segment_display(o)?)));
+        d.symbol_library = placed.and_then(|o| loop_library(doc, o));
         self.dialog = Some(Dialog::Segment(Box::new(d)));
     }
 
@@ -230,7 +237,9 @@ impl AppState {
         };
         self.open_segment(id);
         let display = self.segment_display(&o);
+        let library = self.session().and_then(|s| loop_library(&s.doc, &o));
         if let Some(Dialog::Segment(d)) = &mut self.dialog {
+            d.symbol_library = library;
             d.display = display.map(|x| (placement, x));
         }
     }
@@ -259,9 +268,22 @@ impl AppState {
             && let Some(o) = doc.get(*id)
         {
             changes.extend(display.changes(o));
+            if let Some(library) = &d.symbol_library
+                && library != pct::library_of(o)
+            {
+                let value = Value::Text(library.clone());
+                changes.push(Change::set(*id, pct::LIBRARY_KEY, value));
+            }
         }
         self.segment_system_step("Segment properties", changes)
     }
+}
+
+/// The symbol library of segment placement `o`, when it shows a PCT loop on a P&I page.
+fn loop_library(doc: &Document, o: &Object) -> Option<String> {
+    let seg = doc.get(graphics::segment_of(o)?)?;
+    (pct::is_loop(doc, seg) || pct::is_loop_function(doc, seg))
+        .then(|| pct::library_of(o).to_string())
 }
 
 /// The tabs of a segment: those its definition shows, and any that holds data although the
@@ -294,6 +316,7 @@ fn shown_tabs(d: &SegmentDialog, basic: Basic) -> Vec<Tab> {
         .iter()
         .map(|_| Tab::Template)
         .chain([Tab::Segment])
+        .chain(d.symbol_library.iter().map(|_| Tab::Symbol))
         .chain(data.map(Tab::Data))
         .chain(d.display.iter().map(|_| Tab::Display))
         .collect()
@@ -324,6 +347,7 @@ pub fn segment_ui(
                 Tab::Segment => basic.name(),
                 Tab::Data(t) => t.name(),
                 Tab::Display => "Display",
+                Tab::Symbol => "Symbol data",
             };
             ui.selectable_value(&mut d.tab, t, i.tr(label));
         }
@@ -348,6 +372,7 @@ pub fn segment_ui(
                     .inner
             }
             Tab::Display => display_tab(state, ui, i, d),
+            Tab::Symbol => crate::loop_symbol_ui::tab_ui(ui, i, d),
             Tab::Data(DataTab::Plc) => tabs::plc(state, ui, i, d),
             Tab::Data(DataTab::Documents) => tabs::documents(state, ui, i, d),
             Tab::Data(DataTab::Macro) => tabs::macro_tab(state, ui, i, d),
@@ -858,8 +883,14 @@ fn properties(
                 .num_columns(2)
                 .striped(true)
                 .show(ui, |ui| {
+                    // PRE-044: once placed, the PCT type changes with the symbol.
+                    let fixed = d
+                        .segment()
+                        .is_some_and(|o| crate::loop_symbol_ui::type_is_fixed(d.draft.doc(), o));
                     for (p, protected) in &defs {
-                        property(state, ui, i, d, p, !protected && !p.read_only);
+                        let fixed =
+                            fixed && [pct::IMPLEMENTATION_KEY, pct::SITE_KEY].contains(&&*p.key);
+                        property(state, ui, i, d, p, !protected && !p.read_only && !fixed);
                     }
                 });
         });
@@ -1123,6 +1154,22 @@ fn offered(
             });
             ("Page selection", &tabs::PAGE_COLUMNS, list.collect(), true)
         }
+        Choosing::LoopSymbol => (
+            "Symbol selection",
+            &["Symbol library", "Number", "Name"],
+            crate::loop_symbol_ui::project_symbols(doc)
+                .into_iter()
+                .map(|(id, library, number, name)| Entry {
+                    id,
+                    cells: vec![
+                        library,
+                        number.to_string(),
+                        state.i18n.tr(&name).to_string(),
+                    ],
+                })
+                .collect(),
+            false,
+        ),
         Choosing::Address(_) => (
             "Select for use",
             &tabs::ADDRESS_COLUMNS,
@@ -1154,6 +1201,7 @@ fn choose_entries(
             d.set_text(st::PIPE_CLASS_KEY, &name);
         }
         Choosing::End(key) => d.set(key, Some(graphics::end_value(first))),
+        Choosing::LoopSymbol => crate::loop_symbol_ui::choose(state, d, first),
         Choosing::Pages => {
             let doc = d.draft.doc();
             let mut pages = d.segment().map(|o| pl::pages(doc, o)).unwrap_or_default();

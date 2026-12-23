@@ -50,6 +50,8 @@ pub struct SymbolPropertiesDialog {
     pub function: Option<String>,
     pub default_variant: Option<VariantName>,
     pub prevent_placement: bool,
+    /// The PCT type whose loops it draws (PRE-044).
+    pub pct_type: Option<u32>,
     /// The symbol's own connection point logic as edited; empty: the definition's.
     pub logic: Vec<seized_core::point_logic::PointLogic>,
     /// The logic dialog, open with its selected cells.
@@ -539,6 +541,7 @@ impl AppState {
             default_arrangements: Default::default(),
             block_formats: Vec::new(),
             connection: None,
+            pct_type: None,
             variants: [(VariantName::A, Variant::default())].into_iter().collect(),
         };
         let page = self.open_symbol_pages(library, &symbol)?;
@@ -720,6 +723,7 @@ impl AppState {
             function: s.function,
             default_variant: s.default_variant,
             prevent_placement: s.prevent_placement,
+            pct_type: s.pct_type,
             logic: s.logic,
             logic_open: None,
             choosing: None,
@@ -745,6 +749,7 @@ impl AppState {
         s.function = d.function.clone();
         s.default_variant = d.default_variant;
         s.prevent_placement = d.prevent_placement;
+        s.pct_type = d.pct_type;
         s.logic = d.logic.clone();
         s.block_formats = d.block_formats.clone();
         let changes = seized_core::project_symbols::update_symbol(&p.session.doc, &e.library, &s)?;
@@ -1508,6 +1513,11 @@ pub fn properties_dialog_ui(
             ui.label("");
             ui.checkbox(&mut d.prevent_placement, i.tr("Prevent new placement"));
             ui.end_row();
+            // PRE-044: a symbol without a function and connection points can draw loops.
+            if d.function.is_none() && points == 0 {
+                crate::loop_symbol_ui::type_choice(ui, i, &mut d.pct_type);
+                ui.end_row();
+            }
         });
     // MD-018: the symbol's own logic, adapting the definition's.
     let defaults = def.map_or_else(

@@ -355,6 +355,7 @@ fn from_variant(number: u32, name: &str, description: &str, function: &str, a: V
         default_arrangements: Default::default(),
         block_formats: Vec::new(),
         connection: None,
+        pct_type: None,
         variants: [(A, a)].into_iter().collect(),
     };
     for (target, angle, flip) in [
@@ -1426,6 +1427,62 @@ pub fn pid_half_library() -> SymbolLibrary {
         .expect("a valid scaling");
     half.info.description = format!("{} (50 percent)", full.info.description);
     half
+}
+
+/// The delivered symbols of PCT loops (PRE-044, NEWS-026), one per cell of the PCT type
+/// matrix, numbered by it.
+pub const PCT_NAME: &str = "PCT_Symbol";
+/// The same at 50 percent.
+pub const PCT_HALF_NAME: &str = "PCT_Symbol_50";
+
+/// The delivered PCT loop library: 10 mm symbols around their insertion point.
+pub fn pct_library() -> SymbolLibrary {
+    pct_library_sized(PCT_NAME, "", 10.0)
+}
+
+/// Its half-size twin.
+pub fn pct_half_library() -> SymbolLibrary {
+    pct_library_sized(PCT_HALF_NAME, " (50 percent)", 5.0)
+}
+
+fn pct_library_sized(name: &str, suffix: &str, size: f64) -> SymbolLibrary {
+    let mut lib = SymbolLibrary::new(
+        name,
+        &format!("PCT loops: own drawings after EN 62424 and ISA 5.1{suffix}"),
+    );
+    lib.info.grid_mm = size / 2.0;
+    let half = size / 2.0;
+    let area = seized_geom::Rect::from_corners(pt(-half, -half), pt(half, half));
+    for number in 1.. {
+        let Some(t) = crate::pct::type_of_number(number) else {
+            break;
+        };
+        let a = Variant {
+            shapes: crate::pct::instrument_shapes(t, &area),
+            labels: Vec::new(),
+            points: Vec::new(),
+            texts: Vec::new(),
+            contact_image: None,
+        };
+        lib.insert(Symbol {
+            number,
+            name: crate::pct::type_name(t),
+            description: "PCT loop".into(),
+            function: None,
+            point_descriptions: Vec::new(),
+            default_variant: None,
+            prevent_placement: false,
+            logic: Vec::new(),
+            arrangements: Vec::new(),
+            default_arrangements: Default::default(),
+            block_formats: Vec::new(),
+            connection: None,
+            pct_type: Some(number),
+            variants: [(VariantName::A, a)].into_iter().collect(),
+        })
+        .expect("PCT symbols are valid");
+    }
+    lib
 }
 
 #[cfg(test)]

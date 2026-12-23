@@ -254,6 +254,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     expand_symbol_elements(doc, &layers, o.settings, &mut items);
     expand_form_elements(doc, page, &layers, o.settings, &mut items);
     expand_segment_placements(doc, page, o, &layers, &mut items);
+    color_additional(doc, o.settings, &mut items);
     let looks = segment_looks(doc, page, o.settings, &layers);
     if let Some(looks) = &looks {
         color_by_segment(doc, looks, &layers, &mut items);
@@ -1213,6 +1214,23 @@ fn is_pandi(doc: &Document, page: ObjectId) -> bool {
         .is_some_and(|p| PageRef(p).page_type() == seized_core::PageType::ProcessInstrumentation)
 }
 
+/// EDT-006: components of an additional representation type take the user's colour for them.
+fn color_additional(doc: &Document, settings: &Settings, items: &mut [Item]) {
+    use seized_core::function::{Function, Representation};
+    let color = settings.int(seized_core::xref::ADDITIONAL_COLOR_SETTING);
+    let Ok(color) = u8::try_from(color) else {
+        return;
+    };
+    for it in items {
+        if doc.get(it.id).is_some_and(|o| {
+            o.class == seized_core::function::CLASS
+                && Representation::ADDITIONAL.contains(&Function(o).representation())
+        }) {
+            it.format.color = color;
+        }
+    }
+}
+
 /// The looks segments give what is drawn on `page` (PRE-042), on P&I pages with the
 /// colouring switched on.
 fn segment_looks(
@@ -1360,7 +1378,8 @@ fn expand_segment_placements(
             seized_core::pct::is_loop(doc, s) || seized_core::pct::is_loop_function(doc, s)
         });
         if let Some(s) = instrument {
-            for shape in seized_core::pct::instrument_shapes(seized_core::pct::pct_type(s), &b) {
+            use seized_core::pct;
+            for shape in pct::drawn_symbol(doc, pct::library_of(p), pct::pct_type(s), &b) {
                 out.push(Item {
                     shape,
                     ..it.clone()

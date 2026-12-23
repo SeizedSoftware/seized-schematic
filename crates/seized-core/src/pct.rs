@@ -76,6 +76,70 @@ pub fn symbol_number(t: (Implementation, Site)) -> u32 {
     1 + t.0.code() as u32 * 5 + t.1.code() as u32
 }
 
+/// The PCT type of matrix cell `number`.
+pub fn type_of_number(number: u32) -> Option<(Implementation, Site)> {
+    let k = i64::from(number.checked_sub(1)?);
+    (k < 20).then(|| (Implementation::from_code(k / 5), Site::from_code(k % 5)))
+}
+
+/// The name of PCT type `t`, as the matrix heads its row and column.
+pub fn type_name(t: (Implementation, Site)) -> String {
+    format!("{}, {}", t.0.name(), t.1.name())
+}
+
+/// The symbol library a placement of a loop is drawn from; none: the delivered one.
+pub const LIBRARY_KEY: &str = "pct_symbol_library";
+
+/// The library placement `o` takes its symbols from.
+pub fn library_of(o: &Object) -> &str {
+    match o.text(LIBRARY_KEY) {
+        "" => crate::symbol_starter::PCT_NAME,
+        name => name,
+    }
+}
+
+/// The symbol library `library` of the project has for PCT type `t`.
+pub fn symbol(
+    doc: &Document,
+    library: &str,
+    t: (Implementation, Site),
+) -> Option<std::rc::Rc<crate::symbol::Symbol>> {
+    use crate::project_symbols as ps;
+    let lib = ps::libraries(doc).into_iter().find(|l| l.name == library)?;
+    doc.children(lib.id)
+        .filter(|o| o.class == ps::SYMBOL_CLASS)
+        .filter_map(ps::parsed)
+        .find(|s| s.pct_type == Some(symbol_number(t)))
+}
+
+/// What a loop of PCT type `t` shows in the box `r` (PRE-044): the symbol of `library`
+/// fitted into it, or the delivered graphic where the project lacks that symbol.
+pub fn drawn_symbol(
+    doc: &Document,
+    library: &str,
+    t: (Implementation, Site),
+    r: &seized_geom::Rect,
+) -> Vec<seized_geom::Shape> {
+    let variant = symbol(doc, library, t).and_then(|s| {
+        let v = s.default_variant(None);
+        s.variants.get(&v).cloned()
+    });
+    let Some(v) = variant.filter(|v| !v.shapes.is_empty()) else {
+        return instrument_shapes(t, r);
+    };
+    let bounds = v
+        .shapes
+        .iter()
+        .map(|s| s.bounds())
+        .reduce(|a, b| a.union(b))
+        .expect("a symbol with shapes");
+    let size = bounds.width().max(bounds.height()).max(0.1);
+    let factor = r.width().min(r.height()).max(0.2) / size;
+    let to = seized_geom::Transform::translate(r.center() - bounds.center())
+        .then(seized_geom::Transform::scale(factor, r.center()));
+    v.shapes.iter().map(|s| s.transform(&to)).collect()
+}
+
 /// The instrument symbol of PCT type `t` drawn into `r` (PRE-044, after ISA 5.1 and
 /// EN 62424): a circle for a general instrument, inside a square for a control system, a
 /// hexagon for a process computer, a diamond inside a square for a PLC; no line on site, a

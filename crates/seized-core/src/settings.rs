@@ -54,6 +54,9 @@ pub enum TableOf {
     Identifiers,
     /// Pre-planning depth rules ([`crate::planning_depth::Rule`], PRE-041).
     DepthRules,
+    /// References across additional representation types
+    /// ([`crate::xref::AdditionalReference`], EDT-006).
+    AdditionalReferences,
 }
 
 /// The kind of value a setting holds.
@@ -1032,6 +1035,15 @@ impl SettingsRegistry {
                 t(""),
                 "Never complete page types",
                 "Page types never completed, comma-separated keys (PDAT-052)",
+            ),
+            def(
+                crate::xref::ADDITIONAL_COLOR_SETTING,
+                Layer::User,
+                "Display/2D",
+                Int { min: -1, max: 255 },
+                Value::Int(-1),
+                "Colour of additional representation types",
+                "Palette colour symbols of the representation types additional multi-line, fluid power and P&I are drawn in; -1: as pair cross-references, in their own (EDT-006)",
             ),
             def(
                 crate::options::FADED_COLOR_SETTING,
@@ -7428,31 +7440,40 @@ impl SettingsRegistry {
                 "Before each reference between a main function and its part placements on mounting panels (EDT-010)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[0].1,
+                x::ADDITIONAL_SETTING,
                 Layer::Project,
                 DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: multi-line",
-                "The representation type additional multi-line placements and their exact counterparts refer between (EDT-006)",
+                SettingType::Table(TableOf::AdditionalReferences),
+                t(""),
+                "Additional representation types",
+                "Which representation type refers to which exact counterpart in an additional type, or back; without a row there is no reference (EDT-006)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[1].1,
+                x::ADDITIONAL_PREFIX_SETTINGS[0].1,
                 Layer::Project,
-                DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: fluid power",
-                "The representation type additional fluid power placements and their exact counterparts refer between (EDT-006)",
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation multi-line",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
             ),
             def(
-                x::ADDITIONAL_SETTINGS[2].1,
+                x::ADDITIONAL_PREFIX_SETTINGS[1].1,
                 Layer::Project,
-                DISPLAY,
-                Choice(&x::ADDITIONAL_TARGET_KEYS),
-                t("none"),
-                "Additional representation: P&I diagram",
-                "The representation type additional P&I placements and their exact counterparts refer between (EDT-006)",
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation fluid power",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
+            ),
+            def(
+                x::ADDITIONAL_PREFIX_SETTINGS[2].1,
+                Layer::Project,
+                GENERAL,
+                Text,
+                t(""),
+                "Prefix: additional representation P&I diagram",
+                "Before each cross-reference to a function placed again in this representation type (EDT-006)",
             ),
             def(
                 x::OUTSIDE_PAIRS[0].to_mounting_panel,

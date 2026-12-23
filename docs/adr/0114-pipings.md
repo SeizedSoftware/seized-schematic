@@ -82,6 +82,15 @@ What exists:
 * **Route editing** offers the lines next to the piping only, so that a piping stays in one piece; Shift goes on past
   a component.
 
+## Loop symbols and additional references (T14.22; PRE-044, PRE-054, EDT-006, 2026-12-23)
+
+* **A loop's symbol follows its PCT type.** The placement stores the library, not the symbol; the symbol drawn is the
+  one of that library with the loop's type (implementation and site). So changing the type anywhere, in the symbol
+  data tab or in a report's editing table, changes the drawing, and no placement can contradict its loop. A symbol
+  says which type it draws in one field of the symbol, a cell of the four by five matrix.
+* **Additional representation types are directed pairs in one table** in place of one setting per type: a row says
+  that a function of the first type refers to its counterpart of the second. Without a row there is no reference.
+
 ## Alternatives considered
 
 * *Pipings as nets:* nets stop at every function that is not net-connecting; pipings pass components by their

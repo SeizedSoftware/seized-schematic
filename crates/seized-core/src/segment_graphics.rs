@@ -171,6 +171,18 @@ pub fn new_box(
     designation: &str,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let parent = parent_of(doc, page, &shape)?;
+    new_box_below(doc, parent, page, shape, definition, designation)
+}
+
+/// [`new_box`] below segment `parent`.
+pub fn new_box_below(
+    doc: &Document,
+    parent: ObjectId,
+    page: ObjectId,
+    shape: Shape,
+    definition: &str,
+    designation: &str,
+) -> Result<(ObjectId, Vec<Change>), String> {
     let (seg, insert) = segments::new_segment(doc, parent, definition, designation)?;
     Ok((
         seg,
@@ -395,6 +407,11 @@ pub fn unplaced(doc: &Document, segments: &[ObjectId]) -> Vec<ObjectId> {
 pub struct DeleteRow {
     pub segment: ObjectId,
     pub designation: String,
+    /// How many of the rows lie above it.
+    pub depth: usize,
+    /// The names of its segment definition, and its description, for the further columns.
+    pub definition: String,
+    pub description: crate::value::MlText,
     /// Delete it (the default), or leave it.
     pub delete: bool,
     /// Placed on a pre-planning page, on a P&I page, linked to functions.
@@ -423,6 +440,12 @@ pub fn superfluous(doc: &Document, before: &[ObjectId]) -> Vec<DeleteRow> {
         rows.push(DeleteRow {
             segment: *seg,
             designation: segments::full_designation(doc, o),
+            depth: 0,
+            definition: o.text(segments::DEFINITION_KEY).to_string(),
+            description: match o.get(segments::DESCRIPTION_KEY) {
+                Some(Value::MlText(t)) => t.clone(),
+                _ => Default::default(),
+            },
             delete: true,
             pre_planning: placements
                 .iter()
@@ -431,10 +454,27 @@ pub fn superfluous(doc: &Document, before: &[ObjectId]) -> Vec<DeleteRow> {
             detailed: !crate::planning::linked_functions(doc, *seg).is_empty(),
         });
     }
-    rows.sort_by_key(|r| {
-        doc.get(r.segment)
-            .map_or(0, |o| segments::chain(doc, o).len())
+    // As a tree: each segment below its superior.
+    let path = |id: ObjectId| -> Vec<ObjectId> {
+        let chain = doc.get(id).map(|o| segments::chain(doc, o));
+        chain.unwrap_or_default().iter().map(|o| o.id).collect()
+    };
+    let title = |id: &ObjectId| {
+        doc.get(*id)
+            .map(|o| o.text(segments::DESIGNATION_KEY).to_string())
+    };
+    rows.sort_by_cached_key(|r| {
+        let path = path(r.segment);
+        path.iter().map(|id| (title(id), *id)).collect::<Vec<_>>()
     });
+    let listed: Vec<ObjectId> = rows.iter().map(|r| r.segment).collect();
+    for r in &mut rows {
+        let above = path(r.segment);
+        r.depth = above
+            .iter()
+            .filter(|id| **id != r.segment && listed.contains(id))
+            .count();
+    }
     rows
 }
 

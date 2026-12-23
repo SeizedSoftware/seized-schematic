@@ -1634,8 +1634,8 @@ mod tests {
         assert!(!iec.is_empty());
         assert_eq!(
             special.len(),
-            18,
-            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption points (CON-016, CON-038), the bundle connection points (FLU-007), the net definition point (CON-047) and the piping definition point (PRE-046)"
+            25,
+            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption points (CON-016, CON-038), the bundle connection points (FLU-007), the net definition point (CON-047), the piping definition point (PRE-046), and the junctions, arrows, gap and interruption of pipings (PRE-042, PRE-050, PRE-051)"
         );
         let single = s.insert_center_tiles(Some(&Folder::Library(
             seized_core::symbol_starter::SINGLE_LINE_NAME.into(),

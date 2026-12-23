@@ -32,6 +32,8 @@ pub struct SymbolDialog {
     pub same_category: bool,
     /// Only symbols of this function category, by its key (PRE-052).
     pub category: Option<String>,
+    /// Only symbols of PCT loops (PRE-044).
+    pub loops: bool,
     /// How the symbols are listed (DEV-026).
     pub view: View,
     /// The list's sort, by a double-clicked header.
@@ -249,6 +251,9 @@ fn offered_rows(state: &AppState, d: &SymbolDialog) -> Vec<Row> {
                 .as_deref()
                 .is_some_and(|k| seized_core::function::category_key(k) == *category)
         });
+    }
+    if d.loops {
+        rows.retain(|r| r.symbol.pct_type.is_some());
     }
     let fmt = state.display_format();
     rows.retain(|r| {

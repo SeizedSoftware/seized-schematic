@@ -1,5 +1,6 @@
 //! Settings that are tables of their own (T14.22; spec PRE-039, PRE-041): the identifiers of
-//! PCT loops and the pre-planning depth rules, their rows entered in place.
+//! PCT loops, the pre-planning depth rules and the references across additional
+//! representation types (EDT-006), their rows entered in place.
 
 use eframe::egui;
 use seized_core::format::Choice;
@@ -8,6 +9,7 @@ use seized_core::planning_depth::{self as depth, Rule};
 use seized_core::segments::{self as sg, Basic};
 use seized_core::settings::TableOf;
 use seized_core::value::Value;
+use seized_core::xref::AdditionalReference;
 
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -19,6 +21,7 @@ pub struct TableEdit {
     path: String,
     identifiers: Vec<Identifier>,
     rules: Vec<Rule>,
+    references: Vec<AdditionalReference>,
     /// The stored text the rows were read from.
     stored: String,
     selected: Option<usize>,
@@ -36,6 +39,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, path: &'static st
             path: path.to_string(),
             identifiers: pct::identifiers(&stored),
             rules: depth::rules(&stored),
+            references: AdditionalReference::read(&stored),
             stored: stored.clone(),
             ..TableEdit::default()
         };
@@ -46,6 +50,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, path: &'static st
         let rows = match of {
             TableOf::Identifiers => &mut e.identifiers.len(),
             TableOf::DepthRules => &mut e.rules.len(),
+            TableOf::AdditionalReferences => &mut e.references.len(),
         };
         let chosen = e.selected.filter(|k| k < rows);
         ui.horizontal(|ui| {
@@ -54,6 +59,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, path: &'static st
                 match of {
                     TableOf::Identifiers => e.identifiers.push(Identifier::default()),
                     TableOf::DepthRules => e.rules.push(Rule::default()),
+                    TableOf::AdditionalReferences => {
+                        // Complete as it is.
+                        e.references.push(AdditionalReference::default());
+                        done = true;
+                    }
                 }
             }
             let button = |ui: &mut egui::Ui, text: &str| {
@@ -66,6 +76,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, path: &'static st
                 match of {
                     TableOf::Identifiers => drop(e.identifiers.remove(k)),
                     TableOf::DepthRules => drop(e.rules.remove(k)),
+                    TableOf::AdditionalReferences => drop(e.references.remove(k)),
                 }
                 e.selected = None;
                 e.choosing = None;
@@ -80,6 +91,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, path: &'static st
                 done |= match of {
                     TableOf::Identifiers => identifiers(state, ui, i, &mut e),
                     TableOf::DepthRules => rules(state, ui, i, &mut e),
+                    TableOf::AdditionalReferences => references(state, ui, i, &mut e),
                 };
             });
         if let Some(problem) = e.error {
@@ -121,6 +133,7 @@ fn accept(state: &mut AppState, e: &mut TableEdit, path: &'static str, of: Table
                 }
             }
         }
+        TableOf::AdditionalReferences => AdditionalReference::write(&e.references),
     };
     if e.error.is_some() || text == e.stored {
         return;
@@ -193,6 +206,58 @@ fn identifiers(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, e: &mut TableE
             done |= left;
             if entered {
                 *selected = Some(r);
+            }
+        },
+    );
+    done
+}
+
+/// The rows of [`TableOf::AdditionalReferences`]: which type refers to which.
+fn references(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, e: &mut TableEdit) -> bool {
+    use seized_core::function::Representation;
+    let mut done = false;
+    let titles = ["Row", "Functions of type", "Refer to their counterpart"];
+    let (rows, selected) = (&mut e.references, &mut e.selected);
+    let shown = (rows.len(), *selected);
+    let every: Vec<Representation> = AdditionalReference::ORDINARY
+        .into_iter()
+        .chain(Representation::ADDITIONAL)
+        .collect();
+    table(
+        state,
+        ui,
+        i,
+        "additional_references",
+        &titles,
+        shown,
+        |ui, r, c| {
+            if c == 0 {
+                let on = *selected == Some(r);
+                if ui.selectable_label(on, (r + 1).to_string()).clicked() {
+                    *selected = Some(r);
+                }
+                return;
+            }
+            let row = &mut rows[r];
+            let offered = if c == 1 {
+                every.as_slice()
+            } else {
+                AdditionalReference::offered(row.from)
+            };
+            let v = if c == 1 { &mut row.from } else { &mut row.to };
+            let response = egui::ComboBox::from_id_salt(("additional_reference", r, c))
+                .selected_text(i.tr(v.label()))
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    for x in offered {
+                        done |= ui.selectable_value(v, *x, i.tr(x.label())).clicked();
+                    }
+                })
+                .response;
+            crate::widgets::name_control(response, &format!("{} {}", i.tr(titles[c]), r + 1));
+            let offered = AdditionalReference::offered(row.from);
+            if !offered.contains(&row.to) {
+                row.to = offered[0];
             }
         },
     );

@@ -79,11 +79,13 @@ Eine verwendete Definition kann nicht gelöscht werden. Mit **Nicht mehr verwend
 
 **Vorplanungsdaten importieren…** liest eine Tabelle, zum Beispiel eine Messstellenliste.
 
-1. Wählen Sie die Datei und klicken Sie auf **Lesen**.
-2. Ordnen Sie die Spalten den Ebenen, Eigenschaften und der Segmentdefinition zu. Kennzeichnen Sie die Spalte, die eine Zeile identifiziert.
-3. Prüfen Sie die Tabelle: neue, geänderte, gleiche und gelöschte Zeilen. Klicken Sie auf **OK**.
+1. Wählen Sie die Datei. Bei einer Arbeitsmappe wählen Sie auch die **Tabelle**: ein Blatt, einen benannten Bereich oder die Zeilen, die ein Filter zeigt. Bei einer Textdatei wählen Sie das **Trennzeichen**.
+2. Wählen Sie das **Zielsegment**. Die Liste kommt darunter.
+3. Wählen Sie eine **Feldzuordnung**, oder legen Sie mit **Bearbeiten…** eine an. Jede Zeile bringt eine Spalte der Liste in eine Eigenschaft. Spalten derselben Ebene füllen ein Segment. Kennzeichnen Sie je Ebene mindestens eine Eigenschaft als **Identifizierend**. Ein grüner Punkt zeigt, dass die Liste die Spalte enthält. Ein **Filter** übernimmt nur Zeilen mit diesem Wert.
+4. Klicken Sie auf **Synchronisieren…** und prüfen Sie die Tabelle: neue, geänderte, gleiche und gelöschte Zeilen. Graue Zellen weichen vom Projekt ab. Zeigen Sie auf eine, um den Wert im Projekt zu sehen.
+5. Klicken Sie auf **OK**. Jede Zeile wird mit ihrer Aktion ausgeführt, auch eine, die ein Filter verbirgt.
 
-Lesen Sie dieselbe Liste später noch einmal ein, ändert sich nur, was abweicht.
+Lesen Sie dieselbe Liste später noch einmal ein, ändert sich nur, was abweicht. Um bekannte Segmente zu aktualisieren, wo immer sie liegen, geben Sie einer Spalte mit der **Objekt-ID** die Ebene 0. Die Ebenen darunter werden über ihre Bezeichnung gefunden.
 
 <a id="pid"></a>
 ### Ein R&I-Fließbild zeichnen
@@ -92,6 +94,9 @@ Lesen Sie dieselbe Liste später noch einmal ein, ändert sich nur, was abweicht
 2. Platzieren Sie Symbole aus der mitgelieferten Bibliothek `PID_Symbol`, oder wählen Sie bei einem Segment im [Navigator](glossary.md#navigator) **Platzieren**.
 3. Linien dazwischen sind Rohrleitungen. {cmd:insert.piping_definition_point} gibt einer Rohrleitung Namen, Rohrklasse, Stoff und Zustand.
 4. {cmd:data.pipings_navigator} listet die Rohrleitungen auf. {cmd:edit.piping_route} zeigt, welche Linien zu einer gehören, und ändert das.
+5. Die Bibliothek `PCT_Symbol` enthält die Symbole der PCT-Kreise, `PCT_Symbol_50` dieselben in halber Größe. Eines zu platzieren erzeugt einen Kreis oder zeichnet den Kreis, den Sie aus dem Navigator platzieren. Der Reiter **Symboldaten** des Kreises ändert seinen Typ später, und das Symbol folgt.
+
+Die Projekteinstellung **Zusätzliche Darstellungsarten** legt fest, welche Seiten aufeinander verweisen, wenn ein Betriebsmittel auf beiden gezeichnet ist, zum Beispiel ein R&I-Fließschema und ein Stromlaufplan.
 
 <a id="pipings"></a>
 ### Rohrleitungen definieren
@@ -118,7 +123,7 @@ Auf einer Seite der Art **Vorplanung** zeichnen Sie {cmd:insert.structure_segmen
 * {cmd:insert.structure_segment_polygon} und {cmd:insert.planning_object_polygon} zeichnen einen Kasten Punkt für Punkt. Die Leertaste schließt ihn ab.
 * Ein Segment kann auf mehreren Seiten gezeichnet sein. Seine erste Platzierung ist die Hauptplatzierung, die weiteren tragen zwei kleine Quadrate, und alle verweisen aufeinander.
 * Ein kopierter Kasten ist ein neues Segment mit der nächsten freien Nummer. Es kommt unter das Segment, in dessen Kasten Sie es einfügen. Schieben Sie einen Kasten in einen anderen, wandert sein Segment im Baum mit.
-* Löschen Sie die letzte Platzierung eines Segments, fragt ein Fenster, ob auch das Segment gelöscht wird.
+* Löschen Sie die letzte Platzierung eines Segments, fragt ein Fenster, ob auch das Segment gelöscht wird. **Darstellung konfigurieren** fügt seiner Liste Spalten hinzu.
 
 <a id="select-structure"></a>
 ### Die Segmente eines Makros einsortieren

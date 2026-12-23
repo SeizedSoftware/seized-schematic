@@ -1013,6 +1013,8 @@ pub struct AppState {
     pub sorting: Option<crate::element_edit::Sorting>,
     /// A segment just drawn whose definition is asked for, and the one chosen (PRE-022).
     pub drawn_segment: Option<(crate::preplanning_ui::Drawn, String)>,
+    /// The symbol the loop on the cursor is placed with; none: the one of its PCT type.
+    pub loop_symbol: Option<crate::loop_symbol_ui::LoopSymbol>,
     /// Segments whose last placement was deleted: whether they go too is asked (PRE-022).
     pub unplaced_segments: Option<Vec<ObjectId>>,
     /// The Select structure window (PRE-054).
@@ -1527,6 +1529,7 @@ impl AppState {
             sorting: None,
             structure_sort: None,
             drawn_segment: None,
+            loop_symbol: None,
             unplaced_segments: None,
             views: Default::default(),
             main_window: None,

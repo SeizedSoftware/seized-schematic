@@ -79,16 +79,18 @@ A definition in use cannot be deleted. **Do not use anymore** keeps it from bein
 * A pipe class with parts offers only these parts at the segments, connections and devices of the pipe class.
 
 <a id="import"></a>
-<!-- help: Import pre-planning data -->
+<!-- help: Import pre-planning data; Field assignment; Synchronize pre-planning data -->
 ### Import a list
 
 **Import pre-planning data…** reads a table, for example a list of measuring points.
 
-1. Choose the file and click **Read**.
-2. Assign the columns to levels, properties and the segment definition. Mark the column that identifies a row.
-3. Check the table: new, changed, identical and deleted rows. Click **OK**.
+1. Choose the file. Of a workbook also choose the **Table**: a sheet, a named range, or the rows a filter shows. Of a text file choose the **Separator**.
+2. Choose the **Target segment**. The list goes below it.
+3. Choose a **Field assignment**, or make one with **Edit…**. Each row takes one column of the list to a property. Columns with the same level fill one segment. Mark at least one property of each level as **Identifying**. A green dot shows that the list has the column. A **Filter** takes only the rows with this value.
+4. Click **Synchronize…** and check the table: new, changed, identical and deleted rows. Grey cells differ from the project. Point at one to see the project's value.
+5. Click **OK**. Every row is applied with its action, also those a filter hides.
 
-Reading the same list again later changes only what differs.
+Reading the same list again later changes only what differs. To update known segments wherever they are, give the level 0 to a column with the **Object ID**. The levels below it are found by their designation.
 
 <a id="pid"></a>
 <!-- help: panel:Pipings -->
@@ -98,6 +100,9 @@ Reading the same list again later changes only what differs.
 2. Place symbols from the delivered library `PID_Symbol`, or choose **Place** at a segment in the [navigator](glossary.md#navigator).
 3. Lines between them are pipings. {cmd:insert.piping_definition_point} gives a piping its name, its pipe class, its substance and its state.
 4. {cmd:data.pipings_navigator} lists the pipings. {cmd:edit.piping_route} shows which lines belong to one and changes it.
+5. The library `PCT_Symbol` holds the symbols of PCT loops, `PCT_Symbol_50` the same at half size. Placing one makes a loop, or draws the loop you place from the navigator. The tab **Symbol data** of the loop changes its type later, and the symbol follows.
+
+The project setting **Additional representation types** says which pages refer to each other when one device is drawn on both, for example a P&I diagram and a circuit diagram.
 
 <a id="pipings"></a>
 <!-- help: Piping definition point; Delete piping; Regenerate connections; Piping junction; Direction arrow; Gap -->
@@ -126,7 +131,7 @@ On a page of the type **Pre-planning** draw {cmd:insert.structure_segment_box} a
 * {cmd:insert.structure_segment_polygon} and {cmd:insert.planning_object_polygon} draw a box point by point. The Space key completes it.
 * A segment can be drawn on several pages. Its first placement is the main one, the others carry two small squares, and all refer to each other.
 * A copied box is a new segment with the next free number. It goes below the segment whose box you paste it into. When you move a box into another one, its segment moves along in the tree.
-* When you delete the last placement of a segment, a window asks whether to delete the segment as well.
+* When you delete the last placement of a segment, a window asks whether to delete the segment as well. **Configure representation** adds columns to its list.
 
 <a id="select-structure"></a>
 <!-- help: #structure_sort -->

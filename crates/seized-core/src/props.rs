@@ -6010,6 +6010,8 @@ impl PropertyRegistry {
                         .read_only()
                         .internal(),
                     PropertyDef::new(sg::MAIN_KEY, "Main placement", Bool).read_only(),
+                    // PRE-044: changed on the symbol data tab.
+                    PropertyDef::new(crate::pct::LIBRARY_KEY, "Symbol library", Text).read_only(),
                     PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
                     PropertyDef::new(crate::arrangement::KEY, "Property arrangement", Text)
                         .category("Display"),

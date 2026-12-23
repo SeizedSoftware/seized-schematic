@@ -373,12 +373,17 @@ fn delivered() -> impl Iterator<Item = Delivered> {
             (electrical_name(std, field), draw)
         })
     });
-    let others: [Delivered; 4] = [
+    let others: [Delivered; 6] = [
         (FLUID_NAME.into(), Box::new(fluid_library)),
         (super::PID_NAME.into(), Box::new(super::pid_library)),
         (
             super::PID_HALF_NAME.into(),
             Box::new(super::pid_half_library),
+        ),
+        (super::PCT_NAME.into(), Box::new(super::pct_library)),
+        (
+            super::PCT_HALF_NAME.into(),
+            Box::new(super::pct_half_library),
         ),
         (
             crate::sequence::LIBRARY.into(),
@@ -441,6 +446,11 @@ mod tests {
                 let at = format!("{} {} {}", lib.name, s.number, s.description);
                 s.validate().unwrap_or_else(|e| panic!("{at}: {e}"));
                 assert!(s.number < 3000, "{at}: a legacy number");
+                // PRE-044: a PCT loop's symbol is a graphic of the matrix, no function.
+                if let Some(n) = s.pct_type {
+                    assert_eq!(n, s.number, "{at}");
+                    continue;
+                }
                 let def = definitions().get(s.function.as_deref().unwrap()).unwrap();
                 match def.point_count() {
                     Some(n) => assert_eq!(n, s.point_count(), "{at}"),

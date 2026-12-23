@@ -280,6 +280,7 @@ mod support_ui;
 pub mod web_config;
 /// The plug-in conformance checklist (ECT-004), for `seized-schematic-cli plugin check`.
 pub use plugins::{Check as PluginCheck, check_plugin_file};
+mod loop_symbol_ui;
 mod potential_ui;
 mod preplanning_import_ui;
 mod preplanning_ui;

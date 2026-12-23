@@ -8,6 +8,7 @@ use seized_core::object::ObjectId;
 use seized_core::segment_graphics as graphics;
 use seized_core::segments::{self as sg, Basic};
 
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// A segment just drawn on a page: a closed shape, or a connection planning object's line.
@@ -16,6 +17,8 @@ pub struct Drawn {
     pub page: ObjectId,
     pub shape: seized_geom::Shape,
     pub basic: Basic,
+    /// Below this segment; none: below the box around it, or the page's segment.
+    pub parent: Option<ObjectId>,
 }
 
 impl AppState {
@@ -56,6 +59,83 @@ impl AppState {
     }
 }
 
+/// The table the user adds [`FURTHER_COLUMNS`] to, by its remembered layout.
+const DELETION_TABLE: &str = "planning_deletion";
+/// The columns the delete planning objects dialog shows on demand (PRE-054).
+const FURTHER_COLUMNS: [&str; 2] = ["Segment definition", "Description"];
+
+/// Configure representation: the further columns shown (PRE-054).
+fn deletion_columns(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let mut memory = state.table_memory(DELETION_TABLE);
+    let before = memory.extra.clone();
+    ui.menu_button(i.tr("Configure representation"), |ui| {
+        for c in FURTHER_COLUMNS {
+            let mut on = memory.extra.iter().any(|x| x == c);
+            if ui.checkbox(&mut on, i.tr(c)).changed() {
+                memory.extra.retain(|x| x != c);
+                if on {
+                    memory.extra.push(c.to_string());
+                }
+            }
+        }
+    });
+    if memory.extra != before {
+        state.set_table_memory(DELETION_TABLE, memory);
+    }
+}
+
+fn deletion_table(state: &AppState, ui: &mut egui::Ui, i: &I18n, rows: &mut [graphics::DeleteRow]) {
+    let extra = state.table_memory(DELETION_TABLE).extra;
+    let shown = |c: &&str| extra.iter().any(|x| x == c);
+    let titles = [
+        "Designation",
+        "Action",
+        "Graphical pre-planning",
+        "P&I diagram",
+        "Detailed planning",
+    ];
+    egui::Grid::new(DELETION_TABLE)
+        .striped(true)
+        .show(ui, |ui| {
+            for h in titles
+                .iter()
+                .chain(FURTHER_COLUMNS.iter().filter(|c| shown(c)))
+            {
+                ui.strong(i.tr(h));
+            }
+            ui.end_row();
+            for (k, r) in rows.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0 * r.depth as f32);
+                    ui.label(&r.designation);
+                });
+                let action = egui::ComboBox::from_id_salt((DELETION_TABLE, k))
+                    .selected_text(i.tr(if r.delete { "Delete" } else { "None" }))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut r.delete, true, i.tr("Delete"));
+                        ui.selectable_value(&mut r.delete, false, i.tr("None"));
+                    })
+                    .response;
+                crate::widgets::name_control(
+                    action,
+                    &format!("{} {}", i.tr("Action"), r.designation),
+                );
+                for on in [r.pre_planning, r.pandi, r.detailed] {
+                    ui.label(if on { "x" } else { "" });
+                }
+                for c in FURTHER_COLUMNS.iter().filter(|c| shown(c)) {
+                    ui.label(if *c == FURTHER_COLUMNS[0] {
+                        state.definition_title(&r.definition)
+                    } else {
+                        let text = r.description.get(&state.lang, &state.lang);
+                        text.unwrap_or_default().to_string()
+                    });
+                }
+                ui.end_row();
+            }
+        });
+}
+
 /// The delete planning objects dialog (PRE-054): each segment a variant exchange left
 /// without placement, delete or none, and where else it is used.
 pub fn planning_deletion_window(state: &mut AppState, ctx: &egui::Context) {
@@ -67,37 +147,14 @@ pub fn planning_deletion_window(state: &mut AppState, ctx: &egui::Context) {
     egui::Window::new(i.tr("Delete planning objects"))
         .collapsible(false)
         .show(ctx, |ui| {
-            egui::Grid::new("planning_deletion")
-                .striped(true)
-                .num_columns(5)
-                .show(ui, |ui| {
-                    for h in [
-                        "Designation",
-                        "Action",
-                        "Graphical pre-planning",
-                        "P&I diagram",
-                        "Detailed planning",
-                    ] {
-                        ui.strong(i.tr(h));
-                    }
-                    ui.end_row();
-                    for (k, r) in rows.iter_mut().enumerate() {
-                        ui.label(&r.designation);
-                        egui::ComboBox::from_id_salt(("planning_deletion", k))
-                            .selected_text(i.tr(if r.delete { "Delete" } else { "None" }))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut r.delete, true, i.tr("Delete"));
-                                ui.selectable_value(&mut r.delete, false, i.tr("None"));
-                            });
-                        for on in [r.pre_planning, r.pandi, r.detailed] {
-                            ui.label(if on { "x" } else { "" });
-                        }
-                        ui.end_row();
-                    }
-                });
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| deletion_table(state, ui, &i, &mut rows));
             ui.horizontal(|ui| {
                 ok = ui.button(i.tr("OK")).clicked();
                 cancel = ui.button(i.tr("Cancel")).clicked();
+                ui.separator();
+                deletion_columns(state, ui, &i);
             });
         });
     if ok {
@@ -215,6 +272,7 @@ impl AppState {
             } else {
                 Basic::PipingPlanningObject
             },
+            parent: None,
         })
     }
 
@@ -226,7 +284,10 @@ impl AppState {
             .filter(|o| seized_core::segment_definition::Definition::of(o).basic() == d.basic)
             .map(|o| o.text(sg::NAME_KEY).to_string());
         if d.shape.is_closed() {
-            let parent = graphics::parent_of(doc, d.page, &d.shape)?;
+            let parent = match d.parent {
+                Some(p) => p,
+                None => graphics::parent_of(doc, d.page, &d.shape)?,
+            };
             let v: Vec<String> = names
                 .filter(|n| sg::insert_problem(doc, parent, n).is_none())
                 .collect();
@@ -254,6 +315,20 @@ impl AppState {
     /// A new segment drawn on a page: made at once when one definition fits, its properties
     /// opened; asked for otherwise (PRE-022).
     pub(crate) fn draw_segment(&mut self, d: Drawn) -> Result<(), String> {
+        // PRE-054: a loop on a page without a structure segment is sorted into the structure
+        // by hand.
+        let mut d = d;
+        if d.basic == Basic::PctLoop && self.drawn_definitions(&d).is_err() {
+            let structures = self.structures_for(d.basic);
+            let first = structures.first().ok_or(
+                "The project has no structure segment a loop can go below. Create one first",
+            )?;
+            d.parent = Some(first.0);
+            let definition = self.drawn_definitions(&d)?.remove(0);
+            self.tools.cancel();
+            self.drawn_segment = Some((d, definition));
+            return Ok(());
+        }
         let mut offered = self.drawn_definitions(&d)?;
         self.tools.cancel();
         if offered.len() == 1 {
@@ -267,18 +342,23 @@ impl AppState {
     pub fn insert_drawn(&mut self, d: Drawn, definition: &str) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let (label, (id, changes)) = if d.shape.is_closed() {
-            let parent = graphics::parent_of(doc, d.page, &d.shape)?;
+            let parent = match d.parent {
+                Some(p) => p,
+                None => graphics::parent_of(doc, d.page, &d.shape)?,
+            };
             let designation =
                 seized_core::segment_tree::proposed_designation(doc, parent, definition);
-            let label = if d.basic == Basic::StructureSegment {
-                crate::tools::BoxKind::PrePlanningStructure.insert_label()
-            } else {
-                crate::tools::BoxKind::PrePlanningObject.insert_label()
+            let kind = match d.basic {
+                Basic::StructureSegment => crate::tools::BoxKind::PrePlanningStructure,
+                Basic::PctLoop => crate::tools::BoxKind::Loop,
+                _ => crate::tools::BoxKind::PrePlanningObject,
             };
-            (
-                label,
-                graphics::new_box(doc, d.page, d.shape, definition, &designation)?,
-            )
+            let mut new =
+                graphics::new_box_below(doc, parent, d.page, d.shape, definition, &designation)?;
+            if d.basic == Basic::PctLoop {
+                self.with_loop_symbol(new.0, &mut new.1);
+            }
+            (kind.insert_label(), new)
         } else {
             (
                 "Insert connection planning object",
@@ -287,6 +367,9 @@ impl AppState {
         };
         let label = self.i18n.tr(label).to_string();
         self.commit_on_page(d.page, label, changes)?;
+        if d.basic == Basic::PctLoop {
+            self.keep_loop(id);
+        }
         self.open_segment(id);
         Ok(())
     }
@@ -324,6 +407,9 @@ impl AppState {
 
     /// PRE-022 Place: segment `id` drawn as a box from two corners.
     pub fn start_segment_box(&mut self, id: ObjectId) -> Result<(), String> {
+        if self.start_loop_box(id) {
+            return Ok(());
+        }
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the segment no longer exists")?;
         if graphics::is_connection_object(doc, o) {
@@ -556,16 +642,40 @@ pub fn unplaced_window(state: &mut AppState, ctx: &egui::Context) {
 
 /// The question for the definition of a segment just drawn, when several fit (PRE-022).
 pub fn drawn_segment_window(state: &mut AppState, ctx: &egui::Context) {
-    let Some((d, mut definition)) = state.drawn_segment.take() else {
+    let Some((mut d, mut definition)) = state.drawn_segment.take() else {
         return;
     };
     let i = state.i18n.clone();
+    let structures = d.parent.map(|_| state.structures_for(d.basic));
     let offered = state.drawn_definitions(&d).unwrap_or_default();
+    if !offered.contains(&definition)
+        && let Some(first) = offered.first()
+    {
+        definition = first.clone();
+    }
     let mut answer = None;
     egui::Window::new(i.tr("Select a segment definition"))
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
+            // PRE-054: where a loop goes in the structure.
+            if let Some(list) = &structures {
+                let l = ui.label(i.tr("Structure segment"));
+                let name = |id| {
+                    let found = list.iter().find(|(x, _)| Some(*x) == id);
+                    found.map_or("", |(_, n)| n.as_str())
+                };
+                egui::ComboBox::from_id_salt("drawn_structure")
+                    .selected_text(name(d.parent))
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for (id, n) in list {
+                            ui.selectable_value(&mut d.parent, Some(*id), n);
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+            }
             crate::segment_nav_ui::definition_choice(state, ui, &i, &offered, &mut definition);
             ui.horizontal(|ui| {
                 if ui.button(i.tr("OK")).clicked() {

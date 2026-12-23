@@ -314,6 +314,8 @@ pub enum BoxKind {
     DrillingFrame,
     /// PRE-052: a container of any size.
     Container,
+    /// PRE-044: the symbol of a PCT loop.
+    Loop,
 }
 
 impl BoxKind {
@@ -329,6 +331,7 @@ impl BoxKind {
             BoxKind::PrePlanningObject => "Planning object box",
             BoxKind::DrillingFrame => "Drilling pattern frame",
             BoxKind::Container => "Container box",
+            BoxKind::Loop => "PCT loop",
         }
     }
 
@@ -344,6 +347,7 @@ impl BoxKind {
             BoxKind::PrePlanningObject => "Insert planning object box",
             BoxKind::DrillingFrame => "Insert drilling pattern frame",
             BoxKind::Container => "Insert container box",
+            BoxKind::Loop => "Insert PCT loop",
         }
     }
 
@@ -359,7 +363,8 @@ impl BoxKind {
             | BoxKind::PrePlanningStructure
             | BoxKind::PrePlanningObject
             | BoxKind::DrillingFrame
-            | BoxKind::Container => None,
+            | BoxKind::Container
+            | BoxKind::Loop => None,
         }
     }
 }
@@ -2334,6 +2339,13 @@ impl AppState {
             .get(id)
             .is_some_and(|o| o.class == seized_core::segments::CLASS)
         {
+            if let Tool::PlaceBox {
+                kind: BoxKind::Loop,
+                ..
+            } = self.tools.active
+            {
+                return self.insert_loop(page, shape, Some(id));
+            }
             let changes = seized_core::segment_graphics::place(doc, id, page, shape)?;
             let label = self.i18n.tr("Place segment").to_string();
             self.commit_on_page(page, label, changes)?;
@@ -2356,7 +2368,9 @@ impl AppState {
         shape: Shape,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        if kind == BoxKind::Container {
+        if kind == BoxKind::Loop {
+            self.insert_loop(page, shape, None)?;
+        } else if kind == BoxKind::Container {
             self.insert_container(page, shape)?;
         } else if let Some(definition) = kind.definition() {
             let (id, changes) = seized_core::boxes::new_device_box(
@@ -2383,7 +2397,12 @@ impl AppState {
             } else {
                 seized_core::segments::Basic::StructureSegment
             };
-            self.draw_segment(crate::preplanning_ui::Drawn { page, shape, basic })?;
+            self.draw_segment(crate::preplanning_ui::Drawn {
+                page,
+                shape,
+                basic,
+                parent: None,
+            })?;
         } else if kind == BoxKind::DrillingFrame {
             self.insert_drilling_frame(page, shape)?;
         } else if kind == BoxKind::Macro {

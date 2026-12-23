@@ -191,6 +191,9 @@ impl AppState {
         variant: VariantName,
         existing: Vec<ObjectId>,
     ) -> Result<(), String> {
+        if self.start_loop_symbol(&library, number, &existing)? {
+            return Ok(());
+        }
         if library != cs::LIBRARY {
             self.start_tool(Tool::PlaceSymbol {
                 library,

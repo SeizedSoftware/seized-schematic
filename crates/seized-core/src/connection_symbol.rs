@@ -872,6 +872,7 @@ fn connection_symbol(
         default_arrangements: Default::default(),
         block_formats: Vec::new(),
         connection: Some(spec),
+        pct_type: None,
         variants: [(
             VariantName::A,
             Variant {

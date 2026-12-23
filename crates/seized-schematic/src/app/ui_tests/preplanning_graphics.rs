@@ -579,3 +579,129 @@ fn boxes_refer_to_each_other_and_the_counterpiece_follows() {
         .unwrap();
     assert!(refs(s, first).is_empty());
 }
+
+#[test]
+fn a_loop_is_placed_with_a_symbol_and_its_type_follows_the_symbol_data() {
+    // PRE-044 acceptance: PLC / control room gives the matrix cell's symbol. From the symbol
+    // selection: a new loop below the chosen structure segment, which stays on the cursor;
+    // its type then changes with the symbol only.
+    use crate::state::Dialog;
+    use seized_core::pct::{self, Implementation, Site};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = crate::actions::tests::test_state(tmp.path());
+    s.create_project(tmp.path(), "P").unwrap();
+    let kind = seized_core::PageType::ProcessInstrumentation;
+    let page = s.create_page("1", kind, "", "", "").unwrap();
+    s.open_page(page);
+    let area = s
+        .create_segment(&crate::segment_nav_ui::NewSegment {
+            parent: None,
+            definition: Basic::StructureSegment.builtin_name(),
+            designation: "A1".into(),
+        })
+        .unwrap();
+    let library = seized_core::symbol_starter::PCT_NAME;
+    let have = {
+        let doc = &s.session().unwrap().doc;
+        seized_core::project_symbols::libraries(doc)
+            .iter()
+            .any(|l| l.name == library)
+    };
+    if !have {
+        let root = s.project.as_ref().unwrap().root;
+        let doc = &s.session().unwrap().doc;
+        let lib = seized_core::symbol_starter::pct_library();
+        let (_, changes) = seized_core::project_symbols::add(doc, root, &lib).unwrap();
+        s.segment_system_step("library", changes).unwrap();
+    }
+    let t = (Implementation::Plc, Site::ControlRoom);
+    let number = pct::symbol_number(t);
+    s.start_placing(
+        library.into(),
+        number,
+        seized_core::symbol::VariantName::A,
+        Vec::new(),
+    )
+    .unwrap();
+    assert!(s.loop_symbols_dialog().is_some_and(|d| d.loops));
+    let pt = seized_geom::Point::new;
+    s.pick_with(page, pt(50.0, 50.0), 1.0, false).unwrap();
+    s.pick_with(page, pt(60.0, 60.0), 1.0, false).unwrap();
+    // No structure segment is set at the page: it is asked for.
+    let (d, definition) = s.drawn_segment.take().unwrap();
+    assert_eq!(d.parent, Some(area));
+    s.insert_drawn(d, &definition).unwrap();
+    let Some(Dialog::Segment(mut d)) = s.dialog.take() else {
+        panic!("the loop's properties");
+    };
+    let id = d.id;
+    let doc = &s.session().unwrap().doc;
+    assert_eq!(doc.get(id).unwrap().parent, Some(area));
+    assert_eq!(pct::pct_type(doc.get(id).unwrap()), t);
+    assert!(crate::loop_symbol_ui::type_is_fixed(
+        doc,
+        doc.get(id).unwrap()
+    ));
+    assert_eq!(d.symbol_library.as_deref(), Some(library));
+    // Another symbol of the library gives the loop its type.
+    let other = crate::loop_symbol_ui::project_symbols(doc)
+        .into_iter()
+        .find(|x| x.2 == 1)
+        .unwrap();
+    crate::loop_symbol_ui::choose(&s, &mut d, other.0);
+    s.apply_segment(&mut d).unwrap();
+    let doc = &s.session().unwrap().doc;
+    assert_eq!(
+        pct::pct_type(doc.get(id).unwrap()),
+        (Implementation::General, Site::OnSite)
+    );
+    // It is still on the cursor.
+    s.pick_with(page, pt(80.0, 50.0), 1.0, false).unwrap();
+    s.pick_with(page, pt(90.0, 60.0), 1.0, false).unwrap();
+    let doc = &s.session().unwrap().doc;
+    assert_eq!(
+        seized_core::segment_graphics::placements_of(doc, id).len(),
+        2
+    );
+}
+
+#[test]
+fn segments_left_without_a_placement_are_listed_as_a_tree_with_further_columns() {
+    // PRE-054: definition and description on demand; "None" keeps a segment.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, page) = project(tmp.path(), PageType::ProcessInstrumentation);
+    let s = &mut h.state_mut().state;
+    let (_, a, [one, two]) = loops(s, page);
+    let placed: Vec<ObjectId> = [one, two]
+        .iter()
+        .flat_map(|id| placements(s, *id))
+        .collect();
+    let removed = placed.into_iter().map(Change::Remove).collect();
+    s.segment_system_step("gone", removed).unwrap();
+    let doc = &s.session().unwrap().doc;
+    let rows = graphics::superfluous(doc, &[two, one, a]);
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.segment, r.depth))
+            .collect::<Vec<_>>(),
+        [(a, 0), (one, 1), (two, 1)]
+    );
+    s.planning_deletion = Some(rows);
+    h.run_steps(4);
+    let title = "Segment definition";
+    assert_eq!(h.query_all_by_label(title).count(), 0);
+    click_last(&h, "Configure representation");
+    h.run_steps(4);
+    click_last(&h, title);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label(title).count(), 1, "the column's title");
+    let s = &mut h.state_mut().state;
+    for r in s.planning_deletion.as_mut().unwrap() {
+        r.delete = r.segment == two;
+    }
+    h.run_steps(2);
+    click_last(&h, "OK");
+    h.run_steps(4);
+    let doc = &h.state().state.session().unwrap().doc;
+    assert!(doc.get(one).is_some() && doc.get(two).is_none());
+}
