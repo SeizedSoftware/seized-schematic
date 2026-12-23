@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Change;
 use crate::format::Choice;
 use crate::object::{Document, Object, ObjectId};
-use crate::segments::{self as sg, Basic};
+use crate::segments::{self as sg, Basic, Definition};
 use crate::settings::Settings;
 use crate::value::Value;
 
@@ -22,10 +22,16 @@ pub const NUMBER_KEY: &str = "number";
 pub const MEASURANDS_SETTING: &str = "project.pre_planning.pct.measurands";
 pub const PROCESSING_SETTING: &str = "project.pre_planning.pct.processing_functions";
 /// The numbering settings (PRE-040, NEWS-020).
-pub const IDENTIFYING_SETTING: &str = "project.pre_planning.pct.identifying";
-pub const FUNCTION_IDENTIFYING_SETTING: &str = "project.pre_planning.pct.function_identifying";
-pub const START_SETTING: &str = "project.pre_planning.pct.start";
-pub const INCREMENT_SETTING: &str = "project.pre_planning.pct.increment";
+pub const IDENTIFYING_SETTINGS: [&str; 3] = [
+    "project.pre_planning.pct.identifying_facility",
+    "project.pre_planning.pct.identifying_measurand",
+    "project.pre_planning.pct.identifying_processing",
+];
+pub const FUNCTION_IDENTIFYING_SETTINGS: [&str; 3] = [
+    "project.pre_planning.pct.function_identifying_facility",
+    "project.pre_planning.pct.function_identifying_measurand",
+    "project.pre_planning.pct.function_identifying_processing",
+];
 pub const TRANSFER_SETTING: &str = "project.pre_planning.pct.transfer_number";
 pub const UNIQUE_LEVEL_SETTING: &str = "project.pre_planning.pct.unique_level";
 pub const FUNCTIONS_IDENTICAL_SETTING: &str = "project.pre_planning.pct.functions_identical";
@@ -191,21 +197,6 @@ impl Component {
             Component::Processing => PROCESSING_KEY,
         }
     }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Component::Facility => "facility",
-            Component::Measurand => "measurand",
-            Component::Processing => "processing",
-        }
-    }
-}
-
-/// The components of a comma-separated setting.
-fn components(text: &str) -> Vec<Component> {
-    text.split(',')
-        .filter_map(|c| Component::ALL.into_iter().find(|x| x.code() == c.trim()))
-        .collect()
 }
 
 /// The numbering settings (PRE-040, NEWS-020).
@@ -213,8 +204,6 @@ fn components(text: &str) -> Vec<Component> {
 pub struct Numbering {
     pub identifying: Vec<Component>,
     pub function_identifying: Vec<Component>,
-    pub start: i64,
-    pub increment: i64,
     pub transfer: bool,
     /// Duplicates allowed in different branches at this tree level; 0: unique project-wide.
     pub unique_level: i64,
@@ -227,8 +216,6 @@ impl Default for Numbering {
         Numbering {
             identifying: Vec::new(),
             function_identifying: Vec::new(),
-            start: 1,
-            increment: 1,
             transfer: true,
             unique_level: 0,
             functions_identical: false,
@@ -239,11 +226,17 @@ impl Default for Numbering {
 
 impl Numbering {
     pub fn from_settings(s: &Settings) -> Numbering {
+        let on = |settings: &[&str; 3]| {
+            Component::ALL
+                .into_iter()
+                .zip(settings)
+                .filter(|(_, k)| s.bool(k))
+                .map(|(c, _)| c)
+                .collect()
+        };
         Numbering {
-            identifying: components(&s.text(IDENTIFYING_SETTING)),
-            function_identifying: components(&s.text(FUNCTION_IDENTIFYING_SETTING)),
-            start: s.int(START_SETTING),
-            increment: s.int(INCREMENT_SETTING).max(1),
+            identifying: on(&IDENTIFYING_SETTINGS),
+            function_identifying: on(&FUNCTION_IDENTIFYING_SETTINGS),
             transfer: s.bool(TRANSFER_SETTING),
             unique_level: s.int(UNIQUE_LEVEL_SETTING),
             functions_identical: s.bool(FUNCTIONS_IDENTICAL_SETTING),
@@ -270,24 +263,41 @@ pub fn processing(o: &Object) -> String {
         .concat()
 }
 
+/// The components of a designation in their usual order (PRE-007).
+pub const ORDER: [&str; 4] = [FACILITY_KEY, MEASURAND_KEY, NUMBER_KEY, PROCESSING_KEY];
+
 /// The designation the components of `o` compose (PRE-007): technical facility, measurand,
-/// number and processing functions, the non-empty ones joined by spaces: `T 1 IC`.
-pub fn compose(o: &Object) -> String {
-    [
-        o.text(FACILITY_KEY).trim().to_string(),
-        o.text(MEASURAND_KEY).trim().to_string(),
-        o.text(NUMBER_KEY).trim().to_string(),
-        processing(o),
-    ]
-    .into_iter()
-    .filter(|p| !p.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ")
+/// number and processing functions, or in the order of its definition, the non-empty ones
+/// joined by blanks: `T 1 IC`; by the definition without the one before the number: `T1 IC`.
+pub fn compose(doc: &Document, o: &Object) -> String {
+    let d = sg::definition_of(doc, o).map(Definition::of);
+    let (order, no_blank) = d.map_or_else(Default::default, |d| {
+        (d.config.pct_order, d.no_blank_before_number)
+    });
+    let mut keys: Vec<&str> = ORDER.to_vec();
+    // Stable: what the definition does not name keeps its usual place behind the others.
+    keys.sort_by_key(|k| order.iter().position(|x| x == k).unwrap_or(usize::MAX));
+    let mut out = String::new();
+    for k in keys {
+        let v = if k == PROCESSING_KEY {
+            processing(o)
+        } else {
+            o.text(k).trim().to_string()
+        };
+        if v.is_empty() {
+            continue;
+        }
+        if !out.is_empty() && !(no_blank && k == NUMBER_KEY) {
+            out.push(' ');
+        }
+        out.push_str(&v);
+    }
+    out
 }
 
 /// The change writing `o`'s composed designation, if it differs.
-pub fn designation_change(o: &Object) -> Option<Change> {
-    let d = compose(o);
+pub fn designation_change(doc: &Document, o: &Object) -> Option<Change> {
+    let d = compose(doc, o);
     (o.text(sg::DESIGNATION_KEY) != d)
         .then(|| Change::set(o.id, sg::DESIGNATION_KEY, Value::Text(d)))
 }
@@ -315,16 +325,6 @@ pub fn loop_of<'a>(doc: &'a Document, f: &Object) -> Option<&'a Object> {
     None
 }
 
-/// `n` with the width of `like` when leading zeros are kept (PRE-040: A00001 gives A00002).
-fn formatted(n: i64, like: &str, zeros: bool) -> String {
-    let width = if zeros && like.starts_with('0') {
-        like.len()
-    } else {
-        0
-    };
-    format!("{n:0width$}")
-}
-
 /// Number PCT loops (PRE-040): the changes giving loops and loop functions `ids` the next
 /// free numbers of their groups, and loop functions their loop's number when transferred;
 /// designations follow.
@@ -348,18 +348,29 @@ pub fn number(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Change> {
                 &n.identifying
             };
             let key = group_key(&o, identifying);
-            let taken: Vec<i64> = scratch
+            let taken: Vec<f64> = scratch
                 .of_class(sg::CLASS)
                 .filter(|x| x.id != o.id && is_loop_function(&scratch, x) == function)
                 .filter(|x| function || is_loop(&scratch, x))
                 .filter(|x| group_key(x, identifying) == key)
+                // Below one segment of the unique level only (PRE-040).
+                .filter(|x| {
+                    function
+                        || scope(&scratch, x, n.unique_level) == scope(&scratch, &o, n.unique_level)
+                })
                 .filter_map(|x| x.text(NUMBER_KEY).trim().parse().ok())
                 .collect();
-            let mut k = n.start;
-            while taken.contains(&k) {
-                k += n.increment;
+            // PRE-040: start value and increment are the definition's.
+            let c = sg::definition_of(&scratch, &o)
+                .map(Definition::of)
+                .map(|d| d.config.counting)
+                .unwrap_or_default();
+            let step = if c.increment == 0.0 { 1.0 } else { c.increment };
+            let mut k = c.start;
+            while taken.iter().any(|t| (t - k).abs() < 1e-6) {
+                k += step;
             }
-            Some(formatted(k, o.text(NUMBER_KEY).trim(), n.leading_zeros))
+            Some(c.write(k, o.text(NUMBER_KEY).trim(), n.leading_zeros))
         };
         let Some(value) = value else { continue };
         let mut steps = Vec::new();
@@ -369,7 +380,10 @@ pub fn number(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Change> {
         for c in &steps {
             crate::compress::apply_to(&mut scratch, c);
         }
-        if let Some(c) = scratch.get(o.id).and_then(designation_change) {
+        if let Some(c) = scratch
+            .get(o.id)
+            .and_then(|o| designation_change(&scratch, o))
+        {
             crate::compress::apply_to(&mut scratch, &c);
             steps.push(c);
         }
@@ -417,6 +431,23 @@ fn scope(doc: &Document, o: &Object, unique_level: i64) -> Option<ObjectId> {
         .into_iter()
         .find(|s| level(doc, s) == unique_level)
         .map(|s| s.id)
+}
+
+/// Whether another loop of the scope, or loop function, has the designation of `id`
+/// (PRE-040).
+pub fn is_taken(doc: &Document, id: ObjectId, n: &Numbering) -> bool {
+    let Some(o) = doc.get(id) else { return false };
+    let function = is_loop_function(doc, o);
+    if function && n.functions_identical {
+        return false;
+    }
+    let level = if function { 0 } else { n.unique_level };
+    doc.of_class(sg::CLASS).any(|x| {
+        x.id != id
+            && x.text(sg::DESIGNATION_KEY) == o.text(sg::DESIGNATION_KEY)
+            && (is_loop(doc, x) && !function || is_loop_function(doc, x) && function)
+            && scope(doc, x, level) == scope(doc, o, level)
+    })
 }
 
 /// Loops (`functions` false) or loop functions with the same designation in the same scope
@@ -486,7 +517,7 @@ mod tests {
             .map(|(k, v)| Change::set(id, k, Value::Text(v.to_string())))
             .collect();
         s.commit("v", ch).unwrap();
-        if let Some(c) = designation_change(s.doc.get(id).unwrap()) {
+        if let Some(c) = designation_change(&s.doc, s.doc.get(id).unwrap()) {
             s.commit("d", vec![c]).unwrap();
         }
     }
@@ -561,6 +592,14 @@ mod tests {
         let o = s.doc.get(l).unwrap();
         assert_eq!(o.text(sg::DESIGNATION_KEY), "T 1 IC");
         assert_eq!(sg::full_designation(&s.doc, o), "A1 T 1 IC");
+        // The definition orders the components and leaves the blank out.
+        let def = sg::definition_of(&s.doc, o).unwrap();
+        let mut d = Definition::of(def);
+        d.no_blank_before_number = true;
+        d.config.pct_order = vec![MEASURAND_KEY.into(), PROCESSING_KEY.into()];
+        let ch = sg::set_definition(&s.doc, def.id, &d);
+        s.commit("def", ch).unwrap();
+        assert_eq!(compose(&s.doc, s.doc.get(l).unwrap()), "T IC1");
     }
 
     #[test]
@@ -646,8 +685,5 @@ mod tests {
             ids.iter()
                 .all(|id| s.doc.get(*id).unwrap().text(NUMBER_KEY) == "7")
         );
-        // Leading zeros keep their width.
-        assert_eq!(formatted(2, "00001", true), "00002");
-        assert_eq!(formatted(2, "00001", false), "2");
     }
 }

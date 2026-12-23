@@ -3601,7 +3601,7 @@ impl PropertyRegistry {
             (sg::NAME_KEY, "Identifying name", ValueType::Text),
             (sg::BASIC_KEY, "Basic segment definition", ValueType::Int),
             (sg::INSERT_IN_KEY, "Can be inserted in", ValueType::Text),
-            (sg::PROPERTIES_KEY, "Segment properties", ValueType::Text),
+            (sg::CONFIGURATION_KEY, "Configuration", ValueType::Text),
             (sg::DO_NOT_USE_KEY, "Do not use anymore", ValueType::Bool),
         ] {
             self.define(

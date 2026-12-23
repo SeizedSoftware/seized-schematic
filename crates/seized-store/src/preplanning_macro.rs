@@ -25,7 +25,7 @@ pub enum SaveError {
     Failed(String),
 }
 
-/// Saves `objects` (from [`seized_core::planning::subtree`]) with `description` as the
+/// Saves `objects` (from [`seized_core::segment_tree::contents`]) with `description` as the
 /// macro at `path`; an existing file is replaced only with `overwrite`.
 pub fn save(
     path: &Path,

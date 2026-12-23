@@ -223,7 +223,7 @@ pub fn compress(
 }
 
 /// Applies `c` to the scratch copy, as the session would.
-pub(crate) fn apply_to(doc: &mut Document, c: &Change) {
+pub fn apply_to(doc: &mut Document, c: &Change) {
     match c {
         Change::Insert(o) => {
             doc.insert(o.clone());

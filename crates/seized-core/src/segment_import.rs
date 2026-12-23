@@ -394,7 +394,7 @@ pub fn apply(
             }
             Action::Delete => Ok(r
                 .project
-                .map(|id| sg::delete(&scratch, &[id]))
+                .map(|id| crate::segment_tree::delete(&scratch, &[id]))
                 .unwrap_or_default()),
             Action::None => Ok(Vec::new()),
         })();

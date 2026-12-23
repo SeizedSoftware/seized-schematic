@@ -78,7 +78,7 @@ impl Kind {
     }
 
     /// The segment property that names a template of this kind at objects.
-    fn reference_key(self) -> &'static str {
+    pub fn reference_key(self) -> &'static str {
         match self {
             Kind::Segment => SEGMENT_KEY,
             Kind::PipeClass => PIPE_CLASS_KEY,
@@ -756,22 +756,19 @@ pub fn parts_outside_class(doc: &Document) -> Vec<(&Object, String)> {
     out
 }
 
-/// Export (PRE-031): templates `ids` as a JSON document.
-pub fn export(doc: &Document, ids: &[ObjectId]) -> String {
-    let list: Vec<Template> = ids
-        .iter()
+/// The templates `ids` as exchanged (PRE-031).
+pub fn exported(doc: &Document, ids: &[ObjectId]) -> Vec<Template> {
+    ids.iter()
         .filter_map(|id| doc.get(*id))
         .filter(|o| o.class == CLASS)
         .map(|o| read(doc, o))
-        .collect();
-    serde_json::to_string_pretty(&list).expect("templates serialize")
+        .collect()
 }
 
-/// Import (PRE-031): the templates of `text` not yet in the project, segment templates
-/// after the ones they list; existing names are kept, as with pre-planning macros.
-pub fn import(doc: &Document, root: ObjectId, text: &str) -> Result<Vec<Change>, String> {
-    let list: Vec<Template> =
-        serde_json::from_str(text).map_err(|e| format!("Not a template file: {e}"))?;
+/// Import (PRE-031): the changes adding the templates of `list` not yet in the project,
+/// segment templates after the ones they list; existing names are kept, as with
+/// pre-planning macros.
+pub fn import(doc: &Document, root: ObjectId, list: Vec<Template>) -> Result<Vec<Change>, String> {
     let mut scratch = doc.clone();
     let mut out = Vec::new();
     let mut todo: Vec<Template> = list
@@ -979,9 +976,9 @@ mod tests {
         );
         // Export and import into another project round-trips.
         let ids: Vec<ObjectId> = templates(&s.doc).into_iter().map(|o| o.id).collect();
-        let text = export(&s.doc, &ids);
+        let list = exported(&s.doc, &ids);
         let (mut other, root2) = project();
-        let ch = import(&other.doc, root2, &text).unwrap();
+        let ch = import(&other.doc, root2, list).unwrap();
         other.commit("import", ch).unwrap();
         assert_eq!(templates(&other.doc).len(), 3);
     }

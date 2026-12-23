@@ -32,10 +32,35 @@ pub const PAGES_KEY: &str = "segment.pages";
 /// A planning object's macro and variant (PRE-015).
 pub const MACRO_KEY: &str = "macro";
 pub const VARIANT_KEY: &str = "macro_variant";
-/// Its placeholder values (PRE-015): per placeholder name, per variable, the value; JSON.
+
+/// Its placeholder values (PRE-015), JSON.
 pub const VALUES_KEY: &str = "segment.placeholder_values";
-/// A placeholder object left out of pre-planning (PRE-015, MAC-022~): never on the tab.
+/// A placeholder object left out of pre-planning (PRE-015).
 pub const NOT_IN_PRE_PLANNING_KEY: &str = "placeholder.not_in_pre_planning";
+
+/// The placeholder values of planning object `o` (PRE-015): per placeholder, per
+/// variable.
+pub fn placeholder_values(o: &Object) -> BTreeMap<String, BTreeMap<String, String>> {
+    serde_json::from_str(o.text(VALUES_KEY)).unwrap_or_default()
+}
+
+/// The change storing placeholder values `values` on planning object `id`.
+pub fn set_placeholder_values(
+    id: ObjectId,
+    values: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Change {
+    Change::set(
+        id,
+        VALUES_KEY,
+        Value::Text(serde_json::to_string(values).expect("values serialize")),
+    )
+}
+
+/// Whether placeholder object `o` shows on a planning object's macro tab (PRE-015): not
+/// when flagged as not considered in pre-planning.
+pub fn considered_in_pre_planning(o: &Object) -> bool {
+    !matches!(o.get(NOT_IN_PRE_PLANNING_KEY), Some(Value::Bool(true)))
+}
 
 /// The planned PLC rows of segment `seg`, in order.
 pub fn plc_rows(doc: &Document, seg: ObjectId) -> Vec<&Object> {
@@ -167,30 +192,6 @@ pub fn pages_text(doc: &Document, o: &Object, structure: &crate::page::PageStruc
         .join(", ")
 }
 
-/// The placeholder values of planning object `o` (PRE-015): per placeholder, per
-/// variable.
-pub fn placeholder_values(o: &Object) -> BTreeMap<String, BTreeMap<String, String>> {
-    serde_json::from_str(o.text(VALUES_KEY)).unwrap_or_default()
-}
-
-/// The change storing placeholder values `values` on planning object `id`.
-pub fn set_placeholder_values(
-    id: ObjectId,
-    values: &BTreeMap<String, BTreeMap<String, String>>,
-) -> Change {
-    Change::set(
-        id,
-        VALUES_KEY,
-        Value::Text(serde_json::to_string(values).expect("values serialize")),
-    )
-}
-
-/// Whether placeholder object `o` shows on a planning object's macro tab (PRE-015): not
-/// when flagged as not considered in pre-planning.
-pub fn considered_in_pre_planning(o: &Object) -> bool {
-    !matches!(o.get(NOT_IN_PRE_PLANNING_KEY), Some(Value::Bool(true)))
-}
-
 /// The parts of planning object `o`, by number and variant.
 pub fn parts(doc: &Document, o: &Object) -> Vec<(String, String)> {
     pr::references(doc, o.id)
@@ -256,8 +257,7 @@ pub fn new_from_part(
     variant: &str,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let def = sg::definition(doc, definition).ok_or("No such segment definition")?;
-    if sg::Definition::of(def, &crate::value::Lang::new("en")).basic() != sg::Basic::PlanningObject
-    {
+    if sg::Definition::of(def).basic() != sg::Basic::PlanningObject {
         return Err("Parts make planning objects".into());
     }
     let (id, change) = sg::new_segment(doc, parent, definition, designation)?;
@@ -268,10 +268,9 @@ pub fn new_from_part(
 
 /// The planning object definitions a part dropped below `parent` may become (PRE-017).
 pub fn part_definitions(doc: &Document, parent: ObjectId) -> Vec<String> {
-    let lang = crate::value::Lang::new("en");
     sg::definitions(doc)
         .into_iter()
-        .map(|d| sg::Definition::of(d, &lang))
+        .map(sg::Definition::of)
         .filter(|d| d.basic() == sg::Basic::PlanningObject)
         .map(|d| d.name)
         .filter(|n| sg::insert_problem(doc, parent, n).is_none())
@@ -693,97 +692,6 @@ pub fn match_templates(templates: &[&Object], functions: &[&Object]) -> Vec<(Obj
     out
 }
 
-/// What a pre-planning macro holds (PRE-019): segment `seg` with its whole sub-structure,
-/// its links, PLC rows, templates and part references, as copies; assignments of pages
-/// left out.
-pub fn subtree(doc: &Document, seg: ObjectId) -> Vec<Object> {
-    let mut out = Vec::new();
-    let mut todo = vec![seg];
-    while let Some(id) = todo.pop() {
-        let Some(o) = doc.get(id) else { continue };
-        let mut c = o.clone();
-        if c.class == sg::CLASS {
-            c.props.remove(PAGES_KEY, 0);
-        }
-        out.push(c);
-        todo.extend(
-            doc.children(id)
-                .filter(|x| {
-                    matches!(
-                        x.class.as_str(),
-                        sg::CLASS
-                            | sg::LINK_CLASS
-                            | PLC_CLASS
-                            | crate::function_template::CLASS
-                            | pr::CLASS
-                    )
-                })
-                .map(|x| x.id),
-        );
-    }
-    out
-}
-
-/// The changes inserting macro contents `objects` below `parent` (PRE-019): fresh ids,
-/// links inside the macro pointing at their copies; refused when it holds structure segments
-/// and `parent` is or lies below a planning object.
-pub fn insert_subtree(
-    doc: &Document,
-    parent: ObjectId,
-    objects: &[Object],
-) -> Result<Vec<Change>, String> {
-    let ids: std::collections::BTreeSet<ObjectId> = objects.iter().map(|o| o.id).collect();
-    let tops: Vec<&Object> = objects
-        .iter()
-        .filter(|o| o.parent.is_none_or(|p| !ids.contains(&p)))
-        .collect();
-    for t in &tops {
-        if t.class != sg::CLASS {
-            return Err("A pre-planning macro holds segments".into());
-        }
-        if let Some(p) = sg::insert_problem(doc, parent, t.text(sg::DEFINITION_KEY)) {
-            return Err(p);
-        }
-    }
-    let p = doc.get(parent).ok_or("No such segment")?;
-    let below_object = p.class == sg::CLASS
-        && sg::chain(doc, p)
-            .iter()
-            .any(|s| sg::basic_of(doc, s) == Some(sg::Basic::PlanningObject));
-    let has_structure = objects.iter().any(|o| {
-        o.class == sg::CLASS
-            && sg::definition(doc, o.text(sg::DEFINITION_KEY))
-                .map(|d| sg::Definition::of(d, &crate::value::Lang::new("en")).basic())
-                == Some(sg::Basic::StructureSegment)
-    });
-    if below_object && has_structure {
-        return Err(
-            "A macro with structure segments is not inserted below a planning object".into(),
-        );
-    }
-    let map: BTreeMap<ObjectId, ObjectId> =
-        objects.iter().map(|o| (o.id, ObjectId::new())).collect();
-    Ok(objects
-        .iter()
-        .map(|o| {
-            let mut c = o.clone();
-            c.id = map[&o.id];
-            c.parent = Some(
-                o.parent
-                    .and_then(|p| map.get(&p).copied())
-                    .unwrap_or(parent),
-            );
-            if c.class == sg::LINK_CLASS
-                && let Some(t) = sg::link_target(o).and_then(|t| map.get(&t))
-            {
-                c.props
-                    .insert_raw(sg::LINK_TARGET_KEY, 0, Value::Text(t.to_string()));
-            }
-            Change::Insert(c)
-        })
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,14 +800,6 @@ mod tests {
         }];
         s.commit("docs", vec![set_documents(m, &docs)]).unwrap();
         assert_eq!(documents(s.doc.get(m).unwrap()), docs);
-        let mut values = BTreeMap::new();
-        values.insert(
-            "Motor".to_string(),
-            BTreeMap::from([("P".to_string(), "11".to_string())]),
-        );
-        s.commit("values", vec![set_placeholder_values(m, &values)])
-            .unwrap();
-        assert_eq!(placeholder_values(s.doc.get(m).unwrap()), values);
     }
 
     #[test]
@@ -1065,9 +965,13 @@ mod tests {
         let (_, ch) = crate::function_template::add(&s.doc, m, &coil()).unwrap();
         s.commit("tpl", vec![ch]).unwrap();
         let other = segment(&mut s, root, Basic::StructureSegment, "C", "");
-        let objects = subtree(&s.doc, b);
-        s.commit("insert", insert_subtree(&s.doc, other, &objects).unwrap())
-            .unwrap();
+        let objects = crate::segment_tree::contents(&s.doc, &[b]);
+        let insert = |doc: &Document, below| {
+            use crate::segment_tree::{Numbers, insert};
+            insert(doc, below, &objects, Numbers::Keep, &Default::default()).map(|(_, ch)| ch)
+        };
+        let ch = insert(&s.doc, other).unwrap();
+        s.commit("insert", ch).unwrap();
         let copy = sg::children(&s.doc, other);
         assert_eq!(copy.len(), 1);
         assert_eq!(copy[0].text(sg::DESIGNATION_KEY), "B");
@@ -1075,7 +979,7 @@ mod tests {
         assert_eq!(inner[0].text(sg::DESIGNATION_KEY), "M");
         assert_eq!(templates(&s.doc, inner[0]).len(), 1);
         assert!(
-            insert_subtree(&s.doc, m, &objects).is_err(),
+            insert(&s.doc, m).is_err(),
             "structure below a planning object"
         );
     }

@@ -194,7 +194,11 @@ pub fn copy_project(
     options: &CreateOptions,
     env: &dyn Environment,
 ) -> Result<OpenProject> {
-    create_from(dir, name, &source_of(source, false)?, options, scope, env)
+    let mut from = source_of(source, false)?;
+    // PRE-006: segment properties not to be copied stay behind.
+    let left = seized_core::segments::uncopied(&from.doc);
+    seized_core::command::apply_raw(&mut from.doc, left);
+    create_from(dir, name, &from, options, scope, env)
 }
 
 /// Copies the project at `source` as a reference project `<dir>/<name>.ssch` (PDAT-041,
@@ -308,6 +312,13 @@ pub(crate) fn create_from(
                 )
             })
             .collect();
+        // What names another object by its id (a connection's ends, a function's segment)
+        // names its copy.
+        let by_text: HashMap<String, ObjectId> = ids
+            .iter()
+            .filter(|(old, new)| old != new)
+            .map(|(old, new)| (old.to_string(), *new))
+            .collect();
         let mut root = None;
         let mut changes = Vec::new();
         for o in doc.iter().filter(|o| !dropped.contains(&o.id)) {
@@ -315,12 +326,16 @@ pub(crate) fn create_from(
             if o.class == class::PROJECT && root.is_none() {
                 root = Some(id);
             }
-            changes.push(Change::Insert(Object {
+            let mut copy = Object {
                 id,
                 class: o.class.clone(),
                 parent: o.parent.and_then(|p| ids.get(&p).copied()),
                 props: o.props.clone(),
-            }));
+            };
+            if !by_text.is_empty() {
+                seized_core::object::remap_ids(&mut copy, &by_text);
+            }
+            changes.push(Change::Insert(copy));
         }
         let root = root.ok_or_else(|| {
             ProjectError::BadProjectFile(format!("{name}: the source contains no project"))
@@ -749,6 +764,54 @@ mod tests {
             "web addresses are not files"
         );
         let _ = web_link;
+    }
+
+    #[test]
+    fn a_copy_points_at_its_own_objects_and_leaves_what_is_not_copied() {
+        // A copy has fresh ids: what named an object by its id names the copy's. PRE-006:
+        // a segment property that is not to be copied goes back to its default.
+        use seized_core::segments as sg;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut p = source(tmp.path());
+        let s = &mut p.session;
+        let ch = sg::ensure_builtin(&s.doc, p.root);
+        s.commit_system("defs", ch).unwrap();
+        let name = sg::Basic::StructureSegment.builtin_name();
+        let def = sg::definition(&s.doc, &name).unwrap();
+        let mut d = sg::Definition::of(def);
+        for (key, copy) in [("measurand", false), ("number", true)] {
+            d.config.properties.push(sg::PropertyRow {
+                copy,
+                ..sg::PropertyRow::new(key)
+            });
+        }
+        let ch = sg::set_definition(&s.doc, def.id, &d);
+        s.commit("def", ch).unwrap();
+        let mut ids = Vec::new();
+        for n in ["A", "B"] {
+            let (id, ch) = sg::new_segment(&s.doc, p.root, &name, n).unwrap();
+            s.commit("seg", vec![ch]).unwrap();
+            ids.push(id);
+        }
+        let (_, link) = sg::new_link(&s.doc, ids[0], ids[1]).unwrap();
+        let text = |k: &str| Change::set(ids[1], k, Value::Text("x".into()));
+        s.commit("data", vec![link, text("measurand"), text("number")])
+            .unwrap();
+        let copy = copy_project(
+            &p.path.clone(),
+            tmp.path(),
+            "Copy",
+            CopyScope::Entire,
+            &CreateOptions::default(),
+            &env("ben"),
+        )
+        .unwrap();
+        let doc = &copy.session.doc;
+        let link = doc.of_class(sg::LINK_CLASS).next().unwrap();
+        let b = doc.get(sg::link_target(link).unwrap()).unwrap();
+        assert_eq!(b.text(sg::DESIGNATION_KEY), "B");
+        assert_ne!(b.id, ids[1]);
+        assert_eq!((b.text("measurand"), b.text("number")), ("", "x"));
     }
 
     #[test]

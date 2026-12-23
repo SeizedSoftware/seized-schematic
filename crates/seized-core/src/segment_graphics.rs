@@ -209,16 +209,7 @@ pub fn delete_superfluous(doc: &Document, rows: &[DeleteRow]) -> Vec<Change> {
         .filter(|r| r.delete)
         .map(|r| r.segment)
         .collect();
-    let mut out = segments::delete(doc, &ids);
-    let gone = crate::planning_update::with_descendants(doc, &ids);
-    for id in &gone {
-        out.extend(
-            placements_of(doc, *id)
-                .into_iter()
-                .map(|p| Change::Remove(p.id)),
-        );
-    }
-    out
+    crate::segment_tree::delete(doc, &ids)
 }
 
 /// The segments objects `ids` place (PRE-054: what a macro's placements show).

@@ -96,8 +96,8 @@ pub fn connections(dir: &Path) -> Vec<(PathBuf, Connection)> {
     out
 }
 
-/// A file name for library `name`: its characters that are not safe in file names replaced.
-fn file_stem(name: &str) -> String {
+/// A file name for `name`: its characters that are not safe in file names replaced.
+pub fn file_stem(name: &str) -> String {
     let s: String = name
         .trim()
         .chars()

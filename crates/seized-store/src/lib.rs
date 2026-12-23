@@ -40,6 +40,7 @@ pub mod referenced;
 pub mod report_template_xml;
 pub mod rights_store;
 pub mod scheme_store;
+pub mod segment_xml;
 pub mod settings_store;
 pub mod settings_xml;
 pub mod sql_server;

@@ -338,11 +338,10 @@ fn segment_rules() -> Rules {
             named(c, s::basic_of(c.doc, o)?.name())
         }),
         one("segment_definition_displayed_name", |c, o| {
-            let d = s::Definition::of(s::definition_of(c.doc, o)?, &c.display.lang);
-            text(if d.displayed.is_empty() {
-                d.name
-            } else {
-                d.displayed
+            let d = s::Definition::of(s::definition_of(c.doc, o)?);
+            text(match d.displayed.get(&c.display.lang, &c.display.source) {
+                Some(name) => name.to_string(),
+                None => d.name,
             })
         }),
         // Its place among the segments beside it.

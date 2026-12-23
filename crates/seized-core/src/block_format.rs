@@ -20,6 +20,7 @@ use crate::derived::Context;
 use crate::identifier::{Block, DEVICE_BLOCKS, PAGE_BLOCKS};
 use crate::object::Object;
 use crate::props::class;
+use crate::segment_levels::PlanningLevel;
 use crate::value::{Lang, Value};
 
 /// The block property: the format's result.
@@ -244,6 +245,8 @@ pub enum Level {
     /// The `n`th (1 to 50) 3D part placement directly below a 3D placement, in mounting
     /// list order (NEWS-018: a rail showing the part number of the terminal on it).
     SubordinatePlacement3d(u8),
+    /// Pre-planning data (PRE-006, PRE-057).
+    Planning(PlanningLevel),
 }
 
 /// The connection points a block format reaches connections through.
@@ -269,6 +272,16 @@ impl Level {
     /// The levels reachable from an object of `class`, in the order the format editor offers
     /// them.
     pub fn from_class(class: &str) -> Vec<Level> {
+        let mut out = Level::beside_planning(class);
+        out.extend(
+            PlanningLevel::from_class(class)
+                .into_iter()
+                .map(Level::Planning),
+        );
+        out
+    }
+
+    fn beside_planning(class: &str) -> Vec<Level> {
         let structure = |blocks: &[Block]| {
             blocks
                 .iter()
@@ -311,6 +324,7 @@ impl Level {
             crate::definition_point::CLASS | crate::potential::CLASS | crate::piping::CLASS => {
                 vec![Level::Page, Level::Project]
             }
+            crate::segment_graphics::CLASS => vec![Level::Page, Level::Project],
             c if c == crate::segments::CLASS => vec![Level::Project],
             class::PAGE => std::iter::once(Level::Project)
                 .chain(structure(&PAGE_BLOCKS))
@@ -328,6 +342,7 @@ impl Level {
             Level::Project => class::PROJECT,
             Level::Structure(_) => crate::identifier_db::CLASS,
             Level::Connection(_) => crate::connection::CLASS,
+            Level::Planning(l) => l.class(),
             Level::BusPort(_)
             | Level::Target(_)
             | Level::ConnectionSource
@@ -357,6 +372,17 @@ impl Level {
             Level::SubordinateDevice(n) => format!("Subordinate device {n}"),
             Level::SubordinatePlacement3d(n) => format!("Subordinate 3D part placement {n}"),
             Level::Representation(r) => format!("Representation: {}", r.label()),
+            Level::Planning(l) => l.label(),
+        }
+    }
+
+    /// The level one index lower, of the levels offered as far as an object has them.
+    pub fn previous(self) -> Option<Level> {
+        match self {
+            Level::SubordinateDevice(n) if n > 1 => Some(Level::SubordinateDevice(n - 1)),
+            Level::SubordinatePlacement3d(n) if n > 1 => Some(Level::SubordinatePlacement3d(n - 1)),
+            Level::Planning(l) => l.previous().map(Level::Planning),
+            _ => None,
         }
     }
 
@@ -365,6 +391,7 @@ impl Level {
     pub fn reach<'a>(self, ctx: &Context<'a>, o: &'a Object) -> Option<&'a Object> {
         let doc = ctx.doc;
         match self {
+            Level::Planning(l) => l.reach(doc, o),
             Level::MainFunction => {
                 if o.class != crate::function::CLASS {
                     return None;
@@ -550,6 +577,7 @@ impl From<Level> for String {
             Level::SubordinateDevice(n) => format!("subordinate_device:{n}"),
             Level::SubordinatePlacement3d(n) => format!("subordinate_placement3d:{n}"),
             Level::Representation(r) => format!("representation:{}", r.code()),
+            Level::Planning(l) => l.into(),
         }
     }
 }
@@ -566,6 +594,9 @@ impl TryFrom<String> for Level {
             "connection_target" => Ok(Level::ConnectionTarget),
             "cable" => Ok(Level::Cable),
             "superior_device" => Ok(Level::SuperiorDevice),
+            other if PlanningLevel::try_from(other).is_ok() => PlanningLevel::try_from(other)
+                .map(Level::Planning)
+                .map_err(|()| s),
             other => other
                 .strip_prefix("structure:")
                 .and_then(Block::from_key)
