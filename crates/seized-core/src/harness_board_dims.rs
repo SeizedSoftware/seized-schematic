@@ -17,7 +17,7 @@ use seized_geom::{Dim, DimKind, Point, Shape};
 use crate::command::Change;
 use crate::harness_display::{self as hdi, DisplaySet};
 use crate::harness_doc as hd;
-use crate::harness_drawing::shown_length;
+use crate::harness_drawing::{SymbolPoint, shown_length, symbol_points};
 use crate::harness_nailboard::{self as nb, Layout};
 use crate::harness_paths::{self as hpa, End};
 use crate::object::{Document, Object, ObjectId};
@@ -40,15 +40,61 @@ pub const SPIDER_LEG_KEY: &str = "harness_spider.leg_length";
 pub const SPIDER_TEXTS_KEY: &str = "harness_spider.texts";
 pub const LEG_LENGTH: f64 = 30.0;
 
-/// The dimension's geometry and value between control points `a` and `b` in `l`.
-fn measured(l: &Layout, a: ObjectId, b: ObjectId, offset: f64) -> Result<(Dim, f64), String> {
-    let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
+/// What a board dimension measures to: a control point, or a custom dimension point of a
+/// placed symbol (HPRT-043).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimEnd {
+    Control(ObjectId),
+    Symbol { object: ObjectId, point: ObjectId },
+}
+
+impl std::fmt::Display for DimEnd {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            DimEnd::Control(cp) => write!(f, "{cp}"),
+            DimEnd::Symbol { object, point } => write!(f, "{object}/{point}"),
+        }
+    }
+}
+
+impl DimEnd {
+    fn parse(text: &str) -> Option<DimEnd> {
+        match text.split_once('/') {
+            Some((o, p)) => Some(DimEnd::Symbol {
+                object: ObjectId::parse(o)?,
+                point: ObjectId::parse(p)?,
+            }),
+            None => ObjectId::parse(text).map(DimEnd::Control),
+        }
+    }
+
+    /// Its node, how far beyond it it counts, and where it is.
+    fn on(self, l: &Layout, points: &[SymbolPoint]) -> Option<(usize, f64, Point)> {
+        match self {
+            DimEnd::Control(cp) => l.node_of(cp).map(|n| (n, 0.0, l.point(n))),
+            DimEnd::Symbol { object, point } => points
+                .iter()
+                .find(|p| p.object == object && p.point == point)
+                .map(|p| (p.node, p.length, p.at)),
+        }
+    }
+}
+
+/// The dimension's geometry and value between `a` and `b` in `l`.
+fn measured(
+    l: &Layout,
+    points: &[SymbolPoint],
+    a: DimEnd,
+    b: DimEnd,
+    offset: f64,
+) -> Result<(Dim, f64), String> {
+    let (Some((na, la, pa)), Some((nb_, lb, pb))) = (a.on(l, points), b.on(l, points)) else {
         return Err("The control points are not on this board".into());
     };
-    let (len, _) = l
+    let (way, _) = l
         .way(na, nb_)
         .ok_or("The control points lie in different parts")?;
-    let (pa, pb) = (l.point(na), l.point(nb_));
+    let len = way + la + lb;
     Ok((
         Dim {
             kind: DimKind::Aligned,
@@ -65,12 +111,12 @@ fn measured(l: &Layout, a: ObjectId, b: ObjectId, offset: f64) -> Result<(Dim, f
 
 /// Inner (HDOC-032: neighbouring control points, the value inside the bundle) or outer
 /// dimension (two points of one part, set off by `offset`) of nailboard `board` between
-/// control points `a` and `b`.
+/// `a` and `b`.
 pub fn dimension(
     doc: &Document,
     board: &Object,
-    a: ObjectId,
-    b: ObjectId,
+    a: DimEnd,
+    b: DimEnd,
     inner: bool,
     offset: f64,
     settings: &crate::settings::Settings,
@@ -82,19 +128,22 @@ pub fn dimension(
     let l = nb::layout(doc, board);
     let set = hdi::active(doc, board);
     if inner {
-        let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
-            return Err("The control points are not on this board".into());
+        let node = |e: DimEnd| match e {
+            DimEnd::Control(cp) => l.node_of(cp),
+            DimEnd::Symbol { .. } => None,
         };
+        let (na, nb_) = (node(a), node(b));
         if !l
             .segments
             .iter()
-            .any(|s| (s.a == na && s.b == nb_) || (s.a == nb_ && s.b == na))
+            .map(|s| [Some(s.a), Some(s.b)])
+            .any(|s| s == [na, nb_] || s == [nb_, na])
         {
             return Err("An inner dimension needs neighbouring control points".into());
         }
     }
     let offset = if inner { 0.0 } else { offset };
-    let (dim, len) = measured(&l, a, b, offset)?;
+    let (dim, len) = measured(&l, &symbol_points(doc, board, &l), a, b, offset)?;
     let (_, c) = crate::dimension::new_dimension(page, dim, settings);
     let Change::Insert(mut o) = c else {
         unreachable!()
@@ -125,20 +174,22 @@ pub fn dimension(
 /// left the board stays as it was.
 pub fn refresh_dimensions(
     doc: &Document,
+    board: &Object,
     page: ObjectId,
     l: &Layout,
     set: &DisplaySet,
 ) -> Vec<Change> {
+    let points = symbol_points(doc, board, l);
     let mut out = Vec::new();
     for e in crate::graphics::elements(doc, page) {
         let (Some(a), Some(b)) = (
-            ObjectId::parse(e.text(DIM_A_KEY)),
-            ObjectId::parse(e.text(DIM_B_KEY)),
+            DimEnd::parse(e.text(DIM_A_KEY)),
+            DimEnd::parse(e.text(DIM_B_KEY)),
         ) else {
             continue;
         };
         let offset = e.get(DIM_OFFSET_KEY).and_then(Value::as_dec).unwrap_or(0.0);
-        let Ok((dim, len)) = measured(l, a, b, offset) else {
+        let Ok((dim, len)) = measured(l, &points, a, b, offset) else {
             continue;
         };
         out.push(crate::graphics::set_shape(e.id, Shape::Dimension(dim)));
@@ -446,17 +497,52 @@ mod tests {
             .unwrap()
     }
 
+    fn cp(id: ObjectId) -> DimEnd {
+        DimEnd::Control(id)
+    }
+
     #[test]
     fn two_control_points_joined_by_two_paths_show_the_shorter() {
         // T10.66 AC: two control points joined by two paths show the shorter length.
         let (mut doc, n, page, [p, q, round], _) = board();
-        let cs = dimension(&doc, doc.get(n).unwrap(), p, q, false, 15.0, &settings()).unwrap();
+        let cs = dimension(
+            &doc,
+            doc.get(n).unwrap(),
+            cp(p),
+            cp(q),
+            false,
+            15.0,
+            &settings(),
+        )
+        .unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(value(&doc, page), "300");
-        assert!(dimension(&doc, doc.get(n).unwrap(), p, p, false, 15.0, &settings()).is_err());
+        assert!(
+            dimension(
+                &doc,
+                doc.get(n).unwrap(),
+                cp(p),
+                cp(p),
+                false,
+                15.0,
+                &settings()
+            )
+            .is_err()
+        );
         // An inner dimension needs neighbours; P and the detour's corner are, P and nothing
         // else on the far side is not.
-        assert!(dimension(&doc, doc.get(n).unwrap(), p, round, true, 0.0, &settings()).is_ok());
+        assert!(
+            dimension(
+                &doc,
+                doc.get(n).unwrap(),
+                cp(p),
+                cp(round),
+                true,
+                0.0,
+                &settings()
+            )
+            .is_ok()
+        );
         // Update keeps the board dimension and measures it again.
         update(&mut doc, n);
         assert_eq!(value(&doc, page), "300");

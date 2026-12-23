@@ -85,7 +85,7 @@ impl AppState {
 
     /// Asks where to save a file named after `name`, whose characters may not all be allowed
     /// in file names.
-    fn model_target(&self, name: &str, kind: FileKind, ext: &str) -> Option<PathBuf> {
+    pub(crate) fn model_target(&self, name: &str, kind: FileKind, ext: &str) -> Option<PathBuf> {
         let name: String = name
             .chars()
             .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
