@@ -49,12 +49,17 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 
 * {cmd:insert.locked_area} hält eine Fläche frei.
 * Das Programm weigert sich, Artikel übereinander zu platzieren. Sie können eine solche Lage für einzelne Artikel annehmen.
+* Eine Schiene ist jede Linie, jeder Linienzug, jedes Polygon, Rechteck oder jeder Spline, den Sie gezeichnet haben. Artikel stehen darauf nebeneinander und drehen sich mit.
+* Ein Artikel wird mit seinem [Makro](glossary.md#macro) gezeichnet, wenn er eines hat, sonst als Rechteck. **Einstellungen…** im Navigator öffnet die **Einstellungen Schaltschrankaufbau**: den **Drehwinkel**, den Griff und woher Größe und Aussehen kommen.
 * **Artikelabmessungen aktualisieren** übernimmt geänderte Größen aus der Artikeldatenbank.
+* **Hauptelemente aktualisieren** gibt den Hauptfunktionen die Artikel der gewählten Platzierungen, für Platten, die vor dem Schaltplan gezeichnet wurden.
+
+Der Navigator zeigt einen **Baum** oder eine **Liste**. Ein Haken bedeutet, dass ein Artikel platziert ist. Der Baum ist **Kennzeichenbasiert** oder, mit einer Ebene für die Makros der Artikel, **Makrobasiert**. Halten Sie Strg oder Umschalt, um mehrere Zeilen zu wählen. Ein Doppelklick führt zum Artikel auf seiner Seite. Ein Rechtsklick auf einen Spaltentitel wählt die Spalten der Liste. **Artikelvorschau** zeigt den zuletzt gewählten Artikel.
 
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen
 
-Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. **Fensterlegenden erzeugen** im [Navigator](glossary.md#navigator) setzt sie neben die Platte; die Auswertungsart für Schaltschranklegenden auf eine eigene Seite. **Legendenposition bearbeiten…** ändert Reihenfolge und Nummern.
+Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen

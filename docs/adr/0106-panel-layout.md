@@ -1,6 +1,6 @@
 # ADR-0106: 2D panel layout
 
-**Status:** accepted (2026-11-18) · **Spec:** GED-072…086, PDAT-025, PDAT-026 (T7.1–T7.4) · **Builds on:**
+**Status:** accepted (2026-11-18), changed by ADR-0256 (graphics, rotation, rails, legends) · **Spec:** GED-072…086, PDAT-025, PDAT-026 (T7.1–T7.4) · **Builds on:**
 ADR-0019 (property arrangements), ADR-0023 (devices by DT), ADR-0065 (part references), ADR-0068 (bill of materials)
 
 ## Context
