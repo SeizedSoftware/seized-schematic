@@ -126,16 +126,7 @@ pub fn new(parent: ObjectId, kind: Kind, name: &str, frame: &Rigid) -> Object {
     if !name.is_empty() {
         o.props.insert_raw(NAME_KEY, 0, Value::Text(name.into()));
     }
-    for c in p3::set_placement(o.id, frame) {
-        if let Change::SetProp {
-            key,
-            value: Some(v),
-            ..
-        } = c
-        {
-            o.props.insert_raw(&key, 0, v);
-        }
-    }
+    p3::put(&mut o, frame);
     o
 }
 

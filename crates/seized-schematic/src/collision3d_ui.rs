@@ -74,9 +74,6 @@ impl AppState {
     }
 }
 
-/// The colour of colliding items (P3D-037).
-pub const COLLISION_COLOR: [f32; 4] = [0.9, 0.1, 0.1, 1.0];
-
 #[cfg(test)]
 mod tests {
     use seized_core::mechanics3d::LengthKind;
@@ -107,7 +104,7 @@ mod tests {
                 .scene
                 .models
                 .iter()
-                .filter(|m| m.color == super::COLLISION_COLOR)
+                .filter(|m| m.color == crate::viewport3d::parse_color("#e61a1a"))
                 .count(),
             1
         );

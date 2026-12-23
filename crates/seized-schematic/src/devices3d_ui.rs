@@ -3,6 +3,8 @@
 //! selected ones one after another onto a mounting surface, the layout space navigator's
 //! Hide, Show and Delete, and busbar systems.
 
+use std::collections::HashMap;
+
 use seized_core::arrange3d::Arrangement;
 use seized_core::devices3d::{self as d3, Busbars, ToPlace};
 use seized_core::logic3d::{self as lg, Kind};
@@ -10,6 +12,7 @@ use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 
 use crate::filter_ui::NavList;
+use crate::macro3d_ui::DeviceBody;
 use crate::state::AppState;
 
 /// The 3D mounting layout navigator's inputs.
@@ -68,6 +71,24 @@ pub fn devices(
         .collect()
 }
 
+/// Device `function` as it is placed: by its body of `bodies`, else a cuboid.
+pub(crate) fn to_place(
+    doc: &Document,
+    function: ObjectId,
+    bodies: &HashMap<ObjectId, DeviceBody>,
+    fallback: (f64, f64, f64),
+) -> ToPlace {
+    let body = bodies.get(&function);
+    ToPlace {
+        function,
+        size: body
+            .map(|b| b.size)
+            .or_else(|| d3::part_dimensions(doc, function))
+            .unwrap_or(fallback),
+        body: body.map(|b| b.body.clone()),
+    }
+}
+
 /// The mounting surfaces of layout space `space`, labelled by item and surface.
 pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
     let mut out = Vec::new();
@@ -103,9 +124,17 @@ impl AppState {
             .collect()
     }
 
+    /// New device (P3D-006): the device just generated with `functions` is placed with the
+    /// next click in the 3D view.
+    pub(crate) fn place_generated_3d(&mut self, functions: &[ObjectId]) -> Result<(), String> {
+        self.place_ui.chosen = self.devices_of(functions);
+        self.start_tool3d(crate::tools3d_ui::Command::Devices)
+    }
+
     /// Place (P3D-006): devices `functions` onto mounting surface `surface` as `a` arranges
-    /// them, the first one's handle at `at`, each a cuboid of its part's dimensions or of
-    /// `fallback`, the Dimensions dialog's values (P3D-018).
+    /// them, the first one's handle at `at`, each as its part's 3D macro draws it, else a
+    /// cuboid of its part's dimensions or of `fallback`, the Dimensions dialog's values
+    /// (P3D-018).
     pub fn place_devices_3d(
         &mut self,
         surface: ObjectId,
@@ -114,16 +143,17 @@ impl AppState {
         a: &Arrangement,
         fallback: (f64, f64, f64),
     ) -> Result<Vec<ObjectId>, String> {
+        let bodies = self.device_bodies(functions);
+        for b in bodies.values() {
+            self.store_body(b)?;
+        }
         self.place_built("Place devices", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
             let devices: Vec<ToPlace> = functions
                 .iter()
-                .map(|f| ToPlace {
-                    function: *f,
-                    size: d3::part_dimensions(doc, *f).unwrap_or(fallback),
-                })
+                .map(|f| to_place(doc, *f, &bodies, fallback))
                 .collect();
             let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
             let frames = seized_core::arrange3d::row(&sizes, at, a);
@@ -193,6 +223,108 @@ impl AppState {
     }
 }
 
+/// The part placement (3D) tab's settings (P3D-045) below its device tag and definition; they
+/// are rows of the dialog's property table.
+pub fn placement_tab(
+    state: &AppState,
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+    d: &mut crate::component_ui::ComponentDialog,
+) {
+    use crate::terminal_ui::{checkbox, get, role, set, text};
+    use eframe::egui;
+    use seized_core::drilling as dr;
+    use seized_core::function_definitions::ReportRole;
+    let Some((doc, o)) = state
+        .session()
+        .and_then(|s| Some((&s.doc, s.doc.get(d.id)?)))
+    else {
+        return;
+    };
+    egui::Grid::new("placement3d_settings")
+        .num_columns(2)
+        .show(ui, |ui| {
+            if matches!(role(d), Some(ReportRole::Terminal | ReportRole::Pin)) {
+                text(
+                    ui,
+                    i,
+                    d,
+                    seized_core::terminal::DESIGNATION_KEY,
+                    "Designation",
+                );
+                ui.end_row();
+            }
+            text(ui, i, d, p3::NAME_KEY, "Item");
+            ui.end_row();
+            text(
+                ui,
+                i,
+                d,
+                seized_core::collision3d::LEGEND_KEY,
+                "Legend item",
+            );
+            ui.end_row();
+            let l = ui.label(i.tr("Used drilling pattern"));
+            let used = get(d, dr::USED_PATTERN_KEY);
+            let all = i.tr("Those of the part");
+            egui::ComboBox::from_id_salt("used_drilling_pattern")
+                .selected_text(if used.is_empty() { all } else { used.as_str() })
+                .show_ui(ui, |ui| {
+                    let mut pick = |name: &str, shown: &str| {
+                        if ui.selectable_label(used == name, shown).clicked() {
+                            set(d, dr::USED_PATTERN_KEY, name.to_string());
+                        }
+                    };
+                    pick("", all);
+                    let mut names: Vec<&str> = doc
+                        .of_class(dr::PATTERN_CLASS)
+                        .map(|p| p.text(dr::NAME_KEY))
+                        .collect();
+                    names.sort_unstable();
+                    for n in names {
+                        pick(n, n);
+                    }
+                })
+                .response
+                .labelled_by(l.id);
+            ui.end_row();
+        });
+    checkbox(
+        ui,
+        i,
+        d,
+        seized_core::mounting_list::OUTPUT_KEY,
+        "Output in mounting list",
+        false,
+    );
+    checkbox(
+        ui,
+        i,
+        d,
+        seized_core::machining::REQUIRES_HOLES_KEY,
+        "Item requires holes in mounting surface",
+        true,
+    );
+    checkbox(
+        ui,
+        i,
+        d,
+        p3::ATTACHED_KEY,
+        "Immovably attached to superior item",
+        p3::attached(o),
+    );
+}
+
+/// The keys [`placement_tab`] edits: the dialog holds them whatever its table shows.
+pub const PLACEMENT_TAB_KEYS: [&str; 6] = [
+    p3::NAME_KEY,
+    seized_core::collision3d::LEGEND_KEY,
+    seized_core::drilling::USED_PATTERN_KEY,
+    seized_core::mounting_list::OUTPUT_KEY,
+    seized_core::machining::REQUIRES_HOLES_KEY,
+    p3::ATTACHED_KEY,
+];
+
 /// The 3D mounting layout navigator (P3D-006): the project's devices, placed ones marked;
 /// ticked ones are placed onto the chosen surface of the open layout space.
 pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
@@ -216,7 +348,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     });
     let mut p = std::mem::take(&mut state.place_ui);
     p.chosen.retain(|id| list.iter().any(|(f, _, _)| f == id));
-    let mut place = false;
+    let (mut place, mut new) = (false, false);
     // MFG-034: devices and connections from lists, for placing here afterwards.
     let mut import = None;
     ui.horizontal(|ui| {
@@ -252,15 +384,18 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     })
     .response
     .on_hover_text(i.tr("Width, height and depth of devices whose part has none"));
-    if ui
-        .add_enabled(
-            edit && !p.chosen.is_empty(),
-            egui::Button::new(i.tr("Place devices")),
-        )
-        .clicked()
-    {
-        place = true;
-    }
+    ui.horizontal_wrapped(|ui| {
+        place = ui
+            .add_enabled(
+                edit && !p.chosen.is_empty(),
+                egui::Button::new(i.tr("Place devices")),
+            )
+            .clicked();
+        new = ui
+            .add_enabled(edit, egui::Button::new(i.tr("New device…")))
+            .on_hover_text(i.tr("Choose a part and place its device with the next click"))
+            .clicked();
+    });
     ui.separator();
     egui::ScrollArea::vertical()
         .max_height(300.0)
@@ -297,6 +432,19 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     state.place_ui = p;
     if place && let Err(e) = state.start_tool3d(crate::tools3d_ui::Command::Devices) {
         state.status = e;
+    }
+    if new {
+        match state.new_device_dialog(Vec::new()) {
+            Ok(d) => {
+                state.dialog = Some(crate::state::Dialog::NewDevice(Box::new(
+                    crate::device_insert_ui::NewDevice {
+                        place_3d: true,
+                        ..d
+                    },
+                )));
+            }
+            Err(e) => state.status = e,
+        }
     }
     if let Some(kind) = import {
         state.open_list_import(kind);
