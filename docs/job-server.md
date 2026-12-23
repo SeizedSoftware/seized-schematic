@@ -28,6 +28,7 @@ process list.
 | `--addr HOST:PORT` | server | Where the server listens (`127.0.0.1:8650` for `serve`, `127.0.0.1:8686` for `job-server`) |
 | `--cleanup-days N` | server | Days finished jobs, their logs and result folders are kept: 1 to 99, anything else 30 |
 | `--results DIR` | server | A folder job results lie below; may be given more than once. Downloads are offered and old results removed only there. The joint process adds `--success` and `--failed` itself |
+| `--callback URL` | server | An address finished jobs' callbacks may go to, as `https://HOST[:PORT]`; may be given more than once. None are sent elsewhere |
 | `--public-alias URL` | job-server | The address users reach the server at (shown at start); behind a reverse proxy, the proxy's |
 | `--private-alias URL` | job-server | The address the joint worker connects to; else the server's own |
 | `--server URL` | worker | The job server (its private alias) |
@@ -68,7 +69,9 @@ process list.
 * `config.write_json(trigger.json)` writes the request's JSON into the Map parameter that the model variable
   `config_model.job_json_parameter` names, on the model's top-level component (or the component and parameter
   given).
-* A callback receives the finished job's status as a POST.
+* A callback receives the finished job's status as a POST. Its address must be one the server was started with
+  (`--callback https://erp.example.com`: scheme, host and port, any path below); a request naming another is refused
+  with 403. Redirects are not followed.
 
 The web service trigger in a definition:
 
@@ -100,7 +103,8 @@ be public, and keep the server behind the reverse proxy.
 * A worker that falls silent loses its running jobs: they are queued again and start from their first step.
 * A definition can have its own status page: `<custom><statusPage value="pages/status.html"/></custom>` before the
   actions, relative to the repository folder. In it, `{{id}}`, `{{name}}`, `{{state}}`, `{{message}}`,
-  `{{downloads}}` and `{{result}}` are replaced.
+  `{{downloads}}` and `{{result}}` are replaced. Its scripts run apart from the server's own pages (a sandbox): they
+  cannot fetch from the server or keep anything in the browser, so reload the page for a new state.
 * A worker submits a job for each file arriving in the incoming folder of a definition with a file trigger.
 * `--repository DIR` on a worker is the base of the definitions' relative folders, models and status pages; with a
   share, every worker resolves the same paths.
@@ -120,6 +124,13 @@ role is refused. The server offers downloads from, and cleans up, only folders b
 name with `--results` every folder the definitions file into (their `outputFolder` and `failedFolder` too). Name
 folders that hold nothing but results, never one that contains the data directory. A job filed elsewhere runs as
 before, but its files are not offered, its folder stays, and the server's log says so.
+
+A request names the address its callback goes to, and a definition with a web service trigger takes requests from
+anyone. So the server sends callbacks only to the addresses named with `--callback`
+([ADR-0294](adr/0294-job-callbacks.md)); without the option, to none.
+
+A token with an end creates only tokens that end no later, so nobody extends their own access with it. To renew one,
+create the new token with a token that lasts longer.
 
 The server's URLs fall into three groups:
 
