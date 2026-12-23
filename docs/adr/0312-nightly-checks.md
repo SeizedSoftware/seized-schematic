@@ -11,8 +11,7 @@ an audit of the dependencies ran nowhere.
 ## Decision
 
 * **A nightly workflow** (`nightly.yml`) tests Windows and macOS when `main` has changed since the last night, through
-  the same `ci.yml` as everything else. Not before each merge: a Windows run takes about an hour, and parallel work
-  merges several times a day.
+  the same `ci.yml` as everything else. Since the amendment below this is the second look, not the first.
 * **A failing job opens an issue** assigned to the author of the commit, and its next good run closes it.
 * **Hosted runners only.** The repository is public, so anybody's pull request could run code on a machine of ours: a
   fork can name a self-hosted runner in its own copy of a workflow.
@@ -31,7 +30,23 @@ Nobody had run the ignored measurements since they were written: one looked for 
 project of 500 pages did not finish in five minutes. Every search for a page's children or for objects of a class
 passed over the whole project. `Document` now files objects by class and parent, and 500 pages open in half a second.
 
+## Amended 2026-12-23: Windows and macOS before the merge
+
+On the public repository a run takes about 20 minutes on Windows and 30 on macOS, so waiting a night is no longer
+needed. macOS machines are the bottleneck: in the first five hours about half of the macOS jobs were cancelled by
+GitHub after 15 minutes in the queue ("The job was not acquired by Runner"), with fewer than the plan's five running at
+the time. The shortage is GitHub's, so the workflows ask less often and ask again.
+
+* **All three systems** run on a pull request that is ready for review and on every push to `main`. A draft runs Linux
+  only.
+* **On `main`** Linux and Windows test every commit. One macOS job runs at a time and only the newest commit waits
+  behind it: the tip is always tested in the end, a commit between two merges may not be.
+* **`retry.yml`** asks again for a job that got no machine, up to ten attempts, as long as its commit is still the tip of
+  its branch. It never repeats a job that ran: a failing test stays failed.
+* **Only `main` saves a build cache**; the branches read it.
+* Not Intel machines (`macos-15-intel`): the packages are built for Apple silicon.
+
 ## Consequences
 
-* A Windows failure shows the morning after the merge, not before it. `gh workflow run CI --ref <branch>` asks earlier.
+* A draft shows Linux failures only. `gh workflow run CI --ref <branch>` asks for the other systems earlier.
 * New readers of outside files need a line in a fuzz target; nothing checks that.
