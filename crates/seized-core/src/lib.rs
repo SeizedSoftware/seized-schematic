@@ -43,6 +43,7 @@ pub mod compare;
 pub mod compat;
 pub mod component;
 pub mod compress;
+mod compress_rules;
 pub mod computed;
 pub mod config_action;
 pub mod config_analysis;

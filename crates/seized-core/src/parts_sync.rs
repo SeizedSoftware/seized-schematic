@@ -259,6 +259,37 @@ pub fn reorganize(project: &Document) -> Vec<Change> {
     out
 }
 
+/// The stored parts no device uses: those whose number nothing references, and the unused
+/// variants of parts still used otherwise (PRJ-041). Copies stored twice count as unused.
+pub fn unused(project: &Document) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    let gone: std::collections::BTreeSet<ObjectId> = reorganize(project)
+        .iter()
+        .filter_map(|c| match c {
+            Change::Remove(id) => Some(*id),
+            _ => None,
+        })
+        .collect();
+    let numbers: std::collections::BTreeSet<&str> = project
+        .of_class(pr::CLASS)
+        .map(|r| r.text(pr::NUMBER_KEY))
+        .collect();
+    stored(project)
+        .into_iter()
+        .filter(|p| gone.contains(&p.id))
+        .map(|p| (p.id, numbers.contains(Part(p).number())))
+        .fold(
+            Default::default(),
+            |(mut parts, mut variants), (id, used)| {
+                if used {
+                    variants.push(id);
+                } else {
+                    parts.push(id);
+                }
+                (parts, variants)
+            },
+        )
+}
+
 /// The scheme group of Delete stored part properties (FUN-047): each scheme names the
 /// properties it deletes as keys (value `true`).
 pub const DELETE_SCHEME_GROUP: &str = "parts.delete_stored_properties";

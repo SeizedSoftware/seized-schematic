@@ -120,7 +120,7 @@ pub fn is_local(o: &Object) -> bool {
 
 /// The part pattern points of placement `item`: through its first part reference to the
 /// stored part's pattern (P3D-035).
-fn part_points(doc: &Document, item: ObjectId) -> Vec<&Object> {
+pub(crate) fn part_points(doc: &Document, item: ObjectId) -> Vec<&Object> {
     let Some(r) = crate::part_reference::references(doc, item)
         .into_iter()
         .next()
