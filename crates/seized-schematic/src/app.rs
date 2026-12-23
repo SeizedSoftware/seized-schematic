@@ -5855,6 +5855,25 @@ mod ui_tests {
         h.key_press(egui::Key::Escape);
         h.run();
 
+        // A copied drawing holds no text, yet takes the system clipboard over: Ctrl+V pastes
+        // it and not what the other program copied before.
+        let s = &mut h.state_mut().state;
+        s.element_selection.ids = [ids[1]].into_iter().collect();
+        s.copy_elements(false).unwrap();
+        let own = system.text.borrow().clone().unwrap();
+        assert!(!own.is_empty() && own != "Motor\nM1", "{own}");
+        h.run();
+        h.event(egui::Event::Paste(own));
+        h.run();
+        let tool = &h.state().state.tools.active;
+        assert!(matches!(tool, crate::tools::Tool::Place { .. }), "{tool:?}");
+        h.key_press(egui::Key::Escape);
+        h.run();
+        // So do copied pages.
+        h.state_mut().state.copy_pages(false).unwrap();
+        let names = system.text.borrow().clone().unwrap();
+        assert!(names.ends_with('1') || names.ends_with('2'), "{names}");
+
         // The page list's cells, with their headers in HTML only.
         let s = &mut h.state_mut().state;
         s.canvas.has_keys = false;

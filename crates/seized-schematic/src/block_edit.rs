@@ -237,7 +237,7 @@ pub fn dialog_ui(
         ui.colored_label(ui.visuals().warn_fg_color, m);
     }
     ui.separator();
-    ui.button(i.tr("Close")).clicked()
+    ui.button(i.tr("Close")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
 #[cfg(test)]

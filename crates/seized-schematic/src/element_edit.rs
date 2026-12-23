@@ -1015,19 +1015,6 @@ impl AppState {
             return Err("no elements are selected".into());
         }
         let n = elements.len();
-        let texts: Vec<String> = elements
-            .iter()
-            .filter(|o| o.class == seized_core::props::class::TEXT)
-            .map(|o| seized_core::text::content_of(o, &self.lang))
-            .filter(|t| !t.is_empty())
-            .collect();
-        if !texts.is_empty() {
-            let text = texts.join("\n");
-            if let Err(e) = self.system_clipboard.set_text(&text) {
-                self.report_error(format!("The system clipboard refused the text: {e}"));
-            }
-            self.copied_text = Some(text);
-        }
         // The groups go along, so cut and paste keep them (ADR-0011); the DTs as displayed
         // here, so pasted components keep them (ADR-0022).
         let (objects, dts) = self.copy_set(&elements);

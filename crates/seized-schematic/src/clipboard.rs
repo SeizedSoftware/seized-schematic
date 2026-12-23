@@ -230,6 +230,26 @@ impl AppState {
             let only = elements.objects.iter().map(|o| o.id).collect();
             self.preview_png(p, Some(&only)).ok()
         });
+        // The texts, else the DTs, for other programs.
+        let lines = |f: &dyn Fn(&Object) -> String| -> Vec<String> {
+            let all = elements.objects.iter().map(f);
+            all.filter(|t| !t.is_empty()).collect()
+        };
+        let mut text = lines(&|o| {
+            if o.class == seized_core::props::class::TEXT {
+                seized_core::text::content_of(o, &self.lang)
+            } else {
+                String::new()
+            }
+        });
+        if text.is_empty() {
+            text = lines(&|o| {
+                o.text(seized_core::identifier::Block::Device.key())
+                    .to_string()
+            });
+            text.dedup();
+        }
+        self.own_system_clipboard(text.join("\n"));
         let clip = Clip::new(description, elements, self.env.now(), preview);
         self.clipboards.put(several, clip);
     }
@@ -245,8 +265,29 @@ impl AppState {
         let preview = first
             .filter(|_| several)
             .and_then(|p| self.preview_png(p, None).ok());
+        let names: Vec<String> = pages
+            .copies
+            .iter()
+            .map(|c| c.page().full_name(&pages.structure))
+            .collect();
+        self.own_system_clipboard(names.join("\n"));
         let clip = Clip::new(description, pages, self.env.now(), preview);
         self.page_clipboards.put(several, clip);
+    }
+
+    /// Puts `text` on the system clipboard for what was just copied, whatever it is: Ctrl+V
+    /// only reaches the program while the system clipboard holds something, and text another
+    /// program put there before would be pasted instead of the copy.
+    fn own_system_clipboard(&mut self, text: String) {
+        let text = if text.is_empty() {
+            "Seized Schematic".to_string()
+        } else {
+            text
+        };
+        if let Err(e) = self.system_clipboard.set_text(&text) {
+            self.report_error(format!("The system clipboard refused the text: {e}"));
+        }
+        self.copied_text = Some(text);
     }
 
     /// Copies the selected rows of the page list (GED-024): an HTML table with the column

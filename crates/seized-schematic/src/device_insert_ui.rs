@@ -274,6 +274,24 @@ impl AppState {
     /// The part's device generated and its functions placed one by one (FUN-027), also where
     /// the part has a macro (FUN-029, "Individual functions").
     pub fn insert_device_functions(&mut self, number: &str, variant: &str) -> Result<(), String> {
+        // Without a symbol for the main function there is nothing to place, so nothing is
+        // generated either.
+        let main = {
+            let db = self.parts_database()?;
+            let doc = &db.session.doc;
+            parts::find(doc, number, variant).and_then(|p| {
+                device_insert::main_template(&seized_core::function_template::templates(doc, p.id))
+                    .map(|t| {
+                        t.text(seized_core::function_template::DEFINITION_KEY)
+                            .to_string()
+                    })
+            })
+        };
+        if let Some(main) = main
+            && self.symbol_for_definition(&main).is_none()
+        {
+            return Err(self.no_symbol(&main));
+        }
         let functions = self.generate_device(number, variant, &[], true)?;
         let main = functions[0];
         self.place_device_functions(functions)?;
@@ -312,19 +330,25 @@ impl AppState {
         })
     }
 
+    /// The message that nothing in the project draws `definition`.
+    fn no_symbol(&self, definition: &str) -> String {
+        let name = seized_core::function_definitions::library()
+            .get(definition)
+            .map_or(definition, |d| d.name());
+        format!(
+            "{}: {}",
+            self.i18n
+                .tr("No symbol of the project's libraries shows this function"),
+            self.i18n.tr(name)
+        )
+    }
+
     /// Starts placing `functions` with the symbol of the first.
     pub fn place_device_functions(&mut self, functions: Vec<ObjectId>) -> Result<(), String> {
         let first = *functions.first().ok_or("The device has no functions")?;
         let (library, number) = self.symbol_for_function(first).ok_or_else(|| {
-            format!(
-                "No symbol of the project's libraries shows {}",
-                self.session()
-                    .and_then(|s| s.doc.get(first))
-                    .map(|o| seized_core::function::Function(o)
-                        .definition_key()
-                        .to_string())
-                    .unwrap_or_default()
-            )
+            let f = self.session().and_then(|s| s.doc.get(first));
+            self.no_symbol(f.map_or("", |o| seized_core::function::Function(o).definition_key()))
         })?;
         let symbol = self
             .session()
@@ -797,5 +821,29 @@ pub(crate) mod tests {
             .count();
         assert_eq!(placed, 3);
         assert_eq!(functions.len() - placed, 2, "the rest stay unplaced");
+    }
+
+    #[test]
+    fn a_device_nothing_draws_is_refused_before_it_is_generated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = contactor(tmp.path());
+        let pump = seized_core::function_definitions::library()
+            .definitions
+            .iter()
+            .find(|d| d.main && d.key.contains("/pump/") && !d.deprecated)
+            .unwrap();
+        let db = s.parts.as_mut().unwrap();
+        let (p, c) = parts::new_part(&db.session.doc, db.root, "GP", "").unwrap();
+        db.session.commit("p", vec![c]).unwrap();
+        let (_, c) = ft::add(&db.session.doc, p, &pump.key).unwrap();
+        db.session.commit("t", vec![c]).unwrap();
+        let functions = |s: &AppState| {
+            let doc = &s.session().unwrap().doc;
+            doc.of_class(seized_core::function::CLASS).count()
+        };
+        let before = functions(&s);
+        let e = s.insert_device("GP", "").unwrap_err();
+        assert!(e.ends_with(pump.name()), "{e}");
+        assert_eq!(functions(&s), before);
     }
 }

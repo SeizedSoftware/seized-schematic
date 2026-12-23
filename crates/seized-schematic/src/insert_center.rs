@@ -850,7 +850,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             }
             ui.separator();
         }
-        Some(Folder::Devices) => devices_folder(state, ui, &i),
+        // The list takes the whole height; devices have no tiles.
+        Some(Folder::Devices) => {
+            devices_folder(state, ui, &i);
+            return;
+        }
         Some(Folder::Favorites) => {
             // DEV-015: favorites go to and come from other workstations as XML.
             ui.horizontal(|ui| {
@@ -927,7 +931,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     }
     let table_height = (ui.available_height() * 0.35).clamp(80.0, 260.0);
     ui.allocate_ui(
-        egui::vec2(ui.available_width(), ui.available_height() - table_height),
+        // Below a list longer than the panel nothing is left.
+        egui::vec2(
+            ui.available_width(),
+            (ui.available_height() - table_height).max(0.0),
+        ),
         |ui| {
             tile_grid(state, ui, &tiles);
         },
@@ -1412,8 +1420,8 @@ fn tile_ui(
 }
 
 /// The Devices folder (FUN-027): the parts of the parts database with function templates, or
-/// with a schematic macro when macros are considered, accessories left out, the parts pre-filter and Find applied; double-click inserts the
-/// part's device.
+/// with a schematic macro when macros are considered, accessories left out, the parts
+/// pre-filter and Find applied; double-click inserts the part's device.
 fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     if state.parts_database().is_err() {
         ui.weak(i.tr("Choose a parts database first (Parts database…)"));
@@ -1470,9 +1478,13 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         ui.weak(i.tr("No part with function templates"));
     }
     let mut chosen = None;
-    device_preview(state, ui, i);
+    // The preview keeps its height, chosen or not: a list moving at the first click would put
+    // another device under the second click of a double-click.
+    let preview_height = (ui.available_height() * 0.35).clamp(0.0, 220.0);
     egui::ScrollArea::vertical()
         .id_salt("insert_center_devices")
+        .auto_shrink(false)
+        .max_height((ui.available_height() - preview_height).max(0.0))
         .show(ui, |ui| {
             for (n, v, t) in &devices {
                 let label = if v.is_empty() {
@@ -1495,6 +1507,8 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 }
             }
         });
+    ui.separator();
+    device_preview(state, ui, i);
     if let Some((n, v)) = chosen
         && let Err(e) = state.insert_device(&n, &v)
     {
@@ -1502,10 +1516,11 @@ fn devices_folder(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
-/// What inserting the chosen part puts on the cursor (NEWS-007), above the list; read again
+/// What inserting the chosen part puts on the cursor (NEWS-007), below the list; read again
 /// when the project changed, since the next device gets another DT.
 fn device_preview(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     let Some(part) = state.insert_center.device.clone() else {
+        ui.weak(i.tr("Click a device to see what will be inserted"));
         return;
     };
     let revision = state.session().map_or(0, |s| s.doc.revision());
@@ -1522,11 +1537,9 @@ fn device_preview(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     if let Some(p) = &held.preview {
         egui::ScrollArea::vertical()
             .id_salt("insert_center_device_preview")
-            .max_height(200.0)
             .show(ui, |ui| {
                 crate::device_insert_ui::device_preview_ui(state, ui, i, p);
             });
-        ui.separator();
     }
     state.insert_center.device_preview = Some(held);
 }
@@ -1864,5 +1877,42 @@ mod tests {
             names_only
         );
         assert!(s.use_center_scheme("Missing").is_err());
+    }
+
+    #[test]
+    fn every_folder_shows_in_a_low_panel() {
+        // A long list of devices or tags left less than nothing for the tiles below it.
+        let (_tmp, mut s) = with_page();
+        let mut tags = s.tags();
+        for n in 0..40 {
+            let name = format!("t{n}");
+            tags.create(&name, 0, "").unwrap();
+            tags.assign(
+                &name,
+                &seized_core::tags::symbol_key("IEC_Symbol", 1),
+                0,
+                "",
+            )
+            .unwrap();
+        }
+        s.store_tags(&tags).unwrap();
+        let mut folders: Vec<Option<Folder>> = vec![None];
+        folders.extend(Folder::HOME.into_iter().map(Some));
+        folders.push(Some(Folder::Tag("t1".into())));
+        for f in folders {
+            s.insert_center.path = f.into_iter().collect();
+            let ctx = egui::Context::default();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 200.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| show(&mut s, ui));
+                out.textures_delta.clear();
+            }
+        }
     }
 }
