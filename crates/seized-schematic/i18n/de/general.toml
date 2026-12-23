@@ -5308,7 +5308,6 @@
 "Take the rows out of the table; their addresses stay as free ones in the assignment list" = "Die Zeilen aus der Tabelle nehmen; ihre Adressen bleiben als freie in der Zuordnungsliste"
 "Return" = "Zurückgeben"
 "File / hyperlink" = "Datei / Hyperlink"
-"Choose a file" = "Datei auswählen"
 "Open document" = "Dokument öffnen"
 "The document cannot be opened" = "Das Dokument lässt sich nicht öffnen"
 "Assign pages…" = "Seiten zuordnen…"
