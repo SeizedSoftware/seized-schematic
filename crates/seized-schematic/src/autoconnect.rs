@@ -24,6 +24,14 @@ pub(crate) struct StaleCache {
     pages: BTreeSet<ObjectId>,
 }
 
+/// The layout spaces with an outdated routing path network, of one document revision and
+/// duct tolerance (UI-012).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NetworkCache {
+    key: Option<(ObjectId, u64, u64)>,
+    spaces: BTreeSet<ObjectId>,
+}
+
 impl AppState {
     /// The pages with out-of-date connections, computed once per document revision.
     pub(crate) fn stale_connection_pages(&self) -> BTreeSet<ObjectId> {
@@ -39,8 +47,8 @@ impl AppState {
         cache.pages.clone()
     }
 
-    /// The main status bar's markers (UI-012): "#" while the project has out-of-date
-    /// connections, "*" while the open page has.
+    /// The main status bar's markers for connections (UI-012): "#" while the project has
+    /// out-of-date ones, "*" while the open page has.
     pub(crate) fn connection_markers(&self) -> String {
         let stale = self.stale_connection_pages();
         let mut m = String::new();
@@ -48,6 +56,38 @@ impl AppState {
             m.push('#');
         }
         if self.selected_page.is_some_and(|p| stale.contains(&p)) {
+            m.push('*');
+        }
+        m
+    }
+
+    /// The markers for routing path networks (UI-012): "~" while one of the project's layout
+    /// spaces has an outdated one, "*" while the open layout space has.
+    pub(crate) fn routing_markers(&self) -> String {
+        let Some(p) = self.project.as_ref() else {
+            return String::new();
+        };
+        let tolerance = self.routing_tolerance();
+        let key = Some((p.root, p.session.doc.revision(), tolerance.to_bits()));
+        let mut cache = self.stale_networks.borrow_mut();
+        if cache.key != key {
+            let doc = &p.session.doc;
+            cache.spaces = doc
+                .of_class(seized_core::layout_space::CLASS)
+                .filter(|s| seized_core::routing3d::outdated(doc, s.id, tolerance))
+                .map(|s| s.id)
+                .collect();
+            cache.key = key;
+        }
+        let mut m = String::new();
+        if !cache.spaces.is_empty() {
+            m.push('~');
+        }
+        if self
+            .view3d
+            .layout_space
+            .is_some_and(|s| cache.spaces.contains(&s))
+        {
             m.push('*');
         }
         m
@@ -129,9 +169,19 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
-        let scope = (!regenerate).then(|| self.update_scope());
+        // PRJ-076: in a working section the update covers the section's pages, and never the
+        // whole project.
+        let scope = match (&self.section_cache, regenerate) {
+            (None, true) => None,
+            (None, false) => Some(self.update_scope()),
+            (Some(section), true) => Some(section.clone()),
+            (Some(section), false) => {
+                Some(self.update_scope().intersection(section).copied().collect())
+            }
+        };
         // CON-050: potentials are assigned only by an update of the whole project.
-        let project_wide = regenerate || self.settings.bool(connection::UPDATE_PROJECT_SETTING);
+        let project_wide = self.section_cache.is_none()
+            && (regenerate || self.settings.bool(connection::UPDATE_PROJECT_SETTING));
         let unplaced = self.unplaced_in_scope(regenerate);
         let p = self.project.as_mut().ok_or("no project is open")?;
         let s = &mut p.session;
@@ -196,7 +246,10 @@ impl AppState {
         let Some(page) = self.selected_page else {
             return;
         };
-        if !self.settings.bool(connection::AUTO_UPDATE_SETTING) || !self.can_edit() {
+        if !self.settings.bool(connection::AUTO_UPDATE_SETTING)
+            || !self.can_edit()
+            || !self.in_section(page)
+        {
             return;
         }
         let Some(p) = self.project.as_mut() else {

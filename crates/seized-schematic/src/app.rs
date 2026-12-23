@@ -38,6 +38,8 @@ pub struct SeizedSchematicApp {
     /// `/Frame:2`: minimize the window on the first frame (a window cannot start
     /// minimized).
     start_minimized: bool,
+    /// `/Frame:0`: hide it again, for eframe shows it with its first frame.
+    start_hidden: bool,
 }
 
 /// The window title (PRJ-009): the open project and the program; with `-showlocation`
@@ -82,6 +84,7 @@ impl SeizedSchematicApp {
             &cmd.startup,
         ));
         let s = &mut app.state;
+        s.remote_options = cmd.remote.clone();
         // AUTO-009: another company's settings, and settings reset to their defaults.
         if let Some(company) = &cmd.company
             && let Err(e) = s.use_company(company)
@@ -156,6 +159,7 @@ impl SeizedSchematicApp {
             }
         }
         self.start_minimized = cmd.frame == crate::cmdline::Frame::Minimized;
+        self.start_hidden = cmd.frame == crate::cmdline::Frame::Hidden;
         let s = &mut self.state;
         if !usable {
             return cmd.action.is_none();
@@ -213,6 +217,7 @@ impl SeizedSchematicApp {
             window_title: String::new(),
             prop_cfg_name: String::new(),
             start_minimized: false,
+            start_hidden: false,
         }
     }
 
@@ -544,12 +549,46 @@ impl SeizedSchematicApp {
                         self.state.status = e;
                     }
                 }
+                // UI-052: that other programs can control this instance is always to be seen.
+                if let Some(address) = self.state.remote.as_ref().map(|r| r.address()) {
+                    if ui
+                        .small_button(i.tr("Stop remote access"))
+                        .on_hover_text(i.tr("Take no calls from other programs until Seized Schematic is started again (UI-052)"))
+                        .clicked()
+                    {
+                        self.state.stop_remote();
+                    }
+                    ui.label(format!("{} {address}", i.tr("Remote access")))
+                        .on_hover_text(i.tr(
+                            "Other programs can run actions here (settings: Remote access)",
+                        ));
+                }
                 // UI-012: "#" for out-of-date connections in the project, "*" on the page.
                 let markers = self.state.connection_markers();
                 if !markers.is_empty() {
                     ui.label(RichText::new(markers).strong()).on_hover_text(i.tr(
                         "Connections are out of date (#: in the project, *: on this page); update them with Project data > Update connections",
                     ));
+                }
+                let markers = self.state.routing_markers();
+                if !markers.is_empty() {
+                    ui.label(RichText::new(markers).strong()).on_hover_text(i.tr(
+                        "The routing path network is outdated (~: in a layout space of the project, *: in the open one); route the project's connections again",
+                    ));
+                }
+                // UI-012: "+" while the extended log slows the program; a click ends it.
+                if self.state.settings.bool(crate::state::EXTENDED_LOG_SETTING)
+                    && ui
+                        .small_button(RichText::new("+").strong())
+                        .on_hover_text(i.tr(
+                            "The extended log is on: every command is written to the system message log. Click to switch it off",
+                        ))
+                        .clicked()
+                    && let Err(e) = self
+                        .state
+                        .set_setting(crate::state::EXTENDED_LOG_SETTING, seized_core::value::Value::Bool(false))
+                {
+                    self.state.report_error(e);
                 }
                 // UI-012: the direct-editing marker while a text is edited in place.
                 if self.state.direct_edit.is_some() {
@@ -691,9 +730,13 @@ impl SeizedSchematicApp {
             }
             self.state.dialog = Some(*waiting);
         }
+        // PRJ-054, PRJ-055: what a properties dialog edits is locked while it is open. Held
+        // by another user it shows for viewing, until a refresh finds it free again.
+        self.state.lock_dialog_shown();
         let Some(mut dialog) = self.state.dialog.take() else {
             return;
         };
+        crate::multi_user_ui::set_held_by(ctx, self.state.dialog_held_by());
         let mut keep = true;
         let mut next = None;
         let title = match &dialog {
@@ -723,6 +766,7 @@ impl SeizedSchematicApp {
             Dialog::ImportDxf(_) => "Import DXF/DWG",
             Dialog::DxfMacros(_) => "Macros from DXF/DWG",
             Dialog::SqlServer(_) => "SQL Server database",
+            Dialog::ManagementDatabase(_) => "Settings: Project management database",
             Dialog::Print(_) => "Print",
             Dialog::UpdatePaths => "Update path designations",
             Dialog::Qr(_) => "QR code",
@@ -790,6 +834,7 @@ impl SeizedSchematicApp {
             Dialog::EditRevisions(_) => "Edit revision data",
             Dialog::DeleteRevisionMarkers(_) => "Delete revision markers",
             Dialog::DeletedPages(_) => "Deleted pages",
+            Dialog::DescribeChange(_) => "Describe the change",
             Dialog::Dictionary(_) => "Dictionary",
             Dialog::Translate(_) => "Translate",
             Dialog::RemoveTranslation(_) => "Remove translation",
@@ -1323,6 +1368,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::DeletedPages(d) => {
                     keep = !crate::revision_ui::deleted_pages_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::DescribeChange(d) => {
+                    keep = !crate::revision_ui::describe_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::DeleteRevisionMarkers(d) => {
                     keep = !crate::revision_ui::delete_markers_ui(&mut self.state, ui, &i, d);
@@ -1937,6 +1985,9 @@ impl SeizedSchematicApp {
                 Dialog::SqlServer(d) => {
                     keep = !crate::sql_server_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
+                Dialog::ManagementDatabase(d) => {
+                    keep = !crate::management_database_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
                 Dialog::DxfMacros(d) => {
                     keep = !crate::dxf_macro_ui::dxf_macro_ui(&mut self.state, ui, &i, d);
                 }
@@ -2056,6 +2107,7 @@ impl SeizedSchematicApp {
                     error,
                 } => {
                     let single = ids.len() == 1;
+                    crate::multi_user_ui::fields(ui, &i, |ui| {
                     if single {
                         let syntax = self.state.page_structure.syntax.clone();
                         if let Some(block) = structure_editor(
@@ -2107,6 +2159,7 @@ impl SeizedSchematicApp {
                             preview_full_name(structure, name, &self.state.page_structure)
                         ));
                     }
+                    });
                     show_error(ui, error);
                     let mut answer = ok_cancel(ui, &i, "OK");
                     if self.state.syntax_ignored.is_some() {
@@ -2138,6 +2191,8 @@ impl SeizedSchematicApp {
         if !keep && matches!(dialog, Dialog::DeviceList(_)) {
             self.state.part_preview.clear();
         }
+        crate::multi_user_ui::set_held_by(ctx, None);
+        self.state.dialog_refresh |= crate::multi_user_ui::refresh_pressed(ctx);
         // A dialog opened from this one (or one it returns to) takes its place.
         if let Some(paste) = next {
             self.state.dialog = Some(Dialog::PastePages(*paste));
@@ -2364,7 +2419,9 @@ pub(crate) fn ok_cancel(ui: &mut egui::Ui, i: &I18n, ok: &str) -> Option<bool> {
                 )
             })
         });
-        if ui.button(i.tr(ok)).clicked() || enter {
+        // PRJ-054: nothing to confirm in a dialog on data another user holds.
+        let may = !crate::multi_user_ui::view_only(ui.ctx());
+        if ui.add_enabled(may, egui::Button::new(i.tr(ok))).clicked() || (enter && may) {
             r = Some(true);
         }
         if ui.button(i.tr("Cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2419,7 +2476,12 @@ impl egui_stack::TabViewer for DockViewer<'_> {
             )
             .into();
         }
-        self.state.i18n.tr(tab.title()).into()
+        let title = self.state.i18n.tr(tab.title()).to_string();
+        if tab.is_navigator() {
+            self.state.section_title(title).into()
+        } else {
+            title.into()
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Tab) {
@@ -2503,16 +2565,39 @@ impl eframe::App for SeizedSchematicApp {
         crate::session::flush(&mut self.state);
     }
 
+    /// What goes on between frames, and also while the window is minimized, hidden or covered,
+    /// when `ui` is not called: other programs must not hang because the user looks at
+    /// something else.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.state.wake.set(ctx);
+        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001,
+        // API-017: agents' and other programs' requests, never inside a user's edit.
+        self.state.poll_local_web();
+        self.state.poll_mcp();
+        self.state.poll_remote();
+        if self.state.mcp_running.is_some() {
+            ctx.request_repaint();
+        } else if self.state.local_web.is_some()
+            || self.state.mcp.is_some()
+            || self.state.remote.is_some()
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        if self.state.close_now() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.state.prop_ui.editing.start_frame();
         if std::mem::take(&mut self.start_minimized) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
-        // ECU-002: the browser renderer's requests, answered against the open model; MCP-001:
-        // the agents' requests, between frames, never inside a user's edit.
-        self.state.poll_local_web();
-        self.state.poll_mcp();
+        // eframe shows every window once its first frame is drawn, also one built hidden.
+        if std::mem::take(&mut self.start_hidden) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         self.state.poll_delivered_content();
         if self.state.delivered_content.is_some() {
             // Taken over when done, also with nobody at the mouse.
@@ -2546,9 +2631,6 @@ impl eframe::App for SeizedSchematicApp {
         }
         // MCP-011: the user's review of the agents' steps since a checkpoint.
         crate::mcp_review::review_window(&mut self.state, &ctx);
-        if self.state.local_web.is_some() || self.state.mcp.is_some() {
-            ctx.request_repaint_after(std::time::Duration::from_millis(200));
-        }
         // ECA-020: the window's close button asks first, as Exit does.
         if ctx.input(|inp| inp.viewport().close_requested()) && !self.state.exit_confirmed {
             self.state.exit_requested = true;
@@ -2647,6 +2729,7 @@ impl eframe::App for SeizedSchematicApp {
                 crate::dock::prune_pages(&mut s.dock, |id| !gone.contains(&id));
             }
             s.refresh_edited_report();
+            s.ask_unexplained();
             s.prune_element_selection();
             if s.selected_page
                 .is_some_and(|id| s.session().and_then(|x| x.doc.get(id)).is_none())
@@ -2762,7 +2845,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::multi_user_ui::window(&mut self.state, &ctx);
         crate::filter_ui::dialog(&mut self.state, &ctx);
         crate::connection_numbering_ui::settings_window(&mut self.state, &ctx);
-        crate::panel_layout_nav::extension_window(&mut self.state, &ctx);
+        crate::panel_layout_nav::windows(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);
@@ -2904,9 +2987,12 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod manual;
+    mod panel_layout;
     mod pilot_cabinet;
     mod plc;
+    mod projects;
     mod property_model;
+    mod sequence;
     mod view3d_mouse;
 
     #[test]
@@ -14051,7 +14137,8 @@ mod ui_tests {
             "PRJ-016 message"
         );
         let s = &mut h.state_mut().state;
-        s.create_management_db(tmp.path()).unwrap();
+        s.create_management_db(&tmp.path().join("Projects.db"))
+            .unwrap();
         assert_eq!(s.management_load(&root, true).unwrap(), 2);
         h.run();
         assert!(h.query_by_label("B").is_some(), "nested project listed");
@@ -14700,7 +14787,8 @@ mod ui_tests {
                 s.create_project(&root, name).unwrap();
                 s.close_project();
             }
-            s.create_management_db(tmp.path()).unwrap();
+            s.create_management_db(&tmp.path().join("Projects.db"))
+                .unwrap();
             s.management_load(&root, true).unwrap();
         }
         h.state_mut()

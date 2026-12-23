@@ -268,11 +268,17 @@ mod tests {
             .count();
         assert_eq!(red, 4, "two cuboids, two arrows");
         assert!(!s.view3d.network_outdated, "nothing to route on yet");
+        assert_eq!(s.routing_markers(), "");
         let a = s
             .add_routing_path(v3(0.0, 0.0, 50.0), v3(200.0, 0.0, 50.0))
             .unwrap();
         s.sync_view3d();
         assert!(s.view3d.network_outdated);
+        // UI-012: in the main window too, "*" only with the layout space open.
+        assert_eq!(s.routing_markers(), "~*");
+        s.view3d.layout_space = None;
+        assert_eq!(s.routing_markers(), "~");
+        s.view3d.layout_space = Some(space);
         s.generate_network().unwrap();
         s.view3d.show_network = true;
         s.sync_view3d();

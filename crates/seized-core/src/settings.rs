@@ -100,15 +100,6 @@ impl SettingDef {
     pub fn is_hidden(&self) -> bool {
         self.page.is_empty()
     }
-
-    /// Whether `query` (case-insensitive substring) matches the label, description or page.
-    pub fn matches(&self, query: &str) -> bool {
-        let q = query.to_lowercase();
-        q.is_empty()
-            || self.label.to_lowercase().contains(&q)
-            || self.description.to_lowercase().contains(&q)
-            || self.page_path().to_lowercase().contains(&q)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -851,6 +842,33 @@ impl SettingsRegistry {
                 "Palette colour of deletion markers (PDAT-048, PDAT-049)",
             ),
             def(
+                crate::revision::REPORT_COLOR_SETTING,
+                Layer::User,
+                "Revisions",
+                Int { min: 0, max: 255 },
+                Value::Int(5),
+                "Colour of markers new in reports",
+                "Palette colour of the revision cloud of a text an updated report did not hold before (PDAT-048)",
+            ),
+            def(
+                crate::revision::INDIVIDUAL_SETTING,
+                Layer::User,
+                "Revisions",
+                Bool,
+                Value::Bool(true),
+                "Individually mark modified elements in groups",
+                "Each changed element of a group or a new page has a marker of its own; off, the group or the page has one (PDAT-048)",
+            ),
+            def(
+                crate::revision::TEXT_OUTSIDE_SETTING,
+                Layer::User,
+                "Revisions",
+                Bool,
+                Value::Bool(true),
+                "Do not highlight marker text",
+                "Marker texts stand outside the revision cloud, else inside it; the text of a group marked as a whole always stands inside (PDAT-048)",
+            ),
+            def(
                 crate::revision::FIXED_SIZE_SETTING,
                 Layer::User,
                 "Revisions",
@@ -903,6 +921,24 @@ impl SettingsRegistry {
                 t("0"),
                 "Counter filler",
                 "The character padding the revision index counter to its minimum width (PDAT-054)",
+            ),
+            def(
+                crate::revision::PROMPT_DESCRIPTION_SETTING,
+                Layer::Project,
+                "Revisions",
+                Bool,
+                Value::Bool(false),
+                "Always prompt for the page modification description",
+                "An edit that makes a page of the revision project a draft asks for its description and reason (PDAT-052)",
+            ),
+            def(
+                crate::revision::PROMPT_TEXT_SETTING,
+                Layer::Project,
+                "Revisions",
+                Bool,
+                Value::Bool(false),
+                "Always prompt for marker text",
+                "An edit that marks objects of the revision project asks for the marker text, the automatic one suggested (PDAT-052)",
             ),
             def(
                 crate::revision::PDF_ON_COMPLETION_SETTING,
@@ -998,8 +1034,8 @@ impl SettingsRegistry {
                 crate::panel_layout::ROTATION_SETTING,
                 Layer::User,
                 "Graphical editing/2D panel layout",
-                Choice(&["0", "90", "180", "270"]),
-                t("0"),
+                Dec,
+                Value::Dec(0.0),
                 "Rotation angle",
                 "Degrees counter-clockwise a part is turned when placed (GED-086)",
             ),
@@ -1016,10 +1052,19 @@ impl SettingsRegistry {
                 crate::panel_layout::APPLY_SETTING,
                 Layer::User,
                 "Graphical editing/2D panel layout",
-                Choice(&["dimensions", "manual"]),
-                t("dimensions"),
+                Choice(&crate::panel_layout::Apply::CODES),
+                t("macro_dimensions"),
                 "Apply",
-                "Dimensions from parts master data, or manual input: the Extension and distance dialog before each placement (GED-086)",
+                "What a placement's size and look come from: the part's dimensions, its macro scaled into them, its macro in its own size, or the Extension and distance dialog before each placement, without or with the macro (GED-086)",
+            ),
+            def(
+                crate::panel_layout::MACRO_HANDLE_SETTING,
+                Layer::User,
+                "Graphical editing/2D panel layout",
+                Bool,
+                Value::Bool(false),
+                "By preference from macro",
+                "A part drawn by its macro is held at the macro's own handle (GED-086)",
             ),
             def(
                 "user.graphics.grid_sizes",
@@ -1737,6 +1782,15 @@ impl SettingsRegistry {
                 "A notice appears for a few seconds when a new system message arrives",
             ),
             def(
+                "user.gui.extended_log",
+                Layer::User,
+                "User interface",
+                Bool,
+                Value::Bool(false),
+                "Extended log",
+                "Every command is written to the system message log with its parameters' names and how long it took, to find faults and slow commands; the status bar shows + while it is on (UI-012)",
+            ),
+            def(
                 "user.gui.preview_tile_width",
                 Layer::User,
                 "User interface",
@@ -1798,6 +1852,60 @@ impl SettingsRegistry {
                 t(""),
                 "Project management database",
                 "The database project management keeps its directories and projects in",
+            ),
+            def(
+                "user.management.source",
+                Layer::User,
+                "Management",
+                Choice(&["file", "server"]),
+                t("file"),
+                "Project management database lies in",
+                "The project management database is a file or lies on an SQL Server (PRJ-016, ADR-0260)",
+            ),
+            def(
+                "user.management.sql_server",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server of project management",
+                "The server of the project management database: host, host,port or host\\instance,port",
+            ),
+            def(
+                "user.management.sql_catalog",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server database of project management",
+                "The database (catalog) holding the directories and projects",
+            ),
+            def(
+                "user.management.sql_login",
+                Layer::User,
+                "Management",
+                Choice(&["integrated", "server"]),
+                t("integrated"),
+                "SQL Server login of project management",
+                "The operating system's login (Windows) or a server login with user and password; the password is never stored",
+            ),
+            def(
+                "user.management.sql_user",
+                Layer::User,
+                "Management",
+                Text,
+                t(""),
+                "SQL Server user of project management",
+                "The user of a server login",
+            ),
+            def(
+                "user.management.sql_recent",
+                Layer::User,
+                "",
+                Text,
+                t(""),
+                "SQL Server databases used last",
+                "The project management databases used last (dialog memory)",
             ),
             def(
                 "user.backup.directory",
@@ -4887,22 +4995,31 @@ impl SettingsRegistry {
             ),
             // GED-090: operational sequence sheets (ADR-0116).
             def(
-                crate::sequence::SPECIAL_SYMBOL_SETTING,
+                crate::sequence::SYMBOL_LIBRARY_SETTING,
                 Layer::Project,
                 "Operational sequence sheets",
-                Choice(&["text_based", "symbol_based", "grafcet"]),
-                t("text_based"),
-                "Symbol for property placement",
-                "The special symbol functional placing uses: text-based (1), symbol-based (2) or GRAFCET (3); it decides which property texts are placed and where (GED-087)",
+                Text,
+                t(crate::sequence::LIBRARY),
+                "Symbol library for property placement",
+                "The library of the special symbol functional placing uses: the delivered one, or one of the project's with special symbols of your own (GED-087)",
             ),
             def(
-                crate::sequence::SPECIAL_VARIANT_SETTING,
+                crate::sequence::SYMBOL_NUMBER_SETTING,
                 Layer::Project,
                 "Operational sequence sheets",
-                Choice(&["A", "B", "C", "D"]),
+                Int { min: 1, max: 32_000 },
+                Value::Int(1),
+                "Symbol number",
+                "The special symbol decides which property texts are placed and where. Of the delivered library: 1 text-based, 2 symbol-based, 3 GRAFCET (GED-087)",
+            ),
+            def(
+                crate::sequence::SYMBOL_VARIANT_SETTING,
+                Layer::Project,
+                "Operational sequence sheets",
+                Choice(&["A", "B", "C", "D", "E", "F", "G", "H"]),
                 t("A"),
                 "Variant",
-                "A and B place every text, C the device tag only, D the variable only (GED-089)",
+                "Of the delivered special symbols A and B place every text, C the device tag only, D the variable only (GED-089)",
             ),
             def(
                 crate::sequence::SYMBOL_GRAPHIC_SETTING,
@@ -4911,7 +5028,7 @@ impl SettingsRegistry {
                 Bool,
                 Value::Bool(false),
                 "Functional placing with symbol graphic",
-                "Symbol-based placing adds the function's symbol graphic to its property texts (GED-090)",
+                "Placing a function functionally adds its symbol graphic to its property texts; macros are always drawn (GED-090)",
             ),
             def(
                 crate::sequence::TARGET_WIDTH_SETTING,
@@ -4961,6 +5078,47 @@ impl SettingsRegistry {
         ] {
             r.declare(d);
         }
+        // UI-052, ADR-0223: remote control of this instance by other programs.
+        for d in [
+            def(
+                "station.remote.enabled",
+                Layer::Station,
+                "Remote access",
+                Bool,
+                Value::Bool(false),
+                "Allow remote access",
+                "Other programs with a token run actions in this program while it is open (UI-052)",
+            ),
+            def(
+                "station.remote.ports",
+                Layer::Station,
+                "Remote access",
+                Text,
+                Value::Text(String::new()),
+                "Ports",
+                "The first free one is taken, so that several open programs each get their own, for example 8080, 8090-8093; empty for 49152 to 65535 (ECA-054)",
+            ),
+            def(
+                "station.remote.interface",
+                Layer::Station,
+                "Remote access",
+                Text,
+                Value::Text("127.0.0.1".into()),
+                "Interface",
+                "The address the program listens on; anything but 127.0.0.1 lets other computers reach it",
+            ),
+            def(
+                "station.remote.local_profile",
+                Layer::Station,
+                "Remote access",
+                Choice(&["read", "edit", "files", "external"]),
+                Value::Text("edit".into()),
+                "Profile of your own programs",
+                "What programs you run on this computer may do without a token from the list",
+            ),
+        ] {
+            r.declare(d);
+        }
         // MCP-001, ADR-0194: the server agents reach the open project through.
         for d in [
             def(
@@ -5000,7 +5158,7 @@ impl SettingsRegistry {
                 Text,
                 Value::Text(String::new()),
                 "Tokens",
-                "One client per line: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
+                "One client per line, agents and programs with remote access alike: its name, its bearer token and its profile (read, edit, files, external; edit when left out); delete a line to revoke it",
             ),
             def(
                 "user.mcp.stdio_profile",
@@ -8441,22 +8599,6 @@ mod tests {
         assert!(d.parse_text("9").is_err());
         let d = r.get("user.gui.language").unwrap();
         assert!(d.parse_text("de").is_ok() && d.parse_text("xx").is_err());
-    }
-
-    #[test]
-    fn search_matches_labels_inside_words() {
-        let r = SettingsRegistry::standard();
-        let hits: Vec<_> = r
-            .iter()
-            .filter(|d| d.matches("UNIT"))
-            .map(|d| d.path)
-            .collect();
-        assert!(hits.contains(&"user.display.length_unit"));
-        assert!(r.iter().all(|d| d.matches("")));
-        assert_eq!(
-            r.get("user.display.decimals").unwrap().page_path(),
-            "User/Display/Units"
-        );
     }
 
     #[test]

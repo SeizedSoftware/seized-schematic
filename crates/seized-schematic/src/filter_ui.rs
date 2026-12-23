@@ -104,6 +104,11 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The comments navigator (PRJ-074).
+    Comments,
+    /// The 2D panel layout navigator (GED-073): the parts of the devices and their
+    /// placements, as [`seized_core::panel_tree::tested`] makes them.
+    PanelLayout,
     /// The layout space navigator (P3D-003): the items of its layout spaces.
     LayoutSpaces,
     /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
@@ -111,7 +116,7 @@ pub enum NavList {
 }
 
 impl NavList {
-    pub const ALL: [NavList; 13] = [
+    pub const ALL: [NavList; 15] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -123,6 +128,8 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::Comments,
+        NavList::PanelLayout,
         NavList::LayoutSpaces,
         NavList::MountingLayout,
     ];
@@ -141,6 +148,8 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::Comments => "filter.comments",
+            NavList::PanelLayout => "filter.panel_layout",
             NavList::LayoutSpaces => "filter.layout_spaces",
             NavList::MountingLayout => "filter.mounting_layout_3d",
         }
@@ -155,6 +164,7 @@ impl NavList {
             NavList::DeviceList => seized_core::device_list::CLASS,
             NavList::Macros => seized_core::macro_box::CLASS,
             NavList::Segments => seized_core::segments::CLASS,
+            NavList::Comments => seized_core::comment::CLASS,
             _ => seized_core::function::CLASS,
         }
     }
@@ -172,8 +182,9 @@ impl NavList {
             NavList::Cables => (cable::is_cable(o) && !cable::is_conduit(o)) || cable::is_shield(o),
             NavList::Plc => plc::is_point(o) || plc::is_box(o),
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
-            NavList::Bom => false,
+            NavList::Bom | NavList::PanelLayout => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::Comments => seized_core::comment::is(o),
             NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
             NavList::MountingLayout => !seized_core::placement3d::is_item(o),
         }
@@ -227,6 +238,10 @@ pub fn symbol_object(library: &str, s: &seized_core::symbol::Symbol) -> Object {
     o
 }
 
+/// The pseudo-property of the comment filter that says whether a comment lies on a page
+/// (PRJ-074).
+const COMMENT_PLACED_KEY: &str = "comment.placed";
+
 /// The pseudo-property of the project filter that holds a project's folder (PRJ-020).
 pub const DIRECTORY_KEY: &str = "directory";
 
@@ -256,6 +271,24 @@ pub struct FilterDialog {
     pub message: Option<String>,
     /// The find field of the criteria tree (UI-024).
     pub find: String,
+    /// The scheme becomes the navigator's filter when saved; not while a working section's
+    /// criteria are edited (PRJ-077).
+    pub activate: bool,
+}
+
+impl FilterDialog {
+    /// The dialog editing filter scheme `scheme` of `target`.
+    fn new(target: FilterTarget, scheme: String, filter: Filter) -> Self {
+        FilterDialog {
+            target,
+            scheme,
+            filter,
+            name: String::new(),
+            message: None,
+            find: String::new(),
+            activate: true,
+        }
+    }
 }
 
 /// A property offered as a criterion, under its group in the criteria tree (UI-024).
@@ -468,6 +501,27 @@ impl AppState {
                 }
             }
         }
+        // PRJ-074: a comment is tested by where it is, too.
+        if list == NavList::Comments
+            && let Some(doc) = self.session().map(|s| &s.doc)
+        {
+            let page = seized_core::comment::page_of(doc, o).and_then(|p| doc.get(p));
+            let name = page
+                .map(|p| seized_core::page::PageRef(p).full_name(&self.page_structure))
+                .unwrap_or_default();
+            for (key, v) in [
+                (
+                    seized_core::derived::PAGE_NAME_FULL_KEY,
+                    seized_core::value::Value::Text(name),
+                ),
+                (
+                    COMMENT_PLACED_KEY,
+                    seized_core::value::Value::Bool(page.is_some()),
+                ),
+            ] {
+                tested.props.insert_raw(key, 0, v);
+            }
+        }
         f.matches(&tested, &self.display_format())
     }
 
@@ -565,8 +619,7 @@ impl AppState {
         let fmt = self.display_format();
         let objects: Vec<Object> = match target {
             FilterTarget::Projects => self
-                .management_db()
-                .and_then(|db| db.projects().map_err(|e| e.to_string()))
+                .managed_projects()
                 .unwrap_or_default()
                 .iter()
                 .map(project_object)
@@ -585,6 +638,12 @@ impl AppState {
                 self.bom_entries()
                     .iter()
                     .map(|e| seized_core::bom::tested(&s.doc, e))
+                    .collect()
+            }),
+            FilterTarget::Nav(NavList::PanelLayout) => self.session().map_or_else(Vec::new, |s| {
+                seized_core::panel_layout::part_rows(&s.doc, &self.completion())
+                    .iter()
+                    .filter_map(|r| seized_core::panel_tree::tested_row(&s.doc, r))
                     .collect()
             }),
             FilterTarget::Nav(NavList::DeviceList) => self.session().map_or_else(Vec::new, |s| {
@@ -665,8 +724,27 @@ impl AppState {
         if target == FilterTarget::Projects {
             v.push((DIRECTORY_KEY.into(), "Directory".into()));
         }
+        if target == FilterTarget::Nav(NavList::Comments) {
+            v.push((
+                seized_core::derived::PAGE_NAME_FULL_KEY.into(),
+                "Page".into(),
+            ));
+            v.push((COMMENT_PLACED_KEY.into(), "Placed".into()));
+        }
         v.sort_by(|a, b| a.1.cmp(&b.1));
         let mut out: Vec<Choice> = v.into_iter().map(own).collect();
+        // GED-072: the parts on panels are filtered by their reference data.
+        if target == FilterTarget::Nav(NavList::PanelLayout) {
+            out.extend(
+                registry
+                    .listed(seized_core::part_reference::CLASS)
+                    .map(|d| Choice {
+                        key: d.key.clone(),
+                        label: d.name.clone(),
+                        group: "Part references",
+                    }),
+            );
+        }
         if target == FilterTarget::Pages {
             out.extend(
                 seized_core::filter::placed_criteria()
@@ -827,15 +905,28 @@ pub fn apply_selector(state: &mut AppState, target: FilterTarget, out: SelectorO
                 .unwrap_or_default();
             (name, f)
         });
-        state.filter_dialog = Some(FilterDialog {
-            target,
-            scheme,
-            filter,
-            name: String::new(),
-            message: None,
-            find: String::new(),
-        });
+        state.filter_dialog = Some(FilterDialog::new(target, scheme, filter));
     }
+}
+
+/// Opens the filter dialog on the page filter scheme of a working section (PRJ-077), the
+/// default one while `scheme` names none, leaving the active filter alone.
+pub fn edit_section_scheme(state: &mut AppState, scheme: &str) {
+    let schemes = &state.page_filter.schemes;
+    let name = if schemes.get(scheme).is_some() {
+        scheme
+    } else {
+        seized_core::scheme::DEFAULT_SCHEME
+    };
+    let filter = schemes
+        .get(name)
+        .and_then(|s| Filter::from_values(&s.values).ok())
+        .unwrap_or_default();
+    let d = FilterDialog::new(FilterTarget::Pages, name.to_string(), filter);
+    state.filter_dialog = Some(FilterDialog {
+        activate: false,
+        ..d
+    });
 }
 
 /// The filter dialog (UI-024): scheme toolbar, the rows, OK/Apply/Cancel.
@@ -916,6 +1007,9 @@ fn save_and_activate(state: &mut AppState, d: &FilterDialog) -> Result<(), Strin
         return Err("Shipped filters cannot be changed: enter a name and click New.".into());
     }
     state.save_filter(d.target, &d.scheme, &d.filter)?;
+    if !d.activate {
+        return Ok(());
+    }
     state.activate_filter(d.target, Some(&d.scheme))
 }
 

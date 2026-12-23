@@ -14,6 +14,7 @@ use seized_core::value::Value;
 use seized_store::project_file::{Presence, project_name};
 
 use crate::app::SeizedSchematicApp;
+use crate::i18n::I18n;
 use crate::property_panel::{GridDoc, Mode, apply_edit, property_grid, rows_for};
 use crate::state::AppState;
 
@@ -39,6 +40,8 @@ pub struct StructureEdit {
     pub name_buf: String,
     /// The device structures as edited, one scheme per category (PRJ-026, ADR-0023).
     pub devices: DeviceStructures,
+    /// Extended reference identification (PRJ-032).
+    pub extended: bool,
     /// The device structure dialog, open for a category (PRJ-030).
     pub device_dialog: Option<DeviceDialog>,
 }
@@ -51,6 +54,310 @@ pub struct DeviceDialog {
     pub scheme_name: String,
     pub scheme: DeviceScheme,
     pub name_buf: String,
+}
+
+impl StructureEdit {
+    /// The structure `settings` give a project.
+    pub fn of(settings: &seized_core::settings::Settings) -> Self {
+        StructureEdit {
+            scheme_name: settings.text("project.structure.page_scheme").to_string(),
+            scheme: PageScheme::parse(&settings.text("project.structure.page_blocks"))
+                .unwrap_or_else(|_| PageScheme::all_identifying()),
+            name_buf: String::new(),
+            devices: DeviceStructures::from_settings(settings),
+            extended: settings.bool(seized_core::boxes::EXTENDED_REFERENCE),
+            device_dialog: None,
+        }
+    }
+
+    fn page_differs(&self, other: &Self) -> bool {
+        self.scheme != other.scheme || self.scheme_name != other.scheme_name
+    }
+
+    pub fn differs(&self, other: &Self) -> bool {
+        self.page_differs(other) || self.devices != other.devices || self.extended != other.extended
+    }
+}
+
+impl AppState {
+    /// Gives the current project the structure `new` (PRJ-026) where it differs.
+    pub fn apply_structure(&mut self, new: &StructureEdit) -> Result<(), String> {
+        let old = StructureEdit::of(&self.settings);
+        if new.extended != old.extended {
+            self.set_setting(
+                seized_core::boxes::EXTENDED_REFERENCE,
+                Value::Bool(new.extended),
+            )?;
+        }
+        if new.page_differs(&old) {
+            self.set_page_scheme(&new.scheme_name, &new.scheme)?;
+        }
+        if new.devices != old.devices {
+            self.set_device_structures(&new.devices)?;
+        }
+        Ok(())
+    }
+}
+
+/// The page structure scheme with the state and order of each block (PRJ-029); new schemes
+/// are kept as `origin`'s.
+pub fn page_structure_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    edit: &mut StructureEdit,
+    origin: seized_core::scheme::SchemeOrigin,
+    syntax: &seized_core::identifier::Syntax,
+    error: &mut Option<String>,
+) {
+    use crate::widgets::{SchemeTarget, run_scheme_cmd, scheme_bar};
+    let extended = edit.extended;
+    ui.label(RichText::new(i.tr("Pages")).strong());
+    let cmd = scheme_bar(
+        ui,
+        i,
+        "page_schemes",
+        &state.page_schemes,
+        &edit.scheme_name,
+    );
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Name"));
+        ui.text_edit_singleline(&mut edit.name_buf)
+            .labelled_by(l.id);
+    });
+    let values = |scheme: &PageScheme| {
+        std::collections::BTreeMap::from([("blocks".to_string(), Value::Text(scheme.to_text()))])
+    };
+    if let Some(cmd) = cmd {
+        let current = values(&edit.scheme);
+        let result = run_scheme_cmd(
+            cmd,
+            SchemeTarget {
+                set: &mut state.page_schemes,
+                selected: &edit.scheme_name,
+                origin,
+                config_root: &state.config.root,
+            },
+            &mut edit.name_buf,
+            || current,
+            i,
+        )
+        .and_then(|out| {
+            if let Some(n) = out.selected {
+                let set = &state.page_schemes;
+                edit.scheme = set
+                    .get(&n)
+                    .ok_or_else(|| format!("no scheme named {n}"))
+                    .and_then(crate::state::page_scheme_of)?;
+                edit.scheme_name = n;
+            }
+            if let Some(m) = out.status {
+                state.status = m;
+            }
+            if out.changed {
+                let set = state.page_schemes.clone();
+                state
+                    .save_scheme_set(&set)
+                    .map_err(|e| format!("Saving page structure schemes failed: {e}"))?;
+            }
+            Ok(())
+        });
+        if let Err(e) = result {
+            *error = Some(e);
+        }
+    }
+    // PRJ-029, ADR-0026: the object identifier, with extended reference identification.
+    let mut object = edit.scheme.uses_object_identifier();
+    if ui
+        .add_enabled(
+            extended,
+            egui::Checkbox::new(&mut object, i.tr("Object identifier: use for structuring")),
+        )
+        .on_hover_text(i.tr(
+            "Pages are named by the object they document and the document type: -K01.Q01&EFS/1",
+        ))
+        .changed()
+    {
+        for (b, st) in edit.scheme.blocks.iter_mut() {
+            if *b == Block::ObjectIdentifier {
+                *st = if object {
+                    BlockState::Identifying
+                } else {
+                    BlockState::NotAvailable
+                };
+            }
+        }
+        edit.scheme = edit.scheme.normalized(true);
+    }
+    let blocks = &mut edit.scheme.blocks;
+    let mut swap = None;
+    egui::Grid::new("page_scheme")
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.strong(i.tr("Structure"));
+            ui.strong(i.tr("Value"));
+            ui.end_row();
+            // The hidden object identifier row is no place to move a block to.
+            let visible: Vec<usize> = blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, (b, _))| *b != Block::ObjectIdentifier)
+                .map(|(k, _)| k)
+                .collect();
+            let (first, last) = (
+                visible.first().copied().unwrap_or(0),
+                visible.last().copied().unwrap_or(0),
+            );
+            for (k, (block, state)) in blocks.iter_mut().enumerate() {
+                // The object identifier has its checkbox; with it, only the document
+                // type is open, in a fixed order.
+                if *block == Block::ObjectIdentifier {
+                    continue;
+                }
+                let fixed = object && *block != Block::DocumentType;
+                let l = ui.label(format!("{} ({})", i.tr(block.label()), syntax.sign(*block)));
+                ui.add_enabled_ui(!fixed, |ui| {
+                    egui::ComboBox::from_id_salt(("block_state", block.key()))
+                        .selected_text(i.tr(state.label()))
+                        .show_ui(ui, |ui| {
+                            for st in BlockState::ALL {
+                                ui.selectable_value(state, st, i.tr(st.label()));
+                            }
+                        })
+                        .response
+                        .labelled_by(l.id);
+                });
+                ui.horizontal(|ui| {
+                    // The order of the rows is the order of the blocks in names and trees.
+                    if ui
+                        .add_enabled(!object && k > first, egui::Button::new("⏶"))
+                        .on_hover_text(i.tr("Move up"))
+                        .clicked()
+                    {
+                        let prev = visible.iter().rev().find(|v| **v < k).copied();
+                        swap = prev.map(|p| (p, k));
+                    }
+                    if ui
+                        .add_enabled(!object && k < last, egui::Button::new("⏷"))
+                        .on_hover_text(i.tr("Move down"))
+                        .clicked()
+                    {
+                        let next = visible.iter().find(|v| **v > k).copied();
+                        swap = next.map(|n| (k, n));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    if let Some((a, b)) = swap {
+        blocks.swap(a, b);
+    }
+}
+
+/// The Extended reference identification checkbox (PRJ-032); true when it changed.
+pub fn extended_reference_ui(ui: &mut egui::Ui, i: &I18n, on: &mut bool, enabled: bool) -> bool {
+    ui.add_enabled(
+        enabled,
+        egui::Checkbox::new(on, i.tr("Extended reference identification")),
+    )
+    .on_hover_text(i.tr(
+        "Devices follow IEC 81346: pages do not structure them and the device sign is always written",
+    ))
+    .changed()
+}
+
+/// One device structure per category; "…" opens the device structure dialog (PRJ-026).
+/// `settings` are the project's.
+pub fn device_structures_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    edit: &mut StructureEdit,
+    settings: &seized_core::settings::Settings,
+    syntax: &seized_core::identifier::Syntax,
+) {
+    let extended = edit.extended;
+    let device_schemes = &state.device_schemes;
+    // PRJ-026: the deprecated superior option, only where used or allowed; not under
+    // extended reference identification.
+    let offer_superior =
+        settings.bool(seized_core::settings::NON_STANDARD_STRUCTURE) || edit.devices.any_superior();
+    egui::Grid::new("device_structures")
+        .num_columns(4)
+        .striped(true)
+        .show(ui, |ui| {
+            for cat in DeviceCategory::ALL {
+                let l = ui.label(i.tr(cat.label()));
+                let scheme = edit.devices.of(cat).clone();
+                let name = device_schemes
+                    .iter()
+                    .find(|s| crate::state::device_scheme_of(s).ok().as_ref() == Some(&scheme))
+                    .map_or_else(|| i.tr("(own)").to_string(), |s| s.name.clone());
+                egui::ComboBox::from_id_salt(("device_scheme", cat.key()))
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        for s in device_schemes.iter() {
+                            let Ok(sc) = crate::state::device_scheme_of(s) else {
+                                continue;
+                            };
+                            if ui.selectable_label(sc == scheme, &s.name).clicked() {
+                                edit.devices.set(cat, sc);
+                            }
+                        }
+                    })
+                    .response
+                    .labelled_by(l.id);
+                if ui
+                    .button("…")
+                    .labelled_by(l.id)
+                    .on_hover_text(i.tr("Device structure"))
+                    .clicked()
+                {
+                    let scheme_name = device_schemes
+                        .iter()
+                        .find(|s| {
+                            crate::state::device_scheme_of(s).ok().as_ref() == Some(&scheme)
+                        })
+                        .map_or_else(
+                            || seized_core::scheme::DEFAULT_SCHEME.to_string(),
+                            |s| s.name.clone(),
+                        );
+                    edit.device_dialog = Some(DeviceDialog {
+                        category: cat,
+                        scheme_name,
+                        scheme,
+                        name_buf: String::new(),
+                    });
+                }
+                if offer_superior && cat.superior_setting().is_some() {
+                    let has_blocks = seized_core::device_structure::STRUCTURE_BLOCKS
+                        .iter()
+                        .any(|b| edit.devices.of(cat).uses(*b));
+                    let mut on = edit.devices.superior(cat);
+                    if ui
+                        .add_enabled(
+                            has_blocks && !extended,
+                            egui::Checkbox::new(&mut on, i.tr("Superior")),
+                        )
+                        .on_hover_text(i.tr(
+                            "Deprecated: devices typed without the device sign have no structure (X3 stays X3)",
+                        ))
+                        .changed()
+                    {
+                        edit.devices.set_superior(cat, on);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    if let Some(mut d) = edit.device_dialog.take() {
+        match device_dialog(state, ui.ctx(), i, &mut d, syntax) {
+            Some(true) => edit.devices.set(d.category, d.scheme),
+            Some(false) => {}
+            None => edit.device_dialog = Some(d),
+        }
+    }
 }
 
 /// State of the Information page.
@@ -238,7 +545,7 @@ pub fn statistics_view(state: &mut AppState, ui: &mut egui::Ui, stats: &Statisti
 }
 
 /// The users that have project `path` open, as a table (PRJ-038).
-pub fn users_view(ui: &mut egui::Ui, i: &crate::i18n::I18n, users: &[Presence]) {
+pub fn users_view(ui: &mut egui::Ui, i: &I18n, users: &[Presence]) {
     if users.is_empty() {
         ui.weak(i.tr("Nobody has the project open."));
         return;
@@ -333,7 +640,7 @@ fn in_category(category: &Option<String>, d: &PropertyDef) -> bool {
 fn device_dialog(
     state: &mut AppState,
     ctx: &egui::Context,
-    i: &crate::i18n::I18n,
+    i: &I18n,
     d: &mut DeviceDialog,
     syntax: &seized_core::identifier::Syntax,
 ) -> Option<bool> {
@@ -690,286 +997,46 @@ impl SeizedSchematicApp {
     /// block (PRJ-029). Apply gives it to the project unless page names would clash
     /// (PRJ-027). Signs and separators are project settings (PRJ-031).
     fn structure_tab(&mut self, ui: &mut egui::Ui, page: &mut InfoPage) {
-        use crate::widgets::{SchemeTarget, run_scheme_cmd, scheme_bar};
         use seized_core::scheme::SchemeOrigin;
         let i = self.state.i18n.clone();
-        let current_name = self.state.settings.text("project.structure.page_scheme");
-        let current = PageScheme::parse(&self.state.settings.text("project.structure.page_blocks"))
-            .unwrap_or_else(|_| PageScheme::all_identifying());
-        let current_devices = self.state.completion().structures;
-        let edit = page.structure.get_or_insert_with(|| {
-            Box::new(StructureEdit {
-                scheme_name: current_name.clone(),
-                scheme: current.clone(),
-                name_buf: String::new(),
-                devices: current_devices.clone(),
-                device_dialog: None,
-            })
-        });
+        let settings = self.state.settings.clone();
+        let current = StructureEdit::of(&settings);
+        let edit = page
+            .structure
+            .get_or_insert_with(|| Box::new(current.clone()));
+        // It is applied at once, here or by whoever else changes the setting.
+        edit.extended = current.extended;
         let can_edit = self.state.can_edit();
-        ui.label(RichText::new(i.tr("Pages")).strong());
-        let cmd = scheme_bar(
-            ui,
-            &i,
-            "page_schemes",
-            &self.state.page_schemes,
-            &edit.scheme_name,
-        );
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("Name"));
-            ui.text_edit_singleline(&mut edit.name_buf)
-                .labelled_by(l.id);
-        });
         // New schemes are stored in the project when it can be changed, else for the user.
         let origin = if can_edit {
             SchemeOrigin::Project
         } else {
             SchemeOrigin::User
         };
-        let values = |scheme: &PageScheme| {
-            std::collections::BTreeMap::from([(
-                "blocks".to_string(),
-                Value::Text(scheme.to_text()),
-            )])
-        };
-        if let Some(cmd) = cmd {
-            let current = values(&edit.scheme);
-            let result = run_scheme_cmd(
-                cmd,
-                SchemeTarget {
-                    set: &mut self.state.page_schemes,
-                    selected: &edit.scheme_name,
-                    origin,
-                    config_root: &self.state.config.root,
-                },
-                &mut edit.name_buf,
-                || current,
-                &i,
-            )
-            .and_then(|out| {
-                if let Some(n) = out.selected {
-                    let set = &self.state.page_schemes;
-                    edit.scheme = set
-                        .get(&n)
-                        .ok_or_else(|| format!("no scheme named {n}"))
-                        .and_then(crate::state::page_scheme_of)?;
-                    edit.scheme_name = n;
-                }
-                if let Some(m) = out.status {
-                    self.state.status = m;
-                }
-                if out.changed {
-                    let set = self.state.page_schemes.clone();
-                    self.state
-                        .save_scheme_set(&set)
-                        .map_err(|e| format!("Saving page structure schemes failed: {e}"))?;
-                }
-                Ok(())
-            });
-            if let Err(e) = result {
-                page.error = Some(e);
-            }
-        }
         let syntax = self.state.page_structure.syntax.clone();
-        // PRJ-029, ADR-0026: the object identifier, with extended reference identification.
-        let extended_on = self
-            .state
-            .settings
-            .bool(seized_core::boxes::EXTENDED_REFERENCE);
-        let mut object = edit.scheme.uses_object_identifier();
-        if ui
-            .add_enabled(
-                extended_on,
-                egui::Checkbox::new(&mut object, i.tr("Object identifier: use for structuring")),
-            )
-            .on_hover_text(i.tr(
-                "Pages are named by the object they document and the document type: -K01.Q01&EFS/1",
-            ))
-            .changed()
-        {
-            for (b, st) in edit.scheme.blocks.iter_mut() {
-                if *b == Block::ObjectIdentifier {
-                    *st = if object {
-                        BlockState::Identifying
-                    } else {
-                        BlockState::NotAvailable
-                    };
-                }
-            }
-            edit.scheme = edit.scheme.normalized(true);
-        }
-        let blocks = &mut edit.scheme.blocks;
-        let mut swap = None;
-        egui::Grid::new("page_scheme")
-            .num_columns(3)
-            .striped(true)
-            .show(ui, |ui| {
-                ui.strong(i.tr("Structure"));
-                ui.strong(i.tr("Value"));
-                ui.end_row();
-                // The hidden object identifier row is no place to move a block to.
-                let visible: Vec<usize> = blocks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (b, _))| *b != Block::ObjectIdentifier)
-                    .map(|(k, _)| k)
-                    .collect();
-                let (first, last) = (
-                    visible.first().copied().unwrap_or(0),
-                    visible.last().copied().unwrap_or(0),
-                );
-                for (k, (block, state)) in blocks.iter_mut().enumerate() {
-                    // The object identifier has its checkbox; with it, only the document
-                    // type is open, in a fixed order.
-                    if *block == Block::ObjectIdentifier {
-                        continue;
-                    }
-                    let fixed = object && *block != Block::DocumentType;
-                    let l = ui.label(format!("{} ({})", i.tr(block.label()), syntax.sign(*block)));
-                    ui.add_enabled_ui(!fixed, |ui| {
-                        egui::ComboBox::from_id_salt(("block_state", block.key()))
-                            .selected_text(i.tr(state.label()))
-                            .show_ui(ui, |ui| {
-                                for st in BlockState::ALL {
-                                    ui.selectable_value(state, st, i.tr(st.label()));
-                                }
-                            })
-                            .response
-                            .labelled_by(l.id);
-                    });
-                    ui.horizontal(|ui| {
-                        // The order of the rows is the order of the blocks in names and trees.
-                        if ui
-                            .add_enabled(!object && k > first, egui::Button::new("⏶"))
-                            .on_hover_text(i.tr("Move up"))
-                            .clicked()
-                        {
-                            let prev = visible.iter().rev().find(|v| **v < k).copied();
-                            swap = prev.map(|p| (p, k));
-                        }
-                        if ui
-                            .add_enabled(!object && k < last, egui::Button::new("⏷"))
-                            .on_hover_text(i.tr("Move down"))
-                            .clicked()
-                        {
-                            let next = visible.iter().find(|v| **v > k).copied();
-                            swap = next.map(|n| (k, n));
-                        }
-                    });
-                    ui.end_row();
-                }
-            });
-        if let Some((a, b)) = swap {
-            blocks.swap(a, b);
-        }
-        // PRJ-026: one device structure per category; "…" opens the device structure dialog.
+        page_structure_ui(
+            &mut self.state,
+            ui,
+            &i,
+            edit,
+            origin,
+            &syntax,
+            &mut page.error,
+        );
         ui.add_space(8.0);
         ui.label(RichText::new(i.tr("Devices")).strong());
         // PRJ-032, ADR-0024: applied at once; the DTs follow.
-        let mut extended = self
-            .state
-            .settings
-            .bool(seized_core::boxes::EXTENDED_REFERENCE);
-        if ui
-            .add_enabled(
-                can_edit,
-                egui::Checkbox::new(&mut extended, i.tr("Extended reference identification")),
-            )
-            .on_hover_text(i.tr(
-                "Devices follow IEC 81346: pages do not structure them and the device sign is always written",
-            ))
-            .changed()
-        {
+        if extended_reference_ui(ui, &i, &mut edit.extended, can_edit) {
             page.error = self
                 .state
-                .set_setting(seized_core::boxes::EXTENDED_REFERENCE, Value::Bool(extended))
+                .set_setting(
+                    seized_core::boxes::EXTENDED_REFERENCE,
+                    Value::Bool(edit.extended),
+                )
                 .err();
         }
-        let device_schemes = &self.state.device_schemes;
-        // PRJ-026: the deprecated superior option, only where used or allowed; not under
-        // extended reference identification.
-        let offer_superior = self
-            .state
-            .settings
-            .bool(seized_core::settings::NON_STANDARD_STRUCTURE)
-            || edit.devices.any_superior();
-        egui::Grid::new("device_structures")
-            .num_columns(4)
-            .striped(true)
-            .show(ui, |ui| {
-                for cat in DeviceCategory::ALL {
-                    let l = ui.label(i.tr(cat.label()));
-                    let scheme = edit.devices.of(cat).clone();
-                    let name = device_schemes
-                        .iter()
-                        .find(|s| crate::state::device_scheme_of(s).ok().as_ref() == Some(&scheme))
-                        .map_or_else(|| i.tr("(own)").to_string(), |s| s.name.clone());
-                    egui::ComboBox::from_id_salt(("device_scheme", cat.key()))
-                        .selected_text(name)
-                        .show_ui(ui, |ui| {
-                            for s in device_schemes.iter() {
-                                let Ok(sc) = crate::state::device_scheme_of(s) else {
-                                    continue;
-                                };
-                                if ui.selectable_label(sc == scheme, &s.name).clicked() {
-                                    edit.devices.set(cat, sc);
-                                }
-                            }
-                        })
-                        .response
-                        .labelled_by(l.id);
-                    if ui
-                        .button("…")
-                        .labelled_by(l.id)
-                        .on_hover_text(i.tr("Device structure"))
-                        .clicked()
-                    {
-                        let scheme_name = device_schemes
-                            .iter()
-                            .find(|s| {
-                                crate::state::device_scheme_of(s).ok().as_ref() == Some(&scheme)
-                            })
-                            .map_or_else(
-                                || seized_core::scheme::DEFAULT_SCHEME.to_string(),
-                                |s| s.name.clone(),
-                            );
-                        edit.device_dialog = Some(DeviceDialog {
-                            category: cat,
-                            scheme_name,
-                            scheme,
-                            name_buf: String::new(),
-                        });
-                    }
-                    if offer_superior && cat.superior_setting().is_some() {
-                        let has_blocks = seized_core::device_structure::STRUCTURE_BLOCKS
-                            .iter()
-                            .any(|b| edit.devices.of(cat).uses(*b));
-                        let mut on = edit.devices.superior(cat);
-                        if ui
-                            .add_enabled(
-                                has_blocks && !extended,
-                                egui::Checkbox::new(&mut on, i.tr("Superior")),
-                            )
-                            .on_hover_text(i.tr(
-                                "Deprecated: devices typed without the device sign have no structure (X3 stays X3)",
-                            ))
-                            .changed()
-                        {
-                            edit.devices.set_superior(cat, on);
-                        }
-                    }
-                    ui.end_row();
-                }
-            });
-        if let Some(mut d) = edit.device_dialog.take() {
-            match device_dialog(&mut self.state, ui.ctx(), &i, &mut d, &syntax) {
-                Some(true) => edit.devices.set(d.category, d.scheme),
-                Some(false) => {}
-                None => edit.device_dialog = Some(d),
-            }
-        }
-        let devices_pending = edit.devices != current_devices;
-        let pending = edit.scheme != current || edit.scheme_name != current_name || devices_pending;
+        device_structures_ui(&mut self.state, ui, &i, edit, &settings, &syntax);
+        let pending = edit.differs(&current);
         let (mut apply, mut revert) = (false, false);
         ui.horizontal(|ui| {
             apply = ui
@@ -981,22 +1048,8 @@ impl SeizedSchematicApp {
                 .clicked();
         });
         if apply {
-            let (name, scheme) = (edit.scheme_name.clone(), edit.scheme.clone());
-            let devices = edit.devices.clone();
-            let page_pending = scheme != current || name != current_name;
-            page.error = (if page_pending {
-                self.state.set_page_scheme(&name, &scheme)
-            } else {
-                Ok(())
-            })
-            .and_then(|()| {
-                if devices_pending {
-                    self.state.set_device_structures(&devices)
-                } else {
-                    Ok(())
-                }
-            })
-            .err();
+            let edit = edit.clone();
+            page.error = self.state.apply_structure(&edit).err();
         }
         if revert {
             page.structure = None;

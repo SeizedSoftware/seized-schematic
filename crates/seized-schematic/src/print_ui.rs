@@ -397,6 +397,8 @@ impl AppState {
             size: s.size(),
             margins: Some(s.margins),
             pdfa: false,
+            read_only: false,
+            quick_web: false,
             draw,
             created,
             jump_zoom_mm: None,

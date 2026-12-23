@@ -39,6 +39,7 @@
 "data.comparison_results" = { kind = "own", from = "list + git-compare" }
 "data.revision_add_markers" = { kind = "own", from = "cloud + plus" }
 "data.revision_delete_markers" = { kind = "own", from = "cloud + x" }
+"data.revision_delete_permanently" = { kind = "own", from = "trash + x" }
 "data.revision_deleted_pages" = { kind = "own", from = "file + x" }
 "data.project_options_navigator" = { kind = "own", from = "list-tree + toggle-right" }
 "data.project_option_section" = { kind = "own", from = "layers + plus" }
@@ -306,6 +307,7 @@
 "project.export_pdf" = { kind = "tabler", from = "file-type-pdf" }
 "project.import_dxf" = { kind = "tabler-derived", from = "file-vector + badge in" }
 "project.management" = { kind = "tabler-derived", from = "folders + badge list" }
+"project.management_database" = { kind = "own", from = "folder + database" }
 "project.new" = { kind = "tabler", from = "folder-plus" }
 "project.open" = { kind = "tabler", from = "folder-open" }
 "project.print" = { kind = "tabler", from = "printer" }
@@ -557,3 +559,6 @@
 "FormatText" = { kind = "tabler-derived", from = "typography + badge paint" }
 "FormatComponentTexts" = { kind = "own", from = "device + text lines + badge paint" }
 "UpdatesOpen" = { kind = "own", from = "circling arrow + arrow down" }
+"insert.window_legends" = { kind = "own", from = "mounting panel + list" }
+"edit.legend_items" = { kind = "own", from = "list + pencil" }
+"edit.update_main_elements" = { kind = "own", from = "device + arrow back" }

@@ -296,13 +296,63 @@ pub fn placed(doc: &Document, o: &Object) -> Option<Placed> {
     })
 }
 
+/// The changes making T-nodes, double junctions and jumpers specify their targets again
+/// where no net definition point says how their net is wired (PRJ-045).
+pub fn specify_targets_outside_nets(
+    doc: &Document,
+    options: &crate::connection::Options,
+) -> Vec<Change> {
+    let unspecified: Vec<(&Object, Point)> = doc
+        .of_class(CLASS)
+        .filter(|o| !ConnectionSymbol(o).specifies_targets())
+        .filter(|o| placed(doc, o).is_some_and(|p| p.kind.is_junction()))
+        .filter_map(|o| Some((o, ConnectionSymbol(o).insertion_point()?)))
+        .collect();
+    if unspecified.is_empty() {
+        return Vec::new();
+    }
+    let pages = doc
+        .of_class(crate::props::class::PAGE)
+        .map(|p| p.id)
+        .collect();
+    let nets: Vec<Vec<crate::connection::End>> = crate::net::seeds(doc, options)
+        .into_iter()
+        .map(|(_, seed)| crate::net::net_points(doc, seed))
+        .collect();
+    let defined: Vec<_> = crate::connection::derive(doc, &pages, options)
+        .into_iter()
+        .filter(|w| nets.iter().any(|n| n.contains(&w.source)))
+        .collect();
+    unspecified
+        .into_iter()
+        .filter(|(o, at)| {
+            !defined.iter().any(|w| {
+                o.parent.is_some_and(|p| w.pages.contains(&p))
+                    && w.lines
+                        .iter()
+                        .any(|(a, b)| nearest_on_segment(*a, *b, *at).distance(*at) < 1e-6)
+            })
+        })
+        .map(|(o, _)| Change::set(o.id, SPECIFY_TARGETS_KEY, Value::Bool(true)))
+        .collect()
+}
+
 /// The break points placed on `page`.
 pub fn break_point_objects(doc: &Document, page: ObjectId) -> impl Iterator<Item = &Object> {
-    doc.children(page).filter(|o| {
-        o.class == CLASS
-            && crate::component::SymbolRef::of(o)
-                .is_some_and(|r| r.library == LIBRARY && r.number == BREAK_POINT)
-    })
+    doc.children(page).filter(|o| is_break_point(o))
+}
+
+fn is_break_point(o: &Object) -> bool {
+    o.class == CLASS
+        && crate::component::SymbolRef::of(o)
+            .is_some_and(|r| r.library == LIBRARY && r.number == BREAK_POINT)
+}
+
+/// Where `o` cuts autoconnect lines, when it is a break point (CON-008).
+pub fn break_point(o: &Object) -> Option<Point> {
+    ConnectionSymbol(o)
+        .insertion_point()
+        .filter(|_| is_break_point(o))
 }
 
 /// The break points of `page`: where autoconnect lines are cut (CON-008).

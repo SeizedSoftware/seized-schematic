@@ -2242,6 +2242,18 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, _| s.ask_deleted_pages().map_err(fail),
     );
     r.enabled_when("data.revision_deleted_pages", |s| s.project.is_some());
+    r.register(
+        def(
+            "data.revision_delete_permanently",
+            "Delete permanently",
+            "Delete the selected deletion markers with what they store; Delete puts them back",
+            None,
+        ),
+        |s: &mut AppState, _| s.delete_permanently().map_err(fail),
+    );
+    r.enabled_when("data.revision_delete_permanently", |s| {
+        s.can_edit() && !s.selected_deletion_markers().is_empty()
+    });
     // TRN-001…011 (ADR-0091): the dictionary.
     r.register(
         def(
@@ -5448,6 +5460,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::plugin_contributions::register(&mut r);
     crate::addons::register(&mut r);
     crate::external_edit_ui::register(&mut r);
+    crate::management_database_ui::register(&mut r);
     crate::bld_ui::register(&mut r);
     crate::prod_order_ui::register(&mut r);
     crate::sql_server_ui::register(&mut r);
@@ -5515,6 +5528,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::updates_ui::register(&mut r);
     crate::model_vars_ui::register(&mut r);
     crate::mcp::register(&mut r);
+    crate::remote::register(&mut r);
     crate::harness_hub_ui::register(&mut r);
     crate::harness_group_ui::register(&mut r);
     crate::harness_nailboard_ui::register(&mut r);
@@ -5793,6 +5807,9 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.mounting_panel"),
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
+                            button("insert.window_legends"),
+                            button("edit.legend_items"),
+                            button("edit.update_main_elements"),
                             button("edit.swap_representation"),
                             button("insert.routing_point"),
                             button("insert.structure_routing_point"),
@@ -6209,6 +6226,7 @@ pub fn default_ribbon() -> Ribbon {
                                     Entry::new("data.revision_add_markers"),
                                     Entry::new("data.revision_delete_markers"),
                                     Entry::new("data.revision_deleted_pages"),
+                                    Entry::new("data.revision_delete_permanently"),
                                     Entry::new("tools.compress"),
                                     Entry::new("tools.clean_up"),
                                     Entry::new("data.revision_remove_protection"),

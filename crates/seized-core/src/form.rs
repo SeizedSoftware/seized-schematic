@@ -616,6 +616,10 @@ pub struct Form {
     /// connection diagrams write a row per internal/external point pair.
     #[serde(default)]
     pub point_specific: bool,
+    /// "Output deleted pages" (PDAT-056): the revision overview lists the pages deleted in
+    /// the revision project after the completed ones.
+    #[serde(default)]
+    pub deleted_pages: bool,
     /// The properties of connection diagram forms (MD-033).
     #[serde(default)]
     pub connection_diagram: ConnectionDiagram,
@@ -767,6 +771,7 @@ impl Form {
             row_frames: false,
             replace_variable_values: false,
             point_specific: false,
+            deleted_pages: false,
             connection_diagram: ConnectionDiagram::default(),
             index_graphics: Vec::new(),
             property_graphics: Vec::new(),

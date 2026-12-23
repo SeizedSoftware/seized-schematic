@@ -26,6 +26,7 @@ seized-schematic project.ssch export /TYPE:PDFPROJECTSCHEME /EXPORTFILE:out.pdf
 | [Scripts](#scripts) | conditions, loops, your own commands and menu items |
 | [Plug-ins](#plugins) | large extensions, compiled |
 | [Job server](#jobs) | work that others request, on another computer |
+| [Remote access](#remote) | your own programs that run commands here |
 | [AI agents](agents.md) | tasks in plain language |
 
 ## Proceed as follows
@@ -86,6 +87,19 @@ A job server takes jobs, for example "generate this project with these values", 
 1. The server is set up by your administrator. Enter its address in the settings.
 2. {cmd:JobWorkerStart} makes this computer a worker. While it runs, its settings are locked. {cmd:JobWorkerStop} ends it.
 3. {cmd:JobServerOpen} opens the page of the server in the browser, with the queue and the results.
+
+<a id="remote"></a>
+### Let another program control this one
+
+Remote access lets your own programs, an ERP system for example, run commands in the open project.
+
+1. Open the settings, page **Remote access**, and switch on **Allow remote access**.
+2. Programs you start on this computer may now edit the project. **Profile of your own programs** sets what they may do. The profiles are those of the [agents](agents.md#agent-rights).
+3. For any other program type a name and click **Create token**. The token is shown once. Copy it into the program, with the address from the status bar.
+
+Each call is one step in the undo list. **Stop remote access** in the status bar ends it until you start the program again.
+
+Leave **Interface** at `127.0.0.1`. With another address other computers reach the program, and the tokens cross the network unencrypted.
 
 ## Reference
 

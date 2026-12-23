@@ -1169,52 +1169,6 @@ fn bus_data_issues(doc: &Document, c: &Completion) -> Vec<Issue> {
     out
 }
 
-/// The compression dropping bus data from every bus port that a single-line representation
-/// shows, too (PLC-040): only that one keeps it.
-pub fn drop_bus_data(doc: &Document, c: &Completion) -> Vec<Change> {
-    let ports: Vec<(&Object, [String; 4])> = doc
-        .of_class(function::CLASS)
-        .filter(|o| plc::kind(o).is_some_and(Kind::is_bus_port) && Function(o).is_logical())
-        .filter_map(|o| Some((o, plc::identity(doc, o, c)?)))
-        .collect();
-    let single_line = |o: &Object| Function(o).representation() == Representation::SingleLine;
-    let shown: BTreeSet<&[String; 4]> = ports
-        .iter()
-        .filter(|(o, _)| single_line(o))
-        .map(|(_, id)| id)
-        .collect();
-    ports
-        .iter()
-        .filter(|(o, id)| !single_line(o) && shown.contains(id))
-        .flat_map(|(o, _)| {
-            plc::SHARED_BUS
-                .iter()
-                .filter(|k| **k != plc::ADDRESS_KEY && o.get(k).is_some())
-                .map(|k| Change::SetProp {
-                    id: o.id,
-                    key: (*k).into(),
-                    slot: 0,
-                    value: None,
-                })
-        })
-        .collect()
-}
-
-/// The compression removing exchange GUIDs nothing uses (PLC-044): those of PLC functions in
-/// no configuration project, which no export writes.
-pub fn drop_unused_guids(doc: &Document, c: &Completion) -> Vec<Change> {
-    doc.of_class(function::CLASS)
-        .filter(|o| plc::kind(o).is_some() && !guid(o).is_empty())
-        .filter(|o| plc::configuration_project(doc, o, c).is_empty())
-        .map(|o| Change::SetProp {
-            id: o.id,
-            key: GUID_KEY.into(),
-            slot: GUID_SLOT,
-            value: None,
-        })
-        .collect()
-}
-
 /// The export preconditions of every configuration project (PLC-040, PLC-045) as check-run
 /// messages: unidentified cards, boxes of an exported device without its configuration
 /// project, cards on no rack or without a position, bus ports missing a required field,
@@ -1387,28 +1341,30 @@ pub fn issues(doc: &Document, c: &Completion, found: &Determination) -> Vec<Issu
 }
 
 /// The cleanup copying each logical network master's physical network name to the network's
-/// slaves (PLC-040), on request.
-pub fn copy_network_names(doc: &Document) -> Vec<Change> {
+/// slaves (PLC-040, PRJ-046), on request. A network is told by its logical name and
+/// configuration project.
+pub fn copy_network_names(doc: &Document, c: &Completion) -> Vec<Change> {
+    let network = |o: &Object| {
+        (
+            o.text(plc::LOGICAL_NETWORK_KEY).to_string(),
+            plc::configuration_project(doc, o, c).to_string(),
+        )
+    };
     let ports: Vec<&Object> = doc
         .of_class(function::CLASS)
         .filter(|o| plc::kind(o).is_some_and(Kind::is_bus_port))
         .collect();
-    let masters: BTreeMap<&str, &str> = ports
+    let masters: BTreeMap<(String, String), &str> = ports
         .iter()
         .filter(|o| matches!(o.get(plc::MASTER_KEY), Some(Value::Bool(true))))
         .filter(|o| !o.text(plc::LOGICAL_NETWORK_KEY).is_empty())
-        .map(|o| {
-            (
-                o.text(plc::LOGICAL_NETWORK_KEY),
-                o.text(plc::PHYSICAL_NETWORK_KEY),
-            )
-        })
+        .map(|o| (network(o), o.text(plc::PHYSICAL_NETWORK_KEY)))
         .filter(|(_, p)| !p.is_empty())
         .collect();
     ports
         .iter()
         .filter_map(|o| {
-            let name = masters.get(o.text(plc::LOGICAL_NETWORK_KEY))?;
+            let name = masters.get(&network(o))?;
             (o.text(plc::PHYSICAL_NETWORK_KEY) != *name).then(|| {
                 Change::set(
                     o.id,
@@ -1704,7 +1660,7 @@ mod tests {
         let s = port(&mut p, "A1", "PN2", false);
         let ns = numbers(&p);
         assert!(ns.contains(&n::PLC_EXPORT_LOGICAL_SPLIT), "{ns:?}");
-        let fix = copy_network_names(&p.s.doc);
+        let fix = copy_network_names(&p.s.doc, &c());
         assert_eq!(fix.len(), 1);
         p.s.commit_system("fix", fix).unwrap();
         assert_eq!(p.o(s).text(plc::PHYSICAL_NETWORK_KEY), "PN1");

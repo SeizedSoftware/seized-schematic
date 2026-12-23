@@ -1,0 +1,20 @@
+[package]
+name = "seized-remote"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# The client library of remote control (ADR-0223), for programs that control a running Seized
+# Schematic. It depends on no other crate of the workspace, so that such a program stays small.
+[dependencies]
+# The user's data folder, where running instances announce themselves.
+directories = "6.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Plain HTTP only: remote control has no TLS.
+ureq = { version = "3.5.2", default-features = false, features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
