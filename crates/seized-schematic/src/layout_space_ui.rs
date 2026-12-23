@@ -187,6 +187,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         ui.label(i.tr("No project is open."));
         return;
     }
+    state.sync_view_previews();
     crate::filter_ui::nav_selector(state, ui, NavList::LayoutSpaces);
     ui.horizontal(|ui| {
         state.layout_copy_ui.mode.bar(ui, &i);

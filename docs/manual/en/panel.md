@@ -100,10 +100,10 @@ The preview shows where a click places. If a part can be mounted in several ways
 ### Save a view of a cabinet
 
 1. Open {cmd:data.layout_spaces_navigator} and unfold **Layout space views**.
-2. Turn the 3D view as you want it, hide what is in the way, and click **Add current view** at one of the ten places.
+2. Turn the 3D view as you want it, hide what is in the way, click one of the ten tiles, and click **Add current view**. A double click on an empty tile does the same.
 3. Type a name for it.
 
-**Use view** brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each place can have a key of its own in the settings of the shortcuts.
+Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
 ### Change a 3D layout

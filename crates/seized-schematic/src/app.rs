@@ -2941,6 +2941,19 @@ mod ui_tests {
     mod sequence;
     mod view3d_mouse;
 
+    /// Double-clicks `text`, apart from the clicks before: a third at once would make a
+    /// triple-click.
+    fn double_click(h: &mut Checked, text: &str) {
+        let t = h.ctx.input(|i| i.time) + 1.0;
+        h.input_mut().time = Some(t);
+        h.step();
+        for _ in 0..2 {
+            h.get_by_label(text).click();
+            h.step();
+        }
+        h.run_steps(3);
+    }
+
     #[test]
     fn the_production_client_covers_the_window_and_leaves() {
         // BLD-051: the application mode from the Tools tab's action, back to the editor.

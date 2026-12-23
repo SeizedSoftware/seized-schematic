@@ -38,19 +38,6 @@ fn panel_part(s: &mut AppState, number: &str, more: &[(&str, Value)]) {
     db.session.commit("d", changes).unwrap();
 }
 
-/// Double-clicks `text`, apart from the clicks before: a third at once would make a
-/// triple-click.
-fn double_click(h: &mut Checked, text: &str) {
-    let t = h.ctx.input(|i| i.time) + 1.0;
-    h.input_mut().time = Some(t);
-    h.step();
-    for _ in 0..2 {
-        h.get_by_label(text).click();
-        h.step();
-    }
-    h.run_steps(3);
-}
-
 fn panels(s: &AppState, page: ObjectId) -> Vec<ObjectId> {
     let doc = &s.session().unwrap().doc;
     doc.children(page)
