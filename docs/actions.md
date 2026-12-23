@@ -2749,6 +2749,12 @@ Insert into search results: Add the selected objects to the result list
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `edit.legend_items`
+
+Edit legend item…: Order and number the legend items of the selected mounting panel
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `edit.macro_box_assign`
 
 Assign objects to macro box: The other selected objects become the content of the one selected macro box
@@ -3066,6 +3072,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `edit.update_macro`
 
 Update macro: Replace the placed macro of the selection by its file's current content, keeping its DTs
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.update_main_elements`
+
+Update main elements: Give the main functions of the selected part placements' devices the parts of their placements
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3722,7 +3734,25 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `insert.grafcet_action`
 
-GRAFCET action: Place GRAFCET actions at the right edge of steps
+GRAFCET action: Place GRAFCET actions against the right edge of steps or of the action before them
+
+Channels: menus, command line, scripts.
+
+## `insert.grafcet_connected_action`
+
+GRAFCET action with connection: Place GRAFCET actions with the line connecting them to their step
+
+Channels: menus, command line, scripts.
+
+## `insert.grafcet_convergence`
+
+GRAFCET convergence: Lead branches together into one step or transition, or one branch back to an earlier one
+
+Channels: menus, command line, scripts.
+
+## `insert.grafcet_divergence`
+
+GRAFCET divergence: Branch a sequence: a step into transitions of which one is taken, a transition into steps that all become active
 
 Channels: menus, command line, scripts.
 
@@ -3834,6 +3864,12 @@ Place functional: Place the device navigator's function as property texts in a t
 
 Channels: menus, command line, scripts.
 
+## `insert.place_functional_macro`
+
+Place functional with macro graphic…: Place the device navigator's function as property texts with the graphic of its part's macro, or of a macro file; Tab: next variant, Shift+Tab: next representation type
+
+Channels: menus, command line, scripts.
+
 ## `insert.placeholder`
 
 Placeholder object: Make a placeholder object binding properties of the selected objects to variables with value sets
@@ -3930,6 +3966,30 @@ Routing point: Place routing points on a topology page, one per click
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.sequence_and`
+
+AND condition: Place the sign for signals that are needed together; Tab: box or bar
+
+Channels: menus, command line, scripts.
+
+## `insert.sequence_arrow`
+
+Arrow: Place an arrow in a functional diagram; Tab turns it and gives it a shaft
+
+Channels: menus, command line, scripts.
+
+## `insert.sequence_or`
+
+OR condition: Place the sign for signals of which one is enough; Tab: box or dot
+
+Channels: menus, command line, scripts.
+
+## `insert.sequence_signal`
+
+Signal point: Place a signal point where a signal of a functional diagram starts; Tab: open or filled
+
+Channels: menus, command line, scripts.
+
 ## `insert.shield`
 
 Shield: Draw a shield across connections: they take its name and its cable's DT
@@ -3999,6 +4059,12 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `insert.topology_function`
 
 Topology function: Place the functions selected in the device navigator as topology functions, one per click
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.window_legends`
+
+Generate window legends: Place the legend of each mounting panel of the page, one after the other
 
 Channels: menus, command line, scripts, ribbon customization.
 

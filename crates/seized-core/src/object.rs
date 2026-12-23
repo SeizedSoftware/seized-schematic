@@ -447,10 +447,10 @@ impl Document {
     /// Copies of object `root` and everything beneath it, each with a new id, the copies'
     /// parent links pointing at the copies and the root's copy under `parent`; the root's
     /// copy first, parents before children. Group memberships (ADR-0011) inside the subtree
-    /// follow to the copied groups.
+    /// follow to the copied groups, and what else refers to a copied element.
     pub fn copy_subtree(&self, root: ObjectId, parent: Option<ObjectId>) -> Vec<Object> {
         let order = self.subtree(root);
-        let map: BTreeMap<ObjectId, ObjectId> =
+        let map: std::collections::HashMap<ObjectId, ObjectId> =
             order.iter().map(|o| (*o, ObjectId::new())).collect();
         order
             .iter()
@@ -468,6 +468,7 @@ impl Document {
                     c.props
                         .insert_raw(crate::groups::GROUP_KEY, 0, Value::Text(g.to_string()));
                 }
+                crate::graphics::follow_copies(&mut c, &map);
                 c
             })
             .collect()

@@ -147,10 +147,20 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     };
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
-    // TRM-022: placing a terminal tells which strip it joins.
-    let hint = view
-        .pick_point()
-        .and_then(|c| state.terminal_hint(id, state.constrain(geom(c))));
+    // TRM-022: placing a terminal tells which strip it joins; GED-074: placing parts, the
+    // position on their mounting panel.
+    let hint = view.pick_point().and_then(|c| {
+        let at = state.constrain(geom(c));
+        state.terminal_hint(id, at).or_else(|| {
+            let d = state.position_on_panel(id, at)?;
+            Some(format!(
+                "{}: X {}  Y {}",
+                state.i18n.tr("Mounting panel"),
+                state.fmt_length(d.x),
+                state.fmt_length(d.y)
+            ))
+        })
+    });
     let asked = egui::Panel::bottom(("editor_status", id))
         .resizable(false)
         .show(ui, |ui| {
@@ -567,7 +577,13 @@ fn editor_input(
                     });
                 let shift = ui.input(|i| i.modifiers.shift);
                 state.select_at(page, geom(p), tol, ctrl, shift);
-                if let Some((id, placed)) = selected_text
+                // GED-089: Shift+click on the text of a GRAFCET element edits it.
+                if shift
+                    && !ctrl
+                    && let Some(text) = state.grafcet_text_at(page, geom(p), tol)
+                {
+                    state.start_direct_edit(text, None);
+                } else if let Some((id, placed)) = selected_text
                     && !ctrl
                 {
                     state.pending_direct_edit = Some((id, placed, ui.input(|i| i.time)));
@@ -975,6 +991,22 @@ fn editor_input(
         {
             result = state.next_representation();
         }
+        // GED-089: Tab steps through the variants of what the operational sequence commands
+        // place, Shift+Tab through a macro graphic's representation types.
+        if matches!(
+            state.tools.active,
+            crate::tools::Tool::PlaceFunctional { .. }
+                | crate::tools::Tool::PlaceGrafcet(_)
+                | crate::tools::Tool::PlaceSign { .. }
+        ) {
+            let tab = |m| ui.ctx().input_mut(|i| i.consume_key(m, egui::Key::Tab));
+            let shift = tab(egui::Modifiers::SHIFT);
+            if (shift || tab(egui::Modifiers::NONE))
+                && let Some(done) = state.sequence_tab(shift)
+            {
+                result = done;
+            }
+        }
         // Placing a symbol: Tab turns its connection direction counter-clockwise; Ctrl and
         // moving the mouse steps through its variants (DEV-025).
         let ctrl_move = ui.input(|i| {
@@ -1028,17 +1060,6 @@ fn editor_input(
             && key(egui::Key::Tab)
         {
             *direction = direction.turned();
-        }
-        // GED-089: Tab steps through the GRAFCET step variants while placing steps.
-        if let crate::tools::Tool::PlaceGrafcet {
-            element: seized_core::grafcet::Element::Step,
-            variant,
-            ..
-        } = &mut state.tools.active
-            && key(egui::Key::Tab)
-        {
-            *variant = variant.next();
-            state.status = state.i18n.tr(variant.label()).to_string();
         }
         // Highlighting an area: Tab switches to the other corner (GED-023).
         if let crate::tools::Tool::SelectArea { first: Some(a) } = &mut state.tools.active

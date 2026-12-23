@@ -464,23 +464,6 @@ pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec
     Ok(changes)
 }
 
-/// Renumber legend items (P3D-043): the items of `space` that have one, in their order,
-/// numbered from `start` in steps of `step`.
-pub fn renumber_legend(doc: &Document, space: ObjectId, start: i64, step: i64) -> Vec<Change> {
-    p3::items_in(doc, space)
-        .into_iter()
-        .filter(|o| o.get(LEGEND_KEY).is_some())
-        .enumerate()
-        .map(|(k, o)| {
-            Change::set(
-                o.id,
-                LEGEND_KEY,
-                Value::Text((start + step * k as i64).to_string()),
-            )
-        })
-        .collect()
-}
-
 /// The session `s` after `changes` would be refused for collisions: the first pair's text.
 pub fn refusal(s: &Session, pairs: &[(ObjectId, ObjectId)]) -> Option<String> {
     let (a, b) = pairs.first()?;
@@ -769,13 +752,37 @@ mod tests {
             ],
         )
         .unwrap();
-        p.s.commit("renumber", renumber_legend(&p.s.doc, p.space, 10, 10))
-            .unwrap();
-        let mut values: Vec<String> = [dev, dev2]
+        // P3D-043: listed by legend item and numbered in that order.
+        let listed = crate::report_panel::items_of_space(&p.s.doc, p.space);
+        let ids: Vec<ObjectId> = listed.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [dev, dev2]);
+        let n = crate::report_panel::Numbering {
+            start: 10,
+            increment: 10,
+            ..Default::default()
+        };
+        let changes = crate::report_panel::number(&p.s.doc, &ids, &n);
+        p.s.commit("renumber", changes).unwrap();
+        let values: Vec<String> = [dev, dev2]
             .iter()
             .map(|i| p.s.doc.get(*i).unwrap().text(LEGEND_KEY).to_string())
             .collect();
-        values.sort();
         assert_eq!(values, ["10", "20"]);
+        // Automatic: devices of one kind from the top down, then from the left.
+        let n = crate::report_panel::Numbering {
+            direction: crate::report_panel::NumberingDirection::Automatic,
+            ..Default::default()
+        };
+        let order: Vec<ObjectId> = crate::report_panel::numbers(&p.s.doc, &[dev2, dev], &n)
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        let at = |id| p3::world(&p.s.doc, p.s.doc.get(id).unwrap()).translation;
+        assert!(
+            (at(order[1]).z, -at(order[1]).x) < (at(order[0]).z, -at(order[0]).x),
+            "{:?} before {:?}",
+            at(order[0]),
+            at(order[1])
+        );
     }
 }

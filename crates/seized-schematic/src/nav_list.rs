@@ -27,6 +27,8 @@ pub struct ListOut {
     memory: Option<crate::table::TableMemory>,
     sort: Option<crate::table::Sort>,
     configure: bool,
+    /// The rows in the order they are listed.
+    pub shown: Vec<ObjectId>,
 }
 
 /// One navigator list: its table id, the class of its rows, its own column titles.
@@ -49,6 +51,23 @@ impl List<'_> {
         mode: &ListMode,
         rows: &[ObjectId],
         own: impl Fn(ObjectId, usize) -> String,
+        first: impl FnMut(&mut egui::Ui, ObjectId, String),
+    ) -> ListOut {
+        self.show_about(state, ui, i, mode, rows, |id| vec![id], own, first)
+    }
+
+    /// [`List::show`] for rows standing for several objects, as `about(id)` names them: a
+    /// configured column takes the first one's value, and a row is marked for any of them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_about(
+        &self,
+        state: &AppState,
+        ui: &mut egui::Ui,
+        i: &I18n,
+        mode: &ListMode,
+        rows: &[ObjectId],
+        about: impl Fn(ObjectId) -> Vec<ObjectId>,
+        own: impl Fn(ObjectId, usize) -> String,
         mut first: impl FnMut(&mut egui::Ui, ObjectId, String),
     ) -> ListOut {
         let mut memory = state.table_memory(self.id);
@@ -63,14 +82,17 @@ impl List<'_> {
                 .map_or_else(|| k.clone(), |d| i.tr(&d.name).to_string())
         }));
         let n_own = self.titles.len();
+        let about: Vec<Vec<ObjectId>> = rows.iter().map(|id| about(*id)).collect();
         let cells: Vec<Vec<String>> = rows
             .iter()
-            .map(|id| {
+            .zip(&about)
+            .map(|(id, about)| {
                 let mut row: Vec<String> = (0..n_own).map(|c| own(*id, c)).collect();
-                let o = s.doc.get(*id);
                 row.extend(extra.iter().map(|k| {
-                    let text = o
-                        .and_then(|o| seized_core::derived::value(&ctx, o, k, 0))
+                    let text = about
+                        .iter()
+                        .filter_map(|id| s.doc.get(*id))
+                        .find_map(|o| seized_core::derived::value(&ctx, o, k, 0))
                         .map(|v| v.display(&ctx.display))
                         .unwrap_or_default();
                     // UI-047: block properties and cross-references as the macro project
@@ -84,7 +106,6 @@ impl List<'_> {
         // RPT-007: rows a check message is about are marked.
         let faulty = state.faulty_devices();
         let tip = i.tr("Check message").to_string();
-        let marked = |id: ObjectId| revision_tip(&s.doc, i, id);
         let out = crate::table::show(
             ui,
             i,
@@ -102,10 +123,13 @@ impl List<'_> {
                 let row = order[r];
                 let text = cells[row][c].clone();
                 if c == 0 {
-                    let revision = marked(rows[row]);
-                    if faulty.contains(&rows[row]) || revision.is_some() {
+                    let revision = about[row]
+                        .iter()
+                        .find_map(|id| revision_tip(&s.doc, i, *id));
+                    let fault = about[row].iter().any(|id| faulty.contains(id));
+                    if fault || revision.is_some() {
                         ui.horizontal(|ui| {
-                            if faulty.contains(&rows[row]) {
+                            if fault {
                                 crate::icons::badge(ui, crate::icons::ui::FAULT, &tip);
                             }
                             if let Some(r) = &revision {
@@ -125,6 +149,7 @@ impl List<'_> {
             memory: out.memory_changed.then_some(memory),
             sort: out.sort_changed,
             configure: out.configure,
+            shown: order.iter().map(|k| rows[*k]).collect(),
         }
     }
 }

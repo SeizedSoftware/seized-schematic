@@ -2734,7 +2734,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::multi_user_ui::window(&mut self.state, &ctx);
         crate::filter_ui::dialog(&mut self.state, &ctx);
         crate::connection_numbering_ui::settings_window(&mut self.state, &ctx);
-        crate::panel_layout_nav::extension_window(&mut self.state, &ctx);
+        crate::panel_layout_nav::windows(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);
@@ -2876,8 +2876,10 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod manual;
+    mod panel_layout;
     mod pilot_cabinet;
     mod property_model;
+    mod sequence;
     mod view3d_mouse;
 
     #[test]
