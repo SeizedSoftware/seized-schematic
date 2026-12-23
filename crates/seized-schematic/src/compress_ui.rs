@@ -250,6 +250,7 @@ impl AppState {
             translation_languages: &languages,
             pages: &self.page_structure,
             settings: &texts,
+            determination: &seized_core::plc_exchange::Determination::from_settings(&self.settings),
             scope: &scope,
         };
         let p = self.project.as_ref().ok_or("no project is open")?;

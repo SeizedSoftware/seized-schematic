@@ -183,6 +183,23 @@ pub fn point_fields(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut C
                 ui.weak(symbolic(state, d));
             }
             ui.end_row();
+            // PLC-017: the structured variable the symbolic address is an element of.
+            text(
+                ui,
+                i,
+                d,
+                seized_core::plc_symbolic::UDT_NAME_KEY,
+                "UDT name",
+            );
+            ui.end_row();
+            text(
+                ui,
+                i,
+                d,
+                seized_core::plc_symbolic::UDT_TYPE_KEY,
+                "UDT type",
+            );
+            ui.end_row();
             text(ui, i, d, p::CHANNEL_KEY, "Channel designation");
             ui.horizontal(|ui| {
                 if get(d, p::CHANNEL_KEY).is_empty() {
@@ -332,7 +349,11 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = match id {
             "data.plc_copy_network_names" => ex::copy_network_names(doc, &self.completion()),
-            "data.plc_fill_data_types" => ex::fill_data_types(doc),
+            "data.plc_fill_data_types" => ex::fill_data_types(
+                doc,
+                &self.completion(),
+                &ex::Determination::from_settings(&self.settings),
+            ),
             _ => return Err(format!("Unknown PLC correction {id}")),
         };
         let n = changes.len();

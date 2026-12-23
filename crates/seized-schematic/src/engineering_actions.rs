@@ -924,10 +924,71 @@ impl AppState {
         Ok(())
     }
 
+    /// The full name of the CPU that PLCCPU, PLCSTATION and CONFIGURATIONPROJECT name
+    /// (API-055): PLCCPU is a full name, or the CPU's own name within the station and project
+    /// given. With none of them it is empty: the addresses without a CPU.
+    fn plc_cpu_of(&self, c: &ActionContext) -> Result<String, ActionError> {
+        use seized_core::plc;
+        let given = |k: &str| c.get(k).unwrap_or_default().trim().to_string();
+        let (project, station, cpu) = (
+            given("CONFIGURATIONPROJECT"),
+            given("PLCSTATION"),
+            given("PLCCPU"),
+        );
+        if station.is_empty() && cpu.is_empty() {
+            return Ok(String::new());
+        }
+        let doc = &self
+            .session()
+            .ok_or_else(|| failed("no project is open".to_string()))?
+            .doc;
+        let completion = self.completion();
+        let all: std::collections::BTreeSet<String> = doc
+            .of_class(seized_core::function::CLASS)
+            .filter(|o| plc::is_box(o))
+            .flat_map(|o| plc::cpus(doc, o, &completion))
+            .collect();
+        if all.contains(&cpu) {
+            return Ok(cpu);
+        }
+        let matching: Vec<&String> = all
+            .iter()
+            .filter(|full| {
+                let parts: Vec<&str> = full.split('.').collect();
+                let [p, s, n] = parts[..] else { return false };
+                (project.is_empty() || p == project)
+                    && (station.is_empty() || s == station)
+                    && (cpu.is_empty() || n == cpu)
+            })
+            .collect();
+        match matching[..] {
+            [one] => Ok(one.clone()),
+            [] => Err(failed(format!(
+                "The project has no CPU {}",
+                [project, station, cpu]
+                    .iter()
+                    .filter(|p| !p.is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(".")
+            ))),
+            _ => Err(failed(format!(
+                "PLCCPU and PLCSTATION fit several CPUs: {}",
+                matching
+                    .iter()
+                    .map(|m| m.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
+    }
+
     /// plcservice (AUTO-034, API-055): GENERATEPLCSCHEMATIC generates the schematic of every
     /// PLC device of the project as the dialog would (PLC-050), its configuration read from
     /// CONFIGFILE (PLC-053) and the page types the flags ask for; EXPORTASSIGNMENTLIST writes
-    /// a CPU's assignment list (PLC-047). The PLC configuration exchanges come with Phase 9.
+    /// a CPU's assignment list (PLC-031), EXPORTADDRESSOVERVIEW its address space assignment
+    /// (PLC-033); BUSDATAEXPORT and BUSDATAIMPORT exchange a configuration project as
+    /// AutomationML (PLC-041, PLC-042).
     fn plc_service_action(&mut self, c: &ActionContext) -> Result<(), ActionError> {
         self.require_project()?;
         let kind = c.get("TYPE").unwrap_or_default().to_uppercase();
@@ -965,13 +1026,13 @@ impl AppState {
                 Ok(())
             }
             "EXPORTASSIGNMENTLIST" => {
-                let cpu = c.get("PLCCPU").unwrap_or_default();
+                let cpu = self.plc_cpu_of(c)?;
                 let file = c
                     .get("ASSIGNMENTLISTFILE")
                     .or(c.get("DESTINATIONFILE"))
                     .filter(|f| !f.is_empty())
                     .ok_or_else(|| invalid("ASSIGNMENTLISTFILE is needed"))?;
-                self.export_assignment_list(cpu, file)
+                self.export_assignment_list(&cpu, file)
                     .map(drop)
                     .map_err(failed)
             }
@@ -980,17 +1041,20 @@ impl AppState {
                 let converter = c.get("CONVERTERID").unwrap_or_default();
                 let program = ex::program(converter).ok_or_else(|| {
                     invalid(format!(
-                        "No converter {converter}: the PLC data exchange writes AutomationML (aml, tia, step7classic)"
+                        "No converter {converter}: the PLC data exchange writes AutomationML ({})",
+                        ex::PROGRAMS.map(|p| p.id).join(", ")
                     ))
                 })?;
                 let version = match c.get("FORMAT").filter(|f| !f.trim().is_empty()) {
-                    Some(f) => ex::version(f)
-                        .ok_or_else(|| invalid(format!("No format {f}")))?,
+                    Some(f) => ex::version(f).ok_or_else(|| invalid(format!("No format {f}")))?,
                     None => *program.versions.last().unwrap_or(&ex::Version::V1_4),
                 };
                 let mut options = ex::Options::default();
                 for (name, field) in [
-                    ("EXPORTPORTSPECIFICINTERCONNECTION", &mut options.port_interconnection),
+                    (
+                        "EXPORTPORTSPECIFICINTERCONNECTION",
+                        &mut options.port_interconnection,
+                    ),
                     ("EXPORTACCESSORIES", &mut options.accessories),
                     ("EXPORTDRIVES", &mut options.drives),
                     (
@@ -1012,9 +1076,7 @@ impl AppState {
                     .ok_or_else(|| invalid("DESTINATIONFILE is needed"))?;
                 let path = std::path::PathBuf::from(file);
                 if path.is_file() && !flag(c, "OVERWRITE", false)? {
-                    return Err(failed(format!(
-                        "{file} exists; OVERWRITE:1 replaces it"
-                    )));
+                    return Err(failed(format!("{file} exists; OVERWRITE:1 replaces it")));
                 }
                 let language = c
                     .get("LANGUAGE")
@@ -1044,7 +1106,10 @@ impl AppState {
                     .filter(|l| !l.trim().is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| self.plc_export_language());
-                let project = c.get("CONFIGURATIONPROJECT").unwrap_or_default().to_string();
+                let project = c
+                    .get("CONFIGURATIONPROJECT")
+                    .unwrap_or_default()
+                    .to_string();
                 let r = self
                     .import_plc(
                         std::path::Path::new(file),
@@ -1061,12 +1126,25 @@ impl AppState {
                     r.updated,
                     self.i18n.tr("updated")
                 );
+                for m in &r.messages {
+                    self.status.push('\n');
+                    self.status.push_str(m);
+                }
                 Ok(())
             }
-            "EXPORTADDRESSOVERVIEW" => Err(failed(
-                "plcservice /TYPE:EXPORTADDRESSOVERVIEW is not available: generate the PLC address overview report instead"
-                    .to_string(),
-            )),
+            "EXPORTADDRESSOVERVIEW" => {
+                let file = c
+                    .get("DESTINATIONFILE")
+                    .filter(|f| !f.trim().is_empty())
+                    .ok_or_else(|| invalid("DESTINATIONFILE is needed"))?;
+                if std::path::Path::new(file).is_file() && !flag(c, "OVERWRITE", false)? {
+                    return Err(failed(format!("{file} exists; OVERWRITE:1 replaces it")));
+                }
+                let cpu = self.plc_cpu_of(c)?;
+                self.export_address_space(&cpu, file)
+                    .map(drop)
+                    .map_err(failed)
+            }
             other => Err(invalid(format!("plcservice has no TYPE {other}"))),
         }
     }
@@ -1220,7 +1298,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
     const PLC_SERVICE: &[Param] = &[
         Param::required(
             "TYPE",
-            "GENERATEPLCSCHEMATIC, EXPORTASSIGNMENTLIST, BUSDATAEXPORT or BUSDATAIMPORT",
+            "GENERATEPLCSCHEMATIC, EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW, BUSDATAEXPORT or BUSDATAIMPORT",
         ),
         Param::optional("PROJECTNAME", "The project, as edit finds it", ""),
         Param::optional("CONFIGFILE", "A saved generation configuration", ""),
@@ -1228,16 +1306,25 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         Param::optional("MULTILINEPAGES", "1: multi-line pages", "0").one_of(&["0", "1"]),
         Param::optional("OVERVIEWS", "1: I/O overviews", "0").one_of(&["0", "1"]),
         Param::optional("RACKOVERVIEWS", "1: rack overviews", "0").one_of(&["0", "1"]),
-        Param::optional("PLCCPU", "The CPU of the assignment list", ""),
+        Param::optional(
+            "PLCSTATION",
+            "EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW: the CPU's station ID",
+            "",
+        ),
+        Param::optional(
+            "PLCCPU",
+            "EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW: the CPU, by its full name or its own; addresses without a CPU when empty",
+            "",
+        ),
         Param::optional(
             "CONVERTERID",
-            "BUSDATAEXPORT: aml (default), tia or step7classic",
+            "BUSDATAEXPORT: aml (default), twincat3, nexeed, logicad3, iqworks, plcnext, studio5000, tia, tiaselection or step7classic; all write AutomationML",
             "",
         ),
         Param::optional("CONFIGURATIONPROJECT", "The configuration project", ""),
         Param::optional(
             "DESTINATIONFILE",
-            "BUSDATAEXPORT: the file, or the directory for step7classic",
+            "BUSDATAEXPORT: the file, or the directory for step7classic; EXPORTADDRESSOVERVIEW: the file, .csv or text",
             "",
         ),
         Param::optional("OVERWRITE", "1 replaces an existing file", "0").one_of(&["0", "1"]),
@@ -2448,6 +2535,71 @@ mod tests {
             s.run_action(Some(Channel::CommandLine), "plcservice", &mut c)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn the_address_overview_names_the_cpu_by_station_or_by_full_name() {
+        // API-055, PLC-033 acceptance: a card of two input bytes from address 4 gives lines
+        // for bytes 4 and 5 naming it; its CPU is named by station and name, or in full.
+        use seized_core::command::Change;
+        use seized_core::object::Object;
+        use seized_core::plc;
+        use seized_core::value::Value;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let root = s.project.as_ref().unwrap().root;
+        let changes = ["S1", "S2"]
+            .into_iter()
+            .map(|station| {
+                let mut o = Object::new(seized_core::function::CLASS);
+                o.parent = Some(root);
+                for (k, v) in [
+                    (seized_core::function::DEFINITION_KEY, plc::BOX_DEFINITION),
+                    (seized_core::identifier::Block::Device.key(), station),
+                    (plc::CONFIGURATION_PROJECT_KEY, "CP"),
+                    (plc::STATION_KEY, station),
+                    (plc::START_ADDRESS_KEY, "4"),
+                    (plc::LENGTH_INPUTS_KEY, "16"),
+                    (plc::CPU_NAME_KEY, "C1"),
+                ] {
+                    let slot = u16::from(k == plc::CPU_NAME_KEY);
+                    o.props.insert_raw(k, slot, Value::Text(v.into()));
+                }
+                for k in [plc::CPU_KEY, seized_core::function::MAIN_KEY] {
+                    o.props.insert_raw(k, 0, Value::Bool(true));
+                }
+                Change::Insert(o)
+            })
+            .collect();
+        s.project
+            .as_mut()
+            .unwrap()
+            .session
+            .commit_system("plc", changes)
+            .unwrap();
+        let file = tmp.path().join("space.csv");
+        let mut run = |more: &[(&str, &str)]| {
+            let mut c = ActionContext::from([
+                ("TYPE", "EXPORTADDRESSOVERVIEW"),
+                ("DESTINATIONFILE", file.to_str().unwrap()),
+                ("OVERWRITE", "1"),
+            ]);
+            for (k, v) in more {
+                c.set(k, *v);
+            }
+            s.run_action(Some(Channel::CommandLine), "plcservice", &mut c)
+                .map(|()| std::fs::read_to_string(&file).unwrap())
+        };
+        let by_station = run(&[("PLCSTATION", "S2"), ("PLCCPU", "C1")]).unwrap();
+        assert_eq!(by_station.lines().count(), 2, "{by_station}");
+        assert!(by_station.starts_with("4;") && by_station.contains("S2"));
+        assert!(!by_station.contains("S1"));
+        assert_eq!(run(&[("PLCCPU", "CP.S2.C1")]).unwrap(), by_station);
+        let several = format!("{:?}", run(&[("PLCCPU", "C1")]).unwrap_err());
+        assert!(several.contains("CP.S1.C1, CP.S2.C1"), "{several}");
+        assert!(run(&[("PLCCPU", "C9")]).is_err());
+        assert!(run(&[("OVERWRITE", "0")]).is_err(), "the file exists");
     }
 
     #[test]

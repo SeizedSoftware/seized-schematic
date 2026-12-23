@@ -866,6 +866,7 @@ mod tests {
             translation_languages: &[],
             pages: &Default::default(),
             settings,
+            determination: &Default::default(),
             scope,
         };
         let ticked = BTreeSet::from([rule.to_string()]);

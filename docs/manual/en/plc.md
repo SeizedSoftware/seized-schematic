@@ -72,16 +72,20 @@ An overview page can show the same card with all its channels. The points on bot
 ### Exchange data with the PLC program
 
 * {cmd:data.plc_export} writes a configuration project as AutomationML. Errors of the PLC check stop the export, so run the [check](reports.md#check) first.
-* {cmd:data.plc_import} reads such a file. New cards appear unplaced; missing parts are listed.
+* {cmd:data.plc_import} reads such a file. New cards appear unplaced. **Check parts before import** lists missing parts and imports nothing.
+* **Start "Generate PLC schematic"** opens the [generation](#generate) for the imported cards.
+* A value the file leaves empty never overwrites yours. What the file no longer has is marked for deletion, and the check lists it.
+* A new card without a device tag in the file gets one with a question mark, such as `?A1`.
 
 <a id="generate"></a>
-<!-- help: Generate PLC schematic -->
+<!-- help: Generate PLC schematic; Start page -->
 ### Generate pages from PLC data
 
 1. Select the cards in the [navigator](glossary.md#navigator) and choose {cmd:data.plc_generate_schematic}.
-2. Choose what to generate: single-line, multi-line, overviews or rack overviews, and the start pages.
+2. Choose what to generate: single-line, multi-line, overviews or rack overviews, and the start pages. The button beside a start page opens its full name with the structure identifiers.
 3. The table shows the macro file of each card. It comes from the part. The status says what is missing.
-4. Click **Calculate pages** to see how many pages come out, then **Generate**.
+4. Select a card to choose the wiring macros of its points. Those already on a page are found. **Properties (global)** edits the card and returns to the table.
+5. Click **Calculate pages** to see how many pages come out, then **Generate**.
 
 ## Reference
 
