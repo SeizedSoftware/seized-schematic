@@ -838,6 +838,8 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    /// The mouse commands of the 3D view (ADR-0236).
+    pub tools3d: crate::tools3d_ui::Tools3d,
     /// The routing inputs of the layout space navigator (T8.7).
     pub routing_ui: crate::routing3d_ui::RoutingUi,
     /// The wiring manager's filter and selection (RTE-006).
@@ -1225,6 +1227,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            tools3d: Default::default(),
             routing_ui: Default::default(),
             wiring_ui: Default::default(),
             edit3d_ui: Default::default(),

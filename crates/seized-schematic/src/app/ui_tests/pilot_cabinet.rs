@@ -5,6 +5,7 @@
 
 use super::*;
 use seized_core::symbol::{Direction, VariantName};
+use seized_geom::view3d::{Viewpoint, v3};
 
 const LIB: &str = "IEC_Symbol";
 
@@ -745,146 +746,86 @@ fn a_motor_starter_from_first_page_to_reports() {
     );
 }
 
-/// Types `values` over the numbers of the open context menu, whose last fields they are,
-/// `after` more following them.
-fn menu_numbers(h: &mut Checked, values: &[f64], after: usize) {
-    for (k, v) in values.iter().enumerate() {
-        let field = |h: &mut Checked, text: Option<&str>| {
-            let all: Vec<_> = h.get_all_by_role(Role::SpinButton).collect();
-            let node = &all[all.len() - after - values.len() + k];
-            match text {
-                None => node.focus(),
-                Some(t) => node.type_text(t),
-            }
-        };
-        field(h, None);
-        h.run_steps(2);
-        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.run_steps(2);
-        field(h, Some(&v.to_string()));
-        h.run_steps(2);
-        h.key_press(egui::Key::Tab);
-        h.run_steps(2);
-    }
-}
-
-/// The pilot's 3D layout through the layout space navigator: an enclosure, on its mounting
-/// panel two rails between wire ducts, the switching devices on the upper rail, the
-/// terminal strips on the lower one.
+/// The pilot's 3D layout with the mouse in the 3D view: an enclosure, on its mounting panel
+/// two rails between wire ducts.
 fn build_layout(h: &mut Checked) {
-    use seized_core::mechanics3d::LengthKind;
+    use super::view3d_mouse as mouse;
     h.state_mut()
-        .run("data.layout_spaces_navigator", &mut ActionContext::new());
+        .run("layout_space.new", &mut ActionContext::new());
     h.run_steps(8);
-    h.get_by_label("New layout space").click();
-    h.run_steps(8);
+    mouse::snap_to_grid(h, 10.0);
+    mouse::command(h, "Place", "Enclosure");
+    mouse::click(h, v3(0.0, 0.0, 0.0));
     let space = h.state().state.view3d.layout_space.expect("it opens");
-    let doc = |h: &Checked| h.state().state.session().unwrap().doc.clone();
-    let name = seized_core::layout_space::label(doc(h).get(space).unwrap());
-    // By role: a counter in the properties can show the same number.
-    h.get_by_role_and_label(Role::Button, &name)
-        .click_secondary();
-    h.run_steps(8);
-    h.get_by_label("Enclosure").click();
-    h.run_steps(8);
-    assert!(
-        !seized_core::placement3d::items_in(&doc(h), space).is_empty(),
+    let items = |h: &Checked| {
+        seized_core::placement3d::items_in(&h.state().state.session().unwrap().doc, space).len()
+    };
+    assert_ne!(
+        items(h),
+        0,
         "the enclosure stands: {:?}",
         h.state().state.status
     );
+    mouse::look(h, Viewpoint::Front);
+    let panel = mouse::surface(h, "MP1");
 
     // Millimetres on the mounting panel, 750 wide and 950 high.
-    for (kind, profile, from, to) in [
+    for (kind, lines) in [
         (
-            LengthKind::WireDuct,
-            (40.0, 60.0),
-            (60.0, 800.0),
-            (690.0, 800.0),
+            "Wire duct",
+            &[
+                ((60.0, 800.0), (690.0, 800.0)),
+                ((60.0, 520.0), (690.0, 520.0)),
+                ((60.0, 240.0), (690.0, 240.0)),
+                ((40.0, 220.0), (40.0, 820.0)),
+            ][..],
         ),
         (
-            LengthKind::WireDuct,
-            (40.0, 60.0),
-            (60.0, 520.0),
-            (690.0, 520.0),
-        ),
-        (
-            LengthKind::WireDuct,
-            (40.0, 60.0),
-            (60.0, 240.0),
-            (690.0, 240.0),
-        ),
-        (
-            LengthKind::WireDuct,
-            (40.0, 60.0),
-            (40.0, 220.0),
-            (40.0, 820.0),
-        ),
-        (
-            LengthKind::MountingRail,
-            (35.0, 7.5),
-            (80.0, 660.0),
-            (670.0, 660.0),
-        ),
-        (
-            LengthKind::MountingRail,
-            (35.0, 7.5),
-            (80.0, 380.0),
-            (670.0, 380.0),
+            "Mounting rail",
+            &[
+                ((80.0, 660.0), (670.0, 660.0)),
+                ((80.0, 380.0), (670.0, 380.0)),
+            ],
         ),
     ] {
-        let before = seized_core::placement3d::items_in(&doc(h), space).len();
-        h.get_by_label("Mounting surface: Front").click_secondary();
-        h.run_steps(8);
-        let chosen = crate::mechanics3d_ui::LENGTH_KINDS
-            [h.state().state.logic_ui.mechanics.length_kind]
-            .label();
-        if chosen != kind.label() {
-            // The menu's choice, not an item of that kind ("MP1 Mounting rail").
-            h.get_by(|n| n.label().is_some_and(|l| l.starts_with(chosen)))
-                .click();
-            h.run_steps(8);
-            h.get_all_by_label(kind.label()).last().unwrap().click();
-            h.run_steps(8);
+        mouse::command(h, "Place", kind);
+        for (from, to) in lines {
+            let before = items(h);
+            mouse::click_on(h, panel, *from);
+            mouse::click_on(h, panel, *to);
+            assert_eq!(
+                items(h),
+                before + 1,
+                "{kind} {from:?}: {:?}",
+                h.state().state.status
+            );
         }
-        menu_numbers(h, &[profile.0, profile.1, from.0, from.1, to.0, to.1], 2);
-        h.get_by_label("Place").click();
-        h.run_steps(8);
-        assert_eq!(
-            seized_core::placement3d::items_in(&doc(h), space).len(),
-            before + 1,
-            "{kind:?} {from:?}: {:?}",
-            h.state().state.status
-        );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert_eq!(h.state().state.tools3d.running, None);
     }
 }
 
-/// Places devices `tags` side by side with the 3D mounting layout navigator, `gap` apart
-/// and the first at `start`, on rail `rail` (0 the upper one).
-fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], start: (f64, f64), gap: f64) {
+/// Places devices `tags`, ticked in the 3D mounting layout navigator, `gap` apart by a click
+/// on rail `rail` (0 the upper one), `x` along it.
+fn place_on_rail(h: &mut Checked, rail: usize, tags: &[&str], x: f64, gap: f64) {
     let space = h.state().state.view3d.layout_space.unwrap();
     let surfaces = crate::devices3d_ui::surfaces(&h.state().state.session().unwrap().doc, space);
-    let rails: Vec<_> = surfaces
+    let surface = surfaces
         .iter()
         .filter(|(_, l)| l.contains("Mounting rail"))
-        .collect();
-    let (surface, label) = rails[rail];
-    h.get_by_role_and_label(Role::ComboBox, "Mounting surface")
-        .click();
-    h.run_steps(4);
-    h.get_all_by_role_and_label(Role::Button, label)
         .nth(rail)
         .unwrap()
-        .click();
-    h.run_steps(4);
-    assert_eq!(h.state().state.place_ui.surface, Some(*surface));
-    // The dimensions, for devices whose part has none, and the busbar system follow.
-    menu_numbers(h, &[start.0, start.1, gap], 6);
+        .0;
     for tag in tags {
         h.get_by_role_and_label(Role::CheckBox, tag).click();
         h.run_steps(2);
     }
-    h.get_by_label("Place").click();
-    h.run_steps(8);
+    h.get_by_role_and_label(Role::Button, "Place devices")
+        .click();
+    h.run_steps(4);
+    super::view3d_mouse::option(h, "Distance", gap);
+    super::view3d_mouse::click_on(h, surface, (x, 17.5));
     for tag in tags {
         let placed = format!("{tag}  (placed)");
         assert!(
@@ -903,12 +844,11 @@ fn mount_and_wire(h: &mut Checked) {
         &mut ActionContext::new(),
     );
     h.run_steps(8);
-    // A device's origin is its bottom left, the rail's is its lower edge: this centres the
-    // 90 mm high devices on the 35 mm rail.
+    // A rail holds its devices by their middle.
     let switching = ["=M1+CAB-Q1", "=M1+CAB-Q2", "=M1+CAB-K1"];
-    place_on_rail(h, 0, &switching, (40.0, -27.5), 10.0);
+    place_on_rail(h, 0, &switching, 40.0, 10.0);
     let strips = ["=M1+CAB-X1", "=M1+CAB-X2"];
-    place_on_rail(h, 1, &strips, (40.0, -27.5), 60.0);
+    place_on_rail(h, 1, &strips, 40.0, 60.0);
     h.state_mut()
         .run("routing3d.wiring_manager", &mut ActionContext::new());
     h.run_steps(8);

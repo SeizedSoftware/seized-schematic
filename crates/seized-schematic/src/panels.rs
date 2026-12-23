@@ -44,17 +44,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::LayoutSpaces => crate::layout_space_ui::show(state, ui),
         Tab::MountingLayout3d => crate::devices3d_ui::show(state, ui),
         Tab::WiringManager => crate::wiring3d_ui::show(state, ui),
-        Tab::View3d => {
-            // A layout space deleted (or undone away) closes in the view.
-            if let Some(id) = state.view3d.layout_space
-                && state.session().is_none_or(|s| s.doc.get(id).is_none())
-            {
-                state.view3d.close();
-            }
-            state.sync_view3d();
-            let i = state.i18n.clone();
-            state.view3d.ui(ui, &state.settings, &i);
-        }
+        Tab::View3d => crate::tools3d_ui::show(state, ui),
         Tab::ProjectOptions => crate::options_nav::show(state, ui),
         Tab::Comments => crate::comment_ui::show(state, ui),
         Tab::ConfigLibraries => crate::config_workbench_ui::libraries(state, ui),

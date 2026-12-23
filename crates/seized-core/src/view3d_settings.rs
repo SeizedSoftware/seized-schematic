@@ -9,6 +9,9 @@ pub const MIDDLE_BUTTON_SETTING: &str = "user.view3d.middle_button";
 pub const ANIMATE_SETTING: &str = "user.view3d.animate_viewpoints";
 pub const CUBE_VISIBLE_SETTING: &str = "user.view3d.cube_visible";
 pub const CUBE_SIZE_SETTING: &str = "user.view3d.cube_size";
+/// The 3D grid (GED-018): snapping to it while picking, and its increment in mm.
+pub const GRID_SNAP_SETTING: &str = "user.view3d.grid_snap";
+pub const GRID_SIZE_SETTING: &str = "user.view3d.grid_size";
 pub const HOME_VIEW_SETTING: &str = "user.view3d.home_view";
 /// UI-051: available graphics performance, the multisampling samples.
 pub const PERFORMANCE_SETTING: &str = "station.graphics.performance";

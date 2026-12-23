@@ -77,26 +77,23 @@ enum Ask {
     Delete(ObjectId),
     /// An item clicked; with Ctrl added to the selection.
     Select(ObjectId, bool),
-    Unite,
+    /// An action of the 3D view (ADR-0236).
+    Run(&'static str),
     /// Device logic (P3D-027…033).
     GenerateSurfaces(ObjectId),
     DefineArea(ObjectId),
-    BasePoint(ObjectId, bool),
+    /// The base point waiting for an answer to its warning placed after all.
+    PlaceAnyway,
     MoveArea(ObjectId),
     RotateArea(ObjectId),
     TurnArea(ObjectId),
     ElementProperties(ObjectId),
     DeleteElement(ObjectId),
     /// Mechanics (T8.5).
-    Enclosure(ObjectId),
-    FreePanel(ObjectId),
-    LengthItem(ObjectId),
-    AdoptLength(ObjectId),
     ResizePanel(ObjectId),
     /// P3D-004.
     Hide(ObjectId),
     ShowSelection(ObjectId),
-    DeleteItem(ObjectId),
     Supports(ObjectId),
     /// Routing (T8.7).
     RoutingPath,
@@ -110,25 +107,9 @@ enum Ask {
     Route,
     DeleteRoutes,
     Track(Option<ObjectId>),
-    /// T8.11.
-    Duplicate(ObjectId),
-    Rotate(ObjectId),
-    ChangeLength(ObjectId),
-    Group,
-    Ungroup(ObjectId),
-    LineUp,
-    Fit,
-    AuxLine,
-    Measure,
     /// T8.12.
     UpdatePlacement(ObjectId),
-    ExchangeSource(ObjectId),
-    ExchangeWith(ObjectId),
     RenumberLegend,
-    LockedArea(ObjectId),
-    /// T8.23: a cut-out, cut-outs from a pattern, a restricted cut-out area.
-    Cutout(ObjectId, bool),
-    RestrictedArea(ObjectId),
     /// T8.13.
     Copy(ObjectId),
     Cut(ObjectId),
@@ -139,7 +120,8 @@ enum Ask {
     ViewFlag(i64, &'static str, bool),
     /// T8.14.
     SaveMacro,
-    InsertMacro(ObjectId),
+    /// Only this mounting surface shown (P3D-012).
+    Activate(ObjectId),
     Attach(ObjectId),
     MountingList(ObjectId, bool),
     Interpret,
@@ -162,12 +144,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     let mut lui = std::mem::take(&mut state.logic_ui);
     let mut state_supports = state.place_ui.supports;
     let mut rui = std::mem::take(&mut state.routing_ui);
-    let mut eui = std::mem::take(&mut state.edit3d_ui);
     let mut cui = std::mem::take(&mut state.layout_copy_ui);
     let mut mui = std::mem::take(&mut state.macro3d_ui);
     let mut aui = std::mem::take(&mut state.aids_ui);
     let mut wui = std::mem::take(&mut state.wiring_tools);
-    let mut cutui = std::mem::take(&mut state.cutout_ui);
     if !wui.schemes_loaded {
         wui.schemes = state.bundling_schemes();
         wui.schemes_loaded = true;
@@ -231,12 +211,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(i.tr("Description"));
                 ui.text_edit_singleline(&mut mui.description);
-            });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Handle"));
-                ui.add(egui::DragValue::new(&mut mui.handle.0));
-                ui.add(egui::DragValue::new(&mut mui.handle.1));
-                ui.add(egui::DragValue::new(&mut mui.handle.2));
             });
             if ui
                 .add_enabled(edit, egui::Button::new(i.tr("Save as 3D macro")))
@@ -371,36 +345,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ask = Some(Ask::Cut(o.id));
                     ui.close();
                 }
-                // Placing enclosures and free panels (P3D-014, P3D-015).
-                ui.separator();
-                let m = &mut lui.mechanics;
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("W × D × H"));
-                    ui.add(egui::DragValue::new(&mut m.enclosure.0).range(60.0..=10_000.0));
-                    ui.add(egui::DragValue::new(&mut m.enclosure.1).range(10.0..=10_000.0));
-                    ui.add(egui::DragValue::new(&mut m.enclosure.2).range(60.0..=10_000.0));
-                });
-                ui.checkbox(&mut m.component_type, i.tr("Component-type enclosure"));
-                if ui
-                    .add_enabled(edit, egui::Button::new(i.tr("Enclosure")))
-                    .clicked()
-                {
-                    ask = Some(Ask::Enclosure(o.id));
-                    ui.close();
-                }
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("W × H × D"));
-                    ui.add(egui::DragValue::new(&mut m.panel.0).range(1.0..=10_000.0));
-                    ui.add(egui::DragValue::new(&mut m.panel.1).range(1.0..=10_000.0));
-                    ui.add(egui::DragValue::new(&mut m.panel.2).range(0.5..=200.0));
-                });
-                if ui
-                    .add_enabled(edit, egui::Button::new(i.tr("Free mounting panel")))
-                    .clicked()
-                {
-                    ask = Some(Ask::FreePanel(o.id));
-                    ui.close();
-                }
                 // Routing aids and the network (RTE-012, RTE-013, RTE-019).
                 if open == Some(o.id) {
                     ui.separator();
@@ -417,15 +361,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ui.add(egui::DragValue::new(&mut r.path_end.1));
                         ui.add(egui::DragValue::new(&mut r.path_end.2));
                     });
-                    // T8.11: two points for auxiliary lines and measuring.
-                    ui.horizontal(|ui| {
-                        for p in [&mut eui.point, &mut eui.point2] {
-                            ui.add(egui::DragValue::new(&mut p.0));
-                            ui.add(egui::DragValue::new(&mut p.1));
-                            ui.add(egui::DragValue::new(&mut p.2));
-                        }
-                        ui.checkbox(&mut eui.ignore_z, i.tr("Ignore Z"));
-                    });
                     for (enabled, label, a) in [
                         (edit, "Routing path", Ask::RoutingPath),
                         (edit, "Generate routing path network", Ask::Generate),
@@ -439,8 +374,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         (edit, "Route", Ask::Route),
                         (edit, "Delete route", Ask::DeleteRoutes),
                         (true, "Stop tracking", Ask::Track(None)),
-                        (edit, "Auxiliary line", Ask::AuxLine),
-                        (true, "Measure", Ask::Measure),
                         (edit, "Renumber legend items", Ask::RenumberLegend),
                         (true, "Mounting clearances", Ask::ToggleClearances),
                     ] {
@@ -483,106 +416,25 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     let add = ui.input(|inp| inp.modifiers.command);
                     ask = Some(Ask::Select(item.id, add));
                 }
+                // The menu's commands work on the selection: it takes in the item clicked.
+                if r.secondary_clicked() && !selected {
+                    ask = Some(Ask::Select(item.id, false));
+                }
                 crate::widgets::form_context_menu(&r, |ui| {
-                    if ui
-                        .add_enabled(
-                            edit && state.selection3d.len() >= 2,
-                            egui::Button::new(i.tr("Unite")),
-                        )
-                        .clicked()
-                    {
-                        ask = Some(Ask::Unite);
-                        ui.close();
-                    }
-                    ui.separator();
-                    // T8.11: editing.
                     ui.menu_button(i.tr("Edit"), |ui| {
-                        let e = &mut eui;
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut e.total).range(2..=100));
-                            ui.add(egui::DragValue::new(&mut e.spacing.0));
-                            ui.add(egui::DragValue::new(&mut e.spacing.1));
-                            ui.add(egui::DragValue::new(&mut e.spacing.2));
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Duplicate")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::Duplicate(item.id));
-                                ui.close();
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            for p in [&mut e.axis_from, &mut e.axis_to] {
-                                ui.add(egui::DragValue::new(&mut p.0));
-                                ui.add(egui::DragValue::new(&mut p.1));
-                                ui.add(egui::DragValue::new(&mut p.2));
-                            }
-                            ui.add(egui::DragValue::new(&mut e.angle).suffix("°"));
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Rotate around axis")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::Rotate(item.id));
-                                ui.close();
-                            }
-                        });
-                        if !item
-                            .text(seized_core::mechanics3d::LENGTH_KIND_KEY)
-                            .is_empty()
-                        {
-                            ui.horizontal(|ui| {
-                                ui.add(egui::DragValue::new(&mut e.length_delta).suffix(" mm"));
-                                if ui
-                                    .add_enabled(edit, egui::Button::new(i.tr("Change length")))
-                                    .clicked()
-                                {
-                                    ask = Some(Ask::ChangeLength(item.id));
-                                    ui.close();
-                                }
-                            });
-                        }
-                        if ui
-                            .add_enabled(
-                                edit && state.selection3d.len() >= 2,
-                                egui::Button::new(i.tr("Group")),
-                            )
-                            .clicked()
-                        {
-                            ask = Some(Ask::Group);
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(edit, egui::Button::new(i.tr("Ungroup")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::Ungroup(item.id));
-                            ui.close();
-                        }
-                        if ui
-                            .add_enabled(
-                                edit && state.selection3d.len() >= 2,
-                                egui::Button::new(i.tr("Line up")),
-                            )
-                            .clicked()
-                        {
-                            ask = Some(Ask::LineUp);
-                            ui.close();
-                        }
-                        ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut e.point.0));
-                            ui.add(egui::DragValue::new(&mut e.point.1));
-                            ui.add(egui::DragValue::new(&mut e.point.2));
+                        for id in crate::tools3d_ui::EDIT {
+                            let label = state.actions.get(id).map_or("", |d| d.label);
                             if ui
                                 .add_enabled(
-                                    edit && !state.selection3d.is_empty(),
-                                    egui::Button::new(i.tr("Fit")),
+                                    state.action_enabled(id),
+                                    egui::Button::new(i.tr(label)),
                                 )
                                 .clicked()
                             {
-                                ask = Some(Ask::Fit);
+                                ask = Some(Ask::Run(id));
                                 ui.close();
                             }
-                        });
+                        }
                     });
                     // P3D-041.
                     if ui
@@ -692,13 +544,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ask = Some(Ask::ShowSelection(item.id));
                         ui.close();
                     }
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("Delete")))
-                        .clicked()
-                    {
-                        ask = Some(Ask::DeleteItem(item.id));
-                        ui.close();
-                    }
                     ui.separator();
                     if ui
                         .add_enabled(edit, egui::Button::new(i.tr("Generate mounting surfaces")))
@@ -735,46 +580,15 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             }
                         });
                     }
-                    if !item
-                        .text(seized_core::mechanics3d::LENGTH_KIND_KEY)
-                        .is_empty()
-                    {
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut lui.mechanics.adopt_offset).suffix(" mm"),
-                            );
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Adopt length")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::AdoptLength(item.id));
-                                ui.close();
-                            }
-                        });
-                    }
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut lui.base_point_name)
-                                .hint_text(i.tr("Base point name"))
-                                .desired_width(140.0),
-                        );
-                        if ui
-                            .add_enabled(edit, egui::Button::new(i.tr("Base point")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::BasePoint(item.id, false));
-                            ui.close();
-                        }
-                    });
                 });
                 // The duplicate warning waits for an answer (P3D-032).
-                if let Some((wid, _, text)) = &lui.warning
+                if let Some((wid, _, _, text)) = &lui.warning
                     && *wid == item.id
                 {
                     ui.colored_label(egui::Color32::from_rgb(200, 120, 0), text);
                     ui.horizontal(|ui| {
                         if ui.button(i.tr("Place anyway")).clicked() {
-                            ask = Some(Ask::BasePoint(item.id, true));
+                            ask = Some(Ask::PlaceAnyway);
                         }
                         if ui.button(i.tr("Rename")).clicked() {
                             ask = Some(Ask::Select(item.id, false));
@@ -829,114 +643,11 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             }
                             ui.separator();
                         }
-                        // Length-variable items by two points (P3D-016).
-                        if kind == seized_core::logic3d::Kind::MountingSurface {
-                            let m = &mut lui.mechanics;
-                            let kinds = crate::mechanics3d_ui::LENGTH_KINDS;
-                            let shown = kinds[m.length_kind].label();
-                            crate::widgets::choice(ui, ("length_kind", el.id), i.tr(shown), |ui| {
-                                for (k, lk) in kinds.iter().enumerate() {
-                                    ui.selectable_value(&mut m.length_kind, k, i.tr(lk.label()));
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(i.tr("Profile"));
-                                ui.add(egui::DragValue::new(&mut m.profile.0).range(1.0..=500.0));
-                                ui.add(egui::DragValue::new(&mut m.profile.1).range(1.0..=500.0));
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label(i.tr("From"));
-                                ui.add(egui::DragValue::new(&mut m.start.0));
-                                ui.add(egui::DragValue::new(&mut m.start.1));
-                                ui.label(i.tr("to"));
-                                ui.add(egui::DragValue::new(&mut m.end.0));
-                                ui.add(egui::DragValue::new(&mut m.end.1));
-                            });
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Place")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::LengthItem(el.id));
-                                ui.close();
-                            }
-                            // P3D-044: the 3D macro of the navigator's file and variant, its
-                            // handle at a point, turned in 90° steps.
-                            ui.horizontal(|ui| {
-                                ui.label(i.tr("Handle at"));
-                                ui.add(egui::DragValue::new(&mut mui.point.0));
-                                ui.add(egui::DragValue::new(&mut mui.point.1));
-                                if ui.button(i.tr("Change rotation angle")).clicked() {
-                                    mui.steps = (mui.steps + 1) % 4;
-                                }
-                                ui.label(format!("{}°", u32::from(mui.steps) * 90));
-                            });
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Insert 3D macro")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::InsertMacro(el.id));
-                                ui.close();
-                            }
-                            // P3D-020: the same two points as the corners of a locked area.
-                            if ui
-                                .add_enabled(edit, egui::Button::new(i.tr("Locked area")))
-                                .clicked()
-                            {
-                                ask = Some(Ask::LockedArea(el.id));
-                                ui.close();
-                            }
-                            // P3D-021: the same corners as a restricted cut-out area.
-                            if ui
-                                .add_enabled(
-                                    edit,
-                                    egui::Button::new(i.tr("Restricted cut-out area")),
-                                )
-                                .clicked()
-                            {
-                                ask = Some(Ask::RestrictedArea(el.id));
-                                ui.close();
-                            }
-                            // P3D-019: a cut-out at the first point.
-                            ui.menu_button(i.tr("Cut-out"), |ui| {
-                                if let Some(pattern) =
-                                    crate::drilling3d_ui::dialog(ui, &mut cutui, &i, edit)
-                                {
-                                    ask = Some(Ask::Cutout(el.id, pattern));
-                                    ui.close();
-                                }
-                            });
-                            ui.separator();
-                        }
-                        // P3D-042: exchange this surface's items with the one chosen first.
-                        if kind == seized_core::logic3d::Kind::MountingSurface {
-                            match lui.exchange_source {
-                                Some(src) if src != el.id => {
-                                    if ui
-                                        .add_enabled(
-                                            edit,
-                                            egui::Button::new(
-                                                i.tr("Exchange mounting surface with this"),
-                                            ),
-                                        )
-                                        .clicked()
-                                    {
-                                        ask = Some(Ask::ExchangeWith(el.id));
-                                        ui.close();
-                                    }
-                                }
-                                _ => {
-                                    if ui
-                                        .add_enabled(
-                                            edit,
-                                            egui::Button::new(i.tr("Exchange mounting surface")),
-                                        )
-                                        .clicked()
-                                    {
-                                        ask = Some(Ask::ExchangeSource(el.id));
-                                        ui.close();
-                                    }
-                                }
-                            }
+                        if kind == seized_core::logic3d::Kind::MountingSurface
+                            && ui.button(i.tr("Activate directly")).clicked()
+                        {
+                            ask = Some(Ask::Activate(el.id));
+                            ui.close();
                         }
                         if ui.button(i.tr("Properties")).clicked() {
                             ask = Some(Ask::ElementProperties(el.id));
@@ -965,19 +676,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         seized_core::routing3d::RoutingDirection::ALL[r.direction],
     );
     state.routing_ui = rui;
-    let e = eui.clone();
-    state.edit3d_ui = eui;
     state.layout_copy_ui = cui;
     state.macro3d_ui = mui;
     state.aids_ui = aui;
     state.wiring_tools = wui;
-    state.cutout_ui = cutui;
-    let selection = {
-        let doc = state.session().map(|s| &s.doc);
-        doc.map(|d| crate::edit3d_ui::with_groups(d, &state.selection3d))
-            .unwrap_or_default()
-    };
-    use crate::edit3d_ui::v;
     let r = match ask {
         Some(Ask::New) => state.new_layout_space().map(|_| ()),
         Some(Ask::Open(id)) => state.open_layout_space(id),
@@ -1010,12 +712,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::GenerateSurfaces(id)) => state.generate_mounting_surfaces(id).map(|_| ()),
         Some(Ask::DefineArea(id)) => state.define_placement_area(id).map(|_| ()),
-        Some(Ask::BasePoint(id, anyway)) => {
-            let name = state.logic_ui.base_point_name.clone();
-            state.add_base_point(id, &name, anyway).map(|w| {
-                state.logic_ui.warning = w.map(|w| (id, name, w));
-            })
-        }
+        Some(Ask::PlaceAnyway) => match state.logic_ui.warning.take() {
+            Some((id, name, frame, _)) => state.add_base_point(id, &name, &frame, true).map(|_| ()),
+            None => Ok(()),
+        },
         Some(Ask::MoveArea(id)) => {
             let v = state.logic_ui.move_by;
             state.move_placement_area(id, v)
@@ -1030,30 +730,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             Ok(())
         }
         Some(Ask::DeleteElement(id)) => state.delete_logic_element(id),
-        Some(Ask::Enclosure(space)) => {
-            let m = state.logic_ui.mechanics.clone();
-            let kind = if m.component_type {
-                seized_core::mechanics3d::EnclosureType::Component
-            } else {
-                seized_core::mechanics3d::EnclosureType::Body
-            };
-            state.place_enclosure(space, m.enclosure, kind).map(|_| ())
-        }
-        Some(Ask::FreePanel(space)) => {
-            let size = state.logic_ui.mechanics.panel;
-            state.place_free_panel(space, size).map(|_| ())
-        }
-        Some(Ask::LengthItem(surface)) => {
-            let m = state.logic_ui.mechanics.clone();
-            state
-                .place_length_item(
-                    surface,
-                    crate::mechanics3d_ui::LENGTH_KINDS[m.length_kind],
-                    m.profile,
-                    (m.start, m.end),
-                )
-                .map(|_| ())
-        }
         Some(Ask::Supports(id)) => state.set_busbar_supports(id, state_supports),
         Some(Ask::RoutingPath) => state.add_routing_path(start, end).map(|_| ()),
         Some(Ask::Generate) => state.generate_network(),
@@ -1068,51 +744,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::DefinePoint(id)) => state.define_connection_point(id, &designation, at),
         Some(Ask::RoutingDirection(id)) => state.change_routing_direction(&[id], direction),
-        Some(Ask::Duplicate(id)) => state.duplicate_3d(id, e.total, v(e.spacing)),
-        Some(Ask::Rotate(id)) => state.rotate_3d(id, v(e.axis_from), v(e.axis_to), e.angle),
-        Some(Ask::ChangeLength(id)) => state.change_length_3d(id, e.length_delta),
-        Some(Ask::Group) => state.group_3d(&selection),
-        Some(Ask::Ungroup(id)) => state.ungroup_3d(id),
-        Some(Ask::LineUp) => state.line_up_3d(&selection),
-        Some(Ask::Fit) => state.fit_3d(&selection, v(e.point)),
-        Some(Ask::AuxLine) => state.auxiliary_line_3d(v(e.point), v(e.point2)),
-        Some(Ask::Measure) => {
-            state.measure_3d(v(e.point), v(e.point2), e.ignore_z);
+        Some(Ask::Run(id)) => {
+            state.pending_action = Some((id.into(), seized_core::action::ActionContext::new()));
             Ok(())
         }
         Some(Ask::UpdatePlacement(id)) => state.update_part_placement(id),
-        Some(Ask::ExchangeSource(id)) => {
-            state.logic_ui.exchange_source = Some(id);
+        Some(Ask::RenumberLegend) => state.renumber_legend(10, 10),
+        Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
+        Some(Ask::Activate(surface)) => {
+            state.view3d.active_surface = Some(surface);
             Ok(())
         }
-        Some(Ask::ExchangeWith(id)) => match state.logic_ui.exchange_source.take() {
-            Some(src) => state.exchange_surfaces(src, id),
-            None => Ok(()),
-        },
-        Some(Ask::RenumberLegend) => state.renumber_legend(10, 10),
-        Some(Ask::LockedArea(surface)) => {
-            let m = &state.logic_ui.mechanics;
-            let (a, b) = (m.start, m.end);
-            state.locked_area_3d(surface, a, b).map(|_| ())
-        }
-        Some(Ask::RestrictedArea(surface)) => {
-            let m = &state.logic_ui.mechanics;
-            let (a, b) = (m.start, m.end);
-            state.restricted_area_3d(surface, a, b).map(|_| ())
-        }
-        Some(Ask::Cutout(surface, pattern)) => {
-            let at = state.logic_ui.mechanics.start;
-            if pattern {
-                state.cutouts_from_pattern(surface, at).map(|_| ())
-            } else {
-                state.cutout_3d(surface, at).map(|_| ())
-            }
-        }
-        Some(Ask::SaveMacro) => {
-            let ids = selection.clone();
-            state.save_3d_macro(&ids)
-        }
-        Some(Ask::InsertMacro(surface)) => state.place_3d_macro(surface).map(|_| ()),
         Some(Ask::Attach(id)) => match state.selection3d.first().copied() {
             Some(target) if target != id => state.attach_3d(id, target),
             _ => Err("Select the item to attach to first".into()),
@@ -1143,18 +785,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::Hide(id)) => state.hide_3d(&[id]),
         Some(Ask::ShowSelection(id)) => state.show_selection_3d(id),
-        Some(Ask::DeleteItem(id)) => state.delete_item_3d(id),
         Some(Ask::ResizePanel(item)) => {
             let size = state.logic_ui.mechanics.panel;
             state.resize_panel(item, size)
-        }
-        Some(Ask::AdoptLength(item)) => {
-            let offset = state.logic_ui.mechanics.adopt_offset;
-            state.adopt_length(item, offset).map(|_| ())
-        }
-        Some(Ask::Unite) => {
-            let ids = state.selection3d.clone();
-            state.unite_items(&ids).map(|_| ())
         }
         None => Ok(()),
     };

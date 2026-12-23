@@ -12,7 +12,7 @@ use crate::state::AppState;
 impl AppState {
     /// The local bounds of item `o` (ADR-0123): its loaded model's, else its stored
     /// dimensions'.
-    fn item_bounds(&self, doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
+    pub(crate) fn item_bounds(&self, doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
         self.models3d
             .get(o.text(seized_core::placement3d::MODEL_KEY))
             .and_then(|m| m.bounds())
@@ -56,55 +56,21 @@ impl AppState {
             (a.1 - b.1).abs(),
         )?;
         let id = o.id;
-        let label = self.i18n.tr("Locked area").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, vec![Change::Insert(o)])
-            .map_err(|e| e.to_string())?;
+        self.commit_3d("Locked area", vec![Change::Insert(o)])?;
         Ok(id)
     }
 
     /// Update part placement (P3D-041).
     pub fn update_part_placement(&mut self, id: ObjectId) -> Result<(), String> {
-        let project = self
-            .project
-            .as_ref()
-            .ok_or("no project is open")?
-            .path
-            .clone();
-        let mut stored = Vec::new();
-        let mut store = |m: &seized_geom::model3d::Model| -> Result<String, String> {
-            let hash = seized_store::models::store(&project, m)?;
-            stored.push((hash.clone(), m.clone()));
-            Ok(hash)
-        };
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = c3::update_placement(doc, id, &mut store)?;
-        for (h, m) in stored {
-            self.models3d.insert(h, std::sync::Arc::new(m));
-        }
-        let label = self.i18n.tr("Update part placement").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit_system(&label, changes)
-            .map_err(|e| e.to_string())
+        let changes = self.with_store(|doc, store| c3::update_placement(doc, id, store))?;
+        self.commit_sizes_3d("Update part placement", changes)
     }
 
     /// Exchange mounting surface (P3D-042).
     pub fn exchange_surfaces(&mut self, a: ObjectId, b: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = c3::exchange_surfaces(doc, a, b)?;
-        let label = self.i18n.tr("Exchange mounting surface").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
+        self.commit_3d("Exchange mounting surface", changes)
     }
 
     /// Renumber legend items (P3D-043) of the open layout space.
@@ -112,13 +78,7 @@ impl AppState {
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = c3::renumber_legend(doc, space, start, step);
-        let label = self.i18n.tr("Renumber legend items").to_string();
-        self.project
-            .as_mut()
-            .ok_or("no project is open")?
-            .session
-            .commit(&label, changes)
-            .map_err(|e| e.to_string())
+        self.commit_3d("Renumber legend items", changes)
     }
 }
 
@@ -174,7 +134,6 @@ mod tests {
     #[test]
     fn a_device_placed_partly_in_a_locked_area_is_refused() {
         // P3D-020 AC through the application.
-        use seized_core::mechanics3d::DistanceReference;
         use seized_core::object::Object;
         let tmp = tempfile::tempdir().unwrap();
         let (mut s, _, _) = crate::routing3d_ui::routing_tests::wired(tmp.path());
@@ -195,13 +154,7 @@ mod tests {
             .commit_system("f", vec![seized_core::command::Change::Insert(f)])
             .unwrap();
         let place = |s: &mut crate::state::AppState, at| {
-            s.place_devices_3d(
-                surface,
-                &[k3],
-                at,
-                (0.0, DistanceReference::Edges),
-                (40.0, 80.0, 60.0),
-            )
+            s.place_devices_3d(surface, &[k3], at, &Default::default(), (40.0, 80.0, 60.0))
         };
         // 180…220 overlaps the area's left edge at 200.
         let e = place(&mut s, (180.0, 250.0)).unwrap_err();

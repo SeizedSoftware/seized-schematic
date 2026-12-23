@@ -7,7 +7,7 @@ use crate::command::Change;
 use crate::function::{self, Function};
 use crate::identifier::DEVICE_BLOCKS;
 use crate::logic3d::{self as lg, Kind};
-use crate::mechanics3d::{self as m3, DistanceReference, Store};
+use crate::mechanics3d::{self as m3, Store};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
 use crate::value::Value;
@@ -99,12 +99,35 @@ pub struct ToPlace {
 /// Places devices `devices` on mounting surface `surface` one after another from `start`
 /// (surface coordinates, the first device's bottom left) to the right, `gap` apart
 /// (P3D-006, P3D-013), each a cuboid of its size (P3D-018).
+#[cfg(test)]
 pub fn place_devices(
     doc: &Document,
     surface: &Object,
     start: (f64, f64),
     devices: &[ToPlace],
-    (gap, reference): (f64, DistanceReference),
+    (gap, reference): (f64, m3::DistanceReference),
+    store: &mut Store<'_>,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+    let frames = crate::arrange3d::row(
+        &sizes,
+        start,
+        &crate::arrange3d::Arrangement {
+            distance: gap,
+            reference,
+            ..Default::default()
+        },
+    );
+    place_devices_at(doc, surface, devices, &frames, store)
+}
+
+/// Places each of `devices` on mounting surface `surface` with its lower left at the frame of
+/// the same number, in the surface's coordinates (P3D-013: turned and in any placing mode).
+pub fn place_devices_at(
+    doc: &Document,
+    surface: &Object,
+    devices: &[ToPlace],
+    frames: &[Rigid],
     store: &mut Store<'_>,
 ) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
     if lg::kind(surface) != Some(Kind::MountingSurface) {
@@ -116,24 +139,20 @@ pub fn place_devices(
     let parent = surface
         .parent
         .ok_or("The mounting surface is not on an item")?;
-    let widths: Vec<f64> = devices.iter().map(|d| d.size.0).collect();
-    let offsets = m3::multiple_offsets(&widths, &[(gap, reference)]);
     let mut ids = Vec::new();
     let mut changes = Vec::new();
-    for (d, x) in devices.iter().zip(offsets) {
+    for (d, at) in devices.iter().zip(frames) {
         let (w, h, depth) = d.size;
         if w <= 0.0 || h <= 0.0 || depth <= 0.0 {
             return Err("Enter a width, height and depth for the device".into());
         }
         // P3D-020: nothing is placed in a locked area.
-        if crate::collision3d::in_locked_area(doc, surface.id, (start.0 + x, start.1), (w, h)) {
+        let (lo, hi) = crate::arrange3d::rect_of(at, (w, h));
+        if crate::collision3d::in_locked_area(doc, surface.id, lo, (hi.0 - lo.0, hi.1 - lo.1)) {
             return Err("The device would lie in a locked area of the mounting surface".into());
         }
         let f = doc.get(d.function).ok_or("the device no longer exists")?;
-        let frame = p3::placement(surface).then_inner(&Rigid {
-            translation: v3(start.0 + x, start.1, 0.0),
-            rotation: Quat::IDENTITY,
-        });
+        let frame = p3::placement(surface).then_inner(at);
         let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
         let name = f.text(crate::identifier::Block::Device.key());
         let mut o = p3::new_item(
@@ -547,7 +566,7 @@ mod tests {
             s.doc.get(surface).unwrap(),
             (100.0, 400.0),
             &devices,
-            (10.0, DistanceReference::Edges),
+            (10.0, m3::DistanceReference::Edges),
             &mut st,
         )
         .unwrap();
@@ -647,7 +666,7 @@ mod tests {
                 function: f,
                 size: (18.0, 30.0, 60.0),
             }],
-            (0.0, DistanceReference::Edges),
+            (0.0, m3::DistanceReference::Edges),
             &mut st,
         )
         .unwrap();
