@@ -62,7 +62,7 @@ This area defines how Seized Schematic is extended and automated from outside it
 - Naming convention for add-in binaries: `<Company>.<AddinMarker>.<ProjectName>` plus the platform library suffix. The add-in and all its dependencies live in their own directory.
 - Minimal tool chain: a text editor plus the standard compiler of the extension language must suffice; an IDE is optional. Documentation shall show building a library from a module source file and from a module plus action source file, with the required references to the framework (and base) libraries.
 - Seized Schematic shall provide IDE project templates for "add-in" (references to framework and base libraries and a module source file), "action" (new item), and "offline application" (see API-016). Wizard-free manual setup (add references, set the host executable as debug startup program, copy the built library to the application's binary folder) shall be documented.
-- Two API flavours may exist in parallel (older runtime and newer runtime); their binaries must not be mixed. A declaration of required runtime components (e.g. a web-hosting runtime for remoting/web service) and a compatibility rule shall be documented: major versions must match and the web runtime's patch level must not exceed the desktop runtime's. If the web runtime is missing the application still starts, but remoting and web service report an unavailable status via a system message when enabled.
+- Two API flavours may exist in parallel (older runtime and newer runtime); their binaries must not be mixed. A declaration of required runtime components and a compatibility rule shall be documented: major versions must match. Remote control and the HTTP service are part of the program and need no web runtime (ADR-0223).
 - Debugging: because the launcher starts the real host executable as a child process, debuggers must attach to the child or start the host directly with the product variant parameter.
 - Supported platform statement for the API must be documented (desktop OS versions tested).
 **Acceptance:** Following the documented steps with only a compiler yields a library that, when loaded, appears in the add-in manager.
@@ -135,8 +135,8 @@ This area defines how Seized Schematic is extended and automated from outside it
 | station / company | Use the settings of another named station or company. |
 | no-load-workspace | Do not load/restore a workspace. |
 | no-splash | Suppress splash screen. |
-| no-remoting | Do not start the remoting server (API-017). |
-| server-port | Port of the remoting server, range 49152 to 65535; if omitted, first free port of that range; setting it explicitly is recommended. |
+| no-remoting | Do not start the remote control server (API-017), whatever the settings and web-service say. |
+| server-port | Port of the remote control server, range 49152 to 65535; if omitted, first free port of that range or of the ports in the settings. It does not switch remote control on. |
 | language | GUI language for this session, e.g. `de_DE`; stored settings stay unchanged. |
 | paths-scheme | Name of a directory-path scheme; unknown name falls back to the default scheme. |
 | auto-register-addons | true/false: register newly installed add-ons at start (API-005). |
@@ -145,7 +145,7 @@ This area defines how Seized Schematic is extended and automated from outside it
 | variant | Product variant to start (electrical, fluid, fluid management, 3D panel, pre-planning, viewer, configuration, harness, education, trial). |
 | variant-shared-dir | Alternative to variant: directory of the product. |
 | attach-debugger | Attach a debugger to the run. |
-| web-service | Start HTTP service on given URL or port (API-018). |
+| web-service | Start the HTTP service for this session on the given URL or port (API-018). |
 | restart-on-crash | Restart after a crash. |
 | use-last-opened-projects | 0 open none; 1 open last-used projects; 2 (default) open last-used only when no action is passed. |
 | user | Select the user name for the session. |
@@ -211,29 +211,30 @@ This area defines how Seized Schematic is extended and automated from outside it
 - Before touching any data-model object (including opening a project) the program must open a locking step.
 - The library files must be loaded from the engine's own binary directory because they depend on native components in that directory; registering them in a global assembly cache does not work. Supported methods: (a) put the program in the binary folder; (b) offline template with a starter library that locates the product variant (finder with optional interactive selection), pins the assembly resolver to its binary path and passes the folder to the application object; (c) application configuration with explicit codebases for each API library (older runtime only); (d) a custom assembly-resolve handler plus setting the current directory. For office-extension hosts only a machine-wide config with codebases works.
 - Windows-forms offline apps need DPI awareness (per-monitor v2) and a compatible OS manifest; otherwise window size may change after initialisation.
-- Without ASP.NET-style web runtime, remoting and web service are not available (API-003).
 **Acceptance:** A console program initialises the engine, opens a locking step, opens a sample project and counts pages; it exits cleanly.
 
 ### API-017 Remote control service (remoting) `[ext]`
 **Shall:** Seized Schematic shall embed a remote-procedure server so that a client on the same or another computer can control a running instance.
 **Details:**
-- Technology: binary RPC over a protocol-buffer based service. Delivered client libraries (plus third-party serialisation/transport libraries and one native runtime library that must be copied next to the client) are part of the SDK; missing the unsafe-memory support library makes a client non-functional.
-- Preconditions: web runtime installed and compatible (API-003); setting "allow remote access via remote client" (workstation settings, Interfaces, Remote access) switched on, via GUI or via API; the instance not started with the no-remoting option.
-- Default port 49152; other ports 49152 to 65535 via the server-port option. If a free-looking port cannot be reached, check the operating system's excluded port ranges and, as administrator, restart the network-address-translation service to release.
-- Client capabilities: connect (host, port, optional timeout), list installed product versions on the local machine (variant, version, bitness, path), list active servers on the local machine (variant, version, port), start a local instance (via installed-version info; verification by a per-port registry entry for the current user), execute action synchronously or asynchronously (with response-arrived callback), pass/get calling-context parameters, make a selection by supplying a project and object identifiers (`type/id` pairs) plus a flag, disconnect.
-- A session must always be closed.
+- Technology: JSON over HTTP, served by the program itself, with a delivered client library (ADR-0223). No runtime libraries have to be copied and nothing has to be installed.
+- Preconditions: setting "Allow remote access" (workstation settings, Remote access) switched on, or the web-service option given; the instance not started with the no-remoting option.
+- Every call needs a token with a permission profile. The program listens on the local computer only unless another interface is set.
+- Default port 49152; other ports 49152 to 65535 via the server-port option, any port via the settings. A port that is taken or reserved by the operating system is skipped.
+- Client capabilities: connect (address, token, timeout), list installed product versions on the local machine (variant, version, bitness, path), list active servers of the current user on the local machine (variant, version, port), start a local instance (via installed-version info; verified by the file the instance writes for the current user, in place of a registry entry), execute action synchronously or asynchronously (with response-arrived callback), pass/get calling-context parameters, make a selection by supplying a project and object identifiers (`type/id` pairs) plus a flag, disconnect.
+- There is no session on the server: each call stands alone, so a client that ends without disconnecting leaves nothing behind.
 **Acceptance:** Start an instance with a given port, connect from a client, run an action that returns a parameter, disconnect; also run one asynchronously and receive the callback.
 
 ### API-018 HTTP web service `[ext]`
 **Shall:** Seized Schematic shall optionally run a built-in HTTP service to which clients in any language can send action calls.
 **Details:**
 - Benefits: loose coupling, different language/runtime on each side, asynchronous queuing of calls, local or remote clients.
-- Prerequisites: web runtime (API-003); the operating-system URL reservation for the service must be enabled, using a bundled URL-activator tool: an entry for the service name (created via an "add" button, editable) activates a port, default 80; a port is activated at OS level only once; the tool can filter to show only product services.
-- Server start: option with full URL (host plus service name) or only a port number. Only HTTP is supported (no TLS yet); port defaults to 80.
-- Endpoints: **ping** (GET) returns an OK document with status 200 if the server runs; **call action** (GET) with a single query value containing action name plus URL-encoded parameters, returns 1 on success or 0 on failure (system error messages are then included).
+- Prerequisites: none. The program listens itself, so no web runtime and no URL reservation of the operating system are needed (ADR-0223).
+- Server start: option with full URL (host plus service name) or only a port number, or the setting of UI-052. Only HTTP is supported (no TLS yet); a URL without a port means port 80.
+- Endpoints: **ping** (GET) returns an OK document with status 200 if the server runs; **action** (GET) with a single query value `command` containing action name plus URL-encoded parameters, returns 1 on success or 0 on failure (system error messages are then included).
+- Every call beyond the ping carries a bearer token in its header; without a valid one it is refused with status 401 and nothing runs.
 - Feedback to the client: an action may add the well-known result parameter; the response body then contains the success flag, a colon and the result text, wrapped in a simple string XML document.
 - A developer may additionally implement a custom web server inside an add-in; protocol is then the developer's concern.
-**Acceptance:** Start with a URL, GET ping returns 200; GET call-action for a result-producing action returns `1:<text>`.
+**Acceptance:** Start with a URL, GET ping returns 200; GET action for a result-producing action returns `1:<text>`; without a token it is refused.
 
 ### API-019 Data model API conventions `[core]`
 **Shall:** Seized Schematic shall expose its project data model through objects with typed properties and a stable common base type, following unit and lifetime conventions.

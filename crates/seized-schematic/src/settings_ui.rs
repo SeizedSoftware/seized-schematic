@@ -175,12 +175,23 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
 
 fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
     let i = state.i18n.clone();
-    if page.ends_with("AI agents (MCP)") {
-        // MCP-001: a token per client, and a warning when other computers could connect.
-        if state.settings.text(crate::mcp::INTERFACE_SETTING).trim() != "127.0.0.1" {
+    // MCP-001, UI-052: a token per client, and a warning when other computers could connect.
+    let interface = match page {
+        "User/AI agents (MCP)" => Some(crate::mcp::INTERFACE_SETTING),
+        "Workstation/Remote access" => Some(crate::remote::INTERFACE_SETTING),
+        _ => None,
+    };
+    if let Some(interface) = interface {
+        let near = state
+            .settings
+            .text(interface)
+            .trim()
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+        if !near {
             ui.colored_label(
                 ui.visuals().warn_fg_color,
-                i.tr("The server is reachable from other computers on this interface"),
+                i.tr("The server is reachable from other computers on this interface, and tokens and data cross the network unencrypted"),
             );
         }
         ui.horizontal(|ui| {
@@ -657,6 +668,35 @@ mod tests {
     }
 
     #[test]
+    fn the_remote_access_page_has_tokens_and_the_warning_too() {
+        // UI-052: programs with remote access are clients of the same list.
+        use egui_kittest::kittest::Queryable;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        s.settings_ui.search = "remote access".into();
+        assert!(visible_pages(&s).contains(&"Workstation/Remote access".to_string()));
+        s.settings
+            .set(
+                crate::remote::INTERFACE_SETTING,
+                Value::Text("0.0.0.0".into()),
+            )
+            .unwrap();
+        s.settings_ui.mcp_client_name = "erp".into();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 700.0))
+            .build_ui_state(
+                |ui, s: &mut AppState| page_editor(s, ui, "Workstation/Remote access"),
+                s,
+            );
+        h.run();
+        h.get_by_label_contains("reachable from other computers");
+        h.get_by_label("Create token").click();
+        h.run();
+        let tokens = h.state().settings.text(crate::mcp::TOKENS_SETTING);
+        assert!(tokens.starts_with("erp "), "{tokens}");
+    }
+
+    #[test]
     fn restore_defaults_returns_only_the_displayed_page() {
         // ECA-019 AC: Restore defaults returns the category's values, and only its.
         use seized_core::config_prefs as cp;
@@ -698,7 +738,8 @@ mod tests {
             [
                 "User/AI agents (MCP)",
                 "User/Interfaces",
-                "User/User interface"
+                "User/User interface",
+                "Workstation/Remote access"
             ]
         );
         s.create_project(tmp.path(), "P").unwrap();

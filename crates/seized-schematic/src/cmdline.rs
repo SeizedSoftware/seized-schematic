@@ -76,6 +76,8 @@ pub struct CommandLine {
     pub document: Option<String>,
     /// The action and its parameters.
     pub action: Option<(String, ActionContext)>,
+    /// `/NoRemoting`, `/ServerPort`, `/WebService`: remote control (ADR-0223).
+    pub remote: crate::remote::Options,
     /// What was given but has no effect, for the system messages.
     pub notes: Vec<String>,
     /// What the startup file and the batch invocation's startup options set (ADR-0182).
@@ -102,15 +104,13 @@ pub fn document_name(arg: &str) -> String {
 
 /// General parameters that are accepted and have no effect: system configurations (no such
 /// schemes exist), licensing, variants and passwords (no licensing
-/// or rights management), remoting and services (Phase 12). `/NoSplash` has none because
+/// or rights management). `/NoSplash` has none because
 /// there is no splash screen.
 const NOT_YET: &[&str] = &[
     "variant",
     "variantshareddir",
     "password",
     "systemconfiguration",
-    "noremoting",
-    "serverport",
     "license",
     "returnlicense",
     "requestofflinelicense",
@@ -119,7 +119,6 @@ const NOT_YET: &[&str] = &[
     "nouserrightsdialog",
     "autoregisteraddons",
     "attachdebugger",
-    "webservice",
     "restartoncrash",
 ];
 
@@ -204,6 +203,25 @@ impl CommandLine {
                         _ => ReopenProjects::WithoutAction,
                     }
                 }
+                "noremoting" => {
+                    c.remote.off = match value.map(str::trim) {
+                        None | Some("1") => true,
+                        Some("0") => false,
+                        Some(v) => return Err(format!("/{name}: '{v}' is not 0 or 1")),
+                    }
+                }
+                "serverport" => {
+                    c.remote.port = Some(
+                        crate::remote::server_port(value.unwrap_or(""))
+                            .map_err(|e| format!("/{name}: {e}"))?,
+                    )
+                }
+                "webservice" => {
+                    c.remote.service = Some(
+                        crate::remote::Service::parse(value.unwrap_or(""))
+                            .map_err(|e| format!("/{name}: {e}"))?,
+                    )
+                }
                 "noloadworkspace" => c.no_load_workspace = true,
                 "user" => c.user = Some(value.ok_or("/User needs a value")?.to_string()),
                 "station" => c.station = Some(value.ok_or("/Station needs a value")?.to_string()),
@@ -227,6 +245,7 @@ impl CommandLine {
                     .push(format!("Command line: unknown parameter {arg}")),
             }
         }
+        c.remote.hidden = c.frame == Frame::Hidden;
         for arg in rest {
             let (Some((_, args)), Some((name, value))) = (c.action.as_mut(), flag(arg)) else {
                 c.notes
