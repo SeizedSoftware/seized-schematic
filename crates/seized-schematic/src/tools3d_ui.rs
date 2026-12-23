@@ -68,7 +68,6 @@ pub enum Command {
 const QUARTER: f64 = 90.0;
 
 impl Command {
-    /// What it picks, in order, with the prompt of each step.
     /// Whether `options_ui` has fields for it.
     fn has_options(self) -> bool {
         matches!(
@@ -99,6 +98,7 @@ impl Command {
         )
     }
 
+    /// What it picks, in order, with the prompt of each step.
     fn steps(self) -> &'static [(Want, &'static str)] {
         use Want::*;
         match self {
@@ -237,6 +237,13 @@ pub struct Running {
     under: Option<Pick>,
 }
 
+#[cfg(test)]
+impl Running {
+    pub fn items(&self) -> &[ObjectId] {
+        &self.items
+    }
+}
+
 /// The mouse commands' state and options.
 #[derive(Debug, Default)]
 pub struct Tools3d {
@@ -255,6 +262,9 @@ pub struct Tools3d {
     focus: bool,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
+    /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
+    /// once for the preview.
+    bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
     /// The last measurement, drawn until the next command.
     measured: Option<(Vec3, Vec3)>,
 }
@@ -659,18 +669,23 @@ const MENUS: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The items a move of `ids` takes along: the body and the door of an enclosure stand for
-/// the enclosure, and what is mounted on a moved item goes with it.
+/// The items a move of `ids` takes along: an item immovably attached to another, like the
+/// door of an enclosure, stands for that one, and what is mounted on a moved item goes with
+/// it.
 fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     for id in ids {
         let Some(o) = doc.get(*id) else { continue };
-        let d = o.text(seized_core::function::DEFINITION_KEY);
-        let shell = d == m3::BODY_DEFINITION || d == m3::DOOR_DEFINITION;
-        let id = o
+        let mut o = o;
+        while let Some(above) = o
             .parent
-            .filter(|p| shell && doc.get(*p).is_some_and(p3::is_item))
-            .unwrap_or(*id);
+            .filter(|_| p3::attached(o))
+            .and_then(|p| doc.get(p))
+            .filter(|p| p3::is_item(p))
+        {
+            o = above;
+        }
+        let id = o.id;
         if !out.contains(&id) {
             out.push(id);
         }
@@ -757,7 +772,14 @@ impl AppState {
             self.view3d.show_points = true;
             self.view3d.show_directions = true;
         }
+        // P3D-028: a group with a handle of its own is picked up by it.
+        let handle = matches!(command, Command::Move | Command::Copy)
+            .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
+            .flatten();
         self.run_tool3d(command, items, devices, Held::Not);
+        if let (Some(at), Some(r)) = (handle, &mut self.tools3d.running) {
+            r.picks.push(Pick::at(at));
+        }
         Ok(())
     }
 
@@ -770,6 +792,7 @@ impl AppState {
     ) {
         self.tools3d.measured = None;
         self.tools3d.typed.clear();
+        self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
             command,
             picks: Vec::new(),
@@ -1039,9 +1062,9 @@ impl AppState {
         r.devices
             .iter()
             .take(n)
-            .map(|f| d3::ToPlace {
-                function: *f,
-                size: d3::part_dimensions(doc, *f).unwrap_or(self.place_ui.dimensions),
+            .map(|f| {
+                let fallback = self.place_ui.dimensions;
+                crate::devices3d_ui::to_place(doc, *f, &self.tools3d.bodies, fallback)
             })
             .collect()
     }
@@ -1253,7 +1276,12 @@ impl AppState {
         }
         let Some(p) = p else { return out };
         if let Some(s) = p.surface.and_then(|(id, _)| doc.get(id)) {
-            out.extend(surface_marks(doc, s, HOVER_COLOR));
+            let [r, g, b] = seized_core::config_prefs::parse_colour(
+                &self.settings.text(vs::ACTIVE_SURFACE_COLOR_SETTING),
+            )
+            .unwrap_or_default();
+            let color = egui::Color32::from_rgb(r, g, b);
+            out.extend(surface_marks(doc, s, color));
         }
         if let Some((a, b)) = p.edge {
             out.push(line(vec![a, b], SNAP_COLOR, 4.0));
@@ -1836,6 +1864,73 @@ impl AppState {
             .collect()
     }
 
+    /// What keeps items and cut-outs away: the locked areas (P3D-020, P3D-021) of the surface
+    /// worked on, of all surfaces while the mounting aids show, and the mounting clearances
+    /// (P3D-038) of the selected items while they count.
+    fn keep_out_marks(&self) -> Vec<Mark3d> {
+        let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) else {
+            return Vec::new();
+        };
+        let doc = &s.doc;
+        let mut surfaces: Vec<ObjectId> = if self.view3d.show_aids {
+            crate::devices3d_ui::surfaces(doc, space)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        } else {
+            let r = self.tools3d.running.as_ref();
+            let under = r.and_then(|r| r.under.as_ref()).and_then(|p| p.surface);
+            self.view3d
+                .active_surface
+                .into_iter()
+                .chain(under.map(|s| s.0))
+                .collect()
+        };
+        surfaces.dedup();
+        let mut out = Vec::new();
+        for surface in surfaces.into_iter().filter_map(|id| doc.get(id)) {
+            let w = lg::world(doc, surface);
+            for area in doc.children(surface.id) {
+                if area.class != c3::LOCKED_CLASS {
+                    continue;
+                }
+                let Some([x, y, width, height]) = c3::rect(area) else {
+                    continue;
+                };
+                let color = if seized_core::drilling::restricts_cutouts(area) {
+                    SNAP_COLOR
+                } else {
+                    REFUSED_COLOR
+                };
+                let mut points = [
+                    (x, y),
+                    (x + width, y),
+                    (x + width, y + height),
+                    (x, y + height),
+                ]
+                .map(|(x, y)| w.apply(v3(x, y, 0.0)))
+                .to_vec();
+                out.push(Mark3d::Fill {
+                    points: points.clone(),
+                    color: color.gamma_multiply(0.2),
+                });
+                points.push(points[0]);
+                out.push(line(points, color, 1.5));
+            }
+        }
+        if self.view3d.clearances {
+            for o in self.selection3d.iter().filter_map(|id| doc.get(*id)) {
+                if c3::clearances(doc, o).is_some()
+                    && let Some(b) = self.item_bounds(doc, o)
+                {
+                    let (lo, hi) = c3::with_clearance(doc, o, b);
+                    out.extend(box_marks(&p3::world(doc, o), lo, hi, REFUSED_COLOR));
+                }
+            }
+        }
+        out
+    }
+
     /// The auxiliary lines, the last measurement and the grid of an activated surface: always
     /// drawn.
     fn standing_lines(&self) -> Vec<Mark3d> {
@@ -1844,6 +1939,7 @@ impl AppState {
             .active_surface
             .map(|s| self.grid_lines(s))
             .unwrap_or_default();
+        out.extend(self.keep_out_marks());
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
