@@ -172,16 +172,16 @@ Every class exposes a flat set of named properties. The same keys are consumed b
 | `plc_card_is_placed_on_rack_id` | Rack the card is plugged into | text | - | - | - |
 | `plc_card_is_placed_on_rack_id_indirect` | Rack, taken from the card the function belongs to | text | - | - | computed |
 | `plc_card_name` | Name of the card in the PLC project | text | - | - | - |
-| `plc_device_data_length_inputs` | Input data the device exchanges, in bytes | text | - | - | - |
-| `plc_device_data_length_outputs` | Output data the device exchanges, in bytes | text | - | - | - |
+| `plc_device_data_length_inputs` | Input data the device exchanges, in bits | text | - | - | - |
+| `plc_device_data_length_outputs` | Output data the device exchanges, in bits | text | - | - | - |
 | `plc_device_templateidentifier` | Identifier of the device template in the PLC software | text | - | - | - |
 | `plc_object_id_at_functions` | Identifier of the object in the PLC project | text | - | - | - |
 | `plc_station_id` | Identifier of the station | text | - | - | - |
 | `plc_station_id_indirect` | Identifier of the station, taken from the card's rack | text | - | - | computed |
 | `plc_station_templateidentifier` | Identifier of the station template in the PLC software | text | - | - | - |
 | `plc_station_type` | Type of the station | text | - | - | - |
-| `plc_subdevice_data_length_inputs` | Input data of each subdevice, in bytes | text | - | numbered x12 | - |
-| `plc_subdevice_data_length_outputs` | Output data of each subdevice, in bytes | text | - | numbered x12 | - |
+| `plc_subdevice_data_length_inputs` | Input data of each subdevice, in bits | text | - | numbered x12 | - |
+| `plc_subdevice_data_length_outputs` | Output data of each subdevice, in bits | text | - | numbered x12 | - |
 | `plc_subdevice_device_description_index_in_file` | Entry of each subdevice within the device description file | text | - | numbered x12 | - |
 | `plc_subdevice_name` | Name of each subdevice | text | - | numbered x12 | - |
 | `plc_subdevice_plc_type_designation` | Type designation of each subdevice | text | - | numbered x12 | - |

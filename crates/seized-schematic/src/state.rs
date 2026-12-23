@@ -517,6 +517,8 @@ pub struct AppState {
     pub exit_confirmed: bool,
     pub status: String,
     pub dialog: Option<Dialog>,
+    /// The dialog that opened `dialog` over itself; it comes back when that one closes.
+    pub waiting_dialog: Option<Box<Dialog>>,
     pub projects_dir: PathBuf,
     /// Default folder for basic projects (`user.templates_dir`, expanded).
     pub templates_dir: PathBuf,
@@ -1236,6 +1238,7 @@ impl AppState {
             exit_confirmed: false,
             status: "Ready".into(),
             dialog: None,
+            waiting_dialog: None,
             projects_dir: default_projects_dir(),
             templates_dir: default_projects_dir(),
             symbols_dir: default_projects_dir(),

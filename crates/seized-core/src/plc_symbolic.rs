@@ -26,6 +26,21 @@ use crate::value::Value;
 pub const DETERMINED_KEY: &str = "symbolic_address_determined";
 /// The manual symbolic address, else the determined one (derived).
 pub const AUTOMATIC_KEY: &str = "symbolic_address_automatic";
+/// The user-defined type a symbolic address lies in (PLC-024): the variable's name and its
+/// data type. The type's structure lives in the PLC tool only.
+pub const UDT_NAME_KEY: &str = "symbolic_address_udt_name";
+pub const UDT_TYPE_KEY: &str = "symbolic_address_udt_data_type";
+
+/// The full symbolic address (PLC-024): the name of the user-defined type's variable, a point
+/// and the symbolic address; the symbolic address alone outside such a type.
+pub fn full(udt_name: &str, symbolic: &str) -> String {
+    if udt_name.is_empty() || symbolic.is_empty() {
+        symbolic.to_string()
+    } else {
+        format!("{udt_name}.{symbolic}")
+    }
+}
+
 /// A point's flag: no target tracking (PLC-038).
 pub const NO_SEARCH_KEY: &str = "without_sensor_actuator_search_for_symbolic_address";
 /// The connected PLC address of a terminal or pin, manual and derived (TRM-021).
@@ -149,8 +164,13 @@ impl Options {
         }
     }
 
-    /// The symbolic format of the scheme of point `o`'s CPU, else the project's.
-    fn format(&self, doc: &Document, o: &Object, c: &Completion) -> SymbolicFormat {
+    /// The addressing scheme of point `o`'s CPU, else the project's.
+    pub fn scheme(
+        &self,
+        doc: &Document,
+        o: &Object,
+        c: &Completion,
+    ) -> crate::plc_address::PlcScheme {
         let cpu = plc::cpu(doc, o, c)
             .and_then(|n| crate::plc_address::cpu_box(doc, &n))
             .map(|b| b.text(plc::SCHEME_KEY).to_string())
@@ -161,10 +181,10 @@ impl Options {
             crate::plc_address::DEFAULT_SCHEME,
         ] {
             if let Some(s) = self.schemes.get(name) {
-                return s.value.symbolic.clone();
+                return s.value.clone();
             }
         }
-        SymbolicFormat::default()
+        crate::plc_address::PlcScheme::default()
     }
 }
 
@@ -199,6 +219,15 @@ pub enum Tracked {
 /// An input reaching an actuator (an output a sensor) goes on through it. Continuing
 /// splicers end the search.
 pub fn track(doc: &Document, o: &Object, treat_equally: bool) -> Tracked {
+    track_along(doc, &adjacency(doc), o, treat_equally)
+}
+
+fn track_along(
+    doc: &Document,
+    adj: &HashMap<End, Vec<End>>,
+    o: &Object,
+    treat_equally: bool,
+) -> Tracked {
     let Some(kind) = plc::kind(o) else {
         return Tracked::Nothing;
     };
@@ -210,7 +239,6 @@ pub fn track(doc: &Document, o: &Object, treat_equally: bool) -> Tracked {
     } else {
         Signal::Actuator
     };
-    let adj = adjacency(doc);
     let logic = Function(o).logic();
     let starts: Vec<End> = (1..=logic.len())
         .map(|p| End {
@@ -267,34 +295,68 @@ pub fn track(doc: &Document, o: &Object, treat_equally: bool) -> Tracked {
     last
 }
 
-/// The determined symbolic address of PLC point `o` (PLC-024, PLC-025): the DT of the target
-/// tracking finds in the scheme's format; with "use address if unsuccessful" the address
-/// when tracking finds nothing. Overview points take their multi-line twin's.
-pub fn determined(doc: &Document, o: &Object, c: &Completion, opts: &Options) -> String {
-    if !plc::kind(o).is_some_and(plc::Kind::is_io) {
-        return String::new();
+/// Target tracking for many points of one document: the connections are gathered once.
+pub struct Tracking<'a> {
+    doc: &'a Document,
+    c: &'a Completion,
+    opts: &'a Options,
+    adj: HashMap<End, Vec<End>>,
+}
+
+impl<'a> Tracking<'a> {
+    pub fn new(doc: &'a Document, c: &'a Completion, opts: &'a Options) -> Self {
+        Tracking {
+            doc,
+            c,
+            opts,
+            adj: adjacency(doc),
+        }
     }
-    if Function(o).representation() == crate::function::Representation::Overview {
-        return plc::multi_line_twin(doc, o, c)
-            .map(|t| determined(doc, t, c, opts))
-            .unwrap_or_default();
+
+    /// The determined symbolic address of PLC point `o` (PLC-024, PLC-025): the DT of the
+    /// target tracking finds in the scheme's format; with "use address if unsuccessful" the
+    /// address when tracking finds nothing. Overview points take their multi-line twin's.
+    pub fn determined(&self, o: &Object) -> String {
+        let (doc, c, opts) = (self.doc, self.c, self.opts);
+        if !plc::kind(o).is_some_and(plc::Kind::is_io) {
+            return String::new();
+        }
+        if Function(o).representation() == crate::function::Representation::Overview {
+            return plc::multi_line_twin(doc, o, c)
+                .map(|t| self.determined(t))
+                .unwrap_or_default();
+        }
+        let format = opts.scheme(doc, o, c).symbolic;
+        if !format.automatic || matches!(o.get(NO_SEARCH_KEY), Some(Value::Bool(true))) {
+            return String::new();
+        }
+        let reached = match track_along(doc, &self.adj, o, opts.treat_equally) {
+            Tracked::Target(f, p) | Tracked::Last(f, p) => Some((f, p)),
+            Tracked::Nothing => None,
+        };
+        match reached.and_then(|(f, p)| Some((doc.get(f)?, p))) {
+            Some((t, p)) if !t.text(Block::Device.key()).is_empty() => format.write(doc, t, p, c),
+            _ if opts.use_address => o.text(plc::ADDRESS_KEY).to_string(),
+            _ => String::new(),
+        }
     }
-    let format = opts.format(doc, o, c);
-    if !format.automatic || matches!(o.get(NO_SEARCH_KEY), Some(Value::Bool(true))) {
-        return String::new();
-    }
-    let reached = match track(doc, o, opts.treat_equally) {
-        Tracked::Target(f, p) | Tracked::Last(f, p) => Some((f, p)),
-        Tracked::Nothing => None,
-    };
-    match reached.and_then(|(f, p)| Some((doc.get(f)?, p))) {
-        Some((t, p)) if !t.text(Block::Device.key()).is_empty() => format.write(doc, t, p, c),
-        _ if opts.use_address => o.text(plc::ADDRESS_KEY).to_string(),
-        _ => String::new(),
+
+    /// The automatic symbolic address (PLC-024): the manual one, else the determined one.
+    pub fn automatic(&self, o: &Object) -> String {
+        let own = o.text(plc::SYMBOLIC_ADDRESS_KEY);
+        if !own.is_empty() {
+            return own.to_string();
+        }
+        self.determined(o)
     }
 }
 
-/// The automatic symbolic address (PLC-024): the manual one, else the determined one.
+/// [`Tracking::determined`] of one point.
+pub fn determined(doc: &Document, o: &Object, c: &Completion, opts: &Options) -> String {
+    Tracking::new(doc, c, opts).determined(o)
+}
+
+/// [`Tracking::automatic`] of one point.
 pub fn automatic(doc: &Document, o: &Object, c: &Completion, opts: &Options) -> String {
     let own = o.text(plc::SYMBOLIC_ADDRESS_KEY);
     if !own.is_empty() {

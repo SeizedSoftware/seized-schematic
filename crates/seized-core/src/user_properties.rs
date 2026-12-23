@@ -217,13 +217,16 @@ impl DisplayType {
 }
 
 /// The categories a property is listed under in property dialogs.
-pub const CATEGORIES: [&str; 5] = [
+pub const CATEGORIES: [&str; 6] = [
     "User-defined",
     "Data",
     "Technical data",
     "Texts",
     "Settings",
+    PLC_DATA,
 ];
+/// The category of properties the PLC data exchange carries as configuration values (PLC-047).
+pub const PLC_DATA: &str = "PLC data";
 
 /// A user-defined property as its object holds it.
 #[derive(Debug, Clone, PartialEq)]

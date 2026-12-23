@@ -121,13 +121,24 @@ pub fn automatic(doc: &Document, f: &Object, s: &Settings) -> Option<Value> {
     if let Some(own) = own_text(f) {
         return Some(own);
     }
+    source(doc, f, s).and_then(shown_text)
+}
+
+/// The object whose text function `f` adopts (GED-059): the path function text it finds, or
+/// the function connected to it that has a text of its own; none when it finds neither.
+pub fn source<'a>(doc: &'a Document, f: &'a Object, s: &Settings) -> Option<&'a Object> {
     path_text(doc, f, s, 0)
+}
+
+/// The text an adopting function takes from `o`: a function's own, else a path text's content.
+fn shown_text(o: &Object) -> Option<Value> {
+    own_text(o).or_else(|| content(o))
 }
 
 /// Whether function `f` has a function text of its own besides the path function text its
 /// kind finds (EDT-048: the check run notes it, the own text hiding the automatic one).
 pub fn manual_and_path_text(doc: &Document, f: &Object, s: &Settings) -> bool {
-    own_text(f).is_some() && path_text(doc, f, s, 0).is_some()
+    own_text(f).is_some() && source(doc, f, s).is_some()
 }
 
 /// The automatic function text of the main function of `f`'s device (GED-059: device tag
@@ -149,7 +160,7 @@ pub fn of_main_function(
 
 /// The path function text `f` finds (GED-059). `depth` bounds the fallback of device
 /// connection points to the function they connect to, which may itself be one.
-fn path_text(doc: &Document, f: &Object, s: &Settings, depth: u8) -> Option<Value> {
+fn path_text<'a>(doc: &'a Document, f: &'a Object, s: &Settings, depth: u8) -> Option<&'a Object> {
     let page = f.parent.and_then(|p| doc.get(p))?;
     if page.class != crate::props::class::PAGE || !evaluated_on(PageRef(page).page_type()) {
         return None;
@@ -189,8 +200,11 @@ fn path_text(doc: &Document, f: &Object, s: &Settings, depth: u8) -> Option<Valu
         Some(ReportRole::PlcPoint) if PageRef(page).page_type() == PageType::Overview => {
             (depth == 0).then_some(())?;
             let c = crate::device_tag::Completion::default();
-            crate::plc::multi_line_twin(doc, f, &c)
-                .and_then(|o| own_text(o).or_else(|| path_text(doc, o, s, depth + 1)))
+            crate::plc::multi_line_twin(doc, f, &c).and_then(|o| {
+                own_text(o)
+                    .map(|_| o)
+                    .or_else(|| path_text(doc, o, s, depth + 1))
+            })
         }
         // GED-048: with extended adoption PLC points search their whole path like terminals.
         Some(ReportRole::PlcPoint) if s.plc_extended => {
@@ -218,7 +232,11 @@ fn path_text(doc: &Document, f: &Object, s: &Settings, depth: u8) -> Option<Valu
                         }
                     })
                     .filter_map(|id| doc.get(id))
-                    .find_map(|o| own_text(o).or_else(|| path_text(doc, o, s, depth + 1)))
+                    .find_map(|o| {
+                        own_text(o)
+                            .map(|_| o)
+                            .or_else(|| path_text(doc, o, s, depth + 1))
+                    })
             })
         }
         _ => general_search(doc, page, at, &texts, vertical, s.extend),
@@ -239,14 +257,14 @@ fn graphic_order(a: Point, b: Point, vertical: bool) -> std::cmp::Ordering {
 /// vertically reporting frame; else beside it), or with the extended search the whole path,
 /// within the component's field when the frame has rows and columns; the topmost (leftmost)
 /// wins.
-fn general_search(
+fn general_search<'a>(
     doc: &Document,
     page: &Object,
     at: Point,
-    texts: &[PathText<'_>],
+    texts: &[PathText<'a>],
     vertical: bool,
     extend: bool,
-) -> Option<Value> {
+) -> Option<&'a Object> {
     let (col, row) = cell(doc, page, at);
     let frame = crate::plot_frame::of(doc, page);
     let both = frame.columns.count > 1 && frame.rows.count > 1;
@@ -275,19 +293,19 @@ fn general_search(
             a.at.x.total_cmp(&b.at.x)
         }
     });
-    candidates.first().and_then(|t| content(t.o))
+    candidates.first().and_then(|t| content(t.o).map(|_| t.o))
 }
 
 /// Terminals and pins (GED-059): in a vertically reporting frame, up the terminal's path
 /// from the terminal, then down, then the paths to its left, each from the bottom up;
 /// horizontally, left, then right, then the paths above, each from right to left.
-fn terminal_search(
+fn terminal_search<'a>(
     doc: &Document,
     page: &Object,
     at: Point,
-    texts: &[PathText<'_>],
+    texts: &[PathText<'a>],
     vertical: bool,
-) -> Option<Value> {
+) -> Option<&'a Object> {
     let (col, row) = cell(doc, page, at);
     let path_of = |t: &PathText<'_>| {
         let (c, r) = cell(doc, page, t.at);
@@ -316,7 +334,7 @@ fn terminal_search(
             .then(distance(a).total_cmp(&distance(b)))
     });
     if let Some(t) = same.first() {
-        return content(t.o);
+        return content(t.o).map(|_| t.o);
     }
     // The paths before it, nearest first, each from the bottom up (from the right).
     let mut others: Vec<&PathText<'_>> = texts.iter().filter(|t| path_of(t) < own).collect();
@@ -327,20 +345,20 @@ fn terminal_search(
             b.at.x.total_cmp(&a.at.x)
         })
     });
-    others.first().and_then(|t| content(t.o))
+    others.first().and_then(|t| content(t.o).map(|_| t.o))
 }
 
 /// PLC points with extended adoption (GED-059): their whole path (the column for a point
 /// facing up or down, the row for one facing left or right), against the connection
 /// direction first, then along it, nearest first; then the paths before it (left, or above),
 /// as terminals search them.
-fn extended_search(
+fn extended_search<'a>(
     doc: &Document,
     page: &Object,
     at: Point,
-    texts: &[PathText<'_>],
+    texts: &[PathText<'a>],
     d: Direction,
-) -> Option<Value> {
+) -> Option<&'a Object> {
     let v = d.vector();
     let vertical = v.x == 0.0;
     let (col, row) = cell(doc, page, at);
@@ -357,7 +375,7 @@ fn extended_search(
             .then(along(a).abs().total_cmp(&along(b).abs()))
     });
     if let Some(t) = same.first() {
-        return content(t.o);
+        return content(t.o).map(|_| t.o);
     }
     let mut others: Vec<&PathText<'_>> = texts.iter().filter(|t| path_of(t) < own).collect();
     others.sort_by(|a, b| {
@@ -367,12 +385,17 @@ fn extended_search(
             b.at.x.total_cmp(&a.at.x)
         })
     });
-    others.first().and_then(|t| content(t.o))
+    others.first().and_then(|t| content(t.o).map(|_| t.o))
 }
 
 /// Device and PLC connection points (GED-059): straight against the connection direction
 /// first, then along it (`reverse` swaps the two); the nearest text in each.
-fn point_search(at: Point, texts: &[PathText<'_>], d: Direction, reverse: bool) -> Option<Value> {
+fn point_search<'a>(
+    at: Point,
+    texts: &[PathText<'a>],
+    d: Direction,
+    reverse: bool,
+) -> Option<&'a Object> {
     let v = d.vector();
     let on_axis = |t: &PathText<'_>| {
         if v.x == 0.0 {
@@ -395,7 +418,7 @@ fn point_search(at: Point, texts: &[PathText<'_>], d: Direction, reverse: bool) 
                 }
             })
             .min_by(|a, b| along(a).abs().total_cmp(&along(b).abs()))
-            .and_then(|t| content(t.o))
+            .and_then(|t| content(t.o).map(|_| t.o))
     };
     if reverse {
         pick(true).or_else(|| pick(false))
