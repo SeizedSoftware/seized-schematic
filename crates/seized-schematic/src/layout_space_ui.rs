@@ -443,6 +443,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ask = Some(Ask::Select(item.id, false));
                         ui.close();
                     }
+                    if ui.button(i.tr("Properties")).clicked() {
+                        ask = Some(Ask::Properties(item.id));
+                        ui.close();
+                    }
                     ui.menu_button(i.tr("Edit"), |ui| {
                         for id in crate::tools3d_ui::EDIT {
                             action(state, ui, &i, id, &mut ask);

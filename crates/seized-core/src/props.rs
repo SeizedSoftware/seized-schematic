@@ -564,7 +564,9 @@ impl PropertyRegistry {
                 "Local connection point pattern",
                 ValueType::Bool,
             )
-            .category("Connection point pattern"),
+            .category("Connection point pattern")
+            // The connection point table changes it together with the points (ADR-0239).
+            .internal(),
         );
         self.define(
             crate::function::CLASS,
