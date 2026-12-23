@@ -121,7 +121,7 @@ impl AppState {
         let macros: Vec<(ObjectId, (std::path::PathBuf, Option<char>))> = functions
             .iter()
             .filter_map(|f| {
-                let part = seized_core::drilling::part_of(&s.doc, s.doc.get(*f)?)?;
+                let part = seized_core::placement3d::part_of(&s.doc, s.doc.get(*f)?)?;
                 let m = seized_core::part_macro::graphical(part)?;
                 Some((*f, self.macro_location(&m)))
             })

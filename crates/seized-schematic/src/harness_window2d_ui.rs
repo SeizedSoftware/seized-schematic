@@ -1129,9 +1129,7 @@ fn properties(
             egui::Grid::new("w2d_props").show(ui, |ui| {
                 ui.label(i.tr("Name"));
                 let mut name = o.text(w2::ELEMENT_NAME_KEY).to_string();
-                if ui.text_edit_singleline(&mut name).lost_focus()
-                    && name != o.text(w2::ELEMENT_NAME_KEY)
-                {
+                if crate::widgets::kept(ui, id, &mut name, |ui, t| ui.text_edit_singleline(t)) {
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.set_window2d(id, w2::ELEMENT_NAME_KEY, Value::Text(name))
                     }));
@@ -1317,9 +1315,9 @@ fn points_panel(
                         let custom = o.text(p2::KIND_KEY) == p2::DIMENSION;
                         if custom {
                             let mut name = o.text(p2::NAME_KEY).to_string();
-                            let r =
-                                ui.add(egui::TextEdit::singleline(&mut name).desired_width(80.0));
-                            if r.lost_focus() && name != o.text(p2::NAME_KEY) {
+                            if crate::widgets::kept(ui, id, &mut name, |ui, t| {
+                                ui.add(egui::TextEdit::singleline(t).desired_width(80.0))
+                            }) {
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     let c = p2::rename(s.library_doc()?, id, &name)?;
                                     s.library_commit("Rename point", vec![c])

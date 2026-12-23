@@ -28,6 +28,8 @@ pub struct FullDt {
     /// The device identifiers above it, outermost first (`A1`, `U2` of `A1-U2-H3`).
     pub superiors: Vec<String>,
     pub id: device_tag::DeviceIdentifier,
+    /// Tagged after ISO 1219-2: media code, circuit and item (FLU-017).
+    pub iso_1219: bool,
 }
 
 impl FullDt {
@@ -50,6 +52,7 @@ impl FullDt {
                 .collect(),
             superiors: parts,
             id: device_tag::DeviceIdentifier::parse(&last),
+            iso_1219: false,
         }
     }
 
@@ -188,6 +191,8 @@ pub struct ComponentDialog {
     pub main: bool,
     pub definition: String,
     pub keep_logic: bool,
+    /// FLU-005: a single-line terminal standing for its strip, without a designation.
+    pub strip_only: bool,
     pub representation: Representation,
     /// The function's own logic flags, by [`function::Flag::ALL`] (DEV-051); none takes
     /// the definition's, so a definition chosen here shows its own defaults.
@@ -198,6 +203,8 @@ pub struct ComponentDialog {
     pub logic_open: Option<Vec<(Field, usize)>>,
     /// The Full DT dialog, open (DEV-042).
     pub full_dt: Option<FullDt>,
+    /// The DT selection of a fluid device after ISO 1219-2, while open (FLU-021).
+    pub fluid_dt: Option<crate::fluid_ui::DtSelection>,
     /// The subclass selection, open (DEV-043).
     pub subclass_pick: Option<crate::subclass_ui::SubclassPick>,
     /// A function text in all languages, from a subclass's task (DEV-043); it replaces the
@@ -268,16 +275,17 @@ impl AppState {
         let f = Function(o);
         let dt = DtSettings::from_settings(&self.settings).for_object(o);
         // DEV-033: a component adopting its DT shows none, here too.
-        let mut displayed = if seized_core::adoption::adopts(&s.doc, o) {
-            String::new()
-        } else {
-            device_tag::displayed(
-                &device_tag::blocks_of(o),
-                &seized_core::boxes::context(&s.doc, o, &self.completion()),
-                &self.page_structure.syntax,
-                &dt,
-            )
-        };
+        let mut displayed =
+            if seized_core::adoption::adopts(&s.doc, o, &self.completion().inheritance) {
+                String::new()
+            } else {
+                device_tag::displayed(
+                    &device_tag::blocks_of(o),
+                    &seized_core::boxes::context(&s.doc, o, &self.completion()),
+                    &self.page_structure.syntax,
+                    &dt,
+                )
+            };
         // EDT-023: a device connection point shows its designation after its DT.
         if seized_core::boxes::is_device_connection_point(o)
             && let Some(designation) = o
@@ -313,6 +321,7 @@ impl AppState {
             main: f.is_main(),
             definition: f.definition_key().to_string(),
             keep_logic: false,
+            strip_only: seized_core::terminal::stands_for_strip(o),
             representation: f.representation(),
             flags: function::Flag::ALL.map(|k| match o.get(k.key()) {
                 Some(Value::Bool(b)) => Some(*b),
@@ -321,6 +330,7 @@ impl AppState {
             logic: f.logic(),
             logic_open: None,
             full_dt: None,
+            fluid_dt: None,
             subclass_pick: None,
             function_text_all: None,
             table: self.component_table(o),
@@ -454,7 +464,8 @@ impl AppState {
         } else {
             d.displayed.clone()
         };
-        let blocks = match seized_core::adoption::source(&s.doc, o) {
+        let blocks = match seized_core::adoption::source(&s.doc, o, &self.completion().inheritance)
+        {
             Some(src) if entered.trim().is_empty() => device_tag::blocks_of(src),
             _ => device_tag::from_displayed(&entered, &ctx, syntax, &dt)
                 .map_err(|e| e.to_string())?,
@@ -510,12 +521,11 @@ impl AppState {
         let placement = self.page_structure.placement;
         let (blocks, designations) = self.entered_dt(d)?;
         let others = self.global_others(d);
-        // FLU-018: a fluid device is checked after ISO 1219-2 where the project says so.
-        let mut check = SyntaxCheck::from_settings(&self.settings);
-        if let Some(o) = self.session().and_then(|s| s.doc.get(d.id)) {
-            check = check.for_object(o);
-        }
-        let violations = check.check_dt(&blocks, &syntax);
+        let violations = SyntaxCheck::from_settings(&self.settings).check_dt(
+            self.session().and_then(|s| s.doc.get(d.id)),
+            &blocks,
+            &syntax,
+        );
         if !self.syntax_gate_with(violations, true) {
             return Ok(false);
         }
@@ -541,17 +551,18 @@ impl AppState {
             .and_then(|def| def.designations.first())
             .map(|set| set.join("\n"))
             .unwrap_or_default();
-        let designations = match seized_core::adoption::source(&s.doc, o) {
-            Some(src)
-                if designations.trim() == preset.trim()
-                    && seized_core::device_tag::blocks_of(src) == blocks =>
-            {
-                let definition = o.text(function::DEFINITION_KEY);
-                seized_core::adoption::adopted_designations(&s.doc, src, definition, &c)
-                    .map_or(designations, |set| set.join("\n"))
-            }
-            _ => designations,
-        };
+        let designations =
+            match seized_core::adoption::source(&s.doc, o, &self.completion().inheritance) {
+                Some(src)
+                    if designations.trim() == preset.trim()
+                        && seized_core::device_tag::blocks_of(src) == blocks =>
+                {
+                    let definition = o.text(function::DEFINITION_KEY);
+                    seized_core::adoption::adopted_designations(&s.doc, src, definition, &c)
+                        .map_or(designations, |set| set.join("\n"))
+                }
+                _ => designations,
+            };
         let mut changes = function::rename_device(&s.doc, &others, &blocks);
         for (b, v) in &blocks {
             if o.text(b.key()) != v {
@@ -564,7 +575,7 @@ impl AppState {
         }
         // FUN-006: one designation and description per connection point; DEV-036: those
         // past the first component's points go to the components adopting its DT.
-        let followers = chain(&s.doc, o);
+        let followers = chain(&s.doc, o, &self.completion().inheritance);
         if followers.is_empty() {
             // CAB-005: a shield's name is its (only) connection point designation.
             let n = if seized_core::cable::is_shield(o) {
@@ -905,6 +916,11 @@ impl AppState {
                 }
             }
             changes.extend(swap);
+            changes.extend(seized_core::trade::on_new_definition(
+                &s.doc,
+                o,
+                &d.definition,
+            ));
             changes.extend(function::logic_changes(Function(&swapped), &d.logic));
         } else if d.logic != f.logic() {
             changes.extend(function::logic_changes(f, &d.logic));
@@ -1277,30 +1293,6 @@ fn connected_structures_tab(
     }
 }
 
-/// FLU-021: the device identifier with the next free circuit, and with the next free item,
-/// of the fluid device the dialog shows, when the project tags fluid devices after
-/// ISO 1219-2 and its DT is such a tag.
-fn next_free_fluid(state: &AppState, d: &ComponentDialog) -> Option<(String, String)> {
-    use seized_core::fluid_tag as fl;
-    if !state.settings.bool(fl::MEDIA_CODE_SETTING) {
-        return None;
-    }
-    let doc = &state.session()?.doc;
-    if !fl::is_fluid(doc.get(d.id)?) {
-        return None;
-    }
-    let p = fl::Parts::parse(d.displayed.trim().trim_start_matches('-'))?;
-    let circuit = fl::Parts {
-        circuit: fl::next_circuit(doc, &p.media),
-        ..p.clone()
-    };
-    let item = fl::Parts {
-        item: fl::next_item(doc, &p.media, p.circuit),
-        ..p
-    };
-    Some((circuit.text(), item.text()))
-}
-
 fn device_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDialog) {
     let main = state.session().and_then(|s| {
         let o = s.doc.get(d.id)?;
@@ -1321,22 +1313,6 @@ fn device_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentDi
             d.device_scope = true;
         }
         ui.end_row();
-        // FLU-021: the next free circuit or item number of an ISO 1219-2 fluid DT.
-        if let Some(next) = next_free_fluid(state, d) {
-            ui.label("");
-            ui.horizontal(|ui| {
-                for (label, value) in [
-                    ("Next free circuit number", &next.0),
-                    ("Next free item number", &next.1),
-                ] {
-                    if ui.button(i.tr(label)).on_hover_text(value).clicked() {
-                        d.displayed.clone_from(value);
-                        d.device_scope = true;
-                    }
-                }
-            });
-            ui.end_row();
-        }
         ui.label(i.tr("Main function"));
         ui.weak(main.as_ref().map_or_else(
             || i.tr("none").to_string(),
@@ -1569,6 +1545,7 @@ pub(crate) fn table_ui(
             d.property_pick = Some(PropertyPick::default());
         }
     });
+    let subtrades = subtrades_offered(state, d);
     let own = own_fields(d);
     let mut delete = None;
     egui::Grid::new("component_table")
@@ -1588,6 +1565,41 @@ pub(crate) fn table_ui(
                     if ui.checkbox(&mut on, "").labelled_by(l.id).changed() {
                         *text = on.to_string();
                     }
+                } else if let seized_core::props::Editor::Choice(choices) = &def.editor {
+                    let name = |v: &Value| choices.iter().find(|(c, _)| c == v).map(|(_, n)| n);
+                    let current = choices
+                        .iter()
+                        .map(|(v, _)| v)
+                        .find(|v| cell_text(Some(v), &state.lang) == *text);
+                    egui::ComboBox::from_id_salt(("component_table", key.as_str()))
+                        .selected_text(current.and_then(name).map_or("", |n| i.tr(n)))
+                        .show_ui(ui, |ui| {
+                            for (v, n) in choices {
+                                if ui.selectable_label(current == Some(v), i.tr(n)).clicked() {
+                                    *text = cell_text(Some(v), &state.lang);
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(l.id);
+                } else if key == seized_core::trade::SUBTRADE_KEY {
+                    // FLU-016: free text, with the subtrades in use beside it.
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(text).min_size(egui::vec2(280.0, 0.0)))
+                            .labelled_by(l.id);
+                        ui.add_enabled_ui(!subtrades.is_empty(), |ui| {
+                            ui.menu_button("…", |ui| {
+                                for v in &subtrades {
+                                    if ui.button(v).clicked() {
+                                        text.clone_from(v);
+                                        ui.close();
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(i.tr("Choose from the list"));
+                        });
+                    });
                 } else {
                     // Not the last column: without a width the grid squeezes it.
                     ui.add(egui::TextEdit::singleline(text).min_size(egui::vec2(280.0, 0.0)))
@@ -1677,6 +1689,49 @@ fn property_pick_window(
             );
         });
     if open { answer } else { Some(false) }
+}
+
+/// The subtrades the table offers (FLU-016): those in use for the trade chosen in it, else
+/// for the function's own.
+fn subtrades_offered(state: &AppState, d: &ComponentDialog) -> Vec<String> {
+    use seized_core::format::Choice;
+    use seized_core::trade::{self, Trade};
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return Vec::new();
+    };
+    let chosen = crate::terminal_ui::get(d, trade::KEY)
+        .parse()
+        .ok()
+        .map(Trade::from_code);
+    chosen
+        .or_else(|| doc.get(d.id).map(trade::of))
+        .map(|t| trade::subtrades(doc, t, &state.lang))
+        .unwrap_or_default()
+}
+
+/// Puts into the dialog's table what a command changed of its function, `before` being the
+/// function as it was: rows typed into stay as they are, unless the command wrote them.
+pub(crate) fn take_over(
+    state: &AppState,
+    d: &mut ComponentDialog,
+    before: &seized_core::object::Object,
+) {
+    let Some(o) = state.session().and_then(|s| s.doc.get(d.id)) else {
+        return;
+    };
+    let reg = seized_core::props::PropertyRegistry::shared();
+    let keys: std::collections::BTreeSet<&str> = before
+        .props
+        .iter()
+        .chain(o.props.iter())
+        .filter(|(_, slot, _)| *slot == 0)
+        .map(|(k, ..)| k)
+        .filter(|k| before.get(k) != o.get(k))
+        .filter(|k| reg.get(function::CLASS, k).is_some_and(editable))
+        .collect();
+    for key in keys {
+        crate::terminal_ui::set(d, key, cell_text(o.get(key), &state.lang));
+    }
 }
 
 /// The table of the dialog's function again, keeping what was typed into rows that stay.
@@ -2091,10 +2146,11 @@ fn point_changes(
 fn chain<'a>(
     doc: &'a seized_core::object::Document,
     o: &seized_core::object::Object,
+    inh: &seized_core::boxes::Inheritance,
 ) -> Vec<&'a seized_core::object::Object> {
     match function::table_kind(Function(o)) {
         "terminals" | "plugs" => Vec::new(),
-        _ => seized_core::adoption::followers(doc, o),
+        _ => seized_core::adoption::followers(doc, o, inh),
     }
 }
 
@@ -2107,7 +2163,7 @@ fn designation_sets(state: &AppState, id: ObjectId, sets: &[Vec<String>]) -> Vec
     let Some(o) = doc.get(id) else {
         return sets.to_vec();
     };
-    let followers = chain(doc, o);
+    let followers = chain(doc, o, &state.completion().inheritance);
     if followers.is_empty() {
         return sets.to_vec();
     }
@@ -2206,6 +2262,17 @@ pub(crate) fn dt_rows(
         {
             d.displayed = dt;
         }
+        // FLU-021: the circuits and items of ISO 1219-2 tags.
+        if state.iso_1219_tagged(d.id)
+            && ui
+                .button(i.tr("Select DT…"))
+                .on_hover_text(
+                    i.tr("The circuits and items in use, and the next free number of either"),
+                )
+                .clicked()
+        {
+            d.fluid_dt = Some(crate::fluid_ui::DtSelection::default());
+        }
         // NUM-032, DEV-043: the identifier's subclasses.
         crate::subclass_ui::dt_menu(state, ui, i, d, ctx);
     });
@@ -2222,7 +2289,10 @@ pub(crate) fn dt_rows(
             .on_hover_text(i.tr("Edit the full device tag"))
             .clicked()
         {
-            d.full_dt = Some(FullDt::new(&typed, syntax));
+            d.full_dt = Some(FullDt {
+                iso_1219: state.iso_1219_tagged(d.id),
+                ..FullDt::new(&typed, syntax)
+            });
         }
     });
     ui.end_row();
@@ -2337,7 +2407,7 @@ pub fn dialog_ui(
             Some(ReportRole::Cable) => {
                 // FLU-033: a conduit's or line's tab, "(Device)" in global mode.
                 let title = if d.definition.starts_with(seized_core::cable::CONDUIT_GROUP) {
-                    let t = i.tr("Conduit / line");
+                    let t = i.tr("Conduit / line data");
                     if d.global {
                         format!("{t} ({})", i.tr("Device"))
                     } else {
@@ -2691,6 +2761,10 @@ pub fn dialog_ui(
                             d.swapping = Some(crate::symbol_select_ui::SymbolDialog {
                                 swap_for: Some(d.id),
                                 selected: symbol.as_ref().map(|r| (r.library.clone(), r.number)),
+                                // FLU-002: what has the function's representation type.
+                                form: (d.representation == Representation::SingleLine)
+                                    .then_some(crate::symbol_select_ui::Form::SingleLine)
+                                    .or(Some(crate::symbol_select_ui::Form::MultiLine)),
                                 ..Default::default()
                             });
                         }
@@ -2876,6 +2950,24 @@ pub fn dialog_ui(
         }
         return false;
     }
+    if let Some(mut f) = d.fluid_dt.take() {
+        let syntax = state.page_structure.syntax.clone();
+        let dt = DtSettings::from_settings(&state.settings);
+        let mut blocks = device_tag::from_displayed(&d.displayed, &ctx, &syntax, &dt)
+            .unwrap_or_else(|_| blocks_now.clone());
+        if let Some(id) = blocks.iter_mut().find(|(b, _)| *b == Block::Device) {
+            match crate::fluid_ui::dt_selection_window(state, ui.ctx(), i, &mut f, &id.1) {
+                None => d.fluid_dt = Some(f),
+                Some(None) => {}
+                Some(Some(chosen)) => {
+                    id.1 = chosen;
+                    d.displayed = device_tag::displayed(&blocks, &ctx, &syntax, &dt);
+                    d.device_scope = true;
+                }
+            }
+        }
+        return false;
+    }
     if let Some(mut selected) = d.logic_open.take() {
         let keep = logic_window(
             ui.ctx(),
@@ -3014,7 +3106,8 @@ pub(crate) fn new_dt(
 
 /// The Full DT dialog (DEV-042): one row per structure block with its sign and value, and
 /// the device identifier's prefix, identifier, counter and subcounter (the separator as
-/// the project writes it). `Some(true)` on OK, `Some(false)` on Cancel.
+/// the project writes it), of a fluid device after ISO 1219-2 its media code, circuit and
+/// item. `Some(true)` on OK, `Some(false)` on Cancel.
 pub(crate) fn full_dt_window(
     ctx: &egui::Context,
     i: &I18n,
@@ -3086,11 +3179,16 @@ pub(crate) fn full_dt_window(
             egui::Grid::new("full_dt_device")
                 .num_columns(2)
                 .show(ui, |ui| {
+                    let [letters, counter, subcounter] = if f.iso_1219 {
+                        ["Media code", "Circuit number", "Item number"]
+                    } else {
+                        ["Identifier", "Counter", "Subcounter"]
+                    };
                     for (label, value) in [
                         ("Prefix digits", &mut f.id.prefix),
-                        ("Identifier", &mut f.id.letters),
-                        ("Counter", &mut f.id.counter),
-                        ("Subcounter", &mut f.id.subcounter),
+                        (letters, &mut f.id.letters),
+                        (counter, &mut f.id.counter),
+                        (subcounter, &mut f.id.subcounter),
                     ] {
                         let l = ui.label(i.tr(label));
                         ui.text_edit_singleline(value).labelled_by(l.id);

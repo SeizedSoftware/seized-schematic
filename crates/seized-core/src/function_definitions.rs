@@ -706,7 +706,7 @@ mod tests {
                 .sum();
             (d.children.len(), cats, groups, defs)
         };
-        assert_eq!(count(&lib.disciplines[0]), (1, 12, 16, 66));
+        assert_eq!(count(&lib.disciplines[0]), (1, 12, 16, 67));
         assert_eq!(count(&lib.disciplines[1]), (14, 66, 287, 688));
         assert_eq!(count(&lib.disciplines[2]), (11, 33, 135, 311));
         assert_eq!(count(&lib.disciplines[3]), (14, 49, 171, 223));

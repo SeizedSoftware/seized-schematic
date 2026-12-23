@@ -5,7 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::format::Choice;
 use crate::layers::Layers;
 use crate::object::Document;
 use crate::scheme::SchemeSet;

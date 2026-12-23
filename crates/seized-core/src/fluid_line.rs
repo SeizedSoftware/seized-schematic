@@ -3,62 +3,97 @@
 //! pressure / control ports.
 
 use crate::connection::End;
+use crate::connection_data::Defaults;
 use crate::format::Choice;
 use crate::function::Function;
 use crate::object::{Document, Object, ObjectId};
 use crate::point_logic::{PointKind, Port};
+use crate::settings::Settings;
 use crate::trade::{self, Trade};
+use crate::value::Value;
 use seized_geom::Point;
 
 /// The trade of a connection between `ends` (FLU-028): with a fluid function at either end,
-/// the specific fluid trade of the ends, else fluid power (undefined); none for a connection
-/// of no fluid function.
+/// the specific fluid trade of the ends, else fluid power (undefined); without one, process
+/// engineering where an end is; none for the other connections.
 pub fn trade_between(doc: &Document, ends: &[End]) -> Option<Trade> {
     let trades: Vec<Trade> = ends
         .iter()
         .filter_map(|e| doc.get(e.function))
         .map(trade::of)
-        .filter(|t| t.is_fluid())
         .collect();
-    if trades.is_empty() {
-        return None;
-    }
-    Some(
-        trades
-            .iter()
-            .copied()
-            .find(|t| trade::FLUID.contains(t))
-            .unwrap_or(Trade::FluidPowerUndefined),
-    )
+    let first = |wanted: fn(Trade) -> bool| trades.iter().copied().find(|t| wanted(*t));
+    first(|t| trade::FLUID.contains(&t))
+        .or_else(|| first(Trade::is_fluid).map(|_| Trade::FluidPowerUndefined))
+        .or_else(|| first(|t| t == Trade::ProcessEngineering))
 }
 
 /// The trade connection `o` carries (FLU-028); electrical engineering when it has none.
 pub fn trade_of(o: &Object) -> Trade {
     o.get(trade::KEY)
-        .and_then(crate::value::Value::as_int)
+        .and_then(Value::as_int)
         .and_then(|c| Trade::ALL.iter().copied().find(|t| t.code() == c))
         .unwrap_or(Trade::ElectricalEngineering)
 }
 
-/// The project setting of the function definition fluid trade `t` defaults to (FLU-029).
-pub fn definition_setting(t: Trade) -> Option<&'static str> {
-    Some(match t {
-        Trade::Hydraulics => "project.connections.defaults.hydraulics.definition",
-        Trade::Pneumatics => "project.connections.defaults.pneumatics.definition",
-        Trade::Cooling => "project.connections.defaults.cooling.definition",
-        Trade::Lubrication => "project.connections.defaults.lubrication.definition",
-        Trade::CoolingLubricant => "project.connections.defaults.cooling_lubricant.definition",
-        Trade::GasEngineering => "project.connections.defaults.gas_engineering.definition",
-        _ => return None,
-    })
+/// The trades with default connection properties of their own (FLU-029) and where the project
+/// settings keep them. Process engineering's lines take their definition from their ends.
+pub const DEFAULTS: [(Trade, &str); 7] = [
+    (
+        Trade::Hydraulics,
+        "project.connections.defaults.hydraulics.",
+    ),
+    (
+        Trade::Pneumatics,
+        "project.connections.defaults.pneumatics.",
+    ),
+    (Trade::Cooling, "project.connections.defaults.cooling."),
+    (
+        Trade::Lubrication,
+        "project.connections.defaults.lubrication.",
+    ),
+    (
+        Trade::CoolingLubricant,
+        "project.connections.defaults.cooling_lubricant.",
+    ),
+    (
+        Trade::GasEngineering,
+        "project.connections.defaults.gas_engineering.",
+    ),
+    (
+        Trade::ProcessEngineering,
+        "project.connections.defaults.process_engineering.",
+    ),
+];
+
+/// The defaults of [`DEFAULTS`] as project settings `s` hold them.
+pub fn defaults(s: &Settings) -> Vec<(Trade, Defaults)> {
+    DEFAULTS
+        .into_iter()
+        .map(|(t, prefix)| {
+            let mut d = Defaults::from_settings(s, prefix);
+            if let Ok(Value::Text(v)) = s.get(&format!("{prefix}definition")) {
+                d.values.push(definition_default(v));
+            }
+            (t, d)
+        })
+        .collect()
 }
 
-/// The values of the settings of [`definition_setting`].
-pub const DEFINITIONS: [&str; 2] = ["tube", "pipe"];
+/// The default that lines are `v`, one of [`DEFINITIONS`].
+pub fn definition_default(v: &str) -> (&'static str, Value) {
+    (
+        crate::connection::DEFINITION_KEY,
+        Value::Text(definition_key(v)),
+    )
+}
 
-/// The connection definition of value `v` of a [`definition_setting`].
+/// The values of a fluid trade's function definition setting.
+pub const DEFINITIONS: [&str; 3] = ["tube", "pipe", "hose"];
+
+/// The connection definition of value `v` of [`DEFINITIONS`].
 pub fn definition_key(v: &str) -> String {
-    let name = if v == "pipe" { "pipe" } else { "tube" };
+    let name = DEFINITIONS.iter().find(|d| **d == v).unwrap_or(&"tube");
     format!("general/general_special_functions/connection/connection_definition/{name}")
 }
 
@@ -109,18 +144,38 @@ pub const PORT_LINES: [(Port, i64, &str, u8); 7] = [
     ),
 ];
 
-/// The layer of fluid lines between ports `a` and `b` (FLU-031): the line type both share,
-/// a pressure line where they differ or are undefined.
-pub fn layer_for(a: Port, b: Port) -> i64 {
-    let port = if a == b && a != Port::Undefined {
-        a
-    } else {
-        Port::Pressure
-    };
+/// The pressure / control port of a connection (FLU-027, FLU-031): what its definition point
+/// says, else the port both its ends have.
+pub const PORT_KEY: &str = "pressure_control_port";
+
+/// The port a stored value names; none for "undefined".
+pub fn port_in(v: Option<&Value>) -> Option<Port> {
+    v.and_then(Value::as_int)
+        .and_then(Port::from_code)
+        .filter(|p| *p != Port::Undefined)
+}
+
+/// The port the function points at both ends share.
+pub fn shared_port(doc: &Document, a: End, b: End) -> Option<Port> {
+    let port = |e| end_logic(doc, e).map(|l| l.port);
+    port(a).filter(|p| *p != Port::Undefined && port(b) == Some(*p))
+}
+
+/// The layer of lines of `port` (FLU-031): pressure lines where nothing names a port.
+pub fn layer_for(port: Option<Port>) -> i64 {
+    let port = port.unwrap_or(Port::Pressure);
     PORT_LINES
         .iter()
         .find(|(p, ..)| *p == port)
         .map_or(PORT_LINES[0].1, |(_, id, ..)| *id)
+}
+
+/// Defaults giving only that lines are `v`.
+#[cfg(test)]
+pub fn line_default(v: &str) -> Defaults {
+    Defaults {
+        values: vec![definition_default(v)],
+    }
 }
 
 fn end_logic(doc: &Document, e: End) -> Option<crate::point_logic::PointLogic> {
@@ -129,7 +184,7 @@ fn end_logic(doc: &Document, e: End) -> Option<crate::point_logic::PointLogic> {
 }
 
 /// The line type layer of each line of the fluid connections of `page` (FLU-031): those
-/// whose ends are fluid points, by the ports the ends share.
+/// whose ends are fluid points, by the port of the connection.
 pub fn line_layers(doc: &Document, page: ObjectId) -> Vec<((Point, Point), i64)> {
     let mut out = Vec::new();
     for (k, lines) in crate::connection::page_courses(doc, page) {
@@ -145,7 +200,7 @@ pub fn line_layers(doc: &Document, page: ObjectId) -> Vec<((Point, Point), i64)>
         if a.kind != PointKind::Fluid && b.kind != PointKind::Fluid {
             continue;
         }
-        let layer = layer_for(a.port, b.port);
+        let layer = layer_for(port_in(k.get(PORT_KEY)));
         out.extend(lines.into_iter().map(|l| (l, layer)));
     }
     out
@@ -156,11 +211,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reservoir_ports_on_both_ends_make_a_light_blue_reservoir_line() {
-        // FLU-031: both ends reservoir: the reservoir line; ends that differ: pressure.
-        assert_eq!(layer_for(Port::Reservoir, Port::Reservoir), 223);
-        assert_eq!(layer_for(Port::Reservoir, Port::Pressure), 220);
-        assert_eq!(layer_for(Port::Undefined, Port::Undefined), 220);
+    fn a_reservoir_port_makes_a_light_blue_reservoir_line() {
+        // FLU-031: a reservoir line; nothing said: a pressure line.
+        assert_eq!(layer_for(Some(Port::Reservoir)), 223);
+        assert_eq!(layer_for(None), 220);
         let blue = PORT_LINES
             .iter()
             .find(|(p, ..)| *p == Port::Reservoir)

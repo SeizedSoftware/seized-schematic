@@ -982,6 +982,7 @@ pub(crate) mod tests {
                     function: fid,
                     size: (40.0, 80.0, 60.0),
                     body: None,
+                    pattern: None,
                 }],
                 (0.0, DistanceReference::Edges),
                 &mut st,

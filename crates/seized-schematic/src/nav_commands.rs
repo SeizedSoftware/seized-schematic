@@ -58,6 +58,37 @@ impl ListMode {
     }
 }
 
+/// A click on a row, with the keys held.
+pub type Click = Option<(ObjectId, egui::Modifiers)>;
+
+/// Selects row `id` as `keys` ask: alone, added or taken away with Ctrl, with Shift from
+/// `anchor`, the row clicked before, up to it in the order `order` of the rows.
+pub fn select(
+    selected: &mut Vec<ObjectId>,
+    anchor: &mut Option<ObjectId>,
+    id: ObjectId,
+    keys: egui::Modifiers,
+    order: &[ObjectId],
+) {
+    let at = |x: ObjectId| order.iter().position(|o| *o == x);
+    let from = anchor.filter(|_| keys.shift).and_then(at);
+    if let (Some(a), Some(b)) = (from, at(id)) {
+        *selected = order[a.min(b)..=a.max(b)].to_vec();
+        return;
+    }
+    *anchor = Some(id);
+    if keys.command {
+        match selected.iter().position(|x| *x == id) {
+            Some(k) => {
+                selected.remove(k);
+            }
+            None => selected.push(id),
+        }
+    } else {
+        *selected = vec![id];
+    }
+}
+
 /// A shared command asked for in a navigator's menu.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Common {
@@ -89,18 +120,30 @@ pub const GO_TO: [(&str, seized_core::find::GoTo); 2] = [
     ),
 ];
 
+/// What a navigator's rows are, for the shared commands that fit them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rows {
+    /// Functions of the project: Go to its other representations, Assign.
+    Functions,
+    /// 3D items, which have other representations but are no components to assign.
+    Items3d,
+    Other,
+}
+
 /// The shared entries of a row's menu for `these` (the selection when it holds the row).
-/// `functions`: the rows are functions, which Assign takes. `mode`: the navigator's view,
+/// `rows`: what they are. `mode`: the navigator's view,
 /// when it has a list: List with preselection in the tree, Select in tree in the list.
 pub fn menu(
     ui: &mut egui::Ui,
     i: &I18n,
     these: &[ObjectId],
-    functions: bool,
+    rows: Rows,
     mode: Option<&ListMode>,
 ) -> Option<Common> {
     let mut ask = None;
-    if functions && let Some(id) = these.first() {
+    if rows != Rows::Other
+        && let Some(id) = these.first()
+    {
         for (label, which) in GO_TO {
             if ui.button(i.tr(label)).clicked() {
                 ask = Some(Common::GoToList(*id, which));
@@ -128,7 +171,7 @@ pub fn menu(
         }
         _ => {}
     }
-    if functions && ui.button(i.tr("Assign")).clicked() {
+    if rows == Rows::Functions && ui.button(i.tr("Assign")).clicked() {
         ask = Some(Common::Assign(these.to_vec()));
         ui.close();
     }

@@ -1,7 +1,7 @@
 # ADR-0109: The hose line configurator
 
 **Status:** accepted (2026-11-19) · **Spec:** FLU-041, FLU-045, FLU-046, FLU-047 (T7.14); FLU-042, FLU-043, FLU-048,
-FLU-049 (T7.15) · **Builds on:** ADR-0108 (hose lines as conduits / lines), ADR-0065 (part references)
+FLU-049 (T7.15) · **Builds on:** ADR-0108 (hose lines as conduits / lines), ADR-0065 (part references) · **Amended by:** ADR-0274 (DIN 20066 data, project parts)
 
 ## Context
 

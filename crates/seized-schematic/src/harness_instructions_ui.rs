@@ -265,12 +265,13 @@ pub fn section(
                     }
                 });
                 let mut details = step.text(hi::DETAILS_KEY).to_string();
-                let r = ui.add(
-                    crate::widgets::multiline(&mut details)
-                        .desired_rows(2)
-                        .hint_text(i.tr("Details")),
-                );
-                if r.lost_focus() && details != step.text(hi::DETAILS_KEY) {
+                if crate::widgets::kept(ui, id, &mut details, |ui, t| {
+                    ui.add(
+                        crate::widgets::multiline(t)
+                            .desired_rows(2)
+                            .hint_text(i.tr("Details")),
+                    )
+                }) {
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.set_instruction_value(id, hi::DETAILS_KEY, Value::Text(details))
                     }));

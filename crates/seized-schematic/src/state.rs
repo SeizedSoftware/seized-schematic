@@ -257,6 +257,7 @@ pub enum Dialog {
     },
     /// The properties of an interruption point (CON-017).
     InterruptionPoint(Box<crate::interruption_ui::PointDialog>),
+    BundlePoint(Box<crate::bundle_ui::PointDialog>),
     /// Sorting the interruption points of one name (CON-021).
     SortInterruptionPoints(crate::interruption_ui::SortDialog),
     /// Confirmation before deleting interruption points (CON-020).
@@ -434,6 +435,7 @@ impl Dialog {
             Dialog::Component(d) => vec![d.id],
             Dialog::DefinitionPoint(d) => vec![d.id],
             Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::BundlePoint(d) => d.ids.clone(),
             Dialog::InterruptionPoint(d) => std::iter::once(d.id)
                 .chain(d.others.iter().copied())
                 .collect(),
@@ -602,7 +604,7 @@ pub struct AppState {
     /// The hose line configurator (FLU-045).
     pub hose: Option<crate::hose_ui::HoseConfig>,
     /// The hose line configurator settings (FLU-048, FLU-049).
-    pub hose_settings: Option<crate::hose_ui::HoseSettings>,
+    pub hose_settings: Option<crate::hose_settings_ui::HoseSettings>,
     pub preplanning_nav: crate::preplanning_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,
@@ -707,6 +709,8 @@ pub struct AppState {
     /// The nailboard wizard and the open nailboard (ADR-0158).
     pub harness_new_nailboard: Option<crate::harness_nailboard_ui::NewNailboard>,
     pub harness_nailboard: Option<ObjectId>,
+    /// The display configurations being edited (HDOC-011).
+    pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -890,6 +894,7 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
     /// The report of the last Generate routing path network, open (RTE-019).
@@ -1311,6 +1316,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,
             wiring_ui: Default::default(),
@@ -1373,6 +1379,7 @@ impl AppState {
             harness_hub_window: None,
             harness_new_nailboard: None,
             harness_nailboard: None,
+            harness_display: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,

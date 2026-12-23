@@ -904,7 +904,13 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                     ui.close();
                 }
             }
-            if let Some(c) = crate::nav_commands::menu(ui, &i, &these, false, Some(&mode)) {
+            if let Some(c) = crate::nav_commands::menu(
+                ui,
+                &i,
+                &these,
+                crate::nav_commands::Rows::Other,
+                Some(&mode),
+            ) {
                 *ask = Some(Ask::Common(c));
             }
             if ui.button(i.tr("Delete")).clicked() {
@@ -983,8 +989,13 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                         ask = members.first().map(|m| Ask::Sort(*m));
                         ui.close();
                     }
-                    if let Some(c) = crate::nav_commands::menu(ui, &i, members, false, Some(&mode))
-                    {
+                    if let Some(c) = crate::nav_commands::menu(
+                        ui,
+                        &i,
+                        members,
+                        crate::nav_commands::Rows::Other,
+                        Some(&mode),
+                    ) {
                         ask = Some(Ask::Common(c));
                     }
                     if ui.button(i.tr("Delete")).clicked() {

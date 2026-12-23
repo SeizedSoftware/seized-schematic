@@ -77,6 +77,11 @@ impl AppState {
             }));
         } else if let [id] = found[..] {
             self.open_properties(id, false);
+        } else if found
+            .iter()
+            .all(|id| doc.get(*id).is_some_and(seized_core::bundle::is))
+        {
+            self.open_bundle_points(&found);
         } else if first == Kind::Page {
             self.dialog = Some(self.page_properties_for(found).ok_or("Select entries")?);
         } else {
@@ -158,6 +163,7 @@ impl AppState {
             connection::CLASS => self.open_connection(id),
             interruption::CLASS if global => self.open_interruption_point_global(id),
             interruption::CLASS => self.open_interruption_point(id),
+            seized_core::bundle::CLASS => self.open_bundle_points(&[id]),
             potential::CLASS => self.open_potential_point(id),
             seized_core::net::CLASS => self.open_net_point(id),
             definition_point::CLASS => self.open_definition_point(id),
