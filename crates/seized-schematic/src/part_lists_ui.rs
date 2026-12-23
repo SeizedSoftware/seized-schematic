@@ -30,7 +30,7 @@ impl AppState {
     pub fn store_processing_types(&mut self, types: &[ProcessingType]) -> Result<(), String> {
         let text = part_lists::processing_text(types)?;
         self.set_setting(part_lists::PROCESSING_SETTING, Value::Text(text))?;
-        self.apply_part_lists();
+        self.for_each_parts(Self::apply_part_lists);
         Ok(())
     }
 }

@@ -66,8 +66,8 @@ pub(crate) fn package(
     }
     let data = data_dir_of(project_path);
     // A separate read connection: an open session keeps its own.
-    ProjectDb::open(&data.join(DB_FILE), true)?.copy_to(target)?;
-    let mut package = ProjectDb::open(target, false)?;
+    ProjectDb::open_package(&data.join(DB_FILE), true)?.copy_to(target)?;
+    let mut package = ProjectDb::open_package(target, false)?;
     let mut carried = Vec::new();
     for folder in CARRIED_FOLDERS {
         let root = data.join(folder);
@@ -123,7 +123,7 @@ pub fn create_project(
 /// Reads a package written by [`package`]. Entries below [`PRIVATE_DIR`] belong to the
 /// package, not to the project, and are left out.
 pub(crate) fn read_package(path: &Path) -> Result<Source> {
-    let db = ProjectDb::open(path, true).map_err(|e| match e {
+    let db = ProjectDb::open_package(path, true).map_err(|e| match e {
         crate::StoreError::Sql(_) if !path.exists() => ProjectError::NotFound(path.into()),
         e => ProjectError::Store(e),
     })?;
