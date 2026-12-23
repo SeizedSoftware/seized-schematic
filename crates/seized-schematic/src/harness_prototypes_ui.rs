@@ -311,12 +311,9 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                             .or_else(|| v.as_int().map(|x| x as f64))
                     });
                     let mut t = current.map_or(String::new(), |v| v.to_string());
-                    let before = t.clone();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut t).desired_width(70.0))
-                        .lost_focus()
-                        && t != before
-                        && let Ok(v) = t.trim().replace(',', ".").parse::<f64>()
+                    if crate::widgets::kept(ui, &number, &mut t, |ui, t| {
+                        ui.add(egui::TextEdit::singleline(t).desired_width(70.0))
+                    }) && let Ok(v) = t.trim().replace(',', ".").parse::<f64>()
                     {
                         let number = number.to_string();
                         asks.push(Box::new(move |st: &mut AppState| {

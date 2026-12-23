@@ -929,9 +929,8 @@ fn questionnaire(state: &mut AppState, ui: &mut egui::Ui) -> Result<(), String> 
                                     };
                                     let l = ui.label(label);
                                     let changed = if f.selection.is_empty() {
-                                        ui.text_edit_singleline(&mut text)
-                                            .labelled_by(l.id)
-                                            .lost_focus()
+                                        let key = (e.index, n, &f.name);
+                                        crate::widgets::kept_line(ui, key, &l, &mut text)
                                     } else {
                                         let mut changed = false;
                                         egui::ComboBox::from_id_salt((

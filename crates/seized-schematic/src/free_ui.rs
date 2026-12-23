@@ -39,7 +39,9 @@ pub fn editor(
                     }
                 } else {
                     let mut v = p.value.clone();
-                    if ui.text_edit_singleline(&mut v).lost_focus() && v != p.value {
+                    if crate::widgets::kept(ui, (salt, k), &mut v, |ui, t| {
+                        ui.text_edit_singleline(t)
+                    }) {
                         let mut all = free.to_vec();
                         all[k].value = v;
                         out = Some(all);
