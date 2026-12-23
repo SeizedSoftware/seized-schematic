@@ -474,13 +474,18 @@ impl History {
         self.pushed
     }
 
+    /// How many steps the undo history holds that were pushed since `mark`. Counted by their
+    /// numbers: joining steps numbers the joined one anew, so the difference of two marks
+    /// says more steps than there are, and a join within a join would take in older work.
+    fn steps_since(&self, mark: u64) -> usize {
+        self.undo.iter().rev().take_while(|t| t.seq > mark).count()
+    }
+
     /// Joins the steps pushed since `mark` into one named `label`: one undo takes them all
     /// back (ADR-0099: a generation run of many insertions). Steps the limit dropped meanwhile
     /// stay dropped.
     pub fn squash_since(&mut self, mark: u64, label: &str) {
-        let n = usize::try_from(self.pushed.saturating_sub(mark))
-            .unwrap_or(usize::MAX)
-            .min(self.undo.len());
+        let n = self.steps_since(mark);
         if n == 0 {
             return;
         }
@@ -533,9 +538,7 @@ impl History {
     /// The objects the steps pushed since `mark` touched, each once, in order (MCP-005: the
     /// diff of a dry run before it is rolled back).
     pub fn changed_since(&self, mark: u64) -> Vec<ObjectId> {
-        let n = usize::try_from(self.pushed.saturating_sub(mark))
-            .unwrap_or(usize::MAX)
-            .min(self.undo.len());
+        let n = self.steps_since(mark);
         touched(self.undo[self.undo.len() - n..].iter())
     }
 
@@ -1101,7 +1104,7 @@ impl Session {
     /// Takes back every step committed since history mark `mark`, leaving nothing to redo
     /// (MCP-002: a failed or cancelled agent call changes nothing). Whether there was one.
     pub fn roll_back_since(&mut self, mark: u64) -> Result<bool, CommitError> {
-        if self.history.mark() <= mark {
+        if self.history.steps_since(mark) == 0 {
             return Ok(false);
         }
         self.history.squash_since(mark, "roll back");
@@ -1479,6 +1482,34 @@ mod tests {
         let mark = s.history.mark();
         s.history.squash_since(mark, "None");
         assert_eq!(s.history.undo_labels().count(), 2);
+    }
+
+    #[test]
+    fn a_join_within_a_join_leaves_older_steps_alone() {
+        let mut s = session();
+        let p = page("1");
+        let id = p.id;
+        s.commit("Create", vec![Change::Insert(p)]).unwrap();
+        let rename = |s: &mut Session, n: &str| {
+            let to = Change::set(id, "page_name", Value::Text(n.into()));
+            s.commit("Rename", vec![to]).unwrap();
+        };
+        let outer = s.history.mark();
+        rename(&mut s, "a");
+        let inner = s.history.mark();
+        rename(&mut s, "b");
+        rename(&mut s, "c");
+        s.history.squash_since(inner, "Inner");
+        s.history.squash_since(outer, "Outer");
+        let labels: Vec<_> = s.history.undo_labels().collect();
+        assert_eq!(labels, ["Outer", "Create"]);
+        // What failed and was taken back inside leaves nothing for the outer one to take.
+        let outer = s.history.mark();
+        let inner = s.history.mark();
+        rename(&mut s, "d");
+        assert!(s.roll_back_since(inner).unwrap());
+        assert!(!s.roll_back_since(outer).unwrap());
+        assert_eq!(name(&s, id), "c");
     }
 
     #[test]
