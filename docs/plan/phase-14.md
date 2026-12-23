@@ -158,7 +158,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
 | [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
-| [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
+| [x] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [x] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
 | [x] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
 | [x] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003 | T14.1 | 2 |
@@ -168,7 +168,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.24 | Harness: nailboards, cable drawings and reports | 21 gap rows | T14.1 | 2 |
 | [ ] T14.25 | Harness: component library | HLIB-024 HLIB-025, 23 gap rows | T14.1 | 2 |
 | [ ] T14.26 | Configurator: workbench, model and forms | 32 gap rows | T14.1 | 2 |
-| [ ] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
+| [x] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
 | [ ] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
 | [ ] T14.29 | AI agents: remaining tools and views | 11 gap rows | T14.1 | 2 |
 | [ ] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
@@ -693,7 +693,7 @@ T14.13: AUTO-036~ MD-054..056~ MD-058~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..
 T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~
-T14.17: TRN-001~ TRN-004~ TRN-014~ TRN-031..038~
+T14.17: TRN-001 TRN-004 TRN-014 TRN-031..038
 T14.18: AUTO-042 CAB-041 CAB-043..048 CAB-050 CAB-052..054 CAB-056 CAB-058 CAB-060..063 CAB-070 CAB-071
   CAB-073..075 CON-009 CON-039 CON-043..047 CON-050
 T14.19: SYS-013 API-055 AUTO-034 PLC-004 PLC-017 PLC-023..025 PLC-040..044 PLC-047 PLC-054
@@ -717,8 +717,7 @@ T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009~ ECC-013~ ECC-
   ECM-019..022~ ECM-024..028~ ECM-030~ ECM-031~ ECM-035..037~ ECM-040..044~ ECM-046~ ECM-048..050~ ECM-052~ ECM-053~
   ECM-056~ ECM-057~ ECM-059~ ECM-060~ ECM-062~ ECM-065~ ECT-030~ ECU-010~ ECU-014~ ECU-015~ ECU-018~ ECU-019~ ECU-021~
   ECU-022~ ECU-029~ ECU-032~ ECU-034~ ECU-036~ ECU-052~ ECU-056~ ECU-061~
-T14.27: ECA-005~ ECA-020~ ECA-022..024~ ECA-026~ ECA-028~ ECA-029~ ECA-032~ ECA-033~ ECA-064~ ECA-066~ ECF-040~
-  ECM-006~ ECT-009~ ECT-014~ ECT-033~ ECT-038~ ECU-088~
+T14.27: ECA-064
 T14.28: MFG-020 BLD-001~ BLD-006..009~ BLD-012~ BLD-014~ BLD-020~ BLD-022..025~ BLD-028~ BLD-029~ BLD-032..039~
   BLD-041~ BLD-042~ BLD-044..051~
 T14.29: MCP-002..012~ MCP-014~

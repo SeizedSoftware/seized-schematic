@@ -262,8 +262,8 @@ impl AppState {
                 .map(drop),
             // HDOC-008: a nailboard is made by its wizard, from the Nailboards node with
             // nothing preselected.
-            (Node::Group(p, DocKind::Nailboard), Command::Add) => {
-                self.harness_new_nailboard = Some(self.nailboard_wizard_in(*p)?);
+            (Node::Group(p, k @ (DocKind::Nailboard | DocKind::CableDrawing)), Command::Add) => {
+                self.harness_new_nailboard = Some(self.nailboard_wizard_in(*k, *p)?);
                 Ok(())
             }
             // HDOC-055: a report is made by its wizard.

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The model is the result of job 4 with the library T_Actions added (see the README). Its
+     command takes the feeder and all parameters of the request, as a map:
+     /jobs/request/5-map.jmx?EAN=4006381333931&Weight=12.5&MaxSpeed=0.8&MaxFunctiongroups=5&Option=Inspection -->
+<jobdefinition name="Map" model="../models/result.sscm">
+  <webServiceTrigger>
+    <outputFolder value="../output"/>
+    <failedFolder value="../error"/>
+    <port value="8686"/>
+  </webServiceTrigger>
+  <actions>
+    <action name="T_Actions.SetFeederMap" arguments="'Feeder.Feeder', trigger.params"/>
+    <action name="config.export_model"
+            arguments="trigger.additionalResultsDir + 'Feeder.sscmx', List{'Feeder'}"/>
+    <action name="jobserver.mark_file_for_download"
+            arguments="trigger.additionalResultsDir + 'Feeder.sscmx'"/>
+  </actions>
+</jobdefinition>

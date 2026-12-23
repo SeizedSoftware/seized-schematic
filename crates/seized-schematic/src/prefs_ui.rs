@@ -12,7 +12,28 @@ use seized_core::config_prefs as cp;
 use crate::state::{AppState, Dialog};
 
 /// The settings holding a resource folder, shown with where they resolve to (ECA-026).
-const RESOURCE_FOLDERS: [&str; 2] = ["user.configurator.resource_root", cp::NOTES_FOLDER_SETTING];
+const RESOURCE_FOLDERS: [&str; 3] = [
+    "user.configurator.resource_root",
+    cp::NOTES_FOLDER_SETTING,
+    cp::MEDIA_FOLDER_SETTING,
+];
+
+/// Where a relative image file is looked for, in this order: beside the model, in the model's
+/// image folder (ECA-045), in the media sources folder (ECA-026).
+#[derive(Debug, Clone, Default)]
+pub struct ImageFolders(Vec<PathBuf>);
+
+impl ImageFolders {
+    /// The file `name` names; beside the model when it is nowhere.
+    pub fn file(&self, name: &str) -> PathBuf {
+        let mut files = self.0.iter().map(|d| d.join(name));
+        let first = files.next().unwrap_or_else(|| name.into());
+        if first.is_file() {
+            return first;
+        }
+        files.find(|f| f.is_file()).unwrap_or(first)
+    }
+}
 
 impl AppState {
     /// Resource path `text` resolved by the path rule (ECA-026, ADR-0182): path variables
@@ -85,6 +106,53 @@ impl AppState {
         Ok(())
     }
 
+    pub fn image_folders(&self) -> ImageFolders {
+        let mut dirs = vec![self.config_base_dir()];
+        dirs.extend(self.config_image_folder().ok().flatten());
+        dirs.extend(
+            self.resolve_resource_path(&self.settings.text(cp::MEDIA_FOLDER_SETTING))
+                .ok(),
+        );
+        ImageFolders(dirs)
+    }
+
+    /// Where the configurator keeps interim results (ECA-024, ECA-064).
+    pub fn config_temp_dir(&self) -> PathBuf {
+        let own = self.settings.text(cp::TEMP_FOLDER_SETTING);
+        match self.project_path_vars().expand(own.trim()) {
+            Ok(p) if !p.is_empty() => PathBuf::from(p),
+            _ => std::env::temp_dir(),
+        }
+    }
+
+    /// Whether structure generation of discipline `name` is explained in the log (ECA-032).
+    pub fn explains_structure(&self, name: &str) -> bool {
+        self.settings
+            .text(cp::LOG_STRUCTURE_SETTING)
+            .split(',')
+            .map(str::trim)
+            .any(|d| d == "*" || d.eq_ignore_ascii_case(name))
+    }
+
+    /// Keeps profiling as the preferences say (ECA-028) and logs what took longer than they
+    /// allow since the last call.
+    pub fn log_profile(&mut self) {
+        let slow = seized_core::config_formula::take_profile();
+        for (operation, time) in slow {
+            self.log_config(
+                "seized.configurator.Profiler",
+                seized_core::config_log::Severity::Other,
+                &format!("{operation}: {:.1} ms", time.as_secs_f64() * 1000.0),
+                None,
+            );
+        }
+        let over = self.settings.bool(cp::PROFILING_SETTING).then(|| {
+            let ms = self.settings.int(cp::PROFILING_MS_SETTING);
+            std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0))
+        });
+        seized_core::config_formula::set_profiling(over);
+    }
+
     /// The folder choosing a note's document starts in (ECA-024).
     pub fn notes_folder(&self) -> PathBuf {
         self.resolve_resource_path(&self.settings.text(cp::NOTES_FOLDER_SETTING))
@@ -94,6 +162,24 @@ impl AppState {
     /// The background of an invalid field in every configurator editor (ECA-022).
     pub fn config_error_colour(&self) -> Color32 {
         self.colour_setting(cp::ERROR_COLOUR_SETTING)
+    }
+
+    /// The colour of project components that are switched off (ECA-022).
+    pub fn config_inactive_colour(&self) -> Color32 {
+        self.colour_setting(cp::INACTIVE_COLOUR_SETTING)
+    }
+
+    /// The colours of code the preferences set (ECA-022), the theme's for the rest.
+    pub fn code_colours(&self) -> crate::code_editor::Colours {
+        let c = |key| {
+            cp::parse_colour(&self.settings.text(key)).map(|[r, g, b]| Color32::from_rgb(r, g, b))
+        };
+        crate::code_editor::Colours {
+            keyword: c(cp::CODE_KEYWORD_COLOUR_SETTING),
+            string: c(cp::CODE_STRING_COLOUR_SETTING),
+            number: c(cp::CODE_NUMBER_COLOUR_SETTING),
+            comment: c(cp::CODE_COMMENT_COLOUR_SETTING),
+        }
     }
 
     /// The background of a field with a warning (ECA-022).
@@ -127,27 +213,38 @@ impl AppState {
         false
     }
 
-    /// Writes one configurator message to the log file of the preferences (ECA-032), laid
-    /// out by their pattern; a full file is moved to `.1` first. Failures go to the system
-    /// log, never to the caller: logging must not stop the work it records.
-    pub(crate) fn log_to_file(&mut self, component: &str, message: &str) {
-        let file = self.settings.text(cp::LOG_FILE_SETTING);
-        if file.trim().is_empty() {
-            return;
-        }
-        let path = match self.project_path_vars().expand(file.trim()) {
-            Ok(p) => PathBuf::from(p),
-            Err(e) => return self.report_error(format!("Log file: {e}")),
+    /// Writes one configurator message where the preferences send it besides the message log
+    /// (ECA-032): the log file, the rolling log file and the console, each laid out by its own
+    /// pattern. Failures go to the system log, never to the caller: logging must not stop the
+    /// work it records.
+    pub(crate) fn log_to_sinks(&mut self, component: &str, message: &str) {
+        let at = seized_core::support::now();
+        let line = |s: &AppState, layout: &str| {
+            cp::log_line(&s.settings.text(layout), at, component, message)
         };
-        let line = cp::log_line(
-            &self.settings.text(cp::LOG_LAYOUT_SETTING),
-            seized_core::support::now(),
-            component,
-            message,
-        );
+        if self.settings.bool(cp::LOG_CONSOLE_SETTING) {
+            println!("{}", line(self, cp::LOG_CONSOLE_LAYOUT_SETTING));
+        }
         let max = u64::try_from(self.settings.int(cp::LOG_MAX_KB_SETTING)).unwrap_or(0) * 1024;
-        if let Err(e) = append(&path, &line, max) {
-            self.report_error(format!("Log file {}: {e}", path.display()));
+        let file = self.settings.text(cp::LOG_FILE_SETTING);
+        let rolling = cp::rolling_file(&self.settings.text(cp::LOG_ROLLING_SETTING), at);
+        for (file, layout, max) in [
+            (file, cp::LOG_LAYOUT_SETTING, max),
+            (rolling, cp::LOG_ROLLING_LAYOUT_SETTING, 0),
+        ] {
+            if file.trim().is_empty() {
+                continue;
+            }
+            let path = match self.project_path_vars().expand(file.trim()) {
+                Ok(p) => PathBuf::from(p),
+                Err(e) => {
+                    self.report_error(format!("Log file: {e}"));
+                    continue;
+                }
+            };
+            if let Err(e) = append(&path, &line(self, layout), max) {
+                self.report_error(format!("Log file {}: {e}", path.display()));
+            }
         }
     }
 }
@@ -337,7 +434,7 @@ mod tests {
         s.settings
             .set(cp::LOG_LAYOUT_SETTING, Value::Text("<%c> %m".into()))
             .unwrap();
-        s.log_to_file("seized.SchematicGenerator", "Cannot find parameter X");
+        s.log_to_sinks("seized.SchematicGenerator", "Cannot find parameter X");
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
             "<SchematicGenerator> Cannot find parameter X\n"
@@ -347,7 +444,7 @@ mod tests {
             .set(cp::LOG_MAX_KB_SETTING, Value::Int(1))
             .unwrap();
         for _ in 0..40 {
-            s.log_to_file("Generator", "a line of about thirty bytes");
+            s.log_to_sinks("Generator", "a line of about thirty bytes");
         }
         assert!(tmp.path().join("logs").join("config.log.1").exists());
         assert!(std::fs::metadata(&file).unwrap().len() <= 1024);

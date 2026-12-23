@@ -11,6 +11,18 @@ use crate::i18n::I18n;
 use crate::parts_ui::{DATABASE_SETTING, SOURCE_FILE, SOURCE_SERVER, SOURCE_SETTING};
 use crate::state::AppState;
 
+/// What the SQL Server dialog's database is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Use {
+    /// The parts database; from there also the dictionary.
+    #[default]
+    Parts,
+    /// Part selection's own database (PART-003).
+    Selection,
+    /// The dictionary: opened from the Dictionary dialog, which comes back afterwards.
+    Dictionary,
+}
+
 /// The SQL Server dialog: the connection as edited, and what it reported last.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SqlServerDialog {
@@ -19,10 +31,25 @@ pub struct SqlServerDialog {
     pub name: String,
     /// The server's databases, once asked for (PART-003).
     pub databases: Vec<String>,
-    /// Whether it is about part selection's own database (PART-003).
-    pub selection: bool,
+    /// What the database is for.
+    pub use_for: Use,
     /// What the last command reported.
     pub message: Option<Result<String, String>>,
+}
+
+/// The setting value of a login.
+pub(crate) fn login_key(login: Login) -> &'static str {
+    match login {
+        Login::Server => "server",
+        Login::Integrated => "integrated",
+    }
+}
+
+pub(crate) fn login_of(key: &str) -> Login {
+    match key {
+        "server" => Login::Server,
+        _ => Login::Integrated,
+    }
 }
 
 impl AppState {
@@ -32,11 +59,7 @@ impl AppState {
         Server {
             server: text("sql_server"),
             catalog: text("sql_catalog"),
-            login: if text("sql_login") == "server" {
-                Login::Server
-            } else {
-                Login::Integrated
-            },
+            login: login_of(&text("sql_login")),
             user: text("sql_user"),
             password: password.to_string(),
             connection_string: String::new(),
@@ -45,14 +68,10 @@ impl AppState {
 
     /// Stores `server`, but for its password, in the settings below `prefix`.
     pub fn store_server(&mut self, prefix: &str, server: &Server) -> Result<(), String> {
-        let login = match server.login {
-            Login::Server => "server",
-            Login::Integrated => "integrated",
-        };
         for (k, v) in [
             ("sql_server", server.server.trim()),
             ("sql_catalog", server.catalog.trim()),
-            ("sql_login", login),
+            ("sql_login", login_key(server.login)),
             ("sql_user", server.user.trim()),
         ] {
             self.set_setting(&format!("{prefix}.{k}"), Value::Text(v.to_string()))?;
@@ -78,7 +97,7 @@ impl AppState {
             server: self.sql_server(),
             name: "Parts".into(),
             databases: Vec::new(),
-            selection: false,
+            use_for: Use::Parts,
             message: None,
         }
     }
@@ -87,8 +106,17 @@ impl AppState {
     pub fn selection_server_dialog(&self) -> SqlServerDialog {
         SqlServerDialog {
             server: self.selection_server(),
-            selection: true,
+            use_for: Use::Selection,
             ..self.sql_server_dialog()
+        }
+    }
+
+    /// The dialog on the dictionary's connection (TRN-001).
+    pub fn dictionary_server_dialog(&self) -> SqlServerDialog {
+        SqlServerDialog {
+            server: self.dictionary_server(),
+            use_for: Use::Dictionary,
+            ..Default::default()
         }
     }
 
@@ -292,25 +320,33 @@ pub fn dialog_ui(
     if let Some(m) = connection_fields(ui, i, &mut d.server, &mut d.databases) {
         d.message = Some(m);
     }
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Name of a new parts database"));
-        ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
-    });
+    if d.use_for != Use::Dictionary {
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr("Name of a new parts database"));
+            ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
+        });
+    }
     ui.horizontal(|ui| {
         if ui.button(i.tr("Test connection")).clicked() {
             d.message = Some(test_connection(i, &d.server));
         }
-        for (label, kind) in [
-            ("Create parts database", Kind::Parts),
-            ("Create dictionary", Kind::Dictionary),
-        ] {
-            if ui.button(i.tr(label)).clicked() {
-                d.message = Some(
-                    d.server
-                        .create(kind, d.name.trim())
-                        .map(|()| i.tr("The database was created").to_string()),
-                );
-            }
+        if d.use_for != Use::Dictionary && ui.button(i.tr("Create parts database")).clicked() {
+            d.message = Some(
+                d.server
+                    .create(Kind::Parts, d.name.trim())
+                    .map(|()| i.tr("The database was created").to_string()),
+            );
+        }
+        if ui
+            .button(i.tr("Create dictionary"))
+            .on_hover_text(i.tr("The new dictionary is used from now on"))
+            .clicked()
+        {
+            d.message = Some(
+                state
+                    .create_dictionary_server(&d.server)
+                    .map(|()| i.tr("The database was created").to_string()),
+            );
         }
     });
     match &d.message {
@@ -323,36 +359,44 @@ pub fn dialog_ui(
         None => {}
     }
     ui.separator();
+    let mut close = false;
     ui.horizontal(|ui| {
-        let mut close = false;
-        let (label, hint) = if d.selection {
-            (
-                "Use for part selection",
-                "Parts are selected from this database; parts management keeps its own",
-            )
-        } else {
-            (
-                "Use as parts database",
-                "The parts come from this database from now on",
-            )
+        let mut done = |r: Result<(), String>| match r {
+            Ok(()) => close = true,
+            Err(e) => d.message = Some(Err(e)),
         };
-        if ui.button(i.tr(label)).on_hover_text(i.tr(hint)).clicked() {
-            let used = if d.selection {
-                state.select_from_server(&d.server)
-            } else {
-                state.use_sql_server_parts(&d.server)
-            };
-            match used {
-                Ok(()) => close = true,
-                Err(e) => d.message = Some(Err(e)),
-            }
+        if d.use_for == Use::Parts
+            && ui
+                .button(i.tr("Use as parts database"))
+                .on_hover_text(i.tr("The parts come from this database from now on"))
+                .clicked()
+        {
+            done(state.use_sql_server_parts(&d.server));
         }
-        if ui.button(i.tr("Close")).clicked() {
-            close = true;
+        if d.use_for == Use::Selection
+            && ui
+                .button(i.tr("Use for part selection"))
+                .on_hover_text(
+                    i.tr("Parts are selected from this database; parts management keeps its own"),
+                )
+                .clicked()
+        {
+            done(state.select_from_server(&d.server));
         }
-        close
-    })
-    .inner
+        if d.use_for != Use::Selection
+            && ui
+                .button(i.tr("Use as dictionary"))
+                .on_hover_text(i.tr("Translation uses this database from now on"))
+                .clicked()
+        {
+            done(state.use_dictionary_server(&d.server));
+        }
+        close |= ui.button(i.tr("Close")).clicked();
+    });
+    if close && d.use_for == Use::Dictionary {
+        state.ask_dictionary();
+    }
+    close
 }
 
 pub fn register(r: &mut ActionRegistry<AppState>) {

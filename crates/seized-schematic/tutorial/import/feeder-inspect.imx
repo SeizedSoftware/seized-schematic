@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The same project with an inspection: Inspect goes on the feeder's placeholder, and
+     calcExtensions="allLevels" fills the extension points below it, the orientation inspector
+     and its optical position sensor. With "oneLevel" the sensor's place would stay empty. -->
+<imx version="1.0">
+  <mapping>
+    <moTypeClass alias="Feeder" realName="T_Mechatronic.Stations.Feeder"/>
+    <moTypeClass alias="Inspect" realName="T_Mechatronic.FunctionGroups.Inspect"/>
+  </mapping>
+  <project name="Feeder" delete="true">
+    <libraries>
+      <add type="String" value="T_Mechatronic"/>
+    </libraries>
+    <mo name="Feeder" typeClass="Feeder">
+      <mo name="Inspect" typeClass="Inspect" calcExtensions="allLevels"/>
+    </mo>
+  </project>
+</imx>

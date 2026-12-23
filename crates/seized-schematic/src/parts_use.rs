@@ -352,7 +352,10 @@ mod tests {
         s.parts_aside.password.clear();
         let e = s.parts_database().err().unwrap();
         assert!(e.contains("part selection"), "{e}");
-        assert!(s.selection_server_dialog().selection);
+        assert_eq!(
+            s.selection_server_dialog().use_for,
+            crate::sql_server_ui::Use::Selection
+        );
     }
 
     #[test]

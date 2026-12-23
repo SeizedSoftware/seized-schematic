@@ -490,13 +490,13 @@ pub enum NameCheck {
 }
 
 impl NameCheck {
-    pub const KEYS: &'static [&'static str] = &["ignore", "warning", "error"];
+    pub const KEYS: &'static [&'static str] = &["Ignore", "Warning", "Error"];
 
-    /// The setting's key; anything else is the default, Warning.
+    /// The model variable's value; anything else is the default, Warning.
     pub fn of(key: &str) -> NameCheck {
         match key {
-            "ignore" => NameCheck::Ignore,
-            "error" => NameCheck::Error,
+            "Ignore" => NameCheck::Ignore,
+            "Error" => NameCheck::Error,
             _ => NameCheck::Warning,
         }
     }

@@ -651,7 +651,7 @@ fn variants_ui(ui: &mut egui::Ui, id: &str, symbol: &Symbol) {
 }
 
 /// A small drawing of `v`, fitted into a square.
-fn preview(ui: &mut egui::Ui, v: &Variant) {
+pub(crate) fn preview(ui: &mut egui::Ui, v: &Variant) {
     let size = 64.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let painter = ui.painter_at(rect);

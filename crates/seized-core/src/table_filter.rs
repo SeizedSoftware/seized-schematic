@@ -44,6 +44,29 @@ impl Op {
         ("==", Op::Equal),
     ];
 
+    /// Every operator, with the words a builder shows (HDOC-019).
+    pub const ALL: [(Op, &'static str); 10] = [
+        (Op::Equal, "Equal"),
+        (Op::NotEqual, "Not equal"),
+        (Op::Less, "Less"),
+        (Op::LessOrEqual, "Less or equal"),
+        (Op::Greater, "Greater"),
+        (Op::GreaterOrEqual, "Greater or equal"),
+        (Op::Like, "Like"),
+        (Op::NotLike, "Not like"),
+        (Op::Blank, "Is blank"),
+        (Op::NotBlank, "Is not blank"),
+    ];
+
+    /// Whether the operator is for a column of numbers, or of texts.
+    pub fn fits(self, numbers: bool) -> bool {
+        match self {
+            Op::Less | Op::LessOrEqual | Op::Greater | Op::GreaterOrEqual => numbers,
+            Op::Like | Op::NotLike => !numbers,
+            _ => true,
+        }
+    }
+
     /// Whether the operator takes a value.
     pub fn takes_value(self) -> bool {
         !matches!(self, Op::Blank | Op::NotBlank)
@@ -63,7 +86,7 @@ pub enum Filter {
 }
 
 /// A cell as a number: its leading number, a unit after it allowed.
-fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let t = s.trim().replace(',', ".");
     let end = t
         .char_indices()
@@ -193,6 +216,27 @@ impl Filter {
             }
         }
     }
+}
+
+/// The columns of `rows` (the first is the header) and whether each holds numbers: all its
+/// filled cells do, and there is one.
+pub fn columns(rows: &[Vec<String>]) -> Vec<(String, bool)> {
+    let Some((header, body)) = rows.split_first() else {
+        return Vec::new();
+    };
+    header
+        .iter()
+        .enumerate()
+        .map(|(k, h)| {
+            let mut filled = body
+                .iter()
+                .filter_map(|r| r.get(k))
+                .filter(|c| !c.trim().is_empty())
+                .peekable();
+            let numbers = filled.peek().is_some() && filled.all(|c| number(c).is_some());
+            (h.clone(), numbers)
+        })
+        .collect()
 }
 
 /// The words of `text`: quoted strings, parentheses and runs of other characters.
@@ -398,5 +442,15 @@ mod tests {
         let nested = |n: usize| parse(&format!("{}A = 1{}", "(".repeat(n), ")".repeat(n)));
         assert!(nested(100).is_ok());
         assert!(nested(100_000).unwrap_err().contains("Nested"));
+    }
+
+    #[test]
+    fn a_column_of_numbers_is_told_from_one_of_texts() {
+        // HDOC-019: the operator list follows the column's type.
+        let c = columns(&rows());
+        assert_eq!(c[1], ("Length".to_string(), true));
+        assert_eq!(c[2], ("Color".to_string(), false));
+        assert!(Op::Less.fits(true) && !Op::Less.fits(false) && Op::Like.fits(false));
+        assert!(!columns(&rows()[..1])[1].1, "no cell, no numbers");
     }
 }

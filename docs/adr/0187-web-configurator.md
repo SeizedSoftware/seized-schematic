@@ -24,7 +24,7 @@ cannot reach the engine.
   offer them. A small hand-written script submits a changed input, as the web viewer's does (ADR-0147). A post
   writes the inputs through the unit of work (the same parameter writer as the desktop) and runs a pressed action
   by its position in the page, then the page is drawn again. Hosts:
-  * **The web configurator** (`seized-schematic-cli web`, or the program itself when its startup file names a
+  * **The web configurator** (the program itself when its startup file names a
     server port): every browser session gets a cookie and its own copy `<session folder>/<session>.sscm` of
     `<base folder>/<model>.sscm`, opened in an engine of its own, showing the initial form of the configured
     component. Files the session's commands write into its project output folder are listed as download links

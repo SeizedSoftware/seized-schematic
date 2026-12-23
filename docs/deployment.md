@@ -242,6 +242,25 @@ seized-schematic-cli admin backup <configuration folder> configuration.zip
 seized-schematic-cli admin restore configuration.zip <configuration folder> [--replace]
 ```
 
+**Back up regularly.** With `--resources` the same commands save a resource folder. With `--since` an archive holds only
+what changed after an earlier one:
+
+```
+seized-schematic-cli admin backup <folder> full.zip --resources
+seized-schematic-cli admin backup <folder> monday.zip --resources --since full.zip
+seized-schematic-cli admin backup <folder> tuesday.zip --resources --since full.zip
+seized-schematic-cli admin restore full.zip tuesday.zip <folder> --resources --replace
+```
+
+* *Differential*, as above: every archive builds on the full one. A restore needs the full one and the latest.
+* *Incremental*: every archive builds on the one before (`--since monday.zip` on Tuesday). The archives are smaller, and
+  a restore needs all of them, in order.
+
+Restoring checks that nothing is missing before it writes, and files deleted meanwhile stay deleted. The model is one
+file: copy it while nobody saves, or export it (`config.export_model`), and give the files names with their date. Both
+can be a scheduled script. A model file of an older version is upgraded when it is opened writable; open it once before
+importing from it or serving it read-only.
+
 **Update to a new version (stand-alone):**
 
 1. Back up the configuration folder (`admin backup`), the startup file and the resources folder.

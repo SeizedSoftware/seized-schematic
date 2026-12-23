@@ -58,8 +58,8 @@ What exists:
 * **The NFPA starter library** (`NFPA_Symbol`) is the IEC starter library's symbols under the same numbers and
   definitions, drawn for horizontal ladder rungs (each NFPA variant is the IEC variant turned by 90°), so the shipped
   IEC-to-NFPA scheme is the identity on numbers with variant A to A.
-* **Structure (TRN-037)** chooses the page structure scheme the target uses: the conversion writes the project
-  setting `project.structure.page_blocks`, so page identifiers follow it.
+* **Structure (TRN-037)** chooses the structure schemes the target uses (ADR-0263: every category, also the basic
+  project's).
 * **Numbering and stored assignments (TRN-038).** Renumbering devices uses the existing numbering with the chosen
   online format. Master data assignments and symbol schemes used in a run are stored as user settings
   (`user.standard_change.*`, JSON); the wizard starts from them, and deleting a stored row removes it for every
@@ -67,8 +67,6 @@ What exists:
 
 ## Consequences
 
-* Only objects inside the plot frame's reporting range are copied (TRN-031): not done; listed in KNOWN-GAPS.
+* Only objects inside the plot frame's reporting range are copied (TRN-031, ADR-0263).
 * Stored assignments are user settings, so they hold for every project of the user; a dialog of their own lists and
   deletes them rather than the generic settings tree, which would show raw JSON.
-* The Structure step uses the user's page structure schemes; the basic project's own schemes, device-category
-  schemes and the legacy "Superior" option are KNOWN-GAPS.

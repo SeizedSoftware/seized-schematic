@@ -1731,10 +1731,20 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                 ed.migrate = Some(Default::default());
                 ui.close();
             }
-            if ui.button(i.tr("Translation settings…")).clicked() {
-                ed.translation = Some(TranslationDialog::default());
-                ui.close();
-            }
+            ui.menu_button(i.tr("Translation"), |ui| {
+                if ui.button(i.tr("Translation settings…")).clicked() {
+                    ed.translation = Some(TranslationDialog::default());
+                    ui.close();
+                }
+                // TRN-013: the parts' texts become keywords of the dictionary.
+                if ui
+                    .button(i.tr("Import texts into the dictionary…"))
+                    .clicked()
+                {
+                    ed.message = state.ask_import_parts_texts().err();
+                    ui.close();
+                }
+            });
             if ui.button(i.tr("Connection categories…")).clicked() {
                 ed.categories = Some(CategoriesDialog::default());
                 ui.close();

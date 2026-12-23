@@ -12,6 +12,29 @@ pub const INSPECTOR_DEPTH_SETTING: &str = "user.configurator.inspector_depth";
 pub const FAVOURITE_LIBRARIES_SETTING: &str = "user.configurator.favourite_libraries";
 pub const UNITS_ALPHABETICAL_SETTING: &str = "user.configurator.units_alphabetical";
 pub const OBJECTS_ALPHABETICAL_SETTING: &str = "user.configurator.objects_alphabetical";
+pub const DECORATORS_SETTING: &str = "user.configurator.decorators";
+pub const PRESELECT_IMPORT_SETTING: &str = "user.configurator.preselect_import";
+pub const INACTIVE_COLOUR_SETTING: &str = "user.configurator.inactive_colour";
+pub const CODE_KEYWORD_COLOUR_SETTING: &str = "user.configurator.code_keyword_colour";
+pub const CODE_STRING_COLOUR_SETTING: &str = "user.configurator.code_string_colour";
+pub const CODE_NUMBER_COLOUR_SETTING: &str = "user.configurator.code_number_colour";
+pub const CODE_COMMENT_COLOUR_SETTING: &str = "user.configurator.code_comment_colour";
+pub const TEMP_FOLDER_SETTING: &str = "user.configurator.temp_folder";
+pub const MEDIA_FOLDER_SETTING: &str = "user.configurator.media_folder";
+pub const PROFILING_SETTING: &str = "user.configurator.profiling";
+pub const PROFILING_MS_SETTING: &str = "user.configurator.profiling_ms";
+pub const INSPECT_BRANCHES_SETTING: &str = "user.configurator.inspect_branches";
+pub const OBSERVE_CONDITIONS_SETTING: &str = "user.configurator.observe_conditions";
+pub const FILTER_CONFLICT_SETTING: &str = "user.configurator.filter_conflict";
+/// How many component editors stay open; opening another closes the oldest without changes
+/// (ECA-023). 0: no limit.
+pub const MAX_EDITORS_SETTING: &str = "user.configurator.max_editors";
+pub const CLOSE_EDITORS_SETTING: &str = "user.configurator.close_editors";
+pub const LOG_ROLLING_SETTING: &str = "user.configurator.log_rolling_file";
+pub const LOG_ROLLING_LAYOUT_SETTING: &str = "user.configurator.log_rolling_layout";
+pub const LOG_CONSOLE_SETTING: &str = "user.configurator.log_console";
+pub const LOG_CONSOLE_LAYOUT_SETTING: &str = "user.configurator.log_console_layout";
+pub const LOG_STRUCTURE_SETTING: &str = "user.configurator.log_structure";
 pub const LOG_FILE_SETTING: &str = "user.configurator.log_file";
 pub const LOG_LAYOUT_SETTING: &str = "user.configurator.log_layout";
 pub const LOG_MAX_KB_SETTING: &str = "user.configurator.log_max_kb";
@@ -85,11 +108,11 @@ fn chrono_format(java: &str) -> String {
         let c = chars[k];
         let run = chars[k..].iter().take_while(|x| **x == c).count();
         let token = match (c, run) {
-            ('y', 4) => Some("%Y"),
+            ('y' | 'Y', 4) => Some("%Y"),
             ('y', 2) => Some("%y"),
             ('M', 2) => Some("%m"),
             ('d', 2) => Some("%d"),
-            ('H', 2) => Some("%H"),
+            ('H' | 'h', 2) => Some("%H"),
             ('m', 2) => Some("%M"),
             ('s', 2) => Some("%S"),
             ('S', 3) => Some("%3f"),
@@ -114,6 +137,28 @@ fn chrono_format(java: &str) -> String {
 
 /// The default log line layout (ECA-032).
 pub const DEFAULT_LAYOUT: &str = "%d{yyyy-MM-dd HH:mm:ss} <%c> %m";
+
+/// The rolling log file of `pattern` for time `at` (ECA-032): every `%d{format}` in the path
+/// replaced by the time, so a new file begins whenever that text changes, and `\` or `/` in
+/// the format makes folders. A `%d` without a format is the day.
+pub fn rolling_file(pattern: &str, at: chrono::NaiveDateTime) -> String {
+    let mut out = String::new();
+    let mut rest = pattern;
+    while let Some(p) = rest.find("%d") {
+        out.push_str(&rest[..p]);
+        rest = &rest[p + 2..];
+        let format = match rest.strip_prefix('{').and_then(|r| r.split_once('}')) {
+            Some((f, after)) => {
+                rest = after;
+                chrono_format(&f.replace('\\', "/"))
+            }
+            None => "%Y-%m-%d".to_string(),
+        };
+        out.push_str(&at.format(&format).to_string());
+    }
+    out.push_str(rest);
+    out
+}
 
 /// One log line laid out by `pattern` (ECA-032): `%d` the time (ISO 8601) or `%d{format}`
 /// in the given format, `%c` the last segment of the component's name, `%m` the message,
@@ -206,5 +251,15 @@ mod tests {
         );
         assert_eq!(log_line("%d|%m%%", at, "X", "y"), "2022-11-24T14:45:09|y%");
         assert_eq!(log_line("%d{dd.MM.yy}", at, "X", ""), "24.11.22");
+        // ECA-032: a file per period, and folders derived from the pattern.
+        assert_eq!(
+            rolling_file("logs/%d{yyyy-MM-dd_HH-mm}.log", at),
+            "logs/2022-11-24_14-45.log"
+        );
+        assert_eq!(
+            rolling_file("logs/%d{YYYY\\MM\\dd\\hh-mm}.log", at),
+            "logs/2022/11/24/14-45.log"
+        );
+        assert_eq!(rolling_file("a%d.log", at), "a2022-11-24.log");
     }
 }

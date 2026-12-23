@@ -650,7 +650,7 @@ struct Page<'a> {
     /// The data tables' remembered layouts (ECU-020), read when drawn.
     memories: BTreeMap<String, crate::table::TableMemory>,
     /// The folder relative image files are in (ECU-023): the model's.
-    base: std::path::PathBuf,
+    images: crate::prefs_ui::ImageFolders,
     /// How many includes deep the drawing is (ECU-030).
     depth: usize,
     /// The instantiations' chosen list entries, changed while drawing.
@@ -793,7 +793,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, instance: ObjectId, key: u6
         key,
         selected: forms.selected.clone(),
         memories: state.tables.clone(),
-        base: state.config_base_dir(),
+        images: state.image_folders(),
         depth: 0,
         choices: forms.choices.clone(),
         from: (instance, key),
@@ -1983,15 +1983,15 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 /// stops.
 const MAX_TREE_DEPTH: usize = 32;
 
-/// Draws image `spec` (ECU-023) from its file, relative to `base`: scaled, flipped, then
+/// Draws image `spec` (ECU-023) from its file in `images`: scaled, flipped, then
 /// turned clockwise, greyed when disabled; `label` names it for assistive technology.
 fn draw_image(
     ui: &mut egui::Ui,
-    base: &std::path::Path,
+    images: &crate::prefs_ui::ImageFolders,
     spec: &cfm::ImageSpec,
     label: &str,
 ) -> Result<egui::Response, String> {
-    let path = base.join(&spec.file);
+    let path = images.file(&spec.file);
     let (texture, size) =
         image_texture(ui, &path).ok_or_else(|| format!("{} cannot be read", path.display()))?;
     let mut size = size * spec.scale as f32;
@@ -2055,7 +2055,7 @@ fn img(
         Some(cfm::Tooltip::Text(t)) => cfm::text_attr(&p.scope(), t)?,
         _ => spec.file.clone(),
     };
-    let r = draw_image(ui, &p.base, &spec, &label)?;
+    let r = draw_image(ui, &p.images, &spec, &label)?;
     show_tooltip(p, &r, tip)
 }
 
@@ -2131,7 +2131,7 @@ fn tree_node(
         let mut failed = None;
         let mut header = |ui: &mut egui::Ui, p: &Page| {
             if let Some(spec) = &icon
-                && let Err(e) = draw_image(ui, &p.base, spec, &format!("{label} icon"))
+                && let Err(e) = draw_image(ui, &p.images, spec, &format!("{label} icon"))
             {
                 failed = Some(e);
             }

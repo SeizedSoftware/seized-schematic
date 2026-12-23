@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Started by a URL: /jobs/request/4-web.jmx?file=feeder-inspect
+     Anyone who reaches the server can start it, so the request names a file of the import
+     folder, never a path: everything but letters, digits and hyphens is taken out. -->
+<jobdefinition name="Web" model="../models/upgraded.sscm">
+  <webServiceTrigger>
+    <outputFolder value="../output"/>
+    <failedFolder value="../error"/>
+    <port value="8686"/>
+  </webServiceTrigger>
+  <actions>
+    <action name="config.import_imx"
+            arguments="{import} + trigger.params.file.replaceAll('[^A-Za-z0-9-]', '') + '.imx'"/>
+    <action name="config.export_model"
+            arguments="trigger.additionalResultsDir + 'Feeder.sscmx', List{'Feeder'}"/>
+    <action name="jobserver.mark_file_for_download"
+            arguments="trigger.additionalResultsDir + 'Feeder.sscmx'"/>
+  </actions>
+</jobdefinition>

@@ -90,6 +90,11 @@ impl AppState {
         let (d, root) = self.text_target(project, discipline)?;
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let s = td::structure(doc, root, &d);
+        let mut explained = Vec::new();
+        if self.explains_structure(&d.name) {
+            explained = seized_core::config_discipline::plugs_and_sockets(doc, root);
+            explained.extend(td::rejected(doc, &s, &d));
+        }
         let mut lines = Vec::new();
         let mut stack: Vec<(ObjectId, usize)> = s.roots.iter().rev().map(|r| (*r, 0)).collect();
         while let Some((c, depth)) = stack.pop() {
@@ -107,6 +112,14 @@ impl AppState {
             lines,
             messages: s.messages.clone(),
         };
+        for m in &explained {
+            self.log_config(
+                "seized.configurator.StructureGenerator",
+                seized_core::config_log::Severity::Other,
+                m,
+                None,
+            );
+        }
         for m in &t.messages {
             self.log_config(
                 LOG_COMPONENT,
