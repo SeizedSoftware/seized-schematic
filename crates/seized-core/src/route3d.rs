@@ -981,6 +981,7 @@ pub(crate) mod tests {
                 &[crate::devices3d::ToPlace {
                     function: fid,
                     size: (40.0, 80.0, 60.0),
+                    body: None,
                 }],
                 (0.0, DistanceReference::Edges),
                 &mut st,

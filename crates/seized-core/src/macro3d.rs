@@ -47,16 +47,7 @@ pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<
     let mut out = Vec::new();
     for top in tops {
         let mut t = top.clone();
-        for c in p3::set_placement(t.id, &to_handle.then_inner(&p3::world(doc, top))) {
-            if let Change::SetProp {
-                key,
-                value: Some(v),
-                ..
-            } = c
-            {
-                t.props.insert_raw(&key, 0, v);
-            }
-        }
+        p3::put(&mut t, &to_handle.then_inner(&p3::world(doc, top)));
         t.parent = None;
         let below: Vec<Object> = doc
             .subtree(t.id)
@@ -130,16 +121,7 @@ pub fn place_at(
             continue;
         }
         let local = at.then_inner(&p3::placement(o));
-        for c in p3::set_placement(o.id, &local) {
-            if let Change::SetProp {
-                key,
-                value: Some(v),
-                ..
-            } = c
-            {
-                o.props.insert_raw(&key, 0, v);
-            }
-        }
+        p3::put(o, &local);
         o.props
             .insert_raw(macros::INSTANCE_KEY, 0, Value::Text(instance.clone()));
         o.props.insert_raw(

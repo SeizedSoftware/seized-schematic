@@ -73,7 +73,8 @@ pub struct Pick {
 }
 
 impl Pick {
-    pub(crate) fn at(at: Vec3) -> Pick {
+    /// Point `at`, on nothing.
+    pub fn at(at: Vec3) -> Pick {
         Pick {
             at,
             item: None,
