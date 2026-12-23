@@ -6,6 +6,13 @@ use std::fmt;
 
 use crate::value::Value;
 
+/// The columns the connection point table of 3D placements shows as delivered (P3D-035).
+pub const CONNECTION_POINT_COLUMNS: &str = "cpp_point.connection_point_designation,\
+    cpp_point.plug_designation,cpp_point.level,cpp_point.internal_external_index,\
+    cpp_point.x_position,cpp_point.y_position,cpp_point.z_position,\
+    cpp_point.routing_direction,\
+    cpp_point.x_vector,cpp_point.y_vector,cpp_point.z_vector,cpp_point.additional_length";
+
 /// HDOC-066: texts drawn smaller than this many screen points are blocks; 0 draws all.
 pub const GREEKING_SETTING: &str = "user.display.greeking_limit";
 
@@ -1897,6 +1904,24 @@ impl SettingsRegistry {
                 t("Default"),
                 "Edit plug column scheme",
                 "The column scheme the Edit plug dialog's columns were last taken from (TRM-044)",
+            ),
+            def(
+                "user.connection_points.columns",
+                Layer::User,
+                "",
+                Text,
+                t(CONNECTION_POINT_COLUMNS),
+                "Connection point columns",
+                "The columns of the connection point table of 3D placements (P3D-035)",
+            ),
+            def(
+                "user.connection_points.column_scheme",
+                Layer::User,
+                "",
+                Text,
+                t("Default"),
+                "Connection point column scheme",
+                "The column scheme the connection point table's columns were last taken from (P3D-035)",
             ),
             def(
                 "user.insert_center.favorites",

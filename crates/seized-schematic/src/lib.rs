@@ -58,6 +58,7 @@ mod config_tools_ui;
 mod config_workbench_ui;
 mod connection_nav;
 mod connection_numbering_ui;
+mod connection_points3d_ui;
 mod connection_symbols_ui;
 mod construct;
 mod content;

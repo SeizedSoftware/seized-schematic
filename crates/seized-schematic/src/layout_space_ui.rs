@@ -120,17 +120,8 @@ enum Ask {
     Hide(ObjectId),
     ShowSelection(ObjectId),
     Supports(ObjectId),
-    /// Routing (T8.7).
-    RoutingPath,
-    Generate,
-    DeleteAutomatic,
-    TogglePoints,
-    ToggleNetwork,
-    DefinePoint(ObjectId),
-    RoutingDirection(ObjectId),
-    /// T8.8.
-    Route,
-    DeleteRoutes,
+    /// Routing (T8.7, T14.9).
+    GeneratePattern(ObjectId),
     Track(Option<ObjectId>),
     /// T8.12.
     UpdatePlacement(ObjectId),
@@ -153,6 +144,22 @@ enum Ask {
     ToggleClearances,
 }
 
+/// A menu entry running action `id`.
+fn action(
+    state: &AppState,
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+    id: &'static str,
+    ask: &mut Option<Ask>,
+) {
+    let label = state.actions.get(id).map_or("", |d| d.label);
+    let button = eframe::egui::Button::new(i.tr(label));
+    if ui.add_enabled(state.action_enabled(id), button).clicked() {
+        *ask = Some(Ask::Run(id));
+        ui.close();
+    }
+}
+
 /// The layout space navigator (P3D-001): the project's layout spaces with their
 /// descriptions (P3D-002).
 pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
@@ -172,7 +179,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     // Edited inside the tree while the session is borrowed; put back afterwards.
     let mut lui = std::mem::take(&mut state.logic_ui);
     let mut state_supports = state.place_ui.supports;
-    let mut rui = std::mem::take(&mut state.routing_ui);
     let mut cui = std::mem::take(&mut state.layout_copy_ui);
     let mut mui = std::mem::take(&mut state.macro3d_ui);
     let mut aui = std::mem::take(&mut state.aids_ui);
@@ -334,11 +340,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                             "view3d.only_mounting_panels",
                             "view3d.only_doors",
                         ] {
-                            let label = state.actions.get(id).map_or("", |d| d.label);
-                            if ui.button(i.tr(label)).clicked() {
-                                ask = Some(Ask::Run(id));
-                                ui.close();
-                            }
+                            action(state, ui, &i, id, &mut ask);
                         }
                     });
                 }
@@ -354,34 +356,25 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ask = Some(Ask::Cut(o.id));
                     ui.close();
                 }
-                // Routing aids and the network (RTE-012, RTE-013, RTE-019).
+                // RTE-019: of the layout spaces chosen, each its own network.
+                if chosen || open == Some(o.id) {
+                    action(state, ui, &i, "routing3d.generate", &mut ask);
+                }
+                // Routing aids and the network (RTE-012, RTE-013).
                 if open == Some(o.id) {
                     ui.separator();
-                    let r = &mut rui;
-                    ui.horizontal(|ui| {
-                        ui.label(i.tr("From"));
-                        ui.add(egui::DragValue::new(&mut r.path_start.0));
-                        ui.add(egui::DragValue::new(&mut r.path_start.1));
-                        ui.add(egui::DragValue::new(&mut r.path_start.2));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(i.tr("to"));
-                        ui.add(egui::DragValue::new(&mut r.path_end.0));
-                        ui.add(egui::DragValue::new(&mut r.path_end.1));
-                        ui.add(egui::DragValue::new(&mut r.path_end.2));
-                    });
+                    for id in [
+                        "view3d.routing_path",
+                        "routing3d.delete_automatic",
+                        "view.connection_points_3d",
+                        "view.connection_directions_3d",
+                        "view.routing_network_3d",
+                        "routing3d.route",
+                        "routing3d.delete_routes",
+                    ] {
+                        action(state, ui, &i, id, &mut ask);
+                    }
                     for (enabled, label, a) in [
-                        (edit, "Routing path", Ask::RoutingPath),
-                        (edit, "Generate routing path network", Ask::Generate),
-                        (edit, "Delete automatic routing paths", Ask::DeleteAutomatic),
-                        (
-                            true,
-                            "Connection point designations and directions",
-                            Ask::TogglePoints,
-                        ),
-                        (true, "Routing path network", Ask::ToggleNetwork),
-                        (edit, "Route", Ask::Route),
-                        (edit, "Delete route", Ask::DeleteRoutes),
                         (true, "Stop tracking", Ask::Track(None)),
                         (edit, "Renumber legend items", Ask::RenumberLegend),
                         (true, "Mounting clearances", Ask::ToggleClearances),
@@ -452,17 +445,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     }
                     ui.menu_button(i.tr("Edit"), |ui| {
                         for id in crate::tools3d_ui::EDIT {
-                            let label = state.actions.get(id).map_or("", |d| d.label);
-                            if ui
-                                .add_enabled(
-                                    state.action_enabled(id),
-                                    egui::Button::new(i.tr(label)),
-                                )
-                                .clicked()
-                            {
-                                ask = Some(Ask::Run(id));
-                                ui.close();
-                            }
+                            action(state, ui, &i, id, &mut ask);
                         }
                     });
                     // P3D-041.
@@ -502,46 +485,20 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         ui.close();
                     }
                     // P3D-035: connection points and their routing direction.
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut rui.point_designation)
-                                .desired_width(40.0),
-                        );
-                        ui.add(egui::DragValue::new(&mut rui.point_position.0));
-                        ui.add(egui::DragValue::new(&mut rui.point_position.1));
-                        ui.add(egui::DragValue::new(&mut rui.point_position.2));
-                        if ui
-                            .add_enabled(edit, egui::Button::new(i.tr("Define connection point")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::DefinePoint(item.id));
-                            ui.close();
+                    action(state, ui, &i, "view3d.connection_point", &mut ask);
+                    action(state, ui, &i, "view3d.connection_point_direction", &mut ask);
+                    ui.menu_button(i.tr("Change routing direction"), |ui| {
+                        for (id, _) in crate::routing3d_ui::ROUTING_DIRECTIONS {
+                            action(state, ui, &i, id, &mut ask);
                         }
                     });
-                    ui.horizontal(|ui| {
-                        let shown =
-                            seized_core::routing3d::RoutingDirection::ALL[rui.direction].label();
-                        crate::widgets::choice(
-                            ui,
-                            ("routing_direction", item.id),
-                            i.tr(shown),
-                            |ui| {
-                                for (k, d) in seized_core::routing3d::RoutingDirection::ALL
-                                    .iter()
-                                    .enumerate()
-                                {
-                                    ui.selectable_value(&mut rui.direction, k, i.tr(d.label()));
-                                }
-                            },
-                        );
-                        if ui
-                            .add_enabled(edit, egui::Button::new(i.tr("Change routing direction")))
-                            .clicked()
-                        {
-                            ask = Some(Ask::RoutingDirection(item.id));
-                            ui.close();
-                        }
-                    });
+                    if ui
+                        .button(i.tr("Generate connection point pattern"))
+                        .clicked()
+                    {
+                        ask = Some(Ask::GeneratePattern(item.id));
+                        ui.close();
+                    }
                     ui.separator();
                     // P3D-017: a busbar system's supports, changed keeping what is on it.
                     if item.text(seized_core::function::DEFINITION_KEY)
@@ -699,15 +656,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     });
     state.logic_ui = lui;
     state.place_ui.supports = state_supports;
-    let r = &rui;
-    let (start, end, designation, at, direction) = (
-        seized_geom::view3d::v3(r.path_start.0, r.path_start.1, r.path_start.2),
-        seized_geom::view3d::v3(r.path_end.0, r.path_end.1, r.path_end.2),
-        r.point_designation.clone(),
-        seized_geom::view3d::v3(r.point_position.0, r.point_position.1, r.point_position.2),
-        seized_core::routing3d::RoutingDirection::ALL[r.direction],
-    );
-    state.routing_ui = rui;
     state.layout_copy_ui = cui;
     state.macro3d_ui = mui;
     state.aids_ui = aui;
@@ -763,19 +711,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         }
         Some(Ask::DeleteElement(id)) => state.delete_logic_element(id),
         Some(Ask::Supports(id)) => state.set_busbar_supports(id, state_supports),
-        Some(Ask::RoutingPath) => state.add_routing_path(start, end).map(|_| ()),
-        Some(Ask::Generate) => state.generate_network(),
-        Some(Ask::DeleteAutomatic) => state.delete_automatic_paths(),
-        Some(Ask::TogglePoints) => {
-            state.view3d.show_points = !state.view3d.show_points;
-            Ok(())
-        }
-        Some(Ask::ToggleNetwork) => {
-            state.view3d.show_network = !state.view3d.show_network;
-            Ok(())
-        }
-        Some(Ask::DefinePoint(id)) => state.define_connection_point(id, &designation, at),
-        Some(Ask::RoutingDirection(id)) => state.change_routing_direction(&[id], direction),
+        Some(Ask::GeneratePattern(id)) => state.generate_point_pattern(id),
         Some(Ask::Run(id)) => {
             state.pending_action = Some((id.into(), seized_core::action::ActionContext::new()));
             Ok(())
@@ -804,8 +740,6 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             state.view3d.clearances = !state.view3d.clearances;
             Ok(())
         }
-        Some(Ask::Route) => state.route_3d(None).map(|_| ()),
-        Some(Ask::DeleteRoutes) => state.delete_routes_3d(),
         Some(Ask::Track(from)) => {
             state.view3d.tracking = from;
             Ok(())

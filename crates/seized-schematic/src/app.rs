@@ -551,6 +551,11 @@ impl SeizedSchematicApp {
                         "Connections are out of date (#: in the project, *: on this page); update them with Project data > Update connections",
                     ));
                 }
+                if self.state.network_marker() {
+                    ui.label(RichText::new("~").strong()).on_hover_text(i.tr(
+                        "The routing path network of a layout space is out of date; Route or Generate routing path network renews it",
+                    ));
+                }
                 // UI-012: the direct-editing marker while a text is edited in place.
                 if self.state.direct_edit.is_some() {
                     crate::icons::badge(
@@ -2726,6 +2731,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::keys_ui::show(&mut self.state, &ctx);
         self.customize_window(&ctx);
         self.system_messages(&ctx);
+        crate::routing3d_ui::report_window(&mut self.state, &ctx);
         crate::workspace_ui::show(&mut self.state, &ctx, &mut self.workspace_name);
         crate::identifier_ui::show(&mut self.state, &ctx);
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
@@ -2897,6 +2903,7 @@ mod ui_tests {
     mod manual;
     mod pilot_cabinet;
     mod property_model;
+    mod routing3d;
     mod view3d_mouse;
 
     #[test]

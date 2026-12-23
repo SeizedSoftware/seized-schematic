@@ -1,5 +1,5 @@
-//! The columns a user shows in a table, and named schemes of them (UI-041), as in the
-//! Edit plug dialog (TRM-044).
+//! The columns a user shows in a table, and named schemes of them (UI-041): the Edit plug
+//! dialog's (TRM-044) and the connection point table's (P3D-035, PART-028).
 
 use std::collections::BTreeMap;
 

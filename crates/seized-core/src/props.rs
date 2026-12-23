@@ -566,6 +566,15 @@ impl PropertyRegistry {
             )
             .category("Connection point pattern"),
         );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::point_pattern3d::RENAMED_KEY,
+                "Connection point identities",
+                ValueType::Text,
+            )
+            .internal(),
+        );
         for key in r3::PATH_START_KEYS.into_iter().chain(r3::PATH_END_KEYS) {
             self.define(
                 r3::PATH_CLASS,
@@ -581,6 +590,16 @@ impl PropertyRegistry {
                 PropertyDef::new(key, name, ValueType::Dec).category("Routing path"),
             );
         }
+        self.define(
+            r3::PATH_CLASS,
+            PropertyDef::new(
+                r3::PATH_AUTOMATIC_LENGTH_KEY,
+                "Length (automatic)",
+                ValueType::Dec,
+            )
+            .category("Routing path")
+            .read_only(),
+        );
         self.define(
             ls::CLASS,
             PropertyDef::new(r3::SIGNATURE_KEY, "Routing network", ValueType::Text).internal(),

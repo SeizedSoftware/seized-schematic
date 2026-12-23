@@ -65,6 +65,8 @@ pub enum AidKind {
     Curve,
     /// A piping run (MFG-046).
     Run,
+    /// A manual routing path (RTE-013).
+    Path,
     Other,
 }
 
@@ -79,6 +81,7 @@ pub enum AidAsk {
     AddPoint(ObjectId),
     Align(ObjectId, bool),
     DeleteAid(ObjectId),
+    Properties(ObjectId),
     CheckBundles,
     /// RTE-018: the filter on an aid, or on the selected items.
     Filter(Option<ObjectId>),
@@ -203,6 +206,10 @@ impl AppState {
                 out.radii[e] = ui.radius;
                 Ok(out)
             }),
+            AidAsk::Properties(id) => {
+                self.layout_space_properties(id);
+                Ok(())
+            }
             AidAsk::DeleteAid(id) => {
                 let label = self.i18n.tr("Delete").to_string();
                 self.project
@@ -587,6 +594,9 @@ pub fn section(
                         }
                     }
                 }
+                if *kind == AidKind::Path && ui.button(i.tr("Properties")).clicked() {
+                    ask = Some(AidAsk::Properties(*id));
+                }
                 if *kind == AidKind::Curve {
                     if ui
                         .add_enabled(edit, egui::Button::new(i.tr("New control point")))
@@ -628,6 +638,7 @@ pub fn listed(
     space: ObjectId,
 ) -> Vec<(ObjectId, String, AidKind)> {
     use seized_core::free_route3d as fr;
+    use seized_core::routing3d as r3;
     let label = |o: &seized_core::object::Object| match o.class.as_str() {
         ra::CURVE_CLASS if fr::is_free(o) => "Free curve".to_string(),
         ra::CURVE_CLASS => "Curve".to_string(),
@@ -643,6 +654,7 @@ pub fn listed(
                 format!("Piping run, {} elbows", run.elbows())
             }
         }
+        r3::PATH_CLASS => format!("Routing path, {:.0} mm", r3::automatic_length(o)),
         ra::RANGE_CLASS => "Routing range".to_string(),
         ra::CUTOUT_CLASS => "Wiring cut-out".to_string(),
         _ => match o.text(ra::ACCESSORY_KIND_KEY) {
@@ -660,12 +672,14 @@ pub fn listed(
                     | ra::CUTOUT_CLASS
                     | ra::ACCESSORY_CLASS
                     | fr::RUN_CLASS
+                    | r3::PATH_CLASS
             )
         })
         .map(|o| {
             let kind = match o.class.as_str() {
                 ra::CURVE_CLASS => AidKind::Curve,
                 fr::RUN_CLASS => AidKind::Run,
+                r3::PATH_CLASS => AidKind::Path,
                 _ => AidKind::Other,
             };
             (o.id, label(o), kind)

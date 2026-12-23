@@ -1,6 +1,7 @@
 //! Connection points on 3D placements, routing paths and the routing path network (T8.7,
 //! ADR-0121; spec P3D-035, RTE-012, RTE-013, RTE-019, UI-012~).
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::command::Change;
@@ -10,13 +11,15 @@ use crate::mechanics3d as m3;
 use crate::object::{Document, Object, ObjectId};
 use crate::part_data as pd;
 use crate::placement3d::{self as p3};
+use crate::point_pattern3d as pp;
 use crate::value::Value;
 use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Vec3, v3};
 
 /// A placement's own connection points instead of its part's (P3D-035).
 pub const LOCAL_KEY: &str = "local_connection_point_pattern";
-/// The point's position, vector and routing direction (the catalogue pattern's keys).
+/// The point's position, vector and routing direction (the catalogue pattern's keys). A point
+/// without a position lies where its designation puts it: odd at the top, even at the bottom.
 pub const POSITION_KEYS: [&str; 3] = [
     "cpp_point.x_position",
     "cpp_point.y_position",
@@ -29,7 +32,7 @@ pub const VECTOR_KEYS: [&str; 3] = [
 ];
 pub const ROUTING_DIRECTION_KEY: &str = "cpp_point.routing_direction";
 /// The wire length reserved at a point, and its pattern's default for points without one.
-const EXTRA_LENGTH_KEY: &str = "cpp_point.additional_length";
+pub(crate) const EXTRA_LENGTH_KEY: &str = "cpp_point.additional_length";
 const EXTRA_LENGTH_DEFAULT_KEY: &str = "cpp.additional_length";
 
 /// Manual routing paths (RTE-013).
@@ -38,6 +41,8 @@ pub const PATH_START_KEYS: [&str; 3] = ["path3d_x1", "path3d_y1", "path3d_z1"];
 pub const PATH_END_KEYS: [&str; 3] = ["path3d_x2", "path3d_y2", "path3d_z2"];
 pub const PATH_SECTION_KEY: &str = "path3d_cross_section";
 pub const PATH_LENGTH_KEY: &str = "path3d_length";
+/// The geometric length of a manual path, computed (RTE-013).
+pub const PATH_AUTOMATIC_LENGTH_KEY: &str = "path3d_length_automatic";
 
 /// The project setting: how far apart duct ends may be and still join (RTE-019).
 pub const TOLERANCE_SETTING: &str = "project.routing3d.duct_tolerance";
@@ -92,7 +97,7 @@ impl RoutingDirection {
     }
 }
 
-fn dec(o: &Object, key: &str) -> f64 {
+pub(crate) fn dec(o: &Object, key: &str) -> f64 {
     match o.get(key) {
         Some(Value::Dec(x) | Value::Coord(x)) => *x,
         Some(Value::Int(i)) => *i as f64,
@@ -109,8 +114,11 @@ fn vec_of(o: &Object, keys: [&str; 3]) -> Vec3 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Point {
     pub designation: String,
+    /// The plug the point is on.
+    pub plug: String,
     pub position: Vec3,
-    /// Unit direction; Z of the item without a vector.
+    /// Unit direction; without a vector Z of the item, or out of its edge for a point
+    /// without a position.
     pub direction: Vec3,
     pub routing: RoutingDirection,
     /// The wire length reserved at the point, mm (P3D-035: its additional length).
@@ -127,7 +135,11 @@ pub fn is_local(o: &Object) -> bool {
 /// The part pattern points of placement `item` (P3D-035): of the first part with a pattern,
 /// its own part references first, then those of its device's schematic functions, where a
 /// device placed from the 3D mounting layout navigator has its parts.
-fn part_points<'d>(doc: &'d Document, item: ObjectId, c: &Completion) -> Vec<&'d Object> {
+pub(crate) fn part_points<'d>(
+    doc: &'d Document,
+    item: ObjectId,
+    c: &Completion,
+) -> Vec<&'d Object> {
     std::iter::once(item)
         .chain(crate::function::device_of(doc, item, c))
         .flat_map(|f| crate::part_reference::references(doc, f))
@@ -145,7 +157,7 @@ fn part_points<'d>(doc: &'d Document, item: ObjectId, c: &Completion) -> Vec<&'d
 
 /// The additional length of pattern point `o`: its own, else its pattern's default; only
 /// one of them counts, as in the topology (CAB-051).
-fn extra_length(doc: &Document, o: &Object) -> f64 {
+pub(crate) fn extra_length(doc: &Document, o: &Object) -> f64 {
     let own = dec(o, EXTRA_LENGTH_KEY);
     if own > 0.0 {
         return own;
@@ -156,14 +168,16 @@ fn extra_length(doc: &Document, o: &Object) -> f64 {
 }
 
 /// Copies of the part's points for placement `item`'s local pattern, each with the
-/// additional length it had through its pattern.
-fn local_copies(doc: &Document, item: ObjectId, c: &Completion) -> Vec<Object> {
-    part_points(doc, item, c)
+/// identifying values given at the placement and the additional length it had through its
+/// pattern.
+pub(crate) fn part_copies(doc: &Document, item: &Object, c: &Completion) -> Vec<Object> {
+    let renamed = pp::Renamed::of(item);
+    part_points(doc, item.id, c)
         .into_iter()
         .map(|p| {
-            let mut copy = p.clone();
+            let mut copy = renamed.apply(p).into_owned();
             copy.id = ObjectId::new();
-            copy.parent = Some(item);
+            copy.parent = Some(item.id);
             let extra = extra_length(doc, p);
             if extra > 0.0 {
                 copy.props
@@ -174,22 +188,26 @@ fn local_copies(doc: &Document, item: ObjectId, c: &Completion) -> Vec<Object> {
         .collect()
 }
 
-/// The point objects placement `item` uses: its own with the local flag, else its part's.
-pub fn point_objects<'d>(doc: &'d Document, item: &Object, c: &Completion) -> Vec<&'d Object> {
-    if is_local(item) {
-        let mut v: Vec<&Object> = doc
-            .children(item.id)
-            .filter(|o| o.class == pd::POINT_CLASS)
+/// The point objects placement `item` uses: its own with the local flag, else its part's with
+/// the identifying values given at the placement (P3D-035).
+pub fn point_objects<'d>(doc: &'d Document, item: &Object, c: &Completion) -> Vec<Cow<'d, Object>> {
+    if !is_local(item) {
+        let renamed = pp::Renamed::of(item);
+        return part_points(doc, item.id, c)
+            .into_iter()
+            .map(|p| renamed.apply(p))
             .collect();
-        v.sort_by_key(|o| {
-            o.get(pd::POINT_POSITION_KEY)
-                .and_then(Value::as_int)
-                .unwrap_or(0)
-        });
-        v
-    } else {
-        part_points(doc, item.id, c)
     }
+    let mut v: Vec<&Object> = doc
+        .children(item.id)
+        .filter(|o| o.class == pd::POINT_CLASS)
+        .collect();
+    v.sort_by_key(|o| {
+        o.get(pd::POINT_POSITION_KEY)
+            .and_then(Value::as_int)
+            .unwrap_or(0)
+    });
+    v.into_iter().map(Cow::Borrowed).collect()
 }
 
 /// The connection points of placement `item` in its layout space's coordinates.
@@ -198,42 +216,36 @@ pub fn points(doc: &Document, item: &Object, c: &Completion) -> Vec<Point> {
     point_objects(doc, item, c)
         .into_iter()
         .map(|o| {
-            let raw = vec_of(o, VECTOR_KEYS);
+            let designation = o.text(pd::POINT_DESIGNATION_KEY).to_string();
+            let placed = POSITION_KEYS.iter().any(|k| o.get(k).is_some());
+            let raw = vec_of(&o, VECTOR_KEYS);
+            let (position, outwards) = if placed {
+                (w.apply(vec_of(&o, POSITION_KEYS)), v3(0.0, 0.0, 1.0))
+            } else {
+                let (at, up) = crate::route3d::default_point(doc, item, &designation);
+                (w.apply(at), up)
+            };
             // P3D-035: the vector's components are relative weights; none means Z.
             let local = if raw.length() > 0.0 {
                 raw.normalized()
             } else {
-                v3(0.0, 0.0, 1.0)
+                outwards
             };
             Point {
-                designation: o.text(pd::POINT_DESIGNATION_KEY).to_string(),
-                position: w.apply(vec_of(o, POSITION_KEYS)),
+                designation,
+                plug: o.text(pp::PLUG_KEY).to_string(),
+                position,
                 direction: w.apply_direction(local),
                 routing: RoutingDirection::from_code(
                     o.get(ROUTING_DIRECTION_KEY)
                         .and_then(Value::as_int)
                         .unwrap_or(0),
                 ),
-                extra: extra_length(doc, o),
+                extra: extra_length(doc, &o),
                 id: o.id,
             }
         })
         .collect()
-}
-
-/// The changes switching placement `item` to a local pattern (P3D-035): its part's points
-/// copied under it, the link to the part data cut. Nothing when it already is local.
-pub fn make_local(doc: &Document, item: &Object, c: &Completion) -> Vec<Change> {
-    if is_local(item) {
-        return Vec::new();
-    }
-    let mut changes = vec![Change::set(item.id, LOCAL_KEY, Value::Bool(true))];
-    changes.extend(
-        local_copies(doc, item.id, c)
-            .into_iter()
-            .map(Change::Insert),
-    );
-    changes
 }
 
 /// Unticking the local pattern (P3D-035): the copies go, the part's points apply again.
@@ -252,45 +264,6 @@ pub fn unmake_local(doc: &Document, item: &Object) -> Vec<Change> {
     changes
 }
 
-/// Connection point > Define (P3D-035): a local point at `position` (item coordinates),
-/// pointing along Z as a new row does, designated `designation`; the pattern made local
-/// first.
-pub fn define_point(
-    doc: &Document,
-    item: &Object,
-    designation: &str,
-    position: Vec3,
-    c: &Completion,
-) -> Vec<Change> {
-    let mut changes = make_local(doc, item, c);
-    let next = point_objects(doc, item, c).len() as i64
-        + changes
-            .iter()
-            .filter(|c| matches!(c, Change::Insert(o) if o.class == pd::POINT_CLASS))
-            .count() as i64
-        + 1;
-    let mut o = Object::new(pd::POINT_CLASS);
-    o.parent = Some(item.id);
-    o.props.insert_raw(
-        pd::POINT_DESIGNATION_KEY,
-        0,
-        Value::Text(designation.into()),
-    );
-    o.props
-        .insert_raw(pd::POINT_POSITION_KEY, 0, Value::Int(next));
-    for (k, v) in POSITION_KEYS
-        .iter()
-        .zip([position.x, position.y, position.z])
-    {
-        o.props.insert_raw(k, 0, Value::Dec(v));
-    }
-    for (k, v) in VECTOR_KEYS.iter().zip([0.0, 0.0, 1.0]) {
-        o.props.insert_raw(k, 0, Value::Dec(v));
-    }
-    changes.push(Change::Insert(o));
-    changes
-}
-
 /// Change routing direction (P3D-035): every point of placements `items` set to
 /// `direction`, their patterns made local.
 pub fn set_routing_direction(
@@ -304,22 +277,12 @@ pub fn set_routing_direction(
         let Some(item) = doc.get(*id) else {
             continue;
         };
-        if is_local(item) {
-            for p in point_objects(doc, item, c) {
-                changes.push(Change::set(
-                    p.id,
-                    ROUTING_DIRECTION_KEY,
-                    Value::Int(direction.code()),
-                ));
-            }
-        } else {
-            changes.push(Change::set(item.id, LOCAL_KEY, Value::Bool(true)));
-            for mut copy in local_copies(doc, item.id, c) {
-                copy.props
-                    .insert_raw(ROUTING_DIRECTION_KEY, 0, Value::Int(direction.code()));
-                changes.push(Change::Insert(copy));
-            }
-        }
+        changes.extend(pp::set_points(doc, item, c, |_| {
+            vec![(
+                ROUTING_DIRECTION_KEY.into(),
+                Some(Value::Int(direction.code())),
+            )]
+        }));
     }
     changes
 }
@@ -382,15 +345,26 @@ impl Path {
 pub fn manual_paths(doc: &Document, space: ObjectId) -> Vec<Path> {
     doc.children(space)
         .filter(|o| o.class == PATH_CLASS)
-        .map(|o| Path {
-            a: vec_of(o, PATH_START_KEYS),
-            b: vec_of(o, PATH_END_KEYS),
-            source: o.id,
-            automatic: false,
-            entry: Entry::Along,
-            fixed_length: Some(dec(o, PATH_LENGTH_KEY)).filter(|l| *l > 0.0),
-        })
+        .map(manual_path_of)
         .collect()
+}
+
+/// Stored manual path `o`.
+fn manual_path_of(o: &Object) -> Path {
+    Path {
+        a: vec_of(o, PATH_START_KEYS),
+        b: vec_of(o, PATH_END_KEYS),
+        source: o.id,
+        automatic: false,
+        entry: Entry::Along,
+        fixed_length: Some(dec(o, PATH_LENGTH_KEY)).filter(|l| *l > 0.0),
+    }
+}
+
+/// The geometric length of manual path `o` (RTE-013).
+pub fn automatic_length(o: &Object) -> f64 {
+    let p = manual_path_of(o);
+    (p.b - p.a).length()
 }
 
 /// A wire duct in its layout space: its frame, and its size along and across it.
@@ -661,6 +635,46 @@ pub fn outdated(doc: &Document, space: ObjectId, tolerance: f64) -> bool {
     }
 }
 
+/// The layout spaces of project `doc` whose network is outdated (UI-012).
+pub fn outdated_spaces(doc: &Document, tolerance: f64) -> Vec<ObjectId> {
+    layout_space::layout_spaces(doc)
+        .into_iter()
+        .map(|o| o.id)
+        .filter(|id| outdated(doc, *id, tolerance))
+        .collect()
+}
+
+/// What a layout space's network was generated from (RTE-019).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub space: ObjectId,
+    pub ducts: usize,
+    pub manual_paths: usize,
+    /// Curves, cut-outs, clamps and the like.
+    pub aids: usize,
+    /// How many separate networks they form: wires do not get from one to another.
+    pub networks: usize,
+}
+
+/// The report of layout space `space`'s network.
+pub fn report(doc: &Document, space: ObjectId, tolerance: f64) -> Report {
+    let sources = |paths: Vec<Path>| {
+        let ids: std::collections::BTreeSet<ObjectId> = paths.iter().map(|p| p.source).collect();
+        ids.len()
+    };
+    let net = network(doc, space, tolerance);
+    let groups = net.components();
+    let networks: std::collections::BTreeSet<usize> =
+        net.edges.iter().map(|e| groups[e.a]).collect();
+    Report {
+        space,
+        ducts: sources(duct_paths(doc, space, tolerance)),
+        manual_paths: sources(manual_paths(doc, space)),
+        aids: sources(crate::routing_aids3d::paths(doc, space)),
+        networks: networks.len(),
+    }
+}
+
 /// Generate routing path network (RTE-019): the current aids recorded.
 pub fn generate(doc: &Document, space: ObjectId, tolerance: f64) -> Result<Change, String> {
     doc.get(space)
@@ -836,6 +850,16 @@ mod tests {
             vec![generate(&s.doc, space, DEFAULT_TOLERANCE).unwrap()],
         )
         .unwrap();
+        let expected = Report {
+            space,
+            ducts: 1,
+            manual_paths: 2,
+            aids: 0,
+            networks: 2,
+        };
+        assert_eq!(report(&s.doc, space, DEFAULT_TOLERANCE), expected);
+        assert!(outdated_spaces(&s.doc, DEFAULT_TOLERANCE).is_empty());
+        assert_eq!(automatic_length(s.doc.get(pid).unwrap()), 300.0);
         let net = network(&s.doc, space, DEFAULT_TOLERANCE);
         assert!(net.connects(pid, d[0]));
         assert!(!net.connects(fid, d[0]));
@@ -862,11 +886,12 @@ mod tests {
         let id = item.id;
         s.commit("item", vec![Change::Insert(item)]).unwrap();
         let none = Completion::default();
-        let c = define_point(
+        let c = pp::define_point(
             &s.doc,
             s.doc.get(id).unwrap(),
             "A1",
             v3(10.0, 20.0, 30.0),
+            v3(0.0, 0.0, 1.0),
             &none,
         );
         s.commit("define", c).unwrap();
