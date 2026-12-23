@@ -543,8 +543,8 @@ fn history_tab(
                             format!("{} ({})", u.number, u.variant)
                         });
                         let what = i.tr(match u.what {
-                            sync::What::ToMaster => "Library → master data",
-                            sync::What::ToLibrary => "Master data → library",
+                            sync::What::ToMaster => "From the library to the master data",
+                            sync::What::ToLibrary => "From the master data to the library",
                             sync::What::DeletedInMaster => "Deleted in the master data",
                             sync::What::DeletedInLibrary => "Deleted in the library",
                             sync::What::Failed => "Failed",
