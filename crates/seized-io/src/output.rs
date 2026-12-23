@@ -116,6 +116,36 @@ pub struct Page<'a> {
     pub id: seized_core::object::ObjectId,
     /// Areas that jump to other pages (PAGE-043).
     pub jumps: Vec<Jump>,
+    /// The sheet of a print frame it is (HDOC-047); none: the options lay the page out.
+    pub sheet: Option<Sheet>,
+}
+
+/// One sheet of a print frame (HDOC-047): a part of a page on its own paper.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    pub place: crate::pdf::Placement,
+    /// What stands in the margins: page number and scale.
+    pub notes: Vec<seized_core::harness_board_print::Note>,
+}
+
+impl Sheet {
+    /// The sheets of print frame `f`.
+    pub fn of(f: &seized_core::harness_board_print::PrintFrame) -> Vec<Sheet> {
+        let paper = f.sheet();
+        let [l, r, t, b] = f.margins;
+        f.tiles()
+            .into_iter()
+            .map(|tile| Sheet {
+                place: crate::pdf::Placement {
+                    paper,
+                    scale: (f.scale, f.scale),
+                    offset: (l - tile.area.0.x * f.scale, b - tile.area.0.y * f.scale),
+                    area: ((l, b), (paper.0 - r, paper.1 - t)),
+                },
+                notes: tile.notes,
+            })
+            .collect()
+    }
 }
 
 /// A link inside the document (PAGE-043): the rectangle `area` (page mm) of one page jumps

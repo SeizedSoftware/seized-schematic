@@ -10,6 +10,8 @@ pub const LINE_TYPE_KEY: &str = "line_type";
 pub const PATTERN_LENGTH_KEY: &str = "pattern_length";
 pub const LINE_END_KEY: &str = "line_end_style";
 pub const PROJECTION_KEY: &str = "line_projection";
+/// Shown in the editor only, whatever its layer says: what a print frame is drawn by (HDOC-047).
+pub const NOT_PRINTED_KEY: &str = "not_printed";
 /// Visibility of an element: from its layer, invisible or visible (PDAT-014).
 pub const VISIBILITY_KEY: &str = "visibility";
 pub const FILL_KEY: &str = "fill_style";
@@ -287,7 +289,7 @@ pub struct Format {
     pub invisible: bool,
     /// On a background layer: drawn behind everything (GED-027).
     pub background: bool,
-    /// Printed and exported (its layer's switch, PDAT-016).
+    /// Printed and exported (its layer's switch, PDAT-016), unless it is shown only.
     pub print: bool,
     pub fill: Fill,
     /// The fill's colour: the line's, unless it has its own.
@@ -339,7 +341,7 @@ impl Format {
                 Visibility::Visible => false,
             },
             background: layer.background,
-            print: layer.print,
+            print: layer.print && !flag(NOT_PRINTED_KEY),
             fill: Fill::from_code(int(FILL_KEY).unwrap_or(0)),
             fill_color: if own_fill {
                 int(FILL_COLOR_KEY).map_or(color, clamp_color)

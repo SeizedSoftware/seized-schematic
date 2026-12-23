@@ -19,6 +19,8 @@ use crate::value::Value;
 
 /// The project's highlight colours (HPRJ-079): `name=#rrggbb` per line, on the project root.
 pub const COLORS_KEY: &str = "project.harness_highlight_colors";
+/// How many highlight colours a project may have (HDOC-069, HDOC-072).
+pub const MAX_COLORS: usize = 15;
 /// The project colour an object is highlighted in; none: the default colour.
 pub const COLOR_KEY: &str = "harness.highlight_color";
 /// Show whole path (HPRJ-079): highlighting a wire highlights what it runs in.
@@ -93,30 +95,47 @@ pub fn define_color(doc: &Document, name: &str, hex: &str) -> Result<Change, Str
     let rgb = hex_rgb(hex.trim()).ok_or_else(|| format!("{hex} is no #rrggbb colour"))?;
     let mut all = colors(doc);
     all.retain(|(x, _)| x != n);
+    if all.len() >= MAX_COLORS {
+        return Err(format!(
+            "A project has at most {MAX_COLORS} highlight colours"
+        ));
+    }
     all.push((n.to_string(), rgb));
+    Ok(Change::set(root.id, COLORS_KEY, colors_value(&all)))
+}
+
+/// The change taking highlight colour `name` away: what has it falls back to the default.
+pub fn remove_color(doc: &Document, name: &str) -> Option<Change> {
+    let root = doc
+        .of_class(class::PROJECT)
+        .find(|o| o.parent.is_none())?
+        .id;
+    let mut all = colors(doc);
+    all.retain(|(x, _)| x != name);
+    Some(Change::set(root, COLORS_KEY, colors_value(&all)))
+}
+
+fn colors_value(all: &[(String, [u8; 3])]) -> Value {
     let text: Vec<String> = all
         .iter()
         .map(|(x, c)| format!("{x}=#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
         .collect();
-    Ok(Change::set(
-        root.id,
-        COLORS_KEY,
-        Value::Text(text.join("\n")),
-    ))
+    Value::Text(text.join("\n"))
 }
 
 /// Highlight permanently (HPRJ-079): `o` highlighted, in project colour `color` when given,
-/// or no longer highlighted.
+/// or no longer highlighted. Its colour is remembered for the next time (HDOC-037).
 pub fn set_highlight(o: &Object, on: bool, color: Option<&str>) -> Vec<Change> {
-    vec![
-        Change::set(o.id, hd::HIGHLIGHTED_KEY, Value::Bool(on)),
-        Change::SetProp {
+    let mut out = vec![Change::set(o.id, hd::HIGHLIGHTED_KEY, Value::Bool(on))];
+    if on {
+        out.push(Change::SetProp {
             id: o.id,
             key: COLOR_KEY.into(),
             slot: 0,
-            value: color.filter(|_| on).map(|c| Value::Text(c.to_string())),
-        },
-    ]
+            value: color.map(|c| Value::Text(c.to_string())),
+        });
+    }
+    out
 }
 
 /// Remove all highlights (HPRJ-079) in `document`.

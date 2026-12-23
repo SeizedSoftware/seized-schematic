@@ -546,6 +546,7 @@ mod tests {
             document: None,
             id,
             jumps: Vec::new(),
+            sheet: None,
         };
         let mut res = Test;
         Renderer::new(&mut res).unwrap().page(&page, o).unwrap()

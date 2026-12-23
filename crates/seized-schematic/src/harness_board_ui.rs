@@ -1,33 +1,44 @@
 //! The nailboard environment in the desktop (T10.61; spec HDOC-002, HDOC-004, HDOC-037,
 //! HDOC-041, HDOC-048, HDOC-050): the Nailboard window beside the open nailboard's page with
-//! its General info and its tree. The tree has the quick actions, the +, -, * and / keys,
-//! the context menu (Zoom to, Show, Hide, Hide all but selected, the permanent highlights,
-//! Expand and Collapse all, Go to source), and selection on the page.
+//! its General info, layers and the sections of its other files, and what its commands do.
 
 use std::collections::BTreeSet;
 
 use eframe::egui;
-use seized_core::harness_board::{self as hb, Group};
-use seized_core::harness_board_bound as bb;
+use seized_core::harness_board as hb;
 use seized_core::harness_board_dims as bd;
 use seized_core::harness_board_layers::{self as bl, ElementType};
-use seized_core::harness_board_segments::{self as bs, GapLabel, GridMode};
 use seized_core::harness_board_tables as btab;
 use seized_core::harness_display as dc;
 use seized_core::harness_doc as hd;
 use seized_core::harness_nailboard as nb;
 use seized_core::harness_project as hpj;
+use seized_core::harness_spot::Spot;
 use seized_core::object::ObjectId;
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
 impl AppState {
-    fn board_page(&self, board: ObjectId) -> Result<ObjectId, String> {
+    pub(crate) fn board_page(&self, board: ObjectId) -> Result<ObjectId, String> {
         self.project_doc()?
             .get(board)
             .and_then(|o| ObjectId::parse(o.text(nb::PAGE_KEY)))
             .ok_or_else(|| "The nailboard has no page".into())
+    }
+
+    /// Whether harness drawing page `page` shows its global grid (HDOC-010); none on other
+    /// pages, whose grid is the editor's.
+    pub(crate) fn board_grid(&self, page: ObjectId) -> Option<bool> {
+        let board = self.board_of_page(page)?;
+        self.project_doc().ok()?.get(board).map(bl::global_grid)
+    }
+
+    pub(crate) fn show_board_grid(&mut self, page: ObjectId, on: bool) -> Result<(), String> {
+        let board = self.board_of_page(page).ok_or("No harness drawing")?;
+        let value = seized_core::value::Value::Bool(on);
+        let c = seized_core::command::Change::set(board, bl::GLOBAL_GRID_KEY, value);
+        self.harness_project_commit("Global grid", vec![c])
     }
 
     /// The General info (HDOC-002) of 2D document `board`: `key` set to `text`.
@@ -156,46 +167,13 @@ impl AppState {
         self.harness_project_commit(label, changes)
     }
 
-    /// Fan point `f`'s value changed (HDOC-040): the dependent one recomputed, the fans
-    /// redrawn.
-    pub fn set_fan(
-        &mut self,
-        board: ObjectId,
-        f: ObjectId,
-        change: impl FnOnce(&seized_core::object::Object) -> Vec<seized_core::command::Change>,
-    ) -> Result<(), String> {
-        let changes = change(self.project_doc()?.get(f).ok_or("The fan point is gone")?);
-        self.harness_project_commit("Fan point", changes)?;
-        self.board_bound(board, "Fan point", |d, page| {
-            let o = d.get(board).ok_or("The nailboard is gone")?;
-            Ok(bb::draw_fans(d, o, page, &bb::positions_on_page(d, page)))
-        })
-    }
-
-    /// A segment edit of nailboard `board` (HDOC-038, HDOC-043, HDOC-046): stored, then the
-    /// board derived again, so it shows at once.
-    pub fn board_segments(
-        &mut self,
-        board: ObjectId,
-        label: &str,
-        f: impl FnOnce(
-            &seized_core::object::Document,
-            &seized_core::object::Object,
-        ) -> Result<Vec<seized_core::command::Change>, String>,
-    ) -> Result<(), String> {
-        let doc = self.project_doc()?;
-        let changes = f(doc, doc.get(board).ok_or("The nailboard is gone")?)?;
-        self.harness_project_commit(label, changes)?;
-        self.update_nailboard(board)
-    }
-
     /// Inner or outer dimension (HDOC-032) of nailboard `board` between control points `a`
     /// and `b`.
     pub fn board_dimension(
         &mut self,
         board: ObjectId,
-        a: ObjectId,
-        b: ObjectId,
+        a: Spot,
+        b: Spot,
         inner: bool,
         offset: f64,
     ) -> Result<(), String> {
@@ -210,23 +188,6 @@ impl AppState {
             },
             changes,
         )
-    }
-
-    /// A spider diagram command (HDOC-035), then the board's spider diagrams drawn again.
-    pub fn board_spider(
-        &mut self,
-        board: ObjectId,
-        label: &str,
-        f: impl FnOnce(
-            &seized_core::object::Document,
-        ) -> Result<Vec<seized_core::command::Change>, String>,
-    ) -> Result<(), String> {
-        let changes = f(self.project_doc()?)?;
-        self.harness_project_commit(label, changes)?;
-        self.board_bound(board, label, |d, page| {
-            let o = d.get(board).ok_or("The nailboard is gone")?;
-            Ok(bd::draw_spiders(d, o, page))
-        })
     }
 
     /// A table or balloon command (HDOC-023, HDOC-025, HDOC-026) of nailboard `board`.
@@ -320,7 +281,8 @@ impl AppState {
         t: &seized_core::harness_board_template::Template,
     ) -> Result<(), String> {
         let read = |f: &str| std::fs::read_to_string(f).ok();
-        self.board_tables(board, "Apply template", |d, n| {
+        // Drawn again: the template may bring another display configuration.
+        self.board_step(board, "Apply template", |d, n| {
             seized_core::harness_board_template::apply(d, n, t, &read)
         })
     }
@@ -339,9 +301,9 @@ impl AppState {
 
     /// Apply display configuration (HDOC-018): `board` takes set `name` and is drawn again.
     pub fn apply_display_set(&mut self, board: ObjectId, name: &str) -> Result<(), String> {
-        let c = dc::apply(self.project_doc()?, board, name)?;
-        self.harness_project_commit("Apply display configuration", vec![c])?;
-        self.update_nailboard(board)
+        self.board_step(board, "Apply display configuration", |d, _| {
+            dc::apply(d, board, name).map(|c| vec![c])
+        })
     }
 
     /// Avoid display configuration (HDOC-018) on the selected elements.
@@ -361,9 +323,27 @@ impl AppState {
     }
 }
 
-/// The tree's collapsed groups, kept with the window.
-fn collapsed_id() -> egui::Id {
-    egui::Id::unique("harness_board_collapsed")
+/// The windows of the drawing whose page is in front (HDOC-001).
+pub fn windows(state: &mut AppState, ctx: &egui::Context) {
+    follow_page(state);
+    crate::harness_nailboard_ui::sources_panel(state, ctx);
+    window(state, ctx);
+}
+
+/// Another page in front brings its own drawing's windows, or none. Only a change of page
+/// does so: a window closed on the page stays closed.
+fn follow_page(state: &mut AppState) {
+    let page = state
+        .selected_page
+        .filter(|p| state.open_pages().contains(p));
+    if page == state.board_page {
+        return;
+    }
+    state.board_page = page;
+    let drawing = page.and_then(|p| nb::of_page(state.project_doc().ok()?, p));
+    if page.is_some() {
+        state.harness_nailboard = drawing;
+    }
 }
 
 /// The Nailboard window of the open nailboard.
@@ -385,15 +365,26 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let fmt = state.display_format();
     let bg =
         seized_core::color::Background::from_key(&state.settings.text("user.graphics.background"));
-    let groups = hb::tree(doc, o);
     let mut asks: Vec<Ask> = Vec::new();
-    let mut collapsed: BTreeSet<String> = ctx
-        .data_mut(|d| d.get_temp(collapsed_id()))
-        .unwrap_or_default();
+    let mut opts = state.board_options.clone();
+    let mut tree = state.board_tree.clone();
+    let mut props = state.board_props.clone();
+    let mut views = state.board_views.clone();
+    let mut print = state.board_print.clone();
     let selected = state.element_selection.ids.clone();
-    egui::Window::new(format!("{} – {}", i.tr("Nailboard"), o.text(hpj::NAME_KEY)))
+    let mut open = true;
+    let kind = if nb::is_cable_drawing(o) {
+        "Cable drawing"
+    } else {
+        "Nailboard"
+    };
+    egui::Window::new(format!("{} – {}", i.tr(kind), o.text(hpj::NAME_KEY)))
         .id(egui::Id::unique("harness_board_window"))
+        .open(&mut open)
         .default_width(320.0)
+        // Its sections opened together are taller than any screen.
+        .default_height(ctx.content_rect().height() * 0.8)
+        .vscroll(true)
         .show(ctx, |ui| {
             // HLIB-073: the plug-ins that target this kind of document.
             let module = if nb::is_cable_drawing(o) {
@@ -407,6 +398,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     Ok(())
                 }));
             }
+            if state.board_sources.closed && ui.button(i.tr("Drawing source…")).clicked() {
+                asks.push(Box::new(|s: &mut AppState| {
+                    s.board_sources.closed = false;
+                    Ok(())
+                }));
+            }
             general_info(ui, &i, &fmt, o, true, &mut asks);
             // HDOC-014: a cable drawing's dimensions with or without the connectors.
             if nb::is_cable_drawing(o) {
@@ -416,7 +413,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     .changed()
                 {
                     asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_segments(board, "Connector mode", |_, _| {
+                        s.board_step(board, "Connector mode", |_, _| {
                             Ok(vec![seized_core::command::Change::set(
                                 board,
                                 seized_core::harness_cable_drawing::MODE_KEY,
@@ -428,11 +425,48 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     }));
                 }
             }
+            if let Some(page) = ObjectId::parse(o.text(nb::PAGE_KEY)) {
+                egui::CollapsingHeader::new(i.tr("Properties"))
+                    .id_salt("harness_board_properties")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        crate::harness_board_props_ui::section(
+                            ui, state, doc, o, page, &mut props, &mut asks,
+                        );
+                    });
+            }
+            egui::CollapsingHeader::new(i.tr("Views"))
+                .id_salt("harness_board_views")
+                .show(ui, |ui| {
+                    crate::harness_board_views_ui::section(
+                        ui, doc, &i, board, &mut views, &mut asks,
+                    );
+                });
+            egui::CollapsingHeader::new(i.tr("Highlight colours"))
+                .id_salt("harness_board_highlight_colors")
+                .show(ui, |ui| {
+                    crate::harness_board_views_ui::colors(ui, doc, &i, &mut views, &mut asks);
+                });
             layers_section(ui, doc, &i, board, !selected.is_empty(), &mut asks);
-            bound_section(ui, doc, &i, board, &selected, &mut asks);
-            segments_section(ui, doc, o, &i, board, &mut asks);
-            dims_section(ui, doc, o, &i, board, &mut asks);
+            crate::harness_board_objects_ui::sections(ui, state, doc, o, bg, &mut opts, &mut asks);
             crate::harness_table_ui::section(ui, doc, o, &i, bg, &mut asks);
+            egui::CollapsingHeader::new(i.tr("Borders and headers"))
+                .id_salt("harness_board_sheet")
+                .show(ui, |ui| {
+                    crate::harness_board_sheet_ui::section(ui, state, doc, o, &mut asks);
+                });
+            egui::CollapsingHeader::new(i.tr("Drawing template"))
+                .id_salt("harness_board_template")
+                .show(ui, |ui| {
+                    crate::harness_board_sheet_ui::template(ui, &i, o, &mut asks);
+                });
+            egui::CollapsingHeader::new(i.tr("Print frames"))
+                .id_salt("harness_board_print")
+                .show(ui, |ui| {
+                    crate::harness_board_print_ui::section(
+                        ui, state, doc, o, &mut print, &mut asks,
+                    );
+                });
             crate::harness_display_ui::section(
                 ui,
                 doc,
@@ -442,59 +476,19 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 !selected.is_empty(),
                 &mut asks,
             );
-            environment_section(ui, o, &i, board, &mut asks);
             crate::harness_board_compare_ui::section(ui, doc, &i, board, &mut compare, &mut asks);
             ui.separator();
-            // HDOC-004: the keys act on the group of the selection.
-            let (plus, minus, star, slash) = ui.input(|k| {
-                (
-                    k.key_pressed(egui::Key::Plus),
-                    k.key_pressed(egui::Key::Minus),
-                    k.events
-                        .iter()
-                        .any(|e| matches!(e, egui::Event::Text(t) if t == "*")),
-                    k.key_pressed(egui::Key::Slash),
-                )
-            });
-            let selected_group = groups
-                .iter()
-                .find(|g| {
-                    g.rows
-                        .iter()
-                        .any(|r| r.elements.iter().any(|e| selected.contains(e)))
-                })
-                .map(|g| g.label.to_string());
-            if let Some(g) = selected_group {
-                if plus {
-                    collapsed.remove(&g);
-                }
-                if minus {
-                    collapsed.insert(g);
-                }
-            }
-            if star {
-                collapsed.clear();
-            }
-            if slash {
-                collapsed.extend(groups.iter().map(|g| g.label.to_string()));
-            }
-            egui::ScrollArea::vertical()
-                .max_height(420.0)
-                .show(ui, |ui| {
-                    tree(
-                        ui,
-                        state,
-                        &i,
-                        board,
-                        &groups,
-                        &mut collapsed,
-                        &selected,
-                        &mut asks,
-                    );
-                });
+            crate::harness_board_tree_ui::section(ui, state, doc, o, &mut tree, &mut asks);
         });
-    ctx.data_mut(|d| d.insert_temp(collapsed_id(), collapsed));
+    state.board_tree = tree;
+    state.board_props = props;
+    state.board_views = views;
+    state.board_print = print;
     state.board_compare = Some(compare);
+    state.board_options = opts;
+    if !open {
+        state.harness_nailboard = None;
+    }
     for a in asks {
         if let Err(e) = a(state) {
             state.report_error(e);
@@ -580,19 +574,30 @@ fn layers_section(
                         s.board_layers("Add layer", |d| bl::add(d, board, &n).map(|(_, c)| vec![c]))
                     }));
                 }
-                // Sort overwrites manual assignments (HDOC-006): the button says so.
-                if ui
+                // HDOC-006: Sort overwrites manual assignments, so it asks first.
+                let ask = egui::Id::unique(("harness_board_sort", board));
+                if ui.data(|d| d.get_temp::<bool>(ask)) == Some(true) {
+                    let mut answer = None;
+                    ui.label(i.tr("This replaces layers assigned by hand. Sort?"));
+                    for (label, yes) in [("Yes", true), ("No", false)] {
+                        if ui.button(i.tr(label)).clicked() {
+                            answer = Some(yes);
+                        }
+                    }
+                    if answer.is_some() {
+                        ui.data_mut(|d| d.remove::<bool>(ask));
+                    }
+                    if answer == Some(true) {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.board_layers("Sort", |d| Ok(bl::sort(d, board)))
+                        }));
+                    }
+                } else if ui
                     .button(i.tr("Sort"))
-                    .on_hover_text(
-                        i.tr(
-                            "Puts every element on its type's layer, replacing manual assignments",
-                        ),
-                    )
+                    .on_hover_text(i.tr("Puts every element on its type's layer"))
                     .clicked()
                 {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_layers("Sort", |d| Ok(bl::sort(d, board)))
-                    }));
+                    ui.data_mut(|d| d.insert_temp(ask, true));
                 }
             });
             ui.data_mut(|d| d.insert_temp(name_id, name));
@@ -681,632 +686,10 @@ fn layers_section(
         });
 }
 
-/// HDOC-024, HDOC-029, HDOC-030, HDOC-040: binding, nails, part symbols and fan points at a
-/// chosen control point.
-fn bound_section(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    selected: &indexmap::IndexSet<ObjectId>,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(page) = doc
-        .get(board)
-        .and_then(|o| ObjectId::parse(o.text(nb::PAGE_KEY)))
-    else {
-        return;
-    };
-    let points: Vec<ObjectId> = bb::positions_on_page(doc, page).into_keys().collect();
-    if points.is_empty() {
-        return;
-    }
-    egui::CollapsingHeader::new(i.tr("Bound objects, nails and fan points"))
-        .id_salt("harness_board_bound")
-        .show(ui, |ui| {
-            let cp_id = egui::Id::unique(("harness_board_cp", board));
-            let mut cp: ObjectId = ui.data(|d| d.get_temp(cp_id)).unwrap_or(points[0]);
-            if !points.contains(&cp) {
-                cp = points[0];
-            }
-            egui::ComboBox::from_label(i.tr("Control point"))
-                .selected_text(bb::point_label(doc, cp))
-                .show_ui(ui, |ui| {
-                    for p in &points {
-                        ui.selectable_value(&mut cp, *p, bb::point_label(doc, *p));
-                    }
-                });
-            ui.data_mut(|d| d.insert_temp(cp_id, cp));
-            let chosen: Vec<ObjectId> = selected.iter().copied().collect();
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        !chosen.is_empty(),
-                        egui::Button::new(i.tr("Add to harness")),
-                    )
-                    .clicked()
-                {
-                    let es = chosen.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_bound(board, "Add to harness", |d, page| {
-                            bb::bind(d, page, &es, cp)
-                        })
-                    }));
-                }
-                if ui
-                    .add_enabled(
-                        !chosen.is_empty(),
-                        egui::Button::new(i.tr("Remove from harness")),
-                    )
-                    .clicked()
-                {
-                    let es = chosen.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_bound(board, "Remove from harness", |d, _| Ok(bb::unbind(d, &es)))
-                    }));
-                }
-            });
-            // HDOC-030: nails.
-            let off_id = egui::Id::unique(("harness_board_nail", board));
-            let mut offset: f64 = ui.data(|d| d.get_temp(off_id)).unwrap_or(0.0);
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Nail offset"));
-                ui.add(
-                    egui::DragValue::new(&mut offset)
-                        .range(0.0..=1000.0)
-                        .suffix(" mm"),
-                );
-                if ui.button(i.tr("Place nail")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_bound(board, "Place nail", |d, page| {
-                            bb::nail(d, page, cp, offset, bb::NAIL_SIZE).map(|(_, c)| c)
-                        })
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(off_id, offset));
-            // HDOC-029: a part's symbol beside the control point, bound to it.
-            let part_id = egui::Id::unique(("harness_board_part", board));
-            let mut part: String = ui.data(|d| d.get_temp(part_id)).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Part number"));
-                ui.text_edit_singleline(&mut part);
-                if ui.button(i.tr("Place part symbol")).clicked() {
-                    let number = part.trim().to_string();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_bound(board, "Place part symbol", |d, page| {
-                            let p = seized_core::part_reference::stored(d, &number, "")
-                                .ok_or("The part is not in the project")?;
-                            let at = bb::point_on_page(d, page, cp)
-                                .ok_or("The control point is gone")?;
-                            let at = seized_geom::Point::new(at.x + 10.0, at.y + 10.0);
-                            bb::place_part_symbol(d, page, p.id, at, Some(cp))
-                        })
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(part_id, part));
-            // HDOC-040: fan points.
-            if ui.button(i.tr("Add fan point")).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.board_bound(board, "Add fan point", |d, page| {
-                        bb::add_fan(d, board, page, cp, 2, 10.0)
-                    })
-                }));
-            }
-            for f in bb::fans(doc, board) {
-                let fid = f.id;
-                let (wires, mut span, mut spacing) = bb::fan_values(f);
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} ({wires})",
-                        bb::point_label(
-                            doc,
-                            ObjectId::parse(f.text(bb::FAN_AT_KEY)).unwrap_or(fid)
-                        )
-                    ));
-                    let mut fan_in = f.text(bb::FAN_MODE_KEY) == "fan_in";
-                    if ui.checkbox(&mut fan_in, i.tr("Fan in")).changed() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_fan(board, fid, |o| {
-                                vec![seized_core::command::Change::set(
-                                    o.id,
-                                    bb::FAN_MODE_KEY,
-                                    seized_core::value::Value::Text(
-                                        if fan_in { "fan_in" } else { "fan_out" }.into(),
-                                    ),
-                                )]
-                            })
-                        }));
-                    }
-                    ui.label(i.tr("Wire span"));
-                    if ui
-                        .add(egui::DragValue::new(&mut span).range(0.0..=1000.0))
-                        .changed()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_fan(board, fid, |o| bb::set_span(o, span))
-                        }));
-                    }
-                    ui.label(i.tr("Wire spacing"));
-                    if ui
-                        .add(egui::DragValue::new(&mut spacing).range(0.0..=1000.0))
-                        .changed()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_fan(board, fid, |o| bb::set_spacing(o, spacing))
-                        }));
-                    }
-                });
-            }
-        });
-}
-
-/// HDOC-038, HDOC-043, HDOC-046: Move segment, Move harness, Shrink segment and the
-/// bending radius check.
-fn segments_section(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    o: &seized_core::object::Object,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(page) = ObjectId::parse(o.text(nb::PAGE_KEY)) else {
-        return;
-    };
-    let points: Vec<ObjectId> = bb::positions_on_page(doc, page).into_keys().collect();
-    if points.is_empty() {
-        return;
-    }
-    egui::CollapsingHeader::new(i.tr("Segments"))
-        .id_salt("harness_board_segments")
-        .show(ui, |ui| {
-            let mut check = bs::checking(o);
-            if ui
-                .checkbox(&mut check, i.tr("Check bending radii"))
-                .changed()
-            {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.board_segments(board, "Check bending radii", |_, _| {
-                        Ok(vec![seized_core::command::Change::set(
-                            board,
-                            bs::CHECK_KEY,
-                            seized_core::value::Value::Bool(check),
-                        )])
-                    })
-                }));
-            }
-            let pick = |ui: &mut egui::Ui, salt: &str, label: &str| -> ObjectId {
-                let id = egui::Id::unique((salt.to_string(), board));
-                let mut cp: ObjectId = ui.data(|d| d.get_temp(id)).unwrap_or(points[0]);
-                if !points.contains(&cp) {
-                    cp = points[0];
-                }
-                egui::ComboBox::from_label(i.tr(label))
-                    .selected_text(bb::point_label(doc, cp))
-                    .show_ui(ui, |ui| {
-                        for p in &points {
-                            ui.selectable_value(&mut cp, *p, bb::point_label(doc, *p));
-                        }
-                    });
-                ui.data_mut(|d| d.insert_temp(id, cp));
-                cp
-            };
-            let cp = pick(ui, "harness_board_seg_cp", "Control point");
-            // HDOC-043: Move segment with the radial grid.
-            let state_id = egui::Id::unique(("harness_board_seg_state", board));
-            let (mut angle, mut mode_k, mut dx, mut dy): (f64, usize, f64, f64) = ui
-                .data(|d| d.get_temp(state_id))
-                .unwrap_or((0.0, 3, 0.0, 0.0));
-            let step = bl::environment(o, bl::ROTATION_STEP_KEY);
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Angle"));
-                ui.add(
-                    egui::DragValue::new(&mut angle)
-                        .range(-360.0..=360.0)
-                        .suffix(" °"),
-                );
-                egui::ComboBox::from_id_salt(("harness_board_grid", board))
-                    .selected_text(i.tr(GridMode::ALL[mode_k].label()))
-                    .show_ui(ui, |ui| {
-                        for (k, m) in GridMode::ALL.iter().enumerate() {
-                            ui.selectable_value(&mut mode_k, k, i.tr(m.label()));
-                        }
-                    });
-                if ui.button(i.tr("Move segment")).clicked() {
-                    let mode = GridMode::ALL[mode_k];
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_segments(board, "Move segment", |_, n| {
-                            Ok(bs::move_segment(n, cp, angle, step, mode))
-                        })
-                    }));
-                }
-            });
-            // HDOC-043: the part holding the control point moved.
-            ui.horizontal(|ui| {
-                ui.label("X");
-                ui.add(egui::DragValue::new(&mut dx).suffix(" mm"));
-                ui.label("Y");
-                ui.add(egui::DragValue::new(&mut dy).suffix(" mm"));
-                if ui.button(i.tr("Move harness")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_segments(board, "Move harness", |_, n| {
-                            Ok(bs::move_part(n, cp, [dx, dy]))
-                        })
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(state_id, (angle, mode_k, dx, dy)));
-            // HDOC-046: Shrink segment between this control point and another.
-            let other = pick(ui, "harness_board_seg_other", "Second control point");
-            let shrink_id = egui::Id::unique(("harness_board_shrink", board));
-            let (mut shrinking, mut gap, mut label_k): (f64, f64, usize) = ui
-                .data(|d| d.get_temp(shrink_id))
-                .unwrap_or((100.0, 20.0, 0));
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Shrinking"));
-                ui.add(
-                    egui::DragValue::new(&mut shrinking)
-                        .range(0.0..=100_000.0)
-                        .suffix(" mm"),
-                );
-                ui.label(i.tr("Gap length"));
-                ui.add(
-                    egui::DragValue::new(&mut gap)
-                        .range(0.0..=100_000.0)
-                        .suffix(" mm"),
-                );
-            });
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt(("harness_board_gap_label", board))
-                    .selected_text(i.tr(GapLabel::ALL[label_k].label()))
-                    .show_ui(ui, |ui| {
-                        for (k, g) in GapLabel::ALL.iter().enumerate() {
-                            ui.selectable_value(&mut label_k, k, i.tr(g.label()));
-                        }
-                    });
-                if ui.button(i.tr("Shrink segment")).clicked() {
-                    let sh = bs::Shrink {
-                        a: cp,
-                        b: other,
-                        shrinking,
-                        gap,
-                        label: GapLabel::ALL[label_k],
-                    };
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_segments(board, "Shrink segment", |d, n| bs::shrink(d, n, sh))
-                    }));
-                }
-                if ui.button(i.tr("Delete gap")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_segments(board, "Delete gap", |_, n| Ok(bs::unshrink(n, cp, other)))
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(shrink_id, (shrinking, gap, label_k)));
-        });
-}
-
-/// HDOC-032, HDOC-035: board dimensions and spider diagrams.
-fn dims_section(
-    ui: &mut egui::Ui,
-    doc: &seized_core::object::Document,
-    o: &seized_core::object::Object,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    let Some(page) = ObjectId::parse(o.text(nb::PAGE_KEY)) else {
-        return;
-    };
-    let points: Vec<ObjectId> = bb::positions_on_page(doc, page).into_keys().collect();
-    // The special components of the sources' documents.
-    let components: Vec<ObjectId> = nb::sources(o)
-        .iter()
-        .map(|s| s.document)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .flat_map(|d| doc.children(d))
-        .filter(|p| p.class == hd::PLACEMENT_CLASS)
-        .filter(|p| hd::item_type(p).is_some_and(|t| t.is_special_component()))
-        .map(|p| p.id)
-        .collect();
-    egui::CollapsingHeader::new(i.tr("Dimensions and spider diagrams"))
-        .id_salt("harness_board_dims")
-        .show(ui, |ui| {
-            if points.len() >= 2 {
-                let id = egui::Id::unique(("harness_board_dim", board));
-                let (mut a, mut b, mut inner, mut offset): (ObjectId, ObjectId, bool, f64) = ui
-                    .data(|d| d.get_temp(id))
-                    .unwrap_or((points[0], points[1], false, 15.0));
-                for (v, label, salt) in [(&mut a, "From", "dim_a"), (&mut b, "To", "dim_b")] {
-                    if !points.contains(v) {
-                        *v = points[0];
-                    }
-                    egui::ComboBox::from_id_salt((salt, board))
-                        .selected_text(format!("{}: {}", i.tr(label), bb::point_label(doc, *v)))
-                        .show_ui(ui, |ui| {
-                            for p in &points {
-                                ui.selectable_value(v, *p, bb::point_label(doc, *p));
-                            }
-                        });
-                }
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut inner, i.tr("Inner dimension"));
-                    if !inner {
-                        ui.label(i.tr("Offset"));
-                        ui.add(egui::DragValue::new(&mut offset).suffix(" mm"));
-                    }
-                    if ui.button(i.tr("Dimension")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_dimension(board, a, b, inner, offset)
-                        }));
-                    }
-                });
-                ui.data_mut(|d| d.insert_temp(id, (a, b, inner, offset)));
-            }
-            ui.separator();
-            if !components.is_empty() {
-                let id = egui::Id::unique(("harness_board_spider", board));
-                let (mut comp, mut x, mut y): (ObjectId, f64, f64) = ui
-                    .data(|d| d.get_temp(id))
-                    .unwrap_or((components[0], 50.0, 50.0));
-                if !components.contains(&comp) {
-                    comp = components[0];
-                }
-                let name = |c: ObjectId| {
-                    doc.get(c)
-                        .map(|p| p.text(hd::NAME_KEY).to_string())
-                        .unwrap_or_default()
-                };
-                ui.horizontal(|ui| {
-                    egui::ComboBox::from_id_salt(("spider_comp", board))
-                        .selected_text(name(comp))
-                        .show_ui(ui, |ui| {
-                            for c in &components {
-                                ui.selectable_value(&mut comp, *c, name(*c));
-                            }
-                        });
-                    ui.label("X");
-                    ui.add(egui::DragValue::new(&mut x).suffix(" mm"));
-                    ui.label("Y");
-                    ui.add(egui::DragValue::new(&mut y).suffix(" mm"));
-                    if ui.button(i.tr("Place spider diagram")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_spider(board, "Spider diagram", |d| {
-                                bd::new_spider(d, board, comp, seized_geom::Point::new(x, y))
-                                    .map(|(_, c)| vec![c])
-                            })
-                        }));
-                    }
-                });
-                ui.data_mut(|d| d.insert_temp(id, (comp, x, y)));
-            }
-            for sp in bd::spiders(doc, board) {
-                let sid = sp.id;
-                let comp = ObjectId::parse(sp.text(bd::SPIDER_OF_KEY))
-                    .and_then(|c| doc.get(c))
-                    .map(|c| c.text(hd::NAME_KEY).to_string())
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.strong(comp);
-                    if ui.small_button(i.tr("Remove")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_bound(board, "Remove spider diagram", |d, page| {
-                                Ok(bd::remove_spider(d, page, sid))
-                            })
-                        }));
-                    }
-                });
-                for (w, _, text) in bd::legs(doc, sp) {
-                    let mut t = text;
-                    let wire = doc.get(w).map_or("", |o| o.text(hd::NAME_KEY));
-                    let l = ui.label(wire);
-                    if crate::widgets::kept_line(ui, (sid, w), &l, &mut t) {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_spider(board, "Leg text", |d| {
-                                let o = d.get(sid).ok_or("The spider diagram is gone")?;
-                                Ok(vec![bd::set_leg_text(o, w, &t)])
-                            })
-                        }));
-                    }
-                }
-            }
-        });
-}
-
-/// HDOC-010: the environment's grids.
-fn environment_section(
-    ui: &mut egui::Ui,
-    o: &seized_core::object::Object,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::value::Value;
-    egui::CollapsingHeader::new(i.tr("Environment"))
-        .id_salt("harness_board_environment")
-        .show(ui, |ui| {
-            let mut grid = o.get(bl::GLOBAL_GRID_KEY).and_then(Value::as_bool) == Some(true);
-            if ui.checkbox(&mut grid, i.tr("Show global grid")).changed() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.board_layers("Global grid", |_| {
-                        Ok(vec![seized_core::command::Change::set(
-                            board,
-                            bl::GLOBAL_GRID_KEY,
-                            Value::Bool(grid),
-                        )])
-                    })
-                }));
-            }
-            for (key, label, suffix) in [
-                (bl::ROTATION_STEP_KEY, "Local rotation grid: segment", " °"),
-                (bl::GAP_DISTANCE_KEY, "Local gap grid: distance", " mm"),
-                (bl::GAP_SEGMENTS_KEY, "Local gap grid: segmentation", ""),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.label(i.tr(label));
-                    let mut v = bl::environment(o, key);
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut v)
-                                .range(0.0..=10_000.0)
-                                .suffix(suffix),
-                        )
-                        .changed()
-                    {
-                        let value = if key == bl::GAP_SEGMENTS_KEY {
-                            Value::Int(v.round().max(1.0) as i64)
-                        } else {
-                            Value::Dec(v)
-                        };
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.board_layers("Environment", |_| {
-                                Ok(vec![seized_core::command::Change::set(board, key, value)])
-                            })
-                        }));
-                    }
-                });
-            }
-        });
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tree(
-    ui: &mut egui::Ui,
-    state: &AppState,
-    i: &crate::i18n::I18n,
-    board: ObjectId,
-    groups: &[Group],
-    collapsed: &mut BTreeSet<String>,
-    selected: &indexmap::IndexSet<ObjectId>,
-    asks: &mut Vec<Ask>,
-) {
-    let Ok(doc) = state.project_doc() else { return };
-    for g in groups {
-        let shut = collapsed.contains(g.label);
-        let head = format!(
-            "{} {} ({})",
-            if shut { "+" } else { "-" },
-            i.tr(g.label),
-            g.rows.len()
-        );
-        if ui.selectable_label(false, head).clicked() {
-            if shut {
-                collapsed.remove(g.label);
-            } else {
-                collapsed.insert(g.label.to_string());
-            }
-        }
-        if shut {
-            continue;
-        }
-        for r in &g.rows {
-            let elements = r.elements.clone();
-            let hidden = hb::all(doc, &elements, hd::HIDDEN_KEY);
-            let resp = ui.horizontal(|ui| {
-                ui.add_space(14.0);
-                let label = if r.label.is_empty() {
-                    i.tr(g.label).to_string()
-                } else {
-                    r.label.clone()
-                };
-                let mut text = egui::RichText::new(label);
-                if hidden {
-                    text = text.color(ui.visuals().weak_text_color());
-                }
-                let sel = elements.iter().any(|e| selected.contains(e));
-                let clicked = ui.selectable_label(sel, text).clicked();
-                if clicked {
-                    let es = elements.clone();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.select_board_elements(board, &es)
-                    }));
-                }
-                // The quick actions: shown always when on, else under the mouse.
-                let hovered = ui.rect_contains_pointer(ui.max_rect());
-                for (key, on, off) in [
-                    (hd::HIDDEN_KEY, "Show", "Hide"),
-                    (hd::UNSELECTABLE_KEY, "Selectable", "Not selectable"),
-                    (hd::HIGHLIGHTED_KEY, "Remove highlight", "Highlight"),
-                ] {
-                    let active = hb::all(doc, &elements, key);
-                    if (active || hovered)
-                        && ui
-                            .small_button(i.tr(if active { on } else { off }))
-                            .clicked()
-                    {
-                        let es = elements.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_board_state(&es, key, !active)
-                        }));
-                    }
-                }
-            });
-            resp.response.context_menu(|ui| {
-                let menu = |ui: &mut egui::Ui, label: &str| ui.button(i.tr(label)).clicked();
-                let es = elements.clone();
-                if menu(ui, "Zoom to") {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.zoom_to_board_elements(board, &es)
-                    }));
-                    ui.close();
-                }
-                for (label, key, on) in [
-                    ("Show", hd::HIDDEN_KEY, false),
-                    ("Hide", hd::HIDDEN_KEY, true),
-                    ("Highlight permanently", hd::HIGHLIGHTED_KEY, true),
-                    ("Remove permanent highlight", hd::HIGHLIGHTED_KEY, false),
-                ] {
-                    if menu(ui, label) {
-                        let es = elements.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_board_state(&es, key, on)
-                        }));
-                        ui.close();
-                    }
-                }
-                if menu(ui, "Hide all but selected") {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_hide_all_but_selected(board)
-                    }));
-                    ui.close();
-                }
-                if menu(ui, "Show all") {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_clear_state(board, hd::HIDDEN_KEY)
-                    }));
-                    ui.close();
-                }
-                if menu(ui, "Remove all permanent highlights") {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_clear_state(board, hd::HIGHLIGHTED_KEY)
-                    }));
-                    ui.close();
-                }
-                if menu(ui, "Expand all") {
-                    collapsed.clear();
-                    ui.close();
-                }
-                if menu(ui, "Collapse all") {
-                    collapsed.extend(groups.iter().map(|g| g.label.to_string()));
-                    ui.close();
-                }
-                if let Some(src) = r.source.filter(|s| *s != board)
-                    && menu(ui, "Go to source")
-                {
-                    asks.push(Box::new(move |s: &mut AppState| s.board_go_to_source(src)));
-                    ui.close();
-                }
-            });
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seized_core::harness_part_extras as px;
 
     #[test]
     fn the_tree_hides_selects_zooms_and_goes_to_source() {
@@ -1345,6 +728,54 @@ mod tests {
         s.board_go_to_source(source).unwrap();
         assert_eq!(s.selection3d, vec![source]);
         assert!(s.open_harness_document_id().is_some());
+    }
+
+    #[test]
+    fn a_view_comes_back_with_its_highlights_and_h_hides() {
+        // HDOC-037 AC: save a view with highlights, clear them, restore the view.
+        use seized_core::harness_board_looks as looks;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let page = s.board_page(board).unwrap();
+        let bundle = |s: &AppState| {
+            let doc = s.project_doc().unwrap();
+            seized_core::graphics::elements(doc, page)
+                .into_iter()
+                .find(|e| e.text(dc::ROLE_KEY) == "bundle")
+                .map(|e| e.id)
+                .unwrap()
+        };
+        let line = bundle(&s);
+        s.define_harness_highlight_color("Power", "#ff0000")
+            .unwrap();
+        s.highlight_board(&[line], Some("Power")).unwrap();
+        s.save_board_view(board, "Supply").unwrap();
+        s.board_clear_state(board, hd::HIGHLIGHTED_KEY).unwrap();
+        s.update_nailboard(board).unwrap();
+        let doc = s.project_doc().unwrap();
+        assert!(looks::highlighted(doc, page, &s.settings).is_empty());
+        let view = looks::views(doc, board)[0].id;
+        s.zoom_request = None;
+        s.go_to_board_view(board, view).unwrap();
+        assert!(s.zoom_request.is_some());
+        let doc = s.project_doc().unwrap();
+        assert!(looks::highlighted(doc, page, &s.settings).contains_key(&bundle(&s)));
+        // Free properties entered here stay through Update; the grid switch is the board's.
+        let free = crate::free_ui::new_row("Station", px::FreeType::Text);
+        let line = bundle(&s);
+        s.set_board_free(&[line], std::slice::from_ref(&free))
+            .unwrap();
+        s.update_nailboard(board).unwrap();
+        let doc = s.project_doc().unwrap();
+        let kept = doc.get(bundle(&s)).unwrap().text(hpj::FREE_KEY);
+        assert_eq!(px::free_list(kept), [free]);
+        assert_eq!(s.board_grid(page), Some(false));
+        s.show_board_grid(page, true).unwrap();
+        assert_eq!(s.board_grid(page), Some(true));
+        let line = bundle(&s);
+        s.select_board_elements(board, &[line]).unwrap();
+        s.hide_selected_on_board(page).unwrap();
+        assert!(hd::hidden(s.project_doc().unwrap().get(line).unwrap()));
     }
 
     #[test]
@@ -1387,51 +818,6 @@ mod tests {
             panic!("not a line");
         };
         assert!((a.x - 10.0).abs() < 1e-9 && b.x.abs() < 1e-9, "{a:?} {b:?}");
-    }
-
-    #[test]
-    fn a_fan_point_is_added_and_its_span_sets_its_spacing() {
-        // T10.64 AC: changing the wire span recomputes the spacing; the fan is redrawn.
-        let tmp = tempfile::tempdir().unwrap();
-        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
-        let page = s.board_page(board).unwrap();
-        let doc = s.project_doc().unwrap();
-        let cp = *bb::positions_on_page(doc, page).keys().next().unwrap();
-        s.board_bound(board, "Add fan point", |d, page| {
-            bb::add_fan(d, board, page, cp, 3, 10.0)
-        })
-        .unwrap();
-        let f = bb::fans(s.project_doc().unwrap(), board)[0].id;
-        s.set_fan(board, f, |o| bb::set_span(o, 30.0)).unwrap();
-        let doc = s.project_doc().unwrap();
-        assert_eq!(bb::fan_values(doc.get(f).unwrap()), (3, 30.0, 15.0));
-        let key = f.0.to_string();
-        let lines = seized_core::graphics::elements(doc, page)
-            .into_iter()
-            .filter(|e| e.text(nb::OF_KEY) == key)
-            .count();
-        assert_eq!(lines, 3);
-    }
-
-    #[test]
-    fn moving_the_harness_redraws_the_board_at_once() {
-        // T10.65: a segment edit is stored and the board derived again in the same command.
-        let tmp = tempfile::tempdir().unwrap();
-        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
-        let page = s.board_page(board).unwrap();
-        let before = bb::positions_on_page(s.project_doc().unwrap(), page);
-        let (cp, at) = before.iter().next().map(|(k, v)| (*k, *v)).unwrap();
-        s.board_segments(board, "Move harness", |_, n| {
-            Ok(bs::move_part(n, cp, [0.0, 40.0]))
-        })
-        .unwrap();
-        let after = bb::positions_on_page(s.project_doc().unwrap(), page);
-        assert!(after[&cp].approx_eq(seized_geom::Point::new(at.x, at.y + 40.0)));
-        let doc = s.project_doc().unwrap();
-        assert!(
-            !nb::outdated(doc, doc.get(board).unwrap()),
-            "the board's own edits"
-        );
     }
 
     #[test]

@@ -74,6 +74,8 @@ pub enum FileKind {
     Table,
     /// A CSV file.
     Csv,
+    /// A nailboard's or cable drawing's template (HDOC-009).
+    HarnessTemplate,
     /// A window, symbol or page macro (MAC-001, ADR-0086).
     Macro,
     /// A dictionary (TRN-001, ADR-0091).
@@ -155,6 +157,7 @@ impl FileKind {
             FileKind::SystemLog => ("System message log", &["db"]),
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
             FileKind::Csv => ("CSV", &["csv"]),
+            FileKind::HarnessTemplate => ("Drawing template", &["json"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
             FileKind::Imx => ("IMX", &["imx"]),
             FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),

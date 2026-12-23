@@ -161,6 +161,8 @@ pub enum Tool {
     /// GRAFCET elements and branches, one per click (GED-089): a click below an element
     /// hangs the new one under it; Tab steps through the variants.
     PlaceGrafcet(crate::sequence_ui::GrafcetPlace),
+    /// A command of a harness drawing (T14.24).
+    Harness(crate::harness_board_tools::BoardTool),
     /// The signs of a functional diagram's process, one per click (GED-089); Tab steps
     /// through the variants.
     PlaceSign {
@@ -572,6 +574,7 @@ impl Tool {
             Tool::PlaceNetPoint => "Net definition point",
             Tool::PlaceFunctional { .. } => "Place functional",
             Tool::PlaceGrafcet(place) => place.label(),
+            Tool::Harness(t) => t.label(),
             Tool::PlaceSign { sign, .. } => seized_core::format::Choice::name(*sign),
             Tool::PlacePipingPoint { .. } => "Piping definition point",
             Tool::EditPipingRoute { .. } => "Edit piping route",
@@ -681,6 +684,7 @@ impl Tool {
                 "Click the top left of a table row to place the function's property texts"
             }
             Tool::PlaceGrafcet(place) => place.prompt(),
+            Tool::Harness(t) => t.prompt(),
             Tool::PlaceSign { .. } => "Click where the sign goes; Tab: next variant",
             Tool::PlacePipingPoint { .. } => "Click a line of the piping",
             Tool::EditPipingRoute { .. } => "Click a line to take it out of the piping, or back in",
@@ -741,6 +745,9 @@ impl Tool {
     /// Whether the command picks elements rather than points: its clicks are not snapped
     /// (a snap would land on the boundary between the sections it chooses from).
     pub fn picks_elements(&self) -> bool {
+        if let Tool::Harness(t) = self {
+            return t.picks();
+        }
         matches!(
             self,
             Tool::DockText { .. }
@@ -798,6 +805,7 @@ impl Tool {
             Tool::Mirror { first } => *first,
             Tool::Curve(c) => c.reference(),
             Tool::InsertCorner { at, .. } => Some(*at),
+            Tool::Harness(t) => t.reference(),
             Tool::Idle
             | Tool::Scale
             | Tool::Place { .. }
@@ -874,6 +882,7 @@ impl Tool {
                 !from.is_empty()
             }
             Tool::PlaceGrafcet(_) => false,
+            Tool::Harness(t) => t.in_progress(),
             Tool::ConnectionObjectLine { points, .. } => !points.is_empty(),
             Tool::PlaceDiagonal { first, .. } => first.is_some(),
             Tool::SelectArea { first } | Tool::ZoomWindow { first } => first.is_some(),
@@ -970,6 +979,7 @@ impl Tool {
                 queue: queue.clone(),
             },
             Tool::CutOff => Tool::CutOff,
+            Tool::Harness(t) => Tool::Harness(t.fresh()),
             Tool::PlaceConnectionSymbol { choice, .. } => Tool::PlaceConnectionSymbol {
                 choice: *choice,
                 ctrl_travel: 0.0,
@@ -1502,6 +1512,7 @@ impl Tool {
             | Tool::PartialPath { .. }
             | Tool::TopologyFunction { .. }
             | Tool::CutOff
+            | Tool::Harness(_)
             | Tool::ChangeLength { .. }
             | Tool::Round { .. }
             | Tool::Dimension(_) => return Outcome::Step,
@@ -1688,6 +1699,9 @@ impl AppState {
         if self.tools.active == Tool::CutOff {
             self.tools.on_page(page);
             return self.cut_off(page, p, tol);
+        }
+        if let Some(done) = self.board_pick(page, p, tol) {
+            return done;
         }
         if let Some(done) = self.connection_symbol_pick(page, p, tol) {
             return done;

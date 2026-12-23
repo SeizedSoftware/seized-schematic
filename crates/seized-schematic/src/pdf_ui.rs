@@ -195,21 +195,6 @@ pub fn default_schemes() -> SchemeSet {
     SchemeSet::new(SCHEME_GROUP, PdfScheme::default().to_values())
 }
 
-/// Paper formats (PAGE-052): name and size in mm, portrait.
-pub const FORMATS: [(&str, f64, f64); 11] = [
-    ("A0", 841.0, 1189.0),
-    ("A1", 594.0, 841.0),
-    ("A2", 420.0, 594.0),
-    ("A3", 297.0, 420.0),
-    ("A4", 210.0, 297.0),
-    ("A5", 148.0, 210.0),
-    ("ANSI A", 216.0, 279.0),
-    ("ANSI B", 279.0, 432.0),
-    ("ANSI C", 432.0, 559.0),
-    ("ANSI D", 559.0, 864.0),
-    ("ANSI E", 864.0, 1118.0),
-];
-
 /// What device pages add to a PDF (ADR-0102).
 #[derive(Default)]
 pub struct DeviceOutput {
@@ -665,7 +650,7 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
     if d.fit {
         ui.horizontal(|ui| {
             let l = ui.label(i.tr("Paper format"));
-            let current = FORMATS
+            let current = seized_core::paper::FORMATS
                 .iter()
                 .find(|(_, w, h)| (*w, *h) == d.paper || (*h, *w) == d.paper)
                 .map_or_else(
@@ -675,7 +660,7 @@ pub fn pdf_dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
             egui::ComboBox::from_id_salt("pdf_paper")
                 .selected_text(current)
                 .show_ui(ui, |ui| {
-                    for (n, w, h) in FORMATS {
+                    for (n, w, h) in seized_core::paper::FORMATS {
                         if ui
                             .selectable_label(false, format!("{n} ({w} x {h} mm)"))
                             .clicked()

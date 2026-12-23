@@ -5239,6 +5239,10 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     r.register(
         def("view.grid", "Grid", "Show or hide the grid", None),
         |s: &mut AppState, _| {
+            // HDOC-010: a harness drawing keeps its own switch.
+            if let Some((page, on)) = s.selected_page.and_then(|p| Some((p, s.board_grid(p)?))) {
+                return s.show_board_grid(page, !on).map_err(ActionError::Failed);
+            }
             s.canvas.show_grid = !s.canvas.show_grid;
             Ok(())
         },

@@ -2861,8 +2861,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_hub_ui::window(&mut self.state, &ctx);
         crate::harness_group_ui::keys(&mut self.state, &ctx);
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
-        crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
-        crate::harness_board_ui::window(&mut self.state, &ctx);
+        crate::harness_board_ui::windows(&mut self.state, &ctx);
         crate::harness_display_ui::window(&mut self.state, &ctx);
         crate::harness_table_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);

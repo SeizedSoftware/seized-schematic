@@ -140,6 +140,8 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         }
         return;
     };
+    // HDOC-010: a harness drawing has a grid switch of its own, and snaps while it is on.
+    let board_grid = state.board_grid(id);
     let show_grid = state.canvas.show_grid;
     let current = state.selected_page == Some(id);
     let mut view = if current {
@@ -149,6 +151,10 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         v.show_grid = show_grid;
         v
     };
+    view.own_grid = board_grid.is_some();
+    if let Some(on) = board_grid {
+        view.show_grid = on;
+    }
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
     // TRM-022: placing a terminal tells which strip it joins; GED-074: placing parts, the
@@ -239,7 +245,9 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 }
                 Some(c) if state.tools.active.is_running() => {
                     let cursor = state.constrain(geom(c));
-                    let construct = state.construct_preview(id, cursor);
+                    let construct = state
+                        .board_preview(id, cursor, view.tolerance_mm())
+                        .or_else(|| state.construct_preview(id, cursor));
                     construct
                         .or_else(|| state.construction_preview(cursor))
                         .unwrap_or_else(|| {
@@ -325,6 +333,8 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             selected,
             agent_marked,
             unit_of: &unit_of,
+            along: &|e| state.drawn_along(id, e),
+            pointed: &state.board_tree.pointed,
             window: view.window_from.zip(view.cursor_mm),
             base: facts
                 .coords
@@ -380,7 +390,7 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         let (sx, sy) = crate::grid::Increment::from_settings(&state.settings).step_mm(
             facts.coords.grid_mm,
             !facts.coords.system.is_logical(),
-            view.snap_grid,
+            view.snaps(),
         );
         let step = egui::vec2(sx as f32, sy as f32);
         // The editing frame first: Enter and Esc in it are its own (GED-070).
@@ -470,6 +480,14 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             egui::StrokeKind::Inside,
         );
     }
+    if let Some(on) = board_grid {
+        let now = std::mem::replace(&mut view.show_grid, show_grid);
+        if now != on
+            && let Err(e) = state.show_board_grid(id, now)
+        {
+            state.report_error(e);
+        }
+    }
     if current {
         state.canvas = view;
         if let Some((text, ctrl)) = entry
@@ -529,6 +547,16 @@ fn editor_input(
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     state.shift_held = ui.input(|i| i.modifiers.shift);
+    // HDOC-037: H hides what is selected on a harness drawing.
+    if current
+        && !running
+        && view.has_keys
+        && state.board_grid(page).is_some()
+        && !ui.ctx().memory(|m| m.focused().is_some())
+        && ui.input(|i| i.modifiers.is_none() && i.key_pressed(egui::Key::H))
+    {
+        result = state.hide_selected_on_board(page);
+    }
     if response.clicked() {
         view.has_keys = true;
         match view.cursor_mm {

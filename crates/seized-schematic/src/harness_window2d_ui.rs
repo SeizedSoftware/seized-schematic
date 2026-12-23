@@ -1074,6 +1074,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 selected: &w.selection,
                 agent_marked: &[],
                 unit_of: &|id| id,
+                along: &|_| Default::default(),
+                pointed: &[],
                 window: None,
                 base: None,
                 background: seized_core::color::Background::from_key(

@@ -241,16 +241,6 @@ pub fn place(doc: &Document, board: &Object, r: Raster) -> Result<Vec<Change>, S
     Ok(out)
 }
 
-/// The elements the raster `id` is drawn by on `page`.
-fn drawn(doc: &Document, page: ObjectId, id: ObjectId) -> Vec<Change> {
-    let key = id.0.to_string();
-    crate::graphics::elements(doc, page)
-        .into_iter()
-        .filter(|e| e.text(nb::OF_KEY) == key)
-        .map(|e| Change::Remove(e.id))
-        .collect()
-}
-
 /// `board`'s raster changed to `r` and drawn again.
 pub fn change(doc: &Document, board: &Object, r: Raster) -> Result<Vec<Change>, String> {
     r.check()?;
@@ -258,10 +248,31 @@ pub fn change(doc: &Document, board: &Object, r: Raster) -> Result<Vec<Change>, 
     let id = of_board(doc, board.id)
         .ok_or("The drawing has no raster")?
         .id;
-    let mut out = drawn(doc, page, id);
+    let mut out = crate::harness_board::remove_own(doc, page, id);
+    // Its elements go; it stays.
+    out.pop();
     out.push(Change::set(id, SPEC_KEY, r.stored()));
     out.extend(draw(page, id, &r));
     Ok(out)
+}
+
+/// The raster of `board` moved or scaled by `t` (HDOC-034, HDOC-042); it stays level.
+pub fn transform(
+    doc: &Document,
+    board: &Object,
+    t: &seized_geom::Transform,
+) -> Result<Vec<Change>, String> {
+    let o = of_board(doc, board.id).ok_or("The drawing has no raster")?;
+    if t.turns() {
+        return Err("The raster stays level".into());
+    }
+    let mut r = Raster::of(o);
+    let at = t.apply(pt(r.at.0, r.at.1));
+    let k = t.scale_factor();
+    r.at = (at.x, at.y);
+    r.size = (r.size.0 * k, r.size.1 * k);
+    r.text.size *= k;
+    change(doc, board, r)
 }
 
 /// `board` without its raster.
@@ -270,9 +281,7 @@ pub fn remove(doc: &Document, board: &Object) -> Result<Vec<Change>, String> {
     let id = of_board(doc, board.id)
         .ok_or("The drawing has no raster")?
         .id;
-    let mut out = drawn(doc, page, id);
-    out.push(Change::Remove(id));
-    Ok(out)
+    Ok(crate::harness_board::remove_own(doc, page, id))
 }
 
 /// The raster `id`'s drawing on `page`, tagged as derived from it.

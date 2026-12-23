@@ -749,7 +749,10 @@ pub fn export<R: Resources>(
     let places: Vec<(Placement, Affine)> = pages
         .iter()
         .map(|page| {
-            let place = placement(page.frame.size_mm, page.frame.scale, o.size, o.margins);
+            let place = match &page.sheet {
+                Some(s) => s.place,
+                None => placement(page.frame.size_mm, page.frame.scale, o.size, o.margins),
+            };
             // Page mm, y up, onto PDF points, y down from the top.
             let (kx, ky) = (place.scale.0 * PT, place.scale.1 * PT);
             let (paper, offset) = (place.paper, place.offset);
@@ -798,6 +801,31 @@ pub fn export<R: Resources>(
             draw_page(&mut s, page, &fonts, &o.draw, &mut links);
             surface.pop();
             if clip.is_some() {
+                surface.pop();
+            }
+            if let Some(sheet) = page.sheet.as_ref().filter(|s| !s.notes.is_empty()) {
+                // Paper mm, y up.
+                let paper_mm = Affine([PT, 0.0, 0.0, -PT, 0.0, paper.1 * PT]);
+                surface.push_transform(&krilla_transform(paper_mm));
+                let mut s = PdfSurface {
+                    surface: &mut surface,
+                    res,
+                    colors: o.colors,
+                    builtin: &builtin,
+                    images: &mut images,
+                };
+                for n in &sheet.notes {
+                    s.text(&TextRun {
+                        text: &n.text,
+                        top_left: n.at,
+                        angle: 0.0,
+                        em: n.em,
+                        font: None,
+                        color: [0, 0, 0, 255],
+                        italic: false,
+                        underline: false,
+                    });
+                }
                 surface.pop();
             }
             surface.finish();
@@ -1233,6 +1261,7 @@ mod tests {
                 } else {
                     Vec::new()
                 },
+                sheet: None,
             })
             .collect();
         let options = Options {
@@ -1534,6 +1563,7 @@ mod tests {
                 document: None,
                 id: seized_core::object::ObjectId::new(),
                 jumps: Vec::new(),
+                sheet: None,
             };
             let mut s = Counting::default();
             draw_page(

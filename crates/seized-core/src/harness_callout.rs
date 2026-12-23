@@ -12,7 +12,7 @@ use crate::object::ObjectId;
 use crate::value::Value;
 
 /// How a callout looks.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Style {
     pub color: i64,
     pub line_type: i64,

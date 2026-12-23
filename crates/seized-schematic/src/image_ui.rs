@@ -284,6 +284,9 @@ impl AppState {
                 format!("{d}\n{about}")
             });
         }
+        if let Some(t) = self.source_tooltip(id) {
+            return Some(t);
+        }
         if o.class != seized_core::props::class::IMAGE {
             return None;
         }

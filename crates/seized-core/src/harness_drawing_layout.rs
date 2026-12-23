@@ -14,6 +14,7 @@ use crate::harness_library::ItemType;
 use crate::harness_nailboard::Source;
 use crate::harness_paths::{self as hpa, End, EndSide};
 use crate::harness_routing as hr;
+use crate::harness_spot::Spot;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -66,8 +67,8 @@ pub struct Graph {
     pub nodes: Vec<Vec3>,
     pub segments: Vec<Segment>,
     pub pins: Vec<Pin>,
-    /// Control points: the node, and the control point, user point or part on the path.
-    pub points: Vec<(usize, ObjectId)>,
+    /// The points of the paths, each with its node.
+    pub points: Vec<(usize, Spot)>,
     /// Ties, labels, clips and special components on the paths, with their node.
     pub marks: Vec<(ObjectId, usize)>,
     /// Per placement with wires: its longest wire's end node, and the node that wire comes
@@ -82,7 +83,7 @@ pub struct Layout {
     pub nodes: Vec<[f64; 2]>,
     pub segments: Vec<Segment>,
     pub pins: Vec<Pin>,
-    pub points: Vec<(usize, ObjectId)>,
+    pub points: Vec<(usize, Spot)>,
     pub marks: Vec<(ObjectId, usize)>,
     pub symbols: Vec<(ObjectId, usize, usize)>,
     /// The shrunk stretches (HDOC-046): their two nodes, the shrink, and the length drawn.
@@ -92,6 +93,8 @@ pub struct Layout {
     /// Rounded bends (HDOC-012, HDOC-031): the node, its radius, and how much of each side
     /// the arc takes.
     pub bends: BTreeMap<usize, (f64, f64)>,
+    /// How much larger the part each node is in is drawn (HDOC-042); empty: 1.
+    pub scale: Vec<f64>,
     /// A cable drawing's units.
     pub units: Vec<Unit>,
 }
@@ -113,9 +116,35 @@ impl Layout {
         pt(self.nodes[node][0], self.nodes[node][1])
     }
 
-    /// The node of control point, user point or part `id`.
-    pub fn node_of(&self, id: ObjectId) -> Option<usize> {
-        self.points.iter().find(|(_, c)| *c == id).map(|(n, _)| *n)
+    /// How much larger the part of `node` is drawn.
+    pub fn scale_at(&self, node: usize) -> f64 {
+        self.scale.get(node).copied().unwrap_or(1.0)
+    }
+
+    /// The node of point `s`.
+    pub fn node_of(&self, s: impl Into<Spot>) -> Option<usize> {
+        let s = s.into().on_path();
+        self.points.iter().find(|(_, c)| *c == s).map(|(n, _)| *n)
+    }
+
+    /// What is at `node`, a control point or part before the end of a path.
+    pub fn spots(&self, node: usize) -> Vec<Spot> {
+        let mut out: Vec<Spot> = self
+            .points
+            .iter()
+            .filter(|(n, _)| *n == node)
+            .map(|(_, s)| *s)
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// Where every point is on the sheet.
+    pub fn positions(&self) -> BTreeMap<Spot, Point> {
+        self.points
+            .iter()
+            .map(|(n, s)| (*s, self.point(*n)))
+            .collect()
     }
 
     /// Where segment `s` runs, a bend's part of it cut off: its points, the straight run
@@ -397,7 +426,12 @@ pub fn graph(
         for (k, c) in hpa::control_points(doc, o.id).iter().enumerate() {
             // Point k + 1 of the path is control point k: the start is point 0.
             if let Some(n) = ids.get(k + 1) {
-                g.points.push((*n, c.id));
+                g.points.push((*n, Spot::At(c.id)));
+            }
+        }
+        for (k, side) in [(0, EndSide::A), (last, EndSide::B)] {
+            if let Some(n) = ids.get(k) {
+                g.points.push((*n, Spot::End(o.id, side)));
             }
         }
         for (index, len) in spans(doc, o).into_iter().enumerate() {
@@ -430,7 +464,7 @@ pub fn graph(
                     at = (n, c.at);
                     n
                 };
-                g.points.push((n, c.id));
+                g.points.push((n, Spot::At(c.id)));
                 if c.mark {
                     g.marks.push((c.id, n));
                 }
@@ -521,7 +555,9 @@ pub fn graph(
     for o in organizers.iter().filter(|o| !hr::routed(o).is_empty()) {
         let pts = hpa::points(doc, o);
         for (k, p) in [pts.first(), pts.last()].into_iter().flatten().enumerate() {
-            lead(&mut g, p.at, o, k);
+            let (n, _) = lead(&mut g, p.at, o, k);
+            let side = [EndSide::A, EndSide::B][k];
+            g.points.push((n, Spot::End(o.id, side)));
         }
     }
     // Per placement: its longest wire's end node, where that wire comes from, its length.
@@ -605,6 +641,10 @@ pub fn graph(
                 let from = from.or_else(|| ends.iter().map(|x| x.0).find(|x| x != n));
                 longest.insert(pl, (*n, from, len));
             }
+            let end = Spot::End(w.id, *side);
+            if !g.points.contains(&(*n, end)) {
+                g.points.push((*n, end));
+            }
             g.pins.push(Pin {
                 node: *n,
                 wire: w.id,
@@ -635,11 +675,14 @@ pub fn graph(
         .collect();
     // Special components on a control point of a path (HWS-008).
     for o in members.iter().filter(|o| o.class == hd::PLACEMENT_CLASS) {
-        if let Some(n) = crate::harness_path_parts::on_point(o)
-            .and_then(|cp| g.points.iter().find(|(_, c)| *c == cp).map(|(n, _)| *n))
-        {
+        if let Some(n) = crate::harness_path_parts::on_point(o).and_then(|cp| {
+            g.points
+                .iter()
+                .find(|(_, c)| *c == Spot::At(cp))
+                .map(|(n, _)| *n)
+        }) {
             g.marks.push((o.id, n));
-            g.points.push((n, o.id));
+            g.points.push((n, Spot::At(o.id)));
         }
     }
     g

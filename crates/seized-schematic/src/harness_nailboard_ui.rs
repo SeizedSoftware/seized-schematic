@@ -155,6 +155,25 @@ impl AppState {
                 Some(seized_core::harness_board_template::from_file(&text)?)
             }
         };
+        let label = match kind {
+            DocKind::CableDrawing => "Create cable drawing",
+            _ => "Create nailboard",
+        };
+        let id = self.one_step(label, |s| s.make_nailboard(w, &sources, template))?;
+        if w.open_after {
+            self.open_nailboard(id)?;
+        }
+        Ok(id)
+    }
+
+    /// The document of wizard `w` with its page and drawing.
+    fn make_nailboard(
+        &mut self,
+        w: &NewNailboard,
+        sources: &[Source],
+        template: Option<seized_core::harness_board_template::Template>,
+    ) -> Result<ObjectId, String> {
+        let kind = w.kind;
         let id = self.add_harness_document(w.parent, kind, &w.name, false)?;
         let doc = &self.session().ok_or("No project is open")?.doc;
         let root = doc
@@ -191,7 +210,7 @@ impl AppState {
             Value::Text(page.0.to_string()),
         ));
         let o = doc.get(id).ok_or("The drawing is gone")?;
-        changes.push(nb::set_sources(doc, o, &sources)?);
+        changes.push(nb::set_sources(doc, o, sources)?);
         if kind == DocKind::Nailboard {
             changes.push(seized_core::harness_options::select(
                 doc,
@@ -200,17 +219,10 @@ impl AppState {
             )?);
         }
         changes.push(seized_core::harness_display::apply(doc, id, &w.display)?);
-        let label = match kind {
-            DocKind::CableDrawing => "Create cable drawing",
-            _ => "Create nailboard",
-        };
-        self.harness_project_commit(label, changes)?;
+        self.harness_project_commit("Drawing source", changes)?;
         self.update_nailboard(id)?;
         if let Some(t) = template {
             self.fill_from_template(id, &t)?;
-        }
-        if w.open_after {
-            self.open_nailboard(id)?;
         }
         Ok(id)
     }
@@ -230,6 +242,10 @@ impl AppState {
 
     /// Update (ADR-0158): the page content derived again from the sources.
     pub fn update_nailboard(&mut self, id: ObjectId) -> Result<(), String> {
+        self.one_step("Update nailboard", |s| s.derive_nailboard(id))
+    }
+
+    fn derive_nailboard(&mut self, id: ObjectId) -> Result<(), String> {
         // HDOC-027: the notes files read again, so their tables show what they say now.
         let doc = &self.session().ok_or("No project is open")?.doc;
         if let Some(page) = doc
@@ -251,11 +267,9 @@ impl AppState {
     /// Add and Remove (HDOC-003): the nailboard's sources become `want`, and the drawing is
     /// updated at once.
     pub fn set_nailboard_sources(&mut self, id: ObjectId, want: &[Source]) -> Result<(), String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let o = doc.get(id).ok_or("No such nailboard")?;
-        let c = nb::set_sources(doc, o, want)?;
-        self.harness_project_commit("Drawing source", vec![c])?;
-        self.update_nailboard(id)
+        self.board_step(id, "Drawing source", |doc, o| {
+            nb::set_sources(doc, o, want).map(|c| vec![c])
+        })
     }
 
     /// Sets the bending radius of control point `cp` on nailboard `id` (HDOC-031).
@@ -265,10 +279,9 @@ impl AppState {
         cp: ObjectId,
         r: f64,
     ) -> Result<(), String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let o = doc.get(id).ok_or("No such nailboard")?;
-        let c = nb::set_radius(doc, o, cp, r)?;
-        self.harness_project_commit("Bending radius", vec![c])
+        self.board_step(id, "Bending radius", |doc, o| {
+            nb::set_radius(doc, o, cp, r).map(|c| vec![c])
+        })
     }
 }
 
@@ -312,6 +325,14 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
                 ui.horizontal(|ui| {
                     let l = ui.label(i.tr("Template"));
                     ui.text_edit_singleline(&mut w.template).labelled_by(l.id);
+                    if ui.button(i.tr("Browse…")).clicked()
+                        && let Some(f) = state.picker.open_file(
+                            &state.projects_dir,
+                            crate::picker::FileKind::HarnessTemplate,
+                        )
+                    {
+                        w.template = f.display().to_string();
+                    }
                 });
             }
             Step::Sources => {
@@ -406,6 +427,38 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
+/// What the Drawing source panel keeps between frames.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SourcesView {
+    pub selected: BTreeSet<Source>,
+    /// The harnesses ticked in the open selection of Add.
+    pub adding: Option<BTreeSet<Source>>,
+    /// The question being asked.
+    pub asking: Option<SourcesQuestion>,
+    /// The panel is closed; the drawing's window opens it again.
+    pub closed: bool,
+}
+
+/// Remove and Update ask first (HDOC-003, HDOC-050).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourcesQuestion {
+    Remove,
+    Update,
+}
+
+/// What a source is called: its harness and the document holding it.
+fn source_name(doc: &Document, s: &Source) -> (String, String) {
+    let name = |id: ObjectId, key: &str| {
+        doc.get(id)
+            .map(|o| o.text(key).to_string())
+            .unwrap_or_default()
+    };
+    (
+        name(s.harness, seized_core::harness_doc::NAME_KEY),
+        name(s.document, hpj::NAME_KEY),
+    )
+}
+
 /// The Drawing source panel of the open nailboard (HDOC-003).
 pub fn sources_panel(state: &mut AppState, ctx: &egui::Context) {
     let Some(id) = state.harness_nailboard else {
@@ -417,45 +470,12 @@ pub fn sources_panel(state: &mut AppState, ctx: &egui::Context) {
         state.harness_nailboard = None;
         return;
     };
+    if state.board_sources.closed {
+        return;
+    }
     let i = state.i18n.clone();
-    let fmt = state.display_format();
-    let have = nb::sources(o);
-    let offered = nb::offered(doc, o);
-    let out_of_date = nb::outdated(doc, o);
-    let updated = o
-        .get(nb::UPDATED_KEY)
-        .map(|v| v.display(&fmt))
-        .unwrap_or_default();
-    let name = |id: ObjectId, key: &str| {
-        doc.get(id)
-            .map(|o| o.text(key).to_string())
-            .unwrap_or_default()
-    };
-    // HDOC-031: the bundle control points of the sources, with their radii.
-    let own = nb::radii(o);
-    let points: Vec<(ObjectId, String, f64, Option<f64>)> = have
-        .iter()
-        .flat_map(|src| seized_core::harness_groups::members(doc, src.document, src.harness))
-        .filter_map(|m| doc.get(m))
-        .filter(|p| p.text(seized_core::harness_doc::PATH_KIND_KEY) == "bundle")
-        .flat_map(|b| {
-            seized_core::harness_paths::control_points(doc, b.id)
-                .into_iter()
-                .enumerate()
-                .map(|(k, c)| {
-                    (
-                        c.id,
-                        format!("{} {}", b.text(seized_core::harness_doc::NAME_KEY), k + 1),
-                        nb::original_radius(doc, c.id),
-                        own.get(&c.id).copied(),
-                    )
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let mut radius: Option<(ObjectId, f64)> = None;
-    let mut want: Option<Vec<Source>> = None;
-    let mut update = false;
+    let mut v = state.board_sources.clone();
+    let mut asks: Vec<crate::harness_library_ui::Ask> = Vec::new();
     let mut open = true;
     egui::Window::new(format!(
         "{} – {}",
@@ -465,110 +485,287 @@ pub fn sources_panel(state: &mut AppState, ctx: &egui::Context) {
     .id(egui::Id::unique("harness_nailboard_sources"))
     .open(&mut open)
     .show(ctx, |ui| {
-        egui::Grid::new("nailboard_sources")
+        sources_table(ui, state, doc, o, &mut v);
+        sources_commands(ui, doc, o, &i, &mut v, &mut asks);
+        if !nb::is_cable_drawing(o) {
+            radii(ui, doc, o, &i, &mut asks);
+        }
+    });
+    v.closed = !open;
+    state.board_sources = v;
+    for a in asks {
+        if let Err(e) = a(state) {
+            state.report_error(e);
+        }
+    }
+}
+
+/// The sources and how the drawing stands to each: a cable unit that is not valid in
+/// italics, one changed since the last Update in red.
+fn sources_table(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    doc: &Document,
+    o: &seized_core::object::Object,
+    v: &mut SourcesView,
+) {
+    let i = &state.i18n;
+    let fmt = state.display_format();
+    let shown = |o: Option<&seized_core::object::Object>, key: &str| {
+        o.and_then(|o| o.get(key))
+            .map(|v| v.display(&fmt))
+            .unwrap_or_default()
+    };
+    let have = nb::sources(o);
+    v.selected.retain(|s| have.contains(s));
+    let updated = shown(Some(o), nb::UPDATED_KEY);
+    let configuration = o
+        .text(seized_core::harness_options::SELECTED_KEY)
+        .to_string();
+    let display = seized_core::harness_display::active(doc, o).name;
+    egui::Grid::new("nailboard_sources")
+        .striped(true)
+        .show(ui, |ui| {
+            for h in [
+                "Name",
+                "Source",
+                "Last update",
+                "Status",
+                "Last drawing update",
+                "Electrical configuration",
+                "Display configuration",
+            ] {
+                ui.strong(i.tr(h));
+            }
+            ui.end_row();
+            for src in &have {
+                let (name, from) = source_name(doc, src);
+                let problems = seized_core::harness_cable_drawing::problems(doc, src);
+                let old = nb::source_outdated(doc, o, src);
+                let red = ui.visuals().error_fg_color;
+                let look = |t: &str| {
+                    let mut t = egui::RichText::new(t);
+                    if !problems.is_empty() {
+                        t = t.italics();
+                    }
+                    if old {
+                        t = t.color(red);
+                    }
+                    t
+                };
+                let mut r = ui.selectable_label(v.selected.contains(src), look(&name));
+                if !problems.is_empty() {
+                    r = r.on_hover_text(format!(
+                        "{}: {}",
+                        i.tr("The cable unit is not valid"),
+                        problems.join("; ")
+                    ));
+                }
+                if r.clicked() {
+                    choose(ui, &have, src, &mut v.selected);
+                }
+                ui.label(look(&from));
+                ui.label(look(&shown(doc.get(src.document), hpj::MODIFIED_KEY)));
+                ui.label(look(i.tr(if old { "Out of date" } else { "Up to date" })));
+                ui.label(look(&updated));
+                ui.label(look(if configuration.is_empty() {
+                    i.tr(seized_core::harness_options::NOT_SPECIFIED)
+                } else {
+                    &configuration
+                }));
+                ui.label(look(&display));
+                ui.end_row();
+            }
+        });
+}
+
+/// A click on row `src`: it alone, with Ctrl it added or taken off, with Shift all up to it.
+fn choose(ui: &egui::Ui, have: &[Source], src: &Source, selected: &mut BTreeSet<Source>) {
+    let (ctrl, shift) = ui.input(|k| (k.modifiers.command, k.modifiers.shift));
+    let at = |s: &Source| have.iter().position(|x| x == s).unwrap_or(0);
+    let first = have.iter().find(|s| selected.contains(s)).map(at);
+    if let Some(from) = first.filter(|_| shift) {
+        let to = at(src);
+        selected.extend(&have[from.min(to)..=from.max(to)]);
+    } else if ctrl {
+        if !selected.remove(src) {
+            selected.insert(*src);
+        }
+    } else {
+        *selected = BTreeSet::from([*src]);
+    }
+}
+
+/// Add, Remove and Update.
+fn sources_commands(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    o: &seized_core::object::Object,
+    i: &I18n,
+    v: &mut SourcesView,
+    asks: &mut Vec<crate::harness_library_ui::Ask>,
+) {
+    let id = o.id;
+    let have = nb::sources(o);
+    let offered = nb::offered(doc, o);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!offered.is_empty(), egui::Button::new(i.tr("Add…")))
+            .clicked()
+        {
+            v.adding = Some(BTreeSet::new());
+        }
+        if ui
+            .add_enabled(!v.selected.is_empty(), egui::Button::new(i.tr("Remove")))
+            .clicked()
+        {
+            v.asking = Some(SourcesQuestion::Remove);
+        }
+        if ui
+            .add_enabled(nb::outdated(doc, o), egui::Button::new(i.tr("Update")))
+            .clicked()
+        {
+            v.asking = Some(SourcesQuestion::Update);
+        }
+    });
+    if let Some(q) = v.asking {
+        ui.horizontal(|ui| {
+            ui.label(i.tr(match q {
+                SourcesQuestion::Remove => "Remove the selected sources from the drawing?",
+                SourcesQuestion::Update => "Update the drawing from its source?",
+            }));
+            if ui.button(i.tr("Yes")).clicked() {
+                v.asking = None;
+                match q {
+                    SourcesQuestion::Update => {
+                        asks.push(Box::new(move |s: &mut AppState| s.update_nailboard(id)));
+                    }
+                    SourcesQuestion::Remove => {
+                        let want: Vec<Source> = have
+                            .iter()
+                            .copied()
+                            .filter(|s| !v.selected.contains(s))
+                            .collect();
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            s.set_nailboard_sources(id, &want)
+                        }));
+                    }
+                }
+            }
+            if ui.button(i.tr("No")).clicked() {
+                v.asking = None;
+            }
+        });
+    }
+    let Some(mut chosen) = v.adding.take() else {
+        return;
+    };
+    ui.separator();
+    for src in &offered {
+        let (name, from) = source_name(doc, src);
+        let mut on = chosen.contains(src);
+        if ui.checkbox(&mut on, format!("{name} ({from})")).changed() && !chosen.remove(src) {
+            chosen.insert(*src);
+        }
+    }
+    let (mut done, mut add) = (false, false);
+    ui.horizontal(|ui| {
+        add = ui
+            .add_enabled(!chosen.is_empty(), egui::Button::new(i.tr("OK")))
+            .clicked();
+        done = add || ui.button(i.tr("Cancel")).clicked();
+    });
+    if add {
+        let mut want = have;
+        want.extend(&chosen);
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_nailboard_sources(id, &want)
+        }));
+    }
+    if !done {
+        v.adding = Some(chosen);
+    }
+}
+
+/// HDOC-031: the bundle control points of the sources, with their radii.
+fn radii(
+    ui: &mut egui::Ui,
+    doc: &Document,
+    o: &seized_core::object::Object,
+    i: &I18n,
+    asks: &mut Vec<crate::harness_library_ui::Ask>,
+) {
+    let id = o.id;
+    let own = nb::radii(o);
+    let points: Vec<(ObjectId, String)> = nb::sources(o)
+        .iter()
+        .flat_map(|src| seized_core::harness_groups::members(doc, src.document, src.harness))
+        .filter_map(|m| doc.get(m))
+        .filter(|p| p.text(seized_core::harness_doc::PATH_KIND_KEY) == "bundle")
+        .flat_map(|b| seized_core::harness_paths::control_points(doc, b.id))
+        .map(|c| {
+            (
+                c.id,
+                seized_core::harness_board_bound::point_label(doc, c.id.into()),
+            )
+        })
+        .collect();
+    if points.is_empty() {
+        return;
+    }
+    egui::CollapsingHeader::new(i.tr("Bending radii")).show(ui, |ui| {
+        egui::Grid::new("nailboard_radii")
             .striped(true)
             .show(ui, |ui| {
-                for h in ["Name", "Source", "Status", "Last drawing update", ""] {
+                for h in ["Point", "Original bending radius", "Bending radius"] {
                     ui.strong(i.tr(h));
                 }
                 ui.end_row();
-                for src in &have {
-                    ui.label(name(src.harness, seized_core::harness_doc::NAME_KEY));
-                    ui.label(name(src.document, hpj::NAME_KEY));
-                    if out_of_date {
-                        ui.colored_label(ui.visuals().error_fg_color, i.tr("Out of date"));
-                    } else {
-                        ui.label(i.tr("Up to date"));
-                    }
-                    ui.label(&updated);
-                    if ui.small_button(i.tr("Remove")).clicked() {
-                        want = Some(have.iter().copied().filter(|x| x != src).collect());
+                for (cp, label) in points {
+                    let l = ui.label(label);
+                    let original = nb::original_radius(doc, cp);
+                    ui.label(format!("{original:.1} mm"));
+                    let now = own.get(&cp).copied().unwrap_or(original);
+                    let mut text = format!("{now:.1}");
+                    // Taken when the field is left: the drawing is derived again by it.
+                    let left =
+                        crate::widgets::kept(ui, ("nailboard_radius", cp), &mut text, |ui, t| {
+                            ui.add(egui::TextEdit::singleline(t).desired_width(70.0))
+                                .labelled_by(l.id)
+                        });
+                    if left {
+                        asks.push(Box::new(move |s: &mut AppState| {
+                            let r = text.trim().trim_end_matches("mm").trim().replace(',', ".");
+                            let r = r.parse().map_err(|_| format!("{text} is no radius"))?;
+                            s.set_nailboard_radius(id, cp, r)
+                        }));
                     }
                     ui.end_row();
                 }
             });
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("nailboard_add")
-                .selected_text(i.tr("Add"))
-                .show_ui(ui, |ui| {
-                    for src in &offered {
-                        let label = format!(
-                            "{} ({})",
-                            name(src.harness, seized_core::harness_doc::NAME_KEY),
-                            name(src.document, hpj::NAME_KEY)
-                        );
-                        if ui.selectable_label(false, label).clicked() {
-                            let mut v = have.clone();
-                            v.push(*src);
-                            want = Some(v);
-                        }
-                    }
-                });
-            // HDOC-050: Update asks first; it replaces the derived drawing.
-            let confirm = egui::Id::unique(("harness_nailboard_confirm", id));
-            let asking = ui.data(|d| d.get_temp::<bool>(confirm)).unwrap_or(false);
-            if asking {
-                ui.label(i.tr("Update the drawing from its source?"));
-                if ui.button(i.tr("Yes")).clicked() {
-                    update = true;
-                    ui.data_mut(|d| d.remove::<bool>(confirm));
-                }
-                if ui.button(i.tr("No")).clicked() {
-                    ui.data_mut(|d| d.remove::<bool>(confirm));
-                }
-            } else if ui
-                .add_enabled(out_of_date, egui::Button::new(i.tr("Update")))
-                .clicked()
-            {
-                ui.data_mut(|d| d.insert_temp(confirm, true));
-            }
-        });
-        if !points.is_empty() {
-            egui::CollapsingHeader::new(i.tr("Bending radii")).show(ui, |ui| {
-                egui::Grid::new("nailboard_radii")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for h in ["Point", "Original bending radius", "Bending radius"] {
-                            ui.strong(i.tr(h));
-                        }
-                        ui.end_row();
-                        for (cp, label, original, mine) in &points {
-                            ui.label(label);
-                            ui.label(format!("{original:.1} mm"));
-                            let mut v = mine.unwrap_or(*original);
-                            if ui
-                                .add(
-                                    egui::DragValue::new(&mut v)
-                                        .range(0.0..=10_000.0)
-                                        .suffix(" mm"),
-                                )
-                                .changed()
-                            {
-                                radius = Some((*cp, v));
-                            }
-                            ui.end_row();
-                        }
-                    });
-            });
-        }
     });
-    let r = match (want, update, radius) {
-        (Some(v), _, _) => state.set_nailboard_sources(id, &v),
-        (None, true, _) => state.update_nailboard(id),
-        (None, false, Some((cp, v))) => state.set_nailboard_radius(id, cp, v),
-        _ => Ok(()),
-    };
-    if let Err(e) = r {
-        state.report_error(e);
-    }
-    if !open {
-        state.harness_nailboard = None;
-    }
 }
 
 /// Registers the nailboard actions.
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     use seized_core::action::{ActionDef, ActionError};
+    r.register(
+        ActionDef::new(
+            "harness.drawing_window",
+            "Nailboard window",
+            "Show the window of the open nailboard or cable drawing again",
+        ),
+        |s: &mut AppState, _| {
+            let page = s
+                .selected_page
+                .ok_or_else(|| ActionError::Failed("No page is open".into()))?;
+            let drawing = s.project_doc().ok().and_then(|d| nb::of_page(d, page));
+            s.harness_nailboard = Some(drawing.ok_or_else(|| {
+                ActionError::Failed("The page is no nailboard or cable drawing".into())
+            })?);
+            Ok(())
+        },
+    );
     r.register(
         ActionDef::new(
             "harness.nailboard_create",
@@ -736,7 +933,11 @@ pub(crate) mod tests {
         let o = doc.get(cd).unwrap();
         assert!(nb::is_cable_drawing(o));
         assert_eq!(nb::sources(o).len(), 1);
-        assert!(!nb::outdated(doc, o));
+        // The unit holds no wire: it is not valid, so Update leaves it out and it stays out of
+        // date (HDOC-003, HDOC-050).
+        let of = nb::sources(o)[0];
+        assert!(!seized_core::harness_cable_drawing::problems(doc, &of).is_empty());
+        assert!(nb::source_outdated(doc, o, &of));
         // Open in the project structure shows its page, as it does a nailboard's.
         s.harness_nailboard = None;
         use seized_core::harness_project::{Command, Node};
