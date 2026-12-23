@@ -31,9 +31,11 @@ pub enum Page {
 /// The library editor window with its dialogs.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     crate::harness_library_ui::dialog(state, ctx);
-    let Some(mut w) = state.harness_window.take() else {
+    let shown_3d = state.open_window3d_part().is_some();
+    let Some(mut w) = state.harness_window.take_if(|w| !(w.behind && shown_3d)) else {
         return;
     };
+    w.behind = false;
     w.locked = state.harness_locked_parts();
     if let Ok(doc) = state.library_doc() {
         w.open.retain(|id| doc.get(*id).is_some());
@@ -59,7 +61,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .default_size([1080.0, 640.0])
         .show(ctx, |ui| contents(state, ui, &i, &mut w, &mut ask));
     view::dialogs(state, ctx, &i, &mut w, &mut ask);
-    crate::harness_chooser_ui::window(state, ctx, &i, &mut w, &mut ask);
+    crate::harness_chooser_ui::window(state, ctx, &i, &mut w.chooser, &mut ask);
     // The window is back in its place before the request runs: requests open parts, show
     // results and close their own dialogs in it.
     state.harness_window = open.then_some(w);

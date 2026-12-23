@@ -40,7 +40,6 @@ pub struct Panel {
     /// The Alt+click list: the objects at the spot and where to show it (HPRJ-080).
     pub pick_list: Option<(Vec<ObjectId>, egui::Pos2)>,
     /// The 3D model file to export to or import from (HPRJ-041, HPRJ-042).
-    pub model_file: String,
     /// The material editor for a placement's own material (HPRJ-075).
     pub styles: crate::style_ui::StylePanel,
     /// The document's Properties section (HPRJ-017).
@@ -433,14 +432,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 }
                 plugin_run = crate::plugins::items_menu(ui, &i, &plugin_items);
             });
-            crate::harness_exchange_ui::document_exchange(
-                state,
-                ui,
-                &i,
-                document,
-                &mut p.model_file,
-                &mut asks,
-            );
+            crate::harness_exchange_ui::document_exchange(state, ui, &i, document, &mut asks);
             crate::harness_options_ui::document_panel(state, ui, &i, document, &mut asks);
             crate::harness_cutting_ui::section(state, ui, &i, document, &mut p.cutting, &mut asks);
             crate::harness_manipulate_ui::section(
@@ -968,6 +960,7 @@ mod tests {
             dir: v3(0.0, 0.0, -1.0),
             ctrl,
             alt,
+            shift: false,
             screen: egui::pos2(0.0, 0.0),
         });
         s.take_harness_click();

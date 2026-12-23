@@ -316,33 +316,46 @@ impl<T: Copy + PartialEq> Picker<T> {
     /// The items in the frame between screen points `a` and `b` (pixels from the view's
     /// centre): those wholly in it, or with `touching` those it touches.
     pub fn framed(&self, camera: &Camera, a: (f64, f64), b: (f64, f64), touching: bool) -> Vec<T> {
-        let (x0, x1) = (a.0.min(b.0), a.0.max(b.0));
-        let (y0, y1) = (a.1.min(b.1), a.1.max(b.1));
         self.bodies
             .iter()
             .filter(|body| {
-                let inside = |p: Vec3| {
-                    let (x, y) = camera.to_screen(p);
-                    (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
-                };
-                let Some(corners) = body.corners() else {
-                    return false;
-                };
-                if corners.iter().all(|c| inside(*c)) {
-                    return true;
-                }
-                touching && {
-                    let m = &body.model;
-                    let on_screen =
-                        |i: u32| camera.to_screen(body.at.apply(m.positions[i as usize]));
-                    m.triangles
-                        .iter()
-                        .any(|t| triangle_meets(t.map(on_screen), (x0, y0), (x1, y1)))
-                }
+                let m = &body.model;
+                body.corners().is_some_and(|corners| {
+                    in_frame(&corners, camera, a, b)
+                        || touching
+                            && frame_touches(
+                                m.triangles
+                                    .iter()
+                                    .map(|t| t.map(|i| body.at.apply(m.positions[i as usize]))),
+                                camera,
+                                a,
+                                b,
+                            )
+                })
             })
             .map(|b| b.id)
             .collect()
     }
+}
+
+/// Whether all of `points` are in the frame between screen points `a` and `b`.
+pub fn in_frame(points: &[Vec3], camera: &Camera, a: (f64, f64), b: (f64, f64)) -> bool {
+    !points.is_empty()
+        && points.iter().all(|p| {
+            let (x, y) = camera.to_screen(*p);
+            (a.0.min(b.0)..=a.0.max(b.0)).contains(&x) && (a.1.min(b.1)..=a.1.max(b.1)).contains(&y)
+        })
+}
+
+/// Whether one of `triangles` meets the frame between screen points `a` and `b`.
+pub fn frame_touches(
+    mut triangles: impl Iterator<Item = [Vec3; 3]>,
+    camera: &Camera,
+    a: (f64, f64),
+    b: (f64, f64),
+) -> bool {
+    let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+    triangles.any(|t| triangle_meets(t.map(|p| camera.to_screen(p)), lo, hi))
 }
 
 /// The snap points of an edge: the ends and the middle of an open one, the centre of a round

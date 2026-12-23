@@ -570,7 +570,7 @@ pub fn generate_ui(
                 if ui.button("…").clicked() {
                     d.choosing = Some(DefinitionsDialog {
                         choosing: true,
-                        selected: lib.definitions.iter().position(|x| x.key == d.definition),
+                        selected: Some(d.definition.clone()),
                         ..Default::default()
                     });
                 }
@@ -612,7 +612,7 @@ pub fn generate_ui(
             .collapsible(false)
             .resizable(false)
             .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| match dialog_ui(ui, i, &mut c) {
+            .show(ui.ctx(), |ui| match dialog_ui(state, ui, i, &mut c) {
                 Answer::Open => {}
                 Answer::Closed => keep = false,
                 Answer::Chosen(key) => {

@@ -326,6 +326,11 @@ pub fn store_variant(
         p.props.insert_raw(PAGE_DATA_KEY, 0, Value::Bool(true));
         changes.push(Change::Insert(p));
     }
+    changes.extend(crate::own_definitions::companions(
+        doc,
+        &elements,
+        Some(file),
+    ));
     let ids: std::collections::HashSet<ObjectId> = elements.iter().map(|o| o.id).collect();
     for mut o in elements {
         // Top-level elements below the variant; deeper objects keep their parents.
