@@ -66,15 +66,26 @@ A legend numbers the parts on a panel and lists them. **Generate window legends*
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface.
 
 The preview shows where a click places. It turns red where items would collide, and the program refuses such a place.
 
 * Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
 * Ctrl and two clicks give the point half way between them.
-* A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone.
+* A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
 * {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle.
 * You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+
+**Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
+
+<a id="views-3d"></a>
+### Save a view of a cabinet
+
+1. Open {cmd:data.layout_spaces_navigator} and unfold **Layout space views**.
+2. Turn the 3D view as you want it, hide what is in the way, and click **Add current view** at one of the ten places.
+3. Type a name for it.
+
+**Use view** brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each place can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
 ### Change a 3D layout

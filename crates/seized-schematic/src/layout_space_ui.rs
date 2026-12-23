@@ -5,6 +5,7 @@ use seized_core::action::ActionRegistry;
 use seized_core::layout_space;
 use seized_core::object::ObjectId;
 
+use crate::filter_ui::NavList;
 use crate::state::AppState;
 
 impl AppState {
@@ -68,6 +69,30 @@ impl AppState {
     }
 }
 
+/// Configure representation (P3D-003): what item names show, here, in the 3D view and in its
+/// lists alike.
+fn representation_menu(state: &mut AppState, ui: &mut eframe::egui::Ui, i: &crate::i18n::I18n) {
+    use seized_core::view3d_settings::REPRESENTATION_SETTING;
+    ui.menu_button(i.tr("Configure representation"), |ui| {
+        let text = state.settings.text(REPRESENTATION_SETTING).to_string();
+        let shown: Vec<&str> = text.split(',').map(str::trim).collect();
+        for (key, label) in seized_core::devices3d::REPRESENTATION {
+            let mut on = shown.contains(&key);
+            if ui.checkbox(&mut on, i.tr(label)).changed() {
+                let keys: Vec<&str> = seized_core::devices3d::REPRESENTATION
+                    .iter()
+                    .map(|(k, _)| *k)
+                    .filter(|k| if *k == key { on } else { shown.contains(k) })
+                    .collect();
+                state.keep_setting_3d(
+                    REPRESENTATION_SETTING,
+                    seized_core::value::Value::Text(keys.join(",")),
+                );
+            }
+        }
+    });
+}
+
 enum Ask {
     New,
     Open(ObjectId),
@@ -114,10 +139,7 @@ enum Ask {
     Copy(ObjectId),
     Cut(ObjectId),
     Paste,
-    SaveView(i64),
-    UseView(i64),
-    DeleteView(i64),
-    ViewFlag(i64, &'static str, bool),
+    View(crate::harness_library_ui::Ask),
     /// T8.14.
     SaveMacro,
     /// Only this mounting surface shown (P3D-012).
@@ -140,6 +162,13 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         ui.label(i.tr("No project is open."));
         return;
     }
+    crate::filter_ui::nav_selector(state, ui, NavList::LayoutSpaces);
+    ui.horizontal(|ui| {
+        for (list, label) in [(false, "Tree"), (true, "List")] {
+            ui.selectable_value(&mut state.layout_copy_ui.list, list, i.tr(label));
+        }
+        representation_menu(state, ui, &i);
+    });
     // Edited inside the tree while the session is borrowed; put back afterwards.
     let mut lui = std::mem::take(&mut state.logic_ui);
     let mut state_supports = state.place_ui.supports;
@@ -259,48 +288,12 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         });
     }
     // P3D-010: the open layout space's ten view tiles.
+    let mut views = Vec::new();
     if let Some(space) = open {
-        egui::CollapsingHeader::new(i.tr("Layout space views")).show(ui, |ui| {
-            use seized_core::saved_views3d as sv;
-            for n in 1..=sv::TILES {
-                let view = sv::on_tile(&s.doc, space, n);
-                ui.horizontal(|ui| {
-                    let name = view.map_or_else(
-                        || format!("{n}: {}", i.tr("empty")),
-                        |v| format!("{n}: {}", v.text(sv::NAME_KEY)),
-                    );
-                    ui.label(name);
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("Add current view")))
-                        .clicked()
-                    {
-                        ask = Some(Ask::SaveView(n));
-                    }
-                    let Some(v) = view else { return };
-                    if ui.button(i.tr("Use view")).clicked() {
-                        ask = Some(Ask::UseView(n));
-                    }
-                    for (key, label, on) in [
-                        (sv::USE_ANGLE_KEY, "Viewing angle", sv::uses_angle(v)),
-                        (sv::USE_VISIBILITY_KEY, "Visibility", sv::uses_visibility(v)),
-                    ] {
-                        let mut x = on;
-                        if ui
-                            .add_enabled(edit, egui::Checkbox::new(&mut x, i.tr(label)))
-                            .changed()
-                        {
-                            ask = Some(Ask::ViewFlag(n, key, x));
-                        }
-                    }
-                    if ui
-                        .add_enabled(edit, egui::Button::new(i.tr("Delete view")))
-                        .clicked()
-                    {
-                        ask = Some(Ask::DeleteView(n));
-                    }
-                });
-            }
-        });
+        crate::layout_copy_ui::views_section(state, ui, &i, space, &mut views);
+    }
+    if let Some(a) = views.pop() {
+        ask = Some(Ask::View(a));
     }
     ui.separator();
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -332,6 +325,22 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 {
                     ask = Some(Ask::Delete(o.id));
                     ui.close();
+                }
+                // P3D-004.
+                if open == Some(o.id) {
+                    ui.menu_button(i.tr("Show"), |ui| {
+                        for id in [
+                            "view3d.show_all",
+                            "view3d.only_mounting_panels",
+                            "view3d.only_doors",
+                        ] {
+                            let label = state.actions.get(id).map_or("", |d| d.label);
+                            if ui.button(i.tr(label)).clicked() {
+                                ask = Some(Ask::Run(id));
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 // P3D-007.
                 if ui.button(i.tr("Copy")).clicked() {
@@ -388,19 +397,34 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 }
             });
             // Its items (P3D-048), indented by how deep they are mounted.
-            let items = seized_core::placement3d::items_in(&s.doc, o.id);
+            let mut items = seized_core::placement3d::items_in(&s.doc, o.id);
+            if state.nav_filtered(NavList::LayoutSpaces) {
+                let mut kept = std::collections::HashSet::new();
+                for item in items
+                    .iter()
+                    .filter(|x| state.nav_passes(NavList::LayoutSpaces, x))
+                {
+                    kept.insert(item.id);
+                    // The tree keeps what the item is mounted on, down from the layout space.
+                    let mut at = item.parent.filter(|_| !cui.list);
+                    while let Some(p) = at.filter(|p| *p != o.id && kept.insert(*p)) {
+                        at = s.doc.get(p).and_then(|x| x.parent);
+                    }
+                }
+                items.retain(|x| kept.contains(&x.id));
+            }
+            if cui.list {
+                items.sort_by_cached_key(|x| state.item_name_3d(x.id));
+            }
             for item in items {
                 let mut depth = 0;
-                let mut at = item.parent;
+                let mut at = item.parent.filter(|_| !cui.list);
                 while let Some(p) = at.filter(|p| *p != o.id) {
                     depth += 1;
                     at = s.doc.get(p).and_then(|x| x.parent);
                 }
-                // P3D-003: the designation after the nearest grouping sign.
-                let name = seized_core::devices3d::label(&s.doc, item);
-                let name = if name.is_empty() {
-                    i.tr("(unnamed)").to_string()
-                } else if seized_core::devices3d::hidden(&s.doc, item) {
+                let name = state.item_name_3d(item.id);
+                let name = if seized_core::devices3d::hidden(&s.doc, item) {
                     format!("{name} ({})", i.tr("hidden"))
                 } else {
                     name
@@ -421,6 +445,11 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                     ask = Some(Ask::Select(item.id, false));
                 }
                 crate::widgets::form_context_menu(&r, |ui| {
+                    if cui.list && ui.button(i.tr("Select in tree")).clicked() {
+                        cui.list = false;
+                        ask = Some(Ask::Select(item.id, false));
+                        ui.close();
+                    }
                     ui.menu_button(i.tr("Edit"), |ui| {
                         for id in crate::tools3d_ui::EDIT {
                             let label = state.actions.get(id).map_or("", |d| d.label);
@@ -595,6 +624,9 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                         }
                     });
                 }
+                if cui.list {
+                    continue;
+                }
                 // Its device logic (P3D-033).
                 for el in seized_core::logic3d::of_item(&s.doc, item.id) {
                     let Some(kind) = seized_core::logic3d::kind(el) else {
@@ -752,7 +784,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::RenumberLegend) => state.renumber_legend(10, 10),
         Some(Ask::SaveMacro) => state.start_tool3d(crate::tools3d_ui::Command::SaveMacro),
         Some(Ask::Activate(surface)) => {
-            state.view3d.active_surface = Some(surface);
+            state.activate_surface(surface);
             Ok(())
         }
         Some(Ask::Attach(id)) => match state.selection3d.first().copied() {
@@ -767,12 +799,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         Some(Ask::Copy(id)) => state.copy_layout_space(id),
         Some(Ask::Cut(id)) => state.cut_layout_space(id),
         Some(Ask::Paste) => state.paste_layout_space().map(|_| ()),
-        Some(Ask::SaveView(n)) => state.save_layout_view(n),
-        Some(Ask::UseView(n)) => state.use_layout_view(n),
-        Some(Ask::DeleteView(n)) => state.delete_layout_view(n),
-        Some(Ask::ViewFlag(n, key, on)) => {
-            state.set_layout_view(n, key, seized_core::value::Value::Bool(on))
-        }
+        Some(Ask::View(a)) => a(state),
         Some(Ask::ToggleClearances) => {
             state.view3d.clearances = !state.view3d.clearances;
             Ok(())

@@ -5887,6 +5887,18 @@ NW isometric: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.only_doors`
+
+Only doors: Show only the doors with what is mounted on them
+
+Channels: menus, command line, scripts.
+
+## `view3d.only_mounting_panels`
+
+Only mounting panels: Show only the mounting panels with what is mounted on them
+
+Channels: menus, command line, scripts.
+
 ## `view3d.panel`
 
 Free mounting panel: Place a mounting panel without an enclosure in the layout space
@@ -5935,6 +5947,66 @@ Rotate by 90°: Turn the selected items, or the devices being placed, by a right
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
 
+## `view3d.saved_view_1`
+
+Use saved view 1: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_10`
+
+Use saved view 10: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_2`
+
+Use saved view 2: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_3`
+
+Use saved view 3: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_4`
+
+Use saved view 4: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_5`
+
+Use saved view 5: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_6`
+
+Use saved view 6: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_7`
+
+Use saved view 7: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_8`
+
+Use saved view 8: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
+## `view3d.saved_view_9`
+
+Use saved view 9: Use the saved view on this tile of the open layout space or harness document
+
+Channels: menus, command line, scripts.
+
 ## `view3d.se`
 
 SE isometric: Look at the 3D view from this viewpoint
@@ -5947,9 +6019,9 @@ Set as home view: Make the current viewpoint of the 3D view the home view
 
 Channels: menus, command line, scripts.
 
-## `view3d.show_all_surfaces`
+## `view3d.show_all`
 
-Show all: Show the whole layout space again after a mounting surface was activated
+Show all: Show the whole layout space again: no single surface or kind of item, and nothing hidden
 
 Channels: menus, command line, scripts.
 

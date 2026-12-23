@@ -9,6 +9,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 
+use crate::filter_ui::NavList;
 use crate::state::AppState;
 
 /// The 3D mounting layout navigator's inputs.
@@ -84,6 +85,24 @@ pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
 }
 
 impl AppState {
+    /// The devices functions `ids` belong to, each once, as [`devices`] lists them.
+    pub fn devices_of(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+        let Some(s) = self.session() else {
+            return Vec::new();
+        };
+        let c = self.completion();
+        let tags: std::collections::HashSet<String> = ids
+            .iter()
+            .filter_map(|id| s.doc.get(*id))
+            .map(|o| seized_core::function::Function(o).device_key(&c))
+            .collect();
+        devices(&s.doc, &c)
+            .into_iter()
+            .filter(|(_, tag, _)| tags.contains(tag))
+            .map(|(id, _, _)| id)
+            .collect()
+    }
+
     /// Place (P3D-006): devices `functions` onto mounting surface `surface` as `a` arranges
     /// them, the first one's handle at `at`, each a cuboid of its part's dimensions or of
     /// `fallback`, the Dimensions dialog's values (P3D-018).
@@ -159,6 +178,19 @@ impl AppState {
         let changes = d3::show_selection(doc, id);
         self.commit_3d("Show", changes)
     }
+
+    /// Show > All (P3D-004): the open layout space with nothing left out.
+    pub fn show_all_3d(&mut self) -> Result<(), String> {
+        let space = self.mouse_space().ok_or("Open a layout space")?;
+        self.view3d.active_surface = None;
+        self.view3d.only = None;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let changes = d3::show_selection(doc, space);
+        if changes.is_empty() || !self.can_edit() {
+            return Ok(());
+        }
+        self.commit_3d("Show", changes)
+    }
 }
 
 /// The 3D mounting layout navigator (P3D-006): the project's devices, placed ones marked;
@@ -170,12 +202,18 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
         ui.label(i.tr("Open a layout space in the layout space navigator"));
         return;
     }
+    crate::filter_ui::nav_selector(state, ui, NavList::MountingLayout);
     let c = state.completion();
     let edit = state.can_edit();
     let Some(s) = state.session() else {
         return;
     };
-    let list = devices(&s.doc, &c);
+    let mut list = devices(&s.doc, &c);
+    list.retain(|(id, _, _)| {
+        s.doc
+            .get(*id)
+            .is_some_and(|o| state.nav_passes(NavList::MountingLayout, o))
+    });
     let mut p = std::mem::take(&mut state.place_ui);
     p.chosen.retain(|id| list.iter().any(|(f, _, _)| f == id));
     let mut place = false;
@@ -200,11 +238,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             }
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(i.tr("Dimensions"));
-        ui.add(egui::DragValue::new(&mut p.dimensions.0).range(1.0..=5000.0));
-        ui.add(egui::DragValue::new(&mut p.dimensions.1).range(1.0..=5000.0));
-        ui.add(egui::DragValue::new(&mut p.dimensions.2).range(1.0..=5000.0));
+        for (label, v) in [
+            ("Width", &mut p.dimensions.0),
+            ("Height", &mut p.dimensions.1),
+            ("Depth", &mut p.dimensions.2),
+        ] {
+            let l = ui.label(i.tr(label));
+            ui.add(egui::DragValue::new(v).range(1.0..=5000.0))
+                .labelled_by(l.id);
+        }
     })
     .response
     .on_hover_text(i.tr("Width, height and depth of devices whose part has none"));
@@ -231,7 +275,17 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
                 } else {
                     tag.clone()
                 };
-                if ui.checkbox(&mut on, text).changed() {
+                let row = ui.checkbox(&mut on, text);
+                // P3D-006: dragged onto a surface of the 3D view, with the ticked ones when it
+                // is one of them.
+                let ids = if p.chosen.contains(id) {
+                    p.chosen.clone()
+                } else {
+                    vec![*id]
+                };
+                row.interact(egui::Sense::drag())
+                    .dnd_set_drag_payload(crate::device_nav::DraggedFunctions(ids));
+                if row.changed() {
                     if on {
                         p.chosen.push(*id);
                     } else {

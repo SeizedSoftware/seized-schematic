@@ -90,14 +90,44 @@ pub struct Viewport3d {
     pub dragged: Option<Dragged>,
     /// The scene's items as commands pick them, kept with the scene (ADR-0235).
     pub picker: Arc<Picker<ObjectId>>,
+    /// The scene point under the mouse, for the status bar (GED-003).
+    pub at: Option<Vec3>,
     /// What the running command draws over the scene.
     pub overlay: Vec<Mark3d>,
     /// The one mounting surface shown and placed on (P3D-012: Activate directly).
     pub active_surface: Option<ObjectId>,
+    /// Only the items of this kind shown (P3D-004), without hiding the others in the project.
+    pub only: Option<Only>,
+    /// The saved view waiting for an answer: its tile, and whether it is to be deleted rather
+    /// than replaced (P3D-010).
+    pub confirm_view: Option<(i64, bool)>,
     /// The camera's pixels per point of the screen.
     pixels_per_point: f64,
     /// The middle of the view on the screen.
     centre: egui::Pos2,
+}
+
+/// Show > Only … (P3D-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    MountingPanels,
+    Doors,
+}
+
+impl Only {
+    pub fn definition(self) -> &'static str {
+        match self {
+            Only::MountingPanels => seized_core::mechanics3d::MOUNTING_PANEL_DEFINITION,
+            Only::Doors => seized_core::mechanics3d::DOOR_DEFINITION,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Only::MountingPanels => "Only mounting panels",
+            Only::Doors => "Only doors",
+        }
+    }
 }
 
 /// Drawn over the scene, in its coordinates (ADR-0235): previews, highlights and snap points.
@@ -226,8 +256,11 @@ impl Default for Viewport3d {
             hover: None,
             dragged: None,
             picker: Default::default(),
+            at: None,
             overlay: Vec::new(),
             active_surface: None,
+            only: None,
+            confirm_view: None,
             pixels_per_point: 1.0,
             centre: egui::Pos2::ZERO,
         }
@@ -305,6 +338,28 @@ impl Viewport3d {
         }
     }
 
+    /// Looks straight at a face with normal `n`, the whole scene in view.
+    pub fn face(&mut self, n: Vec3, animate: bool) {
+        // Rounded, so that a face square to an axis gives that named viewpoint.
+        let degrees = |radians: f64| (radians.to_degrees() * 1e6).round() / 1e6;
+        let elevation = degrees(n.z.clamp(-1.0, 1.0).asin());
+        // Straight from above or below the X axis stays to the right.
+        let azimuth = if elevation.abs() > 89.9 {
+            Viewpoint::Top.view().azimuth
+        } else {
+            degrees(n.y.atan2(n.x))
+        };
+        self.go_to(
+            View {
+                azimuth,
+                elevation,
+                roll: 0.0,
+            },
+            animate,
+        );
+        self.fit_all();
+    }
+
     /// Shows layout space `id` (P3D-001): its axes, from the isometric default view; the
     /// camera is fitted anew.
     pub fn open(&mut self, id: ObjectId) {
@@ -356,6 +411,8 @@ impl Viewport3d {
         self.picker = Default::default();
         self.overlay.clear();
         self.active_surface = None;
+        self.only = None;
+        self.confirm_view = None;
         self.clicked = None;
         self.dragged = None;
     }
@@ -527,8 +584,11 @@ impl Viewport3d {
             self.clicked = Some(self.click_at(ui, rect, p));
         }
         let navigates = resp.dragged_by(egui::PointerButton::Middle) || self.animation.is_some();
+        // Something dragged here from a navigator keeps the hover to itself.
+        let dropping = resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx());
         self.hover = resp
             .hover_pos()
+            .or_else(|| ui.input(|i| i.pointer.latest_pos()).filter(|_| dropping))
             .filter(|_| !navigates)
             .map(|p| self.click_at(ui, rect, p));
         if self.dragged.is_some_and(|d| d.done) {
@@ -652,7 +712,13 @@ impl Viewport3d {
         if !self.fitted
             && let Some((lo, hi)) = self.scene.bounds
         {
+            // While the view turns: as it will be seen at the end.
+            let now = self.camera.view;
+            if let Some(a) = &self.animation {
+                self.camera.view = a.to;
+            }
             self.camera.fit(lo, hi, size);
+            self.camera.view = now;
             self.fitted = true;
         }
         if let Some((lo, hi)) = self.zoom_request.take() {
@@ -886,6 +952,9 @@ impl Viewport3d {
                     egui::Color32::from_rgb(200, 120, 0),
                     i.tr("Routing network outdated"),
                 );
+            }
+            if let Some(p) = self.at {
+                ui.monospace(format!("X {:.1}  Y {:.1}  Z {:.1}", p.x, p.y, p.z));
             }
             // Last, and cut off when the view is narrow.
             let angle = format!(

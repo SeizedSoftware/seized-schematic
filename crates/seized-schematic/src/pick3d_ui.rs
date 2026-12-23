@@ -470,8 +470,20 @@ impl AppState {
 
     /// Item `id` as the layout space navigator names it.
     pub(crate) fn item_name_3d(&self, id: ObjectId) -> String {
+        let shown = self
+            .settings
+            .text(seized_core::view3d_settings::REPRESENTATION_SETTING);
+        let shown: Vec<&str> = shown.split(',').map(str::trim).collect();
         self.session()
-            .and_then(|s| Some(seized_core::devices3d::label(&s.doc, s.doc.get(id)?)))
+            .and_then(|s| {
+                let o = s.doc.get(id)?;
+                Some(seized_core::devices3d::shown_label(
+                    &s.doc,
+                    o,
+                    &shown,
+                    &self.completion(),
+                ))
+            })
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| self.i18n.tr("(unnamed)").to_string())
     }

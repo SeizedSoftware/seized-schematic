@@ -382,3 +382,209 @@ fn placing_that_would_collide_is_refused_and_stays_in_hand() {
         PlacingMode::LeftToRight
     );
 }
+
+/// The layout space navigator's row called `label`.
+fn row(h: &Checked, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+#[test]
+fn the_navigator_lists_filters_and_names_items_as_configured() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
+    h.state_mut()
+        .run("data.layout_spaces_navigator", &mut ActionContext::new());
+    h.run_steps(6);
+    assert!(row(&h, "MP1 Mounting rail"));
+
+    // P3D-003 AC: the representation changes the names here and in the 3D view.
+    h.get_by_label("Configure representation").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::CheckBox, "Grouping sign")
+        .click();
+    h.run_steps(4);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(row(&h, "Mounting rail") && !row(&h, "MP1 Mounting rail"));
+    assert_eq!(h.state().state.item_name_3d(id), "Mounting rail");
+
+    // A filter keeps in the tree what the item is mounted on, in the list the item alone.
+    let filter = seized_core::filter::Filter {
+        rows: vec![seized_core::filter::Row::Criterion(
+            seized_core::filter::Criterion::new(
+                p3::NAME_KEY,
+                seized_core::filter::Operator::Equal,
+                "Mounting rail",
+            ),
+        )],
+    };
+    let list = crate::filter_ui::NavList::LayoutSpaces;
+    h.state_mut()
+        .state
+        .nav_filters
+        .get_mut(&list)
+        .unwrap()
+        .active = Some(("Rails".into(), filter));
+    h.run_steps(4);
+    assert!(row(&h, "Mounting rail") && row(&h, "Mounting panel"));
+    h.state_mut().state.layout_copy_ui.list = true;
+    h.run_steps(4);
+    assert!(row(&h, "Mounting rail") && !row(&h, "Mounting panel"));
+}
+
+#[test]
+fn only_the_doors_or_the_panels_are_shown_until_all_are() {
+    // P3D-004: the others stay in the project unhidden; Show all brings back hidden ones too.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
+    for (action, found) in [
+        // There is no door.
+        ("view3d.only_doors", None),
+        ("view3d.only_mounting_panels", Some(id)),
+    ] {
+        h.state_mut().run(action, &mut ActionContext::new());
+        h.run_steps(4);
+        click_on(&mut h, panel, (300.0, 400.0));
+        let selected = h.state().state.selection3d.first().copied();
+        assert_eq!(selected, found, "{action}");
+    }
+    h.state_mut().state.hide_3d(&[id]).unwrap();
+    h.state_mut()
+        .run("view3d.show_all", &mut ActionContext::new());
+    h.run_steps(4);
+    assert_eq!(h.state().state.view3d.only, None);
+    assert!(!seized_core::devices3d::hidden(
+        doc(&h),
+        doc(&h).get(id).unwrap()
+    ));
+}
+
+#[test]
+fn a_saved_view_is_renamed_and_replaced_or_deleted_only_after_asking() {
+    // P3D-010.
+    use seized_core::saved_views3d as sv;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _) = with_panel(tmp.path());
+    let space = h.state().state.view3d.layout_space.unwrap();
+    h.state_mut().state.save_layout_view(1).unwrap();
+    h.state_mut()
+        .run("data.layout_spaces_navigator", &mut ActionContext::new());
+    h.run_steps(6);
+    h.get_by_label("Layout space views").click();
+    h.run_steps(20);
+    let name =
+        |h: &Checked| sv::on_tile(doc(h), space, 1).map(|v| v.text(sv::NAME_KEY).to_string());
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("View 1"))
+        .click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    // Letter by letter, as typed.
+    for c in ["F", "r", "o", "n", "t"] {
+        h.input_mut().events.push(egui::Event::Text(c.into()));
+        h.run_steps(1);
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert_eq!(name(&h).as_deref(), Some("Front"));
+
+    h.get_by_label("Delete view").click();
+    h.run_steps(3);
+    assert!(name(&h).is_some(), "it asks first");
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    h.get_by_label("Delete view").click();
+    h.run_steps(3);
+    // The ribbon has a Delete too.
+    h.get_all_by_role_and_label(Role::Button, "Delete")
+        .last()
+        .unwrap()
+        .click();
+    h.run_steps(3);
+    assert_eq!(name(&h), None);
+}
+
+#[test]
+fn a_device_dragged_from_the_navigator_is_placed_where_it_is_dropped() {
+    // P3D-006.
+    use seized_core::object::Object;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let project = h.state_mut().state.project.as_mut().unwrap();
+    let mut f = Object::new(seized_core::function::CLASS);
+    f.parent = Some(project.root);
+    for (key, text) in [
+        (seized_core::identifier::Block::Device.key(), "K1"),
+        (
+            seized_core::function::DEFINITION_KEY,
+            seized_core::panel_layout::PLACEMENT,
+        ),
+    ] {
+        f.props.insert_raw(key, 0, Value::Text(text.into()));
+    }
+    project
+        .session
+        .commit_system("f", vec![seized_core::command::Change::Insert(f)])
+        .unwrap();
+    h.state_mut().run(
+        "data.mounting_layout_3d_navigator",
+        &mut ActionContext::new(),
+    );
+    h.run_steps(8);
+    look(&mut h, Viewpoint::Top);
+    let row = h
+        .get_by(|n| n.role() == Role::CheckBox && n.label().is_some_and(|l| l.ends_with("K1")))
+        .rect()
+        .center();
+    let on_panel = h
+        .state()
+        .state
+        .view3d
+        .on_screen(on(&h, panel, (200.0, 300.0)));
+    let before = count(&h);
+    // Let go beside the view: nothing.
+    drag(
+        &mut h,
+        row,
+        row + egui::vec2(0.0, 60.0),
+        egui::Modifiers::NONE,
+    );
+    assert_eq!(count(&h), before);
+    drag(&mut h, row, on_panel, egui::Modifiers::NONE);
+    assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
+    assert_eq!(h.state().state.tools3d.running, None);
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let id = p3::items_in(doc(&h), space).last().unwrap().id;
+    let at = place_of(&h, id);
+    assert!(
+        (at.0 - 200.0).abs() < 6.0 && (at.1 - 300.0).abs() < 6.0,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn an_activated_surface_is_seen_from_the_front_with_its_grid() {
+    // P3D-012, GED-018.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    let space = s.new_layout_space().unwrap();
+    s.place_enclosure(space, (800.0, 300.0, 1000.0), EnclosureType::Component)
+        .unwrap();
+    s.set_setting(vs::GRID_SIZE_SETTING, Value::Dec(50.0))
+        .unwrap();
+    h.run_steps(4);
+    let panel = surface(&h, "MP1");
+    h.state_mut().state.activate_surface(panel);
+    h.run_steps(60);
+    assert_eq!(h.state().state.view3d.camera.view, Viewpoint::Front.view());
+    let (w, high) = ar::size_of(doc(&h).get(panel).unwrap());
+    let lines = (w / 50.0) as usize + (high / 50.0) as usize + 2;
+    assert_eq!(h.state().state.view3d.overlay.len(), lines);
+    h.get_by_label("Show grid").click();
+    h.run_steps(4);
+    assert_eq!(h.state().state.view3d.overlay.len(), 0);
+}

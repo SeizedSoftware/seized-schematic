@@ -186,6 +186,64 @@ pub fn label(doc: &Document, o: &Object) -> String {
     }
 }
 
+/// What the names of items in the navigators and dialogs hold besides the designation
+/// (P3D-003, Configure representation), as (key, label).
+pub const REPRESENTATION: [(&str, &str); 5] = [
+    ("sign", "Grouping sign"),
+    ("description", "Item description"),
+    ("device_tag", "Device tag"),
+    ("part_number", "Part number"),
+    ("item_number", "Item number"),
+];
+
+/// The name of item `o` with what is ticked in `shown`, the keys of [`REPRESENTATION`]
+/// (P3D-003): the grouping sign before its designation, the others after it.
+pub fn shown_label(
+    doc: &Document,
+    o: &Object,
+    shown: &[&str],
+    c: &crate::device_tag::Completion,
+) -> String {
+    let on = |key: &str| shown.contains(&key);
+    let mut parts = vec![if on("sign") {
+        label(doc, o)
+    } else {
+        o.text(p3::NAME_KEY).to_string()
+    }];
+    if on("description") {
+        parts.push(o.text(crate::function::FUNCTION_TEXT_KEY).to_string());
+    }
+    if on("device_tag") {
+        parts.push(crate::function::Function(o).device_key(c));
+    }
+    if on("part_number") {
+        parts.extend(
+            crate::part_reference::references(doc, o.id)
+                .iter()
+                .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string()),
+        );
+    }
+    if on("item_number") {
+        parts.push(o.text(crate::collision3d::LEGEND_KEY).to_string());
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join(", ")
+}
+
+/// The items of layout space `space` with function definition `definition` and all that is
+/// mounted on them (P3D-004: Show > Only mounting panels, Only doors).
+pub fn with_definition(
+    doc: &Document,
+    space: ObjectId,
+    definition: &str,
+) -> std::collections::HashSet<ObjectId> {
+    p3::items_in(doc, space)
+        .into_iter()
+        .filter(|o| o.text(crate::function::DEFINITION_KEY) == definition)
+        .flat_map(|o| doc.subtree(o.id))
+        .collect()
+}
+
 /// Whether item `o` is hidden, itself or through an item it is mounted on (P3D-004).
 pub fn hidden(doc: &Document, o: &Object) -> bool {
     let mut at = Some(o);

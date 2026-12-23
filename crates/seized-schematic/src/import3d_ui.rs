@@ -248,6 +248,11 @@ impl AppState {
                 on.extend(surface.parent);
                 on
             });
+        // P3D-004: only the mounting panels or the doors.
+        let kind = self
+            .view3d
+            .only
+            .map(|k| seized_core::devices3d::with_definition(&s.doc, space, k.definition()));
         let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
             .into_iter()
             .filter(|o| !simplified.contains(&o.id))
@@ -257,7 +262,11 @@ impl AppState {
                     && m3_visible(o)
                     && !seized_core::devices3d::hidden(&s.doc, o)
             })
-            .filter(|o| only.as_ref().is_none_or(|on| on.contains(&o.id)))
+            .filter(|o| {
+                [&only, &kind]
+                    .iter()
+                    .all(|set| set.as_ref().is_none_or(|on| on.contains(&o.id)))
+            })
             .map(|o| {
                 (
                     o.id,

@@ -11,6 +11,7 @@ use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d::{self as m3, DistanceReference, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::view3d::{Vec3, v3};
 
@@ -20,7 +21,7 @@ use crate::pick3d_ui::{
     box_marks, line, surface_marks,
 };
 use crate::state::AppState;
-use crate::viewport3d::{Click, Mark3d};
+use crate::viewport3d::{Click, Mark3d, Only};
 
 /// A command that picks in the 3D view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +172,17 @@ impl Command {
     }
 }
 
+/// What a running command follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// Clicks.
+    Not,
+    /// Dragging the selection: it ends with the button.
+    Dragged,
+    /// Devices dragged here from a navigator: it ends with the button, or outside the view.
+    Dropped,
+}
+
 /// The command running in the 3D view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Running {
@@ -182,8 +194,7 @@ pub struct Running {
     devices: Vec<ObjectId>,
     /// The items it works on.
     items: Vec<ObjectId>,
-    /// Started by dragging the selection: it ends with the button.
-    dragged: bool,
+    held: Held,
     /// What the mouse is over.
     under: Option<Pick>,
 }
@@ -479,6 +490,20 @@ pub const EDIT: &[&str] = &[
 ];
 
 /// The menus above the view and the actions they offer.
+/// The actions applying saved views, by tile (P3D-010), for keys of the user's choice.
+const SAVED_VIEWS: [(&str, &str); seized_core::saved_views3d::TILES as usize] = [
+    ("view3d.saved_view_1", "Use saved view 1"),
+    ("view3d.saved_view_2", "Use saved view 2"),
+    ("view3d.saved_view_3", "Use saved view 3"),
+    ("view3d.saved_view_4", "Use saved view 4"),
+    ("view3d.saved_view_5", "Use saved view 5"),
+    ("view3d.saved_view_6", "Use saved view 6"),
+    ("view3d.saved_view_7", "Use saved view 7"),
+    ("view3d.saved_view_8", "Use saved view 8"),
+    ("view3d.saved_view_9", "Use saved view 9"),
+    ("view3d.saved_view_10", "Use saved view 10"),
+];
+
 const MENUS: &[(&str, &[&str])] = &[
     (
         "Place",
@@ -536,7 +561,9 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.measure",
             "view3d.auxiliary_line",
             "view3d.activate_surface",
-            "view3d.show_all_surfaces",
+            "view3d.only_mounting_panels",
+            "view3d.only_doors",
+            "view3d.show_all",
         ],
     ),
 ];
@@ -606,6 +633,17 @@ impl AppState {
         } else {
             Vec::new()
         };
+        self.run_tool3d(command, items, devices, Held::Not);
+        Ok(())
+    }
+
+    fn run_tool3d(
+        &mut self,
+        command: Command,
+        items: Vec<ObjectId>,
+        devices: Vec<ObjectId>,
+        held: Held,
+    ) {
         self.tools3d.measured = None;
         self.tools3d.typed.clear();
         self.tools3d.running = Some(Running {
@@ -614,10 +652,9 @@ impl AppState {
             half: None,
             devices,
             items,
-            dragged: false,
+            held,
             under: None,
         });
-        Ok(())
     }
 
     pub fn cancel_tool3d(&mut self) {
@@ -718,14 +755,14 @@ impl AppState {
                     r.devices.remove(0);
                 }
                 let more = one_each && !r.devices.is_empty();
-                if (r.command.repeats() || more) && !r.dragged {
+                if (r.command.repeats() || more) && r.held == Held::Not {
                     r.picks.clear();
                     self.tools3d.running = Some(r);
                 }
             }
             Err(e) => {
                 self.status = e;
-                if !r.dragged {
+                if r.held == Held::Not {
                     r.picks.pop();
                     self.tools3d.running = Some(r);
                 }
@@ -1030,7 +1067,7 @@ impl AppState {
                 let ((a, _), (b, _)) = (on(&first)?, on(&last)?);
                 self.exchange_surfaces(a, b)?;
             }
-            Command::Activate => self.view3d.active_surface = Some(on(&last)?.0),
+            Command::Activate => self.activate_surface(on(&last)?.0),
         }
         Ok(())
     }
@@ -1393,6 +1430,12 @@ impl AppState {
         let clicked = self.view3d.clicked.take();
         let dragged = self.view3d.dragged;
         let mut marks = self.standing_lines();
+        self.view3d.at = self
+            .view3d
+            .hover
+            .and_then(|c| self.view3d.picker.face(&c.ray()))
+            .map(|h| h.point);
+        self.drop_devices(resp);
         if self.tools3d.running.is_none()
             && let Some(d) = dragged
         {
@@ -1400,7 +1443,7 @@ impl AppState {
         }
         if let Some(mut r) = self.tools3d.running.take() {
             // A command started by dragging follows the drag, others the mouse.
-            let at = if r.dragged {
+            let at = if r.held == Held::Dragged {
                 dragged.map(|d| d.to)
             } else {
                 self.view3d.hover
@@ -1408,7 +1451,17 @@ impl AppState {
             if let Some(c) = at {
                 r.under = self.under_mouse(&r, &c);
             }
-            let (under, ended) = (r.under, r.dragged && dragged.is_none_or(|d| d.done));
+            let under = r.under;
+            if let Some((surface, _)) = under.and_then(|p| p.surface)
+                && self.view3d.active_surface != Some(surface)
+            {
+                marks.extend(self.grid_lines(surface));
+            }
+            let ended = match r.held {
+                Held::Not => false,
+                Held::Dragged => dragged.is_none_or(|d| d.done),
+                Held::Dropped => ui.input(|i| i.pointer.any_released()),
+            };
             marks.extend(self.preview_3d(&r, under.filter(|_| at.is_some()).as_ref()));
             self.tools3d.running = Some(r);
             if ended {
@@ -1459,6 +1512,27 @@ impl AppState {
         }
     }
 
+    /// Devices dragged from a navigator over the view are placed where they are dropped
+    /// (P3D-006).
+    fn drop_devices(&mut self, resp: &egui::Response) {
+        let payload = resp.dnd_hover_payload::<crate::device_nav::DraggedFunctions>();
+        let dropped = |r: &Running| r.held == Held::Dropped;
+        let Some(functions) = payload.filter(|_| self.can_edit()) else {
+            if self.tools3d.running.as_ref().is_some_and(dropped) {
+                self.cancel_tool3d();
+            }
+            return;
+        };
+        if self.tools3d.running.as_ref().is_some_and(dropped) {
+            return;
+        }
+        let devices = self.devices_of(&functions.0);
+        if devices.is_empty() {
+            return;
+        }
+        self.run_tool3d(Command::Devices, Vec::new(), devices, Held::Dropped);
+    }
+
     /// Dragging a selected item moves the selection, with Ctrl a copy of it (P3D-022).
     fn drag_selection(&mut self, d: &crate::viewport3d::Dragged) {
         let hit = self.view3d.picker.face(&d.from.ray());
@@ -1477,13 +1551,62 @@ impl AppState {
             self.tool3d_pick(base);
         }
         if let Some(r) = &mut self.tools3d.running {
-            r.dragged = true;
+            r.held = Held::Dragged;
         }
     }
 
-    /// The auxiliary lines and the last measurement: always drawn.
+    /// Activate directly (P3D-012): only `surface` with what stands on it, seen from the front.
+    pub fn activate_surface(&mut self, surface: ObjectId) {
+        let Some(normal) = self.session().and_then(|s| {
+            let frame = lg::world(&s.doc, s.doc.get(surface)?);
+            Some(frame.rotation.rotate(v3(0.0, 0.0, 1.0)))
+        }) else {
+            return;
+        };
+        let animate = self.settings.bool(vs::ANIMATE_SETTING);
+        self.view3d.active_surface = Some(surface);
+        self.view3d.face(normal, animate);
+    }
+
+    /// The 3D grid on mounting surface `surface` (GED-018), of its increments only every
+    /// tenth, hundredth … while they are too close to tell apart.
+    fn grid_lines(&self, surface: ObjectId) -> Vec<Mark3d> {
+        let mut step = self.settings.dec(vs::GRID_SIZE_SETTING);
+        let Some(o) = self.session().and_then(|s| s.doc.get(surface)) else {
+            return Vec::new();
+        };
+        if !self.settings.bool(vs::GRID_SHOW_SETTING) || step <= 0.0 {
+            return Vec::new();
+        }
+        while step < self.view3d.reach() {
+            step *= 10.0;
+        }
+        let Some(s) = self.session() else {
+            return Vec::new();
+        };
+        let (w, h) = ar::size_of(o);
+        let frame = lg::world(&s.doc, o);
+        let color = LINE_COLOR.gamma_multiply(0.25);
+        let along = |to: f64| (0..=(to / step) as usize).map(move |k| k as f64 * step);
+        let across = along(w).map(|x| [(x, 0.0), (x, h)]);
+        let up = along(h).map(|y| [(0.0, y), (w, y)]);
+        across
+            .chain(up)
+            .map(|ends| {
+                let points = ends.map(|(x, y)| frame.apply(v3(x, y, 0.0)));
+                line(points.to_vec(), color, 1.0)
+            })
+            .collect()
+    }
+
+    /// The auxiliary lines, the last measurement and the grid of an activated surface: always
+    /// drawn.
     fn standing_lines(&self) -> Vec<Mark3d> {
-        let mut out = Vec::new();
+        let mut out = self
+            .view3d
+            .active_surface
+            .map(|s| self.grid_lines(s))
+            .unwrap_or_default();
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
@@ -1600,7 +1723,6 @@ fn context_menu(state: &mut AppState, resp: &egui::Response, i: &I18n) {
 
 /// The lines above the view: the menus, and the running command with its options.
 fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
-    use seized_core::view3d_settings as vs;
     ui.horizontal_wrapped(|ui| {
         for (label, ids) in MENUS {
             ui.menu_button(i.tr(label), |ui| {
@@ -1610,17 +1732,33 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
             });
         }
         ui.separator();
+        let mut shown = state.settings.bool(vs::GRID_SHOW_SETTING);
+        if ui.checkbox(&mut shown, i.tr("Show grid")).changed() {
+            state.keep_setting_3d(
+                vs::GRID_SHOW_SETTING,
+                seized_core::value::Value::Bool(shown),
+            );
+        }
         let mut snap = state.settings.bool(vs::GRID_SNAP_SETTING);
         if ui.checkbox(&mut snap, i.tr("Snap to grid")).changed() {
             state.keep_setting_3d(vs::GRID_SNAP_SETTING, seized_core::value::Value::Bool(snap));
         }
         let mut step = state.settings.dec(vs::GRID_SIZE_SETTING);
-        let r = ui.add(
+        let before = step;
+        ui.add(
             egui::DragValue::new(&mut step)
                 .range(0.1..=1000.0)
                 .suffix(" mm"),
         );
-        if r.changed() {
+        ui.menu_button(i.tr("Grid sizes"), |ui| {
+            for size in crate::grid::grid_sizes(&state.settings, vs::GRID_SIZES_SETTING) {
+                if ui.button(format!("{size} mm")).clicked() {
+                    step = size;
+                    ui.close();
+                }
+            }
+        });
+        if step != before {
             state.keep_setting_3d(vs::GRID_SIZE_SETTING, seized_core::value::Value::Dec(step));
         }
     });
@@ -1635,7 +1773,7 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         .tools3d
         .running
         .as_ref()
-        .map(|r| (r.command, r.dragged))
+        .map(|r| (r.command, r.held != Held::Not))
         && command.has_options()
     {
         ui.horizontal_wrapped(|ui| options_ui(state, ui, i, command));
@@ -1644,8 +1782,16 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
 }
 
 fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
-    if let Some(s) = state.view3d.active_surface {
+    if let Some(only) = state.view3d.only {
         if ui.button(i.tr("Show all")).clicked() {
+            state.view3d.only = None;
+            state.view3d.active_surface = None;
+        }
+        ui.label(i.tr(only.label()));
+        ui.separator();
+    }
+    if let Some(s) = state.view3d.active_surface {
+        if state.view3d.only.is_none() && ui.button(i.tr("Show all")).clicked() {
             state.view3d.active_surface = None;
         }
         let item = state
@@ -2032,19 +2178,48 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     }
     r.register(
         def(
-            "view3d.show_all_surfaces",
+            "view3d.show_all",
             "Show all",
-            "Show the whole layout space again after a mounting surface was activated",
+            "Show the whole layout space again: no single surface or kind of item, and nothing hidden",
             None,
         ),
-        |s: &mut AppState, _| {
-            s.view3d.active_surface = None;
-            Ok(())
-        },
+        |s: &mut AppState, _| s.show_all_3d().map_err(crate::actions::fail),
     );
-    r.enabled_when("view3d.show_all_surfaces", |s| {
-        s.view3d.active_surface.is_some()
-    });
+    r.enabled_when("view3d.show_all", |s| s.mouse_space().is_some());
+    for (id, only, description) in [
+        (
+            "view3d.only_mounting_panels",
+            Only::MountingPanels,
+            "Show only the mounting panels with what is mounted on them",
+        ),
+        (
+            "view3d.only_doors",
+            Only::Doors,
+            "Show only the doors with what is mounted on them",
+        ),
+    ] {
+        r.register(
+            def(id, only.label(), description, None),
+            move |s: &mut AppState, _| {
+                s.view3d.only = Some(only);
+                Ok(())
+            },
+        );
+        r.enabled_when(id, |s| s.mouse_space().is_some());
+    }
+    for (k, (id, label)) in SAVED_VIEWS.into_iter().enumerate() {
+        let n = k as i64 + 1;
+        r.register(
+            def(
+                id,
+                label,
+                "Use the saved view on this tile of the open layout space or harness document",
+                None,
+            ),
+            move |s: &mut AppState, _| s.use_layout_view(n).map_err(crate::actions::fail),
+        );
+        r.enabled_when(id, |s| s.view3d.layout_space.is_some());
+    }
 }
 
 impl AppState {
@@ -2062,7 +2237,7 @@ impl AppState {
         }
     }
 
-    fn keep_setting_3d(&mut self, path: &str, value: seized_core::value::Value) {
+    pub fn keep_setting_3d(&mut self, path: &str, value: seized_core::value::Value) {
         if let Err(e) = self.set_setting(path, value) {
             self.report_error(e.to_string());
         }

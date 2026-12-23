@@ -1431,7 +1431,7 @@ fn editor_status_bar(
             on_off(view.show_grid)
         );
         ui.menu_button(grid, |ui| {
-            for g in crate::grid::grid_sizes(&state.settings) {
+            for g in crate::grid::grid_sizes(&state.settings, "user.graphics.grid_sizes") {
                 let current = (g - f64::from(view.grid_mm)).abs() < 1e-6;
                 if ui.selectable_label(current, state.fmt_length(g)).clicked() {
                     asked.grid = Some(g);
