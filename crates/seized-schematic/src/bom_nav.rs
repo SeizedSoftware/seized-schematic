@@ -61,6 +61,9 @@ pub enum Form {
     },
     /// Exchange the selected entries' part (PDAT-028).
     Exchange { number: String, variant: String },
+    /// Edit the selected unplaced entries (PDAT-026): their part number, and their other
+    /// properties in the grid below.
+    Edit { number: String, variant: String },
     /// Set the selected entries' quantity (PDAT-023).
     Quantity(i64),
     /// Renumber item numbers of the selection, or of all without one (PDAT-031).
@@ -74,6 +77,8 @@ pub struct BomNav {
     pub selected: Vec<ObjectId>,
     pub find: String,
     pub view: View,
+    /// The list's sorting.
+    pub mode: crate::nav_commands::ListMode,
     pub form: Option<Form>,
     /// The part chooser of the open form (FUN-036), with its compare (PART-032).
     pub chooser: Option<Box<PartsEditor>>,
@@ -121,6 +126,46 @@ impl AppState {
             .into_iter()
             .filter(|e| filter.matches(&bom::tested(&s.doc, e), &fmt))
             .collect()
+    }
+
+    /// The part placements of the entries' parts by reference (PDAT-026).
+    fn bom_placements(&self) -> std::collections::HashMap<ObjectId, Vec<ObjectId>> {
+        self.panel_layout_rows()
+            .into_iter()
+            .filter(|r| !r.placements.is_empty())
+            .map(|r| (r.reference, r.placements))
+            .collect()
+    }
+
+    /// Edits the entries of `keys` (PDAT-026): the placements of those placed on a mounting
+    /// panel in their dialog, several together; unplaced ones and project parts in the
+    /// navigator's form, which starts with the uppermost one's part.
+    pub fn bom_edit(&mut self, keys: &[ObjectId]) -> Result<(), String> {
+        let entries = self.bom_selected(keys);
+        let placements = self.bom_placements();
+        let placed: Vec<ObjectId> = entries
+            .iter()
+            .flat_map(|e| &e.references)
+            .filter_map(|r| placements.get(r))
+            .flatten()
+            .copied()
+            .collect();
+        match placed[..] {
+            [] => {}
+            [one] => {
+                self.open_component(one);
+                return Ok(());
+            }
+            _ => return self.edit_properties(placed),
+        }
+        let first = entries.first().ok_or("The entry is gone")?;
+        self.bom_nav.form = Some(Form::Edit {
+            number: first.number.clone(),
+            variant: first.variant.clone(),
+        });
+        self.bom_nav.chooser = None;
+        self.bom_nav.error = None;
+        Ok(())
     }
 
     /// The entries of `keys`, in the bill of materials' order.
@@ -511,8 +556,12 @@ fn part_text(state: &AppState, e: &Entry, key: &str) -> String {
 /// A command from an entry's context menu, for the marked entries (or the one clicked).
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Action {
+    /// The double click (PDAT-026): the placements of a placed entry, else its part.
+    Edit,
     GoTo,
-    Properties { global: bool },
+    Properties {
+        global: bool,
+    },
     Place,
     DeviceSelection,
     UpdateDeviceData,
@@ -605,43 +654,20 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                 .collect()
         })
         .unwrap_or_default();
-    let row = |ui: &mut egui::Ui,
-               e: &Entry,
-               selected: &[ObjectId],
-               clicked: &mut Option<(ObjectId, bool)>,
-               action: &mut Option<(Action, ObjectId)>| {
+    // An entry's selectable text with its menu.
+    let label = |ui: &mut egui::Ui,
+                 e: &Entry,
+                 text: String,
+                 selected: &[ObjectId],
+                 clicked: &mut Option<(ObjectId, bool)>,
+                 action: &mut Option<(Action, ObjectId)>| {
         let Some(k) = key(e) else { return };
-        let dt = if e.project_part {
-            i.tr("Project part").to_string()
-        } else {
-            e.dt.clone()
-        };
-        let mut text = format!("{dt}  {}", e.number);
-        if !e.variant.is_empty() {
-            text.push_str(&format!(" ({})", e.variant));
-        }
-        if e.quantity > 0 {
-            text.push_str(&format!("  × {}", e.quantity));
-        }
-        if !e.item_number.is_empty() {
-            text.push_str(&format!("  [{}]", e.item_number));
-        }
-        let r = ui
-            .horizontal(|ui| {
-                if e.device.is_some_and(|d| faulty.contains(&d)) {
-                    crate::icons::badge(ui, crate::icons::ui::FAULT, &fault_tip);
-                }
-                if let Some(tip) = e.device.and_then(|d| marks.get(&d)) {
-                    crate::icons::badge(ui, crate::icons::ui::REVISION, tip);
-                }
-                ui.selectable_label(selected.contains(&k), text)
-            })
-            .inner;
+        let r = ui.selectable_label(selected.contains(&k), text);
         if r.clicked() {
             *clicked = Some((k, ui.input(|inp| inp.modifiers.command)));
         }
-        if r.double_clicked() && e.device.is_some() {
-            *action = Some((Action::GoTo, k));
+        if r.double_clicked() {
+            *action = Some((Action::Edit, k));
         }
         let device = e.device.is_some();
         let of_device = device && !e.project_part && e.category != bom::Category::Connection;
@@ -655,6 +681,7 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
                     ui.close();
                 }
             };
+            item(ui, "Edit part…", !e.references.is_empty(), Action::Edit);
             item(ui, "Go to (graphic)", device, Action::GoTo);
             item(
                 ui,
@@ -695,6 +722,43 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
             }
         });
     };
+    // An entry in a tree.
+    let row = |ui: &mut egui::Ui,
+               e: &Entry,
+               selected: &[ObjectId],
+               clicked: &mut Option<(ObjectId, bool)>,
+               action: &mut Option<(Action, ObjectId)>| {
+        let dt = if e.project_part {
+            i.tr("Project part").to_string()
+        } else {
+            e.dt.clone()
+        };
+        let mut text = format!("{dt}  {}", e.number);
+        if !e.variant.is_empty() {
+            text.push_str(&format!(" ({})", e.variant));
+        }
+        if e.quantity > 0 {
+            text.push_str(&format!("  × {}", e.quantity));
+        }
+        if !e.item_number.is_empty() {
+            text.push_str(&format!("  [{}]", e.item_number));
+        }
+        ui.horizontal(|ui| {
+            if e.device.is_some_and(|d| faulty.contains(&d)) {
+                crate::icons::badge(ui, crate::icons::ui::FAULT, &fault_tip);
+            }
+            if let Some(tip) = e.device.and_then(|d| marks.get(&d)) {
+                crate::icons::badge(ui, crate::icons::ui::REVISION, tip);
+            }
+            label(ui, e, text, selected, clicked, action);
+        });
+    };
+    if list {
+        let selected = state.bom_nav.selected.clone();
+        list_ui(state, ui, &i, &entries, |ui, e, text| {
+            label(ui, e, text, &selected, &mut clicked, &mut action);
+        });
+    }
     let reveal = state.bom_nav.reveal.take();
     egui::ScrollArea::vertical()
         .id_salt("bom_entries")
@@ -702,9 +766,6 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             let selected = state.bom_nav.selected.clone();
             if list {
-                for e in &entries {
-                    row(ui, e, &selected, &mut clicked, &mut action);
-                }
                 return;
             }
             // The tree: entries with a part under their node, in node order.
@@ -782,6 +843,114 @@ fn show_navigator(state: &mut AppState, ui: &mut egui::Ui) {
     }
 }
 
+/// The list's columns (PDAT-023, PDAT-026), then the configured ones.
+const LIST: crate::nav_list::List<'static> = crate::nav_list::List {
+    id: "bom_nav_list",
+    class: pr::CLASS,
+    titles: &[
+        "DT",
+        "Part number",
+        "Variant",
+        "Quantity",
+        "Item number",
+        "Placement",
+        "Representation type",
+        "Project part",
+    ],
+};
+
+/// The list view: a table row per entry; `first` draws its first cell.
+fn list_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    entries: &[Entry],
+    mut first: impl FnMut(&mut egui::Ui, &Entry, String),
+) {
+    let by_key: std::collections::HashMap<ObjectId, &Entry> =
+        entries.iter().filter_map(|e| Some((key(e)?, e))).collect();
+    let keys: Vec<ObjectId> = entries.iter().filter_map(key).collect();
+    let placements = state.bom_placements();
+    let placed = |e: &Entry| -> Vec<ObjectId> {
+        e.references
+            .iter()
+            .filter_map(|r| placements.get(r))
+            .flatten()
+            .copied()
+            .collect()
+    };
+    let mode = state.bom_nav.mode.clone();
+    let out = {
+        let (Some(s), Some(ctx)) = (state.session(), state.derived()) else {
+            return;
+        };
+        // Each placement's page and place, and how it is shown there, each once.
+        let of_placements = |e: &Entry, text: &dyn Fn(&seized_core::object::Object) -> String| {
+            let mut texts: Vec<String> = Vec::new();
+            for o in placed(e).iter().filter_map(|id| s.doc.get(*id)) {
+                let t = text(o);
+                if !texts.contains(&t) {
+                    texts.push(t);
+                }
+            }
+            texts.join(", ")
+        };
+        ui.scope(|ui| {
+            ui.set_max_height(360.0);
+            LIST.show_about(
+                state,
+                ui,
+                i,
+                &mode,
+                &keys,
+                |k| {
+                    by_key.get(&k).map_or_else(Vec::new, |e| {
+                        e.references.iter().copied().chain(e.device).collect()
+                    })
+                },
+                |k, c| {
+                    let Some(e) = by_key.get(&k) else {
+                        return String::new();
+                    };
+                    match c {
+                        // A project part has no device to name.
+                        0 if e.project_part => "-".to_string(),
+                        0 => e.dt.clone(),
+                        1 => e.number.clone(),
+                        2 => e.variant.clone(),
+                        3 if e.quantity > 0 => e.quantity.to_string(),
+                        3 => String::new(),
+                        4 => e.item_number.clone(),
+                        5 => of_placements(e, &|o| {
+                            seized_core::derived::value(
+                                &ctx,
+                                o,
+                                seized_core::xref::PLACEMENT_KEY,
+                                0,
+                            )
+                            .map(|v| v.display(&ctx.display))
+                            .unwrap_or_default()
+                        }),
+                        6 => of_placements(e, &|o| {
+                            i.tr(seized_core::function::Function(o).representation().label())
+                                .to_string()
+                        }),
+                        _ if e.project_part => "✔".to_string(),
+                        _ => String::new(),
+                    }
+                },
+                |ui, k, text| {
+                    if let Some(e) = by_key.get(&k) {
+                        first(ui, e, text);
+                    }
+                },
+            )
+        })
+        .inner
+    };
+    out.apply(state, &LIST, |s| &mut s.bom_nav.mode);
+}
+
 /// The part references of the marked entries edited together (PDAT-026: unplaced items and
 /// project parts); the part number changes through Exchange part.
 fn properties(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
@@ -793,8 +962,10 @@ fn properties(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     if refs.is_empty() {
         return;
     }
+    let editing = matches!(state.bom_nav.form, Some(Form::Edit { .. }));
     egui::CollapsingHeader::new(i.tr("Part properties"))
         .id_salt("bom_properties")
+        .open(editing.then_some(true))
         .show(ui, |ui| {
             use crate::property_panel::{self as pp, GridDoc};
             let rows = pp::rows_for(state, GridDoc::Project, pr::CLASS, &refs, pp::Mode::All);
@@ -835,6 +1006,7 @@ fn run(state: &mut AppState, a: Action, k: ObjectId) -> Result<(), String> {
             .ok_or_else(|| "The entry has no device".to_string())
     };
     match a {
+        Action::Edit => state.bom_edit(&keys),
         Action::GoTo => {
             // PDAT-034: the preview shows the device's page with the device marked.
             let d = device()?;
@@ -843,6 +1015,16 @@ fn run(state: &mut AppState, a: Action, k: ObjectId) -> Result<(), String> {
             state.go_to_object(d)
         }
         Action::Properties { global } => {
+            // PDAT-026: a placed part's properties are its placement's.
+            let placements = state.bom_placements();
+            let placed = state
+                .bom_selected(&keys)
+                .iter()
+                .flat_map(|e| &e.references)
+                .any(|r| placements.contains_key(r));
+            if placed && !global {
+                return state.bom_edit(&keys);
+            }
             let d = device()?;
             state.open_properties(d, global);
             Ok(())
@@ -1024,6 +1206,13 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 done = Some(state.bom_exchange(&keys, number.trim(), variant.trim()));
             }
         }
+        Form::Edit { number, variant } => {
+            ui.strong(i.tr("Edit part"));
+            part_fields(ui, number, variant);
+            if ui.button(i.tr("Apply")).clicked() {
+                done = Some(state.bom_exchange(&keys, number.trim(), variant.trim()));
+            }
+        }
         Form::Quantity(q) => {
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Quantity"));
@@ -1091,6 +1280,10 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 ..
             }
             | Form::Exchange {
+                number: n,
+                variant: v,
+            }
+            | Form::Edit {
                 number: n,
                 variant: v,
             } => {

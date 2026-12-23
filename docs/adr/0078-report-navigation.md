@@ -30,7 +30,7 @@ came from. T5.21 needs that link both ways:
     three-way jump sequence includes report entries, since it is the Go to list.
 * **Device tag list references (EDT-010, EDT-011)** are part of a main function's cross-reference, after its
   other references:
-  * only with the display matrix's *Schematic to device tag list* on, and for main functions whose display is
+  * only with the display matrix's *… to device tag list* on for the function's page type, and for main functions whose display is
     "always", as the spec says;
   * with *Auxiliary functions to device tag list*, the device's auxiliary functions refer to the main function's
     entries too;

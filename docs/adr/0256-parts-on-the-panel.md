@@ -45,7 +45,21 @@ where the first free place begins. A placement remembers its rail (`placement.ra
 rail.
 
 **Panels from the catalogue.** A part classified as mechanics, housing, mounting panel is placed as a mounting panel, not
-as a part on one.
+as a part on one. It is always drawn by its macro, whatever the setting says. Without a macro the program asks whether to
+use the part's dimensions, and refuses a part that has neither. A new panel gets the next free device tag with the letters
+MP.
+
+**The texts beside a placement or panel** are a property arrangement, as beside a symbol. Its subject is not a symbol
+variant but one of two fixed names, `<part placement>` and `<mounting panel>`, as ADR-0103 did for placeholders. The default
+shows the legend item or else the device tag at the top left, with the cross-reference docked below. Positions are in the
+part's own directions, so the texts turn with it.
+
+**Properties.** A placement and a mounting panel use the dialog of the components with a title and a main tab of their
+own. A placement has one part, on the main tab; exchanging it takes over the size, graphic and definition of the new one.
+The property table offers all editable properties to add, several at once, and deletes a row with its value.
+
+**The bill of materials** lists, for each entry, where its parts are placed and how they are represented (PDAT-026). A
+double click opens the placement's properties, or for an unplaced entry a form for its part.
 
 **The placement check** also compares the panel's mounting site with the main function's "mounting site (describing)",
 when both are given. Its severity comes from the check scheme everywhere, placing included.
@@ -72,5 +86,6 @@ amount is the quantity of the part reference, added up in a row that combines eq
 ## Consequences
 
 * Curved rails hold parts by their middle: a wide part on a tight curve stands off it at both ends, as on a real rail.
-* A changed macro reaches a placement only when the part is placed again.
-* A part of a detailed placement is set in its properties (representation type); there is no separate placement dialog.
+* A changed macro reaches a placement only when the part is placed again or exchanged.
+* The dialogs of placements and panels offer no symbol data, since they have no symbol.
+* A panel drawn by hand has a device tag at once, where it was untagged before.
