@@ -4550,6 +4550,7 @@ dependencies = [
  "krilla",
  "lopdf",
  "qrcodegen",
+ "quick-xml",
  "roxmltree 0.21.2",
  "seized-core",
  "seized-geom",

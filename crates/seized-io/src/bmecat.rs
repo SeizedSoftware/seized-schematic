@@ -15,6 +15,56 @@ const TEXTS: [&str; 4] = [
     "KEYWORD",
 ];
 
+/// The program's code of language `code`: BMEcat writes ISO 639-2 (`deu`), the program
+/// ISO 639-1 (`de`). An unknown one stays.
+fn language(code: &str) -> String {
+    const CODES: [(&str, &str); 38] = [
+        ("deu", "de"),
+        ("ger", "de"),
+        ("eng", "en"),
+        ("fra", "fr"),
+        ("fre", "fr"),
+        ("ita", "it"),
+        ("spa", "es"),
+        ("por", "pt"),
+        ("nld", "nl"),
+        ("dut", "nl"),
+        ("dan", "da"),
+        ("swe", "sv"),
+        ("nor", "no"),
+        ("nob", "nb"),
+        ("fin", "fi"),
+        ("isl", "is"),
+        ("est", "et"),
+        ("lav", "lv"),
+        ("lit", "lt"),
+        ("pol", "pl"),
+        ("ces", "cs"),
+        ("cze", "cs"),
+        ("slk", "sk"),
+        ("slo", "sk"),
+        ("slv", "sl"),
+        ("hun", "hu"),
+        ("hrv", "hr"),
+        ("srp", "sr"),
+        ("bul", "bg"),
+        ("ron", "ro"),
+        ("rum", "ro"),
+        ("ell", "el"),
+        ("rus", "ru"),
+        ("ukr", "uk"),
+        ("tur", "tr"),
+        ("zho", "zh"),
+        ("jpn", "ja"),
+        ("kor", "ko"),
+    ];
+    let code = code.trim().to_lowercase();
+    CODES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map_or(code, |(_, c)| c.to_string())
+}
+
 fn text(n: &roxmltree::Node<'_, '_>) -> String {
     n.text().unwrap_or("").trim().to_string()
 }
@@ -29,11 +79,12 @@ pub fn read(xml: &str) -> Result<Catalog, String> {
     let languages: Vec<String> = root
         .descendants()
         .filter(|n| n.has_tag_name("LANGUAGE") && n.ancestors().any(|a| a.has_tag_name("HEADER")))
-        .map(|n| text(&n))
+        .map(|n| language(&text(&n)))
         .filter(|l| !l.is_empty())
         .collect();
     let default_lang = languages.first().cloned().unwrap_or_default();
     let mut catalog = Catalog {
+        release: String::new(),
         languages,
         articles: Vec::new(),
     };
@@ -52,7 +103,9 @@ pub fn read(xml: &str) -> Result<Catalog, String> {
                 continue;
             }
             let lang = if TEXTS.contains(&name) {
-                n.attribute("lang").unwrap_or(&default_lang).to_string()
+                n.attributes()
+                    .find(|a| a.name() == "lang")
+                    .map_or_else(|| default_lang.clone(), |a| language(a.value()))
             } else {
                 String::new()
             };
@@ -71,14 +124,24 @@ pub fn read(xml: &str) -> Result<Catalog, String> {
                 .find(|c| c.has_tag_name("REFERENCE_FEATURE_SYSTEM_NAME"))
                 .map(|c| text(&c))
                 .unwrap_or_default();
-            if system.to_uppercase().contains("ECLASS")
-                && let Some(c) = f
+            // An aspect is a feature group of its own: its identifier is no class number.
+            if system.to_uppercase().contains("ECLASS") {
+                let class = f
                     .children()
                     .find(|c| c.has_tag_name("REFERENCE_FEATURE_GROUP_ID"))
-            {
-                a.class = text(&c);
+                    .and_then(|c| seized_core::eclass::class_digits(&text(&c)));
+                if let Some(c) = class {
+                    a.class = c;
+                }
+                if catalog.release.is_empty() {
+                    catalog.release = system
+                        .trim_start_matches(|c: char| !c.is_ascii_digit())
+                        .to_string();
+                }
             }
-            for feature in f.children().filter(|c| c.has_tag_name("FEATURE")) {
+            // The features' own numbers are unique within their group only.
+            let group = a.features.len();
+            for feature in f.descendants().filter(|c| c.has_tag_name("FEATURE")) {
                 let child = |tag: &str| {
                     feature
                         .children()
@@ -86,8 +149,30 @@ pub fn read(xml: &str) -> Result<Catalog, String> {
                         .map(|c| text(&c))
                         .unwrap_or_default()
                 };
+                // Advanced names a property by a template, Basic by FNAME alone.
+                let template = feature
+                    .children()
+                    .find(|c| c.has_tag_name("FTEMPLATE"))
+                    .unwrap_or(feature);
+                let of_template = |tag: &str| {
+                    template
+                        .children()
+                        .find(|c| c.has_tag_name(tag))
+                        .map(|c| text(&c))
+                        .unwrap_or_default()
+                };
+                let (id, label) = (of_template("FT_ID"), of_template("FT_NAME"));
+                let own = child("FNAME");
+                let number = |tag: &str| match child(tag).as_str() {
+                    "" | "-1" => String::new(),
+                    n => format!("{group}.{n}"),
+                };
                 a.features.push(Feature {
-                    name: child("FNAME"),
+                    id: number("FID"),
+                    parent: number("FPARENT_ID"),
+                    order: child("FORDER").parse().unwrap_or(0),
+                    label: if label.is_empty() { own.clone() } else { label },
+                    name: if id.is_empty() { own } else { id },
                     values: feature
                         .children()
                         .filter(|c| c.has_tag_name("FVALUE"))
@@ -131,19 +216,46 @@ mod tests {
     #[test]
     fn products_articles_languages_and_features_are_read() {
         let c = read(CATALOG).unwrap();
-        assert_eq!(c.languages, ["deu", "eng"]);
+        assert_eq!(c.languages, ["de", "en"]);
+        assert_eq!(c.release, "13.0");
         assert_eq!(c.articles.len(), 2);
         let a = &c.articles[0];
         assert_eq!(a.class, "27371001");
         assert_eq!(a.fields["SUPPLIER_PID"][""], "4711");
-        assert_eq!(a.fields["DESCRIPTION_SHORT"]["eng"], "Contactor");
+        assert_eq!(a.fields["DESCRIPTION_SHORT"]["en"], "Contactor");
         assert_eq!(a.fields["MANUFACTURER_NAME"][""], "ACME");
         assert_eq!(a.features[0].values, ["400", "690"]);
         assert_eq!(a.features[0].unit, "V");
         // BMEcat 1.2: the AID is the part number; a text without lang is the first language.
         let b = &c.articles[1];
         assert_eq!(b.fields["SUPPLIER_PID"][""], "4712");
-        assert_eq!(b.fields["DESCRIPTION_SHORT"]["deu"], "Relais");
+        assert_eq!(b.fields["DESCRIPTION_SHORT"]["de"], "Relais");
         assert!(read("<x/>").is_err());
+    }
+
+    #[test]
+    fn advanced_features_keep_their_blocks() {
+        let c = read(
+            r#"<BMECAT><T_NEW_CATALOG><PRODUCT><SUPPLIER_PID>1</SUPPLIER_PID>
+<PRODUCT_FEATURES><REFERENCE_FEATURE_SYSTEM_NAME>ECLASS-12.0</REFERENCE_FEATURE_SYSTEM_NAME>
+<REFERENCE_FEATURE_GROUP_ID>27-14-11-20</REFERENCE_FEATURE_GROUP_ID></PRODUCT_FEATURES>
+<PRODUCT_FEATURES><REFERENCE_FEATURE_SYSTEM_NAME>ECLASS-12.0</REFERENCE_FEATURE_SYSTEM_NAME>
+<REFERENCE_FEATURE_GROUP_ID>0173-1#01-ADN228#012</REFERENCE_FEATURE_GROUP_ID>
+<FEATURE><FTEMPLATE><FT_ID>0173-1#02-AAZ558#001</FT_ID><FT_NAME>Connection</FT_NAME></FTEMPLATE>
+<VALUE_IDREF>0173-1#01-AGG393#001</VALUE_IDREF><FORDER>2</FORDER><FID>4321</FID><FPARENT_ID>-1</FPARENT_ID></FEATURE>
+<FEATURE><FTEMPLATE><FT_ID>0173-1#02-AAZ559#001</FT_ID><FT_NAME>Connection identifier</FT_NAME></FTEMPLATE>
+<FVALUE>A1</FVALUE><FPARENT_ID>4321</FPARENT_ID></FEATURE></PRODUCT_FEATURES>
+</PRODUCT></T_NEW_CATALOG></BMECAT>"#,
+        )
+        .unwrap();
+        let a = &c.articles[0];
+        assert_eq!(a.class, "27141120", "the aspect is no class");
+        let [block, name] = &a.features[..] else {
+            panic!("{:?}", a.features)
+        };
+        assert_eq!((block.order, block.parent.as_str()), (2, ""));
+        assert_eq!(name.parent, block.id);
+        assert_eq!(name.label, "Connection identifier");
+        assert_eq!(name.values, ["A1"]);
     }
 }

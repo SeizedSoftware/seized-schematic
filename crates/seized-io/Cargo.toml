@@ -13,6 +13,9 @@ seized-geom.workspace = true
 qrcodegen = "1.8.0"
 # PLC configuration files (PLC-043): reading AutomationML.
 roxmltree = "0.21.2"
+# ECLASS dictionaries (ADR-0273): files too large for a tree in memory are read as a stream;
+# the version the user interface already brings.
+quick-xml = "0.41.0"
 encoding_rs = "0.8.35"
 # Assignment lists as XLSX (PLC-030): reading deflated workbook entries.
 flate2 = "1.1.10"

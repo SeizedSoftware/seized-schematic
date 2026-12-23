@@ -681,6 +681,7 @@ impl AppState {
                     .to_string();
                 self.import_parts(
                     &[file("IMPORTFILE")?],
+                    None,
                     parts_mode(c),
                     &scheme,
                     "",
@@ -735,6 +736,7 @@ impl AppState {
             return self
                 .import_parts(
                     &[file("IMPORTFILE")?],
+                    None,
                     parts_mode(c),
                     seized_core::scheme::DEFAULT_SCHEME,
                     "",

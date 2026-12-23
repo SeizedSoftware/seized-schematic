@@ -81,6 +81,7 @@ mod drilling_frame_ui;
 mod dxf_import_ui;
 mod dxf_macro_ui;
 mod dxf_ui;
+mod eclass_ui;
 mod edit3d_ui;
 mod editing_project;
 mod egui_surface;

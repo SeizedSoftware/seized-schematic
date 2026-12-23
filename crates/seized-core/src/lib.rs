@@ -107,6 +107,7 @@ pub mod distributed;
 pub mod drilling;
 pub mod drilling_frame;
 pub mod drilling_view;
+pub mod eclass;
 pub mod edit3d;
 pub mod enclosure_weight;
 pub mod export3d;
