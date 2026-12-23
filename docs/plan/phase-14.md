@@ -141,7 +141,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.1 | The gap ledger and honest numbers | see mapping | – | 1 |
 | [ ] T14.2 | The property model, verified | PRPA-001..039 PRPB-001..042 PRPC-001..055 | – | 1 |
 | [x] T14.3 | Actions and API: remove the outdated refusals | AUTO-009~ API-010~, 36 gap rows | – | 1 |
-| [ ] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
+| [x] T14.4 | Remote control and the HTTP action service | API-017 API-018 UI-052 ECA-054 | T14.3 | 2 |
 | [ ] T14.5 | Installers, releases and updates | see mapping | – (publishing: D1, D5) | 1 |
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
