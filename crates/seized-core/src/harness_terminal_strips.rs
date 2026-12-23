@@ -220,7 +220,8 @@ pub fn move_to_center(
 }
 
 /// Place all (HWS-035): the non-graphical accessories of strip `s` and its terminals placed
-/// as parts of the strip in a row along X after its last member, each kept on its host.
+/// as parts of the strip in a row along X after its last member, each kept on its host. A
+/// part takes the width between its handles (HLIB-054), else a fixed step.
 pub fn place_all_accessories(
     doc: &Document,
     document: ObjectId,
@@ -230,15 +231,22 @@ pub fn place_all_accessories(
     let ms = members(doc, document, s);
     let mut hosts = vec![s];
     hosts.extend(ms.iter().copied());
-    let start = ms
+    let width = |part: Option<&Object>| {
+        part.and_then(|p| crate::harness_part_logic::strip_width(doc, p.id))
+            .unwrap_or(ACCESSORY_STEP)
+    };
+    let last = ms
         .iter()
         .filter_map(|m| doc.get(*m))
+        .max_by(|a, b| hd::position(a)[0].total_cmp(&hd::position(b)[0]));
+    let mut at = last
         .map(hd::position)
-        .max_by(|a, b| a[0].total_cmp(&b[0]))
         .or_else(|| position(st))
         .unwrap_or([0.0; 3]);
+    let mut step = width(last.and_then(|o| {
+        crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
+    }));
     let mut out = Vec::new();
-    let mut k = 0.0;
     let mut work = doc.clone();
     for h in hosts {
         for a in ac::of_host(doc, document, h)
@@ -249,9 +257,9 @@ pub fn place_all_accessories(
             let part = crate::part_reference::stored(doc, n, v)
                 .ok_or_else(|| format!("{n} is not in the project"))?;
             let t = hl::item_type(part).ok_or_else(|| format!("{n} has no harness type"))?;
-            k += 1.0;
+            at[0] += step;
+            step = width(Some(part));
             let (name, counter) = crate::harness_navigator::next_designation(&work, document, t);
-            let at = [start[0] + k * ACCESSORY_STEP, start[1], start[2]];
             let (id, c) = hd::new_placement(document, n, v, t, &name, at);
             let mut cs = vec![c];
             cs.extend(counter);

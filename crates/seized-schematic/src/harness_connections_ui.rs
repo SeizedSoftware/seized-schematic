@@ -608,6 +608,7 @@ mod tests {
             dir: seized_geom::view3d::v3(0.0, 0.0, -1.0),
             ctrl: false,
             alt: false,
+            shift: false,
             screen: egui::Pos2::ZERO,
         });
         assert!(s.take_harness_reconnect_click());

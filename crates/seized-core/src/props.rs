@@ -1904,9 +1904,14 @@ impl PropertyRegistry {
             (crate::harness_window_exchange::FREE_KEY, "Free properties"),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
+            (w3::ANCHOR_KEY, "Anchor"),
         ] {
             self.define(w3::CLASS, PropertyDef::new(k, n, ValueType::Text));
         }
+        self.define(
+            w3::CLASS,
+            PropertyDef::new(w3::MARKER_SIZE_KEY, "Size", ValueType::Dec),
+        );
         for k in w3::PLACEMENT_KEYS {
             self.define(w3::CLASS, PropertyDef::new(k, k, ValueType::Dec).internal());
         }
@@ -4439,6 +4444,16 @@ impl PropertyRegistry {
                         .internal(),
                 );
             }
+            // A user's function definition (ADR-0254).
+            r.define(
+                crate::own_definitions::CLASS,
+                PropertyDef::new(
+                    crate::own_definitions::DATA_KEY,
+                    "Function definition",
+                    Text,
+                )
+                .internal(),
+            );
             // Connection point patterns (T5.3, PART-028) and a part's pattern (PART-013).
             {
                 use crate::part_data as pd;

@@ -5,6 +5,7 @@
 //! Space repeats the last finished command.
 
 use eframe::egui;
+use seized_core::harness_part_logic as lg;
 use seized_core::harness_pins as pn;
 use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
@@ -14,7 +15,9 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_library_ui::Ask;
 use crate::harness_window3d_ui::{RenderMode, Window3d};
+use crate::harness_window3d_view_ui as view;
 use crate::state::AppState;
+use crate::viewport3d::{Click, Mark3d};
 use crate::widgets::text_field;
 
 /// The design aids (HLIB-043).
@@ -91,8 +94,11 @@ pub enum Tool {
         mode: AlignMode,
         src: Option<(ObjectId, Picked)>,
     },
+    /// A chain of links; `ended` by the right button or, measuring one distance, by its
+    /// second point: the next point starts anew (HLIB-045).
     Measure {
         pts: Vec<Vec3>,
+        ended: bool,
     },
     /// A leading path's points until Finish (HLIB-052).
     Path {
@@ -107,12 +113,19 @@ pub enum Tool {
 }
 
 impl Tool {
+    pub fn measure() -> Tool {
+        Tool::Measure {
+            pts: Vec::new(),
+            ended: false,
+        }
+    }
+
     /// The points taken so far, the last one first used by the locks.
     fn points(&self) -> &[Vec3] {
         match self {
             Tool::Solid { pts, .. }
             | Tool::Aux { pts, .. }
-            | Tool::Measure { pts }
+            | Tool::Measure { pts, .. }
             | Tool::Path { pts } => pts,
             Tool::Extrude { base, .. } => base,
             Tool::Revolve { base, axis, .. } => {
@@ -154,7 +167,7 @@ impl Tool {
                 mode: *mode,
                 src: None,
             },
-            Tool::Measure { .. } => Tool::Measure { pts: Vec::new() },
+            Tool::Measure { .. } => Tool::measure(),
             Tool::Path { .. } => Tool::Path { pts: Vec::new() },
             t => t.clone(),
         }
@@ -172,9 +185,25 @@ pub struct Tools {
     pub constraint: Option<Constraint>,
     /// Typed: a point (command bar), the revolution's angle, the alignment's offset.
     pub typed: [String; 3],
+    /// The Distance input mode (HLIB-043, HLIB-051): points lie `distance` from the last one,
+    /// the mouse gives the direction.
+    pub by_distance: bool,
+    pub distance: f64,
+    /// The revolution's axis is an existing edge (HLIB-049).
+    pub axis_edge: bool,
+    /// One distance is measured, not a chain (HLIB-045).
+    pub linear: bool,
+    /// Annotations point at a key point (HLIB-051), and their font.
+    pub anchored: bool,
+    pub font: design::Font,
+    /// The pattern's settings are open: its copies are previewed (HLIB-046).
+    pub pattern_open: bool,
     pub angle: String,
     pub offset: String,
     pub pin_radius: f64,
+    /// A new ribbon grouped pin's width, height and length, and its inline flag (HLIB-050).
+    pub ribbon: [f64; 3],
+    pub inline: bool,
     pub grid: [f64; 2],
     pub rays: usize,
     pub circle: f64,
@@ -196,9 +225,18 @@ impl Default for Tools {
             lock_axis: 0,
             constraint: None,
             typed: ["0".into(), "0".into(), "0".into()],
+            by_distance: false,
+            distance: 10.0,
+            axis_edge: false,
+            linear: false,
+            anchored: false,
+            font: design::Font::default(),
+            pattern_open: false,
             angle: "360".into(),
             offset: "0".into(),
             pin_radius: 0.5,
+            ribbon: [10.0, 1.0, 2.0],
+            inline: false,
             grid: [5.0, 5.0],
             rays: 8,
             circle: 10.0,
@@ -210,7 +248,7 @@ impl Default for Tools {
     }
 }
 
-const AXES: [Vec3; 3] = [
+pub const AXES: [Vec3; 3] = [
     Vec3 {
         x: 1.0,
         y: 0.0,
@@ -228,29 +266,79 @@ const AXES: [Vec3; 3] = [
     },
 ];
 
+/// The colour of axis `k`: X red, Y green, Z blue.
+pub fn axis_color(k: usize) -> egui::Color32 {
+    [
+        egui::Color32::from_rgb(215, 60, 50),
+        egui::Color32::from_rgb(50, 160, 70),
+        egui::Color32::from_rgb(50, 100, 220),
+    ][k.min(2)]
+}
+
+/// Where a click would put a point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Aim {
+    at: Vec3,
+    /// It is an existing key point.
+    snapped: bool,
+}
+
+/// The end angle's half plane starts at the base point farthest from the axis.
+fn revolution_start(base: &[Vec3], (a, b): (Vec3, Vec3)) -> Vec3 {
+    let z = (b - a).normalized();
+    let off = |p: &Vec3| {
+        let v = *p - a;
+        (v - z * v.dot(z)).length()
+    };
+    base.iter()
+        .copied()
+        .max_by(|p, q| off(p).total_cmp(&off(q)))
+        .unwrap_or(a)
+}
+
 fn num(t: &str) -> Option<f64> {
     t.trim().replace(',', ".").parse().ok()
 }
 
-/// How near the ray a key point snaps, from the window's size.
-fn tolerance(doc: &seized_core::object::Document, part: ObjectId) -> f64 {
-    let pts = w3::key_points(doc, part);
-    let (lo, hi) = pts.iter().fold(
-        (
-            v3(f64::MAX, f64::MAX, f64::MAX),
-            v3(f64::MIN, f64::MIN, f64::MIN),
-        ),
-        |(lo, hi), p| {
-            (
-                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            )
-        },
-    );
-    if pts.is_empty() {
-        return 0.5;
+/// Half the side the reference planes are drawn with: a little more than the part.
+fn reference_side(shapes: &view::Shapes) -> f64 {
+    shapes
+        .all
+        .iter()
+        .filter_map(|s| s.mesh.bounds())
+        .fold(5.0f64, |a, (lo, hi)| a.max(lo.length()).max(hi.length()))
+        * 1.1
+}
+
+/// The corners of reference plane `k` (XY, XZ, YZ), `side` from the origin.
+fn reference_square(k: usize, side: f64) -> Vec<Vec3> {
+    let (u, v) = [(0, 1), (0, 2), (1, 2)][k.min(2)];
+    let (u, v) = (AXES[u] * side, AXES[v] * side);
+    vec![-u - v, u - v, u + v, v - u]
+}
+
+/// The reference plane under the pointer, the nearest first.
+fn reference_under(shapes: &view::Shapes, c: &Click) -> Option<usize> {
+    let side = reference_side(shapes) + 1e-9;
+    design::REFERENCE_PLANES
+        .iter()
+        .enumerate()
+        .filter_map(|(k, (_, plane))| {
+            let p = plane.hit(c.origin, c.dir)?;
+            let within = p.x.abs() <= side && p.y.abs() <= side && p.z.abs() <= side;
+            within.then(|| ((p - c.origin).dot(c.dir), k))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|p| p.1)
+}
+
+/// Reference plane `k` as the target of an alignment, facing the viewer.
+fn reference_face(k: usize, c: &Click) -> Face {
+    let n = design::REFERENCE_PLANES[k.min(2)].1.normal();
+    Face {
+        point: v3(0.0, 0.0, 0.0),
+        normal: if n.dot(c.dir) > 0.0 { -n } else { n },
     }
-    ((hi - lo).length() * 0.02).max(0.5)
 }
 
 impl AppState {
@@ -259,77 +347,397 @@ impl AppState {
     }
 
     /// Takes a 3D view click for the running command; false when none runs.
-    pub fn take_window3d_tool_click(&mut self, c: &crate::viewport3d::Click) -> bool {
+    pub fn take_window3d_tool_click(&mut self, c: &Click) -> bool {
         let Some(w) = &self.harness_w3d else {
             return false;
         };
         let part = w.part;
-        match &w.tools.tool {
-            Tool::Select => false,
+        let r = match &w.tools.tool {
+            Tool::Select => return false,
             Tool::Align { mode, src } => {
                 let (mode, src) = (*mode, *src);
-                let r = self.align_click(part, mode, src, c);
-                self.report(r);
-                true
+                self.align_click(part, mode, src, c)
             }
-            Tool::ControlPoint => {
-                let r = self.control_point_click(part, c);
-                self.report(r);
-                true
+            Tool::ControlPoint => self.control_point_click(part, c),
+            _ if self.picks_plane() => {
+                self.pick_plane(c);
+                Ok(())
             }
-            _ => {
-                let Ok(doc) = self.library_doc() else {
-                    return true;
-                };
-                let tol = tolerance(doc, part);
-                let tools = &self.harness_w3d.as_ref().expect("open").tools;
-                // The Surface aid's first click picks the plane.
-                if tools.aid == Aid::Surface && tools.constraint.is_none() {
-                    let meshes: Vec<_> = w3::meshes(doc, part, [1.0; 4])
-                        .into_iter()
-                        .map(|m| m.1)
-                        .collect();
-                    let picked =
-                        design::surface(c.origin, c.dir, &meshes).map(|(_, f)| Constraint::Plane {
-                            origin: f.point,
-                            normal: f.normal,
-                        });
-                    if let Some(t) = self.tools() {
-                        t.constraint = picked;
-                    }
-                    return true;
-                }
-                let last = tools.tool.points().last().copied();
-                let axis = AXES[tools.lock_axis.min(2)];
-                let constraint = match (tools.aid, last) {
-                    (Aid::Free, _) => Constraint::Ground,
-                    (Aid::LockAxis, Some(o)) => Constraint::Axis {
-                        origin: o,
-                        dir: axis,
-                    },
-                    (Aid::LockPlane, Some(o)) => Constraint::Plane {
-                        origin: o,
-                        normal: axis,
-                    },
-                    _ => tools.constraint.unwrap_or(Constraint::Ground),
-                };
-                let keys = if tools.aid == Aid::KeyPoint {
-                    w3::key_points(doc, part)
+            _ if self.picks_axis_edge() => self.axis_edge_click(c),
+            _ => match self.window3d_aim(c) {
+                Some(aim) => self.window3d_point(aim.at),
+                None if self.picks_anchor() => Err("Click a key point".into()),
+                None => Ok(()),
+            },
+        };
+        self.window3d_report(r);
+        true
+    }
+
+    /// Whether the next click picks the plane the Surface or Plane aid holds points to.
+    fn picks_plane(&self) -> bool {
+        self.harness_w3d.as_ref().is_some_and(|w| {
+            matches!(w.tools.aid, Aid::Surface | Aid::Plane) && w.tools.constraint.is_none()
+        })
+    }
+
+    /// Whether the next click picks an edge as the revolution's axis (HLIB-049).
+    fn picks_axis_edge(&self) -> bool {
+        self.harness_w3d.as_ref().is_some_and(|w| {
+            w.tools.axis_edge
+                && matches!(&w.tools.tool, Tool::Revolve { closed: true, axis, .. } if axis.is_empty())
+        })
+    }
+
+    /// Whether the next click picks what a new annotation points at (HLIB-051).
+    fn picks_anchor(&self) -> bool {
+        self.harness_w3d.as_ref().is_some_and(|w| {
+            w.tools.anchored
+                && matches!(&w.tools.tool, Tool::Aux { template: Aux::Annotation { .. }, pts } if pts.is_empty())
+        })
+    }
+
+    /// The plane under the pointer for the Surface or the Plane aid.
+    fn plane_under(&mut self, c: &Click) -> Option<Constraint> {
+        let shapes = self.window3d_shapes()?;
+        let w = self.harness_w3d.as_ref()?;
+        if w.tools.aid == Aid::Surface {
+            let meshes: Vec<_> = shapes.all.iter().map(|s| s.mesh.clone()).collect();
+            return design::surface(c.origin, c.dir, &meshes).map(|(_, f)| Constraint::Plane {
+                origin: f.point,
+                normal: f.normal,
+            });
+        }
+        let doc = self.library_doc().ok()?;
+        let planes = w3::planes(doc, w.part);
+        shapes
+            .all
+            .iter()
+            .filter_map(|s| {
+                let plane = planes.iter().find(|p| p.0 == s.id)?.1;
+                let t = seized_geom::primitives::ray_mesh(c.origin, c.dir, &s.mesh)?;
+                Some((t, plane))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|p| p.1)
+    }
+
+    fn pick_plane(&mut self, c: &Click) {
+        let picked = self.plane_under(c);
+        if let Some(t) = self.tools() {
+            t.constraint = picked;
+        }
+    }
+
+    fn edge_under(&mut self, c: &Click) -> Option<(Vec3, Vec3)> {
+        let shapes = self.window3d_shapes()?;
+        let edges: Vec<_> = shapes.all.iter().flat_map(|s| s.edges()).copied().collect();
+        design::nearest_edge(c.origin, c.dir, &edges, self.window3d_reach(&shapes))
+    }
+
+    fn axis_edge_click(&mut self, c: &Click) -> Result<(), String> {
+        let (a, b) = self.edge_under(c).ok_or("Click an edge")?;
+        if let Some(Tool::Revolve { axis, .. }) = self.tools().map(|t| &mut t.tool) {
+            *axis = vec![a, b];
+        }
+        Ok(())
+    }
+
+    /// Where the pointer puts the next point: under the design aid, at the typed distance in
+    /// the Distance mode. A click and the preview before it both ask here, so a point lands
+    /// where it was shown.
+    fn window3d_aim(&mut self, c: &Click) -> Option<Aim> {
+        let shapes = self.window3d_shapes()?;
+        let tol = self.window3d_reach(&shapes);
+        if self.picks_anchor() {
+            return shapes
+                .keys
+                .iter()
+                .map(|k| (design::ray_point_distance(c.origin, c.dir, *k), *k))
+                .filter(|(d, _)| *d <= tol)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, at)| Aim { at, snapped: true });
+        }
+        let normal = self.working_normal();
+        let tools = &self.harness_w3d.as_ref()?.tools;
+        let last = tools.tool.points().last().copied();
+        let locked = AXES[tools.lock_axis.min(2)];
+        let constraint = match (&tools.tool, tools.aid, last) {
+            // The end angle: in the plane the base's start turns in.
+            (Tool::Revolve { base, axis, .. }, _, _) if axis.len() == 2 => Constraint::Plane {
+                origin: revolution_start(base, (axis[0], axis[1])),
+                normal: (axis[1] - axis[0]).normalized(),
+            },
+            (_, Aid::LockAxis, Some(origin)) => Constraint::Axis {
+                origin,
+                dir: locked,
+            },
+            (_, Aid::LockPlane, Some(origin)) => Constraint::Plane {
+                origin,
+                normal: locked,
+            },
+            (_, Aid::Free, _) => Constraint::Ground,
+            _ => tools.constraint.unwrap_or(Constraint::Ground),
+        };
+        // A height is drawn along the base's normal while the pointer keeps near it; away
+        // from it, it gives the direction too (HLIB-048: the mouse sets the orientation).
+        let up = match &tools.tool {
+            Tool::Extrude { base, closed: true } => {
+                design::polygon_normal(base).map(|n| (base[0], n, true))
+            }
+            Tool::Solid { kind, pts } if pts.len() + 1 == kind.clicks() => match kind {
+                Kind::Cuboid => pts.last().map(|p| (*p, normal, true)),
+                Kind::Cylinder | Kind::Cone | Kind::Tube => Some((pts[0], normal, false)),
+                Kind::Torus | Kind::Sphere => None,
+            },
+            _ => None,
+        };
+        let along = up
+            .filter(|(_, n, _)| tools.aid != Aid::KeyPoint && c.dir.dot(*n).abs() < 0.999)
+            .map(|(from, n, only)| (design::ray_line(c.origin, c.dir, from, n), only))
+            .filter(|(p, only)| {
+                *only || design::ray_point_distance(c.origin, c.dir, *p) <= 2.0 * tol
+            })
+            .map(|(p, _)| p);
+        let at = match along {
+            Some(p) => p,
+            None => {
+                let keys: &[Vec3] = if tools.aid == Aid::KeyPoint {
+                    &shapes.keys
                 } else {
-                    Vec::new()
+                    &[]
                 };
-                if let Some(p) = design::place(c.origin, c.dir, &constraint, &keys, tol) {
-                    let r = self.window3d_point(p);
-                    self.report(r);
+                design::place(c.origin, c.dir, &constraint, keys, tol)?
+            }
+        };
+        if tools.aid == Aid::KeyPoint && shapes.keys.contains(&at) {
+            return Some(Aim { at, snapped: true });
+        }
+        let at = match last {
+            Some(from) if tools.by_distance && tools.distance > 0.0 => {
+                design::at_distance(from, at, tools.distance)?
+            }
+            _ => at,
+        };
+        Some(Aim { at, snapped: false })
+    }
+
+    pub fn window3d_report(&mut self, r: Result<(), String>) {
+        if let (Some(w), Err(e)) = (&mut self.harness_w3d, r) {
+            w.message = Some(e);
+        }
+    }
+
+    /// The right button ends what takes any number of points: a base, a leading path, a
+    /// measured chain (HLIB-045, HLIB-049, HLIB-052).
+    pub fn end_window3d_points(&mut self) -> Result<(), String> {
+        let Some(t) = self.tools() else { return Ok(()) };
+        match &mut t.tool {
+            Tool::Extrude { closed: false, .. } | Tool::Revolve { closed: false, .. } => {
+                self.close_window3d_base()
+            }
+            Tool::Path { .. } => self.finish_window3d_path(),
+            Tool::Measure { pts, ended } => {
+                *ended = pts.len() > 1;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The points taken so far, drawn also while the mouse is elsewhere.
+    pub fn window3d_points_marks(&self, out: &mut Vec<Mark3d>) {
+        let Some(w) = self.harness_w3d.as_ref() else {
+            return;
+        };
+        match &w.tools.tool {
+            Tool::Measure { pts, ended } => {
+                view::measured(out, pts);
+                if let (true, Some(at)) = (*ended && pts.len() > 2, pts.last()) {
+                    out.push(Mark3d::Text {
+                        at: *at,
+                        text: format!("{} {:.2} mm", self.i18n.tr("Total"), chain(pts).1),
+                    });
                 }
-                true
+            }
+            Tool::Align {
+                src: Some((_, p)), ..
+            } => view::picked_marks(out, None, p),
+            t => {
+                let mut pts = t.points().to_vec();
+                if let Tool::Extrude { closed: true, .. } = t {
+                    pts.extend(pts.first().copied());
+                }
+                if let Tool::Revolve {
+                    base, closed: true, ..
+                } = t
+                {
+                    let mut ring = base.clone();
+                    ring.extend(base.first().copied());
+                    view::measured(out, &ring);
+                }
+                if pts.len() > 1 {
+                    view::measured(out, &pts);
+                }
             }
         }
     }
 
-    fn report(&mut self, r: Result<(), String>) {
-        if let Some(w) = &mut self.harness_w3d {
-            w.message = r.err();
+    /// What the next click would do, drawn under the pointer (HLIB-043, HLIB-044).
+    pub fn tool_marks(&mut self, out: &mut Vec<Mark3d>, shapes: &view::Shapes, c: &Click) {
+        let Some(w) = self.harness_w3d.as_ref() else {
+            return;
+        };
+        let (part, tool) = (w.part, w.tools.tool.clone());
+        if tool == Tool::Select {
+            return;
+        }
+        if let Tool::Align { mode, src } = tool {
+            let reach = self.window3d_reach(shapes);
+            let Ok(doc) = self.library_doc() else { return };
+            match view::align_pick(shapes, doc, part, mode, c, reach) {
+                Ok((id, p)) => {
+                    let shape = shapes.all.iter().find(|s| s.id == id);
+                    view::picked_marks(out, shape, &p);
+                }
+                Err(_) if src.is_some() && mode == AlignMode::Surfaces => {
+                    self.reference_marks(out, shapes, c);
+                }
+                Err(_) => {}
+            }
+            return;
+        }
+        if tool == Tool::ControlPoint {
+            return;
+        }
+        if self.picks_plane() {
+            if let Some(Constraint::Plane { origin, normal }) = self.plane_under(c) {
+                let face = Picked::Face(Face {
+                    point: origin,
+                    normal,
+                });
+                for s in &shapes.all {
+                    view::picked_marks(out, Some(s), &face);
+                }
+            }
+            return;
+        }
+        if self.picks_axis_edge() {
+            if let Some((a, b)) = self.edge_under(c) {
+                view::picked_marks(out, None, &Picked::Edge(a, b));
+            }
+            return;
+        }
+        let Some(aim) = self.window3d_aim(c) else {
+            return;
+        };
+        out.push(Mark3d::Point {
+            at: aim.at,
+            color: axis_color(2),
+            filled: aim.snapped,
+        });
+        if matches!(tool, Tool::Measure { ended: true, .. }) {
+            return;
+        }
+        let ending = matches!(&tool, Tool::Revolve { axis, .. } if axis.len() == 2);
+        if let (false, Some(last)) = (ending, tool.points().last()) {
+            view::measured(out, &[*last, aim.at]);
+        }
+        if let Some(m) = self.tool_preview(&tool, aim.at) {
+            view::preview(out, &m);
+        }
+    }
+
+    /// The mesh the command would make were `p` its next point; none while too little is
+    /// known.
+    fn tool_preview(&self, tool: &Tool, p: Vec3) -> Option<seized_geom::view3d::Mesh> {
+        let normal = self.working_normal();
+        let made = |r: Result<(seized_geom::primitives::Primitive, Placement), String>| {
+            r.ok().map(|(prim, at)| at.mesh(&prim.mesh([1.0; 4])))
+        };
+        match tool {
+            Tool::Solid { kind, pts } => {
+                let mut all = pts.clone();
+                all.push(p);
+                let c = all[0];
+                // Before its last points a solid is drawn flat: its base.
+                let flat = c + normal * 1e-3;
+                match (kind, all.len()) {
+                    (_, n) if n == kind.clicks() => {}
+                    (Kind::Cuboid, 3) => all.push(p + normal * 1e-3),
+                    (Kind::Cylinder | Kind::Cone, 2) | (Kind::Tube, 3) => all.push(flat),
+                    (Kind::Tube, 2) => {
+                        all.push(c + (p - c) * 1.001);
+                        all.push(flat);
+                    }
+                    _ => return None,
+                }
+                made(kind.build(&all, normal))
+            }
+            Tool::Extrude { base, closed: true } => made(design::extrusion(base, p)),
+            Tool::Revolve { base, axis, .. } if axis.len() == 2 => {
+                let a = (axis[0], axis[1]);
+                let deg = design::angle_about(a, revolution_start(base, a), p)?;
+                made(design::revolution(base, a, deg))
+            }
+            Tool::Aux { template, pts } => {
+                let mut all = pts.clone();
+                all.push(p);
+                let ready = design::aux_clicks(template) == Some(all.len());
+                let (a, at) = ready
+                    .then(|| design::aux_from_clicks(template, &all, normal).ok())
+                    .flatten()?;
+                (!matches!(a, Aux::Annotation { .. })).then(|| at.mesh(&a.mesh([1.0; 4])))
+            }
+            Tool::Insert { .. } => {
+                let w = self.harness_w3d.as_ref()?;
+                let doc = self.library_doc().ok()?;
+                let (n, v) = &w.tools.insert;
+                let item = seized_core::parts::find(doc, n, v)?.id;
+                let (origin, _) = seized_core::harness_part_logic::main_handle(doc, item);
+                let at = Placement {
+                    t: p - origin,
+                    ..Placement::default()
+                };
+                let mut all = seized_geom::view3d::Mesh::default();
+                for (_, m) in w3::meshes(doc, item, [1.0; 4]) {
+                    let base = all.positions.len() as u32;
+                    all.positions
+                        .extend(m.positions.iter().map(|q| at.apply(*q)));
+                    all.triangles
+                        .extend(m.triangles.iter().map(|t| t.map(|k| k + base)));
+                }
+                Some(all)
+            }
+            Tool::Pin => {
+                let r = self.harness_w3d.as_ref()?.tools.pin_radius;
+                let d = v3(r, r, r);
+                Some(seized_geom::view3d::Mesh::cuboid(p - d, p + d, [1.0; 4]))
+            }
+            _ => None,
+        }
+    }
+
+    /// The reference planes, drawn as squares through the origin while an alignment asks for
+    /// its target (HLIB-044: they are targets only).
+    fn reference_marks(&self, out: &mut Vec<Mark3d>, shapes: &view::Shapes, c: &Click) {
+        let side = reference_side(shapes);
+        let hot = reference_under(shapes, c);
+        for (k, (name, _)) in design::REFERENCE_PLANES.iter().enumerate() {
+            let mut points = reference_square(k, side);
+            points.push(points[0]);
+            let on = hot == Some(k);
+            out.push(Mark3d::Line {
+                points,
+                color: axis_color([2, 1, 0][k]),
+                width: if on { 4.0 } else { 1.5 },
+            });
+            if on {
+                out.push(Mark3d::Text {
+                    at: c.origin,
+                    text: self.i18n.tr(name).to_string(),
+                });
+            }
         }
     }
 
@@ -377,8 +785,36 @@ impl AppState {
                     base.push(p);
                 } else if axis.len() < 2 {
                     axis.push(p);
+                } else {
+                    let a = (axis[0], axis[1]);
+                    let angle = design::angle_about(a, revolution_start(base, a), p)
+                        .filter(|d| *d > 1e-6)
+                        .ok_or("The end angle needs a point beside the axis")?;
+                    return self.finish_window3d_revolution(angle);
                 }
                 Ok(())
+            }
+            Tool::Aux {
+                template: template @ Aux::Annotation { .. },
+                pts,
+            } if tools.anchored => {
+                pts.push(p);
+                if pts.len() < 2 {
+                    return Ok(());
+                }
+                let (to, a) = (pts[0], template.clone());
+                self.finish_tool();
+                let at = Placement {
+                    t: p,
+                    ..Placement::default()
+                };
+                let shapes = self.window3d_shapes().ok_or("Open a 3D window")?;
+                let doc = self.library_doc()?;
+                let anchor = shapes
+                    .at_key(doc, to)
+                    .and_then(|id| w3::anchor_on(doc, id, to))
+                    .ok_or("Click a key point")?;
+                self.add_window3d_aux(part, &a, &at, Some(anchor)).map(drop)
             }
             Tool::Aux { template, pts } => {
                 pts.push(p);
@@ -388,7 +824,7 @@ impl AppState {
                 let r = design::aux_from_clicks(template, pts, normal);
                 self.finish_tool();
                 let (a, at) = r?;
-                self.add_window3d_aux(part, &a, &at).map(drop)
+                self.add_window3d_aux(part, &a, &at, None).map(drop)
             }
             Tool::Path { pts } => {
                 pts.push(p);
@@ -415,8 +851,12 @@ impl AppState {
                 }
                 Ok(())
             }
-            Tool::Measure { pts } => {
+            Tool::Measure { pts, ended } => {
+                if *ended {
+                    pts.clear();
+                }
                 pts.push(p);
+                *ended = tools.linear && pts.len() == 2;
                 Ok(())
             }
             Tool::Select | Tool::Align { .. } | Tool::ControlPoint => Ok(()),
@@ -438,21 +878,24 @@ impl AppState {
         part: ObjectId,
         a: &Aux,
         at: &Placement,
+        anchor: Option<w3::Anchor>,
     ) -> Result<ObjectId, String> {
+        let style = lg::HandleStyle::of(&self.settings);
         let doc = self.library_doc()?;
-        let name =
-            seized_core::harness_part_logic::default_name(doc, part, a).unwrap_or_else(|| {
-                match a {
-                    Aux::Plane { .. } => "Plane",
-                    Aux::Grid { .. } => "Grid",
-                    Aux::RadialGrid { .. } => "Radial grid",
-                    Aux::Annotation { text } => text.as_str(),
-                    _ => "Coordinate system",
-                }
-                .to_string()
-            });
-        let (id, cs) = w3::add_aux(doc, part, a, at, &name)?;
-        self.library_commit("Add auxiliary object", cs)?;
+        let name = lg::default_name(doc, part, a, &style).unwrap_or_else(|| {
+            match a {
+                Aux::Plane { .. } => "Plane",
+                Aux::Grid { .. } => "Grid",
+                Aux::RadialGrid { .. } => "Radial grid",
+                Aux::Annotation { text, .. } => text.as_str(),
+                _ => "Coordinate system",
+            }
+            .to_string()
+        });
+        let (id, mut cs) = w3::add_aux(doc, part, a, at, &name)?;
+        cs.extend(style.changes(id, a));
+        cs.extend(anchor.map(|a| w3::set_anchor(id, Some(a))));
+        self.window3d_commit("Add auxiliary object", cs)?;
         if let Some(w) = &mut self.harness_w3d {
             w.selection = vec![id];
         }
@@ -477,15 +920,11 @@ impl AppState {
         let (part, r) = (w.part, design::leading_path(&template, pts));
         self.finish_tool();
         let (a, at) = r?;
-        self.add_window3d_aux(part, &a, &at).map(drop)
+        self.add_window3d_aux(part, &a, &at, None).map(drop)
     }
 
     /// A control point click (HLIB-052): on a leading path, where the ray meets it.
-    fn control_point_click(
-        &mut self,
-        part: ObjectId,
-        c: &crate::viewport3d::Click,
-    ) -> Result<(), String> {
+    fn control_point_click(&mut self, part: ObjectId, c: &Click) -> Result<(), String> {
         let doc = self.library_doc()?;
         let (id, t) = w3::meshes(doc, part, [1.0; 4])
             .into_iter()
@@ -538,7 +977,7 @@ impl AppState {
         part: ObjectId,
         mode: AlignMode,
         src: Option<(ObjectId, Picked)>,
-        c: &crate::viewport3d::Click,
+        c: &Click,
     ) -> Result<(), String> {
         if mode == AlignMode::Surfaces
             && self
@@ -548,38 +987,20 @@ impl AppState {
         {
             return Err("Surfaces are not aligned in the wire render mode".into());
         }
-        let doc = self.library_doc()?;
-        let tol = tolerance(doc, part);
-        let meshes = w3::meshes(doc, part, [1.0; 4]);
-        let id = *w3::pick(doc, part, c.origin, c.dir)
-            .first()
-            .ok_or("Click an object")?;
-        let m = &meshes
-            .iter()
-            .find(|(i, _)| *i == id)
-            .ok_or("Click an object")?
-            .1;
-        let picked = match mode {
-            AlignMode::Surfaces => {
-                let (_, f) = design::surface(c.origin, c.dir, std::slice::from_ref(m))
-                    .ok_or("Click a surface")?;
-                Picked::Face(f)
+        let shapes = self.window3d_shapes().ok_or("Open a 3D window")?;
+        let reach = self.window3d_reach(&shapes);
+        let picked = view::align_pick(&shapes, self.library_doc()?, part, mode, c, reach);
+        // The reference planes are targets only (HLIB-044).
+        let (id, picked) = match (picked, src) {
+            (Ok((id, p)), _) => (Some(id), p),
+            (Err(_), Some(_)) if mode == AlignMode::Surfaces => {
+                let k = reference_under(&shapes, c).ok_or("Click a surface")?;
+                (None, Picked::Face(reference_face(k, c)))
             }
-            AlignMode::Points => {
-                let keys = design::key_points(m);
-                let p = design::place(c.origin, c.dir, &Constraint::Ground, &keys, tol)
-                    .filter(|p| keys.contains(p))
-                    .ok_or("Click a key point")?;
-                Picked::Point(p)
-            }
-            AlignMode::Edges => {
-                let (a, b) = design::nearest_edge(c.origin, c.dir, &design::edges(m), tol)
-                    .ok_or("Click an edge")?;
-                Picked::Edge(a, b)
-            }
+            (Err(e), _) => return Err(e),
         };
         let Some((sid, s)) = src else {
-            if let Some(t) = self.tools() {
+            if let (Some(t), Some(id)) = (self.tools(), id) {
                 t.tool = Tool::Align {
                     mode,
                     src: Some((id, picked)),
@@ -587,7 +1008,7 @@ impl AppState {
             }
             return Ok(());
         };
-        if sid == id {
+        if id == Some(sid) {
             return Err("Pick the target on another object".into());
         }
         let offset = self
@@ -603,7 +1024,7 @@ impl AppState {
         };
         self.finish_tool();
         let cs = w3::align(self.library_doc()?, sid, &motion)?;
-        self.library_commit("Align", cs)
+        self.window3d_commit("Align", cs)
     }
 
     /// Pattern (HLIB-046) of the selection.
@@ -611,7 +1032,7 @@ impl AppState {
         let w = self.harness_w3d.as_ref().ok_or("Open a 3D window")?;
         let (sel, pat) = (w.selection.clone(), w.tools.pattern.clone());
         let cs = w3::pattern(self.library_doc()?, &sel, &pat)?;
-        self.library_commit("Pattern", cs)
+        self.window3d_commit("Pattern", cs)
     }
 
     /// Adds solid `p` at `at` to the open window (HLIB-048, HLIB-049).
@@ -645,7 +1066,7 @@ pub fn panel(
     ask: &mut Option<Ask>,
 ) {
     let Ok(doc) = state.library_doc() else { return };
-    egui::CollapsingHeader::new(i.tr("Handles and items")).show(ui, |ui| {
+    egui::CollapsingHeader::new(i.tr("Pins, handles and items")).show(ui, |ui| {
         crate::harness_window3d_logic_ui::commands(state, ui, i, w, ask);
     });
     let t = &mut w.tools;
@@ -682,9 +1103,6 @@ pub fn panel(
                         axis: Vec::new(),
                     };
                 }
-                if ui.small_button(i.tr("Pin")).clicked() {
-                    t.tool = Tool::Pin;
-                }
             });
             ui.horizontal_wrapped(|ui| {
                 let [cw, ch] = t.grid;
@@ -717,6 +1135,7 @@ pub fn panel(
                         "Annotation",
                         Aux::Annotation {
                             text: t.note.clone(),
+                            font: t.font.clone(),
                         },
                     ),
                     ("Coordinate system", Aux::CoordinateSystem { size: 10.0 }),
@@ -730,22 +1149,30 @@ pub fn panel(
                     }
                 }
             });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Pin radius"));
-                ui.add(egui::DragValue::new(&mut t.pin_radius).range(0.01..=1000.0));
-                ui.label(i.tr("Cells"));
-                ui.add(egui::DragValue::new(&mut t.grid[0]).range(0.01..=1000.0));
-                ui.add(egui::DragValue::new(&mut t.grid[1]).range(0.01..=1000.0));
+            ui.horizontal_wrapped(|ui| {
+                let l = ui.label(i.tr("Cells")).id;
+                ui.add(egui::DragValue::new(&mut t.grid[0]).range(0.01..=1000.0))
+                    .labelled_by(l);
+                ui.add(egui::DragValue::new(&mut t.grid[1]).range(0.01..=1000.0))
+                    .labelled_by(l);
             });
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Rays"));
-                ui.add(egui::DragValue::new(&mut t.rays).range(1..=360));
-                ui.label(i.tr("Circle distance"));
-                ui.add(egui::DragValue::new(&mut t.circle).range(0.0..=1000.0));
-                ui.label(i.tr("Text"));
-                ui.add(text_field(&mut t.note, 80.0));
+            ui.horizontal_wrapped(|ui| {
+                let l = ui.label(i.tr("Rays")).id;
+                ui.add(egui::DragValue::new(&mut t.rays).range(1..=360))
+                    .labelled_by(l);
+                let l = ui.label(i.tr("Circle distance")).id;
+                ui.add(egui::DragValue::new(&mut t.circle).range(0.0..=1000.0))
+                    .labelled_by(l);
             });
-            ui.horizontal(|ui| {
+            // HLIB-051: an annotation's text and font come before its position.
+            ui.horizontal_wrapped(|ui| {
+                let l = ui.label(i.tr("Text")).id;
+                ui.add(text_field(&mut t.note, 80.0)).labelled_by(l);
+                crate::harness_window3d_ui::font_fields(ui, i, &mut t.font);
+                ui.checkbox(&mut t.anchored, i.tr("Anchored"))
+                    .on_hover_text(i.tr("Click the key point first, then where the text goes"));
+            });
+            ui.horizontal_wrapped(|ui| {
                 ui.label(i.tr("Align"));
                 for (m, label) in [
                     (AlignMode::Surfaces, "Surfaces"),
@@ -756,19 +1183,16 @@ pub fn panel(
                         t.tool = Tool::Align { mode: m, src: None };
                     }
                 }
-                ui.label(i.tr("Offset"));
-                ui.add(text_field(&mut t.offset, 40.0));
+                let l = ui.label(i.tr("Offset")).id;
+                ui.add(text_field(&mut t.offset, 40.0)).labelled_by(l);
             });
-            if ui
-                .selectable_label(matches!(t.tool, Tool::Measure { .. }), i.tr("Measure"))
-                .clicked()
-            {
-                t.tool = if matches!(t.tool, Tool::Measure { .. }) {
-                    Tool::Select
-                } else {
-                    Tool::Measure { pts: Vec::new() }
-                };
-            }
+            ui.horizontal_wrapped(|ui| {
+                let on = matches!(t.tool, Tool::Measure { .. });
+                if ui.selectable_label(on, i.tr("Measure")).clicked() {
+                    t.tool = if on { Tool::Select } else { Tool::measure() };
+                }
+                ui.checkbox(&mut t.linear, i.tr("One distance"));
+            });
         });
     // The design aids (HLIB-043).
     ui.horizontal_wrapped(|ui| {
@@ -777,7 +1201,7 @@ pub fn panel(
         }
     });
     if matches!(t.aid, Aid::LockAxis | Aid::LockPlane) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
                 ui.radio_value(&mut t.lock_axis, k, *a);
             }
@@ -785,6 +1209,12 @@ pub fn panel(
     }
     if t.aid == Aid::Plane {
         ui.horizontal_wrapped(|ui| {
+            for (name, c) in design::REFERENCE_PLANES {
+                let on = t.constraint == Some(c);
+                if ui.selectable_label(on, i.tr(name)).clicked() {
+                    t.constraint = Some(c);
+                }
+            }
             for (id, c) in w3::planes(doc, w.part) {
                 let name = doc.get(id).map(|o| o.text(w3::NAME_KEY)).unwrap_or("");
                 if ui.selectable_label(t.constraint == Some(c), name).clicked() {
@@ -808,6 +1238,10 @@ pub fn panel(
             Tool::Extrude { .. } => i.tr("Height point").to_string(),
             Tool::Revolve { axis, .. } if axis.len() < 2 => i.tr("Axis points").to_string(),
             Tool::Revolve { .. } => i.tr("End angle").to_string(),
+            Tool::Aux {
+                template: Aux::Annotation { .. },
+                pts,
+            } if t.anchored && pts.is_empty() => i.tr("Click a key point").to_string(),
             Tool::Aux { .. } => format!("{} ({pts})", i.tr("Points")),
             Tool::Pin => i.tr("Pin position").to_string(),
             Tool::Align { src: None, .. } => i.tr("Pick on the source").to_string(),
@@ -819,10 +1253,10 @@ pub fn panel(
             Tool::Select => String::new(),
         };
         ui.label(hint);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (k, a) in ["X", "Y", "Z"].iter().enumerate() {
-                ui.label(*a);
-                ui.add(text_field(&mut t.typed[k], 40.0));
+                let l = ui.label(*a).id;
+                ui.add(text_field(&mut t.typed[k], 40.0)).labelled_by(l);
             }
             if ui.button(i.tr("OK")).clicked() {
                 let p = [0, 1, 2].map(|k| num(&t.typed[k]).unwrap_or(0.0));
@@ -831,7 +1265,22 @@ pub fn panel(
                 }));
             }
         });
-        ui.horizontal(|ui| {
+        // HLIB-043: a length, the mouse gives the direction.
+        if !matches!(t.tool, Tool::Align { .. } | Tool::ControlPoint) {
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut t.by_distance, i.tr("Distance"));
+                let field = egui::DragValue::new(&mut t.distance)
+                    .range(0.001..=100_000.0)
+                    .max_decimals(3);
+                ui.add_enabled(t.by_distance, field)
+                    .accessible_name(i.tr("Distance from the last point"))
+                    .on_hover_text(i.tr("Distance from the last point"));
+            });
+        }
+        if matches!(&t.tool, Tool::Revolve { closed: true, axis, .. } if axis.is_empty()) {
+            ui.checkbox(&mut t.axis_edge, i.tr("Existing edge"));
+        }
+        ui.horizontal_wrapped(|ui| {
             if matches!(
                 t.tool,
                 Tool::Extrude { closed: false, .. } | Tool::Revolve { closed: false, .. }
@@ -847,7 +1296,8 @@ pub fn panel(
             } = &t.tool
                 && axis.len() == 2
             {
-                ui.add(text_field(&mut t.angle, 40.0));
+                ui.add(text_field(&mut t.angle, 40.0))
+                    .accessible_name(i.tr("End angle"));
                 if ui.button(i.tr("Finish")).clicked() {
                     let a = num(&t.angle).unwrap_or(0.0);
                     *ask = Some(Box::new(move |s: &mut AppState| {
@@ -859,7 +1309,7 @@ pub fn panel(
                 t.tool = Tool::Select;
             }
         });
-        if let Tool::Measure { pts } = &t.tool {
+        if let Tool::Measure { pts, .. } = &t.tool {
             let (links, total) = chain(pts);
             ui.horizontal_wrapped(|ui| {
                 for l in &links {
@@ -870,8 +1320,10 @@ pub fn panel(
         }
     }
     // Pattern (HLIB-046).
+    w.tools.pattern_open = false;
     if !w.selection.is_empty() {
         egui::CollapsingHeader::new(i.tr("Pattern")).show(ui, |ui| {
+            w.tools.pattern_open = true;
             let p = &mut w.tools.pattern;
             egui::Grid::new("w3d_pattern").show(ui, |ui| {
                 ui.label("");
@@ -879,27 +1331,36 @@ pub fn panel(
                     ui.label(a);
                 }
                 ui.end_row();
-                ui.label(i.tr("Copies"));
+                let l = ui.label(i.tr("Copies")).id;
                 for c in &mut p.counts {
-                    ui.add(egui::DragValue::new(c).range(1..=100));
+                    ui.add(egui::DragValue::new(c).range(1..=100))
+                        .labelled_by(l);
                 }
                 ui.end_row();
-                ui.label(i.tr("Distance"));
+                let l = ui.label(i.tr("Distance")).id;
                 for o in &mut p.offsets {
-                    ui.add(egui::DragValue::new(o));
+                    ui.add(egui::DragValue::new(o)).labelled_by(l);
                 }
                 ui.end_row();
-                ui.label(i.tr("Odd row offset"));
-                ui.add(egui::DragValue::new(&mut p.odd_offset));
+                let l = ui.label(i.tr("Odd row offset")).id;
+                ui.add(egui::DragValue::new(&mut p.odd_offset))
+                    .labelled_by(l);
                 ui.end_row();
-                ui.label(i.tr("Name prefix"));
-                ui.add(text_field(&mut p.prefix, 60.0));
+                let l = ui.label(i.tr("Rotation")).id;
+                ui.add(egui::DragValue::new(&mut p.rotation).suffix("°"))
+                    .labelled_by(l)
+                    .on_hover_text(
+                        i.tr("Turns the rows and columns; also by the ring in the view"),
+                    );
                 ui.end_row();
-                ui.label(i.tr("Separator"));
-                ui.add(text_field(&mut p.separator, 30.0));
+                let l = ui.label(i.tr("Name prefix")).id;
+                ui.add(text_field(&mut p.prefix, 60.0)).labelled_by(l);
                 ui.end_row();
-                ui.label(i.tr("Starting index"));
-                ui.add(egui::DragValue::new(&mut p.start));
+                let l = ui.label(i.tr("Separator")).id;
+                ui.add(text_field(&mut p.separator, 30.0)).labelled_by(l);
+                ui.end_row();
+                let l = ui.label(i.tr("Starting index")).id;
+                ui.add(egui::DragValue::new(&mut p.start)).labelled_by(l);
                 ui.end_row();
             });
             if ui.button(i.tr("OK")).clicked() {
@@ -922,6 +1383,7 @@ mod tests {
             dir: v3(0.0, 0.0, -1.0),
             ctrl: false,
             alt: false,
+            shift: false,
             screen: egui::Pos2::ZERO,
         };
         assert!(s.take_window3d_tool_click(&c));
@@ -1048,6 +1510,7 @@ mod tests {
                 dir: v3(0.0, 0.0, d),
                 ctrl: false,
                 alt: false,
+                shift: false,
                 screen: egui::Pos2::ZERO,
             };
             assert!(s.take_window3d_tool_click(&c));

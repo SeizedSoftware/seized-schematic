@@ -125,6 +125,29 @@ impl Quat {
         .normalized()
     }
 
+    /// The rotation by `x`, then `y`, then `z` degrees about the fixed axes.
+    pub fn from_xyz([x, y, z]: [f64; 3]) -> Quat {
+        let about = |a, deg| Quat::axis_angle(a, deg);
+        about(v3(0.0, 0.0, 1.0), z) * about(v3(0.0, 1.0, 0.0), y) * about(v3(1.0, 0.0, 0.0), x)
+    }
+
+    /// The angles [`Quat::from_xyz`] makes the rotation from, in degrees.
+    pub fn to_xyz(self) -> [f64; 3] {
+        let q = self.normalized();
+        let s = (2.0 * (q.w * q.y - q.z * q.x)).clamp(-1.0, 1.0);
+        let y = s.asin();
+        let (x, z) = if s.abs() > 1.0 - 1e-9 {
+            // Straight up or down X and Z turn about the same axis: Z does it all.
+            (0.0, 2.0 * (-q.x * s.signum()).atan2(q.w))
+        } else {
+            (
+                (2.0 * (q.w * q.x + q.y * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.y * q.y)),
+                (2.0 * (q.w * q.z + q.x * q.y)).atan2(1.0 - 2.0 * (q.y * q.y + q.z * q.z)),
+            )
+        };
+        [x, y, z].map(f64::to_degrees)
+    }
+
     pub fn rotate(self, p: Vec3) -> Vec3 {
         let u = v3(self.x, self.y, self.z);
         let t = u.cross(p) * 2.0;
@@ -740,5 +763,23 @@ mod tests {
         assert_eq!(a.triangles[4], [4, 6, 5]);
         assert_eq!(a.faces[2].first, 4);
         assert!(close(a.positions[5], v3(6.0, 0.0, 0.0)));
+    }
+
+    #[test]
+    fn angles_about_the_axes_and_back() {
+        for a in [
+            [10.0, 20.0, 30.0],
+            [-100.0, 45.0, 170.0],
+            [0.0, 90.0, 25.0],
+            [0.0, -90.0, 25.0],
+        ] {
+            let q = Quat::from_xyz(a);
+            let back = Quat::from_xyz(q.to_xyz());
+            for p in [v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0)] {
+                assert!((q.rotate(p) - back.rotate(p)).length() < 1e-6, "{a:?}");
+            }
+        }
+        let t = Quat::from_xyz([90.0, 0.0, 0.0]).rotate(v3(0.0, 1.0, 0.0));
+        assert!((t - v3(0.0, 0.0, 1.0)).length() < 1e-9);
     }
 }

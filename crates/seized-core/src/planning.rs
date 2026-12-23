@@ -682,7 +682,10 @@ pub fn match_templates(templates: &[&Object], functions: &[&Object]) -> Vec<(Obj
         if let Some(f) = functions.iter().find(|f| {
             !used.contains(&f.id)
                 && id(f).is_empty()
-                && crate::function::Function(f).definition_key() == t.text(ft::DEFINITION_KEY)
+                && crate::own_definitions::same(
+                    crate::function::Function(f).definition_key(),
+                    t.text(ft::DEFINITION_KEY),
+                )
         }) {
             used.push(f.id);
             out.push((t.id, f.id));

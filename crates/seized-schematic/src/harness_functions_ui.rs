@@ -55,7 +55,7 @@ type Edit = Box<dyn FnOnce(&mut Sheet) -> Result<(), String>>;
 
 /// The two panes with their commands.
 pub fn section(
-    state: &AppState,
+    state: &mut AppState,
     ui: &mut egui::Ui,
     i: &I18n,
     w: &mut LibraryWindow,
@@ -74,7 +74,7 @@ pub fn section(
         definitions(&mut cols[0], i, t, &sheet, &mut edit);
         unassigned_pins(&mut cols[1], i, t, &sheet, &mut edit);
     });
-    chooser(ui.ctx(), i, t, &mut edit);
+    chooser(state, ui.ctx(), i, t, &mut edit);
     if let Some(f) = edit {
         *ask = Some(Box::new(move |s: &mut AppState| {
             s.edit_harness_functions(part, f)
@@ -305,7 +305,13 @@ fn choose() -> DefinitionsDialog {
     }
 }
 
-fn chooser(ctx: &egui::Context, i: &I18n, t: &mut Tab, edit: &mut Option<Edit>) {
+fn chooser(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    t: &mut Tab,
+    edit: &mut Option<Edit>,
+) {
     let Some((purpose, d)) = &mut t.choosing else {
         return;
     };
@@ -316,7 +322,7 @@ fn chooser(ctx: &egui::Context, i: &I18n, t: &mut Tab, edit: &mut Option<Edit>) 
         .id(egui::Id::unique("harness_function_chooser"))
         .open(&mut open)
         .resizable(false)
-        .show(ctx, |ui| answer = dialog_ui(ui, i, d));
+        .show(ctx, |ui| answer = dialog_ui(state, ui, i, d));
     match answer {
         Answer::Open if open => return,
         Answer::Open | Answer::Closed => {}

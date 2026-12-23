@@ -408,26 +408,6 @@ impl Placement {
         self.q.rotate(p * self.scale) + self.t
     }
 
-    /// Move (HLIB-041): by `d` in global coordinates, or along the object's own axes.
-    pub fn moved(&self, d: Vec3, local: bool) -> Placement {
-        let d = if local { self.q.rotate(d) } else { d };
-        Placement {
-            t: self.t + d,
-            ..*self
-        }
-    }
-
-    /// Rotate (HLIB-041): `degrees` about a global axis through the object's origin, or about
-    /// its own axis.
-    pub fn rotated(&self, axis: Vec3, degrees: f64, local: bool) -> Placement {
-        let r = Quat::axis_angle(axis, degrees);
-        let q = if local { self.q * r } else { r * self.q };
-        Placement {
-            q: q.normalized(),
-            ..*self
-        }
-    }
-
     /// `self` after `other`: the placement applying `other`, then `self`.
     pub fn compose(&self, other: &Placement) -> Placement {
         Placement {
@@ -603,13 +583,7 @@ mod tests {
     }
 
     #[test]
-    fn placements_move_and_rotate_globally_and_locally() {
-        let p = Placement::default().rotated(v3(0.0, 0.0, 1.0), 90.0, false);
-        // Local X is now global Y.
-        let local = p.moved(v3(10.0, 0.0, 0.0), true);
-        assert!((local.t - v3(0.0, 10.0, 0.0)).length() < 1e-9);
-        let global = p.moved(v3(10.0, 0.0, 0.0), false);
-        assert!((global.t - v3(10.0, 0.0, 0.0)).length() < 1e-9);
+    fn a_placement_scales_what_it_places() {
         let s = Placement {
             scale: 2.0,
             ..Placement::default()

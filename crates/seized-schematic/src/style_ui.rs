@@ -498,7 +498,7 @@ pub fn material_row(
         o.text(st::MATERIAL_KEY).to_string()
     };
     ui.horizontal(|ui| {
-        ui.label(i.tr("Material"));
+        let l = ui.label(i.tr("Material")).id;
         egui::ComboBox::from_id_salt(("material_row", id))
             .selected_text(current)
             .show_ui(ui, |ui| {
@@ -513,7 +513,9 @@ pub fn material_row(
                         }));
                     }
                 }
-            });
+            })
+            .response
+            .labelled_by(l);
         if let Some(panel) = edit
             && ui.small_button(i.tr("Edit")).clicked()
         {
