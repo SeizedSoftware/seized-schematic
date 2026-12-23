@@ -312,11 +312,16 @@ pub fn move_to(
     doc.get(id)
         .filter(|o| o.class == CLASS)
         .ok_or("No such point")?;
-    Ok(vec![
+    Ok(placed(id, at, rotation).into())
+}
+
+/// The changes putting point `id` at `at`, turned to `rotation`.
+pub(crate) fn placed(id: ObjectId, at: Point, rotation: f64) -> [Change; 3] {
+    [
         Change::set(id, X_KEY, Value::Dec(at.x)),
         Change::set(id, Y_KEY, Value::Dec(at.y)),
         Change::set(id, ROTATION_KEY, Value::Dec(rotation)),
-    ])
+    ]
 }
 
 /// Deletes point `id`: only a custom dimension point (HPRT-028, HPRT-043).

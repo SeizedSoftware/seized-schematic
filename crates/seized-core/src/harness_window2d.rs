@@ -422,18 +422,216 @@ pub fn resolve(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// The changes transforming elements `ids` (groups resolved) by `t` (HLIB-058): shapes
-/// transformed; texts keep reading left to right and scale their size.
+/// transformed; texts keep reading left to right and scale their size; the window's points
+/// go along and turn with it.
 pub fn transform(doc: &Document, ids: &[ObjectId], t: &Transform) -> Vec<Change> {
+    use crate::harness_points2d as p2;
     let layers = crate::layers::Layers::of(doc);
     let mut out = Vec::new();
     for id in resolve(doc, ids) {
         let Some(o) = doc.get(id) else { continue };
+        if o.class == p2::CLASS {
+            let (at, a) = p2::placement(o);
+            let ahead = at + pt(a.to_radians().cos(), a.to_radians().sin());
+            let (to, d) = (t.apply(at), t.apply(ahead) - t.apply(at));
+            out.extend(p2::placed(id, to, d.y.atan2(d.x).to_degrees()));
+            continue;
+        }
         let Some(s) = graphics::shape_of(o) else {
             continue;
         };
         out.push(graphics::set_shape(id, s.transform(t)));
         for (k, v) in crate::text::transform_props(o, layers.of_element(o), t) {
             out.push(Change::set(id, k, v));
+        }
+    }
+    out
+}
+
+/// Dragging the handle of element `id` at `from` to `to` (HLIB-058). What it does depends on
+/// the shape: a corner or an end goes along, a circle's or ellipse's outline changes the
+/// radius it lies on, an arc's end runs along the arc, a centre takes the shape with it.
+pub fn reshape(doc: &Document, id: ObjectId, from: Point, to: Point) -> Option<Change> {
+    let s = graphics::shape_of(doc.get(id)?)?;
+    let e = pt(1e-6, 1e-6);
+    let at = seized_geom::Rect::from_corners(from - e, from + e);
+    let d = to - from;
+    let centred = s.center().is_some_and(|c| at.contains(c));
+    let new = match s {
+        Shape::Circle { center, .. } if !centred => Shape::Circle {
+            center: *center,
+            radius: (to - *center).length(),
+        },
+        Shape::Ellipse {
+            center,
+            rx,
+            ry,
+            angle,
+        } if !centred => {
+            let x = pt(angle.to_radians().cos(), angle.to_radians().sin());
+            let y = pt(-x.y, x.x);
+            let (old, new) = (from - *center, to - *center);
+            let major = old.dot(x).abs() > old.dot(y).abs();
+            Shape::Ellipse {
+                center: *center,
+                rx: if major { new.dot(x).abs() } else { *rx },
+                ry: if major { *ry } else { new.dot(y).abs() },
+                angle: *angle,
+            }
+        }
+        Shape::Arc(a) | Shape::Sector(a) if !centred => {
+            let v = to - a.center;
+            let deg = v.y.atan2(v.x).to_degrees();
+            let mut a = *a;
+            if at.contains(a.start_point()) {
+                a.sweep = (a.end() - deg).rem_euclid(360.0);
+                a.start = deg.rem_euclid(360.0);
+            } else {
+                a.sweep = (deg - a.start).rem_euclid(360.0);
+            }
+            match s {
+                Shape::Arc(_) => Shape::Arc(a),
+                _ => Shape::Sector(a),
+            }
+        }
+        Shape::Rectangle { corner, angle, .. } if !centred => {
+            let back = Transform::rotate(-angle, *corner);
+            let there = Transform::rotate(*angle, *corner);
+            let (f, t) = (back.apply(from), back.apply(to));
+            s.transform(&back)
+                .stretch(seized_geom::Rect::from_corners(f - e, f + e), t - f)
+                .transform(&there)
+        }
+        _ if centred => s.transform(&Transform::translate(d)),
+        _ => s.stretch(at, d),
+    };
+    let flat = |s: &Shape| {
+        let b = s.bounds();
+        b.max.x - b.min.x < seized_geom::EPS && b.max.y - b.min.y < seized_geom::EPS
+    };
+    (new != *s && !flat(&new)).then(|| graphics::set_shape(id, new))
+}
+
+/// The area Fit to background shows (HLIB-058): the background, which stands where a
+/// drawing border's edge does.
+pub fn background_area(o: &Object) -> seized_geom::Rect {
+    let ((w, h), _) = background(o);
+    seized_geom::Rect::from_corners(pt(0.0, 0.0), pt(w, h))
+}
+
+/// A point typed for a command (HLIB-060): `x; y` in the window, or `length < angle` from
+/// the point before.
+pub fn typed_point(text: &str, before: Option<Point>) -> Result<Point, String> {
+    let n = |t: &str| {
+        t.trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| "Type X; Y or length < angle".to_string())
+    };
+    if let Some((l, a)) = text.split_once('<') {
+        let from = before.ok_or("A length and an angle need a point before them")?;
+        let (l, a) = (n(l)?, n(a)?.to_radians());
+        return Ok(from + pt(l * a.cos(), l * a.sin()));
+    }
+    let (x, y) = text.split_once(';').ok_or("Type X; Y or length < angle")?;
+    Ok(pt(n(x)?, n(y)?))
+}
+
+/// What an end of an annotation's leader or of a dimension is fixed to (HLIB-061): point
+/// `point` of element `to`, which it follows.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Anchor {
+    /// Which point of the anchored object: 0 its first, 1 its second.
+    end: usize,
+    to: String,
+    point: usize,
+}
+
+/// The ends of a leader or a dimension fixed to key points, as JSON.
+pub const ANCHORS_KEY: &str = "harness_w2d.anchors";
+
+/// The key point of window `window` within `tol` of `p`: its element, its number among the
+/// element's points, and where it is.
+fn key_point_at(
+    doc: &Document,
+    window: ObjectId,
+    p: Point,
+    tol: f64,
+) -> Option<(ObjectId, usize, Point)> {
+    graphics::elements(doc, window)
+        .into_iter()
+        .filter_map(|o| Some((o.id, graphics::shape_of(o)?)))
+        .flat_map(|(id, s)| {
+            s.element_points()
+                .into_iter()
+                .enumerate()
+                .map(move |(k, q)| (id, k, q))
+        })
+        .map(|x| ((x.2 - p).length(), x))
+        .filter(|x| x.0 <= tol)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|x| x.1)
+}
+
+/// `points` moved onto the key points of `window` within `tol` of them, and the property
+/// that keeps them there; `None` without any.
+pub fn anchored(doc: &Document, window: ObjectId, points: &mut [Point], tol: f64) -> Option<Value> {
+    let mut held = Vec::new();
+    for (end, p) in points.iter_mut().enumerate() {
+        if let Some((to, point, at)) = key_point_at(doc, window, *p, tol) {
+            *p = at;
+            let to = to.0.to_string();
+            held.push(Anchor { end, to, point });
+        }
+    }
+    (!held.is_empty())
+        .then(|| Value::Text(serde_json::to_string(&held).expect("anchors serialize")))
+}
+
+/// Shape `s` with its end `end` at `p`: a line's end or a dimension's measured point.
+fn with_end(s: &Shape, end: usize, p: Point) -> Shape {
+    let mut s = s.clone();
+    match &mut s {
+        Shape::Line { a, b } => *(if end == 0 { a } else { b }) = p,
+        Shape::Dimension(d) => {
+            if let Some(x) = d.points.get_mut(end) {
+                *x = p;
+            }
+            if let (seized_geom::DimKind::Aligned, [a, b]) = (d.kind, &d.points[..]) {
+                d.angle = (b.y - a.y).atan2(b.x - a.x).to_degrees();
+            }
+        }
+        _ => {}
+    }
+    s
+}
+
+/// The leaders and dimensions that follow edit `applied` (for the parts database's rules):
+/// an end fixed to a key point goes where that point went.
+pub fn derive(doc: &Document, applied: &[Change]) -> Vec<Change> {
+    let mut windows: Vec<ObjectId> = applied
+        .iter()
+        .filter_map(|c| doc.get(c.target())?.parent)
+        .filter(|w| doc.get(*w).is_some_and(|o| o.class == WINDOW_CLASS))
+        .collect();
+    windows.sort();
+    windows.dedup();
+    let mut out = Vec::new();
+    for o in windows.into_iter().flat_map(|w| graphics::elements(doc, w)) {
+        let held: Vec<Anchor> = serde_json::from_str(o.text(ANCHORS_KEY)).unwrap_or_default();
+        let Some(s) = graphics::shape_of(o).filter(|_| !held.is_empty()) else {
+            continue;
+        };
+        let new = held.iter().fold(s.clone(), |s, a| {
+            let at = ObjectId::parse(&a.to)
+                .and_then(|id| graphics::shape_of(doc.get(id)?))
+                .and_then(|t| t.element_points().get(a.point).copied());
+            at.map_or_else(|| s.clone(), |p| with_end(&s, a.end, p))
+        });
+        if new != *s {
+            out.push(graphics::set_shape(o.id, new));
         }
     }
     out
@@ -529,6 +727,27 @@ pub fn grid_shapes(
         });
     }
     Some(out)
+}
+
+/// An ellipse through three points (HLIB-060): the two ends of its major axis and a point
+/// its line passes.
+pub fn ellipse_through(start: Point, end: Point, on: Point) -> Option<Shape> {
+    let center = (start + end) * 0.5;
+    let u = end - center;
+    let rx = u.length();
+    if rx < seized_geom::EPS {
+        return None;
+    }
+    let x = u * (1.0 / rx);
+    let (a, b) = ((on - center).dot(x), (on - center).dot(pt(-x.y, x.x)).abs());
+    // The line is nowhere beyond the ends of the major axis.
+    let rest = 1.0 - (a / rx).powi(2);
+    (rest > 1e-9 && b > seized_geom::EPS).then(|| Shape::Ellipse {
+        center,
+        rx,
+        ry: b / rest.sqrt(),
+        angle: x.y.atan2(x.x).to_degrees(),
+    })
 }
 
 /// An ellipse by its axes (HLIB-060): the centre of the major axis, its end, and a point
@@ -884,5 +1103,91 @@ mod tests {
         {
             doc.get_mut(id).unwrap().props.remove(&key, 0);
         }
+    }
+
+    #[test]
+    fn handles_reshape_by_the_kind_of_shape() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let mut dragged = |s: Shape, from: Point, to: Point| {
+            let (id, c) = graphics::new_element(w, s);
+            apply_raw(&mut doc, vec![c]);
+            let c = reshape(&doc, id, from, to).expect("it changes");
+            apply_raw(&mut doc, vec![c]);
+            graphics::shape_of(doc.get(id).unwrap()).unwrap().clone()
+        };
+        let circle = Shape::Circle {
+            center: pt(5.0, 5.0),
+            radius: 2.0,
+        };
+        let r = dragged(circle.clone(), pt(7.0, 5.0), pt(9.0, 5.0));
+        assert!(matches!(r, Shape::Circle { radius, .. } if (radius - 4.0).abs() < 1e-9));
+        let r = dragged(circle, pt(5.0, 5.0), pt(6.0, 5.0));
+        assert!(
+            matches!(r, Shape::Circle { center, radius } if center == pt(6.0, 5.0) && radius == 2.0)
+        );
+        let e = ellipse(pt(0.0, 0.0), pt(4.0, 0.0), pt(0.0, 2.0)).unwrap();
+        let r = dragged(e, pt(0.0, 2.0), pt(0.0, 3.0));
+        assert!(matches!(r, Shape::Ellipse { rx, ry, .. } if rx == 4.0 && (ry - 3.0).abs() < 1e-9));
+        let r = dragged(
+            Shape::rect(pt(0.0, 0.0), pt(4.0, 2.0)),
+            pt(4.0, 2.0),
+            pt(6.0, 5.0),
+        );
+        let b = r.bounds();
+        assert!(
+            (b.max - pt(6.0, 5.0)).length() < 1e-9 && b.min.length() < 1e-9,
+            "{b:?}"
+        );
+    }
+
+    #[test]
+    fn typed_points_and_the_ellipse_through_three() {
+        assert_eq!(typed_point("3; 4,5", None).unwrap(), pt(3.0, 4.5));
+        let p = typed_point("10 < 90", Some(pt(1.0, 1.0))).unwrap();
+        assert!((p - pt(1.0, 11.0)).length() < 1e-9);
+        assert!(typed_point("10 < 90", None).is_err() && typed_point("7", None).is_err());
+        // HLIB-060: it starts at one end of the major axis and passes the third point.
+        let e = ellipse_through(pt(0.0, 0.0), pt(10.0, 0.0), pt(5.0, 3.0)).unwrap();
+        let Shape::Ellipse { center, rx, ry, .. } = e else {
+            panic!("an ellipse")
+        };
+        assert!(center == pt(5.0, 0.0) && rx == 5.0 && (ry - 3.0).abs() < 1e-9);
+        assert!(ellipse_through(pt(0.0, 0.0), pt(10.0, 0.0), pt(12.0, 3.0)).is_none());
+    }
+
+    #[test]
+    fn a_leader_and_a_dimension_follow_the_key_points_they_are_fixed_to() {
+        let (mut doc, part) = part();
+        let (w, c) = add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let (r, c) = graphics::new_element(w, Shape::rect(pt(0.0, 0.0), pt(10.0, 5.0)));
+        apply_raw(&mut doc, vec![c]);
+        let mut pts = [pt(9.8, 5.1), pt(20.0, 20.0)];
+        let held = anchored(&doc, w, &mut pts, 0.5).expect("near a corner");
+        assert_eq!(pts[0], pt(10.0, 5.0));
+        let (l, c) = graphics::new_element(
+            w,
+            Shape::Line {
+                a: pts[0],
+                b: pts[1],
+            },
+        );
+        apply_raw(&mut doc, vec![c, Change::set(l, ANCHORS_KEY, held)]);
+        let cs = transform(&doc, &[r], &Transform::translate(pt(1.0, 2.0)));
+        apply_raw(&mut doc, cs.clone());
+        let follow = derive(&doc, &cs);
+        assert_eq!(follow.len(), 1);
+        apply_raw(&mut doc, follow);
+        let s = graphics::shape_of(doc.get(l).unwrap()).unwrap();
+        assert_eq!(
+            *s,
+            Shape::Line {
+                a: pt(11.0, 7.0),
+                b: pt(20.0, 20.0)
+            }
+        );
+        assert!(derive(&doc, &cs).is_empty(), "in line");
     }
 }

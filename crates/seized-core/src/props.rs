@@ -1881,6 +1881,7 @@ impl PropertyRegistry {
                     PropertyDef::new(w2::HIGHLIGHTABLE_KEY, "Highlightable", ValueType::Bool),
                     PropertyDef::new(w2::ROTATION_KEY, "Rotation", ValueType::Dec).internal(),
                     PropertyDef::new(w2::SCALE_KEY, "Scale", ValueType::Dec).internal(),
+                    PropertyDef::new(w2::ANCHORS_KEY, "Fixed ends", ValueType::Text).internal(),
                 ] {
                     self.define(c, d);
                 }
