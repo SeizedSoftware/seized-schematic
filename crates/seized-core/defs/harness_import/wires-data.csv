@@ -1,0 +1,6 @@
+[data]
+#Part number;Category;Cross-section;Outside diameter;Color;Max. voltage
+W-0.5-BK;Wires;0.5;1.6;BK;300
+W-0.75-RD;Wires;0.75;1.9;RD;300
+W-1.5-BU;Wires;1.5;2.6;BU;600
+W-AWG18-WH;Wires;AWG 18;2.0;WH;600

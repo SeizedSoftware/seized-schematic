@@ -330,6 +330,14 @@ pub fn text_menu_with(
     multi_line_window(resp, text, i);
 }
 
+/// A one-line text field `width` wide, in a table cell too: a table gives a new cell the
+/// least width there is, and a field that only wishes for more stays that narrow.
+pub fn text_field(text: &mut dyn egui::TextBuffer, width: f32) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .desired_width(width)
+        .min_size(egui::vec2(width, 0.0))
+}
+
 /// A text field that hands its text over when it is left: `field` shows it, and what is
 /// typed is kept under `key` meanwhile. A field on a plain copy of the stored text, made
 /// anew for each frame, loses every key pressed. True once `text` holds a new value.
