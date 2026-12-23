@@ -131,7 +131,10 @@ pub enum Subject {
 impl Subject {
     fn of(o: &seized_core::object::Object) -> Subject {
         use seized_core::panel_layout as pl;
-        if pl::is_placement(o) {
+        if seized_core::placement3d::is_item(o) {
+            // An item in 3D has its own tab beside its function's, whatever its definition.
+            Subject::Function
+        } else if pl::is_placement(o) {
             Subject::Placement
         } else if pl::is_panel(o) {
             Subject::MountingPanel
