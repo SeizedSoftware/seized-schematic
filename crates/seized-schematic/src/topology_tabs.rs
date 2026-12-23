@@ -3,8 +3,6 @@
 //! with the path's connection filter, a topology function's connection point pattern, and a
 //! structure routing point's connected structures.
 
-use std::collections::BTreeMap;
-
 use eframe::egui;
 use seized_core::command::Change;
 use seized_core::device_tag;
@@ -12,19 +10,23 @@ use seized_core::function::{self, Function};
 use seized_core::object::{Object, ObjectId};
 use seized_core::routing as rt;
 use seized_core::routing3d::RoutingDirection;
-use seized_core::scheme::SchemeSet;
 use seized_core::topology::{self as tp, PatternPoint, Status};
 use seized_core::topology_structures as ts;
 use seized_core::value::{MlText, Value};
 
+use crate::column_schemes::ColumnTable;
 use crate::filter_ui::{FilterDialog, FilterTarget};
 use crate::i18n::I18n;
 use crate::state::AppState;
 
-/// The user setting naming the pattern tab's column scheme (CAB-060).
-pub const COLUMN_SCHEME_SETTING: &str = "user.topology.pattern_column_scheme";
-const COLUMN_SCHEME_GROUP: &str = "columns.connection_point_pattern";
-const COLUMN_SCHEME_KEY: &str = "columns";
+/// The pattern tab's columns and their schemes (CAB-060). The designation is always shown.
+pub const COLUMN_TABLE: ColumnTable = ColumnTable {
+    group: "columns.connection_point_pattern",
+    columns_setting: "user.topology.pattern_columns",
+    scheme_setting: "user.topology.pattern_column_scheme",
+    default: seized_core::settings::PATTERN_COLUMNS,
+    schemes: |s| &mut s.pattern_column_schemes,
+};
 
 /// A column of the connection point pattern tab (CAB-060).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,19 +201,6 @@ impl Column {
     }
 }
 
-fn scheme_values(columns: &[String]) -> BTreeMap<String, Value> {
-    BTreeMap::from([(
-        COLUMN_SCHEME_KEY.to_string(),
-        Value::Text(columns.join(",")),
-    )])
-}
-
-/// The pattern tab's column schemes (CAB-060): the shipped one shows every column.
-pub fn default_column_schemes() -> SchemeSet {
-    let all: Vec<String> = Column::ALL.iter().map(|(_, k, _)| k.to_string()).collect();
-    SchemeSet::new(COLUMN_SCHEME_GROUP, scheme_values(&all))
-}
-
 /// The connection point pattern tab as edited (CAB-060).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PatternEdit {
@@ -219,8 +208,6 @@ pub struct PatternEdit {
     /// identifying fields alone are edited.
     pub local: bool,
     pub rows: Vec<(PatternPoint, Status)>,
-    /// The columns shown, by key.
-    pub columns: Vec<String>,
     /// The name typed for a new column scheme.
     pub scheme_name: String,
 }
@@ -368,7 +355,6 @@ impl TopologyEdit {
             pattern: tp::is_topology_function(o).then(|| PatternEdit {
                 local: tp::local_pattern(o).is_some(),
                 rows: tp::pattern(&s.doc, o, &state.completion()),
-                columns: state.pattern_columns(),
                 scheme_name: String::new(),
             }),
             structures: tp::is_structure_routing_point(o).then(|| {
@@ -469,64 +455,6 @@ impl TopologyEdit {
 }
 
 impl AppState {
-    /// The chosen column scheme of the pattern tab; Default when it is gone.
-    fn pattern_column_scheme(&self) -> String {
-        let name = self.settings.text(COLUMN_SCHEME_SETTING);
-        if self.pattern_column_schemes.get(&name).is_some() {
-            name.to_string()
-        } else {
-            seized_core::scheme::DEFAULT_SCHEME.to_string()
-        }
-    }
-
-    /// The pattern tab's columns by the chosen scheme (CAB-060).
-    pub fn pattern_columns(&self) -> Vec<String> {
-        self.pattern_column_schemes
-            .get(&self.pattern_column_scheme())
-            .and_then(|s| s.values.get(COLUMN_SCHEME_KEY))
-            .and_then(Value::as_text)
-            .unwrap_or("")
-            .split(',')
-            .filter(|k| !k.is_empty())
-            .map(str::to_string)
-            .collect()
-    }
-
-    /// A scheme toolbar command on the pattern tab's column schemes (CAB-060, UI-041).
-    fn run_pattern_column_scheme(
-        &mut self,
-        cmd: crate::widgets::SchemeCmd,
-        p: &mut PatternEdit,
-        i: &I18n,
-    ) -> Result<(), String> {
-        let current = scheme_values(&p.columns);
-        let selected = self.pattern_column_scheme();
-        let config_root = self.config.root.clone();
-        let out = crate::widgets::run_scheme_cmd(
-            cmd,
-            crate::widgets::SchemeTarget {
-                set: &mut self.pattern_column_schemes,
-                selected: &selected,
-                origin: seized_core::scheme::SchemeOrigin::User,
-                config_root: &config_root,
-            },
-            &mut p.scheme_name,
-            || current,
-            i,
-        )?;
-        if out.changed {
-            self.save_user_schemes(&self.pattern_column_schemes)?;
-        }
-        if let Some(n) = out.selected {
-            self.set_setting(COLUMN_SCHEME_SETTING, Value::Text(n))?;
-            p.columns = self.pattern_columns();
-        }
-        if let Some(m) = out.status {
-            self.status = m;
-        }
-        Ok(())
-    }
-
     /// "Update connection point pattern" (CAB-060): the part's pattern with the points of
     /// the device's functions becomes the local pattern of topology function `id`.
     pub fn update_pattern(&self, id: ObjectId, p: &mut PatternEdit) {
@@ -720,6 +648,8 @@ pub fn pattern_tab(
         return;
     };
     let mut cmd = None;
+    let mut keys = COLUMN_TABLE.columns(state);
+    let mut changed = false;
     ui.horizontal(|ui| {
         ui.checkbox(&mut p.local, i.tr("Local connection point pattern"));
         if ui.button(i.tr("Update connection point pattern")).clicked() {
@@ -731,7 +661,7 @@ pub fn pattern_tab(
                 i,
                 "pattern_column_schemes",
                 &state.pattern_column_schemes,
-                &state.pattern_column_scheme(),
+                &COLUMN_TABLE.chosen(state, &state.pattern_column_schemes),
             );
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Name"));
@@ -743,22 +673,25 @@ pub fn pattern_tab(
                 .iter()
                 .map(|(_, k, t)| (k.to_string(), t.to_string()))
                 .collect();
-            crate::widgets::KeyList {
+            changed = crate::widgets::KeyList {
                 id_salt: "pattern_columns",
                 candidates: &candidates,
                 fixed: &["designation"],
                 editable: true,
             }
-            .show(ui, i, &mut p.columns);
+            .show(ui, i, &mut keys);
         });
     });
+    if changed && let Err(e) = COLUMN_TABLE.show(state, &keys) {
+        state.status = e;
+    }
     if let Some(cmd) = cmd
-        && let Err(e) = state.run_pattern_column_scheme(cmd, p, i)
+        && let Err(e) = COLUMN_TABLE.run(state, cmd, &mut p.scheme_name, i)
     {
         state.status = e;
     }
     let local = p.local;
-    let columns = Column::of(&p.columns);
+    let columns = Column::of(&COLUMN_TABLE.columns(state));
     let mut remove = None;
     egui::ScrollArea::both()
         .vscroll(crate::multi_user_ui::scrolls(ui))

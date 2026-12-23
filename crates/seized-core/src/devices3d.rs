@@ -89,11 +89,60 @@ pub(crate) fn device_logic(id: ObjectId, (w, h, d): (f64, f64, f64)) -> Vec<Obje
 }
 
 /// One device to place: the function it is a placement of (its device tag and definition
-/// are copied, so it is the same device, ADR-0119) and its size.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// are copied, so it is the same device, ADR-0119), its size, and what it looks like when that
+/// is no cuboid.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ToPlace {
     pub function: ObjectId,
     pub size: (f64, f64, f64),
+    pub body: Option<std::sync::Arc<Body>>,
+}
+
+/// What a part's 3D macro draws (P3D-018): the elements of its variant (see
+/// [`crate::macro3d::elements`]), and the lower left corner of the box around them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Body {
+    pub elements: Vec<Object>,
+    pub corner: (f64, f64),
+    /// The macro's name and variant.
+    pub source: (String, char),
+}
+
+/// The changes placing `body` with its lower left corner at `at` of `surface`, and the item
+/// that is the device: the macro's first one, which carries any others.
+fn place_body(
+    doc: &Document,
+    surface: &Object,
+    body: &Body,
+    at: &Rigid,
+) -> Result<(ObjectId, Vec<Change>), String> {
+    let handle = at.then_inner(&Rigid {
+        translation: v3(-body.corner.0, -body.corner.1, 0.0),
+        rotation: Quat::IDENTITY,
+    });
+    let source = (body.source.0.as_str(), body.source.1);
+    let (tops, mut changes) =
+        crate::macro3d::place_at(doc, &body.elements, surface, &handle, source)?;
+    let id = *tops.first().ok_or("The 3D macro is empty")?;
+    let frames: Vec<(ObjectId, Rigid)> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Insert(o) if tops.contains(&o.id) => Some((o.id, p3::placement(o))),
+            _ => None,
+        })
+        .collect();
+    let device = frames
+        .iter()
+        .find(|(i, _)| *i == id)
+        .map_or(Rigid::IDENTITY, |(_, t)| *t);
+    for c in &mut changes {
+        let Change::Insert(o) = c else { continue };
+        if let Some((_, t)) = frames.iter().find(|(i, _)| *i == o.id && o.id != id) {
+            o.parent = Some(id);
+            p3::put(o, &device.inverse().then_inner(t));
+        }
+    }
+    Ok((id, changes))
 }
 
 /// Places devices `devices` on mounting surface `surface` one after another from `start`
@@ -152,24 +201,41 @@ pub fn place_devices_at(
             return Err("The device would lie in a locked area of the mounting surface".into());
         }
         let f = doc.get(d.function).ok_or("the device no longer exists")?;
-        let frame = p3::placement(surface).then_inner(at);
-        let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
         let name = f.text(crate::identifier::Block::Device.key());
-        let mut o = p3::new_item(
-            parent,
-            name,
-            &hash,
-            &frame,
-            f.text(function::DEFINITION_KEY),
-        );
-        for b in DEVICE_BLOCKS {
-            if let Some(v) = f.get(b.key()) {
-                o.props.insert_raw(b.key(), 0, v.clone());
+        let definition = f.text(function::DEFINITION_KEY);
+        let (id, mut placed) = if let Some(body) = &d.body {
+            place_body(doc, surface, body, at)?
+        } else {
+            let frame = p3::placement(surface).then_inner(at);
+            let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
+            let o = p3::new_item(parent, name, &hash, &frame, definition);
+            let id = o.id;
+            let logic = device_logic(id, d.size);
+            (
+                id,
+                std::iter::once(o)
+                    .chain(logic)
+                    .map(Change::Insert)
+                    .collect(),
+            )
+        };
+        for c in &mut placed {
+            let Change::Insert(o) = c else { continue };
+            if o.id != id {
+                continue;
+            }
+            for (key, text) in [(p3::NAME_KEY, name), (function::DEFINITION_KEY, definition)] {
+                o.props.insert_raw(key, 0, Value::Text(text.into()));
+            }
+            // Its device tag is the device's, not one the macro was saved with.
+            for b in DEVICE_BLOCKS {
+                o.props.remove(b.key(), 0);
+                if let Some(v) = f.get(b.key()) {
+                    o.props.insert_raw(b.key(), 0, v.clone());
+                }
             }
         }
-        let id = o.id;
-        changes.push(Change::Insert(o));
-        changes.extend(device_logic(id, d.size).into_iter().map(Change::Insert));
+        changes.append(&mut placed);
         ids.push(id);
     }
     Ok((ids, changes))
@@ -617,6 +683,7 @@ mod tests {
             .map(|f| ToPlace {
                 function: *f,
                 size: (45.0, 90.0, 70.0),
+                body: None,
             })
             .collect();
         let (ids, c) = place_devices(
@@ -723,6 +790,7 @@ mod tests {
             &[ToPlace {
                 function: f,
                 size: (18.0, 30.0, 60.0),
+                body: None,
             }],
             (0.0, m3::DistanceReference::Edges),
             &mut st,

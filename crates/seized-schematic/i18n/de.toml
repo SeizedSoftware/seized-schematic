@@ -8285,6 +8285,8 @@
 "Show routing connections" = "Routing-Verbindungen anzeigen"
 "Topology pages draw routed connections along their paths and the others as direct lines" = "Topologieseiten zeichnen geroutete Verbindungen entlang ihrer Strecken und die übrigen als direkte Linien"
 "Connection point pattern column scheme" = "Spaltenschema des Anschlussbilds"
+"Connection point pattern columns" = "Spalten des Anschlussbilds"
+"The columns of the connection point pattern tab, separated by commas (CAB-060)" = "Die Spalten der Registerkarte Anschlussbild, durch Kommas getrennt (CAB-060)"
 "The column scheme the connection point pattern tab shows (CAB-060)" = "Das Spaltenschema, das die Registerkarte Anschlussbild anzeigt (CAB-060)"
 "Manage all net connections in the net definition point" = "Alle Netzverbindungen im Netzdefinitionspunkt verwalten"
 "A net definition point with daisy chains also takes over the net's straight lines, which then connect nothing by themselves (CON-043)" = "Ein Netzdefinitionspunkt mit Daisy-Chains übernimmt auch die geraden Linien des Netzes, die dann selbst nichts mehr verbinden (CON-043)"
@@ -9163,6 +9165,17 @@
 "Grid sizes" = "Rasterweiten"
 "The 3D grid's lines on the mounting surface placed on or activated" = "Die Linien des 3D-Rasters auf der Montagefläche, auf der platziert wird oder die aktiviert ist"
 "Up to five grid sizes in mm, separated by semicolons, offered above the 3D view" = "Bis zu fünf Rasterweiten in mm, durch Semikolons getrennt, über der 3D-Ansicht angeboten"
+
+# Colours of the 3D view, part placement (3D), New device in the 3D mounting layout (T14.8)
+"Collision colour" = "Kollisionsfarbe"
+"Items that would collide" = "Objekte, die kollidieren würden"
+"Active mounting surface colour" = "Farbe der aktiven Montagefläche"
+"The outline of the mounting surface placed on" = "Der Umriss der Montagefläche, auf der platziert wird"
+"Part placement (3D)" = "Artikelplatzierung (3D)"
+"Used drilling pattern" = "Verwendetes Bohrbild"
+"Those of the part" = "Die des Artikels"
+"Immovably attached to superior item" = "Unverrückbar am übergeordneten Objekt befestigt"
+"Choose a part and place its device with the next click" = "Einen Artikel wählen und sein Gerät mit dem nächsten Klick platzieren"
 
 # Connection points and routing paths in the 3D view (T14.9)
 "Length (automatic)" = "Länge (automatisch)"

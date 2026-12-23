@@ -6,6 +6,11 @@ use std::fmt;
 
 use crate::value::Value;
 
+/// The columns of the connection point pattern tab as shipped: all of them (CAB-060).
+pub const PATTERN_COLUMNS: &str = "designation,plug,bus,level,index,x,y,z,direction,\
+    vector_x,vector_y,vector_z,extra,category,dimension,min_cross_section,max_cross_section,\
+    max_connections,dual_sleeve,min_awg,max_awg,termination";
+
 /// The columns the connection point table of 3D placements shows as delivered (P3D-035).
 pub const CONNECTION_POINT_COLUMNS: &str = "cpp_point.connection_point_designation,\
     cpp_point.plug_designation,cpp_point.level,cpp_point.internal_external_index,\
@@ -63,6 +68,8 @@ pub enum SettingType {
     Path,
     /// A font family installed on the computer; empty for the built-in font (GED-053).
     Font,
+    /// A colour as `#rrggbb`.
+    Color,
     /// The name of a plot frame (PRJ-007, ADR-0014).
     PlotFrame,
     /// The project group definitions, as text (UI-046).
@@ -252,6 +259,9 @@ impl SettingDef {
                 | SettingType::ProjectGroups,
                 Value::Text(_),
             ) => Ok(()),
+            (SettingType::Color, Value::Text(t)) => crate::config_prefs::parse_colour(t)
+                .map(|_| ())
+                .ok_or_else(|| wrong("a colour as #rrggbb")),
             (SettingType::ProjectGroup, Value::Int(i)) => {
                 if (0..=crate::project_groups::GROUPS as i64).contains(i) {
                     Ok(())
@@ -580,7 +590,7 @@ impl SettingsRegistry {
                 crate::model_view::LINE_COLOR_SETTING,
                 Layer::Project,
                 "Graphical editing/Model views",
-                Text,
+                Color,
                 t("#000000"),
                 "Model view lines",
                 "The colour of a model view's visible edges",
@@ -589,7 +599,7 @@ impl SettingsRegistry {
                 crate::model_view::HIDDEN_COLOR_SETTING,
                 Layer::Project,
                 "Graphical editing/Model views",
-                Text,
+                Color,
                 t("#808080"),
                 "Model view hidden lines",
                 "The colour of the hidden edges a wire-frame model view shows",
@@ -598,7 +608,7 @@ impl SettingsRegistry {
                 crate::view3d_settings::BACKGROUND_1_SETTING,
                 Layer::User,
                 "3D",
-                Text,
+                Color,
                 t("#dce3ec"),
                 "Shading background 1",
                 "The 3D view's background at the top; a different background 2 makes a vertical gradient",
@@ -607,7 +617,7 @@ impl SettingsRegistry {
                 crate::view3d_settings::BACKGROUND_2_SETTING,
                 Layer::User,
                 "3D",
-                Text,
+                Color,
                 t("#8b98a8"),
                 "Shading background 2",
                 "The 3D view's background at the bottom",
@@ -656,6 +666,24 @@ impl SettingsRegistry {
                 t("sign"),
                 "Representation of items",
                 "What item names show besides the designation, comma-separated: sign, description, device_tag, part_number, item_number",
+            ),
+            def(
+                crate::view3d_settings::COLLISION_COLOR_SETTING,
+                Layer::User,
+                "3D",
+                Color,
+                t("#e61a1a"),
+                "Collision colour",
+                "Items that would collide",
+            ),
+            def(
+                crate::view3d_settings::ACTIVE_SURFACE_COLOR_SETTING,
+                Layer::User,
+                "3D",
+                Color,
+                t("#1e6edc"),
+                "Active mounting surface colour",
+                "The outline of the mounting surface placed on",
             ),
             def(
                 crate::view3d_settings::GRID_SNAP_SETTING,
@@ -2020,6 +2048,15 @@ impl SettingsRegistry {
                 "Mark the external connection points with an arrow (GED-022)",
             ),
             def(
+                "user.topology.pattern_columns",
+                Layer::User,
+                "",
+                Text,
+                t(PATTERN_COLUMNS),
+                "Connection point pattern columns",
+                "The columns of the connection point pattern tab, separated by commas (CAB-060)",
+            ),
+            def(
                 "user.topology.pattern_column_scheme",
                 Layer::User,
                 "",
@@ -2711,7 +2748,7 @@ impl SettingsRegistry {
                 crate::config_prefs::ERROR_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                Color,
                 t("#ff9696"),
                 "Error colour",
                 "Background of a field whose value is invalid, as #rrggbb (ECA-022)",
@@ -2720,7 +2757,7 @@ impl SettingsRegistry {
                 crate::config_prefs::WARNING_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                Color,
                 t("#fffaa0"),
                 "Warning colour",
                 "Background of a field with a warning, such as a value outside its list, as #rrggbb (ECA-022)",

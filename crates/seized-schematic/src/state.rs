@@ -1451,7 +1451,7 @@ impl AppState {
                 std::collections::BTreeMap::new(),
             ),
             plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
-            pattern_column_schemes: crate::topology_tabs::default_column_schemes(),
+            pattern_column_schemes: crate::topology_tabs::COLUMN_TABLE.default_schemes(),
             point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),

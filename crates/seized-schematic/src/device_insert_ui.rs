@@ -39,6 +39,8 @@ pub struct NewDevice {
     /// The device gets its topology function too (CAB-058: New device in the topology
     /// navigator).
     pub topology: bool,
+    /// Placed with the next click in the 3D view (P3D-006).
+    pub place_3d: bool,
     pub error: Option<String>,
 }
 
@@ -250,6 +252,7 @@ impl AppState {
                 ..Default::default()
             },
             topology: false,
+            place_3d: false,
             error: None,
         })
     }
@@ -469,12 +472,21 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
             };
             let made = state
                 .generate_device(&part.0, &part.1, &d.structure, false)
-                .and_then(|functions| match functions.first() {
-                    Some(main) if d.topology => state.new_unplaced_target(*main),
-                    _ => Ok(()),
+                .and_then(|functions| {
+                    if let (true, Some(main)) = (d.topology, functions.first()) {
+                        state.new_unplaced_target(*main)?;
+                    }
+                    Ok(functions)
                 });
             match made {
-                Ok(()) => true,
+                Ok(functions) => {
+                    if d.place_3d
+                        && let Err(e) = state.place_generated_3d(&functions)
+                    {
+                        state.status = e;
+                    }
+                    true
+                }
                 Err(e) => {
                     d.error = Some(e);
                     false

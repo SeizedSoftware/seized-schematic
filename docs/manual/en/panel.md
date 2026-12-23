@@ -71,7 +71,7 @@ A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
 2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
 3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
-4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface. **New device…** makes a device from a part of the parts database and places it with the next click.
 
 The preview shows where a click places. It turns red where items would collide, and the program refuses such a place.
 
@@ -103,6 +103,7 @@ The preview shows where a click places. It turns red where items would collide, 
 |---|---|
 | {cmd:view3d.move} | Moves the selection from a base point to a target. An item put down on another surface belongs to it from then on |
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
+| {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
 | {cmd:view3d.rotate} | Turns by any **Angle** about an edge. The end you click nearer to sets the direction |
 | {cmd:view3d.change_length} | Moves the nearer end of a rail or duct. A typed number is the change in length |
@@ -114,6 +115,10 @@ The preview shows where a click places. It turns red where items would collide, 
 | {cmd:view3d.measure} | Measures between two points |
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
 
+The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
+
+The colours of the 3D view are in the settings, on the page **3D**.
+
 <a id="models-3d"></a>
 <!-- help: #import3d; #import3d_definitions -->
 ### Use 3D models
@@ -121,7 +126,7 @@ The preview shows where a click places. It turns red where items would collide, 
 * {cmd:layout_space.import_step} reads a STEP file into a [macro](glossary.md#macro) project. Unite its parts, define its mounting surfaces, handles and base points under **Mounting aids** above the view, and save it as a 3D macro. Name the macro at the part. **Degree of detailing** sets how finely curves are drawn. **Separate items** makes every object of the file an item of its own.
 * {cmd:layout_space.import_design_space} reads an enclosure from a mechanical CAD system into a new layout space. **Import** reads the file and then lists its objects: give each its **Function definition**, and **Import** again finishes. The assignments can be kept as a **Scheme**.
 * A large file takes a while. **Cancel**, or closing the dialog, ends the import and leaves the project as it was.
-* A part without a model is shown as a box of its size.
+* A device whose part names a 3D macro as its **Graphical macro** is placed as the macro draws it. A part without one is shown as a box of its size.
 
 <a id="route-wires"></a>
 <!-- help: panel:Wiring manager; Bundle routing connections; Routing path network -->
