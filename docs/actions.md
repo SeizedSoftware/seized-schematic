@@ -1835,6 +1835,66 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `Id` | The configuration object's id, as the model shows it | no |  |  |
 
+## `configurator.new_component`
+
+New component: Create a mechatronic component in the selected library or unit and open its editor
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+M.
+
+## `configurator.new_parameter`
+
+New parameter: Create a parameter in the selected library or unit
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+P.
+
+## `configurator.new_unit`
+
+New unit: Create a unit in the selected library or unit
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+E Alt+U.
+
+## `configurator.show_analysis`
+
+Analysis: Show the configurator's analysis
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q A.
+
+## `configurator.show_libraries`
+
+Library catalog: Show the configurator's library catalog
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q B.
+
+## `configurator.show_log`
+
+Message log: Show the configurator's messages and errors
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q L.
+
+## `configurator.show_projects`
+
+Project catalog: Show the configurator's project catalog
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q P.
+
+## `configurator.show_properties`
+
+Configurator properties: Show the values and variables of what is selected in the configurator
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q V.
+
+## `configurator.show_search`
+
+Configurator search: Show the configurator's search
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q S.
+
+## `configurator.show_team_work`
+
+Team work: Show the configurator's import, export and comparison
+
+Channels: menus, command line, scripts, ribbon customization. Shortcut: Alt+Shift+Q T.
+
 ## `configurator.workbench`
 
 Configurator: Open the configurator workbench with its model
