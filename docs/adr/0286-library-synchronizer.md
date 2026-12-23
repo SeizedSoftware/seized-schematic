@@ -63,6 +63,19 @@ For them the two have to be kept in step.
   computer and web pages cannot stop it.
 * Every update goes to a log in the same directory, one JSON line each; the history shows the last 25.
 
+### What the two sides say about each other
+
+* Master data describe pins, wires and shields as function definitions, harness data as pins and cable content.
+  `seized_core::harness_master` fills the side that is empty from the other one and never changes what is there. It runs
+  when a part is saved, after a part comes from the master data, and as a batch action.
+* A part's **3D macro** comes into its 3D window by itself the first time the window opens, afterwards only by command,
+  because the window may have been worked on. The background synchronizer does not import it: where macros lie is a
+  setting of the application. What the macro brought is marked, and the next import replaces only that. The connection
+  point pattern is applied by command, the macro's own before the one the part names.
+* **Categories** are data of the part here and travel with it, so a synchronized library's parts may be filed by hand
+  too. Parts that have none are filed by *Reload categories* under type and supplier, else the manufacturer. The spec
+  names both trees in different places; the supplier is what the external numbers are asked for first.
+
 ## Alternatives considered
 
 * **A change journal** instead of comparing stamps: exact, but both databases would have to write it, and edits made by

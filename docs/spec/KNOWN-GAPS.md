@@ -30,7 +30,6 @@ ECC-024 (form UI as XML description; see ECU), T14.26 · P3D-059 (viewer mode, l
 | ECS-025 | Example output contradicts sort key; job status names compared case-insensitively | T14.27 |
 | ECU | `freezeLeft`/`freezeRight` could be read as boolean or as counts (spec: integers) | T14.26 |
 | TRN-018 | "One language (variable)" setting interpreted | T14.17 |
-| HLIB | Default category tree (type > supplier vs. type + manufacturer); "DWF 2010" probably DXF | T14.25 |
 | CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 | SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |
 

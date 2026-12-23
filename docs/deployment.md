@@ -130,6 +130,20 @@ for it to be readable.
 version on the same data. A name that is in use is refused. **Several versions** run side by side with `--name`, a data folder and an
 address of their own.
 
+## The library synchronizer as a service
+
+A harness library whose master data are in another parts database is kept in step by a synchronizer (ADR-0286). List the
+libraries in the application first (**Synchronizer…** in the menu of the harness library, tab **Settings**), then:
+
+```
+sudo seized-server synchronizer install --config /home/ann/.config/seized
+sudo seized-server synchronizer uninstall --config /home/ann/.config/seized
+```
+
+`--config` is the configuration folder of the user who listed them. The service reads and writes the listed databases, so
+its account (the folder's owner, or `--user`) needs rights to them; SQL Server is reached with Windows authentication
+only. `synchronizer run --config …` does the same in a terminal.
+
 ## Variants
 
 The packages install one program for one of two base variants; everything else is the same programs started with

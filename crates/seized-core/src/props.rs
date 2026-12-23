@@ -1925,6 +1925,7 @@ impl PropertyRegistry {
             (w3::SELECTABLE_KEY, "Selectable"),
             (w3::HIGHLIGHTABLE_KEY, "Highlightable"),
             (w3::VISIBLE_KEY, "Visible"),
+            (crate::harness_master::FROM_MACRO_KEY, "From the 3D macro"),
         ] {
             self.define(w3::CLASS, PropertyDef::new(k, n, ValueType::Bool));
         }

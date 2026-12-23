@@ -55,6 +55,9 @@ pub struct Settings {
     pub start_synchronizer: bool,
     #[serde(default)]
     pub start_controller: bool,
+    /// The service of the operating system that runs the synchronizer; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
     #[serde(default)]
     pub libraries: Vec<Entry>,
 }
@@ -67,6 +70,7 @@ impl Default for Settings {
             interval: INTERVAL,
             start_synchronizer: false,
             start_controller: false,
+            service: String::new(),
             libraries: Vec::new(),
         }
     }
@@ -112,6 +116,7 @@ impl Settings {
         options
             .open(&new)
             .and_then(|mut f| f.write_all(text.as_bytes()))
+            .and_then(|()| keep_owner(&file, &new))
             .and_then(|()| std::fs::rename(&new, &file))
             .map_err(failed)
     }
@@ -119,6 +124,24 @@ impl Settings {
     fn every(&self) -> Duration {
         Duration::from_secs(self.interval.max(1))
     }
+}
+
+/// Gives `new` the owner of `old`: an administrator who installs the service writes the
+/// settings of the user whose controller goes on reading them.
+#[cfg(unix)]
+fn keep_owner(old: &Path, new: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::metadata(old) {
+        Ok(m) if m.uid() != std::fs::metadata(new)?.uid() => {
+            std::os::unix::fs::chown(new, Some(m.uid()), Some(m.gid()))
+        }
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+fn keep_owner(_: &Path, _: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// What an update did.
@@ -437,7 +460,7 @@ impl Linked {
         };
         let (library, presence) = open_library(&c, &entry.remembered)?;
         let location = master_of(&library)
-            .ok_or("The library names no master data: set them in its settings")?;
+            .ok_or("The library names no master data: choose them under Master data")?;
         if same(&location, &c.location) {
             return Err("The library is its own master data".into());
         }
@@ -558,10 +581,27 @@ impl Linked {
             }
         }
         match library.commit_system(LABEL, changes.library) {
-            Ok(()) => Ok(true),
-            Err(CommitError::Conflict(_)) => Ok(false),
-            Err(e) => Err(e.to_string()),
+            Ok(()) => {}
+            Err(CommitError::Conflict(_)) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
         }
+        if matches!(
+            task.action,
+            Action::Copy {
+                from: Side::Master,
+                ..
+            }
+        ) && let Some(part) =
+            seized_core::parts::find(&library.doc, &task.number, &task.variant).map(|o| o.id)
+        {
+            // Pins, wires and colours the master data only imply (HLIB-028, HLIB-029). What
+            // the checks refuse is left to the people who edit the part.
+            let changes = seized_core::harness_master::complete(&library.doc, part);
+            if !changes.is_empty() {
+                let _ = library.commit_system(LABEL, changes);
+            }
+        }
+        Ok(true)
     }
 
     fn update(&self, time: i64, part: &(String, String), what: What, message: String) -> Update {
@@ -919,6 +959,37 @@ pub fn ask(s: &Settings, request: Request) -> Result<Status, String> {
         .map_err(|e| e.to_string())?;
     serde_json::from_str(&answer)
         .map_err(|_| format!("Port {} answers, but not as this synchronizer", s.port))
+}
+
+/// Starts or stops service `name` (HLIB-025); the operating system asks for an administrator
+/// or refuses.
+pub fn control_service(name: &str, start: bool) -> Result<(), String> {
+    let word = if start { "start" } else { "stop" };
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("sc");
+        c.args([word, name]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("launchctl");
+        let target = format!("system/{name}");
+        if start {
+            c.args(["kickstart", &target]);
+        } else {
+            c.args(["kill", "SIGTERM", &target]);
+        }
+        c
+    } else {
+        let mut c = std::process::Command::new("systemctl");
+        c.args([word, name]);
+        c
+    };
+    let out = command.output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    // `sc` writes its errors to the output.
+    let said = [out.stderr, out.stdout].concat();
+    Err(String::from_utf8_lossy(&said).trim().to_string())
 }
 
 /// Answers controllers on `listener` for the synchronizer behind `shared` until it is stopped.

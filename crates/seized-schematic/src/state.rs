@@ -671,6 +671,8 @@ pub struct AppState {
     pub harness_library: Option<crate::harness_library_ui::OpenLibrary>,
     pub harness_window: Option<crate::harness_library_ui::LibraryWindow>,
     pub harness_dialog: Option<crate::harness_library_ui::Dialog>,
+    /// The synchronizer inside the program and the controller's window (ADR-0286).
+    pub library_sync: crate::library_sync_ui::Synchronizer,
     /// A library part's open 3D window (T10.19, ADR-0160).
     pub harness_w3d: Option<crate::harness_window3d_ui::Window3d>,
     /// A library part's 2D windows (T10.23, ADR-0160).
@@ -1364,6 +1366,7 @@ impl AppState {
             harness_w3d: None,
             harness_w2d: None,
             harness_dialog: None,
+            library_sync: Default::default(),
             harness_backup: None,
             harness_structure: None,
             harness_new_project: None,

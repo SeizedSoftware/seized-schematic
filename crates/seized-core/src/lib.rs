@@ -189,6 +189,7 @@ pub mod harness_library_exchange;
 pub mod harness_library_ops;
 pub mod harness_loops;
 pub mod harness_manipulate;
+pub mod harness_master;
 pub mod harness_measure;
 pub mod harness_nailboard;
 pub mod harness_names;

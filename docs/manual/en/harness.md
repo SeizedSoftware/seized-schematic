@@ -110,9 +110,23 @@ The window shows the categories on the left, the parts of the chosen category in
 
 A new part is a draft until you save it. **Save** shows which parts have errors; a part with an error is not saved. Closing the tab of a draft asks the same.
 
-**Export library…** and **Import library…** carry parts to another library. When a part is already there, choose whether to overwrite it, to keep both or to skip it. **Batch actions…** change all parts at once, **Statistics** counts them, and **AWG chart** lists the wire sizes in millimetres.
+**Export library…** and **Import library…** carry parts to another library. When a part is already there, choose whether to overwrite it, to keep both or to skip it. **Reload categories** files parts without a category under their type and supplier. **Batch actions…** change all parts at once, for example **Complete from function definitions**, which gives parts the pins and wires their function definitions name, **Statistics** counts them, and **AWG chart** lists the wire sizes in millimetres.
 
 A library from an older version is upgraded when you open it. A backup is made first.
+
+<a id="harness-master-data"></a>
+<!-- help: #harness_library_master; #harness_synchronizer -->
+### Keep a library in step with other master data
+
+A harness library holds its part data itself. When your company keeps them in another parts database, a synchronizer carries every saved change from one to the other.
+
+1. Open the library and choose **Master data…** in its Library menu. Choose the parts database, a file or one on a server.
+2. Choose **Synchronizer…** in the same menu and click **Start synchronizer**. It goes on when you close the program.
+3. **History** shows what was carried over last, and what failed and why.
+
+A saved part whose data have not reached the master data yet is grey in the list. When both sides changed the same part, the later change wins. A part goes over with everything that belongs to it.
+
+Under **Settings** you set how often the synchronizer looks for changes, whether it starts after login, and which libraries it keeps in step. When the setting **Integrated synchronization with master data** is on, the program does the work itself while the library is open; a dot in the status bar shows the state. On a server an administrator can install the synchronizer as a service, see the server's documentation.
 
 <a id="harness-window3d"></a>
 <!-- help: #harness_pin_mapping -->
@@ -122,7 +136,7 @@ A library from an older version is upgraded when you open it. A backup is made f
 
 1. Choose a body, for example **Cylinder**, and click its points in the view. The size is shown while you move. The right mouse button ends a chain of points, Space repeats the last command, Esc leaves it.
 2. Select by a click or by a frame; Ctrl adds to the selection. **Move** and **Rotate** under the handles show arrows and rings to drag. With Ctrl a ring turns in steps of 15°. Del deletes the selection.
-3. **Import …** reads one or more STEP, glTF, STL or OBJ files. A STEP assembly keeps its parts as a tree.
+3. **Import …** reads one or more STEP, glTF, STL or OBJ files. A STEP assembly keeps its parts as a tree. **Import 3D macro** takes the body, handles and mounting points of the macro named in the mounting data; the first time this happens by itself. **Update connection point pattern** puts the pins where the macro or the connection point pattern has them.
 4. Place the pins, the handles and the leading paths. **Pin mapping** connects the pins of an assembly with the pins of the parts inside it.
 
 Shift+click puts the object under the mouse into the middle of the view. Alt+click lists everything that lies under the mouse. **Zoom to area** enlarges a frame that you draw.

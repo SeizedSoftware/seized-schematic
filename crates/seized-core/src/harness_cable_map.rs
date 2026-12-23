@@ -163,16 +163,22 @@ pub fn set_pin(
         })
         .map(|o| Change::Remove(o.id))
         .collect();
+    out.push(row(cable, node, side, pin.unwrap_or("")));
+    Ok(out)
+}
+
+/// A new row of cable `cable`'s table: wire `node` goes to `pin` at end `side`.
+pub(crate) fn row(cable: ObjectId, node: ObjectId, side: EndSide, pin: &str) -> Change {
     let mut row = Object::new(MAP_CLASS);
     row.parent = Some(cable);
-    row.props
-        .insert_raw(MAP_NODE_KEY, 0, Value::Text(node.0.to_string()));
-    row.props
-        .insert_raw(MAP_END_KEY, 0, Value::Text(end_text(side).into()));
-    row.props
-        .insert_raw(MAP_PIN_KEY, 0, Value::Text(pin.unwrap_or("").into()));
-    out.push(Change::Insert(row));
-    Ok(out)
+    for (k, v) in [
+        (MAP_NODE_KEY, node.0.to_string()),
+        (MAP_END_KEY, end_text(side).to_string()),
+        (MAP_PIN_KEY, pin.to_string()),
+    ] {
+        row.props.insert_raw(k, 0, Value::Text(v));
+    }
+    Change::Insert(row)
 }
 
 /// The errors of cable `o` (HPRT-023, HPRT-024): a prefabricated cable needs its fixed

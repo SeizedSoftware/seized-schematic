@@ -14,6 +14,8 @@ use crate::value::Value;
 /// The library's master database, on its root: a location as in a connection file. Without
 /// one the library is its own master data (ADR-0153).
 pub const MASTER_KEY: &str = "parts_db.harness_master";
+/// The setting of the synchronizer inside the program (HLIB-066).
+pub const INTEGRATED_SETTING: &str = "user.harness.integrated_synchronizer";
 /// A record: what a part had in common with its counterpart when they were last alike.
 pub const RECORD_CLASS: &str = "harness_sync_record";
 /// The part's id in the library.
