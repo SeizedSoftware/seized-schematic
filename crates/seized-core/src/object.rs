@@ -438,6 +438,11 @@ impl Document {
     }
 
     pub fn insert(&mut self, obj: Object) -> Option<Object> {
+        // The keys its functions hold are then known (ADR-0254). One that cannot be read
+        // stays unknown, as a delivered key of a later version does.
+        if obj.class == crate::own_definitions::CLASS {
+            let _ = crate::own_definitions::register(obj.text(crate::own_definitions::DATA_KEY));
+        }
         let id = obj.id;
         let old = self.remove(id);
         self.index.add(&obj);

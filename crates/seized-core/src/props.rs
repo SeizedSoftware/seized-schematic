@@ -4494,6 +4494,16 @@ impl PropertyRegistry {
                         .internal(),
                 );
             }
+            // A user's function definition (ADR-0254).
+            r.define(
+                crate::own_definitions::CLASS,
+                PropertyDef::new(
+                    crate::own_definitions::DATA_KEY,
+                    "Function definition",
+                    Text,
+                )
+                .internal(),
+            );
             // Connection point patterns (T5.3, PART-028) and a part's pattern (PART-013).
             {
                 use crate::part_data as pd;

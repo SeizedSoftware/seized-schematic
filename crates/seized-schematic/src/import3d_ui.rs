@@ -697,12 +697,11 @@ fn definition_button(ui: &mut egui::Ui, i: &I18n, key: &str) -> bool {
 }
 
 fn choose(k: usize, key: &str) -> Option<(usize, DefinitionsDialog)> {
-    let definitions = &seized_core::function_definitions::library().definitions;
     Some((
         k,
         DefinitionsDialog {
             choosing: true,
-            selected: definitions.iter().position(|d| d.key == key),
+            selected: Some(key.to_string()),
             ..Default::default()
         },
     ))
@@ -846,7 +845,7 @@ fn preview(ctx: &egui::Context, k: usize, model: &Model) -> egui::TextureHandle 
 }
 
 /// The function definitions dialog of the import, and its choice.
-fn choosing_ui(ctx: &egui::Context, i: &I18n, d: &mut ImportDialog) {
+fn choosing_ui(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ImportDialog) {
     let Some((k, mut dialog)) = d.choosing.take() else {
         return;
     };
@@ -854,7 +853,7 @@ fn choosing_ui(ctx: &egui::Context, i: &I18n, d: &mut ImportDialog) {
         .id(egui::Id::unique("import3d_definitions"))
         .collapsible(false)
         .order(egui::Order::Foreground)
-        .show(ctx, |ui| dialog_ui(ui, i, &mut dialog))
+        .show(ctx, |ui| dialog_ui(state, ui, i, &mut dialog))
         .and_then(|r| r.inner)
         .unwrap_or(Answer::Open);
     match answer {
@@ -915,7 +914,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ui.colored_label(egui::Color32::RED, e);
         }
     });
-    choosing_ui(ctx, &i, &mut d);
+    choosing_ui(state, ctx, &i, &mut d);
     if !open {
         // Closing the window ends the reading; its thread stops at the next face.
         if let Some(job) = &d.job {

@@ -1,15 +1,16 @@
 //! The function definition library (T3.1; spec FDEF-001…017, FUN-004, ADR-0018): the
-//! delivered, read-only tree discipline > area > category > group > definition. A function
+//! delivered, read-only tree discipline > area > category > group > definition, which users
+//! extend with definitions of their own ([`crate::own_definitions`]). A function
 //! stores only its definition's key; the definition gives it its connection point count and
 //! logic, its designation recommendations, how it is reported and whether it may head a
 //! device.
 
 use crate::point_logic::{PointKind, PointLogic, Port, Potential, Signal};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 /// How the definitions' functions appear in reports (FDEF-001 `report_role`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReportRole {
     /// A device in device reports (parts list, device list).
@@ -53,6 +54,32 @@ pub enum ReportRole {
 }
 
 impl ReportRole {
+    pub const ALL: [ReportRole; 23] = [
+        ReportRole::Device,
+        ReportRole::Coil,
+        ReportRole::Contact,
+        ReportRole::Terminal,
+        ReportRole::TerminalStrip,
+        ReportRole::Pin,
+        ReportRole::Plug,
+        ReportRole::PlcPoint,
+        ReportRole::PlcBox,
+        ReportRole::Cable,
+        ReportRole::Shield,
+        ReportRole::DeviceBox,
+        ReportRole::DeviceConnectionPoint,
+        ReportRole::BusbarConnectionPoint,
+        ReportRole::Busbar,
+        ReportRole::Connection,
+        ReportRole::Accessory,
+        ReportRole::Placement,
+        ReportRole::PartDefinition,
+        ReportRole::Topology,
+        ReportRole::Functional,
+        ReportRole::Graphic,
+        ReportRole::Harness,
+    ];
+
     /// Shown on the definition's Attributes tab.
     pub fn title(self) -> &'static str {
         match self {
@@ -175,7 +202,8 @@ impl Definition {
     /// `template` in device selection: the same definition, or a general definition of the
     /// template's group (FUN-004).
     pub fn fits(&self, template: &Definition) -> bool {
-        self.key == template.key || (self.general && self.group_key() == template.group_key())
+        crate::own_definitions::same(&self.key, &template.key)
+            || (self.general && self.group_key() == template.group_key())
     }
 }
 
@@ -209,8 +237,39 @@ pub fn library() -> &'static Library {
 }
 
 impl Library {
+    /// The definition with key `key`, a delivered one or a user's own.
     pub fn get(&self, key: &str) -> Option<&Definition> {
-        self.by_key.get(key).map(|i| &self.definitions[*i])
+        match self.by_key.get(key) {
+            Some(i) => Some(&self.definitions[*i]),
+            None => crate::own_definitions::get(key),
+        }
+    }
+
+    /// Adds `d` at its place in the tree; its category and group are made when missing.
+    /// Nothing for an area the library does not have, or a key it has.
+    pub(crate) fn insert(&mut self, d: Definition) {
+        if self.by_key.contains_key(&d.key) {
+            return;
+        }
+        let keys: Vec<String> = d.key.split('/').map(String::from).collect();
+        let [discipline, area, category, group, _] = &keys[..] else {
+            return;
+        };
+        let Some(area) = self
+            .disciplines
+            .iter_mut()
+            .find(|n| n.key == *discipline)
+            .and_then(|n| n.children.iter_mut().find(|a| a.key == *area))
+        else {
+            return;
+        };
+        let index = self.definitions.len();
+        area.child(category, &d.path[2])
+            .child(group, &d.path[3])
+            .definitions
+            .push(index);
+        self.by_key.insert(d.key.clone(), index);
+        self.definitions.push(d);
     }
 
     /// Read a library file (see `defs/function_definitions.toml`).
@@ -274,6 +333,23 @@ impl Library {
 }
 
 impl Node {
+    /// The child with key `key`, made with name `name` when there is none.
+    fn child(&mut self, key: &str, name: &str) -> &mut Node {
+        let k = match self.children.iter().position(|c| c.key == key) {
+            Some(k) => k,
+            None => {
+                self.children.push(Node {
+                    name: name.to_string(),
+                    key: key.to_string(),
+                    children: Vec::new(),
+                    definitions: Vec::new(),
+                });
+                self.children.len() - 1
+            }
+        };
+        &mut self.children[k]
+    }
+
     /// A node named `name` whose key does not collide with its `siblings'`: the
     /// lower_snake_case name, `_2`, `_3` … on a collision (FDEF conventions).
     fn new(name: &str, siblings: &[Node]) -> Node {

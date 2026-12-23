@@ -363,7 +363,7 @@ impl AppState {
                 continue;
             };
             let def = to.text(ft::DEFINITION_KEY);
-            if Function(fo).definition_key() == def {
+            if seized_core::own_definitions::same(Function(fo).definition_key(), def) {
                 continue;
             }
             // The template's symbol where the project has one; otherwise the function keeps

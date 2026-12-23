@@ -873,9 +873,14 @@ pub fn identifiers_ui(
                 .num_columns(2)
                 .striped(true)
                 .show(ui, |ui| {
+                    let own = state
+                        .session()
+                        .map(|s| seized_core::own_definitions::in_document(&s.doc))
+                        .unwrap_or_default();
                     for def in lib
                         .definitions
                         .iter()
+                        .chain(own)
                         .filter(|x| !x.deprecated)
                         .filter(|x| {
                             filter.is_empty() || x.path.join(" ").to_lowercase().contains(&filter)
@@ -883,7 +888,10 @@ pub fn identifiers_ui(
                         .take(200)
                     {
                         let l = ui.label(format!("{} – {}", i.tr(&def.path[2]), def.name()));
-                        let v = d.values.entry(def.key.clone()).or_default();
+                        let v = d
+                            .values
+                            .entry(seized_core::own_definitions::settings_key(&def.key).to_string())
+                            .or_default();
                         ui.add_enabled(
                             editable,
                             egui::TextEdit::singleline(v).desired_width(100.0),
