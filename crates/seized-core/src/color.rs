@@ -56,6 +56,20 @@ pub const INVERSE: u8 = 254;
 /// The background colour.
 pub const BACKGROUND: u8 = 255;
 
+/// The palette colour (on white) nearest to `to`; the inverse and background colours are
+/// not drawing colours.
+pub fn nearest_index(to: [u8; 3]) -> u8 {
+    let d = |c: [u8; 3]| {
+        (0..3)
+            .map(|k| (i32::from(c[k]) - i32::from(to[k])).pow(2))
+            .sum::<i32>()
+    };
+    (0..=u8::MAX)
+        .filter(|i| *i != INVERSE && *i != BACKGROUND)
+        .min_by_key(|i| d(rgb(*i, Background::White)))
+        .unwrap_or(INK)
+}
+
 /// The RGB of colour `index` on `bg`.
 pub fn rgb(index: u8, bg: Background) -> [u8; 3] {
     match index {

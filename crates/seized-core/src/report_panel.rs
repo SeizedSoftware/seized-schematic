@@ -6,7 +6,6 @@ use crate::collision3d::LEGEND_KEY;
 use crate::command::Change;
 use crate::device_tag::Completion;
 use crate::form_fill::Record;
-use crate::format::Choice;
 use crate::function::{self, Function};
 use crate::object::{Document, Object, ObjectId};
 use crate::panel_layout as pl;
@@ -573,7 +572,7 @@ mod tests {
             let mut p = part(number);
             p.parent = Some(db_id);
             if number == "ASM" {
-                let kind = crate::parts::RecordType::Assembly.code();
+                let kind = crate::format::Choice::code(crate::parts::RecordType::Assembly);
                 p.props
                     .insert_raw(crate::parts::RECORD_TYPE_KEY, 0, Value::Int(kind));
                 assembly = Some(p.clone());

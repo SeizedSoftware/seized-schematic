@@ -155,9 +155,9 @@ impl Format {
     }
 }
 
-/// The part number of item `o`'s first part reference.
+/// The part number of item `o`'s first part reference, its own or its device's.
 pub fn part_number(doc: &Document, o: &Object) -> String {
-    crate::part_reference::references(doc, o.id)
+    crate::part_reference::references(doc, crate::placement3d::part_holder(doc, o).id)
         .first()
         .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string())
         .unwrap_or_default()

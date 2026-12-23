@@ -5488,7 +5488,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
-    crate::devices3d_ui::register(&mut r);
+    crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);
     crate::routing3d_ui::register(&mut r);
     crate::routing3d_ui::register_routing(&mut r);
@@ -5518,6 +5518,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_draw_ui::register(&mut r);
     crate::harness_cutting_ui::register(&mut r);
     crate::harness_translation_ui::register(&mut r);
+    crate::harness_display_ui::register(&mut r);
     crate::config_workbench_ui::register(&mut r);
     crate::config_tools_ui::register(&mut r);
     crate::config_exchange_ui::register(&mut r);
@@ -5777,6 +5778,20 @@ pub fn default_ribbon() -> Ribbon {
                         vec![
                             button("insert.insert_center"),
                             button("insert.symbol"),
+                            // FLU-007: the gallery of bundle connection point symbols.
+                            Item::Dropdown {
+                                label: "Bundle connection points".into(),
+                                items: crate::bundle_ui::GALLERY
+                                    .iter()
+                                    .map(|(n, label)| {
+                                        Entry::with(
+                                            crate::bundle_ui::GALLERY_ACTION,
+                                            &[("Symbol", n)],
+                                            label,
+                                        )
+                                    })
+                                    .collect(),
+                            },
                             button("insert.macro"),
                             button("edit.save_macro"),
                             button("edit.exchange_macro_variant"),
@@ -5868,7 +5883,18 @@ pub fn default_ribbon() -> Ribbon {
                             // FLU-009: the cable's Edit drop-down.
                             Item::Split {
                                 main: Entry::new("insert.cable"),
-                                more: vec![Entry::new("edit.overwrite_bundle_points")],
+                                more: vec![
+                                    Entry::with(
+                                        "edit.overwrite_bundle_points",
+                                        &[("With", "Colours")],
+                                        "Overwrite bundle connection points with the colours",
+                                    ),
+                                    Entry::with(
+                                        "edit.overwrite_bundle_points",
+                                        &[("With", "Numbers")],
+                                        "Overwrite bundle connection points with the numbers",
+                                    ),
+                                ],
                             },
                             button("insert.shield"),
                             button("insert.phase_busbar"),

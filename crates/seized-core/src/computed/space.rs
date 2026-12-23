@@ -170,7 +170,7 @@ pub(super) fn mechanical_rules() -> Rules {
     use crate::trade::Trade;
     fn serves(ctx: &Context<'_>, o: &Object, t: Trade) -> Option<Value> {
         let own = crate::trade::of(item(o)?);
-        let part = drilling::part_of(ctx.doc, o);
+        let part = crate::placement3d::part_of(ctx.doc, o);
         let by_part = part
             .zip(t.part_key())
             .is_some_and(|(p, k)| matches!(p.get(k), Some(Value::Bool(true))));

@@ -28,12 +28,12 @@ pub fn enclosures(doc: &Document) -> Vec<&Object> {
 }
 
 fn part_weight(doc: &Document, o: &Object) -> Option<f64> {
-    let part = crate::drilling::part_of(doc, o)?;
+    let part = crate::placement3d::part_of(doc, o)?;
     number(part, PART_WEIGHT_FULL_KEY).or_else(|| number(part, PART_WEIGHT_KEY))
 }
 
 fn weight_per_length(doc: &Document, o: &Object) -> Option<f64> {
-    number(crate::drilling::part_of(doc, o)?, PART_WEIGHT_LENGTH_KEY)
+    number(crate::placement3d::part_of(doc, o)?, PART_WEIGHT_LENGTH_KEY)
 }
 
 fn below<'a>(doc: &'a Document, id: ObjectId, out: &mut Vec<&'a Object>) {
@@ -104,7 +104,7 @@ pub fn weight(doc: &Document, e: &Object) -> Weight {
     below(doc, e.id, &mut items);
     for o in items {
         // Only placements with a part count; device logic and pure groupings carry none.
-        if crate::drilling::part_of(doc, o).is_none() {
+        if crate::placement3d::part_of(doc, o).is_none() {
             continue;
         }
         let length = m3::length_kind(o).and_then(|_| number(o, m3::LENGTH_KEY));

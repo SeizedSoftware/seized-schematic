@@ -78,12 +78,13 @@ pub fn records<'a>(doc: &'a Document, _c: &Completion) -> Vec<Item<'a>> {
     let mut out = Vec::new();
     for header in headers(doc) {
         let name = label(doc, header);
-        let (header_refs, header_parts) = crate::report::parts_of(doc, header);
+        let (header_refs, header_parts) =
+            crate::report::parts_of(doc, p3::part_holder(doc, header));
         for (k, o) in rows(doc, header).into_iter().enumerate() {
             let mut r = Record::with("record", o);
             r.objects.insert("part_placement".into(), vec![o]);
             r.objects.insert("device".into(), vec![o]);
-            let (refs, parts) = crate::report::parts_of(doc, o);
+            let (refs, parts) = crate::report::parts_of(doc, p3::part_holder(doc, o));
             r.objects.insert("part_reference".into(), refs);
             r.objects
                 .insert("part".into(), parts.into_iter().map(|(_, p)| p).collect());

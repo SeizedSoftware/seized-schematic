@@ -707,6 +707,8 @@ pub struct Online {
     pub fluid_media_code: bool,
     /// FLU-019: copies of fluid devices take the next free circuits, not items.
     pub fluid_number_circuit: bool,
+    /// The fluid trade of what is being inserted, where its part has just one (FLU-016).
+    pub trade: Option<crate::trade::Trade>,
 }
 
 impl Default for Online {
@@ -727,6 +729,7 @@ impl Default for Online {
             plc_addresses: true,
             adopt_designations: false,
             fluid_media_code: false,
+            trade: None,
             fluid_number_circuit: false,
         }
     }
@@ -758,6 +761,7 @@ impl Online {
             plc_addresses: s.bool(PLC_ADDRESSES_SETTING),
             adopt_designations: s.bool(ADOPT_DESIGNATIONS_SETTING),
             fluid_media_code: s.bool(crate::fluid_tag::MEDIA_CODE_SETTING),
+            trade: None,
             fluid_number_circuit: s.bool(crate::fluid_tag::NUMBER_CIRCUIT_SETTING),
             protect_terminals: s.bool(PROTECT_TERMINALS_SETTING),
             protect_pins: s.bool(PROTECT_PINS_SETTING),
@@ -852,8 +856,9 @@ pub fn device_identifier(
     }
     // FLU-019: a fluid device of a trade with a media code, after ISO 1219-2.
     if online.fluid_media_code
-        && let Some(id) = crate::trade::for_new(doc, definition, place.page.map(|p| p.id))
-            .and_then(|t| crate::fluid_tag::propose(doc, t))
+        && let Some(id) =
+            crate::trade::for_new(doc, definition, place.page.map(|p| p.id), online.trade)
+                .and_then(|t| crate::fluid_tag::propose(doc, t))
     {
         return Some(if online.new_mode == NewMode::Flag && !forced {
             format!("?{id}")

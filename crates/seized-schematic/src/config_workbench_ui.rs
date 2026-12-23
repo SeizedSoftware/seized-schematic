@@ -2253,10 +2253,10 @@ fn notes_section(
                 if file.is_empty() {
                     let l = ui.label(cm::name(n));
                     let mut text = n.text(cf::NOTE_TEXT_KEY).to_string();
-                    let r = ui
-                        .add(crate::widgets::multiline(&mut text).desired_rows(3))
-                        .labelled_by(l.id);
-                    if r.lost_focus() && text != n.text(cf::NOTE_TEXT_KEY) {
+                    if crate::widgets::kept(ui, nid, &mut text, |ui, t| {
+                        ui.add(crate::widgets::multiline(t).desired_rows(3))
+                            .labelled_by(l.id)
+                    }) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.config_commit("Note", vec![cf::set_note_text(nid, &text)])
                         }));
@@ -2591,8 +2591,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     let mut name = cm::name(o).to_string();
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Name"));
-        let r = ui.text_edit_singleline(&mut name).labelled_by(l.id);
-        if r.lost_focus() && name != cm::name(o) {
+        if crate::widgets::kept_line(ui, id, &l, &mut name) {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.rename_config_object(id, &name)
             }));
@@ -2661,19 +2660,20 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                                 let salt = ("config_value", id, n.as_str());
                                 // ECM-012, ECA-022: a value failing its validity check is
                                 // invalid: its field takes the error colour.
-                                let r = ui
-                                    .scope(|ui| {
+                                let left = crate::widgets::kept(ui, salt, &mut text, |ui, t| {
+                                    ui.scope(|ui| {
                                         if warning.is_some() {
                                             let v = ui.visuals_mut();
                                             v.text_edit_bg_color = Some(error_bg);
                                             v.extreme_bg_color = error_bg;
                                             v.override_text_color = Some(egui::Color32::BLACK);
                                         }
-                                        formula_field(ui, salt, &mut text, w, true, doc, Some(id))
+                                        formula_field(ui, salt, t, w, true, doc, Some(id))
                                     })
                                     .inner
-                                    .labelled_by(pl.id);
-                                if r.lost_focus() && text != shown(doc, &d) {
+                                    .labelled_by(pl.id)
+                                });
+                                if left {
                                     let n = n.clone();
                                     asks.push(Box::new(move |s: &mut AppState| {
                                         s.set_config_value(id, &n, &text)

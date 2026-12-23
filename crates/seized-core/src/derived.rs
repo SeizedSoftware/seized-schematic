@@ -228,6 +228,7 @@ pub(crate) fn is_builtin_derived(class: &str, key: &str) -> bool {
                     | crate::plug::COUNTERPIECE_KEY
                     | crate::cable::SOURCE_KEY
                     | crate::cable::TARGET_KEY
+                    | crate::cable::CONDUCTORS_USED_KEY
             ) || key == crate::symbol_starter::DT_KEY
                 || matches!(
                     key,
@@ -440,6 +441,13 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
         let text = crate::device_tag::shown(ctx.doc, end, &ctx.completion);
         return (!text.is_empty()).then_some(Value::Text(text));
     }
+    if key == crate::cable::CONDUCTORS_USED_KEY {
+        if !crate::cable::is_cable(o) {
+            return None;
+        }
+        let cable = crate::cable::cable_of(ctx.doc, o.id, &ctx.completion)?;
+        return crate::cable::conductors_used(ctx.doc, &cable).map(|n| Value::Int(n.into()));
+    }
     // CAB-030: a cable's or shield's formatted properties.
     if crate::cable::FORMATTED_KEYS.contains(&key) {
         if !crate::cable::is_cable(o) && !crate::cable::is_shield(o) {
@@ -542,7 +550,7 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
         ),
         PAGE_NAME_FULL_KEY => PageRef(o).full_name(&ctx.pages),
         // The displayed DT (DEV-033: a function adopting its DT shows none).
-        _ if crate::adoption::adopts(ctx.doc, o) => String::new(),
+        _ if crate::adoption::adopts(ctx.doc, o, &ctx.completion.inheritance) => String::new(),
         _ => crate::device_tag::shown(ctx.doc, o, &ctx.completion),
     };
     (!text.is_empty()).then_some(Value::Text(text))

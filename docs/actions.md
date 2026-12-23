@@ -1901,7 +1901,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Configure hose lines: Configure the selected hose lines, or all, after DIN 20066: identification and type code
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `data.connection_tables`
 
@@ -2893,6 +2893,10 @@ Overwrite bundle connection points: Replace the designations of the bundle conne
 
 Channels: menus, command line, scripts, ribbon customization.
 
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `With` | What replaces the designations; empty: the colours, or the numbers when no connection has a colour | yes |  | , Colours, Numbers |
+
 ## `edit.paste`
 
 Paste: Insert the copied elements at the cursor, or the copied pages
@@ -3355,6 +3359,12 @@ Create cable drawing: Derive a cable drawing from the cable units of the project
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.display_configurations`
+
+Display configurations…: How nailboards and cable drawings show each kind of object
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.draw_bundle`
 
 Bundle: Draw a bundle through points of the open 3D document
@@ -3587,6 +3597,16 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: F3.
 Interrupt connection: Cut the autoconnect line clicked with an invisible break point
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.bundle_connection_point`
+
+Bundle connection point…: Place bundle connection points, which gather connections into a thick bundle line and split it again; Ctrl and moving the mouse turns them
+
+Channels: menus, command line, scripts, ribbon customization.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Symbol` | 11 straight, 12 angle, 13 T-node, 14 double junction, 15 distributor T-node | yes | 12 | 11, 12, 13, 14, 15 |
 
 ## `insert.cable`
 
@@ -6061,7 +6081,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.place_devices`
 
-Place devices: Place the devices ticked in the 3D mounting layout navigator with the mouse
+Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
 
 Channels: menus, command line, scripts.
 

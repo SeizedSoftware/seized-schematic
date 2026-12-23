@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The harness the tests of the other crates draw from (T14.24).
+samples = []
+
 [dependencies]
 # Comparing release versions, pre-releases included (UI-002).
 semver = "1.0.28"
