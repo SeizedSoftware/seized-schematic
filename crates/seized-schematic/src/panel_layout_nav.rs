@@ -54,6 +54,9 @@ pub struct PanelLayoutNav {
     pub new_device: Option<NewDevice>,
     /// GED-086: the Extension and distance dialog of the next placement.
     pub extension: Option<Extension>,
+    /// GED-074: the parts waiting for the answer whether a mounting panel without a macro
+    /// takes its part's dimensions, along a rail or not.
+    pub panel_dimensions: Option<(Vec<Pending>, bool)>,
     /// GED-073: the placements whose deletion waits for the warning's answer.
     pub confirm_delete: Option<Vec<ObjectId>>,
     /// GED-084: the placements whose main elements wait for the warning's answer.
@@ -212,7 +215,7 @@ impl AppState {
     }
 
     /// New device (GED-077): part `d` placed with the next click, its definition by its
-    /// classification; its properties open afterwards through the navigator.
+    /// classification; its properties then open.
     pub fn place_new_device(&mut self, d: &NewDevice) -> Result<(), String> {
         if !self.on_panel_layout() {
             return Err("Open a panel layout page with a mounting panel first".into());
@@ -505,6 +508,7 @@ const SETTINGS_PAGE: &str = "User/Graphical editing/2D panel layout";
 /// without the navigator.
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     extension_window(state, ctx);
+    panel_dimensions_window(state, ctx);
     let i = state.i18n.clone();
     if state.panel_layout_nav.settings {
         let mut open = true;
@@ -590,6 +594,30 @@ fn extension_window(state: &mut AppState, ctx: &egui::Context) {
     state.panel_layout_nav.extension = Some(e);
     if ok && let Err(m) = state.confirm_extension() {
         state.status = m;
+    }
+}
+
+/// The offer to size a mounting panel without a macro by its part (GED-074).
+fn panel_dimensions_window(state: &mut AppState, ctx: &egui::Context) {
+    if state.panel_layout_nav.panel_dimensions.is_none() {
+        return;
+    }
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Mounting panel"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(i.tr(
+                "The mounting panel has no macro for the panel layout. Use the dimensions of the part?",
+            ));
+            answer = yes_no(ui, &i);
+        });
+    if let Some(yes) = answer {
+        let waiting = state.panel_layout_nav.panel_dimensions.take();
+        if let Some((queue, rail)) = waiting.filter(|_| yes) {
+            state.hang_parts(queue, rail);
+        }
     }
 }
 

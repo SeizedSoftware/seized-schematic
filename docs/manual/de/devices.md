@@ -50,6 +50,7 @@ Doppelklicken Sie auf ein Bauteil. Die Register hängen davon ab, was es ist:
 
 * **…** neben dem Kennzeichen zerlegt es in Struktur, Kennbuchstaben und Zähler.
 * Ein neues Kennzeichen an der Hauptfunktion benennt alle Funktionen des Betriebsmittels um.
+* **Eigenschaften hinzufügen…** unter der Tabelle bietet alle übrigen Eigenschaften an. Haken Sie die gewünschten an und geben Sie ihre Werte ein.
 * Felder mit mehreren Einträgen, etwa die Anschlussbezeichnungen, nehmen einen Eintrag je Zeile.
 
 <a id="insert-center"></a>

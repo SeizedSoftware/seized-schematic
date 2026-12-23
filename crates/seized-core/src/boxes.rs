@@ -341,20 +341,17 @@ pub fn split_point_entry(text: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The definition a new device box takes.
-pub const DEVICE_BOX_KEY: &str = "electrical_engineering/special_function_in_electrical_engineering/device_box/device_box/device_box";
-
-/// A new device box (or PLC box, PLC-011: `definition`) on `page` with outline `shape`
-/// (EDT-024, EDT-027): the page's
-/// structure (the blocks its device structure uses, ADR-0023) and the next free `A` device
-/// identifier, drawn dash-dotted.
-pub fn new_device_box(
+/// The DT a new box or mounting panel of `definition` at `at` of `page` gets: the page's
+/// structure and the next free identifier with `letters`, unless the project names others,
+/// as online numbering gives it (GED-080).
+pub fn suggested_tag(
     doc: &Document,
     page: ObjectId,
     definition: &str,
-    shape: Shape,
+    letters: &str,
+    at: seized_geom::Point,
     c: &crate::device_tag::Completion,
-) -> Result<(ObjectId, Vec<crate::command::Change>), String> {
+) -> Result<Vec<(Block, String)>, String> {
     let page_obj = doc.get(page).ok_or("no such page")?;
     let scheme = c.structures.of(crate::device_structure::DeviceCategory::of(
         crate::function_definitions::library()
@@ -376,17 +373,34 @@ pub fn new_device_box(
     let place = crate::numbering::Placement {
         blocks: &tag,
         page: Some(page_obj),
-        // The box's upper left corner, where it counts as being (EDT-022).
-        at: Some({
-            let b = shape.bounds();
-            seized_geom::Point::new(b.min.x, b.max.y)
-        }),
+        at: Some(at),
     };
-    let identifier = c.online.identifier(definition, "A").to_string();
+    let identifier = c.online.identifier(definition, letters).to_string();
     let id =
         crate::numbering::device_identifier(doc, &place, definition, &identifier, &c.online, false)
             .unwrap_or_default();
     tag.push((Block::Device, id));
+    Ok(tag)
+}
+
+/// The definition a new device box takes.
+pub const DEVICE_BOX_KEY: &str = "electrical_engineering/special_function_in_electrical_engineering/device_box/device_box/device_box";
+
+/// A new device box (or PLC box, PLC-011: `definition`) on `page` with outline `shape`
+/// (EDT-024, EDT-027): the page's
+/// structure (the blocks its device structure uses, ADR-0023) and the next free `A` device
+/// identifier, drawn dash-dotted.
+pub fn new_device_box(
+    doc: &Document,
+    page: ObjectId,
+    definition: &str,
+    shape: Shape,
+    c: &crate::device_tag::Completion,
+) -> Result<(ObjectId, Vec<crate::command::Change>), String> {
+    let b = shape.bounds();
+    // The box's upper left corner, where it counts as being (EDT-022).
+    let at = seized_geom::Point::new(b.min.x, b.max.y);
+    let tag = suggested_tag(doc, page, definition, "A", at, c)?;
     let (id, mut changes) = function::create(doc, page, definition, &tag, c)?;
     if let Some(crate::command::Change::Insert(o)) = changes.first_mut() {
         dress(o, shape);

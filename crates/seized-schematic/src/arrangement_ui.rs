@@ -224,6 +224,7 @@ fn candidates(class: &str, points: usize) -> Vec<(String, u16)> {
         vec![
             (DT_KEY.to_string(), 0),
             (function::FUNCTION_TEXT_KEY.to_string(), 0),
+            (seized_core::xref::KEY.to_string(), 0),
         ]
     } else {
         Vec::new()
@@ -932,9 +933,19 @@ pub fn config_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Conf
                             d.selected = Some(n.id);
                         }
                         ui.label(n.label(&lang));
-                        // ADR-0103: placeholder objects' arrangements name no symbol.
-                        if n.symbol.library == seized_core::placeholder::ARRANGEMENT_LIBRARY {
-                            ui.label(i.tr("Placeholder object"));
+                        // ADR-0103, ADR-0256: these arrangements name no symbol.
+                        let subject = match n.symbol.library.as_str() {
+                            seized_core::placeholder::ARRANGEMENT_LIBRARY => {
+                                Some("Placeholder object")
+                            }
+                            seized_core::panel_layout::PLACEMENT_ARRANGEMENT => {
+                                Some("Part placement")
+                            }
+                            seized_core::panel_layout::PANEL_ARRANGEMENT => Some("Mounting panel"),
+                            _ => None,
+                        };
+                        if let Some(subject) = subject {
+                            ui.label(i.tr(subject));
                             ui.label("");
                         } else {
                             ui.label(format!("{}: {}", n.symbol.library, n.symbol.number));

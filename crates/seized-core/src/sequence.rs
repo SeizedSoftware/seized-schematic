@@ -812,4 +812,55 @@ mod tests {
         assert!(records(&ctx, "parts_list").is_none());
         assert!(crate::form::form_type(FUNCTIONAL_DIAGRAM).is_some());
     }
+
+    #[test]
+    fn the_symbol_based_functional_diagram_draws_each_devices_symbol() {
+        // RPT-015: the delivered symbol-based form shows the device's symbol in its column,
+        // in the row of the device and no larger than its cell.
+        let (mut s, _, page) = setup();
+        let m = motor(&mut s, page);
+        let form = crate::form_starter::named("Functional diagram, symbol-based").unwrap();
+        let settings = Settings::new(crate::settings::SettingsRegistry::standard());
+        let fmt =
+            crate::value::DisplayFormat::from_settings(&settings, crate::value::Lang::new("en"));
+        let ctx = crate::derived::Context::new(&s.doc, &settings, fmt);
+        let request = crate::report::Request {
+            report_type: FUNCTIONAL_DIAGRAM.into(),
+            form,
+            partial_form: None,
+            own_forms: &[],
+            output: Default::default(),
+            start_structure: Vec::new(),
+            start_name: Some("10".into()),
+            use_form: false,
+            settings: Default::default(),
+            identical: "=".into(),
+            group_offset: 0,
+            record_settings: Default::default(),
+            replace_connections: Default::default(),
+            variable_values: Default::default(),
+            creator: "me".into(),
+            now: 0,
+            lang: crate::value::Lang::new("en"),
+        };
+        let (changes, blocks) =
+            crate::report::generate(&s.doc, &Default::default(), &ctx, &request).unwrap();
+        drop(ctx);
+        s.commit("report", changes).unwrap();
+        let pages = crate::report::pages_of(&s.doc, blocks[0]);
+        let drawn: Vec<seized_geom::Rect> = s
+            .doc
+            .children(pages[0].id)
+            .filter(|o| o.get(crate::report::FORM_GRAPHIC_KEY).is_none())
+            .filter_map(|o| crate::graphics::shape_of(o).map(Shape::bounds))
+            .filter(|b| b.width() + b.height() > 0.0)
+            .collect();
+        let symbol = symbol_graphic(&s.doc, &SymbolRef::of(s.doc.get(m).unwrap()).unwrap());
+        assert_eq!(drawn.len(), symbol.unwrap().shapes.len());
+        let all = drawn.into_iter().reduce(|a, b| a.union(b)).unwrap();
+        // The Symbol column starts behind the device tag and function text columns.
+        let cell = seized_geom::Rect::from_corners(pt(93.0, 243.0), pt(117.0, 261.0));
+        assert!(cell.contains(all.min) && cell.contains(all.max), "{all:?}");
+        assert!(all.center().distance(cell.center()) < 1e-9, "{all:?}");
+    }
 }
