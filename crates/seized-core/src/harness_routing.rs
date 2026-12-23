@@ -147,7 +147,7 @@ pub(crate) fn threshold(doc: &Document, document: ObjectId) -> f64 {
         .unwrap_or(DEFAULT_THRESHOLD)
 }
 
-fn span(doc: &Document, o: &Object, k: usize) -> f64 {
+pub fn span(doc: &Document, o: &Object, k: usize) -> f64 {
     let pts = hpa::points(doc, o);
     let r = o
         .get(hpa::RADIUS_KEY)
@@ -673,17 +673,18 @@ fn diameter_of(doc: &Document, o: &Object, members: &[ObjectId]) -> f64 {
     })
 }
 
-/// The raw length of path `o` (ADR-0156): unrouted, its own curve; routed, from its start to
-/// the first segment, along the segments, and on to its end.
-pub fn raw_length(doc: &Document, o: &Object) -> f64 {
+/// The pieces of path `o`'s way in order (ADR-0156): each with the organizer it runs through,
+/// none where it runs by itself, and its length. Unrouted it is its own curve; routed, it
+/// goes from its start to the first segment, along the segments, and on to its end.
+pub fn pieces(doc: &Document, o: &Object) -> Vec<(Option<ObjectId>, f64)> {
     let segs = routed(o);
     if segs.is_empty() {
-        return hpa::evaluate(doc, o).length();
+        return vec![(None, hpa::evaluate(doc, o).length())];
     }
     let Some((start, end)) = ends(doc, o) else {
-        return 0.0;
+        return Vec::new();
     };
-    let mut total = 0.0;
+    let mut out = Vec::new();
     let mut at = start;
     for s in &segs {
         let Some(org) = doc.get(s.organizer) else {
@@ -705,14 +706,34 @@ pub fn raw_length(doc: &Document, o: &Object) -> f64 {
         } else {
             1.0
         };
-        total += (entry - at).length() + span(doc, org, s.index) * factor;
+        out.push((None, (entry - at).length()));
+        out.push((Some(org.id), span(doc, org, s.index) * factor));
         at = exit;
     }
-    total + (end - at).length()
+    out.push((None, (end - at).length()));
+    out
+}
+
+/// The raw length of path `o`: its [`pieces`] together.
+pub fn raw_length(doc: &Document, o: &Object) -> f64 {
+    pieces(doc, o).iter().map(|(_, l)| l).sum()
+}
+
+/// The global extra length of path `o`, mm: its document's fixed one (HPRJ-094) and the
+/// share the range of its raw length adds (HDOC-074).
+pub fn global_extra(doc: &Document, o: &Object) -> f64 {
+    let Some(d) = o.parent.and_then(|d| doc.get(d)) else {
+        return 0.0;
+    };
+    let raw = raw_length(doc, o);
+    d.get(EXTRA_LENGTH_KEY)
+        .and_then(Value::as_dec)
+        .unwrap_or(0.0)
+        + raw * range_percent(d.text(EXTRA_RANGES_KEY), raw) / 100.0
 }
 
 /// The fixed extra length of the pin at end `side`, mm (ADR-0154).
-fn pin_extra(doc: &Document, o: &Object, side: EndSide) -> f64 {
+pub fn pin_extra(doc: &Document, o: &Object, side: EndSide) -> f64 {
     let End::Pin { placement, pin } = hpa::end(o, side) else {
         return 0.0;
     };
@@ -733,18 +754,8 @@ fn pin_extra(doc: &Document, o: &Object, side: EndSide) -> f64 {
 /// A wire's Length (HPRJ-094, ADR-0156): its raw length, the document's global extra length,
 /// its pins' fixed extra lengths and its loops' lengths (HPRJ-082). Never stored.
 pub fn length(doc: &Document, o: &Object) -> f64 {
-    let document = o.parent.and_then(|d| doc.get(d));
-    let global = document
-        .and_then(|d| d.get(EXTRA_LENGTH_KEY))
-        .and_then(Value::as_dec)
-        .unwrap_or(0.0);
-    let raw = raw_length(doc, o);
-    // HDOC-074: the share the length's range adds.
-    let ranged = document.map_or(0.0, |d| {
-        raw * range_percent(d.text(EXTRA_RANGES_KEY), raw) / 100.0
-    });
-    raw + global
-        + ranged
+    raw_length(doc, o)
+        + global_extra(doc, o)
         + pin_extra(doc, o, EndSide::A)
         + pin_extra(doc, o, EndSide::B)
         + crate::harness_loops::embedded(doc, o)

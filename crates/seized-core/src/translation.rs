@@ -46,6 +46,91 @@ pub const DIALOG: &str = "dialog";
 /// Project setting (PAGE-050): the alternative output languages of PDF export, in order,
 /// comma-separated, chosen from the translation languages; empty for the display languages.
 pub const PDF_LANGUAGES_SETTING: &str = "project.pdf.languages";
+/// The languages offered wherever one is chosen (TRN-002, TRN-017), as code and English name;
+/// a country variant where texts differ (NEWS-012). A code beside these stays usable: files and
+/// settings may bring others.
+pub const LANGUAGES: [(&str, &str); 53] = [
+    ("ar", "Arabic"),
+    ("bg", "Bulgarian"),
+    ("ca", "Catalan"),
+    ("cs", "Czech"),
+    ("da", "Danish"),
+    ("de", "German"),
+    ("de_AT", "German (Austria)"),
+    ("de_CH", "German (Switzerland)"),
+    ("el", "Greek"),
+    ("en", "English"),
+    ("en_GB", "English (United Kingdom)"),
+    ("en_US", "English (United States)"),
+    ("es", "Spanish"),
+    ("es_MX", "Spanish (Mexico)"),
+    ("et", "Estonian"),
+    ("fa", "Persian"),
+    ("fi", "Finnish"),
+    ("fr", "French"),
+    ("fr_BE", "French (Belgium)"),
+    ("fr_CA", "French (Canada)"),
+    ("fr_CH", "French (Switzerland)"),
+    ("he", "Hebrew"),
+    ("hi", "Hindi"),
+    ("hr", "Croatian"),
+    ("hu", "Hungarian"),
+    ("id", "Indonesian"),
+    ("is", "Icelandic"),
+    ("it", "Italian"),
+    ("it_CH", "Italian (Switzerland)"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("lt", "Lithuanian"),
+    ("lv", "Latvian"),
+    ("ms", "Malay"),
+    ("nl", "Dutch"),
+    ("nl_BE", "Dutch (Belgium)"),
+    ("no", "Norwegian"),
+    ("pl", "Polish"),
+    ("pt", "Portuguese"),
+    ("pt_BR", "Portuguese (Brazil)"),
+    ("ro", "Romanian"),
+    ("ru", "Russian"),
+    ("sk", "Slovak"),
+    ("sl", "Slovenian"),
+    ("sr", "Serbian"),
+    ("sv", "Swedish"),
+    ("th", "Thai"),
+    ("tr", "Turkish"),
+    ("uk", "Ukrainian"),
+    ("vi", "Vietnamese"),
+    ("zh", "Chinese"),
+    ("zh_CN", "Chinese (simplified)"),
+    ("zh_TW", "Chinese (traditional)"),
+];
+
+/// The English name of language `code`; of a country variant [`LANGUAGES`] lacks (`de_DE`),
+/// the language's own.
+pub fn language_name(code: &str) -> Option<&'static str> {
+    let named = |code: &str| LANGUAGES.iter().find(|(c, _)| *c == code).map(|(_, n)| *n);
+    named(code).or_else(|| named(base_language(code)))
+}
+
+/// The language of `code` without its country (`de` of `de_DE`).
+fn base_language(code: &str) -> &str {
+    code.split_once(['_', '-']).map_or(code, |(l, _)| l)
+}
+
+/// The one of `languages` that stands for `wanted`: itself, else a variant of the same
+/// language, else the first.
+pub fn nearest_language<'a>(languages: &'a [String], wanted: &str) -> Option<&'a String> {
+    languages
+        .iter()
+        .find(|l| *l == wanted)
+        .or_else(|| {
+            languages
+                .iter()
+                .find(|l| base_language(l) == base_language(wanted))
+        })
+        .or(languages.first())
+}
+
 /// How many languages pages show at most (TRN-018).
 pub const MAX_DISPLAYED: usize = 5;
 
@@ -428,14 +513,24 @@ impl Translator {
     /// `ml` translated (TRN-016): `None` when nothing changes. A neutral text's only text
     /// is its source text; it stays neutral unless a target is found.
     pub fn text(&mut self, ml: &MlText) -> Option<MlText> {
+        self.text_excluding(ml, &[])
+    }
+
+    /// [`Translator::text`] leaving the `excluded` fragments as they are (TRN-004).
+    pub fn text_excluding(&mut self, ml: &MlText, excluded: &[String]) -> Option<MlText> {
         let mut missing = std::mem::take(&mut self.missing);
-        let out = self.text_into(ml, &mut missing);
+        let out = self.text_into(ml, excluded, &mut missing);
         self.missing = missing;
         out
     }
 
     /// [`Translator::text`], the missing units going to `missing`.
-    fn text_into(&self, ml: &MlText, missing: &mut BTreeSet<String>) -> Option<MlText> {
+    fn text_into(
+        &self,
+        ml: &MlText,
+        excluded: &[String],
+        missing: &mut BTreeSet<String>,
+    ) -> Option<MlText> {
         let source = Lang::new(self.config.source.as_str());
         let neutral = ml.0.len() == 1;
         let text = match ml.get_exact(&source) {
@@ -451,6 +546,8 @@ impl Translator {
         if neutral && ml.get_exact(&source).is_none() {
             out = MlText::single(source.clone(), text.clone());
         }
+        // Masked until the end: neither breaks nor letter case reach an excluded fragment.
+        let text = dict::mask(&text, excluded);
         let mut found = false;
         for (target, index) in &self.indexes {
             let lang = Lang::new(target.as_str());
@@ -461,9 +558,9 @@ impl Translator {
                 && !(self.config.text_breaks
                     && self.config.options.segmentation == Segmentation::Word);
             let t = if flat {
-                index.translate(&text.replace('\n', " "))
+                index.translate_masked(&text.replace('\n', " "), excluded)
             } else {
-                index.translate(&text)
+                index.translate_masked(&text, excluded)
             };
             if !t.complete() {
                 missing.extend(t.missing);
@@ -474,14 +571,16 @@ impl Translator {
             } else {
                 t.text
             };
-            out.set(lang, self.config.case.apply(&result, entry));
+            let cased = self.config.case.apply(&result, entry);
+            out.set(lang, dict::unmask(&cased, excluded));
             found = true;
         }
         if !found && neutral {
             return None;
         }
         if self.config.case.all() {
-            out.set(source, self.config.case.apply(&text, entry));
+            let cased = self.config.case.apply(&text, entry);
+            out.set(source, dict::unmask(&cased, excluded));
         }
         (out != *ml).then_some(out)
     }
@@ -537,7 +636,7 @@ impl Translator {
                 if !self.translates(reg, o, key) {
                     continue;
                 }
-                if let Some(t) = self.text(ml) {
+                if let Some(t) = self.text_excluding(ml, &dict::fragments(o, key, slot)) {
                     out.push(Change::SetProp {
                         id: o.id,
                         key: key.to_string(),
@@ -584,16 +683,22 @@ impl OnInput {
     }
 
     /// `ml` as typing leaves it: corrected, then translated; `None` when unchanged.
-    fn input(&self, ml: &MlText, missing: &mut BTreeSet<String>) -> Option<MlText> {
+    fn input(
+        &self,
+        ml: &MlText,
+        excluded: &[String],
+        missing: &mut BTreeSet<String>,
+    ) -> Option<MlText> {
         let mut out = ml.clone();
         if let Some(d) = &self.autocorrect {
             let source = Lang::new(self.translator.config.source.as_str());
             if let Some(t) = ml.get_exact(&source) {
-                out.set(source, dict::autocorrect(d, t));
+                let corrected = dict::autocorrect(d, &dict::mask(t, excluded));
+                out.set(source, dict::unmask(&corrected, excluded));
             }
         }
         if self.translate
-            && let Some(t) = self.translator.text_into(&out, missing)
+            && let Some(t) = self.translator.text_into(&out, excluded, missing)
         {
             out = t;
         }
@@ -637,7 +742,7 @@ impl crate::command::Rules for OnInput {
             {
                 continue;
             }
-            if let Some(t) = self.input(ml, &mut missing) {
+            if let Some(t) = self.input(ml, &dict::fragments(o, key, slot), &mut missing) {
                 out.push(Change::SetProp {
                     id,
                     key: key.to_string(),
@@ -739,6 +844,20 @@ mod tests {
             m.set(Lang::new(*l), *t);
         }
         m
+    }
+
+    #[test]
+    fn a_run_leaves_excluded_fragments_alone() {
+        // TRN-004 through a run, with TRN-019's letter case.
+        let dict = d(&[("Motor %0", "Moteur %0", "")]);
+        let mut c = config();
+        c.targets = vec!["fr".into()];
+        c.case = LetterCase::AllUpper;
+        let mut t = Translator::new(&dict, c);
+        let out = t
+            .text_excluding(&ml(&[("en", "Motor xKa")]), &["xKa".into()])
+            .unwrap();
+        assert_eq!(out, ml(&[("en", "MOTOR xKa"), ("fr", "MOTEUR xKa")]));
     }
 
     #[test]

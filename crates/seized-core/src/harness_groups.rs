@@ -19,6 +19,11 @@ use crate::value::Value;
 pub const HARNESS_CLASS: &str = "harness_wire_harness";
 /// The harness an object belongs to, by id.
 pub const MEMBER_KEY: &str = "harness.wire_harness";
+/// A wire harness's own order data, as cable units have them (HDOC-052, HDOC-056: reports
+/// group harnesses by part number).
+pub const PART_KEY: &str = "harness_wire_harness.part";
+pub const ERP_KEY: &str = "harness_wire_harness.erp";
+pub const DESCRIPTION_KEY: &str = "harness_wire_harness.description";
 /// The wire harness separator (HWS-032: an Advanced property that stops propagation).
 pub const SEPARATOR_KEY: &str = "harness_placement.harness_separator";
 /// The document's name template for new harnesses; `{n}` is the next number.

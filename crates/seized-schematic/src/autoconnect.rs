@@ -461,11 +461,13 @@ fn with_cables(
     if changes.is_empty() {
         return update(&s.doc);
     }
-    let mut tmp = seized_core::command::Session::new(s.doc.clone(), s.registry.clone());
-    if tmp.commit_system("cables", changes.clone()).is_err() {
-        return update(&s.doc);
+    // Not through a session: its commit updates the connections by itself, and the update
+    // would then build on connections that exist in the copy alone.
+    let mut doc = s.doc.clone();
+    for c in &changes {
+        seized_core::compress::apply_to(&mut doc, c);
     }
-    changes.extend(update(&tmp.doc));
+    changes.extend(update(&doc));
     changes
 }
 

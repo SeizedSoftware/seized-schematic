@@ -21,8 +21,7 @@ translated. It also defines lists kept with the dictionary: do-not-translate and
   loaded whole into a `seized_core::dictionary::Dictionary`. Dictionaries hold thousands of keywords, not
   millions, and every lookup runs against an in-memory index. Each edit is written through at once, one statement
   per keyword or list entry.
-* **SQL Server dictionaries are not built here.** TRN-001's server option goes to T6.39 with the other server-side
-  databases. The recent list the plan names is the list of recently opened dictionary files (15 entries, "Delete
+* **SQL Server dictionaries came later**, with ADR-0262. The recent list the plan names is the list of recently opened dictionary files (15 entries, "Delete
   entries" keeps the current one).
 * **A keyword has no "source" of its own.** Any language of a keyword can be the side looked up. The editor's
   source-language selector only picks which text names the keyword in the list. Two keywords may have the same text

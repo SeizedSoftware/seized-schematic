@@ -65,7 +65,7 @@ impl Kind {
     }
 }
 
-fn side_text(side: EndSide) -> &'static str {
+pub fn side_text(side: EndSide) -> &'static str {
     match side {
         EndSide::A => "a",
         EndSide::B => "b",

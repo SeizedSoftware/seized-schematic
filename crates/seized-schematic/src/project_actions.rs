@@ -594,17 +594,11 @@ mod tests {
     }
 
     /// Texts that still tell the user a feature comes later, by file: the harness portions of
-    /// Phase 14 build them (T14.23, T14.24, T14.25). This list only shrinks.
-    const PROMISES: [(&str, &str); 2] = [
-        (
-            "harness_workspace_ui.rs",
-            "Filled by later tasks of phase 10.",
-        ),
-        (
-            "harness_nailboard_ui.rs",
-            "Nailboard templates come with a later task",
-        ),
-    ];
+    /// Phase 14 build them (T14.23). This list only shrinks.
+    const PROMISES: [(&str, &str); 1] = [(
+        "harness_workspace_ui.rs",
+        "Filled by later tasks of phase 10.",
+    )];
 
     #[test]
     fn no_text_gives_a_development_phase_as_its_reason() {

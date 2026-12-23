@@ -2092,6 +2092,7 @@ impl PropertyRegistry {
             (rep::TYPE_KEY, "Report type"),
             (rep::SOURCES_KEY, "Report sources"),
             (rep::COLUMNS_KEY, "Columns"),
+            (rep::FILTER_KEY, "Filter"),
             (rep::SETTINGS_KEY, "Report settings"),
         ] {
             self.define(
@@ -2251,42 +2252,26 @@ impl PropertyRegistry {
         // T10.67: board tables and balloons (HDOC-023, HDOC-025, HDOC-026).
         {
             use crate::harness_board_tables as bt;
-            for k in [
-                bt::KIND_KEY,
-                bt::HIDDEN_KEY,
-                bt::SUBJECT_KEY,
-                bt::FILTER_KEY,
-                bt::NOTES_FILE_KEY,
-                bt::NOTES_TEXT_KEY,
-                bt::NOTES_SEPARATOR_KEY,
-                bt::HEADER_KEY,
-            ] {
+            for k in [bt::KIND_KEY, bt::SPEC_KEY] {
                 self.define(
                     class::GROUP,
                     PropertyDef::new(k, k, ValueType::Text).internal(),
                 );
             }
+            use crate::harness_board_balloons as bb;
             for c in crate::graphics::ELEMENT_CLASSES {
-                self.define(
-                    c,
-                    PropertyDef::new(bt::BALLOON_KEY, "Balloon of", ValueType::Text).internal(),
-                );
+                for (k, n) in [(bb::OF_KEY, "Balloon of"), (bb::AT_KEY, "Balloon drawn at")] {
+                    self.define(c, PropertyDef::new(k, n, ValueType::Text).internal());
+                }
             }
         }
         // T10.68: the raster (HDOC-034).
         {
             use crate::harness_board_raster as br;
-            for (k, t) in [
-                (br::AT_KEYS[0], ValueType::Dec),
-                (br::AT_KEYS[1], ValueType::Dec),
-                (br::SIZE_KEYS[0], ValueType::Dec),
-                (br::SIZE_KEYS[1], ValueType::Dec),
-                (br::COLUMNS_KEY, ValueType::Int),
-                (br::ROWS_KEY, ValueType::Int),
-                (br::REVERSE_KEY, ValueType::Bool),
-            ] {
-                self.define(br::CLASS, PropertyDef::new(k, k, t).internal());
-            }
+            self.define(
+                br::CLASS,
+                PropertyDef::new(br::SPEC_KEY, "Raster", ValueType::Text).internal(),
+            );
         }
         // T10.70: display configuration sets (HDOC-011, HDOC-018).
         {
@@ -2855,6 +2840,16 @@ impl PropertyRegistry {
             hg::HARNESS_CLASS,
             PropertyDef::new(hd::NAME_KEY, "Name", ValueType::Text),
         );
+        for (k, n) in [
+            (hg::PART_KEY, "Part number"),
+            (hg::ERP_KEY, "ERP number"),
+            (hg::DESCRIPTION_KEY, "Description"),
+        ] {
+            self.define(
+                hg::HARNESS_CLASS,
+                PropertyDef::new(k, n, ValueType::Text).category("General"),
+            );
+        }
         for c in [hd::PLACEMENT_CLASS, hd::PATH_CLASS] {
             self.define(
                 c,
@@ -2864,6 +2859,15 @@ impl PropertyRegistry {
         self.define(
             hd::PLACEMENT_CLASS,
             PropertyDef::new(hg::SEPARATOR_KEY, "Wire harness separator", ValueType::Bool),
+        );
+        self.define(
+            hd::PLACEMENT_CLASS,
+            PropertyDef::new(
+                crate::harness_report_cells::FUNCTION_TEXT_KEY,
+                "Function text",
+                ValueType::Text,
+            )
+            .category("General"),
         );
         self.define(
             crate::harness_project::DOCUMENT_CLASS,
@@ -3483,6 +3487,14 @@ impl PropertyRegistry {
                 ValueType::Dec,
             ),
         );
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                crate::harness_report_types::GROUP_VARIANTS_KEY,
+                "Group variants in the aggregated bill of materials",
+                ValueType::Bool,
+            ),
+        );
         // T10.7: tags, constraints, mounting points and placed terminal levels.
         use crate::harness_navigator as hn;
         self.define(
@@ -4029,6 +4041,16 @@ impl PropertyRegistry {
     pub fn builtin() -> Self {
         use ValueType::*;
         let mut r = Self::new();
+        // TRN-004: any object's texts may have fragments that are not translated.
+        r.define(
+            class::OBJECT,
+            PropertyDef::new(
+                crate::dictionary::EXCLUDED_FRAGMENTS_KEY,
+                "Text excluded from translation",
+                Text,
+            )
+            .internal(),
+        );
         for d in [
             PropertyDef::new("project_name", "Project name", Text).read_only(),
             PropertyDef::new("project_description", "Project description", MlText),

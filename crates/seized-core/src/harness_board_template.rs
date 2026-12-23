@@ -3,7 +3,7 @@
 //!
 //! A template holds the plot frame, the drawing's layers (ADR-0166), the elements the user
 //! drew (shapes, texts, images; nothing derived, bound or part of a table), each board
-//! table's kind, hidden columns and place, and the raster. Table filters are not kept
+//! table's settings and place, and the raster. Table filters are not kept
 //! (HDOC-009). Applying a template to a drawing fills its tables from that drawing's
 //! harnesses. When the harness does not fit the template's paper, the next larger plot
 //! frame the project has is taken.
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Change;
 use crate::harness_board_layers as bl;
 use crate::harness_board_raster::{self as br, Raster};
-use crate::harness_board_tables::{self as bt, Kind, Spec};
+use crate::harness_board_tables::{self as bt, Spec};
 use crate::harness_complex::Entry;
 use crate::harness_nailboard as nb;
 use crate::object::{Document, Object, ObjectId};
@@ -22,21 +22,9 @@ use crate::value::Value;
 /// A board table as a template keeps it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TableEntry {
-    pub kind: String,
-    pub hidden: Vec<String>,
+    /// Without its filter; a notes table's text is read when applied.
+    pub spec: Spec,
     pub at: [f64; 2],
-    /// A notes table's file and separator; its text is read when applied.
-    pub notes: Option<(String, char)>,
-}
-
-/// A raster as a template keeps it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RasterEntry {
-    pub at: [f64; 2],
-    pub size: [f64; 2],
-    pub columns: u32,
-    pub rows: u32,
-    pub reverse: bool,
 }
 
 /// A nailboard template (HDOC-009).
@@ -47,7 +35,7 @@ pub struct Template {
     pub layers: Vec<Entry>,
     pub elements: Vec<Entry>,
     pub tables: Vec<TableEntry>,
-    pub raster: Option<RasterEntry>,
+    pub raster: Option<Raster>,
 }
 
 fn page_of(board: &Object) -> Result<ObjectId, String> {
@@ -66,38 +54,32 @@ pub fn save(doc: &Document, board: &Object) -> Result<Template, String> {
         .into_iter()
         .filter(|e| crate::harness_board::source_of(e).is_none())
         .filter(|e| crate::harness_board_bound::bound_to(e).is_none())
-        .filter(|e| e.text(bt::BALLOON_KEY).is_empty())
+        .filter(|e| e.text(crate::harness_board_balloons::OF_KEY).is_empty())
         .filter(|e| !in_tables.contains(&e.id))
         .map(Entry::of)
         .collect();
     let tables = bt::tables(doc, page)
         .into_iter()
         .filter_map(|g| {
-            let spec = Spec::of(g);
-            let kind = spec.kind?;
+            let mut spec = Spec::of(g)?;
             // A table about one control point or object has nothing to be about elsewhere.
-            if kind.needs_subject() {
+            if spec.kind.subject().is_some() {
                 return None;
             }
-            let at = bt::corner(doc, g.id)?;
+            if let Some(own) = &mut spec.own {
+                own.filter = None;
+            }
+            if let Some(n) = &mut spec.notes {
+                n.text.clear();
+            }
+            let r = crate::harness_table::bounds(doc, g.id)?;
             Some(TableEntry {
-                kind: kind.key().to_string(),
-                hidden: bt::hidden(g),
-                at: [at.x, at.y],
-                notes: spec.notes.map(|(f, _, sep)| (f, sep)),
+                spec,
+                at: [r.min.x, r.max.y],
             })
         })
         .collect();
-    let raster = br::of_board(doc, board.id).map(|r| {
-        let r = Raster::of(r);
-        RasterEntry {
-            at: [r.at.x, r.at.y],
-            size: [r.size.0, r.size.1],
-            columns: r.columns,
-            rows: r.rows,
-            reverse: r.reverse,
-        }
-    });
+    let raster = br::of_board(doc, board.id).map(Raster::of);
     Ok(Template {
         version: 1,
         frame: p.text(crate::plot_frame::FRAME_KEY).to_string(),
@@ -189,39 +171,21 @@ pub fn apply(
     }
     // Tables filled from this drawing's harnesses.
     for te in &t.tables {
-        let Some(kind) = Kind::of(&te.kind) else {
-            continue;
-        };
-        let notes = te
-            .notes
-            .as_ref()
-            .map(|(f, sep)| (f.clone(), read(f).unwrap_or_default(), *sep));
-        let spec = Spec {
-            notes,
-            ..Spec::new(kind)
-        };
-        out.extend(bt::place_hiding(
+        let mut spec = te.spec.clone();
+        if let Some(n) = &mut spec.notes {
+            n.text = read(&n.file).unwrap_or_default();
+        }
+        out.extend(bt::place(
             doc,
             board,
             &spec,
-            &te.hidden,
             seized_geom::pt(te.at[0], te.at[1]),
         )?);
     }
-    if let Some(r) = &t.raster
+    if let Some(r) = t.raster
         && br::of_board(doc, board.id).is_none()
     {
-        out.extend(br::place(
-            doc,
-            board,
-            Raster {
-                at: seized_geom::pt(r.at[0], r.at[1]),
-                size: (r.size[0], r.size[1]),
-                columns: r.columns,
-                rows: r.rows,
-                reverse: r.reverse,
-            },
-        )?);
+        out.extend(br::place(doc, board, r)?);
     }
     Ok(out)
 }
@@ -230,6 +194,7 @@ pub fn apply(
 mod tests {
     use super::*;
     use crate::command::apply_raw;
+    use crate::harness_board_tables::Kind;
     use crate::harness_board_tables::tests::{board, update};
     use crate::harness_nailboard::tests::document;
     use crate::harness_project::DocKind;
@@ -315,7 +280,8 @@ mod tests {
             .iter()
             .find(|g| g.text(bt::KIND_KEY) == "bom")
             .unwrap();
-        assert_eq!(bt::hidden(bom), ["variant"]);
+        let cells = crate::harness_table::of(&doc, bom.id).unwrap().cells;
+        assert_eq!(cells[0], ["No.", "Part number", "Quantity/length"]);
         // The line came over on the new drawing's own copy of its layer.
         let layers = bl::layers(&doc, m);
         assert_eq!(layers.len(), 1);

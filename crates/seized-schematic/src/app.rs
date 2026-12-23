@@ -2947,6 +2947,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
         crate::harness_display_ui::window(&mut self.state, &ctx);
+        crate::harness_table_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
@@ -3052,6 +3053,8 @@ mod ui_tests {
     mod property_model;
     mod routing3d;
     mod sequence;
+    mod standard_change;
+    mod translation;
     mod view3d_mouse;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a

@@ -14,6 +14,7 @@ pub use crate::harness_drawing::update;
 use crate::harness_drawing_layout as hl;
 pub use crate::harness_drawing_layout::{Layout, Pin, Segment};
 use crate::harness_groups as hg;
+use crate::harness_options as opt;
 use crate::harness_paths as hpa;
 use crate::harness_project::{self as hpj, DocKind};
 use crate::object::{Document, Object, ObjectId};
@@ -53,12 +54,30 @@ pub fn sources(nb: &Object) -> Vec<Source> {
         .collect()
 }
 
+/// The members of source `s`: its harness's, or its cable unit's content with the wires of
+/// its cables.
+pub fn source_members(doc: &Document, s: &Source) -> Vec<ObjectId> {
+    let unit = doc
+        .get(s.harness)
+        .is_some_and(|h| h.class == crate::harness_cable_units::CLASS);
+    if unit {
+        crate::harness_cable_drawing::members(doc, s)
+    } else {
+        hg::members(doc, s.document, s.harness)
+    }
+}
+
 /// The objects of `sources`' harnesses with their accessories, each once, by id: what a
-/// drawing's tables and a report count.
-pub fn source_objects<'d>(doc: &'d Document, sources: &[Source]) -> Vec<&'d Object> {
+/// drawing's tables and a report count. Of electrical configuration `config` when there is
+/// one: what it leaves out is not among them.
+pub fn source_objects<'d>(
+    doc: &'d Document,
+    sources: &[Source],
+    config: Option<&Object>,
+) -> Vec<&'d Object> {
     let mut out: Vec<&Object> = Vec::new();
     for s in sources {
-        for m in hg::members(doc, s.document, s.harness) {
+        for m in source_members(doc, s) {
             if let Some(o) = doc.get(m) {
                 out.push(o);
                 out.extend(crate::harness_accessories::of_host(doc, s.document, m));
@@ -67,7 +86,14 @@ pub fn source_objects<'d>(doc: &'d Document, sources: &[Source]) -> Vec<&'d Obje
     }
     out.sort_by_key(|o| o.id);
     out.dedup_by_key(|o| o.id);
+    out.retain(|o| opt::shown(o, config));
     out
+}
+
+/// The objects drawing `board` is of ([`source_objects`]), as the electrical configuration
+/// it was derived with has them (HDOC-008).
+pub fn objects<'d>(doc: &'d Document, board: &Object) -> Vec<&'d Object> {
+    source_objects(doc, &sources(board), opt::selected(doc, board))
 }
 
 fn sources_text(s: &[Source]) -> String {
@@ -212,7 +238,11 @@ pub fn flatten(
     radii: &BTreeMap<ObjectId, f64>,
     board: Option<ObjectId>,
 ) -> Layout {
-    let g = hl::graph(doc, &hl::harness_members(doc, sources), board, false);
+    let config = board
+        .and_then(|b| doc.get(b))
+        .and_then(|b| opt::selected(doc, b));
+    let members = hl::harness_members(doc, sources, config);
+    let g = hl::graph(doc, &members, board, false);
     let workdesk = sources
         .first()
         .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk));
@@ -400,7 +430,7 @@ fn drawn_radii(doc: &Document, nb: &Object) -> BTreeMap<ObjectId, f64> {
         return own;
     }
     let mut out = BTreeMap::new();
-    for m in hl::harness_members(doc, &src) {
+    for m in hl::harness_members(doc, &src, opt::selected(doc, nb)) {
         for c in hpa::control_points(doc, m) {
             out.insert(c.id, original_radius(doc, c.id));
         }
@@ -426,11 +456,12 @@ pub fn layout(doc: &Document, board: &Object) -> Layout {
 }
 
 /// The signature of `sources` (ADR-0158): what the derivation reads, hashed. The source
-/// alone: the board's own edits do not make it out of date.
-pub fn signature(doc: &Document, sources: &[Source]) -> String {
+/// alone, as electrical configuration `config` has it: the board's own edits do not make it
+/// out of date.
+pub fn signature(doc: &Document, sources: &[Source], config: Option<&Object>) -> String {
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    let g = hl::graph(doc, &hl::harness_members(doc, sources), None, false);
+    let g = hl::graph(doc, &hl::harness_members(doc, sources, config), None, false);
     hl::hash_graph(doc, &g, &mut h);
     format!("{:016x}", h.finish())
 }
@@ -446,7 +477,7 @@ pub fn current_signature(doc: &Document, nb: &Object) -> String {
     if is_cable_drawing(nb) {
         crate::harness_cable_drawing::signature(doc, &sources(nb))
     } else {
-        signature(doc, &sources(nb))
+        signature(doc, &sources(nb), opt::selected(doc, nb))
     }
 }
 
@@ -623,7 +654,7 @@ pub(crate) mod tests {
             .is_err()
         );
         // T10.12 AC: editing the workspace turns the nailboard out of date.
-        let sig = signature(&doc, &[one]);
+        let sig = signature(&doc, &[one], None);
         doc.get_mut(nid)
             .unwrap()
             .props
