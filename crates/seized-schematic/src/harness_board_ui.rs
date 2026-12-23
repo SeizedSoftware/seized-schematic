@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use eframe::egui;
 use seized_core::harness_board::{self as hb, Group};
 use seized_core::harness_board_bound as bb;
-use seized_core::harness_board_dims as bd;
+use seized_core::harness_board_dims::{self as bd, DimEnd};
 use seized_core::harness_board_layers::{self as bl, ElementType};
 use seized_core::harness_board_segments::{self as bs, GapLabel, GridMode};
 use seized_core::harness_board_tables as btab;
@@ -19,6 +19,7 @@ use seized_core::harness_nailboard as nb;
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 
+use crate::harness_chooser_ui::Purpose;
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
@@ -156,6 +157,64 @@ impl AppState {
         self.harness_project_commit(label, changes)
     }
 
+    /// Hangs the 2D drawing of library part `number` (`variant`) on the cursor, over the page
+    /// of `board` (HPRT-038, HDOC-029): the part is stored in the project first.
+    pub(crate) fn start_placing_drawing(
+        &mut self,
+        board: ObjectId,
+        number: &str,
+        variant: &str,
+        bound: Option<ObjectId>,
+    ) -> Result<(), String> {
+        self.board_page(board)?;
+        let wanted = [(number.to_string(), variant.to_string())];
+        let cs = seized_core::part_reference::store_parts(
+            self.project_doc()?,
+            self.library_doc()?,
+            &wanted,
+        )?;
+        if !cs.is_empty() {
+            self.harness_project_commit("Store part", cs)?;
+        }
+        let doc = self.project_doc()?;
+        let part = seized_core::part_reference::stored(doc, number, variant)
+            .ok_or("The part is not in the project")?;
+        let at = seized_geom::Point::ORIGIN;
+        let o = doc.get(board).ok_or("The nailboard is gone")?;
+        let outline = bb::place_part_symbol(doc, o, part, at, None, &self.settings)?
+            .iter()
+            .filter_map(|c| match c {
+                seized_core::command::Change::Insert(o) => seized_core::graphics::shape_of(o),
+                _ => None,
+            })
+            .cloned()
+            .collect();
+        let part = part.id;
+        self.start_tool(crate::tools::Tool::PlaceDrawing {
+            part,
+            bound,
+            outline,
+        });
+        Ok(())
+    }
+
+    /// Places the 2D drawing of part `part` of the project on `page` at `at`.
+    pub(crate) fn place_drawing(
+        &mut self,
+        page: ObjectId,
+        at: seized_geom::Point,
+        part: ObjectId,
+        bound: Option<ObjectId>,
+    ) -> Result<(), String> {
+        self.tools.cancel();
+        let doc = self.project_doc()?;
+        let board = hb::document_of_page(doc, page)
+            .ok_or("This is placed on nailboards and cable drawings")?;
+        let part = doc.get(part).ok_or("The part is not in the project")?;
+        let cs = bb::place_part_symbol(doc, board, part, at, bound, &self.settings)?;
+        self.harness_project_commit("Place 2D drawing", cs)
+    }
+
     /// Fan point `f`'s value changed (HDOC-040): the dependent one recomputed, the fans
     /// redrawn.
     pub fn set_fan(
@@ -194,8 +253,8 @@ impl AppState {
     pub fn board_dimension(
         &mut self,
         board: ObjectId,
-        a: ObjectId,
-        b: ObjectId,
+        a: DimEnd,
+        b: DimEnd,
         inner: bool,
         offset: f64,
     ) -> Result<(), String> {
@@ -429,6 +488,12 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 }
             }
             layers_section(ui, doc, &i, board, !selected.is_empty(), &mut asks);
+            // HPRT-038: drawing headers, borders, nails and symbols of the library.
+            if ui.button(i.tr("Place 2D drawing…")).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.choose_part(Purpose::Drawing(board, None))
+                }));
+            }
             bound_section(ui, doc, &i, board, &selected, &mut asks);
             segments_section(ui, doc, o, &i, board, &mut asks);
             dims_section(ui, doc, o, &i, board, &mut asks);
@@ -765,27 +830,12 @@ fn bound_section(
                 }
             });
             ui.data_mut(|d| d.insert_temp(off_id, offset));
-            // HDOC-029: a part's symbol beside the control point, bound to it.
-            let part_id = egui::Id::unique(("harness_board_part", board));
-            let mut part: String = ui.data(|d| d.get_temp(part_id)).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Part number"));
-                ui.text_edit_singleline(&mut part);
-                if ui.button(i.tr("Place part symbol")).clicked() {
-                    let number = part.trim().to_string();
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.board_bound(board, "Place part symbol", |d, page| {
-                            let p = seized_core::part_reference::stored(d, &number, "")
-                                .ok_or("The part is not in the project")?;
-                            let at = bb::point_on_page(d, page, cp)
-                                .ok_or("The control point is gone")?;
-                            let at = seized_geom::Point::new(at.x + 10.0, at.y + 10.0);
-                            bb::place_part_symbol(d, page, p.id, at, Some(cp))
-                        })
-                    }));
-                }
-            });
-            ui.data_mut(|d| d.insert_temp(part_id, part));
+            // HDOC-029: a part's symbol that keeps its place beside the control point.
+            if ui.button(i.tr("Place bound symbol…")).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.choose_part(Purpose::Drawing(board, Some(cp)))
+                }));
+            }
             // HDOC-040: fan points.
             if ui.button(i.tr("Add fan point")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
@@ -1015,20 +1065,32 @@ fn dims_section(
     egui::CollapsingHeader::new(i.tr("Dimensions and spider diagrams"))
         .id_salt("harness_board_dims")
         .show(ui, |ui| {
-            if points.len() >= 2 {
+            // What is measured between: control points and the symbols' own points (HPRT-043).
+            let mut ends: Vec<(DimEnd, String)> = points
+                .iter()
+                .map(|p| (DimEnd::Control(*p), bb::point_label(doc, *p)))
+                .collect();
+            ends.extend(
+                seized_core::harness_drawing::symbol_points(doc, o, &nb::layout(doc, o))
+                    .into_iter()
+                    .map(|p| {
+                        let (object, point) = (p.object, p.point);
+                        (DimEnd::Symbol { object, point }, p.label)
+                    }),
+            );
+            if ends.len() >= 2 {
                 let id = egui::Id::unique(("harness_board_dim", board));
-                let (mut a, mut b, mut inner, mut offset): (ObjectId, ObjectId, bool, f64) = ui
+                let (mut a, mut b, mut inner, mut offset): (DimEnd, DimEnd, bool, f64) = ui
                     .data(|d| d.get_temp(id))
-                    .unwrap_or((points[0], points[1], false, 15.0));
+                    .unwrap_or((ends[0].0, ends[1].0, false, 15.0));
                 for (v, label, salt) in [(&mut a, "From", "dim_a"), (&mut b, "To", "dim_b")] {
-                    if !points.contains(v) {
-                        *v = points[0];
-                    }
+                    let at = ends.iter().position(|(e, _)| e == v).unwrap_or(0);
+                    *v = ends[at].0;
                     egui::ComboBox::from_id_salt((salt, board))
-                        .selected_text(format!("{}: {}", i.tr(label), bb::point_label(doc, *v)))
+                        .selected_text(format!("{}: {}", i.tr(label), ends[at].1))
                         .show_ui(ui, |ui| {
-                            for p in &points {
-                                ui.selectable_value(v, *p, bb::point_label(doc, *p));
+                            for (e, name) in &ends {
+                                ui.selectable_value(v, *e, name);
                             }
                         });
                 }
@@ -1345,6 +1407,72 @@ mod tests {
         s.board_go_to_source(source).unwrap();
         assert_eq!(s.selection3d, vec![source]);
         assert!(s.open_harness_document_id().is_some());
+    }
+
+    #[test]
+    fn a_library_header_is_chosen_and_placed_with_a_click() {
+        // HPRT-038 AC: a header with a text bound to a document property is filled when it is
+        // placed, its lower left corner where the click was.
+        use seized_core::formula::{Formula, Scope, Step, Type};
+        use seized_core::harness_library::ItemType;
+        use seized_geom::pt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let purpose = Purpose::Drawing(board, None);
+        // Without a library there is nothing to choose from.
+        assert!(s.choose_part(purpose).is_err());
+        s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+        let data = seized_core::harness_part::NewItem {
+            number: "HDR-1".into(),
+            category: "Drawing headers".into(),
+            ..Default::default()
+        };
+        let header = s
+            .create_harness_item(ItemType::DrawingHeader, &data)
+            .unwrap();
+        s.choose_part(purpose).unwrap();
+        let offered = |s: &AppState| s.part_chooser.as_ref().unwrap().offered(s);
+        // One without a drawing is not offered.
+        assert!(offered(&s).is_empty());
+        s.open_part_window2d(header).unwrap();
+        let frame = seized_geom::Shape::rect(pt(5.0, 5.0), pt(85.0, 25.0));
+        s.draw_window2d(vec![frame]).unwrap();
+        let text = s.add_window2d_text(pt(10.0, 10.0), "Title").unwrap();
+        let name = Formula {
+            steps: vec![
+                Step::Property {
+                    scope: Scope::Document,
+                    key: hpj::NAME_KEY.into(),
+                    name: "Name".into(),
+                    ty: Type::Text,
+                },
+                Step::Prefix("Drawing ".into()),
+            ],
+        };
+        s.set_window2d(text, seized_core::formula::FORMULA_KEY, name.to_value())
+            .unwrap();
+        s.harness_w2d = None;
+        assert_eq!(offered(&s), [header]);
+        s.refer_to_parts(purpose, &[header]).unwrap();
+        let page = s.board_page(board).unwrap();
+        s.pick_with(page, pt(300.0, 40.0), 1.0, false).unwrap();
+        assert!(matches!(s.tools.active, crate::tools::Tool::Idle));
+        let doc = s.project_doc().unwrap();
+        let named = doc.get(board).unwrap().text(hpj::NAME_KEY).to_string();
+        let lang = seized_core::value::Lang::new("en");
+        let placed = seized_core::graphics::elements(doc, page)
+            .into_iter()
+            .find(|o| o.get(seized_core::harness_window2d::SHOWN_KEY).is_some())
+            .unwrap();
+        assert_eq!(
+            seized_core::text::content_of(placed, &lang),
+            format!("Drawing {named}")
+        );
+        let at = seized_core::graphics::shape_of(placed)
+            .unwrap()
+            .bounds()
+            .min;
+        assert!((at - pt(305.0, 45.0)).length() < 1e-6, "{at:?}");
     }
 
     #[test]

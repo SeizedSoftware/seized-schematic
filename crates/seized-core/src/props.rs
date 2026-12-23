@@ -1828,6 +1828,7 @@ impl PropertyRegistry {
                 PropertyDef::new(ep::SHAPE_KEY, "Shape", ValueType::Text),
                 PropertyDef::new(ep::SIZE_KEY, "Size", ValueType::Dec),
                 PropertyDef::new(ep::COLOR_KEY, "Color", ValueType::Text),
+                PropertyDef::new(ep::VISIBLE_KEY, "Visible", ValueType::Bool),
                 PropertyDef::new(
                     ep::CUSTOM_LENGTH_KEY,
                     "Customized length",
@@ -1881,6 +1882,10 @@ impl PropertyRegistry {
                 PropertyDef::new(crate::formula::FORMULA_KEY, "Formula", ValueType::Text)
                     .internal(),
             );
+            self.define(
+                class::TEXT,
+                PropertyDef::new(w2::SHOWN_KEY, "Value taken", ValueType::MlText).internal(),
+            );
             // HPRT-039: a wire symbol element's formula-driven properties; HPRT-047: merged
             // groups.
             for c in [class::GRAPHICAL_ELEMENT, class::TEXT] {
@@ -1898,13 +1903,14 @@ impl PropertyRegistry {
                 class::GROUP,
                 PropertyDef::new(w2::MERGED_KEY, "Merged", ValueType::Bool).internal(),
             );
-            for c in [class::GRAPHICAL_ELEMENT, class::TEXT, class::GROUP] {
+            for c in w2::TURNED {
                 for d in [
                     PropertyDef::new(w2::ELEMENT_NAME_KEY, "Name", ValueType::Text),
                     PropertyDef::new(w2::SELECTABLE_KEY, "Selectable", ValueType::Bool),
                     PropertyDef::new(w2::HIGHLIGHTABLE_KEY, "Highlightable", ValueType::Bool),
                     PropertyDef::new(w2::ROTATION_KEY, "Rotation", ValueType::Dec).internal(),
                     PropertyDef::new(w2::SCALE_KEY, "Scale", ValueType::Dec).internal(),
+                    PropertyDef::new(w2::ANCHORS_KEY, "Fixed ends", ValueType::Text).internal(),
                 ] {
                     self.define(c, d);
                 }
@@ -2074,6 +2080,29 @@ impl PropertyRegistry {
                 ValueType::Bool,
             ),
         );
+        // HPRT-041: how 2D pins are made.
+        for (key, name, t) in [
+            (
+                crate::harness_points2d::PIN_SHAPE_SETTING,
+                "Shape of 2D pins",
+                ValueType::Text,
+            ),
+            (
+                crate::harness_points2d::PIN_SIZE_SETTING,
+                "Size of grouped 2D pins",
+                ValueType::Dec,
+            ),
+            (
+                crate::harness_points2d::PIN_COLOR_SETTING,
+                "Color of grouped 2D pins",
+                ValueType::Text,
+            ),
+        ] {
+            self.define(
+                crate::parts::DATABASE_CLASS,
+                PropertyDef::new(key, name, t).internal(),
+            );
+        }
         // T10.15: stored queries and ranged values.
         use crate::harness_queries as hq;
         self.define(

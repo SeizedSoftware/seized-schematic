@@ -15,11 +15,16 @@ pub struct Scene<'a> {
     /// piping whose route is edited, with the lines it may take in (PRE-047).
     pub tracked: &'a [(Vec<seized_geom::Shape>, Color32)],
     pub selected: &'a indexmap::IndexSet<seized_core::object::ObjectId>,
-    /// What an agent just changed, drawn in the link colour (MCP-002).
-    pub agent_marked: &'a [seized_core::object::ObjectId],
+    /// Drawn in the link colour: what an agent just changed (MCP-002), what the mouse is over
+    /// in a tree (HLIB-058).
+    pub marked: &'a [seized_core::object::ObjectId],
     /// The group or block a click on an element takes, or the element itself (GED-025):
     /// the elements of one unit are highlighted together.
     pub unit_of: &'a dyn Fn(seized_core::object::ObjectId) -> seized_core::object::ObjectId,
+    /// Whether an element is highlighted under the mouse (HLIB-058).
+    pub highlightable: &'a dyn Fn(seized_core::object::ObjectId) -> bool,
+    /// Whether the selected elements show the points they are reshaped by.
+    pub handles: bool,
     /// A selection window being dragged, from and to in mm.
     pub window: Option<(Pos2, Pos2)>,
     /// The base point of a base point shift (GED-017), drawn as a small coordinate cross.
@@ -231,7 +236,7 @@ impl CanvasView {
         let margin = 24.0;
         let zx = (rect.width() - 2.0 * margin) / sheet.x;
         let zy = (rect.height() - 2.0 * margin) / sheet.y;
-        self.zoom = zx.min(zy).max(0.05);
+        self.zoom = zx.min(zy).clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end());
         let used = sheet * self.zoom;
         self.pan = Vec2::new(
             (rect.width() - used.x) / 2.0,
@@ -444,11 +449,12 @@ impl CanvasView {
                 )
                 .map(|it| it.id)
         });
+        let lit = hovered.filter(|id| (scene.highlightable)(*id));
         // FUN-021: a group's members are highlighted together.
-        let hovered_unit = hovered.map(|id| (scene.unit_of)(id));
+        let hovered_unit = lit.map(|id| (scene.unit_of)(id));
         let under_cursor = |id: seized_core::object::ObjectId| {
-            Some(id) == hovered
-                || hovered_unit.is_some_and(|u| Some(u) != hovered && (scene.unit_of)(id) == u)
+            Some(id) == lit
+                || hovered_unit.is_some_and(|u| Some(u) != lit && (scene.unit_of)(id) == u)
         };
         let highlight = visuals.selection.stroke.color;
         let selected_color = visuals.warn_fg_color;
@@ -475,7 +481,7 @@ impl CanvasView {
         for it in content.drawn() {
             let marked = if scene.selected.contains(&it.id) {
                 Some(selected_color)
-            } else if scene.agent_marked.contains(&it.id) {
+            } else if scene.marked.contains(&it.id) {
                 Some(visuals.hyperlink_color)
             } else if under_cursor(it.id) {
                 Some(highlight)
@@ -543,7 +549,7 @@ impl CanvasView {
         for it in content
             .items
             .iter()
-            .filter(|it| scene.selected.contains(&it.id))
+            .filter(|it| scene.handles && scene.selected.contains(&it.id))
         {
             for p in it.handles() {
                 let c = self.to_screen(rect, Pos2::new(p.x as f32, p.y as f32));

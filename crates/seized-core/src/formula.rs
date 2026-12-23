@@ -43,7 +43,7 @@ impl Type {
 /// Which object a property source reads (ADR-0163): the opener offers some of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
-    /// The object showing the formula.
+    /// What the drawing stands for: a placed part, a path, the wire a wire symbol is for.
     Object,
     Part,
     /// The 3D or 2D document the drawing is in.
@@ -61,6 +61,37 @@ impl Scope {
             Scope::Document => "Document",
             Scope::Project => "Project",
         }
+    }
+}
+
+/// What opens the formula editor, which decides what a formula can read (HDOC-017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opener {
+    /// A symbol's drawing: the placed part.
+    Symbol,
+    /// A wire symbol: the wire.
+    WireSymbol,
+    /// A decoration of a kind of [`crate::harness_display::DECORATED`].
+    Decoration(&'static str),
+}
+
+impl Opener {
+    /// The scopes offered, each with the class whose properties it has.
+    pub fn offers(self) -> [(Scope, &'static str); 4] {
+        use crate::harness_doc as hd;
+        let object = match self {
+            Opener::WireSymbol | Opener::Decoration("bundle" | "cable" | "wire" | "loop") => {
+                hd::PATH_CLASS
+            }
+            Opener::Decoration("protection") => crate::harness_protection::CLASS,
+            Opener::Symbol | Opener::Decoration(_) => hd::PLACEMENT_CLASS,
+        };
+        [
+            (Scope::Object, object),
+            (Scope::Part, crate::parts::CLASS),
+            (Scope::Document, crate::harness_project::DOCUMENT_CLASS),
+            (Scope::Project, crate::props::class::PROJECT),
+        ]
     }
 }
 
@@ -87,6 +118,14 @@ pub enum Step {
     Suffix(String),
     /// Whether the value so far, as text, equals the string.
     Equals(String),
+    /// Whether the value so far is one of the rows: the same text, whatever its case, or
+    /// another name of the same colour (HPRT-039: black or green).
+    AnyOf(Vec<String>),
+    /// One text for yes, another for no.
+    Choose {
+        yes: String,
+        no: String,
+    },
 }
 
 impl Step {
@@ -100,19 +139,23 @@ impl Step {
             | Step::Bool(_)
             | Step::InBom => None,
             // Any type.
-            Step::ToText | Step::Equals(_) => Some(None),
+            Step::ToText | Step::Equals(_) | Step::AnyOf(_) => Some(None),
             Step::Prefix(_) | Step::Suffix(_) => Some(Some(Type::Text)),
+            Step::Choose { .. } => Some(Some(Type::Bool)),
         }
     }
 
     pub fn output(&self) -> Type {
         match self {
             Step::Property { ty, .. } => *ty,
-            Step::Free(_) | Step::Text(_) | Step::ToText | Step::Prefix(_) | Step::Suffix(_) => {
-                Type::Text
-            }
+            Step::Free(_)
+            | Step::Text(_)
+            | Step::ToText
+            | Step::Prefix(_)
+            | Step::Suffix(_)
+            | Step::Choose { .. } => Type::Text,
             Step::Number(_) => Type::Number,
-            Step::Bool(_) | Step::InBom | Step::Equals(_) => Type::Bool,
+            Step::Bool(_) | Step::InBom | Step::Equals(_) | Step::AnyOf(_) => Type::Bool,
         }
     }
 
@@ -129,6 +172,8 @@ impl Step {
             Step::Prefix(t) => format!("\"{t}\" +"),
             Step::Suffix(t) => format!("+ \"{t}\""),
             Step::Equals(t) => format!("= \"{t}\""),
+            Step::AnyOf(rows) => format!("= {}", rows.join(" | ")),
+            Step::Choose { yes, no } => format!("? \"{yes}\" : \"{no}\""),
         }
     }
 }
@@ -254,7 +299,8 @@ pub enum Val {
 }
 
 impl Val {
-    fn text(&self, f: &DisplayFormat) -> Option<String> {
+    /// The value as text, numbers as `f` shows them; none for nothing.
+    pub fn text(&self, f: &DisplayFormat) -> Option<String> {
         match self {
             Val::Nothing => None,
             Val::Text(t) => Some(t.clone()),
@@ -302,6 +348,19 @@ pub fn evaluate(f: &Formula, env: &Env) -> Val {
             Step::Equals(t) => match v.text(env.format) {
                 Some(x) => Val::Bool(x == *t),
                 None => Val::Bool(false),
+            },
+            Step::AnyOf(rows) => {
+                let is = |x: &str, row: &str| {
+                    let color = crate::connection_data::rgba;
+                    x.trim().to_lowercase() == row.trim().to_lowercase()
+                        || color(x).is_some_and(|c| color(row) == Some(c))
+                };
+                let held = v.text(env.format);
+                Val::Bool(held.is_some_and(|x| rows.iter().any(|r| is(&x, r))))
+            }
+            Step::Choose { yes, no } => match v {
+                Val::Bool(b) => Val::Text(if b { yes } else { no }.clone()),
+                _ => Val::Nothing,
             },
         };
     }
@@ -356,6 +415,36 @@ mod tests {
         assert_eq!(f.steps.len(), 2);
         let back: Formula = serde_json::from_str(f.to_value().as_text().unwrap()).unwrap();
         assert_eq!(back, f);
+    }
+
+    #[test]
+    fn a_dark_wire_colour_gives_white_text_and_any_other_black() {
+        // HPRT-039 example 2: a list of two rows, its result mapped to white or black.
+        let choose = Step::Choose {
+            yes: "WH".into(),
+            no: "BK".into(),
+        };
+        let doc = Document::new();
+        let fmt = DisplayFormat::new(Lang::new("en"), Lang::new("en"));
+        let env = Env {
+            doc: &doc,
+            object: None,
+            part: None,
+            document: None,
+            project: None,
+            format: &fmt,
+        };
+        for (color, text) in [("BK", "WH"), ("Green", "WH"), ("RD", "BK")] {
+            let mut f = Formula::default();
+            f.push(Step::Text(color.into())).unwrap();
+            // Yes and no are taken only from a yes or no.
+            assert!(f.push(choose.clone()).is_err());
+            f.push(Step::AnyOf(vec!["black".into(), "GN".into()]))
+                .unwrap();
+            f.push(choose.clone()).unwrap();
+            assert!(f.complete(Type::Text));
+            assert_eq!(evaluate(&f, &env), Val::Text(text.into()), "{color}");
+        }
     }
 
     #[test]
