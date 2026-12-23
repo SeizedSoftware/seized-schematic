@@ -31,8 +31,8 @@ pub enum Page {
 /// The library editor window with its dialogs.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     crate::harness_library_ui::dialog(state, ctx);
-    let shown_3d = state.open_window3d_part().is_some();
-    let Some(mut w) = state.harness_window.take_if(|w| !(w.behind && shown_3d)) else {
+    let covered = state.library_part_open();
+    let Some(mut w) = state.harness_window.take_if(|w| !(w.behind && covered)) else {
         return;
     };
     w.behind = false;

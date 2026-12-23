@@ -46,7 +46,7 @@ pub struct Window3d {
     pub tools: crate::harness_window3d_tools_ui::Tools,
     /// The mouse in the view, and the tree.
     pub view: crate::harness_window3d_view_ui::View,
-    pub tree: crate::harness_window3d_tree_ui::Tree,
+    pub tree: crate::harness_tree_ui::Tree<ObjectId>,
     /// The connection pin whose mapping is edited (HLIB-050).
     pub mapping: Option<crate::harness_window3d_pins_ui::Mapping>,
     /// The component navigator choosing the item to insert (HLIB-053).
@@ -82,6 +82,7 @@ impl AppState {
         if let Some(l) = &mut self.harness_window {
             l.behind = true;
         }
+        self.harness_w2d = None;
         self.harness_w3d = Some(Window3d {
             part,
             before,
@@ -99,6 +100,22 @@ impl AppState {
     pub fn open_window3d_part(&self) -> Option<ObjectId> {
         let w = self.harness_w3d.as_ref()?;
         (self.view3d.layout_space == Some(w.part)).then_some(w.part)
+    }
+
+    /// Closes the 3D window: the view goes back to the project's space it showed before.
+    pub fn close_window3d(&mut self) {
+        if self.open_window3d_part().is_none() {
+            return;
+        }
+        match self.harness_w3d.take().and_then(|w| w.before) {
+            Some(space) => self.view3d.open(space),
+            None => self.view3d.close(),
+        }
+    }
+
+    /// Whether a library part's 3D window or 2D windows cover the work area.
+    pub fn library_part_open(&self) -> bool {
+        self.open_window3d_part().is_some() || self.harness_w2d.is_some()
     }
 
     /// The scene of the open window: its meshes in their colours and the render mode.
@@ -139,11 +156,7 @@ impl AppState {
         }
         if !self.view3d.shows(&key) {
             // The axes fit the part: a terminal is a few millimetres, a cabinet metres.
-            let size = meshes
-                .iter()
-                .filter_map(seized_geom::view3d::Mesh::bounds)
-                .fold(0.0f64, |a, (lo, hi)| a.max(lo.length()).max(hi.length()));
-            self.view3d.axis_length = (size * 0.8).max(5.0);
+            self.view3d.axis_length = (w3::extent(&meshes) * 0.8).max(5.0);
             self.view3d.set_items(key, meshes, Vec::new());
         }
     }
@@ -368,7 +381,6 @@ fn view_row(
     w: &mut Window3d,
     ask: &mut Option<Ask>,
 ) {
-    use seized_core::harness_visibility::HOVER_SETTING;
     if ui.small_button(i.tr("Fit")).clicked() {
         *ask = Some(Box::new(|s: &mut AppState| s.zoom_window3d(false)));
     }
@@ -381,9 +393,25 @@ fn view_row(
     if ui.add(area).clicked() {
         w.view.zoom_area = !w.view.zoom_area;
     }
+    let mut asks = Vec::new();
+    highlighting(state, ui, i, &mut asks);
+    if let Some(a) = asks.pop() {
+        *ask = Some(a);
+    }
+}
+
+/// Whether what is under the mouse is highlighted (HLIB-042, HLIB-058): one setting for the
+/// 3D and the 2D window.
+pub fn highlighting(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    asks: &mut Vec<Ask>,
+) {
+    use seized_core::harness_visibility::HOVER_SETTING;
     let mut on = state.settings.bool(HOVER_SETTING);
     if ui.checkbox(&mut on, i.tr("Highlighting")).changed() {
-        *ask = Some(Box::new(move |s: &mut AppState| {
+        asks.push(Box::new(move |s: &mut AppState| {
             s.set_setting(HOVER_SETTING, Value::Bool(on))
                 .map_err(|e| e.to_string())
         }));
@@ -536,6 +564,9 @@ fn panels(state: &mut AppState, ui: &mut egui::Ui) {
                     Ok(())
                 }));
             }
+            if ui.button(i.tr("2D windows")).clicked() {
+                ask = Some(Box::new(move |s: &mut AppState| s.open_part_window2d(part)));
+            }
             if ui.button(i.tr("Close")).clicked() {
                 open = false;
             }
@@ -548,14 +579,8 @@ fn panels(state: &mut AppState, ui: &mut egui::Ui) {
             if let Some(o) = doc.get(part) {
                 ui.strong(seized_core::parts::Part(o).number());
             }
-            w.view.tree_hover = crate::harness_window3d_tree_ui::show(
-                ui,
-                &i,
-                doc,
-                part,
-                &mut w.tree,
-                &mut w.selection,
-            );
+            let rows = crate::harness_window3d_tree_ui::rows(doc, part, &i);
+            w.view.tree_hover = w.tree.show(ui, &rows, &mut w.selection).0;
             pick_list(ui, &i, doc, &mut w, &mut ask);
         });
     egui::Panel::right("w3d_tools")
@@ -569,10 +594,8 @@ fn panels(state: &mut AppState, ui: &mut egui::Ui) {
                 .show(ui, |ui| tools(state, ui, &i, &mut w, &mut ask));
         });
     if !open {
-        match w.before {
-            Some(space) => state.view3d.open(space),
-            None => state.view3d.close(),
-        }
+        state.harness_w3d = Some(w);
+        state.close_window3d();
         return;
     }
     crate::harness_chooser_ui::window(state, &ctx, &i, &mut w.chooser, &mut ask);
