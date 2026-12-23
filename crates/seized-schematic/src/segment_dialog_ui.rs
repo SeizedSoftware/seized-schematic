@@ -38,6 +38,8 @@ pub enum Tab {
     #[default]
     Segment,
     Data(DataTab),
+    /// What the placement it was opened from shows (PRE-036).
+    Display,
 }
 
 /// What a selection window over the dialog chooses.
@@ -92,6 +94,8 @@ pub struct SegmentDialog {
     pub macro_data: Option<MacroData>,
     /// The template edited: the segment only stands for it (PRE-030).
     pub template: Option<crate::segment_template_ui::TemplateHead>,
+    /// The placement it was opened from, with its property arrangement (PRE-036).
+    pub display: Option<(ObjectId, crate::arrangement_ui::Display)>,
     pub over: Option<Over>,
     pub error: Option<String>,
 }
@@ -114,6 +118,7 @@ impl SegmentDialog {
             pages: Marked::default(),
             macro_data: None,
             template: None,
+            display: None,
             over: None,
             error: None,
         }
@@ -199,7 +204,7 @@ impl SegmentDialog {
 }
 
 impl AppState {
-    /// Opens the properties of segment `id`.
+    /// Opens the properties of segment `id`, with what its main placement shows of them.
     pub fn open_segment(&mut self, id: ObjectId) {
         let Some(doc) = self.session().map(|s| &s.doc) else {
             return;
@@ -207,8 +212,27 @@ impl AppState {
         if doc.get(id).is_none_or(|o| o.class != sg::CLASS) {
             return;
         }
-        let d = SegmentDialog::on(doc, id);
+        let mut d = SegmentDialog::on(doc, id);
+        d.display = graphics::placements_of(doc, id)
+            .first()
+            .and_then(|o| Some((o.id, self.segment_display(o)?)));
         self.dialog = Some(Dialog::Segment(Box::new(d)));
+    }
+
+    /// Opens the properties of the segment placement `placement` shows, with what it shows
+    /// of them.
+    pub fn open_placed_segment(&mut self, placement: ObjectId) {
+        let Some(o) = self.session().and_then(|s| s.doc.get(placement)).cloned() else {
+            return;
+        };
+        let Some(id) = graphics::segment_of(&o) else {
+            return;
+        };
+        self.open_segment(id);
+        let display = self.segment_display(&o);
+        if let Some(Dialog::Segment(d)) = &mut self.dialog {
+            d.display = display.map(|x| (placement, x));
+        }
     }
 
     /// OK in the segment's properties.
@@ -230,7 +254,12 @@ impl AppState {
             return self.apply_template(d);
         }
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = d.draft.changes(doc);
+        let mut changes = d.draft.changes(doc);
+        if let Some((id, display)) = &d.display
+            && let Some(o) = doc.get(*id)
+        {
+            changes.extend(display.changes(o));
+        }
         self.segment_system_step("Segment properties", changes)
     }
 }
@@ -266,6 +295,7 @@ fn shown_tabs(d: &SegmentDialog, basic: Basic) -> Vec<Tab> {
         .map(|_| Tab::Template)
         .chain([Tab::Segment])
         .chain(data.map(Tab::Data))
+        .chain(d.display.iter().map(|_| Tab::Display))
         .collect()
 }
 
@@ -293,6 +323,7 @@ pub fn segment_ui(
                     .map_or("Segment template", |t| t.template.kind.label()),
                 Tab::Segment => basic.name(),
                 Tab::Data(t) => t.name(),
+                Tab::Display => "Display",
             };
             ui.selectable_value(&mut d.tab, t, i.tr(label));
         }
@@ -316,6 +347,7 @@ pub fn segment_ui(
                     .show(ui, |ui| segment_tab(state, ui, i, d, basic))
                     .inner
             }
+            Tab::Display => display_tab(state, ui, i, d),
             Tab::Data(DataTab::Plc) => tabs::plc(state, ui, i, d),
             Tab::Data(DataTab::Documents) => tabs::documents(state, ui, i, d),
             Tab::Data(DataTab::Macro) => tabs::macro_tab(state, ui, i, d),
@@ -498,6 +530,21 @@ fn segment_tab(
         identifiers(state, ui, i, d, basic);
     }
     properties(state, ui, i, d, &shown);
+}
+
+/// The property arrangement of the placement (PRE-036).
+fn display_tab(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut SegmentDialog) {
+    let Some((_, display)) = &mut d.display else {
+        return;
+    };
+    let lang = state.lang.clone();
+    let languages = state.translation_languages();
+    if let Some(crate::arrangement_ui::Request::Save(name, default)) =
+        crate::arrangement_ui::tab_ui(ui, i, &lang, &languages, display, 0)
+        && let Err(e) = state.save_named_arrangement(display, &name, default)
+    {
+        d.error = Some(e);
+    }
 }
 
 /// The designation group of PCT loops and loop functions (PRE-007, PRE-039).

@@ -143,9 +143,18 @@ The project settings under **Pre-planning** decide whether several macros share 
 ### Tables in the project settings
 
 * **Measurands** and **Processing functions** list the identifiers offered for PCT loops and their functions, with a description each.
-* **Depth** holds rules for the pre-planning depth. A rule names a segment definition and up to ten **Mandatory properties**. Reports can list the segments that lack one of them.
+* **Depth** holds rules for the pre-planning depth. A rule names a segment definition and up to ten **Mandatory properties**. The check run reports the segments that lack one of them.
 
 <a id="planning-reports"></a>
 ### Reports from the pre-planning
 
-The [reports](reports.md) for pre-planning list segments, planning objects, loops and pipings with their parts.
+The [reports](reports.md) for pre-planning list segments, planning objects, loops and pipings with their parts. Parts lists count the parts of a planning object as well, until a component of the schematic that is linked to it has the same part. Switch the category **Pre-planning parts** off to leave them out.
+
+* **Hook-up**: the form draws the reporting macro of the first hook-up part of each planning object. In a form of your own, choose **Macro of the part** for a graphic placeholder.
+* *Function list VDI 3814* counts the PLC addresses of each planning object and shows the software functions you enter. *BACnet object list* lists the objects with their addresses. {cmd:data.function_list_properties} adds the properties for both to your project. Enter their values in the segment's properties.
+* Automation scheme: the sample project *Building automation* has a P&I page that shows below each planning object how many addresses of each kind it has. The tab **Display** in the properties of a placed segment decides which of its properties stand at its box.
+
+<a id="planning-checks"></a>
+### Checks of the pre-planning
+
+The [check run](projects.md) compares the pre-planning with itself, with its templates and with the pages. It reports segments without a definition, segments below a template that has changed, differing macro data, and pipings that start, end or change their pipe class other than planned. What is planned and not yet placed is reported when you switch check 23014 on in a check scheme.

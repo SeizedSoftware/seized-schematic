@@ -334,6 +334,11 @@ fn segment_rules() -> Rules {
             text(s::full_designation(c.doc, o))
         }),
         one("level_in_tree", |c, o| count(s::chain(c.doc, o).len())),
+        // PRE-035: its first hook-up assembly.
+        one("hook_up", |c, o| {
+            let part = crate::planning::hook_up(c.doc, o.id)?;
+            text(part.text(crate::parts::NUMBER_KEY))
+        }),
         one("basic_segment_definition_name_identifying", |c, o| {
             text(s::basic_of(c.doc, o)?.builtin_name())
         }),

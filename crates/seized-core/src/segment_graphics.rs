@@ -49,6 +49,42 @@ pub fn placements_of(doc: &Document, seg: ObjectId) -> Vec<&Object> {
     v
 }
 
+/// What the arrangements of segment placements are bound to (PRE-036, ADR-0103): one
+/// subject for boxes, another for PCT loops, whose instrument symbol holds the designation.
+pub fn arrangement_subject(doc: &Document, o: &Object) -> crate::component::SymbolRef {
+    let instrument = segment_of(o)
+        .and_then(|s| doc.get(s))
+        .is_some_and(|s| crate::pct::is_loop(doc, s) || crate::pct::is_loop_function(doc, s));
+    crate::component::SymbolRef {
+        library: "<segment placement>".into(),
+        number: instrument.into(),
+        variant: crate::symbol::VariantName::A,
+    }
+}
+
+/// What placement `o` shows of its segment's properties, about its upper left corner: a box
+/// the designation unless arranged otherwise, a PCT loop nothing besides its symbol's text.
+pub fn arrangements(doc: &Document, o: &Object) -> crate::component::Arrangements {
+    use crate::format::Choice;
+    let subject = arrangement_subject(doc, o);
+    let designation = crate::symbol::Placeholder {
+        property: "designation_visible".into(),
+        slot: 0,
+        at: seized_geom::pt(1.0, -1.0),
+        align: crate::text::Alignment::UpperLeft.code(),
+        angle: 0.0,
+        rotated: None,
+    };
+    let default = crate::arrangement::Arrangement {
+        variant: subject.variant,
+        properties: (subject.number == 0)
+            .then(|| crate::arrangement::PlacedProperty::of(&designation))
+            .into_iter()
+            .collect(),
+    };
+    crate::component::resolve(doc, o, subject, default, Vec::new())
+}
+
 /// What `shape` covers, for telling the inner of two boxes.
 fn area(shape: &Shape) -> f64 {
     let v = shape.vertices();
@@ -164,7 +200,7 @@ pub fn page_segment(doc: &Document, page: ObjectId) -> Option<ObjectId> {
     .then_some(id)
 }
 
-fn page_type(doc: &Document, page: Option<ObjectId>) -> Option<crate::PageType> {
+pub(crate) fn page_type(doc: &Document, page: Option<ObjectId>) -> Option<crate::PageType> {
     page.and_then(|p| doc.get(p))
         .map(|p| crate::page::PageRef(p).page_type())
 }

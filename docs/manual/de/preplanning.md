@@ -133,9 +133,18 @@ Die Projekteinstellungen unter **Vorplanung** legen fest, ob sich mehrere Makros
 ### Tabellen in den Projekteinstellungen
 
 * **Messgrößen** und **Verarbeitungsfunktionen** listen die Kennzeichen, die für PCT-Kreise und ihre Funktionen angeboten werden, jeweils mit Beschreibung.
-* **Tiefe** enthält Regeln für die Vorplanungstiefe. Eine Regel nennt eine Segmentdefinition und bis zu zehn **Pflichteigenschaften**. Auswertungen können die Segmente auflisten, denen eine davon fehlt.
+* **Tiefe** enthält Regeln für die Vorplanungstiefe. Eine Regel nennt eine Segmentdefinition und bis zu zehn **Pflichteigenschaften**. Der Prüflauf meldet die Segmente, denen eine davon fehlt.
 
 <a id="planning-reports"></a>
 ### Auswertungen aus der Vorplanung
 
-Die [Auswertungen](reports.md) der Vorplanung listen Segmente, Planungsobjekte, PLT-Stellen und Rohrleitungen mit ihren Artikeln auf.
+Die [Auswertungen](reports.md) der Vorplanung listen Segmente, Planungsobjekte, PLT-Stellen und Rohrleitungen mit ihren Artikeln auf. Artikelstücklisten zählen auch die Artikel eines Planungsobjekts, bis ein damit verknüpftes Betriebsmittel des Schaltplans denselben Artikel hat. Schalten Sie die Kategorie **Vorplanungsartikel** aus, um sie wegzulassen.
+
+* **Hook-up**: das Formular zeichnet das Auswertungsmakro des ersten Hook-up-Artikels jedes Planungsobjekts. In einem eigenen Formular wählen Sie für einen Grafikplatzhalter **Makro des Artikels**.
+* *Function list VDI 3814* zählt die SPS-Adressen jedes Planungsobjekts und zeigt die Softwarefunktionen, die Sie eintragen. *BACnet object list* listet die Objekte mit ihren Adressen auf. {cmd:data.function_list_properties} fügt die Eigenschaften für beide zu Ihrem Projekt hinzu. Ihre Werte tragen Sie in den Eigenschaften des Segments ein.
+* Automationsschema: das Beispielprojekt *Building automation* hat eine R&I-Seite, die unter jedem Planungsobjekt zeigt, wie viele Adressen jeder Art es hat. Die Registerkarte **Darstellung** in den Eigenschaften eines platzierten Segments legt fest, welche seiner Eigenschaften am Kasten stehen.
+
+<a id="planning-checks"></a>
+### Prüfungen der Vorplanung
+
+Der [Prüflauf](projects.md) vergleicht die Vorplanung mit sich selbst, mit ihren Schablonen und mit den Seiten. Er meldet Segmente ohne Definition, Segmente unter einer geänderten Schablone, abweichende Makrodaten und Rohrleitungen, die anders beginnen, enden oder ihre Rohrklasse wechseln als geplant. Was geplant und noch nicht platziert ist, wird gemeldet, wenn Sie die Prüfung 23014 in einem Prüfschema einschalten.

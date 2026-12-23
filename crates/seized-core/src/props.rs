@@ -6001,6 +6001,14 @@ impl PropertyRegistry {
                         .internal(),
                     PropertyDef::new(sg::MAIN_KEY, "Main placement", Bool).read_only(),
                     PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int).editor(Editor::Layer),
+                    PropertyDef::new(crate::arrangement::KEY, "Property arrangement", Text)
+                        .category("Display"),
+                    PropertyDef::new(
+                        crate::project_arrangements::REF_KEY,
+                        "Property arrangement name",
+                        Text,
+                    )
+                    .category("Display"),
                 ] {
                     r.define(sg::CLASS, d);
                 }

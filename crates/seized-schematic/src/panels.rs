@@ -681,6 +681,20 @@ fn editor_input(
         let doc = &state.session()?.doc;
         seized_core::macro_box::is(doc.get(id)?).then_some(id)
     });
+    // PRE-022: a double-click on a placed segment opens its properties.
+    let segment_hit = view.cursor_mm.and_then(|p| {
+        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
+        let doc = &state.session()?.doc;
+        seized_core::segment_graphics::is(doc.get(id)?).then_some(id)
+    });
+    if !running
+        && !on_block
+        && response.double_clicked()
+        && let Some(id) = segment_hit
+    {
+        state.pending_direct_edit = None;
+        state.open_placed_segment(id);
+    }
     // MAC-019: a double-click on a placeholder object opens its tab.
     let placeholder_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;

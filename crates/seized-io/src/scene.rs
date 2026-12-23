@@ -253,7 +253,7 @@ pub fn content_of(doc: &Document, page: ObjectId, o: &SceneOptions<'_>) -> Optio
     expand_connection_symbols(doc, o, &mut items);
     expand_symbol_elements(doc, &layers, o.settings, &mut items);
     expand_form_elements(doc, page, &layers, o.settings, &mut items);
-    expand_segment_placements(doc, &layers, o.settings, &mut items);
+    expand_segment_placements(doc, page, o, &layers, &mut items);
     color_by_segment(doc, page, o.settings, &layers, &mut items);
     expand_frame_fields(doc, &layers, &mut items);
     expand_placeholders(doc, o, &layers, &mut items);
@@ -1145,8 +1145,9 @@ fn color_by_segment(
 /// designation inside the upper left corner, and the cross-references below that.
 fn expand_segment_placements(
     doc: &Document,
+    page: ObjectId,
+    o: &SceneOptions<'_>,
     layers: &seized_core::layers::Layers,
-    settings: &seized_core::settings::Settings,
     items: &mut Vec<Item>,
 ) {
     use seized_core::segment_graphics as sg;
@@ -1155,7 +1156,11 @@ fn expand_segment_placements(
     }
     use seized_core::segments::Basic;
     let st = PageStructure::default();
-    let xref = seized_core::xref::Settings::from_settings(settings);
+    let xref = seized_core::xref::Settings::from_settings(o.settings);
+    let derived = seized_core::derived::Context::new(doc, o.settings, o.display.clone());
+    let auto = doc.get(page).map_or((None, None), |p| {
+        seized_core::plot_frame::auto_coordinates(doc, p)
+    });
     let mut out = Vec::with_capacity(items.len());
     for mut it in items.drain(..) {
         let Some(p) = doc.get(it.id).filter(|o| sg::is(o)) else {
@@ -1164,6 +1169,7 @@ fn expand_segment_placements(
         };
         let b = it.shape.bounds();
         let layer = layers.of_element(p);
+        let template = it.clone();
         let text = |lines: Vec<String>, at: Point, alignment| Item {
             shape: Shape::Point { at },
             text: Some(seized_core::text::TextLook {
@@ -1181,7 +1187,7 @@ fn expand_segment_placements(
                 align_box: None,
             }),
             placed: None,
-            ..it.clone()
+            ..template.clone()
         };
         use seized_core::text::Alignment;
         let references: Vec<String> = sg::references(doc, p, &xref, &st)
@@ -1189,6 +1195,41 @@ fn expand_segment_placements(
             .map(|(_, t)| t)
             .collect();
         let seg = sg::segment_of(p).and_then(|s| doc.get(s));
+        // PRE-036: the segment's properties the placement shows, by its arrangement.
+        let arranged = |it: &Item| {
+            let mut texts = Vec::new();
+            if let Some(s) = seg {
+                placed_texts(
+                    &derived,
+                    o,
+                    s,
+                    Point::new(b.min.x, b.max.y),
+                    auto,
+                    &sg::arrangements(doc, p).shown.properties,
+                    |p| Some(p.slot),
+                    |_| layer.id,
+                    layers,
+                    layer,
+                    |line, at, align, angle, _| {
+                        use seized_core::format::Choice;
+                        let mut t = text(vec![line], at, Alignment::from_code(align));
+                        if let Some(look) = t.text.as_mut() {
+                            look.angle = angle;
+                        }
+                        Item {
+                            format: it.format.clone(),
+                            ..t
+                        }
+                    },
+                    &mut texts,
+                );
+            }
+            // They belong to the placement as a whole.
+            for t in &mut texts {
+                t.placed = None;
+            }
+            texts
+        };
         // PRE-007: relevant to safety, GMP, quality.
         for shape in seg
             .map(|s| seized_core::pct::marker_shapes(s, &b))
@@ -1222,14 +1263,13 @@ fn expand_segment_placements(
                 let at = Point::new(b.min.x, b.min.y - 1.0);
                 out.push(text(references, at, Alignment::UpperLeft));
             }
+            out.extend(arranged(&it));
             continue;
         }
-        let mut lines: Vec<String> = seg
-            .map(|s| vec![seized_core::segments::full_designation(doc, s)])
-            .unwrap_or_default();
-        lines.extend(references);
-        let designation = (!lines.is_empty()).then(|| {
+        // The first line is the designation's, unless its arrangement moves it.
+        let references = (!references.is_empty()).then(|| {
             let at = Point::new(b.min.x + 1.0, b.max.y - 1.0);
+            let lines = std::iter::once(String::new()).chain(references).collect();
             text(lines, at, Alignment::UpperLeft)
         });
         let further = (!sg::is_main(p) && it.shape.is_closed()).then(|| {
@@ -1252,9 +1292,11 @@ fn expand_segment_placements(
                 None => it.format.line_type,
             };
         }
+        let texts = arranged(&it);
         out.push(it);
         out.extend(further.into_iter().flatten());
-        out.extend(designation);
+        out.extend(references);
+        out.extend(texts);
     }
     *items = out;
 }

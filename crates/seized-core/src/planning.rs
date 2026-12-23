@@ -332,6 +332,18 @@ pub fn linked_functions(doc: &Document, seg: ObjectId) -> Vec<ObjectId> {
         .collect()
 }
 
+/// The first hook-up assembly among the parts of segment `seg` (PRE-035).
+pub fn hook_up(doc: &Document, seg: ObjectId) -> Option<&Object> {
+    use crate::parts;
+    pr::references(doc, seg)
+        .into_iter()
+        .filter_map(|r| pr::stored(doc, r.text(pr::NUMBER_KEY), r.text(pr::VARIANT_KEY)))
+        .find(|p| {
+            p.text(parts::GROUP_KEY) == "hook_up"
+                && crate::part_structure::record_type(p) == parts::RecordType::Assembly
+        })
+}
+
 /// The kinds of PLC point a building automation function list counts (PRE-036, VDI 3814
 /// section 1), in the list's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

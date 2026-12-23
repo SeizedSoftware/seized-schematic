@@ -435,6 +435,20 @@ pub fn flows(doc: &Document, options: &connection::Options) -> Flows {
     }
 }
 
+/// The functions flow enters `connections` at and those it leaves them at (PRE-047,
+/// PRE-049): the source and the target of the piping they make.
+pub fn ends(flows: &Flows, connections: &[ObjectId]) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    let (mut from, mut to) = (BTreeSet::new(), BTreeSet::new());
+    for (a, b) in connections.iter().filter_map(|c| flows.direction.get(c)) {
+        from.insert(a.function);
+        to.insert(b.function);
+    }
+    (
+        from.difference(&to).copied().collect(),
+        to.difference(&from).copied().collect(),
+    )
+}
+
 /// The position of function point `e` on its page.
 pub fn point_at(doc: &Document, e: End) -> Option<Point> {
     let f = doc.get(e.function)?;
@@ -791,21 +805,7 @@ mod tests {
         let options = s.connections.clone();
         let against = flows(&s.doc, &options).against;
         assert_eq!(against, [(a.min(b), a.max(b))]);
-        let settings =
-            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
-        let c = crate::device_tag::Completion::default();
-        let ctx = crate::check::CheckContext {
-            doc: &s.doc,
-            completion: &c,
-            settings: &settings,
-            pages: None,
-            objects: None,
-        };
-        let issues: Vec<_> = crate::check::rules()
-            .iter()
-            .filter(|r| r.number() == crate::check::numbers::PIPING_DIRECTION)
-            .flat_map(|r| r.check(&ctx))
-            .collect();
+        let issues = crate::check::found(&s.doc, crate::check::numbers::PIPING_DIRECTION);
         assert_eq!(issues.len(), 1);
         // One pump turned round: no contradiction.
         let (_, _) = (a, b);
@@ -815,6 +815,57 @@ mod tests {
         run(&mut s);
         let options = s.connections.clone();
         assert!(flows(&s.doc, &options).against.is_empty());
+    }
+
+    #[test]
+    fn a_piping_that_starts_elsewhere_than_planned_is_reported() {
+        // PRE-041: source and target on the diagram against the pre-planning.
+        use crate::check::{found, numbers::PIPING_ENDS};
+        use crate::segment_graphics::{SOURCE_KEY, TARGET_KEY, end_value};
+        use crate::segments::{Basic, new_segment};
+        let (mut s, root, page) = setup();
+        let y = 100.0;
+        let pump = put(&mut s, page, pt(40.0, y), VariantName::D, Some("pump"));
+        let tank = put(&mut s, page, pt(80.0, y), VariantName::B, None);
+        run(&mut s);
+        let mut segment = |parent, kind: Basic, d: &str| {
+            let (id, ch) = new_segment(&s.doc, parent, &kind.builtin_name(), d).unwrap();
+            s.commit("segment", vec![ch]).unwrap();
+            id
+        };
+        let area = segment(root, Basic::StructureSegment, "A1");
+        let planned_pump = segment(area, Basic::PlanningObject, "P1");
+        let planned_tank = segment(area, Basic::PlanningObject, "T1");
+        let pipe = segment(area, Basic::PipingPlanningObject, "L1");
+        let link = |f: ObjectId, seg: ObjectId| {
+            let key = crate::planning::LINK_KEY;
+            Change::set(f, key, Value::Text(seg.to_string()))
+        };
+        let ends = |from: ObjectId, to: ObjectId| {
+            vec![
+                Change::set(pipe, SOURCE_KEY, end_value(from)),
+                Change::set(pipe, TARGET_KEY, end_value(to)),
+            ]
+        };
+        let mut changes = vec![link(pump, planned_pump), link(tank, planned_tank)];
+        changes.extend(ends(planned_pump, planned_tank));
+        s.commit_system("plan", changes).unwrap();
+        let data = [(PLANNING_OBJECT_KEY, Value::Text(pipe.to_string()))];
+        let (pdp, ch) = place_on_line(&s.doc, page, pt(60.0, y), 2.0, &data)
+            .unwrap()
+            .unwrap();
+        s.commit("pdp", ch).unwrap();
+        run(&mut s);
+        assert!(found(&s.doc, PIPING_ENDS).is_empty(), "as planned");
+        s.commit_system("turn", ends(planned_tank, planned_pump))
+            .unwrap();
+        let issues = found(&s.doc, PIPING_ENDS);
+        assert_eq!(issues.len(), 2, "both ends");
+        assert!(issues.iter().all(|i| i.object == Some(pdp)));
+        assert_eq!(issues[0].args[1], "source");
+        // Planned to come from the area as a whole: the pump is in it.
+        s.commit_system("area", ends(area, area)).unwrap();
+        assert!(found(&s.doc, PIPING_ENDS).is_empty());
     }
 
     #[test]
@@ -1000,6 +1051,10 @@ mod tests {
         let class = |c: ObjectId| s.doc.get(c).unwrap().text(PIPE_CLASS_KEY).to_string();
         assert_eq!(class(conns[0]), "A");
         assert_eq!(class(conns[1]), "B");
+        // PRE-041: the connection with the other class is reported.
+        let issues = crate::check::found(&s.doc, crate::check::numbers::PIPING_OTHER_CLASS);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].args[1..], ["B", "A"]);
         // Signal isolation stops the piping.
         let k2 = {
             let e = connection::connections(&s.doc)

@@ -162,6 +162,7 @@ pub struct Page {
     #[serde(default)]
     pub location: String,
     pub description: String,
+    #[serde(default)]
     pub circuits: Vec<Use>,
 }
 
@@ -181,6 +182,10 @@ pub struct Sample {
     /// Letters of the circuits' DTs shown under other ones (GOST's), after the page's names.
     #[serde(default)]
     pub letters: BTreeMap<String, String>,
+    /// PRE-036: with the function lists' properties and forms, sample planning objects and
+    /// their automation scheme on a P&I page.
+    #[serde(default)]
+    pub building_automation: bool,
     pub pages: Vec<Page>,
 }
 

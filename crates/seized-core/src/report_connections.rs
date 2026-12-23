@@ -876,6 +876,7 @@ mod tests {
             settings: ReportSettings::default(),
             identical: String::new(),
             group_offset: 0,
+            part_graphics: &Default::default(),
             record_settings: RecordSettings::default(),
             replace_connections: Default::default(),
             variable_values: Default::default(),

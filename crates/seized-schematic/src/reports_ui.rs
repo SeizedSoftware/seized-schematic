@@ -261,8 +261,59 @@ impl AppState {
         self.start_placing_reports(reports)
     }
 
-    fn report_stamp(&self) -> report::Stamp {
-        report::Stamp {
+    /// The schematic macros of the project's parts as graphics, when one of `forms` or a
+    /// form following one draws them (PRE-035). A macro that cannot be drawn is reported and
+    /// left out.
+    fn part_graphics(&mut self, forms: &[&Form]) -> Result<report::PartGraphics, String> {
+        use seized_core::form::GraphicSource;
+        let draws = |f: &Form| {
+            f.placeholders
+                .iter()
+                .any(|p| p.graphic == Some(GraphicSource::PartMacro))
+        };
+        let next = |f: &Form| {
+            f.next_forms
+                .iter()
+                .any(|n| self.report_form(&n.form).is_ok_and(|f| draws(&f)))
+        };
+        let mut out = report::PartGraphics::new();
+        if !forms.iter().any(|f| draws(f) || next(f)) {
+            return Ok(out);
+        }
+        let macros: Vec<_> = {
+            let doc = &self.session().ok_or("no project is open")?.doc;
+            doc.of_class(seized_core::parts::CLASS)
+                .filter_map(|p| {
+                    let (number, variant) = (
+                        p.text(seized_core::parts::NUMBER_KEY),
+                        p.text(seized_core::parts::VARIANT_KEY),
+                    );
+                    let key = seized_core::form_fill::part_graphic_key(number, variant);
+                    Some((key, number.to_string(), self.macro_of_part(p)?))
+                })
+                .collect()
+        };
+        for (key, number, (file, letter)) in macros {
+            let drawn = match letter {
+                Some(l) => Ok(l),
+                None => seized_store::macro_file::variants(&file)
+                    .and_then(|v| Ok(v.first().ok_or("The macro has no variants")?.letter)),
+            }
+            .and_then(|l| self.macro_drawing(&file, l));
+            match drawn {
+                Ok(v) => {
+                    out.insert(key, v);
+                }
+                Err(e) => self.report_error(format!("{number}: {e}")),
+            }
+        }
+        Ok(out)
+    }
+
+    fn report_stamp(&mut self, forms: &[&Form]) -> Result<report::Stamp, String> {
+        let part_graphics = self.part_graphics(forms)?;
+        Ok(report::Stamp {
+            part_graphics,
             creator: self.editor(),
             now: self.env.now(),
             lang: self.lang.clone(),
@@ -273,7 +324,7 @@ impl AppState {
                 self.settings.text(report::REPLACE_CABLE_SETTING),
             ),
             variable_values: self.settings.text(report::VARIABLE_VALUES_SETTING),
-        }
+        })
     }
 
     /// Generates a new report (RPT-027): its blocks and pages, the form stored in the project.
@@ -332,7 +383,8 @@ impl AppState {
             }
         })
         .collect::<Result<_, _>>()?;
-        let stamp = self.report_stamp();
+        let forms: Vec<&Form> = [&form].into_iter().chain(&partial).chain(&own).collect();
+        let stamp = self.report_stamp(&forms)?;
         let st = self.page_structure.clone();
         // RPT-034: the source project, read-only and only while generating.
         let source = self.report_source(&n.source_project)?;
@@ -361,6 +413,7 @@ impl AppState {
                 identical: stamp.identical,
                 group_offset: u32::try_from(self.settings.int(report::GROUP_OFFSET_SETTING))
                     .unwrap_or(0),
+                part_graphics: &stamp.part_graphics,
                 record_settings: stamp.record_settings,
                 replace_connections: stamp.replace_connections.clone(),
                 variable_values: stamp.variable_values.clone(),
@@ -717,7 +770,7 @@ impl AppState {
             .ok_or("The report block is gone")?;
         let form = self.form_for(&report_type, Some(block))?;
         let output = report::output(&self.settings, &report_type);
-        let stamp = self.report_stamp();
+        let stamp = self.report_stamp(&[&form])?;
         let st = self.page_structure.clone();
         // The block's pages are made anew: its open pages open again by name.
         let tabs = crate::dock::page_tabs(&self.dock);

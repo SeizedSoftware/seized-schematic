@@ -349,6 +349,25 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// The user-defined properties the function lists of building automation read (PRE-036),
+    /// as far as the project lacks them.
+    fn add_function_list_properties(&mut self) -> Result<(), String> {
+        let root = self.project_root()?;
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = seized_core::building_automation::missing(&p.session.doc, root)?;
+        let n = changes.len();
+        if n > 0 {
+            let label = self.i18n.tr("Function list properties").to_string();
+            p.session
+                .commit(&label, changes)
+                .map_err(|e| e.to_string())?;
+        }
+        self.status = format!("{} {n}", self.i18n.tr("Properties added:"));
+        Ok(())
+    }
+}
+
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     use seized_core::action::{ActionDef, ActionError};
     r.register(
@@ -372,6 +391,16 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         |s: &mut AppState, _| s.open_segment_definitions().map_err(ActionError::Failed),
     );
     r.enabled_when("data.segment_definitions", AppState::can_edit);
+    r.register(
+        ActionDef::new(
+            "data.function_list_properties",
+            "Function list properties",
+            "Add the properties of the VDI 3814 function list and of the BACnet object list to the segments of the project",
+        )
+        .channels(crate::actions::NOT_ON_RIBBON),
+        |s: &mut AppState, _| s.add_function_list_properties().map_err(ActionError::Failed),
+    );
+    r.enabled_when("data.function_list_properties", AppState::can_edit);
     r.register(
         ActionDef::new(
             "edit.linked_segment",

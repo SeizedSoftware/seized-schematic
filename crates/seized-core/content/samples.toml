@@ -3,6 +3,7 @@
 #
 #   circuits   [circuit, moved right, moved up, { name in the circuit = name here }]
 #   settings   the project settings that differ from a new project's
+#   building_automation   with function lists, planning objects and an automation scheme
 #   letters    device letters shown under others, after the names
 
 forms = [
@@ -175,3 +176,12 @@ circuits = [["Motor starter, reversing", 0, 0, { -Q1 = "-Q2", -K1 = "-K4", -K2 =
 name = "7"
 description = "Lifting table: control"
 circuits = [["Reversing control", 0, 0, { 24V = "24VS", -Q1 = "-Q2", -K1 = "-K4", -K2 = "-K5", -S1 = "-S5", -S2 = "-S6", -S3 = "-S7" }]]
+
+[[sample]]
+name = "Building automation"
+description = "Function lists after VDI 3814 and BACnet, with an automation scheme"
+frame = "A3 landscape"
+building_automation = true
+pages = []
+[sample.settings]
+"project.structure.page_blocks" = "function_designation:identifying,location_designation:identifying"
