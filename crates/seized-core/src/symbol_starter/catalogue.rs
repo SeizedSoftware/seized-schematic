@@ -372,12 +372,16 @@ fn delivered() -> impl Iterator<Item = Delivered> {
             (electrical_name(std, field), draw)
         })
     });
-    let others: [Delivered; 3] = [
+    let others: [Delivered; 4] = [
         (FLUID_NAME.into(), Box::new(fluid_library)),
         (super::PID_NAME.into(), Box::new(super::pid_library)),
         (
             super::PID_HALF_NAME.into(),
             Box::new(super::pid_half_library),
+        ),
+        (
+            crate::sequence::LIBRARY.into(),
+            Box::new(crate::sequence::library),
         ),
     ];
     starters.chain(fields).chain(others)
@@ -428,6 +432,10 @@ mod tests {
             let lib = named(&name).unwrap();
             assert_eq!(lib.name, name);
             assert!(seen.insert(lib.name.clone()), "{} twice", lib.name);
+            // Special symbols say where texts go; they are no functions and draw nothing.
+            if name == crate::sequence::LIBRARY {
+                continue;
+            }
             for s in lib.symbols.values() {
                 let at = format!("{} {} {}", lib.name, s.number, s.description);
                 s.validate().unwrap_or_else(|e| panic!("{at}: {e}"));

@@ -1217,7 +1217,7 @@ mod tests {
             pages[1],
             pt(220.0, 100.0),
             &crate::panel_layout::Item::new(&part, vec![(Block::Device, "K1".into())]),
-            0,
+            &Default::default(),
             &c,
         )
         .unwrap();

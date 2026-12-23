@@ -71,8 +71,19 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 
 Auf Seiten der Art **Funktionsübersicht (Fluid)** zeichnen Sie, was wann geschieht.
 
-* {cmd:insert.place_functional} platziert eine Funktion aus dem Betriebsmittel-Navigator in einer Zeile des Blatts.
-* {cmd:insert.grafcet_step_with_transition} und {cmd:insert.grafcet_action} zeichnen einen GRAFCET. Ein unter einer Transition platzierter Schritt schließt sich ihr an.
+* {cmd:insert.place_functional} platziert eine Funktion aus dem Betriebsmittel-Navigator in einer Zeile des Blatts. Die Projekteinstellungen unter **Funktionsablaufpläne** legen fest, welche Texte wo platziert werden. Die Platzierung folgt der Funktion: Wenn Sie das Betriebsmittel umbenennen, zeigt das Blatt den neuen Namen.
+* {cmd:insert.place_functional_macro} fügt die Grafik eines Makros hinzu. Tab wechselt die Variante.
+* {cmd:insert.sequence_arrow}, {cmd:insert.sequence_signal}, {cmd:insert.sequence_and} und {cmd:insert.sequence_or} zeichnen die Signale zwischen den Zeilen. Tab wechselt das Aussehen.
+
+So zeichnen Sie einen GRAFCET:
+
+1. Klicken Sie auf {cmd:insert.grafcet_step_with_transition} und platzieren Sie den ersten Schritt. Tab macht ihn zum Anfangsschritt.
+2. Klicken Sie unter die Transition, um den nächsten Schritt anzufügen. {cmd:insert.grafcet_action} fügt Aktionen am rechten Rand eines Schritts an.
+3. {cmd:insert.grafcet_divergence}: Klicken Sie auf einen Schritt, um in Alternativen zu verzweigen, oder auf eine Transition, um in gemeinsam laufende Schritte zu verzweigen. Tab ändert die Anzahl der Zweige.
+4. {cmd:insert.grafcet_convergence}: Klicken Sie auf das letzte Element jedes Zweigs und dann auf die Stelle, an der sie sich treffen. Klicken Sie auf einen Zweig und einen früheren Schritt, um eine Schleife zu schließen.
+5. Klicken Sie mit gedrückter Umschalttaste auf ein Sternchen, um den Namen oder die Bedingung einzugeben.
+
+Die Linien zwischen den Elementen folgen, wenn Sie ein Element verschieben. Löschen Sie eine Linie, um eine Verbindung aufzuheben.
 
 ## Referenz
 

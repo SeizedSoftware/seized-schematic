@@ -73,8 +73,19 @@ On a page of the type **Schematic single-line** one line stands for a whole circ
 
 On pages of the type **Function overview (fluid power)** draw what happens when.
 
-* {cmd:insert.place_functional} places a function from the device navigator in a row of the sheet.
-* {cmd:insert.grafcet_step_with_transition} and {cmd:insert.grafcet_action} draw a GRAFCET. A step placed below a transition joins it.
+* {cmd:insert.place_functional} places a function from the device navigator in a row of the sheet. The project settings under **Operational sequence sheets** say which texts it places and where. The placement follows the function: when you rename the device, the sheet shows the new name.
+* {cmd:insert.place_functional_macro} adds the graphic of a macro. Tab changes its variant.
+* {cmd:insert.sequence_arrow}, {cmd:insert.sequence_signal}, {cmd:insert.sequence_and} and {cmd:insert.sequence_or} draw the signals between the rows. Tab changes the look.
+
+To draw a GRAFCET:
+
+1. Click {cmd:insert.grafcet_step_with_transition} and place the first step. Tab makes it an initial step.
+2. Click below the transition to add the next step. {cmd:insert.grafcet_action} adds actions at the right edge of a step.
+3. {cmd:insert.grafcet_divergence}: click a step to branch into alternatives, or a transition to branch into steps that run together. Tab changes the number of branches.
+4. {cmd:insert.grafcet_convergence}: click the last element of each branch, then the place where they meet. Click one branch and an earlier step to close a loop.
+5. Hold Shift and click an asterisk to type the name or condition.
+
+The lines between the elements follow when you move an element. Delete a line to take a link away.
 
 ## Reference
 
