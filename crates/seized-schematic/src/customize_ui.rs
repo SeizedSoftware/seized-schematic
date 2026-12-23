@@ -47,6 +47,8 @@ pub struct CommandEdit {
     pub image: String,
     pub tooltip: String,
     pub description: String,
+    /// Over the height of the group (NEWS-028).
+    pub large: bool,
 }
 
 /// The command category of parameterized actions (UI-025).
@@ -302,6 +304,7 @@ impl CustomizeUi {
             image: some(image),
             tooltip: some(&c.tooltip),
             description: some(&c.description),
+            large: c.large,
         };
         if e.new {
             self.assign(command.clone(), Some(name.to_string()))?;
@@ -531,7 +534,11 @@ impl SeizedSchematicApp {
                         "{}: {}\n{}",
                         self.state.i18n.tr("Category"),
                         self.state.i18n.tr(category(&cmd.id)),
-                        self.command_paths(cmd).join("\n")
+                        self.command_paths(cmd)
+                            .into_iter()
+                            .chain(self.identifier_line(cmd))
+                            .collect::<Vec<_>>()
+                            .join("\n")
                     );
                     let r = ui
                         .selectable_label(pick.as_ref() == Some(cmd), label.as_str())
@@ -702,6 +709,7 @@ impl SeizedSchematicApp {
                         image: e.look.image.clone().unwrap_or_default(),
                         tooltip: e.look.tooltip.clone().unwrap_or_default(),
                         description: e.look.description.clone().unwrap_or_default(),
+                        large: e.look.large,
                     });
                     c.edit = Some(EditUi {
                         target: c.sel,
@@ -915,13 +923,14 @@ impl SeizedSchematicApp {
                                     item: Some(k),
                                 };
                                 let label = self.entry_label(e);
+                                let kind = i.tr(category(&e.command.id));
+                                let mut tip = format!("{}: {kind}", i.tr("Category"));
+                                if let Some(id) = self.identifier_line(&e.command) {
+                                    tip += &format!("\n{id}");
+                                }
                                 if ui
                                     .selectable_label(*sel == Some(me), label)
-                                    .on_hover_text(format!(
-                                        "{}: {}",
-                                        i.tr("Category"),
-                                        i.tr(category(&e.command.id))
-                                    ))
+                                    .on_hover_text(tip)
                                     .clicked()
                                 {
                                     *sel = Some(me);
@@ -978,6 +987,9 @@ impl SeizedSchematicApp {
                         ui.end_row();
                         let l = ui.label(i.tr("Description"));
                         ui.text_edit_singleline(&mut cmd.description).labelled_by(l.id);
+                        ui.end_row();
+                        ui.label("");
+                        ui.checkbox(&mut cmd.large, i.tr("Large button"));
                         ui.end_row();
                     }
                 });

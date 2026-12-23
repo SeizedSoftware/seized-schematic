@@ -5513,6 +5513,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::viewport3d::register(&mut r);
     crate::rights_ui::register(&mut r);
     crate::net_ui::register(&mut r);
+    crate::placeholder_actions::register(&mut r);
     crate::preplanning_import_ui::register(&mut r);
     crate::list_import_ui::register(&mut r);
     crate::model_view_ui::register(&mut r);

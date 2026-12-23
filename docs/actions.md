@@ -373,6 +373,18 @@ Channels: menus, scripts.
 | `PropertyIdentName` | A user-defined property's identifying name (instead of PropertyId) | yes |  |  |
 | `PropertyIndex` | The index of a multi-valued property | yes | 0 |  |
 
+## `GetPlaceholderValue`
+
+Get placeholder value: The value of a variable in the value set a placeholder object or a segment has selected; the set's name comes back in ValueSet
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `ObjectId` | The placeholder object's or segment's identifier, or the segment's full designation | no |  |  |
+| `Placeholder` | For a segment: the placeholder object of its macro, by name | yes |  |  |
+| `Variable` | The variable by name | no |  |  |
+
 ## `GetProjectProperty`
 
 Get project property: A property of the current project, as PropertyValue
@@ -396,6 +408,16 @@ Channels: menus, scripts.
 | `PropertyId` | The property's key, e.g. function_text | yes |  |  |
 | `PropertyIdentName` | A user-defined property's identifying name (instead of PropertyId) | yes |  |  |
 | `PropertyIndex` | The index of a multi-valued property | yes | 0 |  |
+
+## `GetSubordinateTemplates`
+
+Get subordinate segment templates: The names of the segment templates below a segment template, separated by semicolons
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Name` | The segment template by name | no |  |  |
 
 ## `GraphicalLayerTable`
 
@@ -918,6 +940,20 @@ Channels: menus, command line, scripts.
 | `ContainerName` | The cloud parts database's name (type 3) | yes |  |  |
 | `ContainerId` | The cloud parts database's id (type 3) | yes |  |  |
 
+## `SetPlaceholderValue`
+
+Set placeholder value: Select a value set of a placeholder object, or plan placeholder values at a segment
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `ObjectId` | The placeholder object's or segment's identifier, or the segment's full designation | no |  |  |
+| `Placeholder` | For a segment: the placeholder object of its macro, by name | yes |  |  |
+| `ValueSet` | The value set to select | yes |  |  |
+| `Variable` | For a segment without a value set: the variable to set | yes |  |  |
+| `Value` | The variable's value | yes |  |  |
+
 ## `SetProjectLanguage`
 
 Set project language: Set the project's display, monolingual and source languages
@@ -994,6 +1030,17 @@ Channels: menus, command line, scripts, ribbon customization.
 | `set` | The setting's path, e.g. user.gui.language | no |  |  |
 | `Index` | The value's index in an indexed setting | yes | 0 |  |
 | `value` | The new value, as text | no |  |  |
+
+## `SetSubordinateTemplates`
+
+Set subordinate segment templates: Give a segment template the segment templates below it
+
+Channels: menus, command line, scripts.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Name` | The segment template by name | no |  |  |
+| `Templates` | The names of its subordinate templates in their order, separated by semicolons | yes |  |  |
 
 ## `StartInteraction`
 

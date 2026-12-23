@@ -458,6 +458,11 @@ impl MacroData {
         data
     }
 
+    /// The placeholder objects read, or why there are none.
+    pub(crate) fn into_offered(self) -> Result<Vec<Offered>, String> {
+        self.error.map_or(Ok(self.offered), Err)
+    }
+
     /// The planned values `text` with those of changed value sets taken again; none when
     /// nothing changed.
     pub(crate) fn refreshed_values(self, text: &str) -> Result<Option<String>, String> {

@@ -499,3 +499,71 @@ fn macro_with_placeholder(file: &std::path::Path, variable: &str, sets: &[(&str,
     )
     .unwrap();
 }
+
+#[test]
+fn scripts_read_and_plan_placeholder_values_and_subordinate_templates() {
+    // NEWS-028: the value of a variable in the selected value set, of a segment too; the
+    // subordinate templates of a segment template.
+    use seized_core::action::RESULT;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = navigator(tmp.path());
+    let s = &mut h.state_mut().state;
+    let run = |s: &mut AppState, id: &str, params: &[(&str, &str)]| {
+        let mut c = params.iter().fold(ActionContext::new(), |mut c, (k, v)| {
+            c.set(k, *v);
+            c
+        });
+        s.run_action(None, id, &mut c).map(|()| c)
+    };
+    let file = tmp.path().join("Starter.sschwm");
+    macro_with_placeholder(&file, "Power", &[("Small", "5.5"), ("Large", "11")]);
+    let a = segment(s, None, Basic::StructureSegment, "Hall");
+    let m = segment(s, Some(a), Basic::PlanningObject, "Pump");
+    let name = s.macro_name(&file);
+    let c = Change::set(m, pl::MACRO_KEY, Value::Text(name));
+    s.segment_system_step("t", vec![c]).unwrap();
+    let full = sg::full_designation(
+        &s.session().unwrap().doc,
+        s.session().unwrap().doc.get(m).unwrap(),
+    );
+    let motor = [("ObjectId", full.as_str()), ("Placeholder", "Motor")];
+    let power = [motor[0], motor[1], ("Variable", "Power")];
+    assert!(
+        run(s, "GetPlaceholderValue", &power).is_err(),
+        "nothing planned"
+    );
+    run(
+        s,
+        "SetPlaceholderValue",
+        &[motor[0], motor[1], ("ValueSet", "Large")],
+    )
+    .unwrap();
+    let got = run(s, "GetPlaceholderValue", &power).unwrap();
+    assert_eq!(got.get(RESULT), Some("11"));
+    assert_eq!(got.get("ValueSet"), Some("Large"));
+    // A value of its own is of no value set.
+    let own = [power[0], power[1], power[2], ("Value", "7")];
+    run(s, "SetPlaceholderValue", &own).unwrap();
+    let got = run(s, "GetPlaceholderValue", &power).unwrap();
+    assert_eq!(got.get(RESULT), Some("7"));
+    assert_eq!(got.get("ValueSet"), Some(""));
+    let none = [motor[0], motor[1], ("ValueSet", "Huge")];
+    assert!(run(s, "SetPlaceholderValue", &none).is_err());
+
+    let root = s.project.as_ref().unwrap().root;
+    for name in ["Line", "Pump", "Valve"] {
+        let t = st::Template::new(
+            st::Kind::Segment,
+            name,
+            &Basic::PlanningObject.builtin_name(),
+        );
+        let (_, c) = st::create(&s.session().unwrap().doc, root, &t).unwrap();
+        s.segment_system_step("t", c).unwrap();
+    }
+    let below = [("Name", "Line"), ("Templates", "Valve; Pump")];
+    run(s, "SetSubordinateTemplates", &below).unwrap();
+    let got = run(s, "GetSubordinateTemplates", &below[..1]).unwrap();
+    assert_eq!(got.get(RESULT), Some("Valve;Pump"));
+    let missing = [("Name", "Line"), ("Templates", "Nothing")];
+    assert!(run(s, "SetSubordinateTemplates", &missing).is_err());
+}

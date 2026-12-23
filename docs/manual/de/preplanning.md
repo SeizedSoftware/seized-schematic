@@ -9,7 +9,7 @@ Die Vorplanung beschreibt eine Anlage, bevor es ihre Einzelheiten gibt: Bereiche
 
 * Ein Struktursegment ordnet die Anlage, zum Beispiel ein Gebäude, eine Linie, ein Förderer.
 * Ein Planungsobjekt ist etwas, das Sie bauen werden, zum Beispiel ein Antrieb. Es kann Artikel, Texte und ein [Makro](glossary.md#macro) für den Schaltplan tragen.
-* Eine PLT-Stelle enthält die Mess- und Regelfunktionen einer Aufgabe, zum Beispiel `T 101` für eine Temperatur.
+* Ein PCT-Kreis enthält die Mess- und Regelfunktionen einer Aufgabe, zum Beispiel `T 101` für eine Temperatur.
 
 Eine Segmentdefinition sagt, welche Arten von Segmenten es im Projekt gibt, welche Daten sie haben und was darunter liegen darf.
 
@@ -28,7 +28,7 @@ Eine Segmentdefinition sagt, welche Arten von Segmenten es im Projekt gibt, welc
 
 1. Öffnen Sie {cmd:data.preplanning_navigator}.
 2. Wählen Sie im Kontextmenü **Neues Segment…** und dann seine Definition.
-3. Geben Sie Bezeichnung und Daten ein. **EMSR-Stellen nummerieren** gibt den PLT-Stellen ihre Nummern.
+3. Geben Sie Bezeichnung und Daten ein. **EMSR-Stellen nummerieren** gibt den PCT-Kreisen ihre Nummern.
 4. **Neues Gerät (Planungsobjekt)…** legt ein Planungsobjekt aus einem Artikel an.
 
 **Verknüpfung einfügen** zeigt ein Segment an einer zweiten Stelle des Baums, ohne es zu verdoppeln. Ein Segment wird durch Ziehen verschoben, mit gedrückter Strg-Taste kopiert, mit gedrückten Tasten Strg+Umschalt verknüpft.
@@ -160,7 +160,7 @@ Die Projekteinstellungen unter **Vorplanung** legen fest, ob sich mehrere Makros
 <a id="planning-reports"></a>
 ### Auswertungen aus der Vorplanung
 
-Die [Auswertungen](reports.md) der Vorplanung listen Segmente, Planungsobjekte, PLT-Stellen und Rohrleitungen mit ihren Artikeln auf. Artikelstücklisten zählen auch die Artikel eines Planungsobjekts, bis ein damit verknüpftes Betriebsmittel des Schaltplans denselben Artikel hat. Schalten Sie die Kategorie **Vorplanungsartikel** aus, um sie wegzulassen.
+Die [Auswertungen](reports.md) der Vorplanung listen Segmente, Planungsobjekte, PCT-Kreise und Rohrleitungen mit ihren Artikeln auf. Artikelstücklisten zählen auch die Artikel eines Planungsobjekts, bis ein damit verknüpftes Betriebsmittel des Schaltplans denselben Artikel hat. Schalten Sie die Kategorie **Vorplanungsartikel** aus, um sie wegzulassen.
 
 * **Hook-up**: das Formular zeichnet das Auswertungsmakro des ersten Hook-up-Artikels jedes Planungsobjekts. In einem eigenen Formular wählen Sie für einen Grafikplatzhalter **Makro des Artikels**.
 * *Function list VDI 3814* zählt die SPS-Adressen jedes Planungsobjekts und zeigt die Softwarefunktionen, die Sie eintragen. *BACnet object list* listet die Objekte mit ihren Adressen auf. {cmd:data.function_list_properties} fügt die Eigenschaften für beide zu Ihrem Projekt hinzu. Ihre Werte tragen Sie in den Eigenschaften des Segments ein.

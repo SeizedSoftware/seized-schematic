@@ -263,6 +263,7 @@ mod picker;
 mod piping_point_ui;
 mod piping_tools_ui;
 mod piping_ui;
+mod placeholder_actions;
 mod placeholder_nav;
 mod placeholder_ui;
 mod placement_ui;
