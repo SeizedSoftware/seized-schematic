@@ -148,7 +148,7 @@ fn positions(doc: &Document, points: &[End], c: &Completion) -> Option<Vec<Vec3>
         }
         space = Some(s);
         let designation = crate::routing::designation(f, e.point);
-        out.push(crate::route3d::end_point(doc, item, &designation).0);
+        out.push(crate::route3d::end_point(doc, item, &designation, c).position);
     }
     Some(out)
 }

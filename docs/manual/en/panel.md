@@ -76,7 +76,7 @@ The context menu of the layout space navigator hides, copies, turns, groups and 
 
 1. Place ducts, and routing paths where wires run outside ducts.
 2. {cmd:routing3d.generate} joins them into a network.
-3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length.
+3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
 4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
 5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 

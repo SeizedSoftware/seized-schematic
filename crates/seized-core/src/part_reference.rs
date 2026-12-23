@@ -210,7 +210,7 @@ pub fn store_parts(
 
 /// Copies of parts `wanted` of `central` under parts store `store_id` of `target`, with all
 /// a placed part needs without `central`: function templates, harness pins, numbers, 3D and
-/// 2D windows, accessories and positions, the materials and hatches they name, and the part
+/// 2D windows, accessories and positions, the connection point patterns, the materials and hatches they name, and the part
 /// property definitions (under `root`). Parts the store already holds are skipped.
 pub fn copy_parts_into(
     target: &Document,
@@ -222,14 +222,17 @@ pub fn copy_parts_into(
     let mut out = Vec::new();
     let mut done: Vec<(String, String)> = Vec::new();
     let mut copied: Vec<&Object> = Vec::new();
+    // P3D-035: the connection point patterns the parts name, those of parts already held
+    // included: earlier versions stored parts without them.
+    let mut patterns: Vec<&str> = Vec::new();
     for (number, variant) in wanted {
-        if done.contains(&(number.clone(), variant.clone()))
-            || target.children(store_id).any(|o| {
-                o.class == parts::CLASS
-                    && Part(o).number() == number
-                    && Part(o).variant() == variant
-            })
-        {
+        if done.contains(&(number.clone(), variant.clone())) {
+            continue;
+        }
+        if let Some(held) = target.children(store_id).find(|o| {
+            o.class == parts::CLASS && Part(o).number() == number && Part(o).variant() == variant
+        }) {
+            patterns.push(held.text(crate::part_data::PATTERN_KEY));
             continue;
         }
         done.push((number.clone(), variant.clone()));
@@ -242,6 +245,7 @@ pub fn copy_parts_into(
         }
         let copy_id = copy.id;
         copied.push(part);
+        patterns.push(part.text(crate::part_data::PATTERN_KEY));
         out.push(Change::Insert(copy));
         for t in function_template::templates(central, part.id) {
             let mut c = Object::new(function_template::CLASS);
@@ -311,6 +315,20 @@ pub fn copy_parts_into(
                 }
                 out.push(Change::Insert(c));
             }
+        }
+    }
+    patterns.sort_unstable();
+    patterns.dedup();
+    for name in patterns.into_iter().filter(|n| !n.is_empty()) {
+        if crate::part_data::pattern(target, name).is_none()
+            && let Some(pattern) = crate::part_data::pattern(central, name)
+        {
+            out.extend(
+                central
+                    .copy_subtree(pattern.id, Some(store_id))
+                    .into_iter()
+                    .map(Change::Insert),
+            );
         }
     }
     // ADR-0164: the materials and hatches the copied parts and their 3D windows name, so a
