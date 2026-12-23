@@ -141,7 +141,7 @@ async fn anonymous<T: Send + 'static>(
     f: impl FnOnce(&Connection) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         f(&c)
     })
     .await

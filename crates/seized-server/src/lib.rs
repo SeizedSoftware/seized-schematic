@@ -24,7 +24,7 @@ pub use viewer::set_tier;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::extract::{Path as UrlPath, State};
@@ -156,6 +156,14 @@ pub struct Shared {
     mail: JobMails,
     /// The folders job results lie below (ADR-0311).
     results: Vec<PathBuf>,
+}
+
+impl Shared {
+    /// The database. A panic in an earlier request does not keep it from the later ones: a
+    /// transaction that request had open was rolled back when it unwound.
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// What delivers a callback: the URL and the JSON body. The answer is ignored (ECS-046).
@@ -413,7 +421,7 @@ pub(crate) async fn with<T: Send + 'static>(
     f: impl FnOnce(&Connection, Caller) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         let who = caller(&c, &headers)?;
         f(&c, who)
     })
@@ -1391,14 +1399,12 @@ const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// and every hour.
 pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, String> {
     let state = shared(dir, options)?;
-    if let Ok(c) = state.db.lock() {
-        jobs::log(
-            &c,
-            None,
-            "startstop",
-            &format!("Job server started on {addr}"),
-        );
-    }
+    jobs::log(
+        &state.db(),
+        None,
+        "startstop",
+        &format!("Job server started on {addr}"),
+    );
     let app = routes(state.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
@@ -1417,8 +1423,7 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
                 tick.tick().await;
                 let s = state.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    let c = s.db.lock().map_err(|e| e.to_string())?;
-                    jobs::cleanup(&c, &s.results, s.cleanup_days, now())
+                    jobs::cleanup(&s.db(), &s.results, s.cleanup_days, now())
                 })
                 .await;
             }
@@ -1436,4 +1441,34 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
         stop: Some(tx),
         thread: Some(thread),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seized_core::cloud::Transport;
+
+    /// A server with its state and the administrator's token.
+    fn server(dir: &Path) -> (InProcess, AppState, String) {
+        let token = init(dir, "Acme", "a@example.com", "Ada").unwrap().secret;
+        let state = shared(dir, Options::default()).unwrap();
+        let mut server = InProcess::new(dir).unwrap();
+        server.router = routes(state.clone());
+        (server, state, token)
+    }
+
+    #[test]
+    fn a_panic_in_one_request_does_not_fail_the_later_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, state, token) = server(tmp.path());
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        )]);
+        let broken = server.rt.block_on(with::<()>(state, headers, |_, _| {
+            panic!("a bug in a handler")
+        }));
+        assert!(broken.is_err());
+        assert_eq!(server.send("GET", "/me", &token, None).unwrap().0, 200);
+    }
 }

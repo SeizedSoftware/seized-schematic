@@ -909,7 +909,7 @@ pub(crate) async fn link(
 ) -> Result<Response, ApiError> {
     let dir = s.dir.clone();
     let (file, item, access) = tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         let missing = || not_found("No such link");
         let (item, access, until): (String, String, Option<i64>) = c
             .query_row(
