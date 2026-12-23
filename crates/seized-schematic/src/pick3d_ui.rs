@@ -42,7 +42,8 @@ pub enum Want {
     Point,
     /// A point of the layout space's ground.
     Ground,
-    /// An edge of an item; its end nearer the mouse comes last.
+    /// An edge of an item, an auxiliary line or an axis of a mounting aid; its end nearer the
+    /// mouse comes last.
     Edge,
     /// A face of an item.
     Face,
@@ -242,7 +243,33 @@ fn aids(
     out
 }
 
+/// How far the axes of mounting and base points reach to either side, mm.
+const AXIS_ARM: f64 = 50.0;
+
 impl AppState {
+    /// The lines of `space` that count as edges though no item has them (P3D-023, P3D-039):
+    /// auxiliary lines, and while the mounting aids show the axes of mounting and base points.
+    pub(crate) fn axes_3d(&self, doc: &Document, space: ObjectId) -> Vec<(Vec3, Vec3)> {
+        let lines = doc.children(space).filter(|o| o.class == e3::AUX_CLASS);
+        let mut out: Vec<(Vec3, Vec3)> = lines.map(e3::aux_ends).collect();
+        if !self.view3d.show_aids {
+            return out;
+        }
+        for body in &self.view3d.picker.bodies {
+            for o in lg::of_item(doc, body.id) {
+                if matches!(lg::kind(o), Some(Kind::MountingPoint | Kind::BasePoint)) {
+                    let w = lg::world(doc, o);
+                    let arm = |x, y, z| {
+                        let a = v3(x, y, z) * AXIS_ARM;
+                        (w.apply(-a), w.apply(a))
+                    };
+                    out.extend([arm(1.0, 0.0, 0.0), arm(0.0, 1.0, 0.0), arm(0.0, 0.0, 1.0)]);
+                }
+            }
+        }
+        out
+    }
+
     /// The layout space open in the 3D view, when the mouse works on it: a harness document
     /// and a part's 3D window have commands of their own.
     pub(crate) fn mouse_space(&self) -> Option<ObjectId> {
@@ -254,6 +281,30 @@ impl AppState {
             .map(|o| o.id)
     }
 
+    fn auxiliary_line_under(&self, ray: &Ray) -> Option<ObjectId> {
+        let doc = &self.session()?.doc;
+        let lines = doc
+            .children(self.mouse_space()?)
+            .filter(|o| o.class == e3::AUX_CLASS);
+        let reach = self.view3d.reach();
+        lines
+            .map(|o| (e3::aux_ends(o), o.id))
+            .map(|((a, b), id)| (ray.beside(ray.nearest_on(a, b)), id))
+            .filter(|((_, beside), _)| *beside <= reach)
+            .min_by(|(a, _), (b, _)| nearer(*a, *b))
+            .map(|(_, id)| id)
+    }
+
+    /// The selected auxiliary lines (P3D-039).
+    pub(crate) fn selected_lines_3d(&self) -> Vec<ObjectId> {
+        let is_line = |id: &ObjectId| {
+            let o = self.session().and_then(|s| s.doc.get(*id));
+            o.is_some_and(|o| o.class == e3::AUX_CLASS)
+        };
+        let ids = self.selection3d.iter().copied();
+        ids.filter(is_line).collect()
+    }
+
     /// The selected items with those grouped with them (P3D-023).
     pub(crate) fn selected_items_3d(&self) -> Vec<ObjectId> {
         self.session().map_or(Vec::new(), |s| {
@@ -263,7 +314,18 @@ impl AppState {
 
     /// A click selects the item in front with its group, Ctrl adds or removes it, a click on
     /// nothing selects nothing.
+    /// An auxiliary line under the mouse comes before the item behind it.
     pub(crate) fn select_3d_click(&mut self, c: &Click) {
+        if let Some(line) = self.auxiliary_line_under(&c.ray()) {
+            if !c.ctrl {
+                self.selection3d = vec![line];
+            } else if self.selection3d.contains(&line) {
+                self.selection3d.retain(|id| *id != line);
+            } else {
+                self.selection3d.push(line);
+            }
+            return;
+        }
         let hit = self.view3d.picker.face(&c.ray()).map(|h| h.id);
         self.select_3d(hit.as_slice(), c.ctrl);
     }
@@ -564,17 +626,25 @@ impl AppState {
                 Some(p)
             }
             Want::Edge => {
-                let e = picker.edge(&ray, self.view3d.reach())?;
-                let nearer_start = (e.point - e.from).length() < (e.point - e.to).length();
-                let edge = if nearer_start {
-                    (e.to, e.from)
-                } else {
-                    (e.from, e.to)
-                };
+                let reach = self.view3d.reach();
+                // Lines put there to be picked come before the edges of items.
+                let (item, at, (from, to)) = self
+                    .axes_3d(doc, space)
+                    .into_iter()
+                    .map(|(a, b)| (ray.nearest_on(a, b), (a, b)))
+                    .map(|(at, line)| (ray.beside(at), at, line))
+                    .filter(|((_, beside), ..)| *beside <= reach)
+                    .min_by(|(a, ..), (b, ..)| nearer(*a, *b))
+                    .map(|(_, at, line)| (None, at, line))
+                    .or_else(|| {
+                        let e = picker.edge(&ray, reach)?;
+                        Some((Some(e.id), e.point, (e.from, e.to)))
+                    })?;
+                let nearer_start = (at - from).length() < (at - to).length();
                 Some(Pick {
-                    item: Some(e.id),
-                    edge: Some(edge),
-                    ..Pick::at(e.point)
+                    item,
+                    edge: Some(if nearer_start { (to, from) } else { (from, to) }),
+                    ..Pick::at(at)
                 })
             }
             Want::Face => picker.face(&ray).as_ref().map(from_face),
@@ -627,6 +697,9 @@ impl AppState {
         self.session()
             .and_then(|s| {
                 let o = s.doc.get(id)?;
+                if o.class == e3::AUX_CLASS {
+                    return Some(self.i18n.tr("Auxiliary line").to_string());
+                }
                 Some(seized_core::devices3d::shown_label(
                     &s.doc,
                     o,

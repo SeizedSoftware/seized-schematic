@@ -114,7 +114,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
-| {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante. Das näher angeklickte Ende bestimmt die Richtung |
+| {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante, eine Hilfslinie oder, solange die Montagehilfen angezeigt werden, eine Achse eines Montagepunkts. Das näher angeklickte Ende bestimmt die Richtung |
 | {cmd:view3d.change_length} | Verschiebt das nähere Ende einer Schiene oder eines Kanals. Eine eingegebene Zahl ist die Längenänderung |
 | {cmd:view3d.fit} | Lässt die ausgewählten Schienen und Kanäle an einem Punkt enden |
 | {cmd:layout_space.unite} | Macht aus mehreren Teilen eines. Der angeklickte Punkt ist sein Bezugspunkt |
@@ -123,6 +123,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.line_up_left} | Schließt die Lücken |
 | {cmd:view3d.measure} | Misst zwischen zwei Punkten |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
+| {cmd:view3d.parallel_line} | Zeichnet eine Linie parallel zu einer Kante oder einer anderen Linie durch den Punkt, den Sie wählen. Ein Klick wählt eine Linie aus, und {cmd:view3d.delete} entfernt sie |
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 

@@ -119,7 +119,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
 | {cmd:view3d.group} | Selects several items together from then on. A handle you define on one of them, under **Mounting aids**, becomes the handle of the group: **Move** and **Duplicate** then hold the group there and ask only for the target |
 | {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
-| {cmd:view3d.rotate} | Turns by any **Angle** about an edge. The end you click nearer to sets the direction |
+| {cmd:view3d.rotate} | Turns by any **Angle** about an edge, an auxiliary line, or an axis of a mounting point while the mounting aids are shown. The end you click nearer to sets the direction |
 | {cmd:view3d.change_length} | Moves the nearer end of a rail or duct. A typed number is the change in length |
 | {cmd:view3d.fit} | Ends the selected rails and ducts at one point |
 | {cmd:layout_space.unite} | Makes one item out of several. The point you click is its handle |
@@ -128,6 +128,7 @@ Each tile shows a picture of its view. **Use view** or a double click on the til
 | {cmd:view3d.line_up_left} | Closes the gaps |
 | {cmd:view3d.measure} | Measures between two points |
 | {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
+| {cmd:view3d.parallel_line} | Draws a line parallel to an edge or another line, through the point you pick. A click selects a line, and {cmd:view3d.delete} removes it |
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
 

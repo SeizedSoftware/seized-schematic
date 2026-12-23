@@ -936,3 +936,67 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
     click_on(&mut h, left, (200.0, 200.0));
     assert_eq!(start(&h), Some(left));
 }
+
+#[test]
+fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
+    // P3D-039, P3D-023.
+    use seized_core::edit3d as e3;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 400.0, (100.0, 300.0));
+    let lines = |h: &Checked| -> Vec<(Vec3, Vec3)> {
+        let of_class = doc(h).of_class(e3::AUX_CLASS);
+        of_class.map(e3::aux_ends).collect()
+    };
+    // Parallel to the panel's left edge, through x = 200.
+    command(&mut h, "Tools", "Parallel auxiliary line");
+    click_on(&mut h, panel, (0.0, 600.0));
+    click_on(&mut h, panel, (200.0, 600.0));
+    let [(a, b)] = lines(&h)[..] else {
+        panic!("{:?}", lines(&h))
+    };
+    let along = b - a;
+    assert!(along.x.abs() < 0.5 && (along.y.abs() - 800.0).abs() < 0.5);
+    assert!((a.x - 200.0).abs() < 0.5, "{a:?}");
+
+    // The rail turned upright about that line's direction: about Y it goes into the depth.
+    h.state_mut().state.cancel_tool3d();
+    let x_axis = |h: &Checked| {
+        let o = doc(h).get(id).unwrap();
+        p3::world(doc(h), o).apply_direction(v3(1.0, 0.0, 0.0))
+    };
+    let turn = |h: &mut Checked| {
+        h.state_mut().state.select_3d(&[id], false);
+        h.state_mut().state.edit3d_ui.angle = 90.0;
+        command(h, "Edit", "Rotate around axis");
+    };
+    turn(&mut h);
+    click_on(&mut h, panel, (200.0, 700.0));
+    assert!((x_axis(&h).z.abs() - 1.0).abs() < 1e-6, "{:?}", x_axis(&h));
+
+    // While the mounting aids show, the axes of a mounting point count too.
+    command(&mut h, "Mounting aids", "Mounting point");
+    click_on(&mut h, panel, (450.0, 200.0));
+    h.state_mut().state.cancel_tool3d();
+    let axis = |h: &mut Checked, aids: bool| {
+        h.state_mut().state.view3d.show_aids = aids;
+        turn(h);
+        let at = on(h, panel, (480.0, 200.0));
+        point(h, at);
+        let r = h.state_mut().state.tools3d.running.take().unwrap();
+        r.under.and_then(|p| p.edge)
+    };
+    assert_eq!(axis(&mut h, false), None);
+    let (a, b) = axis(&mut h, true).expect("the axis");
+    assert!((b - a).x > 99.0, "towards the end pointed at: {a:?} {b:?}");
+
+    // A line is selected with a click and deleted.
+    h.state_mut().state.view3d.show_aids = false;
+    let count = lines(&h).len();
+    click_on(&mut h, panel, (200.0, 700.0));
+    assert_eq!(h.state().state.selected_lines_3d().len(), 1);
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    assert_eq!(lines(&h).len(), count - 1);
+    assert!(doc(&h).get(id).is_some(), "nothing else");
+}

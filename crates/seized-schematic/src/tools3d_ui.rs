@@ -46,6 +46,7 @@ pub enum Command {
     Unite,
     SaveMacro,
     AuxiliaryLine,
+    ParallelLine,
     Measure,
     Surface,
     Area,
@@ -123,7 +124,7 @@ impl Command {
             Command::Move | Command::Copy => {
                 &[(Point, "Pick the base point"), (Drop, "Pick the target")]
             }
-            Command::Rotate => &[(Edge, "Pick an edge to turn about")],
+            Command::Rotate => &[(Edge, "Pick an edge or a line to turn about")],
             Command::ChangeLength => &[
                 (LengthItem, "Pick a rail or duct near the end to move"),
                 (Point, "Pick the new end"),
@@ -133,6 +134,10 @@ impl Command {
             Command::AuxiliaryLine | Command::Measure | Command::MountingLine => &[
                 (Point, "Pick the start point"),
                 (Point, "Pick the end point"),
+            ],
+            Command::ParallelLine => &[
+                (Edge, "Pick an edge or a line"),
+                (Point, "Pick the point the parallel goes through"),
             ],
             Command::Surface | Command::Area => &[(Face, "Pick a face")],
             Command::Point(_) => &[(Point, "Pick a point of an item")],
@@ -176,6 +181,7 @@ impl Command {
                 | Command::Cutout
                 | Command::InsertMacro
                 | Command::AuxiliaryLine
+                | Command::ParallelLine
                 | Command::Measure
                 | Command::Surface
                 | Command::Point(_)
@@ -429,7 +435,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.rotate",
         "Rotate around axis",
-        "Turn the selected items about an edge",
+        "Turn the selected items about an edge or a line",
         None,
         Command::Rotate,
     ),
@@ -453,6 +459,13 @@ const COMMANDS: &[Entry] = &[
         "Draw a line whose ends and crossings are snap points",
         None,
         Command::AuxiliaryLine,
+    ),
+    (
+        "view3d.parallel_line",
+        "Parallel auxiliary line",
+        "Draw an auxiliary line parallel to an edge or another line through a point",
+        None,
+        Command::ParallelLine,
     ),
     (
         "view3d.measure",
@@ -674,6 +687,7 @@ const MENUS: &[(&str, &[&str])] = &[
         &[
             "view3d.measure",
             "view3d.auxiliary_line",
+            "view3d.parallel_line",
             "view3d.activate_surface",
             "view3d.only_mounting_panels",
             "view3d.only_doors",
@@ -751,6 +765,14 @@ fn straight(from: (f64, f64), (x, y): (f64, f64)) -> (f64, f64) {
     } else {
         (from.0, y)
     }
+}
+
+/// The line picked with `edge`, moved so that the spot it was picked at lies at `to`
+/// (P3D-039).
+fn parallel(edge: &Pick, to: &Pick) -> Result<(Vec3, Vec3), String> {
+    let (a, b) = edge.edge.ok_or("Pick an edge")?;
+    let by = to.at - edge.at;
+    Ok((a + by, b + by))
 }
 
 impl AppState {
@@ -1234,6 +1256,10 @@ impl AppState {
                 self.save_3d_macro(&ids, last.at)?;
             }
             Command::AuxiliaryLine => self.auxiliary_line_3d(first.at, last.at)?,
+            Command::ParallelLine => {
+                let (a, b) = parallel(&first, &last)?;
+                self.auxiliary_line_3d(a, b)?;
+            }
             Command::Measure => {
                 self.measure_3d(first.at, last.at, self.edit3d_ui.ignore_z);
                 self.tools3d.measured = Some((first.at, last.at));
@@ -1451,6 +1477,11 @@ impl AppState {
                     out.extend(self.body_boxes(doc, &r.items).into_iter().flat_map(
                         |(t, lo, hi)| box_marks(&turn.then_inner(&t), lo, hi, PREVIEW_COLOR),
                     ));
+                }
+            }
+            (Command::ParallelLine, _, _) => {
+                if let Some(Ok((a, b))) = first.map(|q| parallel(q, p)) {
+                    out.push(line(vec![a, b], LINE_COLOR, 2.0));
                 }
             }
             (Command::ChangeLength, _, _) => {
@@ -1730,7 +1761,8 @@ impl AppState {
     /// Deletes the selected items with all mounted on them.
     pub fn delete_selected_3d(&mut self) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let ids = to_move(doc, &self.selected_items_3d());
+        let mut ids = to_move(doc, &self.selected_items_3d());
+        ids.extend(self.selected_lines_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
         }
@@ -1777,6 +1809,7 @@ impl AppState {
             let listed = listed.map(|l| l.picks[l.chosen]);
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
+            marks.extend(self.axis_marks(&r));
             let under = r.under;
             if let Some((surface, _)) = under.and_then(|p| p.surface)
                 && self.view3d.active_surface != Some(surface)
@@ -1942,6 +1975,20 @@ impl AppState {
             .collect()
     }
 
+    /// The axes of the mounting aids while an edge or a line is to be picked (P3D-023);
+    /// auxiliary lines are always drawn.
+    fn axis_marks(&self, r: &Running) -> Vec<Mark3d> {
+        let step = r.command.steps().get(r.picks.len());
+        let (Some((Want::Edge, _)), Some(space), Some(s)) =
+            (step, self.view3d.layout_space, self.session())
+        else {
+            return Vec::new();
+        };
+        let axes = self.axes_3d(&s.doc, space).into_iter();
+        axes.map(|(a, b)| line(vec![a, b], LINE_COLOR, 1.5))
+            .collect()
+    }
+
     /// What keeps items and cut-outs away: the locked areas (P3D-020, P3D-021) of the surface
     /// worked on, of all surfaces while the mounting aids show, and the mounting clearances
     /// (P3D-038) of the selected items while they count.
@@ -2021,7 +2068,12 @@ impl AppState {
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
-                out.push(line(vec![a, b], LINE_COLOR, 1.5));
+                let (color, width) = if self.selection3d.contains(&o.id) {
+                    (SNAP_COLOR, 3.0)
+                } else {
+                    (LINE_COLOR, 1.5)
+                };
+                out.push(line(vec![a, b], color, width));
             }
         }
         // RTE-012: the designations, once the points are large enough to tell apart.
@@ -2524,7 +2576,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "view3d.delete",
             "Delete",
-            "Delete the selected 3D items with all mounted on them",
+            "Delete the selected 3D items with all mounted on them, and auxiliary lines",
             Some("Delete"),
             1,
             AppState::delete_selected_3d,
