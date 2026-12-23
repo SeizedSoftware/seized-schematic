@@ -312,7 +312,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
     // P3D-010: the open layout space's ten view tiles.
     let mut views = Vec::new();
     if let Some(space) = open {
-        crate::layout_copy_ui::views_section(state, ui, &i, space, &mut views);
+        crate::saved_views_ui::section(state, ui, &i, space, &mut views);
     }
     if let Some(a) = views.pop() {
         ask = Some(Ask::View(a));

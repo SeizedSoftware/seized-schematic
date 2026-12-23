@@ -305,6 +305,7 @@ mod rights_ui;
 mod routing3d_ui;
 mod routing_aids_ui;
 mod routing_ui;
+mod saved_views_ui;
 mod scripting;
 mod segment_template_ui;
 mod selection;
