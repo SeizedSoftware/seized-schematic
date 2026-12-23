@@ -76,6 +76,8 @@ The plan left the boundary open: WebAssembly with a versioned interface, or nati
   * its menu items (label and action), shown in the add-in manager, as the menu items of scripts are shown in
     their dialog;
   * the events it handles: `startup` and `shutdown`, as for scripts.
+  A file with several plugins returns a list of manifests (HLIB-073). Native dynamic libraries stay excluded: they
+  would run outside the sandbox.
 * **Compatibility (SYS-005).** The host offers `PLUGIN_API_VERSION` = 1. A plugin whose `seized_api_version`
   exceeds it is refused before any of its code beyond that export runs, with the message "needs API version N;
   this Seized Schematic offers M". An older version is accepted while the ABI stays compatible. A breaking change

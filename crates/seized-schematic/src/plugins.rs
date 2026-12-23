@@ -112,13 +112,79 @@ impl MethodDecl {
 pub const DROPINS_DIR: &str = "dropins";
 
 /// The areas a plug-in may name as its target modules (HLIB-073).
-pub const MODULES: [(&str, &str); 2] = [("library", "Library editor"), ("workspace", "Workspace")];
+pub const MODULES: [(&str, &str); 5] = [
+    ("library", "Library editor"),
+    ("workspace", "Workspace"),
+    ("nailboard", "Nailboards"),
+    ("cable_drawing", "Cable drawings"),
+    ("report", "Reports"),
+];
 
 /// Whether `path` is on a network share (HLIB-073: plug-ins load from local storage only):
-/// a UNC path (`\\server\share`, `//server/share`) or a URL.
+/// a UNC path (`\\server\share`, `//server/share`), a URL, or a mapped drive or folder.
 pub fn on_network_share(path: &Path) -> bool {
     let s = path.to_string_lossy();
-    s.starts_with("\\\\") || s.starts_with("//") || s.contains("://")
+    s.starts_with("\\\\") || s.starts_with("//") || s.contains("://") || mounted_from_network(path)
+}
+
+/// Whether a network drive letter is where `path` lies.
+#[cfg(windows)]
+fn mounted_from_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    /// `DRIVE_REMOTE` of the Windows API.
+    const REMOTE: u32 = 4;
+    // A canonical path would be a UNC path only for some shares: the letter is asked for.
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let Some(Component::Prefix(p)) = full.components().next() else {
+        return false;
+    };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = p.kind() else {
+        return false;
+    };
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` is a string ending in zero that lives through the call.
+    unsafe { GetDriveTypeW(root.as_ptr()) == REMOTE }
+}
+
+/// Whether the file system mounted where `path` lies comes over the network, where the
+/// system lists its mounts in `/proc/mounts` (Linux).
+#[cfg(not(windows))]
+fn mounted_from_network(path: &Path) -> bool {
+    let Ok(mounts) = std::fs::read_to_string("/proc/mounts") else {
+        return false;
+    };
+    let full = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    network_mount(&mounts, &full)
+}
+
+/// Whether the innermost of `mounts` (lines of `/proc/mounts`) holding `path` is of a
+/// network file system.
+#[cfg(not(windows))]
+fn network_mount(mounts: &str, path: &Path) -> bool {
+    const NETWORK: [&str; 9] = [
+        "nfs",
+        "nfs4",
+        "cifs",
+        "smb3",
+        "smbfs",
+        "afs",
+        "davfs",
+        "ceph",
+        "fuse.sshfs",
+    ];
+    mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            let (_, at, kind) = (f.next()?, f.next()?, f.next()?);
+            // Blanks in the folder's name are written as octal escapes.
+            Some((at.replace("\\040", " "), kind))
+        })
+        .filter(|(at, _)| path.starts_with(at))
+        // The last of equally long ones was mounted over the others.
+        .max_by_key(|(at, _)| at.len())
+        .is_some_and(|(_, kind)| NETWORK.contains(&kind))
 }
 
 fn yes() -> bool {
@@ -267,10 +333,31 @@ fn linker(engine: &Engine) -> Result<Linker<HostData>, String> {
 }
 
 impl Plugin {
-    /// Instantiates the plugin in `bytes` (a `.wasm` binary) and reads its API version and
-    /// manifest. A plugin built against a newer API is refused before anything else of it
+    /// Instantiates the plugins in `bytes` (a `.wasm` binary) and reads their API version and
+    /// manifests: one, or a list for a file holding several (HLIB-073), each of which gets an
+    /// instance of its own. A plugin built against a newer API is refused before anything else of it
     /// runs (SYS-005).
-    pub fn instantiate(path: &Path, bytes: &[u8]) -> Result<Plugin, String> {
+    pub fn instantiate(path: &Path, bytes: &[u8]) -> Result<Vec<Plugin>, String> {
+        let (first, manifests) = Plugin::instance(path, bytes)?;
+        let mut first = Some(first);
+        let mut out = Vec::new();
+        for m in manifests {
+            let mut plugin = match first.take() {
+                Some(p) => p,
+                None => Plugin::instance(path, bytes)?.0,
+            };
+            plugin.manifest = m;
+            plugin.check_manifest()?;
+            out.push(plugin);
+        }
+        if out.is_empty() {
+            return Err(format!("{}: the manifest names no plugin", path.display()));
+        }
+        Ok(out)
+    }
+
+    /// One instance of the module in `bytes`, with the manifests it declares.
+    fn instance(path: &Path, bytes: &[u8]) -> Result<(Plugin, Vec<Manifest>), String> {
         let file = path.display();
         let mut config = Config::default();
         config.consume_fuel(true);
@@ -306,24 +393,34 @@ impl Plugin {
             Some(Val::I64(v)) => plugin.read_packed(v)?,
             _ => return Err(format!("{file}: it exports no seized_manifest")),
         };
-        plugin.manifest =
-            serde_json::from_slice(&manifest).map_err(|e| format!("{file}: the manifest: {e}"))?;
-        if plugin.manifest.name.trim().is_empty() {
+        // The kind is told by the first character: an untagged enumeration would hide what is
+        // wrong with a manifest.
+        let bad = |e: serde_json::Error| format!("{file}: the manifest: {e}");
+        let manifests = if manifest.trim_ascii_start().starts_with(b"[") {
+            serde_json::from_slice(&manifest).map_err(bad)?
+        } else {
+            vec![serde_json::from_slice(&manifest).map_err(bad)?]
+        };
+        Ok((plugin, manifests))
+    }
+
+    fn check_manifest(&self) -> Result<(), String> {
+        let file = self.path.display();
+        if self.manifest.name.trim().is_empty() {
             return Err(format!("{file}: the manifest names no plugin"));
         }
-        plugin
-            .manifest
+        self.manifest
             .check_contributions()
             .map_err(|e| format!("{file}: {e}"))?;
-        for m in &plugin.manifest.methods {
-            if !plugin.manifest.actions.iter().any(|a| a.id == m.action) {
+        for m in &self.manifest.methods {
+            if !self.manifest.actions.iter().any(|a| a.id == m.action) {
                 return Err(format!(
                     "{file}: the method {}.{} names the action {}, which the manifest does not declare",
                     m.owner, m.name, m.action
                 ));
             }
         }
-        Ok(plugin)
+        Ok(())
     }
 
     pub fn name(&self) -> &str {
@@ -502,7 +599,7 @@ pub fn check_plugin_file(path: &Path) -> Vec<Check> {
     if !(imports_ok && exports_ok) {
         return out;
     }
-    let plugin = match Plugin::instantiate(path, &bytes) {
+    let plugins = match Plugin::instantiate(path, &bytes) {
         Ok(p) => p,
         Err(e) => {
             check("API version and manifest", Some(e));
@@ -510,16 +607,16 @@ pub fn check_plugin_file(path: &Path) -> Vec<Check> {
         }
     };
     check("API version and manifest", None);
-    let m = &plugin.manifest;
+    let manifests = || plugins.iter().map(|p| &p.manifest);
     let mut wanted = Vec::new();
-    if !m.actions.is_empty() {
+    if manifests().any(|m| !m.actions.is_empty()) {
         wanted.extend(func(
             "seized_action",
             &[ValType::I32, ValType::I32, ValType::I32, ValType::I32],
             &[ValType::I64],
         ));
     }
-    if !m.events.is_empty() {
+    if manifests().any(|m| !m.events.is_empty()) {
         wanted.extend(func(
             "seized_event",
             &[ValType::I32, ValType::I32],
@@ -530,24 +627,27 @@ pub fn check_plugin_file(path: &Path) -> Vec<Check> {
         "Exports for what the manifest declares",
         (!wanted.is_empty()).then(|| wanted.join("; ")),
     );
-    if !m.methods.is_empty() {
+    let native: Vec<&Manifest> = manifests().filter(|m| !m.methods.is_empty()).collect();
+    if !native.is_empty() {
         let mut problems = Vec::new();
-        if !(m.menu.is_empty() && m.ribbon.is_empty() && m.interactions.is_empty()) {
-            problems.push(
-                "a plug-in of native methods declares no menu items, ribbon commands or \
+        for m in native {
+            if !(m.menu.is_empty() && m.ribbon.is_empty() && m.interactions.is_empty()) {
+                problems.push(
+                    "a plug-in of native methods declares no menu items, ribbon commands or \
                  interactions"
-                    .to_string(),
-            );
-        }
-        for d in &m.methods {
-            if d.owner.trim().is_empty() || !d.owner.contains('.') {
-                problems.push(format!(
-                    "{}: the type is the absolute name of a class or command",
-                    d.name
-                ));
+                        .to_string(),
+                );
             }
-            if d.arguments.iter().any(|a| a.trim().is_empty()) {
-                problems.push(format!("{}.{}: an argument type is empty", d.owner, d.name));
+            for d in &m.methods {
+                if d.owner.trim().is_empty() || !d.owner.contains('.') {
+                    problems.push(format!(
+                        "{}: the type is the absolute name of a class or command",
+                        d.name
+                    ));
+                }
+                if d.arguments.iter().any(|a| a.trim().is_empty()) {
+                    problems.push(format!("{}.{}: an argument type is empty", d.owner, d.name));
+                }
             }
         }
         check(
@@ -759,22 +859,27 @@ impl AppState {
             ));
         }
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let plugin = Plugin::instantiate(path, &bytes)?;
-        if let Some(other) = self
-            .plugins
-            .iter()
-            .find(|p| p.borrow().name() == plugin.name())
-        {
-            return Err(format!(
-                "a plugin named {} is loaded already from {}",
-                plugin.name(),
-                other.borrow().path.display()
-            ));
+        let plugins = Plugin::instantiate(path, &bytes)?;
+        // All of a file's plugins are checked before the first one starts.
+        for plugin in &plugins {
+            if let Some(other) = self
+                .plugins
+                .iter()
+                .find(|p| p.borrow().name() == plugin.name())
+            {
+                return Err(format!(
+                    "a plugin named {} is loaded already from {}",
+                    plugin.name(),
+                    other.borrow().path.display()
+                ));
+            }
+            self.check_plugin_methods(plugin)?;
         }
-        self.check_plugin_methods(&plugin)?;
-        let plugin = Rc::new(RefCell::new(plugin));
-        self.plugin_callback(&plugin, "seized_on_register")?;
-        self.start_plugin(plugin)?;
+        for plugin in plugins {
+            let plugin = Rc::new(RefCell::new(plugin));
+            self.plugin_callback(&plugin, "seized_on_register")?;
+            self.start_plugin(plugin)?;
+        }
         self.store_loaded_plugins()
     }
 
@@ -907,12 +1012,16 @@ impl AppState {
     }
 
     fn store_loaded_plugins(&mut self) -> Result<(), String> {
-        let values = self
+        let mut paths: Vec<String> = self
             .plugins
             .iter()
             .filter(|p| p.borrow().manifest.autoload && !p.borrow().dropin)
-            .map(|p| Value::Text(p.borrow().path.display().to_string()))
+            .map(|p| p.borrow().path.display().to_string())
             .collect();
+        // A file with several plugins is listed once.
+        let mut seen = std::collections::BTreeSet::new();
+        paths.retain(|p| seen.insert(p.clone()));
+        let values = paths.into_iter().map(Value::Text).collect();
         self.settings
             .set_values(LOADED_SETTING, values)
             .map_err(|e| e.to_string())?;
@@ -947,18 +1056,17 @@ impl AppState {
             let result = std::fs::read(&path)
                 .map_err(|e| format!("{}: {e}", path.display()))
                 .and_then(|bytes| Plugin::instantiate(&path, &bytes))
-                .and_then(|mut plugin| {
-                    if dropin
-                        && self
-                            .plugins
-                            .iter()
-                            .any(|p| p.borrow().name() == plugin.name())
-                    {
-                        return Ok(());
+                .and_then(|plugins| {
+                    for mut plugin in plugins {
+                        let loaded = |p: &PluginRef| p.borrow().name() == plugin.name();
+                        if dropin && self.plugins.iter().any(loaded) {
+                            continue;
+                        }
+                        plugin.dropin = dropin;
+                        self.check_plugin_methods(&plugin)?;
+                        self.start_plugin(Rc::new(RefCell::new(plugin)))?;
                     }
-                    plugin.dropin = dropin;
-                    self.check_plugin_methods(&plugin)?;
-                    self.start_plugin(Rc::new(RefCell::new(plugin)))
+                    Ok(())
                 });
             if let Err(e) = result {
                 self.log_message(modules::PLUGINS, 1, Severity::Warning, &e, None);
@@ -1199,22 +1307,29 @@ pub fn module_menu(
     i: &crate::i18n::I18n,
     module: &str,
 ) {
-    let items = state.plugin_menu(module);
-    if items.is_empty() {
-        return;
-    }
-    let mut run = None;
-    ui.menu_button(i.tr("Plugins"), |ui| {
-        for item in &items {
-            if ui.button(&item.label).clicked() {
-                run = Some(item.clone());
-                ui.close();
-            }
-        }
-    });
-    if let Some(item) = run {
+    if let Some(item) = items_menu(ui, i, &state.plugin_menu(module)) {
         state.run_extension(&item.action);
     }
+}
+
+/// A Plugins menu of `items`, none without any; the item chosen, for the caller to run.
+pub fn items_menu(
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+    items: &[MenuItem],
+) -> Option<MenuItem> {
+    let mut run = None;
+    if !items.is_empty() {
+        ui.menu_button(i.tr("Plugins"), |ui| {
+            for item in items {
+                if ui.button(&item.label).clicked() {
+                    run = Some(item.clone());
+                    ui.close();
+                }
+            }
+        });
+    }
+    run
 }
 
 /// RegisterModule (API-004, AUTO-055) and the add-in manager.
@@ -1646,12 +1761,51 @@ pub(crate) mod tests {
             let err = s.load_plugin(Path::new(share)).unwrap_err();
             assert!(err.contains("network share"), "{err}");
         }
+        // A mapped drive is a share too; the innermost mount decides.
+        #[cfg(not(windows))]
+        {
+            let mounts = "/dev/sda1 / ext4 rw 0 0\n\
+                          //nas/data /mnt/my\\040nas cifs rw 0 0\n\
+                          tmpfs /mnt/my\\040nas/local tmpfs rw 0 0\n";
+            assert!(network_mount(mounts, Path::new("/mnt/my nas/x.wasm")));
+            assert!(!network_mount(
+                mounts,
+                Path::new("/mnt/my nas/local/x.wasm")
+            ));
+            assert!(!network_mount(mounts, Path::new("/home/x.wasm")));
+        }
         let path = sample_plugin(&tmp.path().join("p"), PLUGIN_API_VERSION, 0);
         s.load_plugin(&path).unwrap();
         let library = s.plugin_menu("library");
         assert_eq!(library.len(), 1);
         assert_eq!(library[0].label, "Say hello");
         assert!(s.plugin_menu("workspace").is_empty());
+    }
+
+    #[test]
+    fn one_file_holds_several_plugins() {
+        // HLIB-073: each with its own name, modules and menu; the file is listed once.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let one = |name: &str, module: &str, action: &str| {
+            format!(
+                r#"{{"name":"{name}","version":"1.0","description":"","actions":[{{"id":"{action}"}}],"menu":[{{"label":"{name}","action":"{action}"}}],"events":[],"modules":["{module}"]}}"#
+            )
+        };
+        let manifest = format!(
+            "[{},{}]",
+            one("First", "library", "PluginFirst"),
+            one("Second", "nailboard", "PluginSecond")
+        );
+        let path = tmp.path().join("Acme.SeizedPlugin.Two.wasm");
+        std::fs::write(&path, sample_wasm(&manifest, PLUGIN_API_VERSION, 0, "")).unwrap();
+        s.load_plugin(&path).unwrap();
+        assert_eq!(s.plugins.len(), 2);
+        assert_eq!(s.plugin_menu("library")[0].label, "First");
+        assert_eq!(s.plugin_menu("nailboard")[0].label, "Second");
+        assert_eq!(s.settings.values(LOADED_SETTING).unwrap().len(), 1);
+        s.unload_plugin("First", false).unwrap();
+        assert_eq!(s.plugins.len(), 1);
     }
 
     #[test]
@@ -1778,6 +1932,7 @@ pub(crate) mod tests {
                 wat_str(r#"{"params":{}}"#),
             );
             Plugin::instantiate(Path::new("greedy.wasm"), &wat::parse_str(&wat).unwrap())
+                .map(|mut p| p.remove(0))
         };
         let e = load(0xffff_ffff, "(i32.const 0)").unwrap_err();
         assert!(e.contains(OUTSIDE), "{e}");

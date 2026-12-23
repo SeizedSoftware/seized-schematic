@@ -9,7 +9,7 @@ use crate::harness_library::{self as hl, ItemType};
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts;
-use crate::value::{DisplayFormat, Value};
+use crate::value::{DisplayFormat, Value, ValueType};
 
 /// The stored queries of a library, as JSON (HLIB-036).
 pub const QUERIES_KEY: &str = "parts_db.harness_queries";
@@ -55,6 +55,30 @@ impl Op {
             Op::Like => "like",
             Op::NotLike => "not like",
             Op::ExactlyEquals => "exactly equals",
+        }
+    }
+
+    /// The comparisons a property of type `t` takes (HLIB-036: operators depend on the
+    /// property): order only for numbers, patterns only for texts.
+    pub fn for_type(t: ValueType) -> &'static [Op] {
+        match t {
+            ValueType::Bool => &[Op::Equals, Op::NotEquals],
+            ValueType::Int | ValueType::Dec | ValueType::Quantity(_) | ValueType::Coord => &[
+                Op::Equals,
+                Op::NotEquals,
+                Op::Less,
+                Op::LessOrEqual,
+                Op::Greater,
+                Op::GreaterOrEqual,
+            ],
+            _ => &[
+                Op::Equals,
+                Op::NotEquals,
+                Op::Contains,
+                Op::Like,
+                Op::NotLike,
+                Op::ExactlyEquals,
+            ],
         }
     }
 
@@ -583,5 +607,14 @@ mod tests {
         assert!(compare("FES-2", Op::NotLike, "XY*"));
         assert!(compare("2.5", Op::Greater, "2"));
         assert!(!compare("abc", Op::Greater, "2"));
+    }
+
+    #[test]
+    fn operators_follow_the_property_type() {
+        // HLIB-036: order only for numbers.
+        assert!(Op::for_type(ValueType::Dec).contains(&Op::Less));
+        assert!(!Op::for_type(ValueType::Dec).contains(&Op::Like));
+        assert!(!Op::for_type(ValueType::Text).contains(&Op::Less));
+        assert_eq!(Op::for_type(ValueType::Bool), [Op::Equals, Op::NotEquals]);
     }
 }
