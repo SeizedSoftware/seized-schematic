@@ -169,8 +169,9 @@ pub fn planning_deletion_window(state: &mut AppState, ctx: &egui::Context) {
 }
 
 impl AppState {
-    /// PRE-060: the unplaced functions connected to the selected placed function, placed in
-    /// a row to its right with their definitions' first symbols; how many were placed.
+    /// PRE-060: the unplaced functions connected to the selected placed function, placed
+    /// with their definitions' first symbols so that autoconnect draws the wires between
+    /// them; how many were placed.
     pub fn place_connected_functions(&mut self) -> Result<usize, String> {
         let (f, page) = {
             let doc = &self.session().ok_or("no project is open")?.doc;
@@ -189,37 +190,48 @@ impl AppState {
             (f, doc.get(f).and_then(|o| o.parent).ok_or("not placed")?)
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let at = doc
-            .get(f)
-            .and_then(seized_core::component::insertion_point)
-            .unwrap_or_default();
         let neighbours = seized_core::unplaced::unplaced_neighbours(doc, f);
-        let mut placed = 0;
-        for (k, id) in neighbours.into_iter().enumerate() {
-            let doc = &self.session().ok_or("no project is open")?.doc;
-            let definition = doc
-                .get(id)
-                .map(|o| {
-                    seized_core::function::Function(o)
-                        .definition_key()
-                        .to_string()
-                })
-                .unwrap_or_default();
-            let Some((library, number)) = self.symbol_for_definition(&definition) else {
-                continue;
-            };
-            let to = seized_geom::Point::new(at.x + 30.0 * (k as f64 + 1.0), at.y);
-            self.place_existing(
-                page,
-                id,
-                to,
-                &library,
-                number,
-                seized_core::symbol::VariantName::A,
-            )?;
-            placed += 1;
+        self.one_step("Connected functions", |state| {
+            let mut placed = 0;
+            for id in neighbours {
+                placed += usize::from(state.place_connected_function(page, f, id)?);
+            }
+            Ok(placed)
+        })
+    }
+
+    /// Places function `id` beside `f`, with the wires between them; whether it could be.
+    fn place_connected_function(
+        &mut self,
+        page: ObjectId,
+        f: ObjectId,
+        id: ObjectId,
+    ) -> Result<bool, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let definition = doc
+            .get(id)
+            .map(|o| {
+                seized_core::function::Function(o)
+                    .definition_key()
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let Some((library, number)) = self.symbol_for_definition(&definition) else {
+            return Ok(false);
+        };
+        let (library, number) =
+            seized_core::component::symbol_for_page(doc, page, &library, number);
+        let Some(place) = seized_core::component::symbol(doc, &library, number)
+            .and_then(|s| seized_core::connected_placement::place(doc, page, f, id, &s))
+        else {
+            return Ok(false);
+        };
+        self.place_existing(page, id, place.at, &library, number, place.variant)?;
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        for (connection, at) in seized_core::connected_placement::drawn(doc, page, id) {
+            self.place_next_connection(page, at, 0.1, vec![connection])?;
         }
-        Ok(placed)
+        Ok(true)
     }
 
     /// A click of the connection planning object tool (PRE-009): the first inside the
@@ -1165,5 +1177,18 @@ mod tests {
         assert_eq!(s.place_connected_functions().unwrap(), 1);
         let doc = &s.session().unwrap().doc;
         assert_eq!(doc.get(ids[1]).unwrap().parent, Some(page));
+        // The wire between them is drawn: the connection is no longer an unplaced one.
+        let between: Vec<_> = seized_core::connection::connections(doc)
+            .filter(|k| {
+                let ends = [k.source(), k.target()].map(|e| e.map(|e| (e.function, e.point)));
+                ends.contains(&Some((ids[0], 1))) && ends.contains(&Some((ids[1], 1)))
+            })
+            .collect();
+        assert_eq!(between.len(), 1);
+        assert!(!seized_core::unplaced::is_unplaced(between[0].0));
+        // All of it is one step.
+        s.undo(1).unwrap();
+        let doc = &s.session().unwrap().doc;
+        assert_ne!(doc.get(ids[1]).unwrap().parent, Some(page));
     }
 }

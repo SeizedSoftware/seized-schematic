@@ -121,7 +121,7 @@ impl AppState {
     }
 
     /// Runs `f` so that all its steps are one step `label`; an error takes them back.
-    fn one_step<T>(
+    pub(crate) fn one_step<T>(
         &mut self,
         label: &str,
         f: impl FnOnce(&mut Self) -> Result<T, String>,

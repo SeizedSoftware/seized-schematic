@@ -81,6 +81,7 @@ pub mod config_search;
 pub mod config_source;
 pub mod config_text;
 pub mod config_text_discipline;
+pub mod connected_placement;
 pub mod connection;
 pub mod connection_data;
 pub mod connection_numbering;
