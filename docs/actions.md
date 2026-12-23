@@ -6147,7 +6147,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.rotate_90`
 
-Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
+Rotate by 90°: Turn the selected items, or the devices or the point in hand, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
 

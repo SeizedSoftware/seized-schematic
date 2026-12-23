@@ -966,7 +966,7 @@ fn where_two_panels_meet_a_list_asks_for_the_surface() {
 #[test]
 fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // P3D-039, P3D-023.
-    use seized_core::edit3d as e3;
+    use seized_core::{edit3d as e3, logic3d as lg};
     let tmp = tempfile::tempdir().unwrap();
     let (mut h, panel) = with_panel(tmp.path());
     let id = rail(&mut h, panel, 400.0, (100.0, 300.0));
@@ -1011,6 +1011,26 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // While the mounting aids show, the axes of a mounting point count too.
     command(&mut h, "Mounting aids", "Mounting point");
     click_on(&mut h, panel, (450.0, 200.0));
+    // P3D-029: turned in right angles while it is defined, with an offset.
+    let at = on(&h, panel, (500.0, 600.0));
+    point(&mut h, at);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    h.run_steps(2);
+    h.state_mut().state.tools3d.offset = (10.0, 0.0, 0.0);
+    click_on(&mut h, panel, (500.0, 600.0));
+    let turned: Vec<(Vec3, Vec3)> = doc(&h)
+        .of_class(lg::CLASS)
+        .filter(|o| lg::kind(o) == Some(lg::Kind::MountingPoint))
+        .map(|o| lg::world(doc(&h), o))
+        .map(|w| (w.translation, w.apply_direction(v3(1.0, 0.0, 0.0))))
+        .collect();
+    let [(_, x), (spot, y)] = turned[..] else {
+        panic!("{turned:?}")
+    };
+    assert!(x.dot(y).abs() < 1e-6, "a right angle: {turned:?}");
+    assert!((spot - at - v3(10.0, 0.0, 0.0)).length() < 0.5, "{spot:?}");
+    h.state_mut().run("edit.undo", &mut ActionContext::new());
+    h.state_mut().state.tools3d.offset = (0.0, 0.0, 0.0);
     h.state_mut().state.cancel_tool3d();
     let axis = |h: &mut Checked, aids: bool| {
         h.state_mut().state.view3d.show_aids = aids;

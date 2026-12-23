@@ -98,7 +98,7 @@ impl Command {
     fn has_offset(self, n: usize) -> bool {
         matches!(
             (self, n),
-            (Command::RoutingPath, _) | (Command::DefinePoint, 1)
+            (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
         )
     }
 
@@ -281,7 +281,11 @@ pub struct Tools3d {
     pub free_angle: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
-    /// Added to the points picked for routing paths and connection points (RTE-013, P3D-035).
+    /// How far a handle, mounting point or base point being defined is turned about the
+    /// direction out of its face, in degrees (P3D-029, P3D-032).
+    pub point_angle: f64,
+    /// Added to the points picked for routing paths, connection points and mounting aids
+    /// (RTE-013, P3D-035, P3D-032).
     pub offset: (f64, f64, f64),
     /// The designation of the next connection point; empty: the next free one.
     pub designation: String,
@@ -1246,8 +1250,8 @@ impl AppState {
             .collect()
     }
 
-    /// Point `p` and the direction out of its face as a frame of item `item`.
-    fn frame_on(doc: &Document, item: ObjectId, p: &Pick) -> Option<Rigid> {
+    /// The axes of a point defined at `p`: Z out of its face, X turned by the angle chosen.
+    fn point_axes(&self, p: &Pick) -> Rigid {
         let z = p.normal.normalized();
         let side = if z.z.abs() > 0.9 {
             v3(1.0, 0.0, 0.0)
@@ -1255,8 +1259,8 @@ impl AppState {
             v3(0.0, 0.0, 1.0).cross(z)
         };
         let x = (side - z * side.dot(z)).normalized();
-        let world = Rigid::from_frame(p.at, x, z.cross(x), z);
-        Some(p3::world(doc, doc.get(item)?).inverse().then_inner(&world))
+        let axes = Rigid::from_frame(p.at, x, z.cross(x), z);
+        axes.then_inner(&lg::about_z(self.tools3d.point_angle))
     }
 
     /// Carries out command `r` with all its picks.
@@ -1393,7 +1397,10 @@ impl AppState {
             Command::Point(kind) => {
                 let item = item_of(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let frame = Self::frame_on(doc, item, &last).ok_or("Pick a point of an item")?;
+                let o = doc.get(item).ok_or("the item no longer exists")?;
+                let frame = p3::world(doc, o)
+                    .inverse()
+                    .then_inner(&self.point_axes(&last));
                 let name = self.logic_ui.base_point_name.clone();
                 if kind == Kind::BasePoint {
                     let w = self.add_base_point(item, &name, &frame, false)?;
@@ -1598,6 +1605,16 @@ impl AppState {
                         |(t, lo, hi)| box_marks(&turn.then_inner(&t), lo, hi, PREVIEW_COLOR),
                     ));
                 }
+            }
+            (Command::Point(_), _, _) => {
+                let axes = self.point_axes(p);
+                let long = self.view3d.reach() * 4.0;
+                let ends = [
+                    (v3(long, 0.0, 0.0), REFUSED_COLOR),
+                    (v3(0.0, long, 0.0), PREVIEW_COLOR),
+                    (v3(0.0, 0.0, long), HOVER_COLOR),
+                ];
+                out.extend(ends.map(|(end, color)| line(vec![p.at, axes.apply(end)], color, 2.5)));
             }
             (Command::ParallelLine, _, _) => {
                 if let Some(Ok((a, b))) = first.map(|q| parallel(q, p)) {
@@ -1870,15 +1887,14 @@ impl AppState {
     }
 
     /// Rotate 90° (P3D-025): the selected items turned on their surface about the middle of
-    /// them all. While devices are being placed, the ones in hand turn.
+    /// them all. While devices are being placed or a point is being defined, that turns.
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
-        if self
-            .tools3d
-            .running
-            .as_ref()
-            .is_some_and(|r| r.command == Command::Devices)
-        {
-            let a = &mut self.tools3d.arrangement.angle;
+        let in_hand = match self.tools3d.running.as_ref().map(|r| r.command) {
+            Some(Command::Devices) => Some(&mut self.tools3d.arrangement.angle),
+            Some(Command::Point(_)) => Some(&mut self.tools3d.point_angle),
+            _ => None,
+        };
+        if let Some(a) = in_hand {
             *a = (*a + QUARTER) % 360.0;
             return Ok(());
         }
@@ -2739,6 +2755,8 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                     .desired_width(140.0),
             )
             .labelled_by(l.id);
+            number(ui, i, "Angle", &mut state.tools3d.point_angle, "°");
+            offset_fields(state, ui, i);
         }
         Command::MountingGrid => {
             let g = &mut state.tools3d.grid;
@@ -2835,7 +2853,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "view3d.rotate_90",
             "Rotate by 90°",
-            "Turn the selected items, or the devices being placed, by a right angle",
+            "Turn the selected items, or the devices or the point in hand, by a right angle",
             Some("Ctrl+R"),
             0,
             AppState::rotate_quarter_3d,

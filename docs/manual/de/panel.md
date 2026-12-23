@@ -124,6 +124,7 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.measure} | Misst zwischen zwei Punkten oder Kanten. Ein Fenster zeigt den kürzesten Abstand und die Koordinaten. **Parallel zur Montagefläche** misst auf der Fläche, die beide teilen, ohne die Höhe |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
 | {cmd:view3d.parallel_line} | Zeichnet eine Linie parallel zu einer Kante oder einer anderen Linie durch den Punkt, den Sie wählen. Ein Klick wählt eine Linie aus. Ziehen Sie sie, oder verwenden Sie {cmd:view3d.move} und {cmd:view3d.duplicate} wie bei Teilen und {cmd:view3d.delete} zum Entfernen |
+| {cmd:view3d.mounting_point} | Legt einen Punkt fest, an dem Teile beim Platzieren einrasten. Die rote Linie zeigt seine X-Achse: {cmd:view3d.rotate_90} dreht sie um einen rechten Winkel, **Winkel** um jeden anderen. **Versatz X**, **Versatz Y** und **Versatz Z** rücken ihn vom angeklickten Ort weg. Bezugspunkte und Basispunkte werden genauso festgelegt |
 | {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
 
