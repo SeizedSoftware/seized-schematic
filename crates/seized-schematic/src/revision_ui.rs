@@ -2,9 +2,10 @@
 //! Complete pages, Complete project and Remove write protection, with their dialogs.
 
 use eframe::egui;
+use seized_core::command::Change;
 use seized_core::object::ObjectId;
 use seized_core::revision as rv;
-use seized_core::value::MlText;
+use seized_core::value::{MlText, Value};
 
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
@@ -31,14 +32,33 @@ pub struct CompleteDialog {
     pub error: Option<String>,
 }
 
-/// Delete revision markers and data (PDAT-050).
 /// The deleted pages list (PDAT-049): index, description and reason are edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeletedPagesDialog {
-    pub rows: Vec<rv::DeletedPage>,
+    pub rows: Vec<DeletedPageRow>,
     pub error: Option<String>,
 }
 
+/// A deleted page, its description and reason in the project's source language.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeletedPageRow {
+    pub entry: rv::DeletedPage,
+    pub description: String,
+    pub reason: String,
+}
+
+/// What an edit in a revision project changed (PDAT-052): asked after it when the project
+/// says so.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DescribeDialog {
+    pub asked: rv::Unexplained,
+    pub description: String,
+    pub reason: String,
+    pub text: String,
+    pub error: Option<String>,
+}
+
+/// Delete revision markers and data (PDAT-050).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeleteMarkersDialog {
     pub markers: bool,
@@ -397,17 +417,36 @@ impl AppState {
         }
         if d.data {
             changes.extend(rv::clear_data(doc, &pages));
+            // Deleted pages are revision data (PDAT-050).
+            if d.project {
+                changes.extend(
+                    rv::deleted_pages(doc)
+                        .into_iter()
+                        .map(|p| Change::Remove(p.id)),
+                );
+            }
         }
+        // Tracked, the removal of a deletion marker would put it back.
         p.session
-            .commit_system(&label, changes)
+            .commit_untracked(&label, changes)
             .map_err(|e| e.to_string())
     }
 
     /// Opens the deleted pages list (PDAT-049).
     pub fn ask_deleted_pages(&mut self) -> Result<(), String> {
         let p = self.project.as_ref().ok_or("no project is open")?;
+        let lang = self.source_lang();
+        let text = |m: &MlText| m.get(&lang, &lang).unwrap_or("").to_string();
+        let rows = rv::deleted_pages(&p.session.doc)
+            .into_iter()
+            .map(|entry| DeletedPageRow {
+                description: text(&entry.description),
+                reason: text(&entry.reason),
+                entry,
+            })
+            .collect();
         self.dialog = Some(Dialog::DeletedPages(DeletedPagesDialog {
-            rows: rv::deleted_pages(&p.session.doc),
+            rows,
             error: None,
         }));
         Ok(())
@@ -419,15 +458,142 @@ impl AppState {
             return Err("the project is write-protected or open read-only".into());
         }
         let label = self.i18n.tr("Deleted pages").to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        if rv::deleted_pages(&p.session.doc) == d.rows {
-            return Ok(());
-        }
-        let changes: Vec<_> = rv::set_deleted_pages(&p.session.doc, &d.rows)
-            .into_iter()
+        let lang = self.source_lang();
+        let rows: Vec<rv::DeletedPage> = d
+            .rows
+            .iter()
+            .map(|r| {
+                let mut e = r.entry.clone();
+                e.description.set(lang.clone(), r.description.trim());
+                e.reason.set(lang.clone(), r.reason.trim());
+                e
+            })
             .collect();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        let changes = rv::set_deleted_pages(&p.session.doc, &rows);
         p.session
             .commit_system(&label, changes)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The deletion markers among the selected elements (PDAT-049).
+    pub fn selected_deletion_markers(&self) -> Vec<ObjectId> {
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Vec::new();
+        };
+        self.element_selection
+            .ids
+            .iter()
+            .copied()
+            .filter(|id| doc.get(*id).is_some_and(|o| o.class == rv::DELETION_CLASS))
+            .collect()
+    }
+
+    /// Deletes the selected deletion markers for good (PDAT-049): an ordinary deletion puts
+    /// them back.
+    pub fn delete_permanently(&mut self) -> Result<(), String> {
+        if !self.can_edit() {
+            return Err("the project is write-protected or open read-only".into());
+        }
+        let markers = self.selected_deletion_markers();
+        let label = self.i18n.tr("Delete permanently").to_string();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        p.session
+            .commit_untracked(&label, markers.into_iter().map(Change::Remove).collect())
+            .map_err(|e| e.to_string())
+    }
+
+    /// What the session's commit stage needs of the settings to track changes (ADR-0259).
+    pub fn revision_tracking(&self) -> rv::Tracking {
+        let section = if self.section_scope().is_some() {
+            self.my_sections()
+                .into_iter()
+                .map(|s| s.scheme)
+                .collect::<Vec<_>>()
+                .join("; ")
+        } else {
+            String::new()
+        };
+        rv::Tracking {
+            settings: self.settings.clone(),
+            display: self.display_format(),
+            section,
+        }
+    }
+
+    /// Asks the user to describe what the edits since the last question changed (PDAT-052),
+    /// once no other dialog is open.
+    pub fn ask_unexplained(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let Some(p) = self.project.as_mut() else {
+            return;
+        };
+        let mut asked = std::mem::take(&mut p.session.unexplained);
+        // What an undo has taken back needs no description.
+        let doc = &p.session.doc;
+        asked.pages.retain(|id| {
+            doc.get(*id)
+                .is_some_and(|o| o.get(rv::DRAFT_KEY) == Some(&Value::Bool(true)))
+        });
+        asked
+            .marked
+            .retain(|id| doc.get(*id).and_then(rv::marker).is_some());
+        if asked.is_empty() {
+            return;
+        }
+        // The automatic text is suggested where the marked objects agree on it.
+        let mut texts = asked
+            .marked
+            .iter()
+            .filter_map(|id| doc.get(*id))
+            .map(|o| o.text(rv::MARKER_TEXT_KEY));
+        let first = texts.next().unwrap_or("").to_string();
+        let text = if texts.all(|t| t == first) {
+            first
+        } else {
+            String::new()
+        };
+        self.dialog = Some(Dialog::DescribeChange(DescribeDialog {
+            asked,
+            text,
+            ..Default::default()
+        }));
+    }
+
+    /// Writes the description, reason and marker text of `d` as part of the edit it asks
+    /// about: one undo takes both back.
+    pub fn describe_change(&mut self, d: &DescribeDialog) -> Result<(), String> {
+        if !self.can_edit() {
+            return Err("the project is write-protected or open read-only".into());
+        }
+        let description = self.source_text(&d.description);
+        let reason = self.source_text(&d.reason);
+        let mut changes = Vec::new();
+        for page in &d.asked.pages {
+            for (key, v) in [
+                (rv::DRAFT_DESCRIPTION_KEY, &description),
+                (rv::DRAFT_REASON_KEY, &reason),
+            ] {
+                if !v.is_empty() {
+                    changes.push(Change::set(*page, key, Value::MlText(v.clone())));
+                }
+            }
+        }
+        let text = d.text.trim();
+        if !text.is_empty() {
+            changes.extend(
+                d.asked
+                    .marked
+                    .iter()
+                    .map(|id| Change::set(*id, rv::MARKER_TEXT_KEY, Value::Text(text.into()))),
+            );
+        }
+        let label = self.i18n.tr("Describe the change").to_string();
+        let p = self.project.as_mut().ok_or("no project is open")?;
+        p.session
+            .amend_last(&label, changes)
             .map_err(|e| e.to_string())
     }
 
@@ -643,6 +809,60 @@ pub fn delete_markers_ui(
     }
 }
 
+/// Describe the change (PDAT-052); returns true when it closes. Cancelling leaves the
+/// change undescribed.
+pub fn describe_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut DescribeDialog,
+) -> bool {
+    let names: Vec<String> = state
+        .session()
+        .map(|s| {
+            d.asked
+                .pages
+                .iter()
+                .filter_map(|id| s.doc.get(*id))
+                .map(|p| seized_core::page::PageRef(p).full_name(&state.page_structure))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !names.is_empty() {
+        ui.label(format!("{} {}", i.tr("Changed pages:"), names.join(", ")));
+    }
+    egui::Grid::new("describe_change")
+        .num_columns(2)
+        .show(ui, |ui| {
+            if !d.asked.pages.is_empty() {
+                let l = ui.label(i.tr("Description"));
+                ui.text_edit_singleline(&mut d.description)
+                    .labelled_by(l.id);
+                ui.end_row();
+                let l = ui.label(i.tr("Reason for change"));
+                ui.text_edit_singleline(&mut d.reason).labelled_by(l.id);
+                ui.end_row();
+            }
+            if !d.asked.marked.is_empty() {
+                let l = ui.label(i.tr("Revision marker text"));
+                ui.text_edit_singleline(&mut d.text).labelled_by(l.id);
+                ui.end_row();
+            }
+        });
+    crate::backstage::show_error(ui, &d.error);
+    match crate::app::ok_cancel(ui, i, "OK") {
+        Some(true) => match state.describe_change(d) {
+            Ok(()) => true,
+            Err(e) => {
+                d.error = Some(e);
+                false
+            }
+        },
+        Some(false) => true,
+        None => false,
+    }
+}
+
 /// The deleted pages list (PDAT-049); returns true when it closes.
 pub fn deleted_pages_ui(
     state: &mut AppState,
@@ -660,24 +880,27 @@ pub fn deleted_pages_ui(
             .show(ui, |ui| {
                 for h in [
                     "Page",
-                    "Revision",
-                    "User",
-                    "Date",
+                    "Working section",
                     "Revision index",
                     "Description",
                     "Reason for change",
+                    "Revision",
+                    "User",
+                    "Date",
                 ] {
                     ui.strong(i.tr(h));
                 }
                 ui.end_row();
                 for r in &mut d.rows {
-                    ui.label(&r.page);
-                    ui.label(&r.revision);
-                    ui.label(&r.user);
-                    ui.label(seized_core::value::Value::DateTime(r.date).display(&fmt));
-                    ui.text_edit_singleline(&mut r.index);
+                    let e = &mut r.entry;
+                    ui.label(&e.page);
+                    ui.label(&e.section);
+                    ui.text_edit_singleline(&mut e.index);
                     ui.text_edit_singleline(&mut r.description);
                     ui.text_edit_singleline(&mut r.reason);
+                    ui.label(&e.revision);
+                    ui.label(&e.user);
+                    ui.label(Value::DateTime(e.date).display(&fmt));
                     ui.end_row();
                 }
             });
@@ -944,12 +1167,16 @@ mod tests {
                 .of_class(rv::DELETION_CLASS)
                 .next()
                 .expect("a deletion marker");
-            assert!(
-                dt.ends_with(m.text(rv::DELETED_NAME_KEY)),
-                "{dt} / {}",
-                m.text(rv::DELETED_NAME_KEY)
+            let name = m
+                .props
+                .get(rv::DELETED_NAME_KEY, 1)
+                .and_then(Value::as_text)
+                .unwrap();
+            assert!(dt.ends_with(name), "{dt} / {}", name);
+            assert_eq!(
+                m.props.get(rv::DELETED_BY_KEY, 1),
+                Some(&Value::Text(s.editor()))
             );
-            assert_eq!(m.text(rv::DELETED_BY_KEY), s.editor());
             m.id
         };
         let drawn = |s: &AppState, id: ObjectId| {

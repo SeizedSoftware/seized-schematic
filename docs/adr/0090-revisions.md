@@ -1,7 +1,7 @@
 # ADR-0090: Revisions
 
 **Status:** accepted (2026-11-17) · **Spec:** PDAT-035…039, PDAT-051, PDAT-052, PDAT-054, PDAT-055 (reference
-projects and the property comparison engine: PDAT-040…050, T6.14) · **Builds on:** ADR-0001 (sessions), ADR-0089
+projects and the property comparison engine: PDAT-040…050, T6.14) · **Amended by:** ADR-0259 (what tracking marks and asks) · **Builds on:** ADR-0001 (sessions), ADR-0089
 (defined working sections come with T6.37)
 
 ## Context

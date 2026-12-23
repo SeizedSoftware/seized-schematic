@@ -1,7 +1,7 @@
 # ADR-0097: External editing
 
 **Status:** accepted (2026-11-18) · **Spec:** PRJ-058…065, AUTO-046, API-033, PART-036 *(rest)*, PART-005 *(rest)*
-(T6.36) · **Builds on:** ADR-0005 (schemes), ADR-0083 (spreadsheet templates), ADR-0092 (actions)
+(T6.36) · **Amended by:** ADR-0261 (all object types, languages, sub-objects, the import range) · **Builds on:** ADR-0005 (schemes), ADR-0083 (spreadsheet templates), ADR-0092 (actions)
 
 ## Context
 

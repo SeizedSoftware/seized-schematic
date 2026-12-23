@@ -1,7 +1,7 @@
 # ADR-0098: Working sections and subprojects
 
 **Status:** accepted (2026-11-18) · **Spec:** PRJ-076…081, PDAT-040, DEV-062 *(rest)*, EDT-011 *(rest)*, AUTO-023
-*(rest)*, API-049 *(rest)* (T6.37) · **Builds on:** ADR-0034 (change protection), ADR-0090 (revisions),
+*(rest)*, API-049 *(rest)* (T6.37) · **Amended by:** ADR-0260 (what a section takes in, whole-project commands, storing back) · **Builds on:** ADR-0034 (change protection), ADR-0090 (revisions),
 ADR-0095 (multi-user)
 
 ## Context

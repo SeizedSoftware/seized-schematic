@@ -131,6 +131,8 @@ Wählen Sie die Seiten und dann {cmd:page.delete}. Das Programm fragt vorher. R�
 |---|---|
 | **Ausgabesprachen** | ein PDF mit allen Sprachen oder eine nach der anderen |
 | **Archivierungsformat PDF/A-1b** | für die Langzeitarchivierung |
+| **Schreibgeschützt** | lässt sich lesen und drucken, nicht ändern; nicht zusammen mit PDF/A |
+| **Für schnelle Webanzeige optimieren** | ein Browser zeigt die erste Seite, während der Rest noch lädt |
 | **Eine Datei je Seite, nach der Seite benannt** | einzelne Dateien statt einer |
 | **Lesezeichen** | nach [Strukturkennzeichen](glossary.md#structure-identifier) oder nach Seitenart |
 | **Extern verknüpfte Dokumente ins Ausgabeverzeichnis kopieren** | Verweise funktionieren auch beim Empfänger |
@@ -163,14 +165,14 @@ Wählen Sie die Seiten und dann {cmd:page.delete}. Das Programm fragt vorher. R�
 ### Mit Kommentaren prüfen
 
 1. {cmd:insert.comment_text}, {cmd:insert.comment_rectangle} und {cmd:insert.comment_polygon} setzen einen Kommentar auf die Seite. Geben Sie den Text im Dialog ein.
-2. {cmd:tools.comments_navigator} listet alle Kommentare mit Autor, Datum und Status auf. Ein Doppelklick führt zur Stelle.
+2. {cmd:tools.comments_navigator} listet alle Kommentare mit Autor, Datum und Status auf. Ein Doppelklick führt zur Stelle. Der **Filter** über der Liste schränkt sie ein, etwa auf offene Kommentare.
 3. Antworten Sie in den Eigenschaften des Kommentars. Das Register **Historie** zeigt jede Änderung.
 
 Für eine Prüfung durch jemanden ohne das Programm:
 
 1. Geben Sie das Projekt als PDF aus und verschicken Sie es.
 2. Der Prüfer ergänzt Kommentare in einem PDF-Programm.
-3. {cmd:tools.comments_import} liest die Datei ein. Jeder Kommentar erscheint an seiner Stelle auf der Seite.
+3. {cmd:tools.comments_import} liest die Datei ein. Jeder Kommentar erscheint an seiner Stelle auf der Seite. Eine PDF aus einem anderen Programm sagt nicht, welche Projektseiten sie zeigt: Der Dialog lässt Sie die Seiten dann zuordnen.
 
 ## Referenz
 

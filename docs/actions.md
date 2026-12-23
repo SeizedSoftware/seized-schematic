@@ -109,7 +109,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -135,7 +135,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -164,7 +164,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -178,7 +178,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `COMPLETEPROJECT` | 1 exports the whole parts database, 0 the parts marked in parts management | yes | 1 | 0, 1 |
 | `CONFIGSCHEME` | The external editing scheme of parts; Parts without | yes | Parts |  |
-| `LANGUAGE` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `LANGUAGE` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `DESTINATION` | The file | no |  |  |
 
 ## `ExportRibbon`
@@ -238,7 +238,7 @@ Channels: menus, command line, scripts.
 | `ProjectName` | The project, as edit finds it; the current one without | yes |  |  |
 | `CompleteProject` | 1 exports every object of the type, 0 the selected ones | yes | 0 | 0, 1 |
 | `ConfigScheme` | The external editing scheme; the type's shipped one without | yes |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `Destination` | The file; the scheme's target without | yes |  |  |
 | `ExecutionMode` | 0 exports, 1 also opens the file | yes | 0 | 0, 1 |
 
@@ -252,7 +252,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `ProjectLink` | The project; the current one without | yes |  |  |
 | `DataConfigurationFile` | The externally edited file | no |  |  |
-| `Language` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `Language` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `ProgressTitle` | Accepted: no progress window is shown | yes |  |  |
 
 ## `FormatComponentTexts`
@@ -451,7 +451,7 @@ Channels: menus, command line, scripts.
 | `DATACONFIGURATIONFILE` | The externally edited parts file | no |  |  |
 | `IMPORTMODE` | 0 adds new parts only, 1 updates existing ones only, 2 both | yes | 1 | 0, 1, 2 |
 | `IDENTIFYBYNAMEINSTEADOFID` | 1 identifies parts by part number and variant | yes | 0 | 0, 1 |
-| `LANGUAGE` | The language of multilingual texts; the project's source language without | yes |  |  |
+| `LANGUAGE` | The language of multilingual texts; the project's source language without, every project language with * | yes |  |  |
 | `SHOWIMPORTMESSAGES` | Accepted: the summary goes to the system messages | yes |  |  |
 | `PROGRESSTITLE` | Accepted: no progress window is shown | yes |  |  |
 
@@ -2174,6 +2174,12 @@ Channels: menus, command line, scripts.
 ## `data.revision_delete_markers`
 
 Delete revision markers…: Delete revision markers or revision data of the selected pages or the project
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `data.revision_delete_permanently`
+
+Delete permanently: Delete the selected deletion markers with what they store; Delete puts them back
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -4855,6 +4861,12 @@ Project management…: Manage the projects in the project folders
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `project.management_database`
+
+Project management database…: Choose or create the file or SQL Server database project management keeps its lists in
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `project.new`
 
 New project…: Create a new project; without a name the New project page opens
@@ -5158,6 +5170,7 @@ Channels: menus, command line, scripts.
 | `SCHEME` | FILEOFF: the working section's page filter scheme | yes |  |  |
 | `DESTINATIONPATH` | FILEOFF: the folder; the project's without | yes |  |  |
 | `EXPANDONLY` | FILEOFF: 1 lets the subproject only be extended | yes | 0 | 0, 1 |
+| `STOREANYWAY` | STORE: 1 stores although the section was changed in the original or the subproject holds more than it | yes | 0 | 0, 1 |
 
 ## `synchronize`
 

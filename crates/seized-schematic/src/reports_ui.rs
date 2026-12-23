@@ -492,11 +492,19 @@ impl AppState {
                 .collect();
             (old, templates)
         };
+        // PRJ-076: a report starting outside the user's working section stays as it is.
+        let (old, kept): (Vec<_>, Vec<_>) =
+            old.into_iter().partition(|b| self.report_in_section(*b));
+        let kept: Vec<String> = kept
+            .iter()
+            .filter_map(|b| self.session()?.doc.get(*b))
+            .map(|b| b.text(report_template::TEMPLATE_KEY).to_string())
+            .collect();
         for b in old {
             self.delete_report(b)?;
         }
         let mut made = Vec::new();
-        for t in &templates {
+        for t in templates.iter().filter(|t| !kept.contains(&t.name)) {
             made.extend(self.generate_report(&NewReport::of_template(t))?);
         }
         Ok(made)
@@ -525,6 +533,8 @@ impl AppState {
                             .iter()
                             .any(|a| a.name == t && a.report_type == b.text(report::TYPE_KEY))
                 })
+                // PRJ-076: a report block starting in the user's working section.
+                .filter(|b| self.report_in_section(b.id))
                 .map(|b| (b.text(report::TYPE_KEY).to_string(), b.id))
                 .collect();
             (report_template::active_types(doc, &order, &fmt), others)
@@ -670,10 +680,35 @@ impl AppState {
         Ok(templates.len())
     }
 
+    /// Whether report `block` belongs to the user's working section (PRJ-076): its first
+    /// page does. A block is updated as a whole or not at all.
+    fn report_in_section(&self, block: ObjectId) -> bool {
+        if self.section_cache.is_none() {
+            return true;
+        }
+        let Some(s) = self.session() else {
+            return true;
+        };
+        let pages: Vec<ObjectId> = match s.doc.get(block).and_then(report::embedded_page) {
+            Some(page) => vec![page],
+            None => report::pages_of(&s.doc, block)
+                .iter()
+                .map(|p| p.id)
+                .collect(),
+        };
+        self.pages_in_order()
+            .into_iter()
+            .find(|p| pages.contains(p))
+            .is_none_or(|p| self.in_section(p))
+    }
+
     /// Updates report block `block` (RPT-022) with the current data.
     pub fn update_report(&mut self, block: ObjectId) -> Result<(), String> {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
+        }
+        if !self.report_in_section(block) {
+            return Err("The report starts outside your working section".into());
         }
         let report_type = self
             .session()

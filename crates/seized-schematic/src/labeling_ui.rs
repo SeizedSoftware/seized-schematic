@@ -292,6 +292,7 @@ impl AppState {
                             header,
                             labels,
                             footer,
+                            ..seized_io::workbook_template::PageValues::default()
                         }
                     })
                     .collect();
