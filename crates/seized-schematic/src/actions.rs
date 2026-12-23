@@ -3119,7 +3119,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, a| s.undo(steps(a)?).map_err(fail),
     );
     r.enabled_when("edit.undo", |s| {
-        s.can_edit() && s.session().is_some_and(|x| x.history.can_undo())
+        s.undo_session().is_some_and(|x| x.history.can_undo())
     });
     r.register(
         def(
@@ -3132,7 +3132,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, a| s.redo(steps(a)?).map_err(fail),
     );
     r.enabled_when("edit.redo", |s| {
-        s.can_edit() && s.session().is_some_and(|x| x.history.can_redo())
+        s.undo_session().is_some_and(|x| x.history.can_redo())
     });
     r.register(
         def(

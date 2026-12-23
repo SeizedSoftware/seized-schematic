@@ -2169,7 +2169,7 @@ impl SeizedSchematicApp {
             .open(&mut open)
             .default_width(280.0)
             .show(ctx, |ui| {
-                let Some(sess) = self.state.session() else {
+                let Some(sess) = self.state.undo_session() else {
                     ui.weak(i.tr("No project open"));
                     return;
                 };
@@ -2950,6 +2950,7 @@ mod ui_tests {
 
     mod export3d;
     mod harness_library;
+    mod harness_window2d;
     mod harness_window3d;
     mod import3d;
     mod large_project;

@@ -63,7 +63,7 @@ pub(super) fn option(h: &mut Checked, label: &str, value: f64) {
     h.run_steps(2);
 }
 
-fn button(h: &mut Checked, at: egui::Pos2, pressed: bool, modifiers: egui::Modifiers) {
+pub(super) fn button(h: &mut Checked, at: egui::Pos2, pressed: bool, modifiers: egui::Modifiers) {
     h.input_mut().events.push(egui::Event::PointerButton {
         pos: at,
         button: egui::PointerButton::Primary,

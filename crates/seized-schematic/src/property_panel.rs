@@ -993,8 +993,9 @@ pub fn property_grid(
                             state.dialog =
                                 Some(crate::state::Dialog::Color(crate::color_ui::ColorDialog {
                                     target: crate::color_ui::ColorTarget::Objects {
+                                        src,
                                         objs: objs.to_vec(),
-                                        key: def.key.clone(),
+                                        def: def.clone(),
                                     },
                                     chosen: index,
                                     expanded: false,
@@ -1358,7 +1359,7 @@ pub fn apply_edit(
 }
 
 /// Gives property `def` of `objs` value `v` in the document they are from.
-fn store_property(
+pub fn store_property(
     state: &mut AppState,
     src: GridDoc,
     objs: &[ObjectId],

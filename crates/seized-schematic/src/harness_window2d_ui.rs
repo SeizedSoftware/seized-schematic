@@ -1480,6 +1480,7 @@ fn derivation_panel(
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use crate::harness_table_ui::TableDialog;
     use seized_core::harness_library::ItemType;
     use seized_core::harness_part as hp;
 
@@ -1498,19 +1499,18 @@ mod tests {
         // T10.23 AC: a second 2D window is added.
         s.add_window2d(part).unwrap();
         assert_eq!(w2::windows(s.library_doc().unwrap(), part).len(), 2);
-        // A rectangle by two clicks.
-        s.harness_w2d.as_mut().unwrap().tool = Tool::Rectangle {
-            first: None,
-            from_center: false,
-        };
-        s.click_window2d(pt(0.0, 0.0), None, false).unwrap();
-        s.click_window2d(pt(10.0, 5.0), None, false).unwrap();
+        // A rectangle by its corner, width and height.
+        s.harness_w2d.as_mut().unwrap().command = Command::Pick(Pick::Rectangle, Vec::new());
+        s.click_window2d(pt(0.0, 0.0), false).unwrap();
+        s.click_window2d(pt(10.0, 0.0), false).unwrap();
+        s.click_window2d(pt(10.0, 5.0), false).unwrap();
         let (window, _) = s.window2d().unwrap();
         let rect = graphics::elements(s.library_doc().unwrap(), window)[0].id;
         // T10.23 AC: an arc through three points spans the first two.
-        s.harness_w2d.as_mut().unwrap().tool = Tool::Curve(Curve::Arc3 { points: Vec::new() });
+        s.harness_w2d.as_mut().unwrap().command =
+            Command::Editor(Tool::Curve(Curve::Arc3 { points: Vec::new() }));
         for p in [pt(20.0, 0.0), pt(30.0, 0.0), pt(25.0, 4.0)] {
-            s.click_window2d(p, None, false).unwrap();
+            s.click_window2d(p, false).unwrap();
         }
         let doc = s.library_doc().unwrap();
         let arc = graphics::elements(doc, window)
@@ -1526,8 +1526,7 @@ mod tests {
             assert!(ends.iter().any(|e| (*e - want).length() < 1e-6), "{ends:?}");
         }
         // Select the rectangle, scale it 2 by the properties: it doubles.
-        s.harness_w2d.as_mut().unwrap().tool = Tool::Idle;
-        s.click_window2d(pt(5.0, 0.0), Some(rect), false).unwrap();
+        s.click_window2d(pt(5.0, 0.0), false).unwrap();
         let cs = w2::set_rotation_and_scale(s.library_doc().unwrap(), rect, 0.0, 2.0).unwrap();
         s.library_commit("scale", cs).unwrap();
         let b = graphics::shape_of(s.library_doc().unwrap().get(rect).unwrap())
@@ -1535,11 +1534,11 @@ mod tests {
             .bounds();
         assert!((b.width() - 20.0).abs() < 1e-9);
         // An ellipse by its axes and a grid; the stack and the flip work on the selection.
-        s.harness_w2d.as_mut().unwrap().extra = Extra::Grid(Vec::new());
+        s.harness_w2d.as_mut().unwrap().command = Command::Pick(Pick::Grid, Vec::new());
         for p in [pt(0.0, 20.0), pt(30.0, 20.0), pt(0.0, 40.0)] {
-            s.click_window2d(p, None, false).unwrap();
+            s.click_window2d(p, false).unwrap();
         }
-        s.harness_w2d.as_mut().unwrap().extra = Extra::None;
+        s.select_window2d([rect]);
         s.restack_window2d(Restack::Front).unwrap();
         s.flip_window2d(false).unwrap();
         let n = graphics::elements(s.library_doc().unwrap(), window).len();
@@ -1569,21 +1568,21 @@ mod tests {
         let csv = tmp.path().join("pins.csv");
         std::fs::write(&csv, "No;Name;Color\n1;A;red\n2;B;blue\n3;C;green\n").unwrap();
         let w = s.harness_w2d.as_mut().unwrap();
-        w.table = TableDraft {
+        let mut d = TableDialog {
             file: csv.display().to_string(),
             separator: ";".into(),
             columns: "2-3".into(),
             rows: "1-3".into(),
-            ..TableDraft::default()
+            ..TableDialog::default()
         };
-        w.table.table.header = true;
-        w.table.table.note = Some("Colours per DIN".into());
-        w.table.import().unwrap();
-        assert_eq!(w.table.table.cells.len(), 3);
-        w.extra = Extra::Table(Vec::new());
-        s.click_window2d(pt(0.0, 40.0), None, false).unwrap();
-        s.click_window2d(pt(40.0, 10.0), None, false).unwrap();
-        let g = *s.harness_w2d.as_ref().unwrap().selection.first().unwrap();
+        d.table.header = true;
+        d.table.note = Some("Colours per DIN".into());
+        d.import().unwrap();
+        assert_eq!(d.table.cells.len(), 3);
+        w.start(Command::Pick(Pick::Table(Box::new(d.table)), Vec::new()));
+        s.click_window2d(pt(0.0, 40.0), false).unwrap();
+        s.click_window2d(pt(40.0, 10.0), false).unwrap();
+        let g = s.harness_w2d.as_ref().unwrap().objects()[0];
         let doc = s.library_doc().unwrap();
         let t = seized_core::harness_table::of(doc, g).unwrap();
         assert!(t.header && t.note.is_some());
@@ -1628,7 +1627,7 @@ mod tests {
         s.export_window2d(&file).unwrap();
         // T10.24 AC: re-imported into a new window, the entity count is the same.
         s.add_window2d(part).unwrap();
-        assert_eq!(s.import_window2d(&file).unwrap(), 4);
+        assert_eq!(s.import_window2d(&file, None).unwrap(), 4);
         let (window, _) = s.window2d().unwrap();
         assert_eq!(
             graphics::elements(s.library_doc().unwrap(), window).len(),
@@ -1649,19 +1648,14 @@ mod tests {
         };
         let part = s.create_harness_item(ItemType::Part, &data).unwrap();
         s.open_part_window2d(part).unwrap();
-        let ids = s
-            .draw_window2d(vec![
-                Shape::Line {
-                    a: pt(0.0, 0.0),
-                    b: pt(5.0, 0.0),
-                },
-                Shape::Line {
-                    a: pt(0.0, 5.0),
-                    b: pt(5.0, 5.0),
-                },
-            ])
-            .unwrap();
-        s.harness_w2d.as_mut().unwrap().selection = ids.iter().copied().collect();
+        let ids = [0.0, 5.0].map(|y| {
+            let line = Shape::Line {
+                a: pt(0.0, y),
+                b: pt(5.0, y),
+            };
+            s.draw_window2d(vec![line]).unwrap()[0]
+        });
+        s.select_window2d(ids);
         let g = s.merge_window2d().unwrap();
         // HPRT-047: a merged group's lines take no edits and it is not ungrouped.
         assert!(
@@ -1713,11 +1707,11 @@ mod tests {
         let part = s.create_harness_item(ItemType::Connector, &data).unwrap();
         s.open_part_window2d(part).unwrap();
         s.harness_w2d.as_mut().unwrap().text = "Note".into();
-        s.harness_w2d.as_mut().unwrap().extra = Extra::Annotation(Vec::new());
-        s.click_window2d(pt(0.0, 0.0), None, false).unwrap();
-        s.click_window2d(pt(20.0, 10.0), None, false).unwrap();
-        s.harness_w2d.as_mut().unwrap().extra = Extra::Text;
-        s.click_window2d(pt(5.0, 30.0), None, false).unwrap();
+        s.harness_w2d.as_mut().unwrap().command = Command::Pick(Pick::Annotation, Vec::new());
+        s.click_window2d(pt(0.0, 0.0), false).unwrap();
+        s.click_window2d(pt(20.0, 10.0), false).unwrap();
+        s.harness_w2d.as_mut().unwrap().command = Command::Pick(Pick::Text, Vec::new());
+        s.click_window2d(pt(5.0, 30.0), false).unwrap();
         let (window, _) = s.window2d().unwrap();
         let doc = s.library_doc().unwrap();
         let texts: Vec<_> = graphics::elements(doc, window)

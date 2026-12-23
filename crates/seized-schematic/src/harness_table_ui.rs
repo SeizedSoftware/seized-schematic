@@ -24,7 +24,7 @@ pub struct TableDialog {
     /// Column and row ranges as typed, e.g. "5-10"; empty takes all.
     pub columns: String,
     pub rows: String,
-    message: Option<String>,
+    pub message: Option<String>,
 }
 
 impl Default for TableDialog {
