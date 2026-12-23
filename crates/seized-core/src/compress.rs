@@ -442,6 +442,8 @@ pub struct Context<'a> {
     pub pages: &'a crate::page::PageStructure,
     /// The texts of the project's settings: the forms and plot frames they name are used.
     pub settings: &'a [String],
+    /// How the data types of PLC connection points are found (PRJ-046).
+    pub determination: &'a crate::plc_exchange::Determination,
     /// Whether the run may touch an object (PRJ-040): a filter or a working section leaves
     /// the others alone.
     pub scope: &'a dyn Fn(&Document, &Object) -> bool,
@@ -786,6 +788,7 @@ mod tests {
             translation_languages: &[],
             pages: &crate::page::PageStructure::default(),
             settings: &[],
+            determination: &Default::default(),
             scope: &|_, _| true,
         };
         let ticked: BTreeSet<String> = ["general.layers", "comments.all"]

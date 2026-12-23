@@ -31,6 +31,8 @@ pub struct PlcImportDialog {
     pub language: String,
     pub check_parts: bool,
     pub message: Option<Result<String, String>>,
+    /// The Generate PLC schematic dialog opens for the imported devices (PLC-043).
+    pub generate: bool,
     /// The part check's list of missing identifications, one per line, to copy.
     pub missing: String,
 }
@@ -42,6 +44,8 @@ pub struct ImportReport {
     pub updated: usize,
     pub marked: usize,
     pub messages: Vec<String>,
+    /// The cards of the devices the file has, created or updated.
+    pub devices: Vec<seized_core::object::ObjectId>,
     /// With the part check on: identifications without a part. Nothing was imported then.
     pub missing: Vec<String>,
 }
@@ -86,7 +90,12 @@ impl AppState {
                 ..ImportReport::default()
             });
         }
-        let plan = im::plan(doc, p.root, &project, &model, &parts, matching, &c);
+        let options = im::Options {
+            matching,
+            assign_identifier: self.settings.bool(im::ASSIGN_IDENTIFIER_SETTING),
+            found: ex::Determination::from_settings(&self.settings),
+        };
+        let plan = im::plan(doc, p.root, &project, &model, &parts, &options, &c);
         let wanted: Vec<(String, String)> = plan
             .parts
             .iter()
@@ -113,7 +122,12 @@ impl AppState {
             created: plan.created,
             updated: plan.updated,
             marked: plan.marked,
-            messages: plan.messages,
+            messages: plan
+                .messages
+                .iter()
+                .map(|m| m.render(|t| self.i18n.tr(t)))
+                .collect(),
+            devices: plan.devices,
             missing: Vec::new(),
         })
     }
@@ -151,6 +165,7 @@ impl AppState {
             ));
         }
         let c = self.completion();
+        let found = ex::Determination::from_settings(&self.settings);
         let doc = &self.session().ok_or("no project is open")?.doc;
         if !ex::configuration_projects(doc, &c)
             .iter()
@@ -161,7 +176,7 @@ impl AppState {
             ));
         }
         // PLC-040: errors in this configuration project block the export.
-        let errors: Vec<String> = ex::issues(doc, &c)
+        let errors: Vec<String> = ex::issues(doc, &c, &found)
             .into_iter()
             .filter(|i| {
                 doc.get(i.object)
@@ -185,7 +200,7 @@ impl AppState {
                 self.i18n.tr("PLC check errors block the export")
             ));
         }
-        let model = ex::Model::build(doc, project, &c);
+        let model = ex::Model::build(doc, project, &c, &found);
         let changes = ex::prepare(&model, doc, || uuid::Uuid::new_v4().to_string());
         if !changes.is_empty() {
             let label = self.i18n.tr("Export PLC data").to_string();
@@ -197,14 +212,16 @@ impl AppState {
                 .map_err(|e| e.to_string())?;
         }
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let model = ex::Model::build(doc, project, &c);
+        let model = ex::Model::build(doc, project, &c, &found);
         let names = ex::module_names(&model, doc);
         let write = |file: &Path, stations: &[&str]| -> Result<PathBuf, String> {
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
-            let text =
-                seized_io::plc_aml::write(&model, &names, version, options, language, stations);
+            let now = crate::harness_project_ui::now();
+            let text = seized_io::plc_aml::write(
+                &model, &names, version, options, language, stations, now,
+            );
             std::fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))?;
             Ok(file.to_path_buf())
         };
@@ -374,6 +391,8 @@ pub fn import_window(state: &mut AppState, ctx: &egui::Context) {
                 ui.end_row();
             });
             ui.checkbox(&mut d.check_parts, i.tr("Check parts before import"));
+            ui.checkbox(&mut d.generate, i.tr("Start \"Generate PLC schematic\""))
+                .on_hover_text(i.tr("Opens the dialog for the imported devices"));
             if ui.button(i.tr("Import")).clicked() {
                 run = true;
             }
@@ -395,6 +414,7 @@ pub fn import_window(state: &mut AppState, ctx: &egui::Context) {
         let path = PathBuf::from(state.project_path_vars().expand_reference(&d.file));
         let (project, language) = (d.project.clone(), d.language.clone());
         d.missing.clear();
+        let mut devices = Vec::new();
         d.message = Some(
             state
                 .import_plc(
@@ -426,9 +446,14 @@ pub fn import_window(state: &mut AppState, ctx: &egui::Context) {
                         m.push('\n');
                         m.push_str(&x);
                     }
+                    devices = r.devices;
                     m
                 }),
         );
+        if d.generate && !devices.is_empty() {
+            let g = state.plc_generation_dialog(devices);
+            state.dialog = Some(crate::state::Dialog::GeneratePlc(g));
+        }
     }
     if open {
         state.plc_import_dialog = Some(d);
@@ -448,6 +473,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
                 project: String::new(),
                 language: s.plc_export_language(),
                 check_parts: false,
+                generate: false,
                 message: None,
                 missing: String::new(),
             });
