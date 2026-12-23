@@ -890,6 +890,8 @@ pub struct AppState {
     pub parts: Option<seized_store::parts_store::PartsDb>,
     /// The open parts database's format; only the current one is edited (NEWS-001).
     pub parts_format: seized_store::parts_store::Format,
+    /// The parts database of the other use, part selection or parts management (PART-003).
+    pub parts_aside: crate::parts_use::PartsAside,
     /// The parts editor waits for the answer to the upgrade question (NEWS-001).
     pub parts_upgrade_prompt: bool,
     /// The check after an abnormal end of the parts editor (NEWS-002).
@@ -1323,6 +1325,7 @@ impl AppState {
             window_locked: false,
             rights_dialog: None,
             parts_format: Default::default(),
+            parts_aside: Default::default(),
             parts_upgrade_prompt: false,
             parts_check: None,
             view3d: Default::default(),
@@ -1650,10 +1653,15 @@ impl AppState {
         {
             self.enter_project(def, context)?;
         }
+        // PART-003: parts management may have a database other than part selection's.
+        let managing = Self::is_parts_management_action(id).then(|| self.enter_parts_management());
         let result = match channel {
             Some(c) => actions.execute_via(c, self, id, context),
             None => actions.execute(self, id, context),
         };
+        if let Some(turn) = managing {
+            self.leave_parts_management(turn);
+        }
         drop(actions);
         // Scripts loaded or unloaded by the action change the registry now that it is free.
         self.apply_registry_changes();
@@ -2959,6 +2967,15 @@ impl AppState {
     /// Opens a project beside the open ones and makes it current. A project already open is
     /// closed first, so our own lock does not block reopening it in another mode.
     pub fn open_project_confirmed(&mut self, path: &Path, mode: OpenMode) -> Result<(), String> {
+        // NEWS-022: opening would upgrade an older project without a back-up.
+        if Self::project_needs_upgrade(path)? {
+            return Err(format!(
+                "{}: {}",
+                path.display(),
+                self.i18n
+                    .tr("The project was made by an older version and has to be imported first")
+            ));
+        }
         self.close_path(path);
         // A completed or filed-off project opens read-only (PDAT-051, PRJ-048).
         let p = match project_file::open(path, mode, self.env.as_ref()) {

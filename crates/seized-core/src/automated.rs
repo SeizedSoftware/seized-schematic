@@ -6,11 +6,18 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::scheme::SchemeSet;
+use crate::scheme::{Scheme, SchemeOrigin, SchemeSet};
 use crate::value::Value;
 
 /// The scheme group of automated processing schemes.
 pub const GROUP: &str = "automation.schemes";
+
+/// The entry bringing a project of an older version to this one (NEWS-022). A run over the
+/// projects of project management does it before it opens the project.
+pub const IMPORT_ENTRY: &str = "project.import";
+
+/// The shipped scheme that only does this (NEWS-022).
+pub const IMPORT_SCHEME: &str = "Project import";
 
 /// The scheme value holding the steps, as JSON text.
 pub const STEPS_KEY: &str = "steps";
@@ -237,6 +244,14 @@ pub const CATALOGUE: &[Entry] = &[
         offered: &["FILENAME"],
     },
     Entry {
+        key: IMPORT_ENTRY,
+        label: "Import project",
+        action: "UpgradeProjects",
+        fixed: &[],
+        scope: None,
+        offered: &["UpdateConnections", "UpgradeWriteProtectedProjects"],
+    },
+    Entry {
         key: "project.compress",
         label: "Compress project",
         action: "compress",
@@ -355,9 +370,20 @@ pub fn values(steps: &[Step]) -> BTreeMap<String, Value> {
     BTreeMap::from([(STEPS_KEY.to_string(), Value::Text(json))])
 }
 
-/// The shipped set: `Default` has no steps.
+/// The shipped set: `Default` has no steps, [`IMPORT_SCHEME`] imports older projects.
 pub fn default_schemes() -> SchemeSet {
-    SchemeSet::new(GROUP, values(&[]))
+    let mut set = SchemeSet::new(GROUP, values(&[]));
+    let import = Step {
+        entry: IMPORT_ENTRY.into(),
+        ..Step::default()
+    };
+    set.merge([Scheme {
+        name: IMPORT_SCHEME.into(),
+        description: String::new(),
+        origin: SchemeOrigin::Shipped,
+        values: values(&[import]),
+    }]);
+    set
 }
 
 /// The file name of scheme `name`'s script: characters file systems refuse replaced.

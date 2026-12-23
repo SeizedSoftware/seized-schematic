@@ -43,6 +43,8 @@ Der Dialog listet alle Auswertungen mit ihren Seiten auf. **Aktualisieren** und 
 
 Im Dialog **Auswertungen** legt **Ausgabe auf Seiten…** je Auswertungsart das Formular, die Seitennamen und die Einordnung in die Struktur der Betriebsmittel fest. Das Formular wird in das Projekt kopiert. **Auswertungseinstellungen…** enthält die Optionen für alle Auswertungen.
 
+**Auswertungsprojekt erzeugen…** schreibt die Auswertungen der Vorlagen in ein eigenes Projekt. **Auswertungsprojekt überschreiben…** schreibt sie in ein bestehendes, nachdem Sie es bestätigt haben: Der gesamte Inhalt dieses Projekts wird ersetzt.
+
 <a id="check"></a>
 ### Ein Projekt prüfen
 

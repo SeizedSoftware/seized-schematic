@@ -20,9 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ProjectDb;
 use crate::basic_project::{self, CopyScope, CreateOptions, PRIVATE_DIR};
-use crate::project_file::{
-    self, DATA_DIR_EXT, Environment, OpenProject, PROJECT_EXT, ProjectError, Result,
-};
+use crate::project_file::{self, Environment, OpenProject, ProjectError, Result};
 
 /// File extension of project backups.
 pub const BACKUP_EXT: &str = "sschbak";
@@ -258,7 +256,7 @@ pub fn read_info(path: &Path) -> Result<BackupInfo> {
         return Err(ProjectError::NotFound(path.into()));
     }
     let w = whole(path)?;
-    let db = ProjectDb::open(&w.path, true)?;
+    let db = ProjectDb::open_package(&w.path, true)?;
     let bytes = db
         .basic_file(&format!("{PRIVATE_DIR}{INFO_ENTRY}"))?
         .ok_or_else(|| {
@@ -301,22 +299,7 @@ pub fn restore(
     let info = read_info(backup)?;
     let w = whole(backup)?;
     let backup = w.path.as_path();
-    let path = dir.join(format!("{name}.{PROJECT_EXT}"));
-    let data = dir.join(format!("{name}.{DATA_DIR_EXT}"));
-    if path.exists() || data.exists() {
-        if !overwrite {
-            return Err(ProjectError::Exists(path));
-        }
-        if path.exists() {
-            // Checked before anything is touched; released before the folder moves (a
-            // folder with an open file in it cannot move on every platform).
-            drop(project_file::hold_closed(&path)?);
-            env.trash(&path)?;
-        }
-        if data.exists() {
-            env.trash(&data)?;
-        }
-    }
+    project_file::make_room(dir, name, overwrite, env)?;
     let mut source = basic_project::read_package(backup)?;
     source.keep_ids = name == info.project;
     basic_project::create_from(

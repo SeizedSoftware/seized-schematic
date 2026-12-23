@@ -83,6 +83,8 @@ pub struct ReportsDialog {
     pub template: Option<ObjectId>,
     /// Reports of templates that are gone, after project reports (RPT-032).
     pub orphans: Vec<ObjectId>,
+    /// The existing project a report project would overwrite, until confirmed (RPT-034).
+    pub overwrite: Option<std::path::PathBuf>,
     /// An embedded report reports only the devices of its page (RPT-023).
     pub current_page: bool,
     /// The dialog closes so the report can be placed on the page (RPT-017).
@@ -272,7 +274,13 @@ impl AppState {
                 self.settings.text(report::REPLACE_INDIVIDUAL_SETTING),
                 self.settings.text(report::REPLACE_CABLE_SETTING),
             ),
-            variable_values: self.settings.text(report::VARIABLE_VALUES_SETTING),
+            variable_values: seized_core::settings::translations(
+                &self.settings.text(report::VARIABLE_VALUES_SETTING),
+                &self.source_lang(),
+            )
+            .get(&self.lang, &self.source_lang())
+            .unwrap_or_default()
+            .to_string(),
         }
     }
 
@@ -593,11 +601,13 @@ impl AppState {
     /// data at `<dir>/<name>`, without pages, opened in its place; each of its templates
     /// reads the old project unless it names a source already (so a source may itself be a
     /// report project); then the project reports. The old project is only read while
-    /// reporting, so it stays free for others. Returns the blocks of removed templates.
+    /// reporting, so it stays free for others. A project already there goes to the trash with
+    /// `overwrite` and is refused otherwise. Returns the blocks of removed templates.
     pub fn generate_report_project(
         &mut self,
         dir: &std::path::Path,
         name: &str,
+        overwrite: bool,
     ) -> Result<Vec<ObjectId>, String> {
         use seized_store::basic_project::{self, CopyScope, CreateOptions};
         let source = self
@@ -606,6 +616,19 @@ impl AppState {
             .ok_or("no project is open")?
             .path
             .clone();
+        let target = dir.join(format!(
+            "{}.{}",
+            name.trim(),
+            seized_store::project_file::PROJECT_EXT
+        ));
+        if seized_store::documents::same_path(&target, &source) {
+            return Err("A report project cannot overwrite the project it reports".into());
+        }
+        if overwrite {
+            self.close_path(&target);
+        }
+        seized_store::project_file::make_room(dir, name.trim(), overwrite, self.env.as_ref())
+            .map_err(|e| e.to_string())?;
         let copy = basic_project::copy_project(
             &source,
             dir,
@@ -1843,7 +1866,7 @@ fn templates_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Repor
             .clicked()
             && let Some(dir) = state.picker.pick_folder(&state.projects_dir)
         {
-            // Named after the open project; an existing one is refused, not overwritten.
+            // Named after the open project.
             let name = format!(
                 "{}_reports",
                 state
@@ -1853,12 +1876,54 @@ fn templates_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Repor
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default()
             );
-            match state.generate_report_project(&dir, &name) {
-                Ok(orphans) => d.orphans = orphans,
-                Err(e) => result = Err(e),
+            let path = dir.join(format!(
+                "{name}.{}",
+                seized_store::project_file::PROJECT_EXT
+            ));
+            if path.exists() {
+                d.overwrite = Some(path);
+            } else {
+                match state.generate_report_project(&dir, &name, false) {
+                    Ok(orphans) => d.orphans = orphans,
+                    Err(e) => result = Err(e),
+                }
             }
         }
+        if ui
+            .add_enabled(
+                !all.is_empty(),
+                egui::Button::new(i.tr("Overwrite a report project…")),
+            )
+            .clicked()
+            && let Some(p) = state.picker.pick_project(&state.projects_dir)
+        {
+            d.overwrite = Some(p);
+        }
     });
+    if let Some(path) = d.overwrite.clone() {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "{} {}",
+                i.tr("This project exists. Everything in it is replaced by the reports:"),
+                path.display()
+            ),
+        );
+        ui.horizontal(|ui| {
+            if ui.button(i.tr("Overwrite")).clicked() {
+                d.overwrite = None;
+                let dir = path.parent().unwrap_or(std::path::Path::new(""));
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                match state.generate_report_project(dir, &name, true) {
+                    Ok(orphans) => d.orphans = orphans,
+                    Err(e) => result = Err(e),
+                }
+            }
+            if ui.button(i.tr("Keep it")).clicked() {
+                d.overwrite = None;
+            }
+        });
+    }
     // RPT-032: reports whose template is gone may be deleted.
     if !d.orphans.is_empty() {
         ui.colored_label(
@@ -2626,7 +2691,27 @@ mod tests {
             .unwrap();
         let out = tmp.path().join("reports");
         std::fs::create_dir_all(&out).unwrap();
-        s.generate_report_project(&out, "R").unwrap();
+        s.generate_report_project(&out, "R", false).unwrap();
+        // An existing one is overwritten only when confirmed, and never the source itself.
+        let first = s.session().unwrap().doc.clone();
+        s.close_project();
+        s.open_project_confirmed(&schematic, seized_store::project_file::OpenMode::Default)
+            .unwrap();
+        assert!(s.generate_report_project(&out, "R", false).is_err());
+        let own = schematic.file_stem().unwrap().to_string_lossy().to_string();
+        assert!(
+            s.generate_report_project(schematic.parent().unwrap(), &own, true)
+                .is_err()
+        );
+        assert!(schematic.is_file());
+        s.generate_report_project(&out, "R", true).unwrap();
+        let root = |doc: &seized_core::object::Document| {
+            doc.of_class(seized_core::props::class::PROJECT)
+                .next()
+                .unwrap()
+                .id
+        };
+        assert_ne!(root(&first), root(&s.session().unwrap().doc));
         let open = s.project.as_ref().unwrap().path.clone();
         assert_ne!(open, schematic, "the report project is open");
         let doc = s.session().unwrap().doc.clone();
