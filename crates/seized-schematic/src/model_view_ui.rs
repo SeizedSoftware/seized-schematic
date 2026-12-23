@@ -1169,7 +1169,7 @@ mod tests {
         let id = view.id;
         assert!(s.outdated_model_views(page).is_empty());
         // Deleting the panel: the notice, then Update empties the view.
-        s.delete_item_3d(panel).unwrap();
+        s.delete_items_3d(&[panel]).unwrap();
         s.model_view_notice(page);
         assert!(s.status.contains("not up to date"), "{}", s.status);
         assert_eq!(s.update_model_views(page).unwrap(), 1);

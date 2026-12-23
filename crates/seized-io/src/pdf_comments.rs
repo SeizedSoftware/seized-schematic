@@ -60,7 +60,7 @@ impl Placed {
             corner: (0.0, 0.0),
             size: (0.0, 0.0),
             turns: 0,
-            map: map.clone(),
+            map: *map,
         }
     }
 

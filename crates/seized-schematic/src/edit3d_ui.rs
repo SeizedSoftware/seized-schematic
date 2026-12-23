@@ -1,31 +1,29 @@
 //! Editing 3D objects in the application (T8.11; spec P3D-022…025, P3D-036, P3D-039,
-//! P3D-040): the navigator's duplicate, rotate, change length, group, line up, fit,
-//! auxiliary line and measure commands with typed values.
+//! P3D-040): move, duplicate, rotate, change length, group, line up, fit,
+//! auxiliary line and measure commands.
 
 use std::sync::Arc;
 
+use seized_core::arrange3d as ar;
+use seized_core::collision3d as c3;
 use seized_core::command::Change;
 use seized_core::edit3d as e3;
-use seized_core::logic3d::{self as lg, Kind};
 use seized_core::mechanics3d as m3;
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 use seized_geom::model3d::Model;
-use seized_geom::view3d::{Vec3, v3};
+use seized_geom::view3d::Vec3;
 
 use crate::state::AppState;
 
-/// The navigator's inputs for editing (T8.11).
+/// The options of the editing commands (T8.11).
 #[derive(Debug, Clone)]
 pub struct EditUi {
+    /// Duplicate: how many there are in all.
     pub total: u32,
-    pub spacing: (f64, f64, f64),
-    pub axis_from: (f64, f64, f64),
-    pub axis_to: (f64, f64, f64),
+    /// Rotate around axis: by how many degrees.
     pub angle: f64,
-    pub length_delta: f64,
-    pub point: (f64, f64, f64),
-    pub point2: (f64, f64, f64),
+    /// Measure in the ground plane only.
     pub ignore_z: bool,
 }
 
@@ -33,20 +31,10 @@ impl Default for EditUi {
     fn default() -> Self {
         EditUi {
             total: 2,
-            spacing: (0.0, 100.0, 0.0),
-            axis_from: (0.0, 0.0, 0.0),
-            axis_to: (0.0, 0.0, 100.0),
             angle: 90.0,
-            length_delta: -50.0,
-            point: (0.0, 0.0, 0.0),
-            point2: (100.0, 0.0, 0.0),
-            ignore_z: true,
+            ignore_z: false,
         }
     }
-}
-
-pub fn v((x, y, z): (f64, f64, f64)) -> Vec3 {
-    v3(x, y, z)
 }
 
 impl AppState {
@@ -55,7 +43,27 @@ impl AppState {
         let macro_project = seized_core::macro_box::is_macro_project(&self.settings);
         let doc = &self.session().ok_or("no project is open")?.doc;
         let changes = e3::attach(doc, id, target, macro_project)?;
-        let label = self.i18n.tr("Attach to selection").to_string();
+        self.commit_3d("Attach to selection", changes)
+    }
+
+    /// Output in mounting list (P3D-046) of placement `id`.
+    pub fn flag_mounting_list(&mut self, id: ObjectId, on: bool) -> Result<(), String> {
+        self.commit_3d(
+            "Output in mounting list",
+            vec![Change::set(
+                id,
+                seized_core::mounting_list::OUTPUT_KEY,
+                seized_core::value::Value::Bool(on),
+            )],
+        )
+    }
+
+    /// Commits changes to the 3D layout as `label`; nothing to change is no step to undo.
+    pub(crate) fn commit_3d(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()
             .ok_or("no project is open")?
@@ -64,53 +72,29 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
-    /// Output in mounting list (P3D-046) of placement `id`.
-    pub fn flag_mounting_list(&mut self, id: ObjectId, on: bool) -> Result<(), String> {
-        let label = self.i18n.tr("Output in mounting list").to_string();
+    /// As [`Self::commit_3d`] for changes to properties only commands write: the sizes of
+    /// length-variable items, panels and devices.
+    pub(crate) fn commit_sizes_3d(
+        &mut self,
+        label: &str,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
+        let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()
             .ok_or("no project is open")?
             .session
-            .commit(
-                &label,
-                vec![seized_core::command::Change::set(
-                    id,
-                    seized_core::mounting_list::OUTPUT_KEY,
-                    seized_core::value::Value::Bool(on),
-                )],
-            )
+            .commit_system(&label, changes)
             .map_err(|e| e.to_string())
     }
 
-    fn commit_edit(
+    /// Runs `build` with a store writing to the project's model folder and keeps the models
+    /// loaded.
+    pub(crate) fn with_store<T>(
         &mut self,
-        label: &str,
-        changes: Vec<Change>,
-        system: bool,
-    ) -> Result<(), String> {
-        // P3D-037: refused where items would overlap.
-        self.refuse_collisions(&changes)?;
-        let label = self.i18n.tr(label).to_string();
-        let s = &mut self.project.as_mut().ok_or("no project is open")?.session;
-        if system {
-            s.commit_system(&label, changes)
-        } else {
-            s.commit(&label, changes)
-        }
-        .map_err(|e| e.to_string())
-    }
-
-    /// Runs `f` with a store writing to the project's model folder.
-    fn with_store<T>(
-        &mut self,
-        f: impl FnOnce(&seized_core::object::Document, &mut m3::Store<'_>) -> Result<T, String>,
+        build: impl FnOnce(&Document, &mut m3::Store<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let project = self
-            .project
-            .as_ref()
-            .ok_or("no project is open")?
-            .path
-            .clone();
+        let project = self.project_file()?;
         let mut stored: Vec<(String, Model)> = Vec::new();
         let mut store = |m: &Model| -> Result<String, String> {
             let hash = seized_store::models::store(&project, m)?;
@@ -118,57 +102,98 @@ impl AppState {
             Ok(hash)
         };
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let out = f(doc, &mut store)?;
+        let out = build(doc, &mut store)?;
         for (h, m) in stored {
             self.models3d.insert(h, Arc::new(m));
         }
         Ok(out)
     }
 
-    /// Duplicate (P3D-022).
-    pub fn duplicate_3d(&mut self, id: ObjectId, total: u32, spacing: Vec3) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = e3::duplicate(doc, id, total, spacing)?;
-        self.commit_edit("Duplicate", c, false)
+    /// Builds items with `build` and commits them as `label`, refused where they would
+    /// overlap others (P3D-037).
+    pub(crate) fn place_built<T>(
+        &mut self,
+        label: &str,
+        build: impl FnOnce(&Document, &mut m3::Store<'_>) -> Result<(T, Vec<Change>), String>,
+    ) -> Result<T, String> {
+        let (out, changes) = self.with_store(build)?;
+        self.refuse_collisions(&changes)?;
+        self.commit_3d(label, changes)?;
+        Ok(out)
     }
 
-    /// Rotate around axis (P3D-025).
+    /// Move (P3D-022): items `ids` picked up at `base` and put down at `target`.
+    pub fn move_3d(
+        &mut self,
+        ids: &[ObjectId],
+        base: Vec3,
+        target: ar::Target,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let c = ar::move_items(doc, ids, base, target)?;
+        self.refuse_collisions(&c)?;
+        self.commit_3d("Move", c)
+    }
+
+    /// Duplicate (P3D-022): `total` of items `ids` in all, the first copy as a move from
+    /// `base` to `target` puts it, each next one as much farther.
+    pub fn duplicate_3d(
+        &mut self,
+        ids: &[ObjectId],
+        base: Vec3,
+        target: ar::Target,
+        total: u32,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let c = ar::copy_items(doc, ids, base, target, total)?;
+        self.refuse_collisions(&c)?;
+        self.commit_3d("Duplicate", c)
+    }
+
+    /// Rotate around axis (P3D-025): items `ids` about the axis from `a` to `b`.
     pub fn rotate_3d(
         &mut self,
-        id: ObjectId,
+        ids: &[ObjectId],
         a: Vec3,
         b: Vec3,
         degrees: f64,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = e3::rotate(doc, id, a, b, degrees)?;
-        self.commit_edit("Rotate around axis", c, false)
+        let mut c = Vec::new();
+        for id in ar::roots(doc, ids) {
+            c.extend(e3::rotate(doc, id, a, b, degrees)?);
+        }
+        self.refuse_collisions(&c)?;
+        self.commit_3d("Rotate around axis", c)
     }
 
-    /// Change length (P3D-024): by `delta`, negative shortening.
-    pub fn change_length_3d(&mut self, id: ObjectId, delta: f64) -> Result<(), String> {
-        let c = self.with_store(|doc, store| {
-            let o = doc.get(id).ok_or("the item no longer exists")?;
-            let now = match o.get(m3::LENGTH_KEY) {
-                Some(seized_core::value::Value::Dec(x)) => *x,
-                _ => return Err("Select a length-variable item".to_string()),
-            };
-            m3::set_length(doc, id, now + delta, store)
-        })?;
+    /// Change length (P3D-024): length-variable item `id` made `length` long at its start or
+    /// its end.
+    pub fn change_length_3d(
+        &mut self,
+        id: ObjectId,
+        length: f64,
+        at_start: bool,
+    ) -> Result<(), String> {
+        let c =
+            self.with_store(|doc, store| e3::change_length(doc, id, length, at_start, store))?;
+        self.refuse_collisions(&c)?;
         // The length is written by this command only (read-only to editing).
-        self.commit_edit("Change length", c, true)
+        self.commit_sizes_3d("Change length", c)
     }
 
     /// Fit (P3D-024): the selected items to `edge`.
     pub fn fit_3d(&mut self, ids: &[ObjectId], edge: Vec3) -> Result<(), String> {
         let c = self.with_store(|doc, store| e3::fit(doc, ids, edge, store))?;
-        self.commit_edit("Fit", c, true)
+        self.refuse_collisions(&c)?;
+        self.commit_sizes_3d("Fit", c)
     }
 
     /// Group (P3D-023) the selected items.
     pub fn group_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let c = e3::group(ids)?;
-        self.commit_edit("Group", c, false)
+        self.refuse_collisions(&c)?;
+        self.commit_3d("Group", c)
     }
 
     /// Ungroup (P3D-023) item `id`'s group.
@@ -176,37 +201,65 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the item no longer exists")?;
         let c = e3::ungroup(doc, o);
-        self.commit_edit("Ungroup", c, false)
+        self.refuse_collisions(&c)?;
+        self.commit_3d("Ungroup", c)
     }
 
-    /// Line up (P3D-036): the selected items leftward along X without gaps, sized by their
-    /// placement areas.
-    pub fn line_up_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+    /// Runs one of the commands arranging items on their surface (P3D-036); the drawn models
+    /// give the sizes, with the mounting clearances when they count.
+    fn arrange_3d(
+        &mut self,
+        label: &str,
+        arrange: impl FnOnce(&Document, &ar::Bounds<'_>) -> Result<Vec<Change>, String>,
+    ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let sizes: Vec<f64> = ids
-            .iter()
-            .map(|id| {
-                lg::of_item(doc, *id)
-                    .into_iter()
-                    .find(|o| lg::kind(o) == Some(Kind::PlacementArea))
-                    .and_then(|a| match a.get(lg::WIDTH_KEY) {
-                        Some(seized_core::value::Value::Dec(w)) => Some(*w),
-                        _ => None,
-                    })
-                    .unwrap_or(0.0)
+        let clearances = self.view3d.clearances;
+        let c = arrange(doc, &|o| {
+            let b = self.item_bounds(doc, o)?;
+            Some(if clearances {
+                c3::with_clearance(doc, o, b)
+            } else {
+                b
             })
-            .collect();
-        let c = e3::line_up(doc, ids, &sizes, v3(1.0, 0.0, 0.0))?;
-        self.commit_edit("Line up", c, false)
+        })?;
+        self.refuse_collisions(&c)?;
+        self.commit_3d(label, c)
+    }
+
+    /// Line up (P3D-036): the selected items closed up without gaps towards `direction`.
+    pub fn line_up_3d(
+        &mut self,
+        ids: &[ObjectId],
+        direction: ar::PlacingMode,
+    ) -> Result<(), String> {
+        self.arrange_3d("Line up", |doc, b| ar::line_up(doc, ids, b, direction))
+    }
+
+    /// Align (P3D-036): the selected items' centres on one line.
+    pub fn align_3d(&mut self, ids: &[ObjectId], horizontal: bool) -> Result<(), String> {
+        self.arrange_3d("Align", |doc, b| ar::align(doc, ids, b, horizontal))
+    }
+
+    /// Space (P3D-036): equal gaps between the selected items.
+    pub fn distribute_3d(&mut self, ids: &[ObjectId], horizontal: bool) -> Result<(), String> {
+        self.arrange_3d("Space evenly", |doc, b| {
+            ar::distribute(doc, ids, b, horizontal)
+        })
+    }
+
+    /// Align on grid (P3D-036): the selected items on the 3D grid.
+    pub fn align_on_grid_3d(&mut self, ids: &[ObjectId], step: f64) -> Result<(), String> {
+        self.arrange_3d("Align on grid", |doc, b| {
+            ar::align_on_grid(doc, ids, b, step)
+        })
     }
 
     /// Auxiliary line (P3D-039) in the open layout space.
     pub fn auxiliary_line_3d(&mut self, a: Vec3, b: Vec3) -> Result<(), String> {
         let space = self.view3d.layout_space.ok_or("Open a layout space")?;
-        self.commit_edit(
+        self.commit_3d(
             "Auxiliary line",
             vec![Change::Insert(e3::auxiliary_line(space, a, b))],
-            false,
         )
     }
 
@@ -226,7 +279,7 @@ impl AppState {
 }
 
 /// The ids the selection stands for, groups expanded (P3D-023).
-pub fn with_groups(doc: &seized_core::object::Document, ids: &[ObjectId]) -> Vec<ObjectId> {
+pub fn with_groups(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     for id in ids {
         if let Some(o) = doc.get(*id).filter(|o| p3::is_item(o)) {
@@ -244,6 +297,7 @@ pub fn with_groups(doc: &seized_core::object::Document, ids: &[ObjectId]) -> Vec
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use seized_geom::view3d::v3;
 
     #[test]
     fn a_rail_is_duplicated_shortened_and_measured_through_the_app() {
@@ -263,8 +317,9 @@ mod tests {
                 ((0.0, 100.0), (400.0, 100.0)),
             )
             .unwrap();
-        s.duplicate_3d(rail, 3, v3(0.0, 100.0, 0.0)).unwrap();
-        s.change_length_3d(rail, -50.0).unwrap();
+        let up = ar::Target::By(v3(0.0, 100.0, 0.0));
+        s.duplicate_3d(&[rail], Vec3::default(), up, 3).unwrap();
+        s.change_length_3d(rail, 350.0, false).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
             doc.get(rail).unwrap().get(m3::LENGTH_KEY),

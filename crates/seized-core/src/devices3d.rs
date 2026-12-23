@@ -7,7 +7,7 @@ use crate::command::Change;
 use crate::function::{self, Function};
 use crate::identifier::DEVICE_BLOCKS;
 use crate::logic3d::{self as lg, Kind};
-use crate::mechanics3d::{self as m3, DistanceReference, Store};
+use crate::mechanics3d::{self as m3, Store};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
 use crate::value::Value;
@@ -99,12 +99,35 @@ pub struct ToPlace {
 /// Places devices `devices` on mounting surface `surface` one after another from `start`
 /// (surface coordinates, the first device's bottom left) to the right, `gap` apart
 /// (P3D-006, P3D-013), each a cuboid of its size (P3D-018).
+#[cfg(test)]
 pub fn place_devices(
     doc: &Document,
     surface: &Object,
     start: (f64, f64),
     devices: &[ToPlace],
-    (gap, reference): (f64, DistanceReference),
+    (gap, reference): (f64, m3::DistanceReference),
+    store: &mut Store<'_>,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+    let frames = crate::arrange3d::row(
+        &sizes,
+        start,
+        &crate::arrange3d::Arrangement {
+            distance: gap,
+            reference,
+            ..Default::default()
+        },
+    );
+    place_devices_at(doc, surface, devices, &frames, store)
+}
+
+/// Places each of `devices` on mounting surface `surface` with its lower left at the frame of
+/// the same number, in the surface's coordinates (P3D-013: turned and in any placing mode).
+pub fn place_devices_at(
+    doc: &Document,
+    surface: &Object,
+    devices: &[ToPlace],
+    frames: &[Rigid],
     store: &mut Store<'_>,
 ) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
     if lg::kind(surface) != Some(Kind::MountingSurface) {
@@ -116,24 +139,20 @@ pub fn place_devices(
     let parent = surface
         .parent
         .ok_or("The mounting surface is not on an item")?;
-    let widths: Vec<f64> = devices.iter().map(|d| d.size.0).collect();
-    let offsets = m3::multiple_offsets(&widths, &[(gap, reference)]);
     let mut ids = Vec::new();
     let mut changes = Vec::new();
-    for (d, x) in devices.iter().zip(offsets) {
+    for (d, at) in devices.iter().zip(frames) {
         let (w, h, depth) = d.size;
         if w <= 0.0 || h <= 0.0 || depth <= 0.0 {
             return Err("Enter a width, height and depth for the device".into());
         }
         // P3D-020: nothing is placed in a locked area.
-        if crate::collision3d::in_locked_area(doc, surface.id, (start.0 + x, start.1), (w, h)) {
+        let (lo, hi) = crate::arrange3d::rect_of(at, (w, h));
+        if crate::collision3d::in_locked_area(doc, surface.id, lo, (hi.0 - lo.0, hi.1 - lo.1)) {
             return Err("The device would lie in a locked area of the mounting surface".into());
         }
         let f = doc.get(d.function).ok_or("the device no longer exists")?;
-        let frame = p3::placement(surface).then_inner(&Rigid {
-            translation: v3(start.0 + x, start.1, 0.0),
-            rotation: Quat::IDENTITY,
-        });
+        let frame = p3::placement(surface).then_inner(at);
         let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, depth)))?;
         let name = f.text(crate::identifier::Block::Device.key());
         let mut o = p3::new_item(
@@ -165,6 +184,64 @@ pub fn label(doc: &Document, o: &Object) -> String {
         Some(sign) => format!("{sign} {name}"),
         None => name.to_string(),
     }
+}
+
+/// What the names of items in the navigators and dialogs hold besides the designation
+/// (P3D-003, Configure representation), as (key, label).
+pub const REPRESENTATION: [(&str, &str); 5] = [
+    ("sign", "Grouping sign"),
+    ("description", "Item description"),
+    ("device_tag", "Device tag"),
+    ("part_number", "Part number"),
+    ("item_number", "Item number"),
+];
+
+/// The name of item `o` with what is ticked in `shown`, the keys of [`REPRESENTATION`]
+/// (P3D-003): the grouping sign before its designation, the others after it.
+pub fn shown_label(
+    doc: &Document,
+    o: &Object,
+    shown: &[&str],
+    c: &crate::device_tag::Completion,
+) -> String {
+    let on = |key: &str| shown.contains(&key);
+    let mut parts = vec![if on("sign") {
+        label(doc, o)
+    } else {
+        o.text(p3::NAME_KEY).to_string()
+    }];
+    if on("description") {
+        parts.push(o.text(crate::function::FUNCTION_TEXT_KEY).to_string());
+    }
+    if on("device_tag") {
+        parts.push(crate::function::Function(o).device_key(c));
+    }
+    if on("part_number") {
+        parts.extend(
+            crate::part_reference::references(doc, o.id)
+                .iter()
+                .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string()),
+        );
+    }
+    if on("item_number") {
+        parts.push(o.text(crate::collision3d::LEGEND_KEY).to_string());
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join(", ")
+}
+
+/// The items of layout space `space` with function definition `definition` and all that is
+/// mounted on them (P3D-004: Show > Only mounting panels, Only doors).
+pub fn with_definition(
+    doc: &Document,
+    space: ObjectId,
+    definition: &str,
+) -> std::collections::HashSet<ObjectId> {
+    p3::items_in(doc, space)
+        .into_iter()
+        .filter(|o| o.text(crate::function::DEFINITION_KEY) == definition)
+        .flat_map(|o| doc.subtree(o.id))
+        .collect()
 }
 
 /// Whether item `o` is hidden, itself or through an item it is mounted on (P3D-004).
@@ -547,7 +624,7 @@ mod tests {
             s.doc.get(surface).unwrap(),
             (100.0, 400.0),
             &devices,
-            (10.0, DistanceReference::Edges),
+            (10.0, m3::DistanceReference::Edges),
             &mut st,
         )
         .unwrap();
@@ -647,7 +724,7 @@ mod tests {
                 function: f,
                 size: (18.0, 30.0, 60.0),
             }],
-            (0.0, DistanceReference::Edges),
+            (0.0, m3::DistanceReference::Edges),
             &mut st,
         )
         .unwrap();

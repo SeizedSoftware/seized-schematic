@@ -656,11 +656,12 @@ fn assign_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, pages: &mut [Assigne
 
 /// The confirmation of a PDF comment import; returns true when it closes.
 pub fn import_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, p: &mut PdfImport) -> bool {
-    if p.pages.iter().any(|a| a.comments > 0) && assign_ui(state, ui, i, &mut p.pages) {
-        if let Err(e) = state.lay_out_pdf_comments(p) {
-            state.status = e;
-            return true;
-        }
+    if p.pages.iter().any(|a| a.comments > 0)
+        && assign_ui(state, ui, i, &mut p.pages)
+        && let Err(e) = state.lay_out_pdf_comments(p)
+    {
+        state.status = e;
+        return true;
     }
     ui.label(format!("{} {}", i.tr("New comments:"), p.new));
     ui.label(format!(

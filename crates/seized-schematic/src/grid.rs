@@ -154,8 +154,8 @@ pub fn increment_ui(
 }
 
 /// The grid sizes offered in the status bar (GED-018: up to five per user).
-pub fn grid_sizes(s: &seized_core::settings::Settings) -> Vec<f64> {
-    s.text("user.graphics.grid_sizes")
+pub fn grid_sizes(s: &seized_core::settings::Settings, path: &str) -> Vec<f64> {
+    s.text(path)
         .split(';')
         .filter_map(|v| v.trim().parse::<f64>().ok())
         .filter(|v| *v > 0.0)
