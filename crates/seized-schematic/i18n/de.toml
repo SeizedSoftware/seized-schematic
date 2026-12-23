@@ -9369,7 +9369,6 @@
 "The view filter hides" = "Der Ansichtsfilter blendet aus"
 "Keys" = "Tasten"
 "Context" = "Kontext"
-"Windows" = "Fenster"
 "Abstract: other components derive from it" = "Abstrakt: Andere Komponenten sind davon abgeleitet"
 "Component editors open at most" = "Höchstzahl offener Komponenteneditoren"
 "Opening another closes the one opened first that has no unsaved changes; 0: no limit (ECA-023)" = "Ein weiterer schließt den zuerst geöffneten ohne ungespeicherte Änderungen; 0: keine Grenze (ECA-023)"
