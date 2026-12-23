@@ -16,6 +16,7 @@ use crate::harness_window3d_tools_ui::Tool;
 use crate::harness_window3d_ui::Window3d;
 use crate::i18n::I18n;
 use crate::state::AppState;
+use crate::widgets::{kept, text_field};
 
 /// The mapping being edited: the connection pin and the pins ticked.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,9 +140,10 @@ pub fn properties(ui: &mut egui::Ui, i: &I18n, o: &Object, ask: &mut Option<Ask>
         }));
     };
     let l = ui.label(i.tr("Pin designation")).id;
-    let (r, new) = crate::widgets::draft_field(ui, (id, "pin"), o.text(pn::DESIGNATION_KEY), 80.0);
-    r.labelled_by(l);
-    if let Some(t) = new {
+    let mut t = o.text(pn::DESIGNATION_KEY).to_string();
+    if kept(ui, (id, "pin"), &mut t, |ui, t| {
+        ui.add(text_field(t, 80.0)).labelled_by(l)
+    }) {
         set(pn::DESIGNATION_KEY, Value::Text(t.trim().into()));
     }
     ui.end_row();

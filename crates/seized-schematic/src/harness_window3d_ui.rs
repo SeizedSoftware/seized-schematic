@@ -17,7 +17,7 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
-use crate::widgets::text_field;
+use crate::widgets::{kept, text_field};
 
 /// The render modes (HLIB-056).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -341,12 +341,9 @@ fn aux_fields(
         | Aux::ClipPoint { .. } => {}
         Aux::Annotation { text, font } => {
             let l = ui.label(i.tr("Text")).id;
-            let (r, new) = crate::widgets::draft_field(ui, (id, "text"), text, 180.0);
-            r.labelled_by(l);
-            if let Some(new) = new {
-                *text = new;
-                done = true;
-            }
+            done |= kept(ui, (id, "text"), text, |ui, t| {
+                ui.add(text_field(t, 180.0)).labelled_by(l)
+            });
             ui.end_row();
             done |= font_fields(ui, i, font);
             ui.end_row();
@@ -401,10 +398,12 @@ fn name_field(
 ) {
     let l = ui.label(i.tr("Name")).id;
     let id = o.id;
-    let (r, new) = crate::widgets::draft_field(ui, (id, "name"), o.text(w3::NAME_KEY), 150.0);
-    r.labelled_by(l);
+    let mut name = o.text(w3::NAME_KEY).to_string();
+    let changed = kept(ui, (id, "name"), &mut name, |ui, t| {
+        ui.add(text_field(t, 150.0)).labelled_by(l)
+    });
     // An empty name would leave a row of the tree without a label.
-    if let Some(name) = new.filter(|n| !n.trim().is_empty()) {
+    if changed && !name.trim().is_empty() {
         *ask = Some(Box::new(move |s: &mut AppState| {
             let name = Value::Text(name.trim().into());
             s.window3d_commit("Name", vec![Change::set(id, w3::NAME_KEY, name)])
@@ -735,10 +734,11 @@ fn tools(
             if let Some(p) = w3::primitive(o) {
                 for (k, (name, v)) in p.params().into_iter().enumerate() {
                     let l = ui.label(i.tr(name)).id;
-                    let (r, new) =
-                        crate::widgets::draft_field(ui, (o.id, k), &format!("{v}"), 60.0);
-                    r.labelled_by(l);
-                    if let Some(x) = new.as_deref().and_then(num) {
+                    let mut t = format!("{v}");
+                    if kept(ui, (o.id, k), &mut t, |ui, t| {
+                        ui.add(text_field(t, 60.0)).labelled_by(l)
+                    }) && let Some(x) = num(&t)
+                    {
                         let id = o.id;
                         *ask = Some(Box::new(move |s: &mut AppState| {
                             let doc = s.library_doc()?;

@@ -561,9 +561,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         ] {
                             ui.label(i.tr(label));
                             let mut text = o.text(key).to_string();
-                            if ui.text_edit_singleline(&mut text).lost_focus()
-                                && text != o.text(key)
-                            {
+                            if crate::widgets::kept(ui, (document, key), &mut text, |ui, t| {
+                                ui.text_edit_singleline(t)
+                            }) {
                                 asks.push(Box::new(move |s: &mut AppState| {
                                     s.set_harness_document_info(document, key, &text)
                                 }));
@@ -776,9 +776,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                                     egui::Grid::new("harness_obj_general").show(ui, |ui| {
                                         ui.label(i.tr("Name"));
                                         let mut text = o.text(hd::NAME_KEY).to_string();
-                                        if ui.text_edit_singleline(&mut text).lost_focus()
-                                            && text != o.text(hd::NAME_KEY)
-                                        {
+                                        if crate::widgets::kept(ui, id, &mut text, |ui, t| {
+                                            ui.text_edit_singleline(t)
+                                        }) {
                                             asks.push(Box::new(move |s: &mut AppState| {
                                                 s.set_harness_object_text(id, hd::NAME_KEY, &text)
                                             }));

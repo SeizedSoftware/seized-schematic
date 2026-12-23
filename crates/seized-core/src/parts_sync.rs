@@ -115,19 +115,20 @@ pub fn to_project(
 ) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     let mut fresh: Vec<(String, String)> = Vec::new();
-    // P3D-035: the connection point patterns of the parts are brought up to date with them.
+    // P3D-035: the connection point and drilling patterns of the parts are brought up to date with them.
     let mut patterns: Vec<ObjectId> = Vec::new();
     for (n, v) in wanted {
         let Some(part) = parts::find(central, n, v) else {
             continue;
         };
-        let name = part.text(pd::PATTERN_KEY);
-        if pd::pattern(central, name).is_some()
-            && let Some(old) = pd::pattern(project, name)
-            && !patterns.contains(&old.id)
-        {
-            patterns.push(old.id);
-            out.extend(crate::command::remove_subtree(project, old.id));
+        for (class, name) in pd::pattern_names(central, part) {
+            if pd::pattern_of(central, class, &name).is_some()
+                && let Some(old) = pd::pattern_of(project, class, &name)
+                && !patterns.contains(&old.id)
+            {
+                patterns.push(old.id);
+                out.extend(crate::command::remove_subtree(project, old.id));
+            }
         }
         if let Some(old) = pr::stored(project, n, v) {
             // With everything under it: a grouped pin's virtual pins are grandchildren.
@@ -218,7 +219,7 @@ pub fn to_system(
         };
         let mut copy = Object::new(parts::CLASS);
         copy.parent = Some(root);
-        for (k, slot, val) in p.props.iter() {
+        for (k, slot, val) in p.props.iter().filter(|(k, _, _)| !parts::is_mark(k)) {
             copy.props.insert_raw(k, slot, val.clone());
         }
         let id = copy.id;
@@ -473,6 +474,47 @@ mod tests {
         p.commit_system("lost", ch).unwrap();
         store(&mut p, &c, "A");
         assert_eq!(designations(&p), ["A1", "A2"]);
+    }
+
+    #[test]
+    fn a_part_brings_its_drilling_patterns_and_updating_renews_them() {
+        // P3D-011, P3D-018: the holes of placed devices are read in the project.
+        use crate::drilling as dr;
+        let (mut c, root) = central();
+        let (a, ch) = parts::new_part(&c.doc, root, "A", "").unwrap();
+        c.commit("a", vec![ch]).unwrap();
+        // Stored without drilling patterns, as earlier versions did.
+        let mut p = project();
+        store(&mut p, &c, "A");
+        let (pattern, ch) = dr::new_pattern(&c.doc, root);
+        c.commit("pattern", vec![ch]).unwrap();
+        let hole = |c: &mut Session| {
+            let diameter = (dr::DIMENSION_KEYS[0], Value::Dec(4.5));
+            let (_, ch) = dr::ITEMS.add(&c.doc, pattern, &[diameter]);
+            c.commit("hole", vec![ch]).unwrap();
+        };
+        hole(&mut c);
+        let name = Value::Text("New(1)".into());
+        let (_, ch) = dr::REFS.add(&c.doc, a, &[(dr::REF_NAME_KEY, name)]);
+        c.commit("ref", vec![ch]).unwrap();
+        let holes = |p: &Session| {
+            assert_eq!(p.doc.of_class(dr::PATTERN_CLASS).count(), 1);
+            let part = pr::stored(&p.doc, "A", "").unwrap();
+            assert_eq!(dr::REFS.of(&p.doc, part.id).len(), 1);
+            let pattern = dr::pattern(&p.doc, "New(1)").unwrap();
+            dr::ITEMS.of(&p.doc, pattern.id).len()
+        };
+        store(&mut p, &c, "A");
+        assert_eq!(holes(&p), 1, "used again, it gets them");
+        store(&mut p, &c, "A");
+        assert_eq!(holes(&p), 1, "once");
+        hole(&mut c);
+        let ch = to_project(&p.doc, &c.doc, &[("A".into(), String::new())]).unwrap();
+        p.commit_system("update", ch).unwrap();
+        assert_eq!(holes(&p), 2);
+        let mut fresh = project();
+        store(&mut fresh, &c, "A");
+        assert_eq!(holes(&fresh), 2);
     }
 
     #[test]

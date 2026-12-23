@@ -906,7 +906,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `DataSourceType` | 0 a parts database file, 1 an SQL Server, 3 a cloud parts database | yes | 0 | 0, 1, 3 |
 | `DataBaseFileName` | The parts database file (type 0) | yes |  |  |
-| `SqlServer` | The server: host, host,port or host\instance,port | yes |  |  |
+| `SqlServer` | The server: host, host,port, host\instance or host\instance,port | yes |  |  |
 | `SqlCatalog` | The database | yes |  |  |
 | `SqlUserName` | The user of a server login | yes |  |  |
 | `SqlPassword` | The password of a server login, kept for the session | yes |  |  |
@@ -3340,6 +3340,12 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+B.
 ## `harness.cable_drawing_create`
 
 Create cable drawing: Derive a cable drawing from the cable units of the project's workspaces and workdesks
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.display_configurations`
+
+Display configurations…: How nailboards and cable drawings show each kind of object
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6049,7 +6055,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.place_devices`
 
-Place devices: Place the devices ticked in the 3D mounting layout navigator with the mouse
+Place devices: Place the devices selected in the 3D mounting layout navigator with the mouse
 
 Channels: menus, command line, scripts.
 

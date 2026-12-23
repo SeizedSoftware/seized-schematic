@@ -359,7 +359,9 @@ fn row_menu(
             }
         }
     }
-    if let Some(c) = crate::nav_commands::menu(ui, i, &these, false, Some(mode)) {
+    if let Some(c) =
+        crate::nav_commands::menu(ui, i, &these, crate::nav_commands::Rows::Other, Some(mode))
+    {
         *ask = Some(Ask::Common(c));
     }
     if ui

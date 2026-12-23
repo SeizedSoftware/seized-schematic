@@ -52,6 +52,8 @@ pub struct ExportDialog {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ImportDialog {
     pub files: Vec<PathBuf>,
+    /// The ECLASS release the files are BMEcat catalogs of (PART-039); none: by content.
+    pub release: Option<&'static str>,
     pub behaviour: Behaviour,
     /// The field assignment scheme; empty for none.
     pub scheme: String,
@@ -60,18 +62,9 @@ pub struct ImportDialog {
     /// The ECLASS scheme for BMEcat files (PART-039); empty for Default.
     pub eclass: String,
     /// The ECLASS scheme being edited.
-    pub eclass_editing: Option<EclassEdit>,
+    pub eclass_editing: Option<crate::eclass_ui::EclassEdit>,
     pub error: Option<String>,
     pub message: Option<String>,
-}
-
-/// An ECLASS scheme in the editor (PART-039): its name, the scheme, and the tables as text.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EclassEdit {
-    pub name: String,
-    pub scheme: seized_core::bmecat::Scheme,
-    pub classes: String,
-    pub properties: String,
 }
 
 /// A file name from a record's name: characters a file system refuses replaced.
@@ -195,10 +188,12 @@ impl AppState {
     /// Imports `files` (PART-036, SYS-008, PART-039): XML and archives as packages, CSV
     /// through the field assignment scheme, BMEcat catalogs through ECLASS scheme `eclass`,
     /// all one step. With `keep_languages` texts join a property's other languages instead of
-    /// replacing them. Returns the counts and warnings.
+    /// replacing them. With `release` only BMEcat catalogs of this ECLASS release are taken.
+    /// Returns the counts and warnings.
     pub fn import_parts(
         &mut self,
         files: &[PathBuf],
+        release: Option<&str>,
         behaviour: Behaviour,
         scheme: &str,
         eclass: &str,
@@ -225,13 +220,27 @@ impl AppState {
         let mut scratch = db.session.doc.clone();
         let mut total = px::Imported::default();
         for (f, text) in files.iter().zip(texts) {
+            let is_catalog = text.contains("<BMECAT");
+            if release.is_some() && !is_catalog {
+                return Err(format!("{}: not a BMEcat catalog", f.display()));
+            }
             let pkg = if is_csv(f) {
                 px::package_from_table(&seized_core::csv::parse(&text))
-            } else if text.contains("<BMECAT") {
+            } else if is_catalog {
                 // PART-039: an ECLASS-classified catalog, through the ECLASS scheme.
                 let catalog =
                     seized_io::bmecat::read(&text).map_err(|e| format!("{}: {e}", f.display()))?;
-                let (pkg, messages) = seized_core::bmecat::package(&catalog, &eclass);
+                if let Some(r) = release.filter(|r| *r != catalog.release) {
+                    let has = match catalog.release.as_str() {
+                        "" => "no ECLASS release",
+                        r => r,
+                    };
+                    return Err(format!(
+                        "{}: classified with {has}, not with ECLASS {r}",
+                        f.display()
+                    ));
+                }
+                let (pkg, messages) = seized_core::bmecat::package(&catalog, &eclass, &reg);
                 catalog_messages.extend(
                     messages
                         .into_iter()
@@ -475,6 +484,23 @@ pub fn import_dialog(
         );
     });
     ui.horizontal(|ui| {
+        let l = ui.label(i.tr("File type"));
+        let name = |r: Option<&str>| match r {
+            Some(r) => format!("BMEcat, ECLASS {r}"),
+            None => i.tr("By content").to_string(),
+        };
+        egui::ComboBox::from_id_salt("parts_import_type")
+            .selected_text(name(d.release))
+            .show_ui(ui, |ui| {
+                let releases = seized_core::bmecat::RELEASES.into_iter().map(Some);
+                for r in std::iter::once(None).chain(releases) {
+                    ui.selectable_value(&mut d.release, r, name(r));
+                }
+            })
+            .response
+            .labelled_by(l.id);
+    });
+    ui.horizontal(|ui| {
         let l = ui.label(i.tr("Import behaviour"));
         egui::ComboBox::from_id_salt("parts_import_behaviour")
             .selected_text(i.tr(d.behaviour.label()))
@@ -575,7 +601,14 @@ pub fn import_dialog(
             .add_enabled(!d.files.is_empty(), egui::Button::new(i.tr("Import")))
             .clicked()
         {
-            match state.import_parts(&d.files, d.behaviour, &d.scheme, &d.eclass, false) {
+            match state.import_parts(
+                &d.files,
+                d.release,
+                d.behaviour,
+                &d.scheme,
+                &d.eclass,
+                false,
+            ) {
                 Ok(out) => {
                     d.error = None;
                     let mut m = format!(
@@ -603,9 +636,7 @@ pub fn import_dialog(
     keep
 }
 
-/// The ECLASS scheme of BMEcat catalogs (PART-039): its picker, and its editor with the
-/// class table, the class structure fields, the BMEcat data fields, the property assignment
-/// and the manufacturer prefix.
+/// The ECLASS scheme of BMEcat catalogs (PART-039): its picker and its editor.
 fn eclass_scheme_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ImportDialog) {
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("ECLASS scheme"));
@@ -627,72 +658,14 @@ fn eclass_scheme_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut I
             .on_hover_text(i.tr("Edit the scheme"))
             .clicked()
         {
-            let scheme = state.eclass_scheme(&d.eclass);
-            d.eclass_editing = Some(EclassEdit {
-                name: if d.eclass.is_empty() {
-                    "New".into()
-                } else {
-                    d.eclass.clone()
-                },
-                classes: scheme.classes_text(),
-                properties: scheme.properties_text(),
-                scheme,
-            });
+            d.eclass_editing = Some(state.edit_eclass(&d.eclass));
         }
     });
-    let Some(e) = d.eclass_editing.as_mut() else {
-        return;
-    };
-    let mut close = false;
-    ui.group(|ui| {
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("Name"));
-            ui.text_edit_singleline(&mut e.name).labelled_by(l.id);
-        });
-        ui.horizontal(|ui| {
-            let l = ui.label(i.tr("Manufacturer prefix"));
-            ui.text_edit_singleline(&mut e.scheme.prefix)
-                .labelled_by(l.id);
-        });
-        ui.label(i.tr("Classes: id;name;generic product group;product group;subgroup"));
-        ui.add(crate::widgets::multiline(&mut e.classes));
-        ui.label(i.tr("Segment, main group, group and subgroup go to"));
-        ui.horizontal(|ui| {
-            for f in &mut e.scheme.class_fields {
-                ui.add(egui::TextEdit::singleline(f).desired_width(120.0));
-            }
-        });
-        ui.label(i.tr("BMEcat data fields"));
-        for (field, key) in &mut e.scheme.fields {
-            ui.horizontal(|ui| {
-                ui.label(field.as_str());
-                ui.text_edit_singleline(key);
-            });
+    if let Some(mut e) = d.eclass_editing.take() {
+        let ctx = ui.ctx().clone();
+        if crate::eclass_ui::window(state, &ctx, i, &mut e, &mut d.eclass) {
+            d.eclass_editing = Some(e);
         }
-        ui.label(i.tr("Properties: ECLASS=property, property if ECLASS=value"));
-        ui.add(crate::widgets::multiline(&mut e.properties));
-        ui.horizontal(|ui| {
-            if ui.button(i.tr("Save")).clicked() {
-                let mut scheme = e.scheme.clone();
-                let parsed = scheme
-                    .set_classes_text(&e.classes)
-                    .and_then(|()| scheme.set_properties_text(&e.properties))
-                    .and_then(|()| state.save_eclass(e.name.trim(), &scheme));
-                match parsed {
-                    Ok(()) => {
-                        d.eclass = e.name.trim().to_string();
-                        close = true;
-                    }
-                    Err(err) => d.error = Some(err),
-                }
-            }
-            if ui.button(i.tr("Cancel")).clicked() {
-                close = true;
-            }
-        });
-    });
-    if close {
-        d.eclass_editing = None;
     }
 }
 
@@ -715,9 +688,10 @@ mod tests {
             prefix: "ABC".into(),
             ..Default::default()
         };
-        scheme
-            .set_classes_text("27371001;Contactor;electrical_engineering;relays_contactors")
-            .unwrap();
+        scheme.classes.push(seized_core::bmecat::ClassRow {
+            group: "relays_contactors".into(),
+            ..seized_core::bmecat::ClassRow::new("27371001", "Contactor")
+        });
         s.save_eclass("Acme", &scheme).unwrap();
         let file = tmp.path().join("catalog.xml");
         std::fs::write(
@@ -730,8 +704,17 @@ mod tests {
 </PRODUCT></T_NEW_CATALOG></BMECAT>"#,
         )
         .unwrap();
+        let other = s.import_parts(
+            std::slice::from_ref(&file),
+            Some("11.0"),
+            Behaviour::AddNew,
+            "",
+            "Acme",
+            false,
+        );
+        assert!(other.is_err_and(|e| e.contains("13.0")));
         let out = s
-            .import_parts(&[file], Behaviour::AddNew, "", "Acme", false)
+            .import_parts(&[file], Some("13.0"), Behaviour::AddNew, "", "Acme", false)
             .unwrap();
         assert_eq!(out.added, 1, "{:?}", out.warnings);
         let doc = &s.parts.as_ref().unwrap().session.doc;
@@ -785,7 +768,7 @@ mod tests {
         // Into a second database.
         s.create_parts_database(&tmp.path().join("B")).unwrap();
         let out = s
-            .import_parts(&[file], Behaviour::AddNew, "", "", false)
+            .import_parts(&[file], None, Behaviour::AddNew, "", "", false)
             .unwrap();
         assert_eq!(out.added, 2, "{:?}", out.warnings);
         let doc = &s.parts.as_ref().unwrap().session.doc;
@@ -805,7 +788,7 @@ mod tests {
         let csv = tmp.path().join("prices.csv");
         std::fs::write(&csv, "No;Price\nP/1;9.5\nNEW;1\n").unwrap();
         let out = s
-            .import_parts(&[csv], Behaviour::UpdateExisting, "Prices", "", false)
+            .import_parts(&[csv], None, Behaviour::UpdateExisting, "Prices", "", false)
             .unwrap();
         assert_eq!((out.updated, out.added), (1, 0));
         let doc = &s.parts.as_ref().unwrap().session.doc;

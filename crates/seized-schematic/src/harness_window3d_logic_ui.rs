@@ -20,6 +20,7 @@ use crate::harness_library_ui::Ask;
 use crate::harness_window3d_tools_ui::Tool;
 use crate::harness_window3d_ui::Window3d;
 use crate::state::AppState;
+use crate::widgets::kept;
 
 impl AppState {
     /// Inserts library item `number`/`variant` into the open window's part (HLIB-053), at
@@ -234,10 +235,11 @@ pub fn properties(
         Aux::MainHandle { mounting } => {
             // HLIB-054: the named mounting points it attaches to, one per line.
             let l = ui.label(i.tr("Mounting points")).id;
-            let stored = mounting.join("\n");
-            let (r, new) = crate::widgets::draft_lines(ui, (id, "mounting"), &stored, 3);
-            r.labelled_by(l);
-            if let Some(text) = new {
+            let mut text = mounting.join("\n");
+            if kept(ui, (id, "mounting"), &mut text, |ui, t| {
+                ui.add(crate::widgets::multiline(t).desired_rows(3))
+                    .labelled_by(l)
+            }) {
                 *mounting = text
                     .lines()
                     .map(str::trim)

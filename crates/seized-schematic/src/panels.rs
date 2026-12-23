@@ -14,6 +14,10 @@ pub const SHOW_EXTERNAL_TARGETS_SETTING: &str = "user.graphics.show_external_tar
 
 /// Renders a docked panel.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
+    state.in_window(tab.title(), |state| contents(state, ui, tab));
+}
+
+fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
     match tab {
         Tab::Pages => crate::navigator::show(state, ui),
         Tab::Properties => crate::property_panel::show(state, ui),
@@ -42,7 +46,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
         Tab::SegmentTemplates => crate::segment_template_ui::show(state, ui),
         Tab::Pipings => crate::piping_ui::show(state, ui),
         Tab::LayoutSpaces => crate::layout_space_ui::show(state, ui),
-        Tab::MountingLayout3d => crate::devices3d_ui::show(state, ui),
+        Tab::MountingLayout3d => crate::mounting_nav::show(state, ui),
         Tab::WiringManager => crate::wiring3d_ui::show(state, ui),
         Tab::View3d => crate::tools3d_ui::show(state, ui),
         Tab::ProjectOptions => crate::options_nav::show(state, ui),

@@ -116,7 +116,7 @@ What exists:
   mounting panel. Its devices replace the manual selection in panel order: of the report's own devices, those with a
   placement on the panel. A terminal connection diagram therefore lists only strips, and a pin connection diagram
   only plugs. "Hide devices already reported" leaves out devices that have a device box of their DT.
-* **Cross-references (EDT-010).** With "schematic to mounting panel", a placed main function refers to its device's
+* **Cross-references (EDT-010).** With "schematic to mounting panel" on for its page type, a placed main function refers to its device's
   counted placements, and a placement to the main function. Both carry the panel layout marker.
 
 ## Consequences

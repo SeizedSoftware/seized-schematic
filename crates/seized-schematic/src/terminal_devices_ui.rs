@@ -120,14 +120,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut NewT
                 ui.text_edit_singleline(&mut d.number).labelled_by(l.id);
                 if ui.button("…").clicked() {
                     match state.parts_database() {
-                        Ok(_) => {
-                            d.chooser = Some(Box::new(PartsEditor {
-                                read_only: true,
-                                choosing: true,
-                                prop_tree: true,
-                                ..Default::default()
-                            }))
-                        }
+                        Ok(_) => d.chooser = Some(Box::new(PartsEditor::chooser())),
                         Err(e) => d.error = Some(e),
                     }
                 }
@@ -164,37 +157,11 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut NewT
 
 /// The part chooser: OK takes the chosen variant.
 fn chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut NewTerminals) {
-    let Some(mut ed) = d.chooser.take() else {
-        return;
-    };
-    let mut keep = true;
-    egui::Window::new(i.tr("Part selection"))
-        .id(egui::Id::unique("new_terminals_chooser"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    let chosen = state.parts_chosen(&ed);
-                    if let Some(p) = chosen
-                        .first()
-                        .and_then(|id| state.parts.as_ref()?.session.doc.get(*id))
-                    {
-                        let p = seized_core::parts::Part(p);
-                        d.number = p.number().to_string();
-                        d.variant = p.variant().to_string();
-                    }
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
-    if keep {
-        d.chooser = Some(ed);
+    if let Some((number, variant)) =
+        crate::parts_editor::choose_part(state, ctx, i, "new_terminals_chooser", &mut d.chooser)
+    {
+        d.number = number;
+        d.variant = variant;
     }
 }
 

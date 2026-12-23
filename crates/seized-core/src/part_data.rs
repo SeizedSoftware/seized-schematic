@@ -132,6 +132,31 @@ pub const DEFAULT_KEYS: [&str; 4] = [
     "cpp.additional_length",
 ];
 
+/// The patterns part variant `part` of `doc` names, by their class and name: its connection
+/// point pattern (PART-028) and its drilling patterns (PART-027).
+pub fn pattern_names(doc: &Document, part: &Object) -> Vec<(&'static str, String)> {
+    use crate::drilling as dr;
+    let drilling = dr::REFS.of(doc, part.id);
+    std::iter::once((PATTERN_CLASS, part.text(PATTERN_KEY)))
+        .chain(
+            drilling
+                .into_iter()
+                .map(|r| (dr::PATTERN_CLASS, r.text(dr::REF_NAME_KEY))),
+        )
+        .filter(|(_, name)| !name.is_empty())
+        .map(|(class, name)| (class, name.to_string()))
+        .collect()
+}
+
+/// The pattern of class `class` named `name` ([`pattern_names`]).
+pub fn pattern_of<'a>(doc: &'a Document, class: &str, name: &str) -> Option<&'a Object> {
+    if class == PATTERN_CLASS {
+        pattern(doc, name)
+    } else {
+        crate::drilling::pattern(doc, name)
+    }
+}
+
 /// The pattern named `name` of the database.
 pub fn pattern<'a>(doc: &'a Document, name: &str) -> Option<&'a Object> {
     doc.of_class(PATTERN_CLASS)
@@ -242,7 +267,7 @@ pub const CATEGORIES: [&str; 14] = [
     "Soldering lug",
     "Wrap post",
 ];
-pub const LEGACY_CATEGORIES: [&str; 12] = [
+pub const LEGACY_CATEGORIES: [&str; 14] = [
     "Screw clamp single",
     "Screw clamp double",
     "Cage clamp",
@@ -255,6 +280,8 @@ pub const LEGACY_CATEGORIES: [&str; 12] = [
     "Nipple",
     "Compression nut",
     "Compression fitting",
+    "Internal thread",
+    "External thread",
 ];
 /// The user setting holding the company's own categories, one per line.
 pub const CATEGORIES_SETTING: &str = "user.parts.connection_categories";
@@ -498,7 +525,7 @@ mod tests {
         let last = list.last().unwrap();
         assert_eq!(
             (last.name.as_str(), last.builtin, last.number),
-            ("Solder cup", false, 27)
+            ("Solder cup", false, 29)
         );
         assert!(remove_category(&own, "Screw").is_err());
         assert_eq!(remove_category(&own, "Solder cup").unwrap(), "");

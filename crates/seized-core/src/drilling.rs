@@ -244,7 +244,7 @@ pub const USED_PATTERN_KEY: &str = "used_drilling_pattern3d";
 /// tab rows (PART-027), or the one chosen for it (P3D-045), at its part's offset when the
 /// part has it too.
 pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
-    let mut rows: Vec<(String, (f64, f64))> = part_of(doc, o)
+    let mut rows: Vec<(String, (f64, f64))> = p3::part_of(doc, o)
         .map(|p| REFS.of(doc, p.id))
         .unwrap_or_default()
         .into_iter()
@@ -437,18 +437,6 @@ pub fn restricted(doc: &Document, surface: ObjectId, at: (f64, f64)) -> bool {
 pub struct SurfaceHole {
     pub item: ObjectId,
     pub cutout: Cutout,
-}
-
-/// The part variant of item `o`: its first part reference's stored part.
-pub fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
-    let r = crate::part_reference::references(doc, o.id)
-        .into_iter()
-        .next()?;
-    crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )
 }
 
 /// The pattern holes of mounting surface `surface` (P3D-011, ADR-0138): every hole of the
@@ -658,6 +646,7 @@ mod tests {
                 function: fid,
                 size: (400.0, 200.0, 60.0),
                 body: None,
+                pattern: None,
             }],
             (0.0, m3::DistanceReference::Edges),
             &mut st,
@@ -668,8 +657,9 @@ mod tests {
             .into_iter()
             .find(|i| *i != fid)
             .unwrap();
+        // The part stays with the device's function, as in every project.
         let refs = crate::part_reference::new_references(
-            item,
+            fid,
             &[crate::part_reference::Row::new("DEV-1", "")],
         )
         .unwrap();

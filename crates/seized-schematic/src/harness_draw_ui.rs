@@ -643,12 +643,10 @@ pub fn path_section(
                       key: &'static str,
                       current: String,
                       enabled: bool| {
-        let mut t = current.clone();
-        let r = ui.add_enabled(
-            enabled,
-            egui::TextEdit::singleline(&mut t).desired_width(70.0),
-        );
-        if r.lost_focus() && t != current {
+        let mut t = current;
+        if crate::widgets::kept(ui, (id, key), &mut t, |ui, t| {
+            ui.add_enabled(enabled, egui::TextEdit::singleline(t).desired_width(70.0))
+        }) {
             asks.push(Box::new(move |s: &mut AppState| {
                 s.set_harness_object_text(id, key, &t)
             }));
@@ -697,13 +695,10 @@ pub fn path_section(
         }
         if kind == PathKind::Bundle.key() || kind == PathKind::Twist.key() {
             ui.label(i.tr("Diameter"));
-            let current = dec(hpa::DIAMETER_KEY).map_or(String::new(), |v| v.to_string());
-            let mut t = current.clone();
-            if ui
-                .add(egui::TextEdit::singleline(&mut t).desired_width(70.0))
-                .lost_focus()
-                && t != current
-            {
+            let mut t = dec(hpa::DIAMETER_KEY).map_or(String::new(), |v| v.to_string());
+            if crate::widgets::kept(ui, (id, hpa::DIAMETER_KEY), &mut t, |ui, t| {
+                ui.add(egui::TextEdit::singleline(t).desired_width(70.0))
+            }) {
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.set_harness_bundle_diameter(id, &t)
                 }));
@@ -771,14 +766,15 @@ pub fn path_section(
             for f in EndField::ALL {
                 ui.label(i.tr(f.label()));
                 for side in [EndSide::A, EndSide::B] {
-                    let current =
+                    let mut t =
                         hpa::end_value(doc, o, side, f).map_or(String::new(), |v| v.to_string());
-                    let mut t = current.clone();
-                    let r = ui.add_enabled(
-                        hpa::user_defined(o, side),
-                        egui::TextEdit::singleline(&mut t).desired_width(60.0),
-                    );
-                    if r.lost_focus() && t != current {
+                    let key = (id, f.label(), side == EndSide::A);
+                    if crate::widgets::kept(ui, key, &mut t, |ui, t| {
+                        ui.add_enabled(
+                            hpa::user_defined(o, side),
+                            egui::TextEdit::singleline(t).desired_width(60.0),
+                        )
+                    }) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.set_harness_end_value(id, side, f, &t)
                         }));
@@ -813,16 +809,13 @@ pub fn path_section(
                 for (k, c) in cps.iter().enumerate() {
                     ui.label((k + 1).to_string());
                     let cid = c.id;
-                    let current = c
+                    let mut t = c
                         .get(hpa::CP_RADIUS_KEY)
                         .and_then(Value::as_dec)
                         .map_or(String::new(), |v| v.to_string());
-                    let mut t = current.clone();
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut t).desired_width(60.0))
-                        .lost_focus()
-                        && t != current
-                    {
+                    if crate::widgets::kept(ui, cid, &mut t, |ui, t| {
+                        ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
+                    }) {
                         asks.push(Box::new(move |s: &mut AppState| {
                             s.set_harness_object_text(cid, hpa::CP_RADIUS_KEY, &t)
                         }));

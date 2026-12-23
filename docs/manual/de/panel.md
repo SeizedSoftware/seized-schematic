@@ -43,7 +43,7 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 ### Eine Platte in 2D aufbauen
 
 1. Legen Sie eine Seite der Art **Montageaufbau** an und setzen Sie ihren Maßstab, zum Beispiel 1:5.
-2. Zeichnen Sie eine {cmd:insert.mounting_panel} und Schienen und Kanäle aus der Artikeldatenbank.
+2. Zeichnen Sie eine {cmd:insert.mounting_panel} oder platzieren Sie eine aus der Artikeldatenbank, dazu Schienen und Kanäle aus der Artikeldatenbank.
 3. {cmd:data.panel_layout_navigator} listet die Artikel der Betriebsmittel mit der noch unplatzierten Menge auf.
 4. Wählen Sie Artikel, dann **Auf Tragschiene platzieren** oder **Auf Montageplatte platzieren**, und klicken Sie. Mehrere Artikel stehen nebeneinander.
 
@@ -51,10 +51,22 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 * Das Programm weigert sich, Artikel übereinander zu platzieren. Sie können eine solche Lage für einzelne Artikel annehmen.
 * Eine Schiene ist jede Linie, jeder Linienzug, jedes Polygon, Rechteck oder jeder Spline, den Sie gezeichnet haben. Artikel stehen darauf nebeneinander und drehen sich mit.
 * Ein Artikel wird mit seinem [Makro](glossary.md#macro) gezeichnet, wenn er eines hat, sonst als Rechteck. **Einstellungen…** im Navigator öffnet die **Einstellungen Schaltschrankaufbau**: den **Drehwinkel**, den Griff und woher Größe und Aussehen kommen.
+* Eine Montageplatte aus der Artikeldatenbank wird immer mit ihrem Makro gezeichnet. Hat sie keines, fragt das Programm, ob die Abmessungen des Artikels gelten sollen.
 * **Artikelabmessungen aktualisieren** übernimmt geänderte Größen aus der Artikeldatenbank.
 * **Hauptelemente aktualisieren** gibt den Hauptfunktionen die Artikel der gewählten Platzierungen, für Platten, die vor dem Schaltplan gezeichnet wurden.
 
 Der Navigator zeigt einen **Baum** oder eine **Liste**. Ein Haken bedeutet, dass ein Artikel platziert ist. Der Baum ist **Kennzeichenbasiert** oder, mit einer Ebene für die Makros der Artikel, **Makrobasiert**. Halten Sie Strg oder Umschalt, um mehrere Zeilen zu wählen. Ein Doppelklick führt zum Artikel auf seiner Seite. Ein Rechtsklick auf einen Spaltentitel wählt die Spalten der Liste. **Artikelvorschau** zeigt den zuletzt gewählten Artikel.
+
+<a id="placement-properties"></a>
+### Einen platzierten Artikel oder eine Montageplatte bearbeiten
+
+Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
+
+* Das erste Register enthält das Kennzeichen. Bei einem platzierten Artikel stehen dort auch die Funktionsdefinition, der Artikel und die **Darstellungsart**. **…** neben dem Artikel tauscht ihn, und die Zeichnung folgt.
+* **Detaillierter Aufbauplan** ist für einen Artikel, der ein zweites Mal gezeichnet ist, zum Beispiel vergrößert. Er wird nicht noch einmal gezählt.
+* Eine Montageplatte hat das Register **Artikel**, wenn sie **Hauptfunktion** ist.
+* **Eigenschaften hinzufügen…** fügt der Tabelle Zeilen hinzu: Haken Sie die gewünschten Eigenschaften an. Das Kreuz in einer Zeile entfernt die Eigenschaft mit ihrem Wert.
+* **Darstellung** und **Format** ordnen die Texte an, wie bei einem [Bauteil](devices.md#component-properties). Die Texte drehen sich mit dem Artikel.
 
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen
@@ -67,9 +79,9 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:in
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Markieren Sie einige, mit Strg oder Umschalt mehrere, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. Ein Würfel kennzeichnet die platzierten Betriebsmittel; ein Doppelklick zeigt sie in der Ansicht, und **Platzierung löschen** nimmt sie wieder heraus. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
-Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
+Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehrere Arten montieren, wählt **Verwendetes Bohrbild** über der Ansicht, welche Löcher er braucht. Die Vorschau wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
 * Ecken, Mitten und Lochmitten werden gefangen, wenn die Maus in ihrer Nähe ist. **Am Raster fangen** fängt die Schnittpunkte eines Rasters auf der Fläche.
 * Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
@@ -77,7 +89,7 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 * {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten.
 * Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
 
-**Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
+**Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
 
 <a id="views-3d"></a>
 ### Eine Ansicht eines Schranks speichern
