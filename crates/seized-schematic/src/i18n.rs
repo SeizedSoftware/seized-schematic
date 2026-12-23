@@ -1,12 +1,13 @@
 //! User-interface translations (T0.4, spec UI-049).
 //!
-//! Gettext style: the English text is the key. Each language bundle (`i18n/<lang>.toml`)
-//! maps English strings to translations; missing entries fall back to English.
+//! Gettext style: the English text is the key. The files of a language (`i18n/<lang>/*.toml`)
+//! map English strings to translations; missing entries fall back to English. Work that adds
+//! many texts brings a file of its own, so that parallel branches do not meet in one file.
 
 use std::collections::HashMap;
 
-/// Bundled translations: (language code, TOML source).
-const BUNDLES: &[(&str, &str)] = &[("de", include_str!("../i18n/de.toml"))];
+// Bundled translations, `BUNDLES`: (language code, TOML sources), written by build.rs.
+include!(concat!(env!("OUT_DIR"), "/i18n.rs"));
 
 #[derive(Debug, Clone, Default)]
 pub struct I18n {
@@ -20,7 +21,7 @@ impl I18n {
         let map = BUNDLES
             .iter()
             .find(|(code, _)| *code == lang)
-            .map(|(_, src)| parse(src).expect("bundled translation is valid TOML"))
+            .map(|(_, files)| parse(files).expect("bundled translation is valid TOML"))
             .unwrap_or_default();
         Self {
             lang: lang.to_string(),
@@ -68,15 +69,26 @@ pub fn translate(lang: &str, english: &str) -> String {
         .to_string()
 }
 
-fn parse(src: &str) -> Result<HashMap<String, String>, String> {
-    let table: toml::Table = toml::from_str(src).map_err(|e| e.to_string())?;
-    table
-        .into_iter()
-        .map(|(k, v)| match v {
-            toml::Value::String(s) => Ok((k, s)),
-            other => Err(format!("'{k}': expected a string, got {other}")),
-        })
-        .collect()
+/// The text of every bundled file.
+#[cfg(test)]
+pub fn sources() -> impl Iterator<Item = &'static str> {
+    BUNDLES.iter().flat_map(|(_, files)| files.iter().copied())
+}
+
+/// One map of all files. Two of them may translate a text alike; tools/check_i18n.py finds those
+/// that differ.
+fn parse(files: &[&str]) -> Result<HashMap<String, String>, String> {
+    let mut map = HashMap::new();
+    for src in files {
+        let table: toml::Table = toml::from_str(src).map_err(|e| e.to_string())?;
+        for (k, v) in table {
+            match v {
+                toml::Value::String(s) => map.insert(k, s),
+                other => return Err(format!("'{k}': expected a string, got {other}")),
+            };
+        }
+    }
+    Ok(map)
 }
 
 #[cfg(test)]
@@ -84,9 +96,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn files_of_a_language_are_one_bundle() {
+        let map = parse(&["a = \"1\"\nb = \"2\"", "b = \"2\"\nc = \"3\""]).unwrap();
+        assert_eq!(map.len(), 3);
+        assert_eq!(map["c"], "3");
+    }
+
+    #[test]
     fn bundles_parse_and_translate() {
-        for (code, src) in BUNDLES {
-            let map = parse(src).unwrap_or_else(|e| panic!("{code}: {e}"));
+        for (code, files) in BUNDLES {
+            let map = parse(files).unwrap_or_else(|e| panic!("{code}: {e}"));
             assert!(map.len() > 40, "{code} bundle is suspiciously small");
             for (k, v) in &map {
                 assert!(!v.trim().is_empty(), "{code}: empty translation for '{k}'");
