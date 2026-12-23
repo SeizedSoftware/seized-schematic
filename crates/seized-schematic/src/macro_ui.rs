@@ -62,6 +62,8 @@ pub struct Insertion {
     pub targets: Vec<ObjectId>,
     /// The functions placing began with, in their order (Space returns to it).
     pub selected: Vec<ObjectId>,
+    /// The planning object the macro is placed for (PRE-025).
+    pub segment: Option<ObjectId>,
 }
 
 /// A macro variant functions can be placed through (FUN-028).
@@ -96,6 +98,7 @@ impl Insertion {
             source_project: String::new(),
             targets: Vec::new(),
             selected: Vec::new(),
+            segment: None,
         }
     }
 }
@@ -759,6 +762,7 @@ impl AppState {
             source_project: loaded.variant.source_project,
             targets: Vec::new(),
             selected: Vec::new(),
+            segment: None,
         })
     }
 
@@ -1495,6 +1499,23 @@ impl AppState {
         letter: Option<char>,
         options: seized_core::macros::UpdateOptions,
     ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = doc.get(element).ok_or("the element is gone")?;
+        let placed = seized_core::macros::placed_of(doc, o)
+            .ok_or("The element was not inserted from a macro")?;
+        let file = PathBuf::from(&placed.file);
+        self.exchange_placed_macro(element, &file, letter.unwrap_or(placed.letter), options)
+    }
+
+    /// Replaces the placed macro `element` belongs to by variant `letter` of macro `path`,
+    /// which may be another one (PRE-024), as [`Self::replace_placed_macro`] does.
+    pub(crate) fn exchange_placed_macro(
+        &mut self,
+        element: ObjectId,
+        path: &Path,
+        letter: char,
+        options: seized_core::macros::UpdateOptions,
+    ) -> Result<(), String> {
         use seized_core::command::Change;
         if !self.can_edit() {
             return Err("the project is open read-only".into());
@@ -1549,11 +1570,9 @@ impl AppState {
                     .into(),
             );
         }
-        let path = PathBuf::from(&placed.file);
-        let letter = letter.unwrap_or(placed.letter);
-        let (name, _) = seized_core::macros::header(&macro_file::read(&path)?)
+        let (name, _) = seized_core::macros::header(&macro_file::read(path)?)
             .ok_or_else(|| format!("{} is no macro file", path.display()))?;
-        let mut loaded = macro_file::load(&path, letter)?;
+        let mut loaded = macro_file::load(path, letter)?;
         self.complete_symbol_libraries(&loaded.objects)?;
         let missing = self.remap_macro_libraries(&mut loaded);
         let t = Transform::translate(placed.handle);
@@ -1571,6 +1590,14 @@ impl AppState {
                 .bool(seized_core::macro_box::NESTED_BOXES_SETTING),
         );
         seized_core::macros::mark_objects(&mut changes, &copied.map);
+        // PRE-024: it stays the macro of the planning object it was placed for.
+        let segment = self
+            .session()
+            .and_then(|s| s.doc.get(element))
+            .and_then(seized_core::planning_place::macro_of);
+        if let Some(seg) = segment {
+            seized_core::planning_place::mark(&mut changes, seg);
+        }
         // MAC-002…004: the boxes as an insertion has them (an updated macro stays
         // referencing).
         seized_core::macro_box::apply_on_insertion(

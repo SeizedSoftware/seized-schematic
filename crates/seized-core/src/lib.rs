@@ -291,6 +291,7 @@ pub mod placement3d;
 pub mod planning;
 pub mod planning_depth;
 pub mod planning_macro;
+pub mod planning_place;
 pub mod planning_update;
 pub mod plc;
 pub mod plc_address;

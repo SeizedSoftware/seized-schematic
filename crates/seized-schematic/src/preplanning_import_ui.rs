@@ -29,28 +29,6 @@ pub struct ImportDialog {
 }
 
 impl AppState {
-    /// PRE-024: Update detailed planning of segments `ids` and their descendants.
-    pub fn update_detailed_planning(
-        &mut self,
-        ids: &[ObjectId],
-        o: &pu::Options,
-    ) -> Result<usize, String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = pu::update(doc, ids, o, &self.completion())?;
-        let n = changes.len();
-        if n > 0 {
-            if !self.can_edit() {
-                return Err("the project is open read-only".into());
-            }
-            let label = self.i18n.tr("Update detailed planning").to_string();
-            let p = self.project.as_mut().ok_or("no project is open")?;
-            p.session
-                .commit(&label, changes)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(n)
-    }
-
     /// The table of `file` (PRE-037, MFG-034): a spreadsheet's first sheet, or a delimited
     /// text.
     pub(crate) fn import_table(
@@ -182,6 +160,7 @@ impl AppState {
             placeholders: flag("PLACEHOLDERS"),
             piping: flag("PIPING"),
             parts: flag("PARTS"),
+            ..Default::default()
         };
         let roots: Vec<ObjectId> = self
             .session()
@@ -221,39 +200,9 @@ pub(crate) fn action_name(a: Action) -> &'static str {
     }
 }
 
-/// The Update detailed planning and import windows.
+/// The import window.
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
-    if let Some((ids, mut o)) = state.planning_update.take() {
-        let (mut ok, mut cancel) = (false, false);
-        egui::Window::new(i.tr("Update detailed planning"))
-            .collapsible(false)
-            .show(ctx, |ui| {
-                ui.checkbox(&mut o.place_macros, i.tr("Place macros again"));
-                ui.checkbox(
-                    &mut o.device_tags,
-                    i.tr("Update device tags and symbolic addresses"),
-                );
-                ui.checkbox(
-                    &mut o.placeholders,
-                    i.tr("Update value sets of placeholder objects"),
-                );
-                ui.checkbox(&mut o.piping, i.tr("Update piping data"));
-                ui.checkbox(&mut o.parts, i.tr("Synchronize parts"));
-                ui.horizontal(|ui| {
-                    ok = ui.button(i.tr("OK")).clicked();
-                    cancel = ui.button(i.tr("Cancel")).clicked();
-                });
-            });
-        if ok {
-            match state.update_detailed_planning(&ids, &o) {
-                Ok(n) => state.status = format!("{} {n}", i.tr("Changes:")),
-                Err(e) => state.status = e,
-            }
-        } else if !cancel {
-            state.planning_update = Some((ids, o));
-        }
-    }
     let Some(mut d) = state.segment_import.take() else {
         return;
     };

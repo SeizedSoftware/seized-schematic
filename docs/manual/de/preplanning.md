@@ -92,9 +92,15 @@ Auf einer Seite der Art **Vorplanung** zeichnen Sie {cmd:insert.structure_segmen
 <a id="detailed"></a>
 ### Den Schaltplan erzeugen und aktualisieren
 
-1. Geben Sie einem Planungsobjekt in seinen Eigenschaften ein Makro.
-2. **Neue Seite aus Makro erzeugen** im Kontextmenü legt die Seite an.
-3. Nach Änderungen in der Vorplanung überträgt **Detailplanung aktualisieren…** sie. Wählen Sie, was aktualisiert wird: [Kennzeichen](glossary.md#device-tag), Werte von Platzhalterobjekten, Daten der Rohrleitungen oder Artikel.
+1. Geben Sie einem Planungsobjekt in seinen Eigenschaften Funktionsschablonen, SPS-Adressen oder ein Makro.
+2. Platzieren Sie es. Ziehen Sie es aus dem Navigator auf eine Seite oder wählen Sie im Kontextmenü **Platzieren**. Die Funktionen seiner Schablonen hängen am Cursor, eine je Klick. **Platzieren als** wählt die Darstellungsart, gleich welche Art die Seite hat. Eine einzeln gezogene Schablone oder SPS-Adresse platziert nur ihre Funktion.
+3. Für Seiten aus Makros ziehen Sie Planungsobjekte in den Seitennavigator oder wählen **Neue Seite aus Makro erzeugen**. Auf eine Seite gezogen, beginnen die Makros dort, solange Platz ist. Hat ein Makro mehrere Darstellungsarten oder Varianten, fragt ein Fenster, welche platziert werden.
+4. Gibt es das Betriebsmittel schon, wählen Sie **Zuweisen** und klicken es an. Das Segment hängt am Cursor, und das Betriebsmittel, das ein Klick treffen würde, ist hervorgehoben. Auch ein 3D-Objekt in einem Bauraum kann zugewiesen werden. **Trennen** entfernt die Verknüpfung wieder.
+5. Nach Änderungen in der Vorplanung wählen Sie **Detailplanung aktualisieren…**. Der Befehl wirkt auf die gewählten Segmente und alles darunter. Wählen Sie, was aktualisiert wird: Makros, [Kennzeichen](glossary.md#device-tag) und symbolische Adressen, Werte von Platzhalterobjekten, Daten der Rohrleitungen oder Artikel. Artikel werden erst nach Ihrer Bestätigung ersetzt.
+
+{cmd:edit.linked_segment} öffnet das Segment, mit dem ein gewähltes Betriebsmittel verknüpft ist.
+
+Die Projekteinstellungen unter **Vorplanung** legen fest, ob sich mehrere Makros eine Seite teilen, ob sie nebeneinander oder untereinander stehen und ob erzeugte Seiten und Funktionen geschützt sind.
 
 ## Referenz
 

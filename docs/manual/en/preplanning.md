@@ -96,12 +96,18 @@ Reading the same list again later changes only what differs.
 On a page of the type **Pre-planning** draw {cmd:insert.structure_segment_box} and {cmd:insert.planning_object_box}. A box inside another lies below it in the tree. {cmd:insert.cable_planning_object} and {cmd:insert.piping_planning_object} connect boxes.
 
 <a id="detailed"></a>
-<!-- help: Update detailed planning -->
+<!-- help: Update detailed planning; Select representation type and variant -->
 ### Generate and update the schematic
 
-1. Give a planning object a macro in its properties.
-2. **Generate new page from macro** in the context menu makes the page.
-3. After changes in the pre-planning, **Update detailed planning…** carries them over. Choose what is updated: [device tags](glossary.md#device-tag), the values of placeholder objects, piping data or parts.
+1. Give a planning object function templates, PLC addresses or a macro in its properties.
+2. Place it. Drag it from the navigator onto a page, or choose **Place** in the context menu. The functions of its templates hang on the cursor, one per click. **Place as** chooses the representation type, whatever the type of the page. A template or PLC address dragged alone places only its function.
+3. To make pages from macros, drag planning objects into the page navigator or choose **Generate new page from macro**. Dropped on a page, the macros begin there while it has room. If a macro has several representation types or variants, a window asks which to place.
+4. If the component exists already, choose **Assign** and click it. The segment hangs on the cursor, and the component that a click would take is highlighted. A 3D item in a layout space can be assigned as well. **Split** removes the link again.
+5. After changes in the pre-planning, choose **Update detailed planning…**. It works on the selected segments and everything below them. Choose what is updated: the macros, [device tags](glossary.md#device-tag) and symbolic addresses, the values of placeholder objects, piping data or parts. Parts are replaced only after you confirm it.
+
+{cmd:edit.linked_segment} opens the segment that a selected component is linked to.
+
+The project settings under **Pre-planning** decide whether several macros share a page, whether they stand side by side or below each other, and whether generated pages and functions are protected.
 
 ## Reference
 

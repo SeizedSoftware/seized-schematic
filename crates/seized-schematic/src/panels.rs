@@ -233,6 +233,16 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 {
                     v
                 }
+                // PRE-021: the component the click would take.
+                Some(c) if state.tools.active == crate::tools::Tool::AssignSegment => {
+                    let target = state.segment_target(id, geom(c), view.tolerance_mm());
+                    content
+                        .items
+                        .iter()
+                        .filter(|it| Some(it.id) == target)
+                        .map(|it| it.outline().into_owned())
+                        .collect()
+                }
                 Some(c) if state.tools.active.is_running() => {
                     let cursor = state.constrain(geom(c));
                     let construct = state.construct_preview(id, cursor);
@@ -386,6 +396,13 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         {
             state.drop_functions(id, dragged.0.clone());
         }
+        // PRE-020: rows of the pre-planning navigator are placed here.
+        if let Some(d) = response.dnd_release_payload::<crate::segment_nav_ui::DraggedSegments>() {
+            state.focus_page(id);
+            if let Err(e) = state.drop_preplanned(&d.items) {
+                state.status = e;
+            }
+        }
         // UI-022, FUN-027: a part dropped here inserts its device; with Ctrl+Shift held it
         // starts assigning the part to devices (FUN-016).
         if let Some(part) = response.dnd_release_payload::<crate::device_insert_ui::DraggedPart>() {
@@ -397,6 +414,18 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             } else if let Err(e) = state.insert_device(&part.0, &part.1) {
                 state.status = e;
             }
+        }
+        // PRE-021: the segment being assigned hangs on the cursor.
+        if state.tools.active == crate::tools::Tool::AssignSegment
+            && let (Some(at), Some(text)) = (view.cursor_mm, state.assigning_text())
+        {
+            ui.painter().text(
+                view.screen_of(at) + egui::vec2(12.0, 12.0),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::proportional(13.0),
+                ui.visuals().strong_text_color(),
+            );
         }
         editor_input(state, ui, &response, &mut view, id, current, step);
         // GED-008: a window zoom shows its area here; GED-007: zoom changes are steps in

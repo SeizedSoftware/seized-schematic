@@ -5826,6 +5826,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("data.harness_navigator"),
                             button("data.preplanning_navigator"),
                             button("data.segment_definitions"),
+                            button("edit.linked_segment"),
                             button("data.segment_template_navigator"),
                             button("data.pipings_navigator"),
                             button("insert.structure_segment_box"),

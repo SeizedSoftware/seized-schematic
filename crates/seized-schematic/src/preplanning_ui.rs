@@ -279,6 +279,23 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Pre-planning",
             "Open the pre-planning navigator: the segment tree of the project",
         ),
+    r.register(
+        ActionDef::new(
+            "edit.linked_segment",
+            "Properties (pre-planning)",
+            "Open the properties of the segment the selected component is linked to",
+        ),
+        |s: &mut AppState, _| {
+            let id = s
+                .selected_linked_segment()
+                .ok_or_else(|| ActionError::Failed("Select a linked component".into()))?;
+            s.open_segment(id);
+            Ok(())
+        },
+    );
+    r.enabled_when("edit.linked_segment", |s| {
+        s.selected_linked_segment().is_some()
+    });
         |s: &mut AppState, _| {
             crate::dock::toggle_panel(&mut s.dock, &mut s.flyouts, crate::dock::Tab::Preplanning);
             Ok(())
@@ -611,7 +628,8 @@ mod tests {
             )
             .unwrap();
         s.selected_page = Some(page);
-        s.place_preplanned(l).unwrap();
+        s.place_preplanned(&[seized_core::planning_place::Item::segment(l)], None)
+            .unwrap();
         let rect = seized_geom::Shape::Rectangle {
             corner: seized_geom::pt(50.0, 50.0),
             width: 20.0,

@@ -211,6 +211,9 @@ pub enum Tool {
     /// Add a part (number, variant) to the devices of the components clicked (FUN-016 from
     /// the device list, FUN-027: a part dropped with Ctrl+Shift).
     AssignPart { part: (String, String) },
+    /// Assign a segment, a template or a PLC address to the component clicked (PRE-021), in
+    /// order; ends with the last of [`AppState::assigning`].
+    AssignSegment,
     /// Parts placed on a mounting panel one per click, in queue order (GED-076, GED-077);
     /// with `rail`, along that rail element, which the first click picks when none is
     /// chosen yet (GED-078).
@@ -553,7 +556,7 @@ impl Tool {
             Tool::ConnectionObjectLine { .. } => "Cable planning object",
             Tool::PlaceDiagonal { .. } => "Diagonal connection",
             Tool::DockText { .. } => "Dock text",
-            Tool::AssignFunction { .. } | Tool::AssignPart { .. } => "Assign",
+            Tool::AssignFunction { .. } | Tool::AssignPart { .. } | Tool::AssignSegment => "Assign",
             Tool::PlacePart { .. } => "Place on mounting panel",
             Tool::RoutingPoint { structure: false } => "Routing point",
             Tool::RoutingPoint { structure: true } => "Structure routing point",
@@ -667,6 +670,7 @@ impl Tool {
             Tool::DockText { .. } => "Pick the main text",
             Tool::AssignFunction { .. } => "Click the component that takes the function",
             Tool::AssignPart { .. } => "Click the components whose devices take the part",
+            Tool::AssignSegment => "Click the component the segment is assigned to",
             Tool::PlacePart {
                 rail: Some(None), ..
             } => "Pick the mounting rail",
@@ -714,6 +718,7 @@ impl Tool {
             Tool::DockText { .. }
                 | Tool::AssignFunction { .. }
                 | Tool::AssignPart { .. }
+                | Tool::AssignSegment
                 | Tool::CutOff
                 | Tool::ChangeLength { target: None }
         )
@@ -794,6 +799,7 @@ impl Tool {
             | Tool::DockText { .. }
             | Tool::AssignFunction { .. }
             | Tool::AssignPart { .. }
+            | Tool::AssignSegment
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
             | Tool::TopologyFunction { .. }
@@ -849,6 +855,7 @@ impl Tool {
             Tool::DockText { text } => text.is_some(),
             Tool::AssignFunction { .. }
             | Tool::AssignPart { .. }
+            | Tool::AssignSegment
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
             | Tool::TopologyFunction { .. }
@@ -914,6 +921,7 @@ impl Tool {
                 queue: queue.clone(),
             },
             Tool::AssignPart { part } => Tool::AssignPart { part: part.clone() },
+            Tool::AssignSegment => Tool::AssignSegment,
             Tool::PlacePart { queue, rail } => Tool::PlacePart {
                 queue: queue.clone(),
                 rail: *rail,
@@ -1456,6 +1464,7 @@ impl Tool {
             Tool::DockText { .. }
             | Tool::AssignFunction { .. }
             | Tool::AssignPart { .. }
+            | Tool::AssignSegment
             | Tool::PlacePart { .. }
             | Tool::RoutingPoint { .. }
             | Tool::RoutingPath { .. }
@@ -1692,6 +1701,12 @@ impl AppState {
         }
         if matches!(self.tools.active, Tool::ConnectionObjectLine { .. }) {
             return self.connection_object_pick(page, p);
+        }
+        if self.tools.active == Tool::AssignSegment {
+            let target = self
+                .segment_target(page, p, tol)
+                .ok_or("Click a component")?;
+            return self.assign_next_segment(target);
         }
         if let Tool::AssignFunction { queue } = &self.tools.active {
             let Some(source) = queue.first().copied() else {
@@ -2359,6 +2374,7 @@ impl AppState {
         number: u32,
         variant: seized_core::symbol::VariantName,
     ) -> Result<(), String> {
+        use seized_core::command::Change;
         use seized_core::component;
         let doc = &self.session().ok_or("no project is open")?.doc;
         // FLU-001: the symbol of the page's representation, where it has a counterpart.
@@ -2372,7 +2388,15 @@ impl AppState {
             seized_core::symbol::VariantName::A
         };
         // The symbol reference is Seized Schematic's to write (read-only to users).
-        let changes = component::place_existing(doc, page, id, library, &symbol, variant, at)?;
+        let mut changes = component::place_existing(doc, page, id, library, &symbol, variant, at)?;
+        // PRE-020: the representation type chosen for it, whatever the page's type is.
+        if let Some((ids, r)) = &self.placed_as
+            && ids.contains(&id)
+        {
+            let key = seized_core::function::REPRESENTATION_KEY;
+            changes.retain(|c| !matches!(c, Change::SetProp { key: k, .. } if k == key));
+            changes.push(Change::set(id, key, Value::Int(r.code())));
+        }
         let label = self.i18n.tr("Place function").to_string();
         self.commit_on_page_with(page, label, Vec::new(), changes)?;
         self.retain_variant(id, variant);

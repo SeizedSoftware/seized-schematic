@@ -1,9 +1,6 @@
-//! Planning objects and the detailed planning made from them (T7.27, T7.28, ADR-0113;
-//! spec PRE-017, PRE-020, PRE-021, PRE-025): planning objects from parts, placing and
-//! assigning them, and pages generated from their macros.
+//! Planning objects made from parts (T7.27, ADR-0113; spec PRE-017).
 
-use seized_core::command::Change;
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::ObjectId;
 use seized_core::planning as pl;
 
 use crate::state::AppState;
@@ -44,256 +41,14 @@ impl AppState {
     }
 }
 
-/// Where a page is full of macros placed side by side, or in a column (PRE-025), mm: the
-/// drawing area of the standard schematic frame.
-const PAGE_FULL_X: f64 = 380.0;
-const PAGE_FULL_Y: f64 = 260.0;
-
-impl AppState {
-    /// Place (PRE-020): planning object `seg`'s templates become linked functions, placed
-    /// on `page` one per click.
-    pub fn place_planning_object(
-        &mut self,
-        page: ObjectId,
-        seg: ObjectId,
-    ) -> Result<usize, String> {
-        let p = self.project.as_ref().ok_or("no project is open")?;
-        let root = p.root;
-        let (ids, mut changes) =
-            pl::functions_from_templates(&p.session.doc, root, seg, &self.completion())?;
-        // PRE-038: device protection for functions placed for planning objects.
-        if self.settings.bool(pl::DEVICE_PROTECTION_SETTING) {
-            changes.extend(pl::protect_linked(&changes));
-        }
-        let label = self.i18n.tr("Place planning object").to_string();
-        let p = self.project.as_mut().ok_or("no project is open")?;
-        p.session
-            .commit_system(&label, changes)
-            .map_err(|e| e.to_string())?;
-        let n = ids.len();
-        self.drop_functions(page, ids);
-        Ok(n)
-    }
-
-    /// The macro file of planning object `o` with the variant asked for (PRE-015): its own
-    /// macro, else its part's.
-    fn planning_macro(
-        &self,
-        doc: &Document,
-        o: &seized_core::object::Object,
-    ) -> Option<(std::path::PathBuf, Option<char>)> {
-        let letter = o.text(pl::VARIANT_KEY).trim().chars().next();
-        let own = o.text(pl::MACRO_KEY);
-        if !own.trim().is_empty() {
-            return Some((self.macro_path(own)?, letter));
-        }
-        let (name, variant) = self.segment_part_macro(doc, o)?;
-        Some((self.macro_path(&name)?, letter.or(variant.chars().next())))
-    }
-
-    /// Generate new page from macro (PRE-025): the macros of planning objects `ids` placed on
-    /// new pages named from their structure identifiers, one per page, or with the setting
-    /// several on one page, side by side (or in a column) until a page is full (PRE-038).
-    /// The placed functions are linked to their object, the pages entered in its page list;
-    /// with the protection settings on, the functions get device protection and the pages
-    /// change protection. Returns the pages made.
-    pub fn generate_pages_from_macros(
-        &mut self,
-        ids: &[ObjectId],
-    ) -> Result<Vec<ObjectId>, String> {
-        use seized_core::identifier::Block;
-        let several = self.settings.bool(pl::SEVERAL_MACROS_SETTING);
-        let below = several && self.settings.bool(pl::BELOW_SETTING);
-        let margin = self.settings.dec(pl::MARGIN_SETTING);
-        let spacing = self.settings.dec(pl::SPACING_SETTING);
-        let protect_functions = self.settings.bool(pl::DEVICE_PROTECTION_SETTING);
-        let syntax = self.completion().syntax.clone();
-        let mut pages: Vec<ObjectId> = Vec::new();
-        let mut current: Option<(ObjectId, f64)> = None;
-        for id in ids {
-            let doc = &self.session().ok_or("no project is open")?.doc;
-            let o = doc.get(*id).ok_or("No such segment")?.clone();
-            let (file, letter) = self.planning_macro(doc, &o).ok_or_else(|| {
-                format!(
-                    "{} has no macro",
-                    o.text(seized_core::segments::DESIGNATION_KEY)
-                )
-            })?;
-            let letter = letter
-                .or_else(|| {
-                    seized_store::macro_file::variants(&file)
-                        .ok()?
-                        .first()
-                        .map(|v| v.letter)
-                })
-                .ok_or_else(|| format!("{} holds no variant", file.display()))?;
-            let function =
-                seized_core::segments::complete(doc, &o, Block::FunctionDesignation, &syntax);
-            let location =
-                seized_core::segments::complete(doc, &o, Block::LocationDesignation, &syntax);
-            // The cursor runs along X, or along Y in a column.
-            let full = if below { PAGE_FULL_Y } else { PAGE_FULL_X };
-            let (page, at) = match current {
-                Some((page, at)) if several && at < full => (page, at),
-                _ => {
-                    let page = self.free_page(&function, &location)?;
-                    pages.push(page);
-                    (page, margin)
-                }
-            };
-            let point = if below {
-                seized_geom::Point::new(margin, at)
-            } else {
-                seized_geom::Point::new(at, 0.0)
-            };
-            let placed = self.unattended(|s| s.place_macro(&file, letter, page, point))?;
-            let doc = &self.session().ok_or("no project is open")?.doc;
-            let end = placed
-                .iter()
-                .filter_map(|e| doc.get(*e))
-                .filter_map(seized_core::graphics::shape_of)
-                .map(|s| {
-                    let b = s.bounds();
-                    if below { b.max.y } else { b.max.x }
-                })
-                .fold(at, f64::max);
-            let mut changes: Vec<Change> = placed
-                .iter()
-                .filter(|e| {
-                    doc.get(**e)
-                        .is_some_and(|f| f.class == seized_core::function::CLASS)
-                })
-                .map(|e| pl::link(*e, *id))
-                .collect();
-            let mut assigned = pl::pages(doc, &o);
-            if !assigned.contains(&page) {
-                assigned.push(page);
-                changes.push(pl::set_pages(*id, &assigned));
-            }
-            if protect_functions {
-                changes.extend(pl::protect_linked(&changes));
-            }
-            let label = self.i18n.tr("Generate new page from macro").to_string();
-            let p = self.project.as_mut().ok_or("no project is open")?;
-            p.session
-                .commit_system(&label, changes)
-                .map_err(|e| e.to_string())?;
-            current = Some((page, end + spacing));
-        }
-        // PRE-038: protected once all macros are on them, so a later macro still fits.
-        if self.settings.bool(pl::PAGE_PROTECTION_SETTING) {
-            let doc = &self.session().ok_or("no project is open")?.doc;
-            let changes: Vec<Change> = pages
-                .iter()
-                .filter_map(|p| doc.get(*p))
-                .map(|p| {
-                    seized_core::protection::set_source(
-                        p,
-                        seized_core::protection::Source::PrePlanning,
-                        true,
-                    )
-                })
-                .collect();
-            let label = self.i18n.tr("Generate new page from macro").to_string();
-            let p = self.project.as_mut().ok_or("no project is open")?;
-            p.session
-                .commit_system(&label, changes)
-                .map_err(|e| e.to_string())?;
-        }
-        Ok(pages)
-    }
-
-    /// A new schematic page of function designation `function` and location `location`,
-    /// named by the next free number there.
-    fn free_page(&mut self, function: &str, location: &str) -> Result<ObjectId, String> {
-        let names: Vec<String> = self
-            .session()
-            .map(|s| {
-                seized_core::page::pages(&s.doc, &self.page_structure)
-                    .into_iter()
-                    .map(|p| p.full_name(&self.page_structure))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for n in 1.. {
-            let name = n.to_string();
-            if names.iter().any(|x| {
-                x.ends_with(&format!("/{name}")) && x.contains(function) && x.contains(location)
-            }) {
-                continue;
-            }
-            if let Ok(id) = self.create_page(
-                &name,
-                seized_core::PageType::SchematicMultiLine,
-                "",
-                function,
-                location,
-            ) {
-                return Ok(id);
-            }
-        }
-        unreachable!("a free page name exists")
-    }
-
-    /// Assign (PRE-021): segment `seg` to the component selected on the page.
-    pub fn assign_segment_to_selection(&mut self, seg: ObjectId) -> Result<(), String> {
-        let target = match self
-            .element_selection
-            .ids
-            .iter()
-            .copied()
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [one] => *one,
-            _ => return Err("Select one component on the page".into()),
-        };
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = pl::assign(doc, seg, target)?;
-        // PRE-038: device protection, a read-only property, as a system change.
-        let system = if self.settings.bool(pl::DEVICE_PROTECTION_SETTING) {
-            pl::protect_linked(&changes)
-        } else {
-            Vec::new()
-        };
-        let page = doc
-            .get(target)
-            .and_then(|o| o.parent)
-            .ok_or("The component lies on no page")?;
-        let label = self.i18n.tr("Assign").to_string();
-        self.commit_on_page_with(page, label, changes, system)
-    }
-
-    /// Split (PRE-021): the selected component's link removed.
-    pub fn split_selection(&mut self) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let ids: Vec<ObjectId> = self
-            .element_selection
-            .ids
-            .iter()
-            .copied()
-            .filter(|id| {
-                doc.get(*id)
-                    .is_some_and(|o| pl::linked_segment(o).is_some())
-            })
-            .collect();
-        let page = ids
-            .first()
-            .and_then(|id| doc.get(*id))
-            .and_then(|o| o.parent)
-            .ok_or("Select linked components")?;
-        let changes = ids.into_iter().map(pl::split).collect();
-        let label = self.i18n.tr("Split").to_string();
-        self.commit_on_page(page, label, changes)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::segment_nav_ui::NewSegment;
     use crate::state::Dialog;
+    use seized_core::command::Change;
+    use seized_core::planning_place::Item;
     use seized_core::segments::{self as sg, Basic};
     use seized_core::value::Value;
 
@@ -403,6 +158,22 @@ mod tests {
         assert_eq!(pl::templates(doc, o).len(), 1);
     }
 
+    /// The pages generating from the macros of `objects` makes.
+    fn generated(s: &mut AppState, objects: &[ObjectId]) -> Vec<ObjectId> {
+        let pages = |s: &AppState| -> Vec<ObjectId> {
+            let doc = &s.session().unwrap().doc;
+            doc.of_class(seized_core::props::class::PAGE)
+                .map(|p| p.id)
+                .collect()
+        };
+        let before = pages(s);
+        s.generate_from_macros(objects, None).unwrap();
+        assert!(s.dialog.is_none(), "one variant each: nothing to ask");
+        let mut now = pages(s);
+        now.retain(|p| !before.contains(p));
+        now
+    }
+
     #[test]
     fn detailed_planning_from_planning_objects() {
         // PRE-020 acceptance: an object with two templates places two linked functions.
@@ -446,7 +217,11 @@ mod tests {
             .create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
             .unwrap();
         s.open_page(page);
-        assert_eq!(s.place_planning_object(page, m).unwrap(), 2);
+        assert_eq!(
+            s.place_planning_items(page, &[Item::segment(m)], None)
+                .unwrap(),
+            2
+        );
         assert!(
             s.dialog.is_none(),
             "the coil symbol fits: no symbol selection"
@@ -520,7 +295,7 @@ mod tests {
         s.settings
             .set(pl::SEVERAL_MACROS_SETTING, Value::Bool(true))
             .unwrap();
-        let pages = s.generate_pages_from_macros(&objects).unwrap();
+        let pages = generated(&mut s, &objects);
         assert_eq!(pages.len(), 1, "one page for all three");
         let doc = &s.session().unwrap().doc;
         let mut lefts: Vec<f64> = doc
@@ -545,7 +320,7 @@ mod tests {
         s.settings
             .set(pl::PAGE_PROTECTION_SETTING, Value::Bool(true))
             .unwrap();
-        let more = s.generate_pages_from_macros(&objects[..2]).unwrap();
+        let more = generated(&mut s, &objects[..2]);
         assert_eq!(more.len(), 2);
         let doc = &s.session().unwrap().doc;
         assert!(seized_core::protection::own(doc.get(more[0]).unwrap()));

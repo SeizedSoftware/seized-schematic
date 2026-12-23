@@ -5087,6 +5087,24 @@ impl SettingsRegistry {
                 "Place macros below each other",
                 "With several macros on one page, they are stacked downwards and the spacing applies in Y (PRE-038)",
             ),
+            def(
+                crate::planning::ONLY_STRUCTURE_SETTING,
+                Layer::Project,
+                "Pre-planning",
+                Bool,
+                Value::Bool(false),
+                "Take into account only structure identifiers of structure segments",
+                "A planning object's own structure identifiers go only to the functions matching its templates; off, they name the generated pages and go to every function of its macro as well (PRE-038, PRE-025)",
+            ),
+            def(
+                crate::planning::KEEP_PAGE_NAMES_SETTING,
+                Layer::Project,
+                "Pre-planning",
+                Bool,
+                Value::Bool(false),
+                "Keep page names when inserting page macros",
+                "Pages from the page macros of planning objects keep their names; off, they are named from 1. A name taken already is always numbered on (PRE-038)",
+            ),
             // GED-090: operational sequence sheets (ADR-0116).
             def(
                 crate::sequence::SYMBOL_LIBRARY_SETTING,

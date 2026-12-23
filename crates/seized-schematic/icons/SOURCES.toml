@@ -532,6 +532,7 @@
 "data.harness_navigator" = { kind = "own", from = "bundled wires + tree" }
 "insert.net_definition_point" = { kind = "own", from = "line + small square + net dots" }
 "data.segment_definitions" = { kind = "own", from = "segment + settings" }
+"edit.linked_segment" = { kind = "own", from = "segment + device + link" }
 "insert.structure_segment_box" = { kind = "own", from = "nested boxes" }
 "insert.planning_object_box" = { kind = "own", from = "box + device square" }
 "insert.connected_functions" = { kind = "own", from = "device + connected devices" }

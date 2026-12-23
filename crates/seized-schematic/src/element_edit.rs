@@ -1319,6 +1319,9 @@ impl AppState {
                     self.settings
                         .bool(seized_core::macro_box::NESTED_BOXES_SETTING),
                 );
+                if let Some(seg) = inserting.as_ref().and_then(|i| i.segment) {
+                    seized_core::planning_place::mark(&mut changes, seg);
+                }
                 // FUN-026: what the part's macro holds in its other variants, unplaced.
                 if let Some((number, variant)) = inserting.as_ref().and_then(|i| i.part.clone())
                     && let Some((main, others)) =
@@ -1340,7 +1343,7 @@ impl AppState {
         };
         let label = self.i18n.tr(label).to_string();
         // MAC-024: the placeholders inserted, for the value set dialog after the step.
-        let placeholders: Vec<ObjectId> = changes
+        let mut placeholders: Vec<ObjectId> = changes
             .iter()
             .filter_map(|c| match c {
                 Change::Insert(o)
@@ -1356,9 +1359,19 @@ impl AppState {
         if inserting.is_none() {
             changes.extend(self.smart_paste(page, &changes, &copied)?);
         }
-        self.commit_copies_on_page(page, label, changes, system, copied)?;
+        let mark = self.session().map_or(0, |s| s.history.mark());
+        self.commit_copies_on_page(page, label.clone(), changes, system, copied)?;
         self.element_selection.page = Some(page);
-        self.element_selection.ids = ids.into_iter().collect();
+        self.element_selection.ids = ids.iter().copied().collect();
+        // PRE-025: the macro of a planning object takes over its data, in the same step.
+        if let Some(seg) = inserting.as_ref().and_then(|i| i.segment) {
+            let filled = self.adopt_segment_macro(seg, &ids);
+            if let Some(p) = self.project.as_mut() {
+                p.session.history.squash_since(mark, &label);
+            }
+            let filled = filled?;
+            placeholders.retain(|p| !filled.contains(p));
+        }
         if !drawing
             && !placeholders.is_empty()
             && self

@@ -911,6 +911,8 @@ impl SeizedSchematicApp {
             Dialog::AddPart(_) => "Add part",
             Dialog::Reroute(_) => "Change route",
             Dialog::Segment(_) => "Segment",
+            Dialog::MacroPlacement(_) => "Select representation type and variant",
+            Dialog::UpdateDetailed(_) => "Update detailed planning",
             Dialog::SegmentDefinitions(_) => "Configure segment definitions",
             Dialog::Reports(_) => "Reports",
             Dialog::Labeling(_) => "Manufacturing data export / Labeling",
@@ -1561,6 +1563,12 @@ impl SeizedSchematicApp {
                 }
                 Dialog::Segment(d) => {
                     keep = !crate::segment_dialog_ui::segment_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::MacroPlacement(d) => {
+                    keep = !crate::planning_place_ui::macro_placement_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::UpdateDetailed(d) => {
+                    keep = !crate::planning_place_ui::update_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::SegmentDefinitions(d) => {
                     keep = !crate::segment_definitions_ui::definitions_ui(&mut self.state, ui, &i, d);
@@ -2925,6 +2933,7 @@ mod ui_tests {
     mod panel_layout;
     mod pilot_cabinet;
     mod preplanning;
+    mod preplanning_placing;
     mod projects;
     mod property_model;
     mod routing3d;

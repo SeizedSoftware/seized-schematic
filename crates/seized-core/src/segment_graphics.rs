@@ -347,17 +347,6 @@ pub fn end_value(id: ObjectId) -> Value {
     Value::Text(id.to_string())
 }
 
-/// The segment of the innermost box of `page` around point `p`.
-fn segment_at(doc: &Document, page: ObjectId, p: seized_geom::Point) -> Option<ObjectId> {
-    let dot = Shape::Rectangle {
-        corner: seized_geom::Point::new(p.x - 0.01, p.y - 0.01),
-        width: 0.02,
-        height: 0.02,
-        angle: 0.0,
-    };
-    container(doc, page, &dot, None).and_then(segment_of)
-}
-
 /// The closest segment both `a` and `b` lie below, if any.
 fn common_parent(doc: &Document, a: ObjectId, b: ObjectId) -> Option<ObjectId> {
     let above = |id: ObjectId| -> Vec<ObjectId> {

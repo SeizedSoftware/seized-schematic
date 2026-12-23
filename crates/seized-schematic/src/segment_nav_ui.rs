@@ -6,9 +6,11 @@ use std::collections::BTreeMap;
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::function::Representation;
 use seized_core::identifier::Block;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::page::NaturalKey;
+use seized_core::planning_place::Item;
 use seized_core::segment_graphics as graphics;
 use seized_core::segment_tree as tree;
 use seized_core::segments::{self as sg, Basic, Definition};
@@ -23,7 +25,8 @@ use crate::icons::{badge, ui as icon};
 use crate::nav_commands::{Common, ListMode};
 use crate::nav_list::Cell;
 use crate::picker::FileKind;
-use crate::state::AppState;
+use crate::planning_place_ui::DetailedUpdate;
+use crate::state::{AppState, Dialog};
 
 /// The settings page of what the tree shows (PRE-011, the tree view dialog).
 const TREE_PAGE: &str = "User/Pre-planning navigator";
@@ -74,9 +77,12 @@ pub struct NewDevice {
     pub definition: String,
 }
 
-/// Segments dragged from the navigator.
+/// Rows dragged from the navigator: segments, or templates and PLC addresses of segments.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DraggedSegments(pub Vec<ObjectId>);
+pub struct DraggedSegments {
+    pub segments: Vec<ObjectId>,
+    pub items: Vec<Item>,
+}
 
 /// What a segment dropped on another one does (PRE-011, PRE-018).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -363,7 +369,7 @@ impl AppState {
                 doc.get(**id)
                     .is_some_and(|o| pl::linked_segment(o).is_some())
             })
-            .map(|id| pl::split(*id))
+            .flat_map(|id| seized_core::planning_place::split(*id))
             .collect();
         self.segment_system_step("Split", changes)
     }
@@ -489,8 +495,8 @@ enum Kind {
     /// A connection planning object under its source (PRE-018): shown, not stored.
     AutomaticLink,
     Plc,
-    /// A function template; read-only when it comes from the segment's part.
-    Template,
+    /// A function template of this segment; read-only when it comes from its part.
+    Template(ObjectId),
     Function,
     /// A structure box of the segment on a P&I page.
     StructureBox,
@@ -658,7 +664,7 @@ impl<'a> Builder<'a> {
                 let name = seized_core::function_definitions::library()
                     .get(&key)
                     .map_or(key.clone(), |d| self.state.i18n.tr(d.name()).to_string());
-                children.push(self.leaf(t.id, Kind::Template, name));
+                children.push(self.leaf(t.id, Kind::Template(o.id), name));
             }
         }
         for p in self.boxes.get(&o.id).into_iter().flatten() {
@@ -798,10 +804,10 @@ fn icons(ui: &mut egui::Ui, i: &I18n, doc: &Document, n: &Node) {
         Kind::Link => show(icon::SEGMENT_LINK, "Link"),
         Kind::AutomaticLink => show(icon::SEGMENT_LINK, "Connection planning object"),
         Kind::Plc => show(icon::SEGMENT_PLC_ADDRESS, "PLC address"),
-        Kind::Template if function::Function(o).is_main() => {
+        Kind::Template(_) if function::Function(o).is_main() => {
             show(icon::TEMPLATE_MAIN, "Function template (main function)");
         }
-        Kind::Template => show(
+        Kind::Template(_) => show(
             icon::TEMPLATE_AUXILIARY,
             "Function template (auxiliary function)",
         ),
@@ -824,9 +830,11 @@ fn icons(ui: &mut egui::Ui, i: &I18n, doc: &Document, n: &Node) {
 enum Ask {
     New(ObjectId),
     NewDevice(ObjectId),
-    Place(ObjectId),
+    /// On the page shown, as this representation type.
+    Place(Vec<Item>, Option<Representation>),
+    PlaceMacro(ObjectId),
     Generate(Vec<ObjectId>),
-    Assign(ObjectId),
+    Assign(Vec<Item>),
     Split,
     SaveMacro(Vec<ObjectId>),
     InsertMacro(ObjectId),
@@ -865,6 +873,65 @@ enum Ask {
     Common(Common),
 }
 
+/// What placing or assigning rows `ids` takes: segments (a link's own), PLC addresses, and
+/// templates, those of a part belonging to segment `owner`.
+fn items_of(doc: &Document, ids: &[ObjectId], owner: Option<ObjectId>) -> Vec<Item> {
+    ids.iter()
+        .filter_map(|id| {
+            let o = doc.get(*id)?;
+            match o.class.as_str() {
+                sg::CLASS => Some(Item::segment(o.id)),
+                sg::LINK_CLASS => sg::link_target(o).map(Item::segment),
+                pl::PLC_CLASS | function_template::CLASS => Some(Item {
+                    segment: segment_behind(doc, o).or(owner)?,
+                    part: Some(o.id),
+                }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// Place and Place as (PRE-020): the representation type is chosen here, independent of the
+/// page.
+fn place_menu(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    state: &AppState,
+    items: &[Item],
+    ask: &mut Option<Ask>,
+) {
+    let on = state.can_edit() && state.selected_page.is_some() && !items.is_empty();
+    if ui
+        .add_enabled(on, egui::Button::new(i.tr("Place")))
+        .clicked()
+    {
+        *ask = Some(Ask::Place(items.to_vec(), None));
+        ui.close();
+    }
+    ui.add_enabled_ui(on, |ui| {
+        ui.menu_button(i.tr("Place as"), |ui| {
+            for r in PLACED_AS {
+                if ui.button(i.tr(r.label())).clicked() {
+                    *ask = Some(Ask::Place(items.to_vec(), Some(r)));
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+/// The representation types functions are placed in (PRE-020).
+const PLACED_AS: [Representation; 7] = [
+    Representation::MultiLine,
+    Representation::SingleLine,
+    Representation::Overview,
+    Representation::PAndI,
+    Representation::FluidPower,
+    Representation::Topology,
+    Representation::Functional,
+];
+
 /// The menu of row `n` for the selected rows `these`.
 fn menu(
     ui: &mut egui::Ui,
@@ -879,7 +946,7 @@ fn menu(
         return;
     };
     let edit = state.can_edit();
-    let mut item = |ui: &mut egui::Ui, enabled: bool, label: &str, a: Ask| {
+    let item = |ui: &mut egui::Ui, ask: &mut Option<Ask>, enabled: bool, label: &str, a: Ask| {
         if ui
             .add_enabled(enabled, egui::Button::new(i.tr(label)))
             .clicked()
@@ -893,34 +960,42 @@ fn menu(
         Kind::Link => {
             // Commands on a link act on the segment (PRE-018); nothing goes below it.
             if let Some(t) = doc.get(id).and_then(sg::link_target) {
-                item(ui, true, "Go to (cross-referenced)", Ask::Select(t));
-                item(ui, true, "Properties", Ask::Properties(t));
+                item(ui, ask, true, "Go to (cross-referenced)", Ask::Select(t));
+                item(ui, ask, true, "Properties", Ask::Properties(t));
             }
-            item(ui, edit, "Delete", Ask::Delete(these.to_vec()));
+            item(ui, ask, edit, "Delete", Ask::Delete(these.to_vec()));
             return;
         }
         Kind::AutomaticLink => {
-            item(ui, true, "Go to (cross-referenced)", Ask::Select(id));
-            item(ui, true, "Properties", Ask::Properties(id));
+            item(ui, ask, true, "Go to (cross-referenced)", Ask::Select(id));
+            item(ui, ask, true, "Properties", Ask::Properties(id));
             return;
         }
-        Kind::Plc | Kind::Template => {
-            let segment = doc.get(id).and_then(|o| segment_behind(doc, o));
+        Kind::Plc | Kind::Template(_) => {
+            let owner = match kind {
+                Kind::Template(s) => Some(*s),
+                _ => None,
+            };
+            let segment = owner.or_else(|| doc.get(id).and_then(|o| segment_behind(doc, o)));
+            let items = items_of(doc, these, owner);
+            place_menu(ui, i, state, &items, ask);
             // A template of the segment's part belongs to the part.
             let own = doc
                 .get(id)
                 .is_some_and(|o| o.parent == segment && segment.is_some());
+            item(ui, ask, edit, "Assign", Ask::Assign(items));
             if let Some(s) = segment {
-                item(ui, true, "Properties", Ask::Properties(s));
+                item(ui, ask, true, "Properties", Ask::Properties(s));
             }
-            item(ui, edit && own, "Delete", Ask::Delete(these.to_vec()));
+            item(ui, ask, edit && own, "Delete", Ask::Delete(these.to_vec()));
             return;
         }
         Kind::Function | Kind::Page => {
-            item(ui, true, "Go to (graphic)", Ask::GoToObject(id));
-            item(ui, edit, "Disconnect", Ask::Disconnect(these.to_vec()));
+            item(ui, ask, true, "Go to (graphic)", Ask::GoToObject(id));
+            item(ui, ask, edit, "Disconnect", Ask::Disconnect(these.to_vec()));
             item(
                 ui,
+                ask,
                 edit && *kind == Kind::Function,
                 "Delete",
                 Ask::DeleteFunctions(these.to_vec()),
@@ -928,61 +1003,77 @@ fn menu(
             return;
         }
         Kind::StructureBox => {
-            item(ui, true, "Go to (graphic)", Ask::GoToObject(id));
+            item(ui, ask, true, "Go to (graphic)", Ask::GoToObject(id));
             return;
         }
         Kind::Document(file) => {
-            item(ui, true, "Open", Ask::Open(file.clone()));
+            item(ui, ask, true, "Open", Ask::Open(file.clone()));
             return;
         }
         Kind::Unassigned => return,
     }
     let Some(o) = doc.get(id) else { return };
     let segments = segments_of(doc, these);
-    item(ui, edit, "New segment…", Ask::New(id));
+    item(ui, ask, edit, "New segment…", Ask::New(id));
     item(
         ui,
+        ask,
         edit && !pl::part_definitions(doc, id).is_empty(),
         "New device (planning object)…",
         Ask::NewDevice(id),
     );
-    item(ui, edit, "Rename", Ask::Rename(id));
-    item(ui, true, "Copy", Ask::Copy(segments.clone()));
+    item(ui, ask, edit, "Rename", Ask::Rename(id));
+    item(ui, ask, true, "Copy", Ask::Copy(segments.clone()));
     item(
         ui,
+        ask,
         edit && !state.preplanning_nav.clipboard.is_empty(),
         "Paste",
         Ask::Paste(id),
     );
     item(
         ui,
+        ask,
         edit && !state.preplanning_nav.copied.is_empty() && !state.preplanning_nav.mode.list,
         "Insert link",
         Ask::Link(id),
     );
-    item(ui, edit, "Duplicate", Ask::Duplicate(segments.clone()));
-    item(ui, edit, "Delete", Ask::Delete(these.to_vec()));
-    item(ui, true, "Properties", Ask::Properties(id));
+    item(ui, ask, edit, "Duplicate", Ask::Duplicate(segments.clone()));
+    item(ui, ask, edit, "Delete", Ask::Delete(these.to_vec()));
+    item(ui, ask, true, "Properties", Ask::Properties(id));
     ui.separator();
     let others = tree::exchangeable(doc, &segments);
     ui.add_enabled_ui(edit && !others.is_empty(), |ui| {
         ui.menu_button(i.tr("Change segment definition"), |ui| {
             for name in &others {
                 let a = Ask::ChangeDefinition(segments.clone(), name.clone());
-                item(ui, true, &state.definition_title(name), a);
+                item(ui, ask, true, &state.definition_title(name), a);
             }
         });
     });
     item(
         ui,
+        ask,
         edit,
         "Number PCT loops",
         Ask::NumberLoops(segments.clone()),
     );
     if graphics::is_connection_object(doc, o) {
-        item(ui, edit, "Exchange source and target", Ask::Exchange(id));
+        item(
+            ui,
+            ask,
+            edit,
+            "Exchange source and target",
+            Ask::Exchange(id),
+        );
     }
-    item(ui, edit, "Protection…", Ask::Protection(segments.clone()));
+    item(
+        ui,
+        ask,
+        edit,
+        "Protection…",
+        Ask::Protection(segments.clone()),
+    );
     ui.menu_button(i.tr("Segment template"), |ui| {
         let templated = segments.iter().filter_map(|s| doc.get(*s)).any(|o| {
             !o.text(seized_core::segment_template::SEGMENT_KEY)
@@ -990,18 +1081,21 @@ fn menu(
         });
         item(
             ui,
+            ask,
             edit,
             "New segment template from segment",
             Ask::NewTemplate(id),
         );
         item(
             ui,
+            ask,
             edit && templated,
             "Reset to segment template",
             Ask::ResetTemplate(segments.clone()),
         );
         item(
             ui,
+            ask,
             edit && templated,
             "Remove segment template",
             Ask::RemoveTemplate(segments.clone()),
@@ -1009,49 +1103,67 @@ fn menu(
     });
     ui.separator();
     // PRE-020, PRE-021, PRE-024, PRE-025, PRE-037: detailed planning.
+    let items: Vec<Item> = segments.iter().copied().map(Item::segment).collect();
+    place_menu(ui, i, state, &items, ask);
+    let has_macro = |id: &ObjectId| {
+        doc.get(*id)
+            .is_some_and(|o| state.planning_macro(doc, o).is_some())
+    };
     item(
         ui,
-        edit && state.selected_page.is_some(),
-        "Place",
-        Ask::Place(id),
+        ask,
+        edit && state.selected_page.is_some() && has_macro(&id),
+        "Place macro…",
+        Ask::PlaceMacro(id),
     );
     item(
         ui,
-        edit,
+        ask,
+        edit && segments.iter().any(has_macro),
         "Generate new page from macro",
-        Ask::Generate(segments.clone()),
+        Ask::Generate(segments.iter().copied().filter(has_macro).collect()),
     );
     item(
         ui,
+        ask,
         edit,
         "Update detailed planning…",
         Ask::UpdateDetailed(segments.clone()),
     );
-    item(ui, edit, "Import pre-planning data…", Ask::Import(id));
-    item(ui, edit, "Assign", Ask::Assign(id));
-    item(ui, edit, "Split", Ask::Split);
+    item(ui, ask, edit, "Import pre-planning data…", Ask::Import(id));
+    item(ui, ask, edit, "Assign", Ask::Assign(items));
+    item(ui, ask, edit, "Split", Ask::Split);
     ui.separator();
     item(
         ui,
+        ask,
         true,
         "Create pre-planning macro…",
         Ask::SaveMacro(segments.clone()),
     );
-    item(ui, edit, "Insert pre-planning macro…", Ask::InsertMacro(id));
+    item(
+        ui,
+        ask,
+        edit,
+        "Insert pre-planning macro…",
+        Ask::InsertMacro(id),
+    );
     ui.separator();
     item(
         ui,
+        ask,
         true,
         "Go to (cross-referenced)",
         Ask::GoToSegment(id, false),
     );
     item(
         ui,
+        ask,
         true,
         "Go to (detailed planning)",
         Ask::GoToSegment(id, true),
     );
-    item(ui, true, "Tree view…", Ask::TreeView);
+    item(ui, ask, true, "Tree view…", Ask::TreeView);
     if let Some(c) =
         crate::nav_commands::menu(ui, i, &segments, false, Some(&state.preplanning_nav.mode))
     {
@@ -1070,9 +1182,10 @@ fn run(state: &mut AppState, a: Ask) {
         Ask::NewDevice(parent) => state.part_chooser().map(|ed| {
             state.preplanning_nav.part = Some((parent, ed));
         }),
-        Ask::Place(id) => state.place_preplanned(id),
-        Ask::Generate(ids) => state.generate_pages_from_macros(&ids).map(|_| ()),
-        Ask::Assign(id) => state.assign_segment_to_selection(id),
+        Ask::Place(items, shown) => state.place_preplanned(&items, shown),
+        Ask::PlaceMacro(id) => state.place_segment_macro(id),
+        Ask::Generate(ids) => state.generate_from_macros(&ids, None),
+        Ask::Assign(items) => state.start_assigning(items),
         Ask::Split => state.split_selection(),
         Ask::SaveMacro(ids) => {
             state.preplanning_nav.new_macro = Some((ids, String::new()));
@@ -1098,7 +1211,10 @@ fn run(state: &mut AppState, a: Ask) {
         Ask::ChangeDefinition(ids, name) => state.change_segment_definition(&ids, &name),
         Ask::Exchange(id) => state.exchange_segment_ends(id),
         Ask::UpdateDetailed(ids) => {
-            state.planning_update = Some((ids, Default::default()));
+            state.dialog = Some(Dialog::UpdateDetailed(DetailedUpdate {
+                segments: ids,
+                ..Default::default()
+            }));
             Ok(())
         }
         Ask::Import(id) => {
@@ -1145,9 +1261,15 @@ fn run(state: &mut AppState, a: Ask) {
 }
 
 impl AppState {
-    /// Place (PRE-012): segment `id` on the open page, as the page's type asks for.
-    pub fn place_preplanned(&mut self, id: ObjectId) -> Result<(), String> {
+    /// Place (PRE-012, PRE-020): `items` on the open page, as the page's type asks for, or
+    /// as representation type `shown`.
+    pub fn place_preplanned(
+        &mut self,
+        items: &[Item],
+        shown: Option<Representation>,
+    ) -> Result<(), String> {
         let page = self.selected_page.ok_or("Open the page to place on")?;
+        let id = items.first().ok_or("Select a segment")?.segment;
         let doc = &self.session().ok_or("no project is open")?.doc;
         let piping = doc
             .get(id)
@@ -1161,7 +1283,28 @@ impl AppState {
         if self.is_segment_page(page) {
             return self.start_segment_box(id);
         }
-        self.place_planning_object(page, id).map(|_| ())
+        self.place_planning_items(page, items, shown).map(|_| ())
+    }
+
+    /// Rows of the navigator dropped on the page shown (PRE-020): a planning object with a
+    /// macro places it, everything else its functions; segment pages take the segment.
+    pub fn drop_preplanned(&mut self, items: &[Item]) -> Result<(), String> {
+        if let [
+            Item {
+                segment,
+                part: None,
+            },
+        ] = items
+            && let Some(page) = self.selected_page
+            && !self.is_segment_page(page)
+            && let Some(doc) = self.session().map(|s| &s.doc)
+            && doc
+                .get(*segment)
+                .is_some_and(|o| self.planning_macro(doc, o).is_some())
+        {
+            return self.place_segment_macro(*segment);
+        }
+        self.place_preplanned(items, None)
     }
 
     /// Insert pre-planning macro (PRE-019): the file asked for, its description shown
@@ -1340,8 +1483,8 @@ enum Dropped {
 fn drop_on(ui: &egui::Ui, r: &egui::Response, id: ObjectId, out: &mut Out) {
     let keys = ui.input(|inp| inp.modifiers);
     if let Some(d) = r.dnd_release_payload::<DraggedSegments>() {
-        if !d.0.contains(&id) {
-            out.dropped = Some((id, Dropped::Segments(d.0.clone(), DropAs::of(keys))));
+        if !d.segments.is_empty() && !d.segments.contains(&id) {
+            out.dropped = Some((id, Dropped::Segments(d.segments.clone(), DropAs::of(keys))));
         }
     } else if let Some(p) = r.dnd_release_payload::<DraggedPart>() {
         // PRE-017: a planning object of the part.
@@ -1447,7 +1590,8 @@ impl TreeUi<'_> {
                     .and_then(sg::link_target)
                     .map_or(Ask::Select(n.id), Ask::Select),
                 Kind::AutomaticLink => Ask::Select(n.id),
-                Kind::Plc | Kind::Template => self
+                Kind::Template(s) => Ask::Properties(*s),
+                Kind::Plc => self
                     .doc
                     .get(n.id)
                     .and_then(|o| segment_behind(self.doc, o))
@@ -1456,9 +1600,27 @@ impl TreeUi<'_> {
                 _ => Ask::GoToObject(n.id),
             });
         }
-        if matches!(n.kind, Kind::Segment | Kind::Link) {
+        if matches!(
+            n.kind,
+            Kind::Segment | Kind::Link | Kind::Plc | Kind::Template(_)
+        ) {
             if r.drag_started() {
-                r.dnd_set_drag_payload(DraggedSegments(these.clone()));
+                let owner = match n.kind {
+                    Kind::Template(s) => Some(s),
+                    _ => None,
+                };
+                r.dnd_set_drag_payload(DraggedSegments {
+                    segments: these
+                        .iter()
+                        .copied()
+                        .filter(|id| {
+                            self.doc
+                                .get(*id)
+                                .is_some_and(|o| [sg::CLASS, sg::LINK_CLASS].contains(&&*o.class))
+                        })
+                        .collect(),
+                    items: items_of(self.doc, &these, owner),
+                });
             }
             if r.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

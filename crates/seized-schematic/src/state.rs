@@ -212,6 +212,10 @@ pub enum Dialog {
     Reroute(crate::routing_ui::RerouteDialog),
     /// A segment's tab (PRE-002, PRE-003).
     Segment(Box<crate::segment_dialog_ui::SegmentDialog>),
+    /// PRE-020, PRE-025: which variants of planning objects' macros are placed.
+    MacroPlacement(Box<crate::planning_place_ui::MacroPlacement>),
+    /// PRE-024: Update detailed planning.
+    UpdateDetailed(crate::planning_place_ui::DetailedUpdate),
     /// Configure segment definitions (PRE-006).
     SegmentDefinitions(crate::segment_definitions_ui::DefinitionsDialog),
     /// Synchronize parts (FUN-045).
@@ -720,7 +724,11 @@ pub struct AppState {
     /// The machining export dialog (MFG-001).
     pub nc_export_dialog: Option<crate::machining_ui::NcExportDialog>,
     /// Update detailed planning asked for these segments (PRE-024).
-    pub planning_update: Option<(Vec<ObjectId>, seized_core::planning_update::Options)>,
+    /// The segments, templates and PLC addresses still to assign (PRE-021).
+    pub assigning: Vec<seized_core::planning_place::Item>,
+    /// Functions being placed in a representation type of their own, whatever the page's
+    /// (PRE-020).
+    pub placed_as: Option<(Vec<ObjectId>, seized_core::function::Representation)>,
     pub options_nav: crate::options_nav::OptionsNav,
     /// The search results (EDT-036).
     pub results: crate::find_ui::Results,
@@ -1370,7 +1378,8 @@ impl AppState {
             export3d_dialog: None,
             import3d_dialog: None,
             nc_export_dialog: None,
-            planning_update: None,
+            assigning: Vec::new(),
+            placed_as: None,
             options_nav: Default::default(),
             insert_center: Default::default(),
             results: Default::default(),

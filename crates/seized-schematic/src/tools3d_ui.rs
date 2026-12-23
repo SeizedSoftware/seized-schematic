@@ -62,6 +62,8 @@ pub enum Command {
     PathProperties,
     DefinePoint,
     PointDirection,
+    /// Assign a segment to an item (PRE-021); started in the pre-planning navigator.
+    AssignSegment,
 }
 
 /// The nearest way to turn an item is a right angle.
@@ -162,6 +164,7 @@ impl Command {
                 ),
                 (Face, "Pick a face; the wires leave at right angles to it"),
             ],
+            Command::AssignSegment => &[(Face, "Pick the item the segment is assigned to")],
         }
     }
 
@@ -1257,6 +1260,7 @@ impl AppState {
             Command::PointDirection => {
                 self.change_point_direction(item_of(&first)?, first.point, last.normal)?;
             }
+            Command::AssignSegment => self.assign_next_segment(item_of(&last)?)?,
         }
         Ok(())
     }

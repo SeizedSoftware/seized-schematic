@@ -252,6 +252,7 @@ mod picker;
 mod piping_ui;
 mod placeholder_nav;
 mod placeholder_ui;
+mod planning_place_ui;
 mod planning_ui;
 mod platform;
 mod plc_address_ui;
