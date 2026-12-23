@@ -352,6 +352,25 @@ pub fn open_editor_tab(layout: &mut Layout, tab: Tab) {
     }
 }
 
+/// Whether a view, editor or form of the configurator is in the layout.
+pub fn has_config_tab(layout: &Layout) -> bool {
+    layout.iter_all_tabs().any(|(_, t)| {
+        matches!(
+            t,
+            Tab::ConfigLibraries
+                | Tab::ConfigProjects
+                | Tab::ConfigProperties
+                | Tab::ConfigLog
+                | Tab::ConfigSearch
+                | Tab::ConfigAnalysis
+                | Tab::ConfigExchange
+                | Tab::ConfigEditor(_)
+                | Tab::ConfigForm(..)
+                | Tab::ConfigFormSource(_)
+        )
+    })
+}
+
 /// The configurator component editors open, in tab order.
 pub fn config_editor_tabs(layout: &Layout) -> Vec<ObjectId> {
     layout

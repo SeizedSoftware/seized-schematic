@@ -2707,7 +2707,10 @@ impl eframe::App for SeizedSchematicApp {
         let strips = crate::flyout_ui::strips(&mut self.state, ui);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            if !self.state.has_project() {
+            // The configurator works on its model, with or without a project.
+            let configures = self.state.config_workbench.is_some()
+                && crate::dock::has_config_tab(&self.state.dock);
+            if !self.state.has_project() && !configures {
                 self.start_screen(ui);
                 return;
             }
@@ -2975,6 +2978,7 @@ mod ui_tests {
         }
     }
 
+    mod configurator;
     mod export3d;
     mod import3d;
     mod large_project;
