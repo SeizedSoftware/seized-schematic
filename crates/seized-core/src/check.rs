@@ -171,6 +171,10 @@ pub mod numbers {
     pub const PLC_EXPORT_CPU_MISSING: u32 = 4021;
     /// PLC-044: a function the last PLC data import did not find in the file.
     pub const PLC_MARKED_FOR_DELETION: u32 = 4022;
+    /// PLC-040: the representations of a bus port hold different bus data.
+    pub const PLC_BUS_DATA_CONFLICT: u32 = 4023;
+    /// PLC-024: a point in the name or data type of a structured symbolic address.
+    pub const PLC_EXPORT_UDT_POINT: u32 = 4024;
     pub const POTENTIAL_CONFLICT: u32 = 5003;
     pub const POINT_TYPE_CONFLICT: u32 = 5004;
     pub const UNKNOWN_POTENTIAL: u32 = 5005;
@@ -1000,7 +1004,11 @@ fn plc_import_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
 }
 
 fn plc_exchange_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
-    crate::plc_exchange::issues(ctx.doc, ctx.completion)
+    crate::plc_exchange::issues(
+        ctx.doc,
+        ctx.completion,
+        &crate::plc_exchange::Determination::from_settings(ctx.settings),
+    )
 }
 
 fn plc_issues(ctx: &CheckContext<'_>) -> Vec<Issue> {
@@ -1034,7 +1042,7 @@ const fn reported(
     }
 }
 
-static REPORTED: [Reported; 63] = [
+static REPORTED: [Reported; 65] = [
     reported(
         numbers::TERMINAL_POINT_TARGETS,
         "Terminal {1}: point {2} has {3} targets, at most {4}",
@@ -1244,6 +1252,20 @@ static REPORTED: [Reported; 63] = [
         "The imported configuration file no longer has this device or point (PLC-044). Delete it, or clear Marked for deletion if it stays.",
         Category::Warning,
         plc_import_issues,
+    ),
+    reported(
+        numbers::PLC_BUS_DATA_CONFLICT,
+        "{1}: bus port {2} has different data in its representations ({3})",
+        "The export takes the bus data of the single-line representation (PLC-040). Make the representations agree, or compress the project with \"Bus data of bus ports not shown single-line\".",
+        Category::Warning,
+        plc_exchange_issues,
+    ),
+    reported(
+        numbers::PLC_EXPORT_UDT_POINT,
+        "{1}: the user-defined type of I/O point {2} contains a decimal point",
+        "The decimal point separates the parts of a structured symbolic address (PLC-024). Leave it out of the type's name and data type.",
+        Category::Error,
+        plc_exchange_issues,
     ),
     reported(
         numbers::POTENTIAL_CONFLICT,

@@ -10,6 +10,7 @@ use crate::command::Change;
 use crate::device_tag::Completion;
 use crate::format::Choice;
 use crate::function::{self, Function, Representation};
+use crate::identifier::Block;
 use crate::object::{Document, Object, ObjectId};
 use crate::plc::{self, BusSystem, Kind};
 use crate::value::Value;
@@ -23,8 +24,25 @@ pub const GUID_KEY: &str = "engineering_exchange_guid";
 /// The property is indexed per exchange; the PLC exchange uses the first.
 pub const GUID_SLOT: u16 = 1;
 
+/// How the values nobody entered are found: the determined symbolic addresses (PLC-025) and
+/// the path function texts (GED-059).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Determination {
+    pub symbolic: crate::plc_symbolic::Options,
+    pub path_text: crate::path_text::Settings,
+}
+
+impl Determination {
+    pub fn from_settings(s: &crate::settings::Settings) -> Determination {
+        Determination {
+            symbolic: crate::plc_symbolic::Options::from_settings(s),
+            path_text: crate::path_text::Settings::from_settings(s),
+        }
+    }
+}
+
 /// The change storing exchange GUID `g` at function `id`.
-fn set_guid(id: ObjectId, g: String) -> Change {
+pub(crate) fn set_guid(id: ObjectId, g: String) -> Change {
     Change::SetProp {
         id,
         key: GUID_KEY.into(),
@@ -86,8 +104,16 @@ pub struct Point {
     pub kind: Kind,
     pub plug: String,
     pub designation: String,
+    pub channel: String,
+    /// The channel's number among the card's or subdevice's channels of its kind, from 0
+    /// (PLC-044): what identifies it for a tool that knows no designations.
+    pub number: u32,
     pub address: String,
+    /// The automatic symbolic address (PLC-024): the manual one, else the determined one.
     pub symbolic: String,
+    /// The user-defined type the symbolic address lies in: the variable's name and data type.
+    pub udt_name: String,
+    pub udt_type: String,
     pub data_type: String,
     /// The function text by language (PLC-044: exchanged in every language).
     pub texts: BTreeMap<String, String>,
@@ -95,8 +121,28 @@ pub struct Point {
     pub subdevice: u16,
 }
 
+impl Point {
+    /// The full symbolic address (PLC-024), unique in its CPU.
+    pub fn full_symbolic(&self) -> String {
+        crate::plc_symbolic::full(&self.udt_name, &self.symbolic)
+    }
+}
+
+/// A symbolic address without an I/O point (PLC-044): a free entry of the assignment list.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FreeAddress {
+    pub entry: ObjectId,
+    pub guid: String,
+    /// The CPU's full name.
+    pub cpu: String,
+    pub address: String,
+    pub symbolic: String,
+    pub data_type: String,
+    pub texts: BTreeMap<String, String>,
+}
+
 /// An exchanged bus port.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Port {
     pub function: ObjectId,
     pub guid: String,
@@ -114,14 +160,25 @@ pub struct Port {
 }
 
 /// An exchanged device: a card, or a device with a bus port.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Device {
     pub card: ObjectId,
     pub guid: String,
     pub dt: String,
+    /// The structure identifiers and the device identifier of the DT.
+    pub blocks: Vec<(Block, String)>,
     pub name: String,
     pub station: String,
+    /// The full name of the CPU processing its signals, its own for a CPU.
     pub cpu: Option<String>,
+    pub is_cpu: bool,
+    pub head_station: bool,
+    pub manufacturer: String,
+    /// The start addresses and data lengths (bits) of its inputs and outputs, each empty when
+    /// it has none (PLC-017).
+    pub inputs: Area,
+    pub outputs: Area,
+    pub safety: plc::Safety,
     pub rack: String,
     pub on_rack: String,
     pub position: String,
@@ -131,6 +188,13 @@ pub struct Device {
     pub ports: Vec<Port>,
     pub points: Vec<Point>,
     pub extras: Extras,
+}
+
+/// The address area of a card for one direction, as entered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Area {
+    pub start: String,
+    pub length: String,
 }
 
 /// What a device carries for the later format versions (PLC-004, PLC-023, PLC-047).
@@ -161,12 +225,8 @@ pub fn drives(o: &Object) -> Vec<String> {
 
 pub const DRIVE_KEY: &str = "drive";
 pub const DRIVE_SLOTS: u16 = 64;
-pub const DRIVE_TYPE_KEY: &str = "drive_device_type";
 pub const DEVICE_TEMPLATE_KEY: &str = "plc_device_templateidentifier";
 pub const STATION_TEMPLATE_KEY: &str = "plc_station_templateidentifier";
-/// The category of user-defined part reference properties exchanged as configuration values
-/// (PLC-047).
-pub const PLC_DATA_CATEGORY: &str = "PLC data";
 
 /// The name a configuration value is written under (PLC-047): the identifying name without its
 /// first prefix (up to the first dot).
@@ -176,26 +236,118 @@ pub fn configuration_name(identifying: &str) -> &str {
         .map_or(identifying, |(_, rest)| rest)
 }
 
-/// The configuration values of card `card` (PLC-047): its part references' values of the
-/// user-defined "PLC data" properties valid for part references.
-fn configuration_values(doc: &Document, card: &Object) -> Vec<(String, String)> {
+/// The user-defined properties of `doc` holding configuration values (PLC-047): category "PLC
+/// data", valid for part references.
+pub fn configuration_properties(doc: &Document) -> Vec<crate::user_properties::UserProperty> {
     use crate::user_properties as up;
-    let keys: Vec<String> = doc
-        .of_class(up::CLASS)
-        .filter(|d| d.text(up::CATEGORY_KEY) == PLC_DATA_CATEGORY)
-        .filter(|d| matches!(d.get(up::PART_REFERENCES_KEY), Some(Value::Bool(true))))
-        .map(|d| d.text(up::NAME_KEY).to_string())
-        .collect();
+    up::all(doc)
+        .into_iter()
+        .filter(|p| p.part_references && up::CATEGORIES.get(p.category) == Some(&up::PLC_DATA))
+        .collect()
+}
+
+/// The configuration values of card `card` (PLC-047): its part references' values of
+/// `properties`.
+fn configuration_values(
+    doc: &Document,
+    card: &Object,
+    properties: &[crate::user_properties::UserProperty],
+) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for r in crate::part_reference::references(doc, card.id) {
-        for k in &keys {
-            let v = r.text(k);
+        for p in properties {
+            let v = r
+                .get(&p.name)
+                .and_then(|v| crate::parts_exchange::encode(v, CONFIGURATION_LENGTHS))
+                .unwrap_or_default();
             if !v.is_empty() {
-                out.push((configuration_name(k).to_string(), v.to_string()));
+                out.push((configuration_name(&p.name).to_string(), v));
             }
         }
     }
     out
+}
+
+/// The unit lengths among the configuration values are written in.
+pub const CONFIGURATION_LENGTHS: crate::parts_exchange::LengthUnit =
+    crate::parts_exchange::LengthUnit::Mm;
+
+/// The channel numbers of a card's points (PLC-044), counted per subdevice and kind: from the
+/// distance to the start address where every address gives one, else in the order of addresses
+/// and designations.
+fn number_channels(points: &mut [Point], card: &Object) {
+    let subdevices = plc::subdevices(card);
+    let (inputs, outputs) = plc::start_addresses(card);
+    let mut groups: BTreeMap<(u16, i64), Vec<usize>> = BTreeMap::new();
+    for (k, p) in points.iter().enumerate() {
+        groups
+            .entry((p.subdevice, p.kind as i64))
+            .or_default()
+            .push(k);
+    }
+    for ((subdevice, _), mut group) in groups {
+        let kind = points[group[0]].kind;
+        let start = match subdevices.iter().find(|s| s.index == subdevice) {
+            Some(s) if kind.is_input() => s.start_inputs.as_str(),
+            Some(s) => s.start_outputs.as_str(),
+            None if kind.is_input() => inputs,
+            None => outputs,
+        };
+        let digital = matches!(kind, Kind::DigitalInput | Kind::DigitalOutput);
+        // The channel an address lies at, counted from byte 0 of the address space.
+        let absolute = |p: &Point| -> Option<u64> {
+            let n = numbers_in(&p.address);
+            if digital {
+                let [.., byte, bit] = n[..] else { return None };
+                (bit < 8).then_some(byte * 8 + bit)
+            } else {
+                let byte = *n.last()?;
+                (byte % 2 == 0).then_some(byte / 2)
+            }
+        };
+        let per_byte = |b: u64| if digital { b * 8 } else { b / 2 };
+        let at: Option<Vec<u64>> = group.iter().map(|k| absolute(&points[*k])).collect();
+        if let Some(at) = at
+            && at.iter().collect::<BTreeSet<_>>().len() == at.len()
+            && let Some(lowest) = at.iter().min().copied()
+        {
+            let base = match start.trim().parse::<u64>() {
+                Ok(b) if per_byte(b) <= lowest => per_byte(b),
+                _ if digital => lowest / 8 * 8,
+                _ => lowest,
+            };
+            // Farther apart than any module reaches, they are no channels of one module.
+            if at.iter().all(|a| a - base < CHANNELS) {
+                for (k, a) in group.iter().zip(at) {
+                    points[*k].number = u32::try_from(a - base).unwrap_or(0);
+                }
+                continue;
+            }
+        }
+        group.sort_by_key(|k| {
+            let p = &points[*k];
+            (
+                numbers_in(&p.address),
+                p.plug.clone(),
+                numbers_in(&p.designation),
+                p.designation.clone(),
+            )
+        });
+        for (n, k) in (0..).zip(group) {
+            points[k].number = n;
+        }
+    }
+}
+
+/// More channels of one kind than any module has.
+const CHANNELS: u64 = 4096;
+
+/// The numbers in `text`, in order.
+fn numbers_in(text: &str) -> Vec<u64> {
+    text.split(|c: char| !c.is_ascii_digit())
+        .filter(|t| !t.is_empty())
+        .filter_map(|t| t.parse().ok())
+        .collect()
 }
 
 /// An accessory part of a device (PLC-044): a part reference at positions 2 to 50 whose part
@@ -227,6 +379,8 @@ pub struct Model {
     /// The terminal strips wired to exchanged I/O points (TRM-001: the terminal strip
     /// interchange format), with their terminal designations in strip order.
     pub strips: Vec<TerminalStrip>,
+    /// The symbolic addresses without a point (PLC-044).
+    pub free: Vec<FreeAddress>,
 }
 
 /// A terminal strip in the exchange (TRM-001).
@@ -264,8 +418,8 @@ fn guid(o: &Object) -> String {
         .to_string()
 }
 
-fn texts(o: &Object) -> BTreeMap<String, String> {
-    match o.get(function::FUNCTION_TEXT_KEY) {
+fn texts(v: Option<&Value>) -> BTreeMap<String, String> {
+    match v {
         Some(Value::MlText(ml)) => {
             ml.0.iter()
                 .filter(|(_, t)| !t.is_empty())
@@ -301,6 +455,21 @@ fn accessories(doc: &Document, card: &Object) -> Vec<Accessory> {
         .collect()
 }
 
+/// The manufacturer of `card`'s first part, from the project's parts (PLC-044, format 1.1).
+fn manufacturer(doc: &Document, card: &Object) -> String {
+    crate::part_reference::references(doc, card.id)
+        .first()
+        .and_then(|r| {
+            crate::part_reference::stored(
+                doc,
+                r.text(crate::part_reference::NUMBER_KEY),
+                r.text(crate::part_reference::VARIANT_KEY),
+            )
+        })
+        .map(|p| p.text("part.manufacturer").to_string())
+        .unwrap_or_default()
+}
+
 fn designation(o: &Object) -> String {
     o.props
         .get(crate::symbol::POINT_DESIGNATION, 1)
@@ -326,9 +495,11 @@ fn preferred(kind: Kind, a: &Object, b: &Object) -> bool {
 }
 
 impl Model {
-    /// The exchange model of configuration project `project` (PLC-039, PLC-041).
-    pub fn build(doc: &Document, project: &str, c: &Completion) -> Model {
+    /// The exchange model of configuration project `project` (PLC-039, PLC-041), its
+    /// determined symbolic addresses and path function texts found as `found` says.
+    pub fn build(doc: &Document, project: &str, c: &Completion, found: &Determination) -> Model {
         let cards = plc::cards(doc, c);
+        let tracking = crate::plc_symbolic::Tracking::new(doc, c, &found.symbolic);
         // Every PLC function of the project, one representation per identity.
         let mut chosen: BTreeMap<[String; 4], &Object> = BTreeMap::new();
         let mut by_device: BTreeMap<String, Vec<[String; 4]>> = BTreeMap::new();
@@ -356,6 +527,7 @@ impl Model {
                 }
             }
         }
+        let configuration = configuration_properties(doc);
         let mut devices = Vec::new();
         let mut keys: BTreeSet<&String> = by_device.keys().collect();
         keys.extend(
@@ -392,18 +564,52 @@ impl Model {
                         kind: k,
                         plug: plc::plug_designation(doc, o),
                         designation: designation(o),
+                        channel: plc::channel_designation(doc, o, c),
+                        number: 0,
                         address: o.text(plc::ADDRESS_KEY).to_string(),
-                        symbolic: o.text(plc::SYMBOLIC_ADDRESS_KEY).to_string(),
+                        symbolic: tracking.automatic(o),
+                        udt_name: o.text(crate::plc_symbolic::UDT_NAME_KEY).to_string(),
+                        udt_type: o.text(crate::plc_symbolic::UDT_TYPE_KEY).to_string(),
                         data_type: o.text(plc::DATA_TYPE_KEY).to_string(),
-                        texts: texts(o),
+                        texts: texts(
+                            crate::path_text::automatic(doc, o, &found.path_text)
+                                .map(crate::path_text::single_line)
+                                .as_ref(),
+                        ),
                         subdevice: plc::subdevice_index(o),
                     });
                 }
             }
+            number_channels(&mut points, card);
+            let (start_inputs, start_outputs) = plc::start_addresses(card);
+            let area = |input: bool, start: &str, length: &str| {
+                let length = card.text(length).trim();
+                let used = points
+                    .iter()
+                    .any(|p: &Point| p.subdevice == 0 && p.kind.is_input() == input);
+                if used || !(length.is_empty() || length == "0") {
+                    Area {
+                        start: start.to_string(),
+                        length: length.to_string(),
+                    }
+                } else {
+                    Area::default()
+                }
+            };
             devices.push(Device {
+                is_cpu: plc::is_cpu(card),
+                head_station: plc::is_head_station(card),
+                manufacturer: manufacturer(doc, card),
+                inputs: area(true, start_inputs, plc::LENGTH_INPUTS_KEY),
+                outputs: area(false, start_outputs, plc::LENGTH_OUTPUTS_KEY),
+                safety: plc::Safety::of(card, plc::SAFETY_KEYS, 0),
                 card: card.id,
                 guid: guid(card),
                 dt: key.clone(),
+                blocks: crate::device_tag::blocks_of(card)
+                    .into_iter()
+                    .filter(|(_, v)| !v.is_empty())
+                    .collect(),
                 name: card.text(CARD_NAME_KEY).to_string(),
                 station: card.text(plc::STATION_KEY).to_string(),
                 // A CPU box gives its full name, another card the short name it lists,
@@ -419,7 +625,7 @@ impl Model {
                 on_rack: card.text(plc::ON_RACK_KEY).to_string(),
                 position: card.text(plc::POSITION_KEY).to_string(),
                 identification: Identification::of(card),
-                texts: texts(card),
+                texts: texts(card.get(function::FUNCTION_TEXT_KEY)),
                 accessories: accessories(doc, card),
                 extras: Extras {
                     subdevices: plc::subdevices(card)
@@ -429,20 +635,16 @@ impl Model {
                                 || !sd.start_outputs.is_empty()
                                 || !sd.type_designation.is_empty()
                                 || !sd.index_in_file.is_empty()
+                                || !sd.safety.is_empty()
                                 || ports.iter().any(|p| p.subdevice == sd.index)
                                 || points.iter().any(|p| p.subdevice == sd.index)
                         })
                         .collect(),
                     drives: drives(card),
-                    drive_type: card
-                        .props
-                        .get(DRIVE_TYPE_KEY, 1)
-                        .and_then(Value::as_text)
-                        .unwrap_or("")
-                        .to_string(),
+                    drive_type: crate::part_reference::drive_type(doc, card),
                     template: card.text(DEVICE_TEMPLATE_KEY).to_string(),
                     station_template: card.text(STATION_TEMPLATE_KEY).to_string(),
-                    configuration_values: configuration_values(doc, card),
+                    configuration_values: configuration_values(doc, card, &configuration),
                 },
                 ports,
                 points,
@@ -538,7 +740,23 @@ impl Model {
                 dt: s.key,
             })
             .collect();
+        let cpus: BTreeSet<&str> = devices.iter().filter_map(|d| d.cpu.as_deref()).collect();
+        let free = doc
+            .of_class(crate::plc_list::FREE_CLASS)
+            .filter(|o| cpus.contains(o.text(crate::plc_list::CPU_KEY)))
+            .filter(|o| !o.text(plc::SYMBOLIC_ADDRESS_KEY).is_empty())
+            .map(|o| FreeAddress {
+                entry: o.id,
+                guid: guid(o),
+                cpu: o.text(crate::plc_list::CPU_KEY).to_string(),
+                address: o.text(plc::ADDRESS_KEY).to_string(),
+                symbolic: o.text(plc::SYMBOLIC_ADDRESS_KEY).to_string(),
+                data_type: o.text(plc::DATA_TYPE_KEY).to_string(),
+                texts: texts(o.get(function::FUNCTION_TEXT_KEY)),
+            })
+            .collect();
         Model {
+            free,
             project: project.to_string(),
             devices,
             networks: nets.into_values().collect(),
@@ -613,33 +831,35 @@ pub struct Program {
     pub per_station: bool,
 }
 
-/// The configuration programs (ADR-0144): each reads AutomationML; the classic tool takes one
-/// file per station.
-pub const PROGRAMS: [Program; 3] = [
+const ALL_VERSIONS: &[Version] = &[
+    Version::V1_0,
+    Version::V1_1,
+    Version::V1_2,
+    Version::V1_3,
+    Version::V1_4,
+];
+
+const fn aml(id: &'static str, name: &'static str) -> Program {
     Program {
-        id: "aml",
-        name: "AutomationML (AR APC)",
-        versions: &[
-            Version::V1_0,
-            Version::V1_1,
-            Version::V1_2,
-            Version::V1_3,
-            Version::V1_4,
-        ],
+        id,
+        name,
+        versions: ALL_VERSIONS,
         per_station: false,
-    },
-    Program {
-        id: "tia",
-        name: "Siemens TIA Portal",
-        versions: &[
-            Version::V1_0,
-            Version::V1_1,
-            Version::V1_2,
-            Version::V1_3,
-            Version::V1_4,
-        ],
-        per_station: false,
-    },
+    }
+}
+
+/// The configuration programs (PLC-041, AUTO-034): the PLC tools that read the AutomationML
+/// recommendation (SYS-013); the classic tool takes one file per station.
+pub const PROGRAMS: [Program; 10] = [
+    aml("aml", "AutomationML (AR APC)"),
+    aml("twincat3", "Beckhoff TwinCAT 3"),
+    aml("nexeed", "Bosch Nexeed Automation"),
+    aml("logicad3", "logi.cals logi.CAD 3"),
+    aml("iqworks", "Mitsubishi iQ Works"),
+    aml("plcnext", "Phoenix Contact PLCnext Engineer"),
+    aml("studio5000", "Rockwell Studio 5000"),
+    aml("tia", "Siemens TIA Portal"),
+    aml("tiaselection", "Siemens TIA Selection Tool"),
     Program {
         id: "step7classic",
         name: "Siemens STEP 7 V5.6",
@@ -668,7 +888,7 @@ pub fn version(text: &str) -> Option<Version> {
 }
 
 /// The export preparation (PLC-044) as changes, committed before writing:
-/// * a GUID for every device, port, point and accessory without one;
+/// * a GUID for every device, port, point, accessory and free address without one;
 /// * a unique module name within each rack for cards without a PLC card name: the object
 ///   description, with `_1`, `_2`… when several share it, else a generated name. Only the
 ///   generated names are stored (in the PLC card name), as PLC-044 says.
@@ -699,6 +919,9 @@ pub fn prepare(model: &Model, doc: &Document, mut new_guid: impl FnMut() -> Stri
                 ));
             }
         }
+    }
+    for f in model.free.iter().filter(|f| f.guid.is_empty()) {
+        out.push(set_guid(f.entry, new_guid()));
     }
     // Generated module names, where neither a card name nor an object description exists.
     let mut generated = 0;
@@ -852,31 +1075,176 @@ fn port_components(doc: &Document, c: &Completion) -> BTreeMap<ObjectId, usize> 
     out
 }
 
+/// Whether channels may share their symbolic address (PLC-024): they all have one PLC address
+/// and data type, or their PLC addresses follow each other.
+fn one_address(
+    doc: &Document,
+    c: &Completion,
+    symbolic: &crate::plc_symbolic::Options,
+    points: &[&Point],
+) -> bool {
+    let first = points[0];
+    if points
+        .iter()
+        .all(|p| p.address == first.address && p.data_type == first.data_type)
+    {
+        return true;
+    }
+    let (Some(o), Some(io)) = (
+        doc.get(first.function),
+        crate::plc_address::Io::of(first.kind),
+    ) else {
+        return false;
+    };
+    let scheme = symbolic.scheme(doc, o, c);
+    let format = scheme.format(io);
+    let Some(row) = scheme.row(io, &first.data_type) else {
+        return false;
+    };
+    let Some(mut at) = points
+        .iter()
+        .map(|p| {
+            (p.kind == first.kind)
+                .then(|| format.read(&row.code, &p.address))
+                .flatten()
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    at.sort();
+    at.windows(2)
+        .all(|w| format.step(&w[0], &row.increment) == w[1])
+}
+
+/// The bus ports whose representations hold different bus data (PLC-040): the export takes the
+/// single-line one, and nothing says whether it is the right one.
+fn bus_data_issues(doc: &Document, c: &Completion) -> Vec<Issue> {
+    let mut ports: BTreeMap<[String; 4], Vec<&Object>> = BTreeMap::new();
+    for o in doc.of_class(function::CLASS) {
+        if plc::kind(o).is_some_and(Kind::is_bus_port)
+            && Function(o).is_logical()
+            && let Some(id) = plc::identity(doc, o, c)
+        {
+            ports.entry(id).or_default().push(o);
+        }
+    }
+    let registry = std::cell::LazyCell::new(crate::props::PropertyRegistry::standard);
+    let mut out = Vec::new();
+    for (id, mut reps) in ports {
+        reps.sort_by_key(|o| {
+            (
+                Function(o).representation() != Representation::SingleLine,
+                o.id,
+            )
+        });
+        let differing: Vec<String> = plc::SHARED_BUS
+            .iter()
+            .filter(|k| {
+                let mut values = reps.iter().filter_map(|o| o.get(k)).filter(|v| {
+                    !matches!(v, Value::Bool(false) | Value::Int(0)) && v.as_text() != Some("")
+                });
+                let first = values.next();
+                values.any(|v| Some(v) != first)
+            })
+            .map(|k| {
+                registry
+                    .get(function::CLASS, k)
+                    .map_or_else(|| k.to_string(), |d| d.name.clone())
+            })
+            .collect();
+        if !differing.is_empty() {
+            let [dt, _, interface, plug] = id;
+            let port: Vec<String> = [interface, plug]
+                .into_iter()
+                .filter(|t| !t.is_empty())
+                .collect();
+            out.push(Issue::new(
+                reps[0].id,
+                n::PLC_BUS_DATA_CONFLICT,
+                [dt, port.join(":"), differing.join(", ")],
+            ));
+        }
+    }
+    out
+}
+
+/// The compression dropping bus data from every bus port that a single-line representation
+/// shows, too (PLC-040): only that one keeps it.
+pub fn drop_bus_data(doc: &Document, c: &Completion) -> Vec<Change> {
+    let ports: Vec<(&Object, [String; 4])> = doc
+        .of_class(function::CLASS)
+        .filter(|o| plc::kind(o).is_some_and(Kind::is_bus_port) && Function(o).is_logical())
+        .filter_map(|o| Some((o, plc::identity(doc, o, c)?)))
+        .collect();
+    let single_line = |o: &Object| Function(o).representation() == Representation::SingleLine;
+    let shown: BTreeSet<&[String; 4]> = ports
+        .iter()
+        .filter(|(o, _)| single_line(o))
+        .map(|(_, id)| id)
+        .collect();
+    ports
+        .iter()
+        .filter(|(o, id)| !single_line(o) && shown.contains(id))
+        .flat_map(|(o, _)| {
+            plc::SHARED_BUS
+                .iter()
+                .filter(|k| **k != plc::ADDRESS_KEY && o.get(k).is_some())
+                .map(|k| Change::SetProp {
+                    id: o.id,
+                    key: (*k).into(),
+                    slot: 0,
+                    value: None,
+                })
+        })
+        .collect()
+}
+
+/// The compression removing exchange GUIDs nothing uses (PLC-044): those of PLC functions in
+/// no configuration project, which no export writes.
+pub fn drop_unused_guids(doc: &Document, c: &Completion) -> Vec<Change> {
+    doc.of_class(function::CLASS)
+        .filter(|o| plc::kind(o).is_some() && !guid(o).is_empty())
+        .filter(|o| plc::configuration_project(doc, o, c).is_empty())
+        .map(|o| Change::SetProp {
+            id: o.id,
+            key: GUID_KEY.into(),
+            slot: GUID_SLOT,
+            value: None,
+        })
+        .collect()
+}
+
 /// The export preconditions of every configuration project (PLC-040, PLC-045) as check-run
 /// messages: unidentified cards, boxes of an exported device without its configuration
 /// project, cards on no rack or without a position, bus ports missing a required field,
 /// logical networks over several physical ones, physical networks in pieces, I/O points
 /// without symbolic address or data type, symbolic addresses used twice in a CPU and CPUs
 /// a card names that the configuration project lacks.
-pub fn issues(doc: &Document, c: &Completion) -> Vec<Issue> {
-    let mut out = Vec::new();
+pub fn issues(doc: &Document, c: &Completion, found: &Determination) -> Vec<Issue> {
+    let mut out = bus_data_issues(doc, c);
+    // The PLC boxes by device.
+    let mut boxes: BTreeMap<String, Vec<&Object>> = BTreeMap::new();
+    for b in doc.of_class(function::CLASS) {
+        if plc::is_box(b) && Function(b).is_logical() {
+            boxes.entry(Function(b).device_key(c)).or_default().push(b);
+        }
+    }
     let components = port_components(doc, c);
     for project in configuration_projects(doc, c) {
-        let m = Model::build(doc, &project, c);
+        let m = Model::build(doc, &project, c, found);
         let cpus: BTreeSet<String> = doc
             .of_class(function::CLASS)
             .filter_map(plc::cpu_of_box)
             .collect();
-        let mut symbolic: BTreeMap<(String, String), Vec<ObjectId>> = BTreeMap::new();
+        let mut shared: BTreeMap<(String, String), Vec<&Point>> = BTreeMap::new();
         for d in &m.devices {
             let card = doc.get(d.card);
             // Every box of the device carries the configuration project.
-            for b in doc.of_class(function::CLASS).filter(|b| {
-                plc::is_box(b)
-                    && b.id != d.card
-                    && Function(b).is_logical()
-                    && Function(b).device_key(c) == d.dt
-            }) {
+            for b in boxes.get(&d.dt).into_iter().flatten() {
+                if b.id == d.card {
+                    continue;
+                }
                 if b.text(plc::CONFIGURATION_PROJECT_KEY).is_empty() {
                     out.push(Issue::new(
                         b.id,
@@ -936,10 +1304,18 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<Issue> {
                         [d.dt.clone(), point.clone()],
                     ));
                 } else if let Some(cpu) = &d.cpu {
-                    symbolic
-                        .entry((cpu.clone(), p.symbolic.clone()))
+                    shared
+                        .entry((cpu.clone(), p.full_symbolic()))
                         .or_default()
-                        .push(p.function);
+                        .push(p);
+                }
+                // PLC-024: the point separates the parts of a structured symbolic address.
+                if [&p.udt_name, &p.udt_type].iter().any(|t| t.contains('.')) {
+                    out.push(Issue::new(
+                        p.function,
+                        n::PLC_EXPORT_UDT_POINT,
+                        [d.dt.clone(), point.clone()],
+                    ));
                 }
                 if p.data_type.trim().is_empty() {
                     out.push(Issue::new(
@@ -950,12 +1326,12 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<Issue> {
                 }
             }
         }
-        for ((cpu, s), ids) in symbolic {
-            if ids.len() > 1 {
+        for ((cpu, s), points) in shared {
+            if points.len() > 1 && !one_address(doc, c, &found.symbolic, &points) {
                 out.push(Issue::new(
-                    ids[1],
+                    points[1].function,
                     n::PLC_EXPORT_SYMBOLIC_TWICE,
-                    [s, cpu, ids.len().to_string()],
+                    [s, cpu, points.len().to_string()],
                 ));
             }
         }
@@ -1054,14 +1430,37 @@ pub fn default_data_type(k: Kind) -> Option<&'static str> {
     }
 }
 
-/// The correction filling empty data types of active I/O points from their kind (PLC-040),
-/// never overwriting a value.
-pub fn fill_data_types(doc: &Document) -> Vec<Change> {
+/// The data type the identifier of `address` stands for in `scheme` (PLC-040): that of the
+/// addressing type of the point's kind with the longest matching identifier.
+fn data_type_of_address(
+    scheme: &crate::plc_address::PlcScheme,
+    kind: Kind,
+    address: &str,
+) -> Option<String> {
+    let io = crate::plc_address::Io::of(kind)?;
+    scheme
+        .types
+        .iter()
+        .filter(|t| t.io.is_input() == io.is_input())
+        .filter(|t| !t.code.is_empty() && !t.data_type.is_empty())
+        .filter(|t| scheme.format(t.io).read(&t.code, address).is_some())
+        .max_by_key(|t| (t.code.len(), t.io == io))
+        .map(|t| t.data_type.clone())
+}
+
+/// The correction filling empty data types of active I/O points (PLC-040), never overwriting a
+/// value: from the identifier of the point's address, else from its kind.
+pub fn fill_data_types(doc: &Document, c: &Completion, found: &Determination) -> Vec<Change> {
     doc.of_class(function::CLASS)
         .filter(|o| plc::is_active_io(o) && o.text(plc::DATA_TYPE_KEY).trim().is_empty())
         .filter_map(|o| {
-            let t = default_data_type(plc::kind(o)?)?;
-            Some(Change::set(o.id, plc::DATA_TYPE_KEY, Value::Text(t.into())))
+            let kind = plc::kind(o)?;
+            let address = o.text(plc::ADDRESS_KEY);
+            let t = (!address.is_empty())
+                .then(|| data_type_of_address(&found.symbolic.scheme(doc, o, c), kind, address))
+                .flatten()
+                .or_else(|| default_data_type(kind).map(str::to_string))?;
+            Some(Change::set(o.id, plc::DATA_TYPE_KEY, Value::Text(t)))
         })
         .collect()
 }
@@ -1123,15 +1522,22 @@ mod tests {
         (p, a1, di)
     }
 
+    fn opts() -> Determination {
+        Determination::default()
+    }
+
     fn numbers(p: &P) -> Vec<u32> {
-        issues(&p.s.doc, &c()).iter().map(|i| i.number).collect()
+        issues(&p.s.doc, &c(), &opts())
+            .iter()
+            .map(|i| i.number)
+            .collect()
     }
 
     #[test]
     fn a_card_with_file_and_type_designation_is_identified_by_the_file() {
         // PLC-039 AC.
         let (p, a1, di) = project();
-        let m = Model::build(&p.s.doc, "P", &c());
+        let m = Model::build(&p.s.doc, "P", &c(), &opts());
         let d = m.devices.iter().find(|d| d.card == a1).unwrap();
         assert_eq!(
             d.identification,
@@ -1144,7 +1550,11 @@ mod tests {
         assert_eq!(d.points.len(), 1);
         assert_eq!(d.points[0].function, di);
         assert_eq!(d.cpu.as_deref(), Some("P.S.C"));
-        assert!(numbers(&p).is_empty(), "{:?}", issues(&p.s.doc, &c()));
+        assert!(
+            numbers(&p).is_empty(),
+            "{:?}",
+            issues(&p.s.doc, &c(), &opts())
+        );
     }
 
     #[test]
@@ -1165,7 +1575,7 @@ mod tests {
             None,
             &[(plc::BUS_SYSTEM_KEY, Value::Int(BusSystem::Profinet.code()))],
         );
-        let found = issues(&p.s.doc, &c());
+        let found = issues(&p.s.doc, &c(), &opts());
         assert!(
             found
                 .iter()
@@ -1182,7 +1592,7 @@ mod tests {
             .unwrap();
         assert!(fields.args[2].contains("bus interface name"));
         // The data-type correction fills the point and nothing else.
-        let fill = fill_data_types(&p.s.doc);
+        let fill = fill_data_types(&p.s.doc, &c(), &opts());
         assert_eq!(fill.len(), 1);
         p.s.commit_system("fill", fill).unwrap();
         assert_eq!(p.o(di).text(plc::DATA_TYPE_KEY), "BOOL");
@@ -1217,10 +1627,7 @@ mod tests {
             d.parent = Some(root);
             for (k, v) in [
                 (crate::user_properties::NAME_KEY, Value::Text(name.into())),
-                (
-                    crate::user_properties::CATEGORY_KEY,
-                    Value::Text(PLC_DATA_CATEGORY.into()),
-                ),
+                (crate::user_properties::CATEGORY_KEY, Value::Int(5)),
                 (
                     crate::user_properties::PART_REFERENCES_KEY,
                     Value::Bool(true),
@@ -1239,7 +1646,7 @@ mod tests {
         doc.insert(r);
         let card = doc.get(a1).unwrap();
         assert_eq!(
-            configuration_values(&doc, card),
+            configuration_values(&doc, card, &configuration_properties(&doc)),
             [
                 ("Pressure".to_string(), "4 bar".to_string()),
                 ("Safe.Start".to_string(), "off".to_string())
@@ -1269,7 +1676,7 @@ mod tests {
             None,
             &[(plc::BUS_SYSTEM_KEY, Value::Int(BusSystem::Profinet.code()))],
         );
-        let m = Model::build(&p.s.doc, "P", &c());
+        let m = Model::build(&p.s.doc, "P", &c(), &opts());
         let sup = m.devices.iter().find(|d| d.dt.ends_with("K1")).unwrap();
         assert!(sup.ports.iter().any(|x| x.function == port));
         let plugged = m.devices.iter().find(|d| d.card == adapter).unwrap();

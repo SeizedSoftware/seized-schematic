@@ -4584,17 +4584,18 @@ Channels: menus, command line, scripts.
 
 | Parameter | Description | Optional | Default | Values |
 |---|---|---|---|---|
-| `TYPE` | GENERATEPLCSCHEMATIC, EXPORTASSIGNMENTLIST, BUSDATAEXPORT or BUSDATAIMPORT | no |  |  |
+| `TYPE` | GENERATEPLCSCHEMATIC, EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW, BUSDATAEXPORT or BUSDATAIMPORT | no |  |  |
 | `PROJECTNAME` | The project, as edit finds it | yes |  |  |
 | `CONFIGFILE` | A saved generation configuration | yes |  |  |
 | `SINGLELINEPAGES` | 1: single-line pages | yes | 0 | 0, 1 |
 | `MULTILINEPAGES` | 1: multi-line pages | yes | 0 | 0, 1 |
 | `OVERVIEWS` | 1: I/O overviews | yes | 0 | 0, 1 |
 | `RACKOVERVIEWS` | 1: rack overviews | yes | 0 | 0, 1 |
-| `PLCCPU` | The CPU of the assignment list | yes |  |  |
-| `CONVERTERID` | BUSDATAEXPORT: aml (default), tia or step7classic | yes |  |  |
+| `PLCSTATION` | EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW: the CPU's station ID | yes |  |  |
+| `PLCCPU` | EXPORTASSIGNMENTLIST, EXPORTADDRESSOVERVIEW: the CPU, by its full name or its own; addresses without a CPU when empty | yes |  |  |
+| `CONVERTERID` | BUSDATAEXPORT: aml (default), twincat3, nexeed, logicad3, iqworks, plcnext, studio5000, tia, tiaselection or step7classic; all write AutomationML | yes |  |  |
 | `CONFIGURATIONPROJECT` | The configuration project | yes |  |  |
-| `DESTINATIONFILE` | BUSDATAEXPORT: the file, or the directory for step7classic | yes |  |  |
+| `DESTINATIONFILE` | BUSDATAEXPORT: the file, or the directory for step7classic; EXPORTADDRESSOVERVIEW: the file, .csv or text | yes |  |  |
 | `OVERWRITE` | 1 replaces an existing file | yes | 0 | 0, 1 |
 | `FORMAT` | The AutomationML version, 1.0 to 1.4; the program's latest when empty | yes |  |  |
 | `EXPORTPORTSPECIFICINTERCONNECTION` | 0 or 1 | yes | 1 | 0, 1 |

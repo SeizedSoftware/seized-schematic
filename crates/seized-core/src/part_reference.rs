@@ -388,7 +388,9 @@ pub fn drop_identical(project: &Document, row: &mut Row) {
 
 /// What a selected part gives its function (FUN-043): (part key, function key), the first
 /// list for every device, the second for cables.
-pub const TRANSFER: [(&str, &str); 14] = [
+pub const TRANSFER: [(&str, &str); 18] = [
+    // PLC-004.
+    (DRIVE_TYPE_PART_KEY, DRIVE_TYPE_FUNCTION_KEY),
     ("part.coil_voltage", "coil_voltage"),
     ("part.switching_capacity", "contact_switching_capacity"),
     ("part.plc_type_designation", "plc_type_designation"),
@@ -407,6 +409,18 @@ pub const TRANSFER: [(&str, &str); 14] = [
     ("part.power_supply", "power_supply"),
     ("part.bus_distribution_device", "bus_distribution_device"),
     ("part.plc_station_type", "plc_station_type"),
+    (
+        "part.plc_device_data_length_inputs",
+        "plc_device_data_length_inputs",
+    ),
+    (
+        "part.plc_device_data_length_outputs",
+        "plc_device_data_length_outputs",
+    ),
+    (
+        "part.plc_device_template_identifier",
+        "plc_device_templateidentifier",
+    ),
     (
         "part.connection_point_cross_section",
         "connection_point_cross_section",
@@ -442,7 +456,8 @@ pub const DRIVE_TYPE_FUNCTION_KEY: &str = "drive_device_type";
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transfer {
     pub function_key: String,
-    /// The function property's slot: 0, or 1 for the indexed drive device type (PLC-004).
+    /// The function property's slot: 0, 1 for the indexed drive device type (PLC-004), the
+    /// subdevice's for subdevice data (PLC-023).
     pub slot: u16,
     pub part_key: String,
     pub value: Value,
@@ -504,14 +519,20 @@ pub fn transfers(project: &Document, function: &Object, part: &Object) -> Vec<Tr
             })
         })
         .collect();
-    // PLC-004: the part's drive device type, into the function's first drive device type.
-    if let Some(value) = part.get(DRIVE_TYPE_PART_KEY).cloned() {
-        let current = function.props.get(DRIVE_TYPE_FUNCTION_KEY, 1).cloned();
+    // PLC-023: the part's subdevices, each into its slot.
+    let slots = crate::plc::SUBDEVICE_TRANSFER
+        .into_iter()
+        .flat_map(|(pk, fk)| (1..=crate::plc::SUBDEVICES).map(move |k| (pk, fk, k)));
+    for (part_key, function_key, slot) in slots {
+        let Some(value) = part.props.get(part_key, slot).cloned() else {
+            continue;
+        };
+        let current = function.props.get(function_key, slot).cloned();
         if current.as_ref() != Some(&value) {
             out.push(Transfer {
-                function_key: DRIVE_TYPE_FUNCTION_KEY.into(),
-                slot: 1,
-                part_key: DRIVE_TYPE_PART_KEY.into(),
+                function_key: function_key.into(),
+                slot,
+                part_key: part_key.into(),
                 value,
                 current,
             });
@@ -566,6 +587,21 @@ pub fn apply_transfers(
             })
         })
         .collect()
+}
+
+/// The drive device type of `function` (PLC-004): its own, else its device part's.
+/// A part reaches a function without device selection too (a macro, the parts list), and
+/// then only the part names the type.
+pub fn drive_type(doc: &Document, function: &Object) -> String {
+    let own = Some(function.text(DRIVE_TYPE_FUNCTION_KEY)).filter(|t| !t.is_empty());
+    let of_part = || {
+        let refs = references(doc, function.id);
+        let r = refs.first()?;
+        stored(doc, r.text(NUMBER_KEY), r.text(VARIANT_KEY))?
+            .get(DRIVE_TYPE_PART_KEY)
+            .and_then(Value::as_text)
+    };
+    own.or_else(of_part).unwrap_or_default().to_string()
 }
 
 /// Row `slot` (from 1) of a function's derived part keys (ADR-0065).
@@ -862,24 +898,37 @@ mod tests {
     }
 
     #[test]
-    fn a_parts_drive_device_type_goes_to_the_first_drive_device_type() {
-        // PLC-004: copied to the function at part selection, into its indexed slot 1.
-        let mut part = Object::new(parts::CLASS);
-        part.props
-            .insert_raw(DRIVE_TYPE_PART_KEY, 0, Value::Text("Converter".into()));
-        let f = Object::new(crate::function::CLASS);
-        let doc = Document::new();
-        let t = transfers(&doc, &f, &part);
-        let drive = t
-            .iter()
-            .find(|t| t.function_key == DRIVE_TYPE_FUNCTION_KEY)
-            .unwrap();
-        assert_eq!(drive.slot, 1);
-        let changes = apply_transfers(f.id, &t, |_| Resolution::Overwrite);
-        assert!(changes.iter().any(|c| matches!(
-            c,
-            Change::SetProp { key, slot: 1, .. } if key == DRIVE_TYPE_FUNCTION_KEY
-        )));
+    fn a_part_reached_without_selection_gives_its_drive_device_type() {
+        // PLC-004: a macro or the parts list puts the part there and nothing on the function;
+        // selection copies the type, and a type of the function's own wins.
+        let (central, _) = central();
+        let mut p = Project::new();
+        let k1 = p.coil("K1");
+        let ch = store_parts(&p.s.doc, &central.doc, &[("SIE.3RT".into(), String::new())]).unwrap();
+        p.apply(ch);
+        let part = stored(&p.s.doc, "SIE.3RT", "").unwrap().id;
+        let mut ch = set_rows(&p.s.doc, k1, &[Row::new("SIE.3RT", "")]).unwrap();
+        let text = |t: &str| Value::Text(t.into());
+        ch.push(Change::set(part, DRIVE_TYPE_PART_KEY, text("Converter")));
+        p.apply(ch);
+        assert_eq!(drive_type(&p.s.doc, p.s.doc.get(k1).unwrap()), "Converter");
+        let part = p.s.doc.get(part).unwrap();
+        let t = transfers(&p.s.doc, p.s.doc.get(k1).unwrap(), part);
+        p.apply(apply_transfers(k1, &t, |_| Resolution::Overwrite));
+        let copied = |p: &Project| {
+            p.s.doc
+                .get(k1)
+                .unwrap()
+                .text(DRIVE_TYPE_FUNCTION_KEY)
+                .to_string()
+        };
+        assert_eq!(copied(&p), "Converter");
+        p.apply(vec![Change::set(
+            k1,
+            DRIVE_TYPE_FUNCTION_KEY,
+            text("Encoder"),
+        )]);
+        assert_eq!(drive_type(&p.s.doc, p.s.doc.get(k1).unwrap()), "Encoder");
     }
 
     #[test]
@@ -891,6 +940,21 @@ mod tests {
                 .get(crate::function::CLASS, fk)
                 .unwrap_or_else(|| panic!("{fk}"));
             assert_eq!(p.value_type, f.value_type, "{pk} -> {fk}");
+        }
+        for (pk, fk) in crate::plc::SUBDEVICE_TRANSFER {
+            let p = reg.get(parts::CLASS, pk).unwrap_or_else(|| panic!("{pk}"));
+            let f = reg
+                .get(crate::function::CLASS, fk)
+                .unwrap_or_else(|| panic!("{fk}"));
+            assert_eq!(p.value_type, f.value_type, "{pk} -> {fk}");
+            for d in [p, f] {
+                assert_eq!(
+                    d.slots,
+                    crate::props::Slots::Fixed(crate::plc::SUBDEVICES),
+                    "{}",
+                    d.key
+                );
+            }
         }
     }
 

@@ -13,6 +13,8 @@ seized-geom.workspace = true
 qrcodegen = "1.8.0"
 # PLC configuration files (PLC-043): reading AutomationML.
 roxmltree = "0.21.2"
+# The ids of what a PLC file derives from a device's GUID (ADR-0268): the same at every export.
+uuid = { version = "1.29.0", features = ["v5"] }
 encoding_rs = "0.8.35"
 # Assignment lists as XLSX (PLC-030): reading deflated workbook entries.
 flate2 = "1.1.10"

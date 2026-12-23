@@ -682,6 +682,15 @@ impl SeizedSchematicApp {
         if self.state.dialog.is_none() && std::mem::take(&mut self.state.paths_prompt) {
             self.state.dialog = Some(Dialog::UpdatePaths);
         }
+        // The dialog a closed one was opened from comes back.
+        if self.state.dialog.is_none()
+            && let Some(mut waiting) = self.state.waiting_dialog.take()
+        {
+            if let Dialog::GeneratePlc(d) = waiting.as_mut() {
+                self.state.resume_plc_generation(d);
+            }
+            self.state.dialog = Some(*waiting);
+        }
         let Some(mut dialog) = self.state.dialog.take() else {
             return;
         };
@@ -2896,6 +2905,7 @@ mod ui_tests {
     mod large_project;
     mod manual;
     mod pilot_cabinet;
+    mod plc;
     mod property_model;
 
     #[test]

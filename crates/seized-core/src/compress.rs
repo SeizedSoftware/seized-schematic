@@ -32,7 +32,7 @@ const fn rule(key: &'static str, group: &'static str, label: &'static str) -> Ru
 }
 
 /// The rules the core carries out, in the order they run (PRJ-041…043).
-pub const RULES: [Rule; 28] = [
+pub const RULES: [Rule; 30] = [
     // PRJ-041: project data.
     rule(
         "general.messages",
@@ -81,6 +81,16 @@ pub const RULES: [Rule; 28] = [
         "general.definition_points",
         "Remove project data",
         "Connection definition points without connections",
+    ),
+    rule(
+        "general.bus_data",
+        "Remove project data",
+        "Bus data of bus ports not shown single-line",
+    ),
+    rule(
+        "general.exchange_guids",
+        "Remove project data",
+        "Unused PLC exchange identifiers",
     ),
     // PRJ-042: unplaced functions and connections, placed objects.
     rule(
@@ -409,6 +419,16 @@ fn run(key: &str, doc: &Document, ctx: &Context<'_>) -> (Vec<Change>, usize) {
         "general.user_properties" => {
             let (c, _) = crate::user_properties::remove_marked(doc);
             let n = c.iter().filter(|c| matches!(c, Change::Remove(_))).count();
+            (c, n)
+        }
+        "general.bus_data" => {
+            let c = crate::plc_exchange::drop_bus_data(doc, ctx.completion);
+            let n = c.iter().map(Change::target).collect::<BTreeSet<_>>().len();
+            (c, n)
+        }
+        "general.exchange_guids" => {
+            let c = crate::plc_exchange::drop_unused_guids(doc, ctx.completion);
+            let n = c.len();
             (c, n)
         }
         "general.definition_points" => {
