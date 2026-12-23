@@ -2,21 +2,25 @@
 //! written to a spreadsheet, text or XML file by an external editing scheme and read back,
 //! and the export and import actions.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use seized_core::action::{ActionContext, ActionDef, ActionError, Param};
-use seized_core::external_edit::{self as xe, FileType, ObjectType, Scheme};
+use seized_core::command::Change;
+use seized_core::external_edit::{
+    self as xe, FileType, ImportMode, KEYS_MARKER, NewRecord, ObjectType, Scheme, SubType,
+};
 use seized_core::format::Choice;
-use seized_core::object::{Object, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
+use seized_core::props::PropertyRegistry;
 use seized_core::value::Lang;
 use seized_store::project_file::OpenMode;
 
 use crate::state::AppState;
 
-/// The first cell of the row naming the columns' property keys: what an import reads the
-/// columns by, so a file needs no scheme to come back.
-pub const KEYS_MARKER: &str = "#keys";
+/// The language choice standing for every language of the project (PRJ-065).
+pub const ALL_LANGUAGES: &str = "*";
 
 /// What an import did (PRJ-062).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -28,23 +32,110 @@ pub struct ImportReport {
     pub refused: Vec<String>,
 }
 
-/// How a parts import treats new and existing records (PRJ-065, AUTO-046 `IMPORTMODE`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ImportMode {
-    AddOnly,
-    UpdateOnly,
-    Both,
+impl ImportReport {
+    /// The changes of `import`, and what it did.
+    fn of(import: xe::Import) -> (Vec<Change>, ImportReport) {
+        let report = ImportReport {
+            changed: import.changed,
+            created: import.created,
+            present: import.present,
+            refused: import.refused,
+        };
+        (import.changes, report)
+    }
 }
 
-impl ImportMode {
-    pub fn from_code(code: &str) -> Option<ImportMode> {
-        match code.trim() {
-            "0" => Some(ImportMode::AddOnly),
-            "1" => Some(ImportMode::UpdateOnly),
-            "2" => Some(ImportMode::Both),
-            _ => None,
+/// Reads `file`: its rows and the scheme it reads by, of the object type its rows have.
+fn read_file(file: &Path, scheme: Option<&Scheme>) -> Result<(Scheme, Decoded), String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let read = decode_file(file, &bytes)?;
+    let ty = read
+        .rows
+        .iter()
+        .find_map(|r| r.first().and_then(|c| xe::parse_key(c)))
+        .map(|(t, _)| t);
+    let scheme = match (scheme, ty) {
+        (Some(s), Some(t)) => Scheme {
+            object_type: t.code(),
+            ..s.clone()
+        },
+        (Some(s), None) => s.clone(),
+        (None, Some(t)) => Scheme::new(t, &[]),
+        (None, None) => return Err(format!("{} holds no rows to import", file.display())),
+    };
+    Ok((scheme, read))
+}
+
+/// The record a new row of parts data makes (PRJ-063).
+fn new_parts_record(
+    doc: &Document,
+    root: ObjectId,
+    ty: ObjectType,
+    record: &NewRecord,
+) -> Result<(Object, Vec<Change>), String> {
+    use seized_core::parts as pt;
+    let name = |n: usize| record.text(ty.name_keys().get(n).copied().unwrap_or_default());
+    let (_, insert) = match ty {
+        ObjectType::Parts => pt::new_part(doc, root, name(0), name(1))?,
+        ObjectType::Addresses => {
+            let kind = record
+                .values
+                .iter()
+                .find(|(k, _)| k == pt::ADDRESS_KIND_KEY)
+                .and_then(|(_, v)| v.as_int())
+                .unwrap_or_default();
+            let long = record.text(pt::LONG_NAME_KEY);
+            pt::new_address(doc, root, pt::AddressKind::from_code(kind), name(0), long)?
+        }
+        _ => {
+            let key = ty.name_keys().first().copied().unwrap_or_default();
+            if name(0).is_empty() {
+                return Err("a new record needs a name".into());
+            }
+            if doc
+                .of_class(ty.class())
+                .any(|o| o.text(key).trim().eq_ignore_ascii_case(name(0)))
+            {
+                return Err(format!("{} exists already", name(0)));
+            }
+            match ty {
+                ObjectType::DrillingPatterns => seized_core::drilling::new_pattern(doc, root),
+                ObjectType::AccessoryLists => seized_core::part_structure::new_list(doc, root),
+                _ => seized_core::part_structure::new_placement(doc, root),
+            }
+        }
+    };
+    let Change::Insert(mut o) = insert else {
+        return Err("no record was made".into());
+    };
+    for (k, v) in &record.values {
+        // A part's number and variant stand as they were checked.
+        if ty != ObjectType::Parts || !ty.name_keys().contains(&k.as_str()) {
+            o.props.insert_raw(k, 0, v.clone());
         }
     }
+    Ok((o, Vec::new()))
+}
+
+/// The extension of the files `scheme` writes: a spreadsheet is what its template is.
+fn extension(scheme: &Scheme) -> &'static str {
+    let macros = scheme.file_type() == FileType::Xlsx
+        && scheme
+            .template
+            .trim()
+            .to_ascii_lowercase()
+            .ends_with(".xlsm");
+    if macros {
+        "xlsm"
+    } else {
+        scheme.file_type().extension()
+    }
+}
+
+/// Import mode `code` of the action (AUTO-046).
+fn import_mode(code: &str) -> Option<ImportMode> {
+    let code: i64 = code.trim().parse().ok()?;
+    ImportMode::ALL.iter().copied().find(|m| m.code() == code)
 }
 
 /// The rows as `file_type` writes them.
@@ -79,13 +170,23 @@ pub fn encode(file_type: FileType, rows: &[Vec<String>]) -> Vec<u8> {
                 .find(|r| r.first().is_some_and(|c| c == KEYS_MARKER))
                 .cloned()
                 .unwrap_or_default();
+            // The second column holds sub-objects' keys where the file has any.
+            let lead = 1 + usize::from(keys.get(1).is_some_and(|k| k == xe::SUB_KEYS_MARKER));
             for r in rows {
                 let Some(first) = r.first() else { continue };
-                if xe::parse_key(first).is_none() {
+                let sub = r
+                    .get(1)
+                    .filter(|_| lead == 2)
+                    .filter(|c| xe::parse_sub_key(c).is_some());
+                if xe::parse_key(first).is_none() && sub.is_none() {
                     continue;
                 }
-                out.push_str(&format!("  <row key=\"{}\">\n", xml_escape(first)));
-                for (k, v) in keys.iter().skip(1).zip(r.iter().skip(1)) {
+                out.push_str(&format!("  <row key=\"{}\"", xml_escape(first)));
+                if let Some(sub) = sub {
+                    out.push_str(&format!(" sub=\"{}\"", xml_escape(sub)));
+                }
+                out.push_str(">\n");
+                for (k, v) in keys.iter().skip(lead).zip(r.iter().skip(lead)) {
                     out.push_str(&format!(
                         "    <value property=\"{}\">{}</value>\n",
                         xml_escape(k),
@@ -109,6 +210,43 @@ pub fn encode(file_type: FileType, rows: &[Vec<String>]) -> Vec<u8> {
     }
 }
 
+/// A file read back: its rows, and those the workbook's named import range covers.
+#[derive(Debug, Default)]
+pub struct Decoded {
+    pub rows: Vec<Vec<String>>,
+    /// The worksheet they stand on; empty for other files.
+    pub sheet: String,
+    pub range: Option<(usize, usize)>,
+}
+
+/// The rows of a file written by `encode`, by its extension and contents, with a workbook's
+/// named import range (PRJ-062).
+pub fn decode_file(path: &Path, bytes: &[u8]) -> Result<Decoded, String> {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "xlsx" | "xlsm") {
+        return Ok(Decoded {
+            rows: decode(path, bytes)?,
+            ..Decoded::default()
+        });
+    }
+    // The data stands on the first sheet unless a template's author moved it.
+    let mut sheets = seized_io::list_file::read_xlsx_sheets(bytes)?;
+    let keyed = |rows: &[Vec<String>]| {
+        rows.iter()
+            .any(|r| r.first().is_some_and(|c| c == KEYS_MARKER))
+    };
+    let at = sheets.iter().position(|(_, r)| keyed(r)).unwrap_or(0);
+    let (sheet, rows) = sheets.swap_remove(at);
+    Ok(Decoded {
+        rows,
+        sheet,
+        range: seized_io::workbook_names::named_rows(bytes, xe::IMPORT_RANGE)?,
+    })
+}
+
 /// The rows of a file written by `encode`, by its extension and contents.
 pub fn decode(path: &Path, bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
     let ext = path
@@ -116,7 +254,7 @@ pub fn decode(path: &Path, bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "xlsx" | "xlsm" => seized_io::list_file::read_xlsx(bytes),
+        "xlsx" | "xlsm" => Ok(decode_file(path, bytes)?.rows),
         "xml" => decode_xml(&String::from_utf8_lossy(bytes)),
         _ => {
             let text = if bytes.starts_with(&[0xff, 0xfe]) {
@@ -157,7 +295,11 @@ fn decode_xml(text: &str) -> Result<Vec<Vec<String>>, String> {
     ];
     for row in doc.descendants().filter(|n| n.has_tag_name("row")) {
         let mut r = vec![row.attribute("key").unwrap_or_default().to_string()];
-        for k in &keys {
+        let subs = keys.first().is_some_and(|k| k == xe::SUB_KEYS_MARKER);
+        if subs {
+            r.push(row.attribute("sub").unwrap_or_default().to_string());
+        }
+        for k in keys.iter().skip(usize::from(subs)) {
             let v = row
                 .children()
                 .find(|c| c.has_tag_name("value") && c.attribute("property") == Some(k.as_str()))
@@ -179,34 +321,36 @@ impl AppState {
         ty: ObjectType,
         complete: bool,
     ) -> Result<Vec<ObjectId>, String> {
+        if ty.in_parts() {
+            return Err("parts data is exported from parts management".into());
+        }
         let doc = &self.session().ok_or("no project is open")?.doc;
         let pages: Vec<ObjectId> = seized_core::page::pages(doc, &self.page_structure)
             .into_iter()
             .map(|p| p.id())
             .collect();
         let selection = self.selection_set();
-        Ok(match ty {
-            ObjectType::Pages if complete => pages,
-            ObjectType::Pages => selection.pages,
-            ObjectType::Parts => return Err("parts are exported from parts management".into()),
-            ObjectType::Functions | ObjectType::Connections => {
-                let mut all: Vec<&Object> = doc.of_class(ty.class()).collect();
-                if !complete {
-                    all.retain(|o| selection.objects.contains(&o.id));
-                }
-                if ty == ObjectType::Functions {
-                    let completion = self.completion();
-                    let order = |o: &Object| {
-                        let page = seized_core::compare::page_of(doc, o)
-                            .and_then(|p| pages.iter().position(|q| *q == p))
-                            .unwrap_or(usize::MAX);
-                        (seized_core::device_tag::shown(doc, o, &completion), page)
-                    };
-                    all.sort_by_cached_key(|o| order(o));
-                }
-                all.into_iter().map(|o| o.id).collect()
-            }
-        })
+        if ty == ObjectType::Pages {
+            return Ok(if complete { pages } else { selection.pages });
+        }
+        let mut all: Vec<&Object> = doc.of_class(ty.class()).filter(|o| ty.covers(o)).collect();
+        if !complete {
+            all.retain(|o| selection.objects.contains(&o.id));
+        }
+        let completion = self.completion();
+        let tagged = matches!(ty, ObjectType::Functions | ObjectType::Cables);
+        all.sort_by_cached_key(|o| {
+            let page = seized_core::compare::page_of(doc, o)
+                .and_then(|p| pages.iter().position(|q| *q == p))
+                .unwrap_or(usize::MAX);
+            let tag = if tagged {
+                seized_core::device_tag::shown(doc, o, &completion)
+            } else {
+                String::new()
+            };
+            (tag, page)
+        });
+        Ok(all.into_iter().map(|o| o.id).collect())
     }
 
     /// An informational column's text for `o` (PRJ-058).
@@ -214,30 +358,47 @@ impl AppState {
         let Some(doc) = self.session().map(|s| &s.doc) else {
             return String::new();
         };
+        let page = || seized_core::page::PageRef(o);
         match key {
             xe::INFO_DT_FULL => seized_core::device_tag::shown(doc, o, &self.completion()),
             xe::INFO_DEFINITION => o.text(seized_core::function::DEFINITION_KEY).to_string(),
-            xe::INFO_POSITION => seized_core::compare::page_of(doc, o)
-                .and_then(|p| doc.get(p))
-                .map(|p| seized_core::page::PageRef(p).full_name(&self.page_structure))
+            xe::INFO_POSITION => {
+                let mut format = seized_core::xref::Settings::from_settings(&self.settings).format;
+                format.full_structure = true;
+                seized_core::xref::location(doc, o, None, &self.page_structure, &format)
+            }
+            xe::INFO_SYMBOL => seized_core::component::SymbolRef::of(o)
+                .map(|r| format!("{} / {}", r.library, r.number))
                 .unwrap_or_default(),
-            xe::INFO_PAGE_FULL => seized_core::page::PageRef(o).full_name(&self.page_structure),
-            xe::INFO_PAGE_TYPE => seized_core::page::PageRef(o)
-                .page_type()
-                .label()
-                .to_string(),
+            xe::INFO_FUNCTION_TEXT => {
+                let s = seized_core::path_text::Settings::from_settings(&self.settings);
+                let text = seized_core::path_text::automatic(doc, o, &s);
+                xe::cell(text.as_ref(), &self.source_lang())
+            }
+            xe::INFO_PAGE_FULL => page().full_name(&self.page_structure),
+            xe::INFO_PAGE_TYPE => page().page_type().label().to_string(),
             _ => String::new(),
         }
     }
 
-    /// The column label of `key` for object type `ty`.
-    fn external_edit_label(&self, ty: ObjectType, key: &str) -> String {
-        if let Some((_, l)) = xe::info_columns(ty).iter().find(|(k, _)| *k == key) {
-            return self.i18n.tr(l).to_string();
+    /// The languages an export or import takes for `choice` (PRJ-065): the one it names,
+    /// the source language for an empty one, every project language for [`ALL_LANGUAGES`].
+    fn edit_languages(&self, choice: &str) -> Vec<Lang> {
+        let source = self.source_lang();
+        match choice.trim() {
+            "" => vec![source],
+            ALL_LANGUAGES => {
+                let mut all = vec![source];
+                for l in self.translation_languages() {
+                    let l = Lang::new(&l);
+                    if !all.contains(&l) {
+                        all.push(l);
+                    }
+                }
+                all
+            }
+            l => vec![Lang::new(l)],
         }
-        self.session()
-            .and_then(|s| s.registry.get(ty.class(), key))
-            .map_or_else(|| key.to_string(), |d| d.name.clone())
     }
 
     /// The external editing scheme `name`.
@@ -248,52 +409,57 @@ impl AppState {
             .ok_or_else(|| format!("there is no external editing scheme {name}"))
     }
 
-    /// The table of `objects` by `scheme` in `lang`, the keys row first (PRJ-060).
-    pub fn external_edit_table(
+    /// The table of `objects` of `doc` by `scheme` in `langs` (PRJ-060), and its columns.
+    fn external_edit_table(
         &self,
+        doc: &Document,
+        reg: &PropertyRegistry,
         scheme: &Scheme,
         objects: &[ObjectId],
-        lang: &Lang,
-    ) -> Result<Vec<Vec<String>>, String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
+        langs: &[Lang],
+    ) -> (Vec<xe::Column>, Vec<Vec<String>>) {
         let ty = scheme.object_type();
-        let mut rows = vec![
-            std::iter::once(KEYS_MARKER.to_string())
-                .chain(scheme.columns.iter().cloned())
-                .collect::<Vec<_>>(),
-        ];
-        rows.extend(xe::export(
-            doc,
-            scheme,
-            objects,
-            lang,
-            &|k| self.external_edit_label(ty, k),
-            &|o, k| self.external_edit_info(o, k),
-        ));
-        Ok(rows)
+        let columns = xe::columns(scheme, reg, langs);
+        let source = self.source_lang();
+        let label = |c: &xe::Column| property_label(&self.i18n, reg, ty, c);
+        let words = xe::Words {
+            lang: langs.first().unwrap_or(&source),
+            label: &label,
+            info: &|o, k| self.external_edit_info(o, k),
+            tr: &|t| self.i18n.tr(t).to_string(),
+        };
+        let rows = xe::export(doc, scheme, &columns, objects, &words);
+        (columns, rows)
     }
 
-    /// Exports `objects` by `scheme` in `lang` to `file` (PRJ-060).
+    /// Exports `objects` of the project by `scheme` in `langs` to `file` (PRJ-060).
     pub fn external_export(
         &self,
         scheme: &Scheme,
         objects: &[ObjectId],
-        lang: &Lang,
+        langs: &[Lang],
         file: &Path,
     ) -> Result<(), String> {
-        let rows = self.external_edit_table(scheme, objects, lang)?;
-        self.write_external_file(scheme, &rows, file)
+        let s = self.session().ok_or("no project is open")?;
+        let (columns, rows) = self.external_edit_table(&s.doc, &s.registry, scheme, objects, langs);
+        self.write_external_file(scheme, &s.registry, &columns, &rows, file)
     }
 
-    /// Writes `rows` (the keys row first, then the header unless the scheme has none) as
-    /// `scheme` says: a spreadsheet with a template is filled at `#H#` and `###` (PRJ-059).
+    /// Writes `rows` (the row naming the columns first, then the header unless the scheme
+    /// has none) as `scheme` says: a spreadsheet with a template is filled at `#H#` and
+    /// `###`, its columns formatted by the template's format sheet (PRJ-059); every
+    /// spreadsheet names the rows an import reads (PRJ-062).
     fn write_external_file(
         &self,
         scheme: &Scheme,
+        reg: &PropertyRegistry,
+        columns: &[xe::Column],
         rows: &[Vec<String>],
         file: &Path,
     ) -> Result<(), String> {
-        let bytes = if scheme.file_type() == FileType::Xlsx && !scheme.template.trim().is_empty() {
+        use seized_io::workbook_template as wt;
+        let spreadsheet = scheme.file_type() == FileType::Xlsx;
+        let mut bytes = if spreadsheet && !scheme.template.trim().is_empty() {
             let template = self
                 .project_path_vars()
                 .expand(scheme.template.trim())
@@ -305,24 +471,56 @@ impl AppState {
                 Some((h, d)) if has_header => (h.clone(), d),
                 _ => (Vec::new(), rest),
             };
-            // The keys row leads the data, so the file reads back alone.
+            // The names of the columns lead the data, so the file reads back alone.
             let labels: Vec<Vec<String>> = std::iter::once(keys.clone())
                 .chain(data.iter().cloned())
                 .collect();
-            seized_io::workbook_template::fill_with(
+            let lead = keys.len() - columns.len();
+            let formats = std::iter::repeat_n(wt::KEY_FORMAT, lead)
+                .chain(columns.iter().map(|c| {
+                    if c.changeable(reg, scheme.object_type()) {
+                        wt::CHANGEABLE_FORMAT
+                    } else {
+                        wt::READ_ONLY_FORMAT
+                    }
+                }))
+                .collect();
+            wt::fill_with(
                 &template,
-                &[seized_io::workbook_template::PageValues {
-                    name: String::new(),
+                &[wt::PageValues {
                     header,
                     labels,
-                    footer: Vec::new(),
+                    formats,
+                    header_rows: 1,
+                    ..wt::PageValues::default()
                 }],
                 &[],
-                &seized_io::workbook_template::EXTERNAL_EDITING,
+                &wt::EXTERNAL_EDITING,
             )?
         } else {
             encode(scheme.file_type(), rows)
         };
+        if spreadsheet {
+            use seized_io::workbook_names as names;
+            let Decoded {
+                rows: written,
+                sheet,
+                ..
+            } = decode_file(file, &bytes)?;
+            let keyed = |r: &Vec<String>| {
+                r.first()
+                    .is_some_and(|c| c == KEYS_MARKER || xe::parse_key(c).is_some())
+                    || r.get(1).is_some_and(|c| xe::parse_sub_key(c).is_some())
+            };
+            let first = written.iter().position(keyed);
+            let last = written.iter().rposition(keyed);
+            if let Some(range) = first.zip(last) {
+                bytes = names::name_rows(&bytes, xe::IMPORT_RANGE, &sheet, range)?;
+            }
+            if scheme.calculate {
+                bytes = names::calculate_on_load(&bytes)?;
+            }
+        }
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
@@ -330,7 +528,7 @@ impl AppState {
     }
 
     /// Imports `file` into the current project (PRJ-062, PRJ-063): the columns from the
-    /// file's keys row (else `scheme`'s), changes as one step, new functions unplaced.
+    /// file (else `scheme`'s), changes as one step, new functions unplaced.
     pub fn external_import(
         &mut self,
         file: &Path,
@@ -340,69 +538,32 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is write-protected or open read-only".into());
         }
-        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let rows = decode(file, &bytes)?;
-        let first_type = rows
-            .iter()
-            .filter_map(|r| r.first().and_then(|c| xe::parse_key(c)))
-            .map(|(t, _)| t)
-            .next();
-        let mut scheme = match (scheme, first_type) {
-            (Some(s), _) => s.clone(),
-            (None, Some(t)) => Scheme::new(t, &[]),
-            (None, None) => return Err(format!("{} holds no rows to import", file.display())),
-        };
-        if let Some(keys) = rows
-            .iter()
-            .find(|r| r.first().is_some_and(|c| c == KEYS_MARKER))
-        {
-            scheme.columns = keys[1..].to_vec();
-        }
-        if let Some(t) = first_type {
-            scheme.object_type = t.code();
-        }
-        if scheme.object_type() == ObjectType::Parts {
-            return Err("parts are imported in parts management".into());
+        let (scheme, read) = read_file(file, scheme)?;
+        let ty = scheme.object_type();
+        if ty.in_parts() {
+            return Err("parts data is imported in parts management".into());
         }
         let p = self.project.as_ref().ok_or("no project is open")?;
-        let root = p.root;
-        let ty = scheme.object_type();
-        let create = |values: &[(String, seized_core::value::Value)]| -> Result<Object, String> {
-            match ty {
-                // PRJ-063: a new function is unplaced.
-                ObjectType::Functions => {
-                    let mut o = Object::new(seized_core::function::CLASS);
-                    o.parent = Some(root);
-                    for (k, v) in values {
-                        o.props.insert_raw(k, 0, v.clone());
-                    }
-                    Ok(o)
-                }
-                _ => Err(format!(
-                    "new {} are not created by an import",
-                    ty.name().to_lowercase()
-                )),
-            }
-        };
+        let create = |doc: &Document, r: &NewRecord| self.new_project_record(doc, p.root, ty, r);
         let import = xe::import(
             &p.session.doc,
             &p.session.registry,
             &scheme,
-            &rows,
-            lang,
-            &create,
+            &read.rows,
+            &xe::Options {
+                mode: ImportMode::Both,
+                by_name: false,
+                range: read.range,
+                lang,
+                create: &create,
+            },
         );
-        let report = ImportReport {
-            changed: import.changed,
-            created: import.created.len(),
-            present: 0,
-            refused: import.refused,
-        };
-        if !import.changes.is_empty() {
+        let (changes, report) = ImportReport::of(import);
+        if !changes.is_empty() {
             let label = self.i18n.tr("Import externally edited data").to_string();
             let p = self.project.as_mut().ok_or("no project is open")?;
             p.session
-                .commit(&label, import.changes)
+                .commit(&label, changes)
                 .map_err(|e| e.to_string())?;
         }
         for r in &report.refused {
@@ -417,54 +578,141 @@ impl AppState {
         Ok(report)
     }
 
-    /// Exports the parts database's parts by `scheme` (PRJ-060): `selected` ones, else all,
-    /// by part number and variant. Returns how many.
+    /// The object a new row of the project's data makes (PRJ-063): a page, or an unplaced
+    /// function; what is drawn on a page is not made by a file. The full name and the full
+    /// device tag, which are information in every other row, identify a new one where no
+    /// column of its own does.
+    fn new_project_record(
+        &self,
+        doc: &Document,
+        root: ObjectId,
+        ty: ObjectType,
+        record: &NewRecord,
+    ) -> Result<(Object, Vec<Change>), String> {
+        use seized_core::identifier::{Block, PAGE_BLOCKS};
+        let syntax = &self.page_structure.syntax;
+        match ty {
+            ObjectType::Functions | ObjectType::Cables => {
+                let mut o = Object::new(seized_core::function::CLASS);
+                o.parent = Some(root);
+                let tag = record.text(xe::INFO_DT_FULL);
+                if !tag.is_empty() {
+                    let full = syntax
+                        .parse_tag(tag, &Block::ALL)
+                        .map_err(|e| format!("{tag}: {e}"))?;
+                    for (b, v) in full.blocks {
+                        o.props
+                            .insert_raw(b.key(), 0, seized_core::value::Value::Text(v));
+                    }
+                }
+                let definition = record.text(xe::INFO_DEFINITION);
+                if seized_core::function_definitions::library()
+                    .get(definition)
+                    .is_some()
+                {
+                    o.props.insert_raw(
+                        seized_core::function::DEFINITION_KEY,
+                        0,
+                        seized_core::value::Value::Text(definition.to_string()),
+                    );
+                }
+                for (k, v) in &record.values {
+                    o.props.insert_raw(k, 0, v.clone());
+                }
+                Ok((o, Vec::new()))
+            }
+            ObjectType::Pages => {
+                let full = syntax
+                    .parse_page(record.text(xe::INFO_PAGE_FULL), &PAGE_BLOCKS)
+                    .map_err(|e| e.to_string())?;
+                let text = |k: &str| {
+                    record
+                        .values
+                        .iter()
+                        .find(|(key, _)| key == k)
+                        .and_then(|(_, v)| v.as_text())
+                        .map(str::to_string)
+                };
+                let structure = PAGE_BLOCKS
+                    .iter()
+                    .map(|b| {
+                        let own = full.blocks.iter().find(|(f, _)| f == b);
+                        let v = text(b.key()).or_else(|| own.map(|(_, v)| v.clone()));
+                        (*b, v.unwrap_or_default())
+                    })
+                    .collect();
+                let shown = record.text(xe::INFO_PAGE_TYPE);
+                let page_type = seized_core::PageType::ALL
+                    .into_iter()
+                    .find(|t| t.label().eq_ignore_ascii_case(shown))
+                    .unwrap_or(seized_core::PageType::SchematicMultiLine);
+                let spec = seized_core::page::NewPage {
+                    name: text("page_name").or(full.page).unwrap_or_default(),
+                    page_type,
+                    description: None,
+                    structure,
+                    grid_mm: Some(self.new_page_grid(page_type)),
+                    plot_frame: Some(self.settings.text("project.page.plot_frame")),
+                    document: None,
+                    creator: self.editor(),
+                    now: self.env.now(),
+                };
+                let (id, changes) =
+                    seized_core::page::create_page(doc, root, &spec, &self.page_structure)
+                        .map_err(|e| e.to_string())?;
+                let (mut page, mut rest) = (None, Vec::new());
+                for c in changes {
+                    match c {
+                        Change::Insert(o) if o.id == id => page = Some(o),
+                        c => rest.push(c),
+                    }
+                }
+                let mut page = page.ok_or("no page was made")?;
+                for (k, v) in &record.values {
+                    // Its name and structure were checked above.
+                    if k != "page_name" && !PAGE_BLOCKS.iter().any(|b| b.key() == k) {
+                        page.props.insert_raw(k, 0, v.clone());
+                    }
+                }
+                Ok((page, rest))
+            }
+            _ => Err(format!(
+                "new {} are drawn on a page, not made by an import",
+                ty.name().to_lowercase()
+            )),
+        }
+    }
+
+    /// Exports records of the parts database by `scheme` (PRJ-060): the `selected` ones of
+    /// its object type, else all, by name. Returns how many.
     pub fn parts_external_export(
         &mut self,
         scheme: &Scheme,
         selected: Option<&[ObjectId]>,
-        lang: &Lang,
+        langs: &[Lang],
         file: &Path,
     ) -> Result<usize, String> {
-        if scheme.object_type() != ObjectType::Parts {
-            return Err("the scheme does not export parts".into());
+        let ty = scheme.object_type();
+        if !ty.in_parts() {
+            return Err("the scheme does not export parts data".into());
         }
-        let db = self.parts_database()?;
-        let doc = &db.session.doc;
-        let mut parts: Vec<&Object> = seized_core::parts::parts(doc)
+        self.parts_database()?;
+        let db = self.parts.as_ref().ok_or("no parts database is open")?;
+        let (doc, reg) = (&db.session.doc, &db.session.registry);
+        let mut records: Vec<&Object> = doc
+            .of_class(ty.class())
             .filter(|o| selected.is_none_or(|s| s.contains(&o.id)))
             .collect();
-        parts.sort_by(|a, b| {
-            (
-                a.text(seized_core::parts::NUMBER_KEY),
-                a.text(seized_core::parts::VARIANT_KEY),
-            )
-                .cmp(&(
-                    b.text(seized_core::parts::NUMBER_KEY),
-                    b.text(seized_core::parts::VARIANT_KEY),
-                ))
-        });
-        let ids: Vec<ObjectId> = parts.iter().map(|o| o.id).collect();
-        let reg = &db.session.registry;
-        let label = |k: &str| {
-            reg.get(seized_core::parts::CLASS, k)
-                .map_or_else(|| k.to_string(), |d| d.name.clone())
-        };
-        let mut rows = vec![
-            std::iter::once(KEYS_MARKER.to_string())
-                .chain(scheme.columns.iter().cloned())
-                .collect::<Vec<_>>(),
-        ];
-        rows.extend(xe::export(doc, scheme, &ids, lang, &label, &|_, _| {
-            String::new()
-        }));
-        self.write_external_file(scheme, &rows, file)?;
+        records.sort_by_key(|o| ty.name_keys().iter().map(|k| o.text(k)).collect::<Vec<_>>());
+        let ids: Vec<ObjectId> = records.iter().map(|o| o.id).collect();
+        let (columns, rows) = self.external_edit_table(doc, reg, scheme, &ids, langs);
+        self.write_external_file(scheme, reg, &columns, &rows, file)?;
         Ok(ids.len())
     }
 
-    /// Imports parts `file` into the parts database (PRJ-062, PRJ-065): rows identified by
-    /// object id or, `by_name`, by part number and variant; `mode` decides about new and
-    /// existing records; replacing is complete (an empty cell clears). One step.
+    /// Imports `file` into the parts database (PRJ-062, PRJ-065): records identified by
+    /// object id or, `by_name`, by name; `mode` decides about new and existing ones;
+    /// replacing is complete (an empty cell clears). One step.
     pub fn parts_external_import(
         &mut self,
         file: &Path,
@@ -472,89 +720,28 @@ impl AppState {
         mode: ImportMode,
         lang: &Lang,
     ) -> Result<ImportReport, String> {
-        use seized_core::command::Change;
-        use seized_core::parts as pt;
-        let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let rows = decode(file, &bytes)?;
-        let columns: Vec<String> = rows
-            .iter()
-            .find(|r| r.first().is_some_and(|c| c == KEYS_MARKER))
-            .map(|r| r[1..].to_vec())
-            .ok_or_else(|| format!("{} names no columns (#keys)", file.display()))?;
-        let col = |key: &str| columns.iter().position(|c| c == key);
-        let (number_col, variant_col) = (col(pt::NUMBER_KEY), col(pt::VARIANT_KEY));
-        let db = self.parts_database()?;
-        let (root, doc, reg) = (db.root, &db.session.doc, &db.session.registry);
-        let mut report = ImportReport::default();
-        let mut changes: Vec<Change> = Vec::new();
-        for (n, row) in rows.iter().enumerate() {
-            let Some((ty, id)) = row.first().and_then(|c| xe::parse_key(c)) else {
-                continue;
-            };
-            let line = n + 1;
-            if ty != ObjectType::Parts {
-                report.refused.push(format!("row {line}: not a part"));
-                continue;
-            }
-            let cells = &row[1..];
-            let cell = |c: Option<usize>| {
-                c.and_then(|c| cells.get(c))
-                    .map(String::as_str)
-                    .unwrap_or_default()
-            };
-            let (number, variant) = (cell(number_col), cell(variant_col));
-            let existing = if by_name {
-                pt::find(doc, number, variant)
-            } else {
-                id.and_then(|id| doc.get(id))
-                    .filter(|o| o.class == pt::CLASS)
-            };
-            let values = match xe::row_values(reg, pt::CLASS, &columns, cells, lang, existing) {
-                Ok(v) => v,
-                Err(e) => {
-                    report.refused.push(format!("row {line}: {e}"));
-                    continue;
-                }
-            };
-            match (existing, mode) {
-                (Some(_), ImportMode::AddOnly) => report.present += 1,
-                (Some(o), _) => {
-                    let row_changes: Vec<Change> = values
-                        .into_iter()
-                        .filter(|(k, v)| o.get(k) != v.as_ref())
-                        .map(|(key, value)| Change::SetProp {
-                            id: o.id,
-                            key,
-                            slot: 0,
-                            value,
-                        })
-                        .collect();
-                    if !row_changes.is_empty() {
-                        report.changed += 1;
-                        changes.extend(row_changes);
-                    }
-                }
-                (None, ImportMode::UpdateOnly) => {}
-                (None, _) => match pt::new_part(doc, root, number, variant) {
-                    Ok((new_id, insert)) => {
-                        changes.push(insert);
-                        changes.extend(
-                            values
-                                .into_iter()
-                                .filter(|(k, _)| k != pt::NUMBER_KEY && k != pt::VARIANT_KEY)
-                                .map(|(key, value)| Change::SetProp {
-                                    id: new_id,
-                                    key,
-                                    slot: 0,
-                                    value,
-                                }),
-                        );
-                        report.created += 1;
-                    }
-                    Err(e) => report.refused.push(format!("row {line}: {e}")),
-                },
-            }
+        let (scheme, read) = read_file(file, None)?;
+        let ty = scheme.object_type();
+        if !ty.in_parts() {
+            return Err("project data is imported into the project".into());
         }
+        let db = self.parts_database()?;
+        let root = db.root;
+        let create = |doc: &Document, r: &NewRecord| new_parts_record(doc, root, ty, r);
+        let import = xe::import(
+            &db.session.doc,
+            &db.session.registry,
+            &scheme,
+            &read.rows,
+            &xe::Options {
+                mode,
+                by_name,
+                range: read.range,
+                lang,
+                create: &create,
+            },
+        );
+        let (changes, report) = ImportReport::of(import);
         if !changes.is_empty() {
             db.session
                 .commit("Import parts data", changes)
@@ -562,7 +749,7 @@ impl AppState {
         }
         // PRJ-062: messages report new records, records present and refused rows.
         let summary = format!(
-            "{}: {} part(s) created, {} changed, {} already present, {} refused",
+            "{}: {} record(s) created, {} changed, {} already present, {} refused",
             file.display(),
             report.created,
             report.changed,
@@ -632,9 +819,7 @@ impl AppState {
             let objects = self
                 .external_edit_objects(scheme.object_type(), complete)
                 .map_err(ActionError::Failed)?;
-            let lang = given("Language")
-                .map(|l| Lang::new(&l))
-                .unwrap_or_else(|| self.source_lang());
+            let langs = self.edit_languages(&given("Language").unwrap_or_default());
             let file = given("Destination")
                 .or_else(|| (!scheme.target.is_empty()).then(|| scheme.target.clone()))
                 .ok_or_else(|| ActionError::InvalidArgument("Destination is needed".into()))?;
@@ -648,13 +833,13 @@ impl AppState {
                 .extension()
                 .map(|e| e.to_string_lossy().to_ascii_lowercase())
                 .unwrap_or_default();
-            if ext != scheme.file_type().extension() {
+            if ext != extension(&scheme) {
                 return Err(ActionError::InvalidArgument(format!(
                     "scheme {name} writes .{} files, not .{ext}",
-                    scheme.file_type().extension()
+                    extension(&scheme)
                 )));
             }
-            self.external_export(&scheme, &objects, &lang, &file)
+            self.external_export(&scheme, &objects, &langs, &file)
                 .map_err(ActionError::Failed)?;
             if given("ExecutionMode").as_deref() == Some("1") {
                 crate::session::open_with_system(&file).map_err(ActionError::Failed)?;
@@ -668,6 +853,9 @@ impl AppState {
         result
     }
 }
+
+const LANGUAGE_HELP: &str = "The language of multilingual texts; the project's source language without, every project \
+                             language with *";
 
 /// The external editing actions (AUTO-046, API-033).
 pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
@@ -688,11 +876,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "The external editing scheme; the type's shipped one without",
             "",
         ),
-        Param::optional(
-            "Language",
-            "The language of multilingual texts; the project's source language without",
-            "",
-        ),
+        Param::optional("Language", LANGUAGE_HELP, ""),
         Param::optional("Destination", "The file; the scheme's target without", ""),
         Param::optional("ExecutionMode", "0 exports, 1 also opens the file", "0")
             .one_of(&["0", "1"]),
@@ -738,11 +922,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "The external editing scheme of parts; Parts without",
             "Parts",
         ),
-        Param::optional(
-            "LANGUAGE",
-            "The language of multilingual texts; the project's source language without",
-            "",
-        ),
+        Param::optional("LANGUAGE", LANGUAGE_HELP, ""),
         Param::required("DESTINATION", "The file"),
     ];
     r.register(
@@ -762,11 +942,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             let scheme = s
                 .external_edit_scheme(&name)
                 .map_err(ActionError::InvalidArgument)?;
-            let lang = c
-                .get("LANGUAGE")
-                .filter(|l| !l.is_empty())
-                .map(Lang::new)
-                .unwrap_or_else(|| s.source_lang());
+            let langs = s.edit_languages(c.get("LANGUAGE").unwrap_or_default());
             let file = PathBuf::from(c.get("DESTINATION").unwrap_or_default());
             let marked = (c.get("COMPLETEPROJECT") == Some("0")).then(|| {
                 s.parts_editor
@@ -775,7 +951,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                     .unwrap_or_default()
             });
             let n = s
-                .parts_external_export(&scheme, marked.as_deref(), &lang, &file)
+                .parts_external_export(&scheme, marked.as_deref(), &langs, &file)
                 .map_err(ActionError::Failed)?;
             c.set("Exported", n.to_string());
             Ok(())
@@ -795,11 +971,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "0",
         )
         .one_of(&["0", "1"]),
-        Param::optional(
-            "LANGUAGE",
-            "The language of multilingual texts; the project's source language without",
-            "",
-        ),
+        Param::optional("LANGUAGE", LANGUAGE_HELP, ""),
         Param::optional(
             "SHOWIMPORTMESSAGES",
             "Accepted: the summary goes to the system messages",
@@ -817,14 +989,12 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| {
             let file = PathBuf::from(c.get("DATACONFIGURATIONFILE").unwrap_or_default());
-            let mode = ImportMode::from_code(c.get("IMPORTMODE").unwrap_or("1"))
+            let mode = import_mode(c.get("IMPORTMODE").unwrap_or("1"))
                 .ok_or_else(|| ActionError::InvalidArgument("IMPORTMODE is 0, 1 or 2".into()))?;
             let by_name = c.get("IDENTIFYBYNAMEINSTEADOFID") == Some("1");
-            let lang = c
-                .get("LANGUAGE")
-                .filter(|l| !l.is_empty())
-                .map(Lang::new)
-                .unwrap_or_else(|| s.source_lang());
+            let lang = s
+                .edit_languages(c.get("LANGUAGE").unwrap_or_default())
+                .remove(0);
             let report = s
                 .parts_external_import(&file, by_name, mode, &lang)
                 .map_err(ActionError::Failed)?;
@@ -873,11 +1043,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     const IMPORT: &[Param] = &[
         Param::optional("ProjectLink", "The project; the current one without", ""),
         Param::required("DataConfigurationFile", "The externally edited file"),
-        Param::optional(
-            "Language",
-            "The language of multilingual texts; the project's source language without",
-            "",
-        ),
+        Param::optional("Language", LANGUAGE_HELP, ""),
         Param::optional("ProgressTitle", "Accepted: no progress window is shown", ""),
     ];
     r.register(
@@ -890,11 +1056,9 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         .channels(crate::actions::NOT_ON_RIBBON),
         |s: &mut AppState, c| {
             let file = PathBuf::from(c.get("DataConfigurationFile").unwrap_or_default());
-            let lang = c
-                .get("Language")
-                .filter(|l| !l.is_empty())
-                .map(Lang::new)
-                .unwrap_or_else(|| s.source_lang());
+            let lang = s
+                .edit_languages(c.get("Language").unwrap_or_default())
+                .remove(0);
             let opened = s
                 .resolve_project(c.get("ProjectLink"), OpenMode::Default)
                 .map_err(ActionError::Failed)?;
@@ -940,8 +1104,7 @@ pub struct EditDialog {
     pub new_type: ObjectType,
     /// The name typed for New, Copy and Import.
     pub name: String,
-    /// The find text of the scheme's Data tab.
-    pub find: String,
+    pub columns: ColumnChooser,
     pub error: Option<String>,
 }
 
@@ -979,7 +1142,7 @@ impl AppState {
                 ObjectType::Functions
             },
             name: String::new(),
-            find: String::new(),
+            columns: ColumnChooser::default(),
             error: None,
         }
     }
@@ -987,13 +1150,16 @@ impl AppState {
     /// Exports what dialog `d` says and returns the file written.
     fn run_external_edit(&mut self, d: &EditDialog) -> Result<PathBuf, String> {
         let scheme = d.edited.clone().ok_or("Choose a scheme")?;
-        let lang = Lang::new(d.language.trim());
+        let langs = self.edit_languages(&d.language);
+        if d.output == OutputType::Reload && !can_reload(&scheme) {
+            return Err("Give the scheme the application its files are edited with".into());
+        }
         let file = if d.output == OutputType::Reload {
             // The round trip edits a file of its own (the target is not used).
             self.config.root.join("external_edit").join(format!(
                 "{}.{}",
                 d.scheme.replace(['/', '\\', ':'], "_"),
-                scheme.file_type().extension()
+                extension(&scheme)
             ))
         } else {
             let target = if d.target.trim().is_empty() {
@@ -1012,10 +1178,10 @@ impl AppState {
         };
         if d.parts {
             let selected = (!d.complete).then_some(d.selected.as_slice());
-            self.parts_external_export(&scheme, selected, &lang, &file)?;
+            self.parts_external_export(&scheme, selected, &langs, &file)?;
         } else {
             let objects = self.external_edit_objects(scheme.object_type(), d.complete)?;
-            self.external_export(&scheme, &objects, &lang, &file)?;
+            self.external_export(&scheme, &objects, &langs, &file)?;
         }
         match d.output {
             OutputType::Export => {}
@@ -1057,6 +1223,12 @@ impl AppState {
     }
 }
 
+/// Whether the files of `scheme` can be edited and read back in one step (PRJ-058): a
+/// spreadsheet has an application, a text file needs the scheme's.
+fn can_reload(scheme: &Scheme) -> bool {
+    scheme.file_type() == FileType::Xlsx || !scheme.application.trim().is_empty()
+}
+
 fn report_text(i: &crate::i18n::I18n, r: &ImportReport) -> String {
     format!(
         "{} {}, {} {}, {} {}",
@@ -1081,7 +1253,7 @@ fn scheme_ui(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, d: 
             .selected_text(i.tr(d.new_type.name()))
             .show_ui(ui, |ui| {
                 for t in ObjectType::ALL {
-                    if (*t == ObjectType::Parts) == d.parts {
+                    if t.in_parts() == d.parts {
                         ui.selectable_value(&mut d.new_type, *t, i.tr(t.name()));
                     }
                 }
@@ -1176,89 +1348,317 @@ fn scheme_ui(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, d: 
                 .labelled_by(l.id);
             sc.header = h.code();
             ui.end_row();
+            if sc.file_type() == FileType::Xlsx {
+                ui.label("");
+                ui.add_enabled(
+                    !sc.template.trim().is_empty(),
+                    egui::Checkbox::new(
+                        &mut sc.calculate,
+                        i.tr("Calculate formulas after the export"),
+                    ),
+                );
+                ui.end_row();
+            }
         });
     ui.separator();
     ui.strong(i.tr("Data"));
-    let reg = if ty == ObjectType::Parts {
+    let reg = if ty.in_parts() {
         state.parts.as_ref().map(|p| p.session.registry.clone())
     } else {
         state.session().map(|s| s.registry.clone())
     }
-    .unwrap_or_else(seized_core::props::PropertyRegistry::standard);
-    let label_of = |k: &str| -> (String, bool) {
-        match xe::info_columns(ty).iter().find(|(c, _)| *c == k) {
-            Some((_, l)) => (i.tr(l).to_string(), false),
-            None => reg
-                .get(ty.class(), k)
-                .map_or((k.to_string(), false), |def| {
-                    (def.name.clone(), xe::changeable(def))
-                }),
-        }
-    };
+    .unwrap_or_else(PropertyRegistry::standard);
     ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.label(i.tr("Available format elements"));
-            let l = ui.label(i.tr("Find"));
-            ui.text_edit_singleline(&mut d.find).labelled_by(l.id);
-            let find = d.find.to_lowercase();
-            let available: Vec<(String, String)> = xe::info_columns(ty)
-                .iter()
-                .map(|(k, l)| (k.to_string(), i.tr(l).to_string()))
-                .chain(
-                    reg.listed(ty.class())
-                        .map(|def| (def.key.clone(), def.name.clone())),
-                )
-                .filter(|(k, l)| {
-                    !sc.columns.contains(k) && (find.is_empty() || l.to_lowercase().contains(&find))
+        ui.vertical(|ui| available_ui(ui, i, ty, &reg, &mut d.columns, &mut sc.columns));
+        ui.vertical(|ui| selected_ui(ui, i, ty, &reg, &mut d.columns.selected, &mut sc.columns));
+    });
+}
+
+/// The language an export or import takes (PRJ-065): one of the project's, or all of them.
+fn language_choice(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    languages: &[Lang],
+    chosen: &mut String,
+    label: egui::Id,
+) {
+    let all = i.tr("All project languages").to_string();
+    let shown = if chosen == ALL_LANGUAGES {
+        all.clone()
+    } else {
+        chosen.clone()
+    };
+    egui::ComboBox::from_id_salt("external_edit_language")
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for l in languages {
+                ui.selectable_value(chosen, l.0.clone(), &l.0);
+            }
+            ui.selectable_value(chosen, ALL_LANGUAGES.to_string(), all);
+        })
+        .response
+        .labelled_by(label);
+}
+
+/// What the scheme's Data tab chooses columns with (PRJ-064).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ColumnChooser {
+    /// The kind of sub-object whose properties are listed; none: the object's own.
+    pub source: Option<SubType>,
+    /// The sub-object addressed beside its object's properties; 0: each in its own row.
+    pub index: usize,
+    /// The category listed; empty: every one.
+    pub category: String,
+    pub find: String,
+    /// The available properties marked.
+    pub marked: BTreeSet<String>,
+    /// The selected columns marked, by place.
+    pub selected: BTreeSet<usize>,
+}
+
+/// The name of the property or information column `c` shows.
+fn property_label(
+    i: &crate::i18n::I18n,
+    reg: &PropertyRegistry,
+    ty: ObjectType,
+    c: &xe::Column,
+) -> String {
+    match xe::info_columns(ty).iter().find(|(k, _)| *k == c.key) {
+        Some((_, l)) => i.tr(l).to_string(),
+        None => reg
+            .get(c.class(ty), &c.key)
+            .map_or_else(|| c.key.clone(), |d| d.name.clone()),
+    }
+}
+
+/// A column's label: its sub-object, then its property.
+fn column_label(
+    i: &crate::i18n::I18n,
+    reg: &PropertyRegistry,
+    ty: ObjectType,
+    c: &xe::Column,
+) -> String {
+    let label = property_label(i, reg, ty, c);
+    match c.sub {
+        Some((t, Some(n))) => format!("{} [{n}] / {label}", i.tr(t.name())),
+        Some((t, None)) => format!("{} / {label}", i.tr(t.name())),
+        None => label,
+    }
+}
+
+/// The properties a scheme can take as columns.
+fn available_ui(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    ty: ObjectType,
+    reg: &PropertyRegistry,
+    c: &mut ColumnChooser,
+    columns: &mut Vec<String>,
+) {
+    ui.label(i.tr("Available format elements"));
+    c.source = c.source.filter(|t| ty.subs().contains(t));
+    if !ty.subs().is_empty() {
+        let before = c.source;
+        let name = |t: Option<SubType>| i.tr(t.map_or(ty.name(), SubType::name)).to_string();
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr("Source object"));
+            egui::ComboBox::from_id_salt("external_edit_source")
+                .selected_text(name(c.source))
+                .show_ui(ui, |ui| {
+                    for t in std::iter::once(None).chain(ty.subs().iter().copied().map(Some)) {
+                        ui.selectable_value(&mut c.source, t, name(t));
+                    }
                 })
-                .collect();
-            egui::ScrollArea::vertical()
-                .id_salt("external_edit_available")
-                .max_height(220.0)
-                .show(ui, |ui| {
-                    for (k, l) in available {
-                        if ui.selectable_label(false, l).on_hover_text(&k).clicked() {
-                            sc.columns.push(k);
-                        }
-                    }
-                });
+                .response
+                .labelled_by(l.id);
         });
-        ui.vertical(|ui| {
-            ui.label(i.tr("Selected format elements"));
-            let mut action = None;
-            egui::Grid::new("external_edit_selected")
-                .striped(true)
-                .show(ui, |ui| {
-                    for (n, k) in sc.columns.iter().enumerate() {
-                        let (l, changeable) = label_of(k);
-                        ui.label(l).on_hover_text(k);
-                        ui.label(i.tr(if changeable {
-                            "Changeable"
-                        } else {
-                            "Read-only"
-                        }));
-                        if ui.small_button(i.tr("Up")).clicked() {
-                            action = Some((n, -1));
-                        }
-                        if ui.small_button(i.tr("Down")).clicked() {
-                            action = Some((n, 1));
-                        }
-                        if ui.small_button(i.tr("Remove")).clicked() {
-                            action = Some((n, 0));
-                        }
-                        ui.end_row();
-                    }
-                });
-            match action {
-                Some((n, 0)) => {
-                    sc.columns.remove(n);
+        if c.source != before {
+            c.marked.clear();
+            c.category.clear();
+        }
+        if c.source.is_some() {
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Number"));
+                ui.add(egui::DragValue::new(&mut c.index).range(0..=999))
+                    .labelled_by(l.id)
+                    .on_hover_text(i.tr(
+                        "0 gives each its own row below its object, another number puts that one beside the object's own properties",
+                    ));
+            });
+        }
+    }
+    let class = c.source.map_or(ty.class(), |t| t.rows().class);
+    let categories: BTreeSet<&str> = reg.listed(class).map(|d| d.category.as_str()).collect();
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Category"));
+        let shown = if c.category.is_empty() {
+            i.tr("(All)").to_string()
+        } else {
+            i.tr(&c.category).to_string()
+        };
+        egui::ComboBox::from_id_salt("external_edit_category")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut c.category, String::new(), i.tr("(All)"));
+                for k in categories {
+                    ui.selectable_value(&mut c.category, k.to_string(), i.tr(k));
                 }
-                Some((n, -1)) if n > 0 => sc.columns.swap(n, n - 1),
-                Some((n, 1)) if n + 1 < sc.columns.len() => sc.columns.swap(n, n + 1),
-                _ => {}
+            })
+            .response
+            .labelled_by(l.id);
+    });
+    let l = ui.label(i.tr("Find"));
+    ui.text_edit_singleline(&mut c.find).labelled_by(l.id);
+    let find = c.find.to_lowercase();
+    let column = |key: &str| {
+        xe::Column {
+            sub: c.source.map(|t| (t, (c.index > 0).then_some(c.index))),
+            key: key.to_string(),
+            lang: None,
+        }
+        .to_string()
+    };
+    let info = xe::info_columns(ty)
+        .iter()
+        .filter(|_| c.source.is_none() && c.category.is_empty())
+        .map(|(k, l)| (k.to_string(), i.tr(l).to_string()));
+    let available: Vec<(String, String)> = info
+        .chain(
+            reg.listed(class)
+                .filter(|d| c.category.is_empty() || d.category == c.category)
+                .map(|d| (d.key.clone(), d.name.clone())),
+        )
+        .filter(|(k, l)| {
+            !columns.contains(&column(k)) && (find.is_empty() || l.to_lowercase().contains(&find))
+        })
+        .collect();
+    let mut add = Vec::new();
+    egui::ScrollArea::vertical()
+        .id_salt("external_edit_available")
+        .max_height(220.0)
+        .show(ui, |ui| {
+            for (k, l) in &available {
+                let r = ui
+                    .selectable_label(c.marked.contains(k), l)
+                    .on_hover_text(k);
+                if r.double_clicked() {
+                    add.push(k.clone());
+                } else if r.clicked() && !c.marked.remove(k) {
+                    c.marked.insert(k.clone());
+                }
             }
         });
+    if ui
+        .add_enabled(!c.marked.is_empty(), egui::Button::new(i.tr("Add")))
+        .clicked()
+    {
+        // In the list's order, whatever order they were marked in.
+        add.extend(
+            available
+                .iter()
+                .filter(|(k, _)| c.marked.contains(k))
+                .map(|(k, _)| k.clone()),
+        );
+    }
+    if !add.is_empty() {
+        columns.extend(add.iter().map(|k| column(k)));
+        c.marked.clear();
+    }
+}
+
+/// Where a scheme's marked columns go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Move {
+    First,
+    Up,
+    Down,
+    Last,
+    Exchange,
+    Remove,
+}
+
+/// Moves the `marked` places of `columns`, which stay marked.
+fn move_columns(columns: &mut Vec<String>, marked: &mut BTreeSet<usize>, to: Move) {
+    marked.retain(|n| *n < columns.len());
+    let is_marked = |n: usize| marked.contains(&n);
+    let mut order: Vec<usize> = (0..columns.len()).collect();
+    match to {
+        Move::First => order.sort_by_key(|n| !is_marked(*n)),
+        Move::Last => order.sort_by_key(|n| is_marked(*n)),
+        Move::Up => {
+            for k in 1..order.len() {
+                if is_marked(order[k]) && !is_marked(order[k - 1]) {
+                    order.swap(k, k - 1);
+                }
+            }
+        }
+        Move::Down => {
+            for k in (1..order.len()).rev() {
+                if is_marked(order[k - 1]) && !is_marked(order[k]) {
+                    order.swap(k, k - 1);
+                }
+            }
+        }
+        Move::Exchange => {
+            if let (2, Some(a), Some(b)) = (marked.len(), marked.first(), marked.last()) {
+                order.swap(*a, *b);
+            }
+        }
+        Move::Remove => order.retain(|n| !is_marked(*n)),
+    }
+    let places = (0..order.len()).filter(|k| is_marked(order[*k])).collect();
+    *columns = order.iter().map(|n| columns[*n].clone()).collect();
+    *marked = places;
+}
+
+/// The columns a scheme has, in output order.
+fn selected_ui(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    ty: ObjectType,
+    reg: &PropertyRegistry,
+    marked: &mut BTreeSet<usize>,
+    columns: &mut Vec<String>,
+) {
+    ui.label(i.tr("Selected format elements"));
+    ui.horizontal_wrapped(|ui| {
+        for (label, to) in [
+            ("To beginning", Move::First),
+            ("Up", Move::Up),
+            ("Down", Move::Down),
+            ("To end", Move::Last),
+            ("Exchange", Move::Exchange),
+            ("Remove", Move::Remove),
+        ] {
+            let on = match to {
+                Move::Exchange => marked.len() == 2,
+                _ => !marked.is_empty(),
+            };
+            if ui.add_enabled(on, egui::Button::new(i.tr(label))).clicked() {
+                move_columns(columns, marked, to);
+            }
+        }
     });
+    egui::Grid::new("external_edit_selected")
+        .striped(true)
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.strong(i.tr("Name"));
+            ui.strong(i.tr("Changeable"));
+            ui.end_row();
+            for (n, text) in columns.iter().enumerate() {
+                let c = xe::Column::parse(text);
+                let label = column_label(i, reg, ty, &c);
+                let r = ui
+                    .selectable_label(marked.contains(&n), label)
+                    .on_hover_text(text);
+                if r.clicked() && !marked.remove(&n) {
+                    marked.insert(n);
+                }
+                ui.label(i.tr(if c.changeable(reg, ty) { "Yes" } else { "No" }));
+                ui.end_row();
+            }
+        });
 }
 
 /// The Edit externally dialog; true when it closes.
@@ -1289,7 +1689,7 @@ pub fn edit_ui(
         let mut close = false;
         ui.horizontal(|ui| {
             if ui.button(i.tr("Import")).clicked() {
-                let lang = Lang::new(d.language.trim());
+                let lang = state.edit_languages(&d.language).remove(0);
                 match state.reload_external_edit(d.parts, &file, &lang) {
                     Ok(r) => {
                         state.status = report_text(i, &r);
@@ -1322,7 +1722,7 @@ pub fn edit_ui(
                         Scheme::from_values(&s.values)?.object_type(),
                     ))
                 })
-                .filter(|(_, t)| (*t == ObjectType::Parts) == d.parts)
+                .filter(|(_, t)| t.in_parts() == d.parts)
                 .collect();
             egui::ComboBox::from_id_salt("external_edit_scheme")
                 .selected_text(d.scheme.as_str())
@@ -1342,7 +1742,13 @@ pub fn edit_ui(
             }
             ui.end_row();
             let l = ui.label(i.tr("Language"));
-            ui.text_edit_singleline(&mut d.language).labelled_by(l.id);
+            language_choice(
+                ui,
+                i,
+                &state.edit_languages(ALL_LANGUAGES),
+                &mut d.language,
+                l.id,
+            );
             ui.end_row();
             let l = ui.label(i.tr("Target file"));
             ui.add_enabled(
@@ -1359,11 +1765,22 @@ pub fn edit_ui(
                     OutputType::ExportAndOpen,
                     i.tr("Export and start application"),
                 );
-                ui.radio_value(
-                    &mut d.output,
-                    OutputType::Reload,
-                    i.tr("Edit in external application and reload"),
+                let reload = d.edited.as_ref().is_some_and(can_reload);
+                if !reload && d.output == OutputType::Reload {
+                    d.output = OutputType::Export;
+                }
+                let r = ui.add_enabled(
+                    reload,
+                    egui::RadioButton::new(
+                        d.output == OutputType::Reload,
+                        i.tr("Edit in external application and reload"),
+                    ),
                 );
+                if r.clicked() {
+                    // The round trip has a file of its own.
+                    d.output = OutputType::Reload;
+                    d.target.clear();
+                }
             });
             ui.end_row();
         });
@@ -1429,21 +1846,9 @@ pub fn parts_import_ui(
     ui.radio_value(&mut d.by_name, false, i.tr("Via object ID"));
     ui.radio_value(&mut d.by_name, true, i.tr("Via name"));
     ui.label(i.tr("Import"));
-    ui.radio_value(
-        &mut d.mode,
-        ImportMode::AddOnly,
-        i.tr("Add new records only"),
-    );
-    ui.radio_value(
-        &mut d.mode,
-        ImportMode::UpdateOnly,
-        i.tr("Replace existing records only"),
-    );
-    ui.radio_value(
-        &mut d.mode,
-        ImportMode::Both,
-        i.tr("Replace existing records and add new ones"),
-    );
+    for m in ImportMode::ALL {
+        ui.radio_value(&mut d.mode, *m, i.tr(m.name()));
+    }
     crate::backstage::show_error(ui, &d.error);
     match crate::app::ok_cancel(ui, i, "Import") {
         Some(true) => {
@@ -1565,7 +1970,7 @@ mod tests {
             .external_edit_objects(ObjectType::Functions, true)
             .unwrap();
         assert_eq!(objects.len(), 1);
-        s.external_export(&scheme, &objects, &s.source_lang(), &file)
+        s.external_export(&scheme, &objects, &[s.source_lang()], &file)
             .unwrap();
         let mut rows = decode(&file, &std::fs::read(&file).unwrap()).unwrap();
         let mut copy = rows.last().unwrap().clone();
@@ -1704,7 +2109,7 @@ mod tests {
         scheme.template = template.display().to_string();
         let file = tmp.path().join("out.xlsx");
         let objects = s.external_edit_objects(ObjectType::Pages, true).unwrap();
-        s.external_export(&scheme, &objects, &s.source_lang(), &file)
+        s.external_export(&scheme, &objects, &[s.source_lang()], &file)
             .unwrap();
         let mut rows = decode(&file, &std::fs::read(&file).unwrap()).unwrap();
         assert_eq!(rows[0][0], "Pages", "the template's own cells stay");
@@ -1715,5 +2120,122 @@ mod tests {
         let lang = s.source_lang();
         let r = s.external_import(&file, None, &lang).unwrap();
         assert_eq!(r.changed, 1);
+    }
+
+    #[test]
+    fn a_new_page_row_makes_the_page_its_full_name_says() {
+        // PRJ-063: a copied row keyed 13/0; the name it has already is refused.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        s.create_page("1", seized_core::PageType::Overview, "First", "", "")
+            .unwrap();
+        let scheme = s.external_edit_scheme("Pages").unwrap();
+        let objects = s.external_edit_objects(ObjectType::Pages, true).unwrap();
+        let file = tmp.path().join("pages.txt");
+        let lang = s.source_lang();
+        let text = Scheme {
+            file_type: FileType::Text.code(),
+            ..scheme
+        };
+        s.external_export(&text, &objects, std::slice::from_ref(&lang), &file)
+            .unwrap();
+        let mut rows = decode(&file, &std::fs::read(&file).unwrap()).unwrap();
+        let mut copy = rows.last().unwrap().clone();
+        copy[0] = "13/0".into();
+        rows.push(copy.clone());
+        copy[1] = "/2".into();
+        copy[3] = "Second".into();
+        rows.push(copy);
+        std::fs::write(&file, encode(FileType::Text, &rows)).unwrap();
+        let r = s.external_import(&file, None, &lang).unwrap();
+        assert_eq!((r.created, r.refused.len()), (1, 1), "{:?}", r.refused);
+        let doc = &s.session().unwrap().doc;
+        let pages = seized_core::page::pages(doc, &s.page_structure);
+        let second = pages.last().unwrap();
+        assert_eq!(second.full_name(&s.page_structure), "/2");
+        assert_eq!(second.page_type(), seized_core::PageType::Overview);
+        let text = second.0.get("page_description");
+        assert_eq!(xe::cell(text, &lang), "Second");
+    }
+
+    #[test]
+    fn all_languages_go_out_in_columns_of_their_own() {
+        // PRJ-065: only the languages imported are replaced.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        s.set_setting(
+            seized_core::translation::LANGUAGES_SETTING,
+            seized_core::value::Value::Text("en_US,de_DE".into()),
+        )
+        .unwrap();
+        let page = s
+            .create_page("1", seized_core::PageType::Overview, "First", "", "")
+            .unwrap();
+        let scheme = s.external_edit_scheme("Pages").unwrap();
+        let langs = s.edit_languages(ALL_LANGUAGES);
+        assert!(langs.len() > 1, "{langs:?}");
+        let file = tmp.path().join("pages.xlsx");
+        s.external_export(&scheme, &[page], &langs, &file).unwrap();
+        let mut rows = decode(&file, &std::fs::read(&file).unwrap()).unwrap();
+        let key = xe::key(ObjectType::Pages, Some(page));
+        edit_cell(&mut rows, "page_description@de_DE", &key, "Erste");
+        std::fs::write(&file, encode(FileType::Xlsx, &rows)).unwrap();
+        s.external_import(&file, None, &langs[0]).unwrap();
+        let o = s.session().unwrap().doc.get(page).unwrap();
+        let text = o.get("page_description").and_then(|v| v.as_ml()).unwrap();
+        assert_eq!(text.get_exact(&Lang::new("de_DE")), Some("Erste"));
+        assert_eq!(text.get_exact(&langs[0]), Some("First"));
+    }
+
+    #[test]
+    fn a_workbook_names_the_rows_an_import_reads() {
+        // PRJ-062: a row put below the named range is refused, saying so.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let page = s
+            .create_page("1", seized_core::PageType::Overview, "", "", "")
+            .unwrap();
+        let mut scheme = s.external_edit_scheme("Pages").unwrap();
+        scheme.calculate = true;
+        let file = tmp.path().join("pages.xlsx");
+        let lang = s.source_lang();
+        s.external_export(&scheme, &[page], std::slice::from_ref(&lang), &file)
+            .unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        assert_eq!(decode_file(&file, &bytes).unwrap().range, Some((0, 2)));
+        let mut rows = decode(&file, &bytes).unwrap();
+        rows.push(vec!["13/0".into(), "/2".into()]);
+        let book = seized_io::workbook_names::name_rows(
+            &encode(FileType::Xlsx, &rows),
+            xe::IMPORT_RANGE,
+            "Data",
+            (0, 2),
+        )
+        .unwrap();
+        std::fs::write(&file, book).unwrap();
+        let r = s.external_import(&file, None, &lang).unwrap();
+        assert_eq!((r.created, r.refused.len()), (0, 1), "{:?}", r.refused);
+    }
+
+    #[test]
+    fn marked_columns_move_together() {
+        let start: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        for (to, columns, places) in [
+            (Move::First, "bdac", vec![0, 1]),
+            (Move::Last, "acbd", vec![2, 3]),
+            (Move::Up, "badc", vec![0, 2]),
+            (Move::Down, "acbd", vec![2, 3]),
+            (Move::Exchange, "adcb", vec![1, 3]),
+            (Move::Remove, "ac", vec![]),
+        ] {
+            let mut c = start.clone();
+            let mut marked = BTreeSet::from([1, 3]);
+            move_columns(&mut c, &mut marked, to);
+            assert_eq!(c.concat(), columns, "{to:?}");
+            assert_eq!(marked.into_iter().collect::<Vec<_>>(), places, "{to:?}");
+        }
     }
 }

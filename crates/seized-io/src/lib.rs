@@ -34,4 +34,5 @@ pub mod scene;
 pub mod step;
 pub mod svg;
 pub mod wirefab;
+pub mod workbook_names;
 pub mod workbook_template;

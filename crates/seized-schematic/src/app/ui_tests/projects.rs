@@ -188,3 +188,50 @@ fn a_pdf_is_read_only_or_for_archiving() {
     };
     assert!(d.values.pdfa && !d.values.read_only);
 }
+
+#[test]
+fn a_parts_scheme_takes_properties_of_the_function_templates() {
+    // PRJ-064: the source object chosen, its properties marked and added as one, a column
+    // moved to the beginning.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    s.dialog = Some(Dialog::ExternalEdit(Box::new(
+        s.external_edit_dialog(true, Vec::new()),
+    )));
+    h.run();
+    h.get_by_label("Scheme settings").click();
+    h.run();
+    // The window takes the size of the settings and is centered again a frame later.
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::ComboBox, "Source object")
+        .click();
+    h.run();
+    h.get_by_label("Function templates").click();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Find").focus();
+    h.run();
+    h.get_by_role_and_label(Role::TextInput, "Find")
+        .type_text("technical");
+    h.run();
+    h.get_by_label("Technical characteristics").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Add").click();
+    h.run();
+    let label = "Function templates / Technical characteristics";
+    h.get_by_label(label).click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "To beginning")
+        .click();
+    h.run();
+    let Some(Dialog::ExternalEdit(d)) = &h.state().state.dialog else {
+        panic!("the dialog is open");
+    };
+    let columns = &d.edited.as_ref().unwrap().columns;
+    assert_eq!(
+        columns[0],
+        format!("99:{}", seized_core::function_template::TECHNICAL_KEY),
+        "{columns:?}"
+    );
+}

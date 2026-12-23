@@ -3015,7 +3015,7 @@ impl AppState {
 
     /// Grid of a new page (PAGE-024): that of the selected page if it has the same type,
     /// else the project's default for the type's group.
-    fn new_page_grid(&self, page_type: PageType) -> f64 {
+    pub(crate) fn new_page_grid(&self, page_type: PageType) -> f64 {
         let selected = self
             .selected_page
             .and_then(|id| self.session()?.doc.get(id))
