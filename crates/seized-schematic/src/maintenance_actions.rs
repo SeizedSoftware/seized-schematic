@@ -760,7 +760,8 @@ mod tests {
         // directory, subdirectories included; REORGANIZE runs on the project.
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
-        s.create_management_db(tmp.path()).unwrap();
+        s.create_management_db(&tmp.path().join("Projects.db"))
+            .unwrap();
         let deep = s.projects_dir.join("plant").join("line");
         std::fs::create_dir_all(&deep).unwrap();
         s.create_project(&deep, "Deep").unwrap();
@@ -779,7 +780,8 @@ mod tests {
         // AUTO-024: the types beside LOADDIRECTORY and REORGANIZE.
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
-        s.create_management_db(tmp.path()).unwrap();
+        s.create_management_db(&tmp.path().join("Projects.db"))
+            .unwrap();
         let line = s.projects_dir.join("line");
         std::fs::create_dir_all(&line).unwrap();
         s.create_project(&line, "Deep").unwrap();

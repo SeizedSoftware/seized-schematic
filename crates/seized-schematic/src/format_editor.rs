@@ -185,7 +185,9 @@ impl FormatEditor {
 
 /// Whether property `key` holds a block format: an object's own or the project's.
 pub fn is_format_key(key: &str) -> bool {
-    key == seized_core::block_format::FORMAT_KEY || key.starts_with("block_property_format_")
+    key == seized_core::block_format::FORMAT_KEY
+        || key.starts_with("block_property_format_")
+        || key == seized_core::revision::MARKER_TEMPLATE_KEY
 }
 
 /// The class a format in property `key` of a `owner` object formats.
@@ -583,8 +585,8 @@ fn available_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEd
         };
         (!shown.is_empty()).then_some(shown)
     };
-    // The 50 subordinate device and subordinate 3D part placement levels are offered as
-    // far as the marked object has such objects, plus the next free index (all 50 without a
+    // The 50 subordinate device, subordinate 3D part placement and device group levels are
+    // offered as far as the marked object has such objects, plus the next free index (all 50 without a
     // marked object would bury the other levels).
     let mut levels: Vec<(Level, Option<String>)> = Vec::new();
     for l in Level::from_class(ed.current_class()) {

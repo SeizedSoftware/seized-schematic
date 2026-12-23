@@ -1116,7 +1116,8 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
                 return Err(ActionError::Failed("Select a page first".into()));
             }
             let mut n = 0;
-            for page in pages {
+            // PRJ-076: the views on pages of the user's working section.
+            for page in pages.into_iter().filter(|p| s.in_section(*p)).collect::<Vec<_>>() {
                 n += s.update_model_views(page).map_err(ActionError::Failed)?;
             }
             c.set(seized_core::action::RESULT, n.to_string());

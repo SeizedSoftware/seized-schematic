@@ -14,6 +14,9 @@ use seized_geom::{Point, pt};
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
 
+/// The grid sizes offered for the pages of the graphical editor (GED-018).
+pub const SIZES_SETTING: &str = "user.graphics.grid_sizes";
+
 /// Orthogonal mode (GED-021).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Ortho {
@@ -153,13 +156,16 @@ pub fn increment_ui(
     }
 }
 
+/// How many grid sizes a user keeps (GED-018).
+pub const MAX_GRID_SIZES: usize = 5;
+
 /// The grid sizes offered in the status bar (GED-018: up to five per user).
 pub fn grid_sizes(s: &seized_core::settings::Settings, path: &str) -> Vec<f64> {
     s.text(path)
         .split(';')
         .filter_map(|v| v.trim().parse::<f64>().ok())
         .filter(|v| *v > 0.0)
-        .take(5)
+        .take(MAX_GRID_SIZES)
         .collect()
 }
 
@@ -177,6 +183,19 @@ impl AppState {
     pub fn set_page_grid(&mut self, page: ObjectId, mm: f64) -> Result<(), String> {
         let q = Quantity::in_base(UnitGroup::Length, mm);
         self.set_property(&[page], "grid", 0, Some(Value::Quantity(q)))
+    }
+
+    /// Keeps `mm` in the user's grid sizes (GED-018), which stay in ascending order.
+    pub fn store_grid_size(&mut self, mm: f64) -> Result<(), String> {
+        let mut sizes = grid_sizes(&self.settings, SIZES_SETTING);
+        if sizes.len() >= MAX_GRID_SIZES || sizes.iter().any(|g| (g - mm).abs() < 1e-6) {
+            return Ok(());
+        }
+        // The canvas keeps the size in single precision.
+        sizes.push((mm * 1000.0).round() / 1000.0);
+        sizes.sort_by(f64::total_cmp);
+        let text: Vec<String> = sizes.iter().map(f64::to_string).collect();
+        self.set_setting(SIZES_SETTING, Value::Text(text.join(";")))
     }
 
     /// Align on grid (GED-018): the selected elements' significant points move to the
@@ -208,6 +227,24 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_user_keeps_up_to_five_grid_sizes() {
+        // GED-018: the sizes of the status bar's list.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.store_grid_size(2.5).unwrap();
+        assert_eq!(
+            grid_sizes(&s.settings, SIZES_SETTING),
+            [1.0, 2.0, 4.0, 8.0, 16.0],
+            "full"
+        );
+        s.set_setting(SIZES_SETTING, Value::Text("4;1".into()))
+            .unwrap();
+        s.store_grid_size(f64::from(2.54_f32)).unwrap();
+        s.store_grid_size(4.0).unwrap();
+        assert_eq!(grid_sizes(&s.settings, SIZES_SETTING), [1.0, 2.54, 4.0]);
+    }
 
     #[test]
     fn less_than_cycles_horizontal_vertical_off() {

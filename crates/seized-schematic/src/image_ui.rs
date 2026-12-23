@@ -87,6 +87,18 @@ pub struct ImageDialog {
     pub corner: Point,
 }
 
+/// The picture in `png` as a texture called `name`; none when it cannot be read.
+pub(crate) fn png_texture(
+    ctx: &egui::Context,
+    name: &str,
+    png: &[u8],
+) -> Option<egui::TextureHandle> {
+    let rgba = image::load_from_memory(png).ok()?.to_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+    Some(ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR))
+}
+
 impl AppState {
     /// The file an image reference points to in the current project.
     pub fn image_path(&self, reference: &str) -> Option<PathBuf> {

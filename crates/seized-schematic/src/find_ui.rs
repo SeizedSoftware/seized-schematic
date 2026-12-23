@@ -171,6 +171,11 @@ impl AppState {
     pub fn go_to_object(&mut self, id: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let o = doc.get(id).ok_or("the object no longer exists")?;
+        if let Some(space) = seized_core::placement3d::layout_space_of(doc, o) {
+            self.open_layout_space(space)?;
+            self.selection3d = vec![id];
+            return Ok(());
+        }
         if o.class == seized_core::function::CLASS {
             return self.go_to_function(id);
         }
@@ -181,6 +186,21 @@ impl AppState {
         if o.class == seized_core::props::class::PAGE {
             self.open_page(id);
             return Ok(());
+        }
+        // EDT-032: pre-planning and layout spaces are searched too.
+        if o.class == seized_core::segments::CLASS {
+            self.preplanning_nav.selected = vec![id];
+            if !crate::dock::contains(&self.dock, crate::dock::Tab::Preplanning) {
+                crate::dock::toggle_panel(
+                    &mut self.dock,
+                    &mut self.flyouts,
+                    crate::dock::Tab::Preplanning,
+                );
+            }
+            return Ok(());
+        }
+        if o.class == seized_core::layout_space::CLASS {
+            return self.open_layout_space(id);
         }
         let page = o
             .parent
@@ -395,6 +415,7 @@ impl AppState {
     /// replaced text is not translated: other languages stay as they were.
     pub fn replace_in_results(&mut self, d: &ReplaceDialog) -> Result<usize, String> {
         use seized_core::command::Change;
+        use seized_core::placeholder as ph;
         let pattern = Pattern::new(&d.find, d.match_case, d.whole);
         let chosen: Vec<Hit> = self
             .results
@@ -405,6 +426,10 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut changes = Vec::new();
         let mut changed = Vec::new();
+        // Placeholder objects keep all their texts in one value: several entries of one
+        // are written one after the other.
+        let mut placeholders: std::collections::HashMap<ObjectId, seized_core::object::Object> =
+            Default::default();
         for h in &chosen {
             // A function definition is chosen, not typed: its entry shows the name, the
             // property holds a key that no text replacement may touch.
@@ -412,6 +437,31 @@ impl AppState {
                 continue;
             }
             let Some(o) = doc.get(h.id) else { continue };
+            if h.key == ph::DATA_KEY {
+                let o = placeholders.entry(h.id).or_insert_with(|| o.clone());
+                let data = ph::Data::of(o);
+                let at = usize::from(h.slot);
+                let made = data
+                    .texts()
+                    .get(at)
+                    .and_then(|t| pattern.replace(t, &d.with))
+                    .and_then(|t| data.set_text(o, at, &t));
+                for c in made.into_iter().flatten() {
+                    if let Change::SetProp {
+                        key,
+                        value: Some(v),
+                        ..
+                    } = &c
+                    {
+                        o.props.insert_raw(key, 0, v.clone());
+                    }
+                    changes.push(c);
+                    if !changed.contains(h) {
+                        changed.push(h.clone());
+                    }
+                }
+                continue;
+            }
             let new = match o.props.get(&h.key, h.slot) {
                 Some(Value::Text(t)) => pattern.replace(t, &d.with).map(Value::Text),
                 Some(Value::MlText(m)) => {
@@ -437,7 +487,7 @@ impl AppState {
                 changed.push(h.clone());
             }
         }
-        let n = changes.len();
+        let n = changed.len();
         if n > 0 {
             let label = self.i18n.tr("Replace").to_string();
             let p = self.project.as_mut().ok_or("no project is open")?;
@@ -457,10 +507,16 @@ impl AppState {
             .filter(|(_, h)| changed.contains(h))
             .filter_map(|(k, h)| {
                 let o = doc.get(h.id)?;
-                let text = if o.class == seized_core::function::CLASS
-                    && h.key == seized_core::identifier::Block::Device.key()
-                {
-                    seized_core::function::Function(o).device_tag(&c.syntax)
+                let text = if h.key == seized_core::identifier::Block::Device.key() {
+                    if o.class == seized_core::function::CLASS {
+                        seized_core::function::Function(o).device_tag(&c.syntax)
+                    } else {
+                        let blocks = seized_core::device_tag::blocks_of(o);
+                        seized_core::device_tag::full(&blocks, &c.syntax)
+                    }
+                } else if h.key == ph::DATA_KEY {
+                    let texts = ph::Data::of(o).texts();
+                    texts.get(usize::from(h.slot))?.clone()
                 } else {
                     o.props
                         .get(&h.key, h.slot)
@@ -480,10 +536,42 @@ impl AppState {
 
 /// The Find dialog; true when it closes.
 pub fn find_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut FindDialog) -> bool {
+    // EDT-035: the filter for functions, the device navigator's.
+    ui.horizontal(|ui| {
+        ui.checkbox(
+            &mut d.filter_functions,
+            i.tr("Only functions of the filter"),
+        );
+        let out = crate::filter_ui::selector(ui, i, "find", &mut state.function_filter);
+        if let Some(chosen) = &out.activate {
+            d.filter_functions = chosen.is_some();
+        }
+        crate::filter_ui::apply_selector(state, crate::filter_ui::FilterTarget::Functions, out);
+    });
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Find what"));
         let r = ui.text_edit_singleline(&mut d.term).labelled_by(l.id);
-        r.request_focus();
+        // Typing goes on here unless another field was chosen.
+        if ui.memory(|m| m.focused().is_none()) {
+            r.request_focus();
+        }
+        // EDT-034, EDT-035: the wildcards.
+        ui.menu_button("*?", |ui| {
+            for (sign, name) in [
+                ("*", "Any text"),
+                ("?", "One character"),
+                ("#", "One digit"),
+                ("[a-z]", "One character of a set"),
+                ("[?]", "The character itself"),
+            ] {
+                if ui.button(format!("{sign}   {}", i.tr(name))).clicked() {
+                    d.term.push_str(sign);
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text(i.tr("Insert a wildcard"));
     });
     ui.horizontal(|ui| {
         ui.checkbox(&mut d.match_case, i.tr("Match case"));
@@ -492,8 +580,13 @@ pub fn find_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut FindDi
     ui.separator();
     ui.strong(i.tr("Search in"));
     ui.horizontal_wrapped(|ui| {
-        ui.checkbox(&mut d.scope.dt, i.tr("Device tag"));
+        ui.checkbox(&mut d.scope.dt, i.tr("Device tag"))
+            .on_hover_text(i.tr(
+                "Also the names of interruption points and potentials, connection designations and PLC addresses",
+            ));
         ui.checkbox(&mut d.scope.properties, i.tr("All properties"));
+        ui.checkbox(&mut d.scope.placeholders, i.tr("Placeholder objects"));
+        ui.checkbox(&mut d.scope.planning, i.tr("Pre-planning"));
         ui.checkbox(&mut d.scope.texts, i.tr("Texts"));
         ui.checkbox(&mut d.scope.pages, i.tr("Page data"));
         ui.checkbox(&mut d.scope.project, i.tr("Project data"));
@@ -502,6 +595,7 @@ pub fn find_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut FindDi
     ui.horizontal_wrapped(|ui| {
         ui.checkbox(&mut d.selected_pages, i.tr("Selected pages only"));
         ui.checkbox(&mut d.scope.unplaced, i.tr("Unplaced functions"));
+        ui.checkbox(&mut d.scope.layout_space, i.tr("Layout spaces"));
         ui.checkbox(&mut d.scope.hidden_options, i.tr("Hidden project options"));
     });
     ui.horizontal_wrapped(|ui| {

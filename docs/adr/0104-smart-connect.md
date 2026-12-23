@@ -1,6 +1,6 @@
 # ADR-0104: Smart connect
 
-**Status:** accepted (2026-11-18) · **Spec:** CON-037, CON-038 (T6.38) · **Builds on:** ADR-0037 (autoconnect),
+**Status:** accepted (2026-11-18), settings replaced by ADR-0253 · **Spec:** CON-037, CON-038 (T6.38) · **Builds on:** ADR-0037 (autoconnect),
 CON-017 (interruption points), the element clipboard of T2
 
 ## Context

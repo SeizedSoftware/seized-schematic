@@ -1614,7 +1614,7 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                     crate::external_edit_ui::PartsImportDialog {
                         files: Vec::new(),
                         by_name: false,
-                        mode: crate::external_edit_ui::ImportMode::UpdateOnly,
+                        mode: seized_core::external_edit::ImportMode::UpdateOnly,
                         error: None,
                     },
                 ));
@@ -2462,7 +2462,10 @@ fn templates_tab(
                 part,
                 crate::function_definitions_ui::DefinitionsDialog {
                     choosing: true,
-                    exact_only: true,
+                    offer: crate::function_definitions_ui::Offer {
+                        exact_only: true,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             ));
@@ -2702,9 +2705,17 @@ pub fn part_tiles(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ids: &[Obje
                                 ui.small(format!("{part} - {}", i.tr("Image")));
                             }
                             Tile::Macro { part, name } | Tile::Macro3d { part, name } => {
+                                // A path in full stays one when joined.
+                                let file = state.macros_dir.join(name);
+                                let picture = state.macro_preview(ui.ctx(), &file, 'A');
                                 egui::Frame::group(ui.style()).show(ui, |ui| {
                                     ui.set_min_size(size - egui::vec2(12.0, 12.0));
                                     ui.label(name);
+                                    if let Some(t) = picture {
+                                        let w = tile - 12.0;
+                                        let size = egui::vec2(w, w * 297.0 / 420.0);
+                                        ui.add(egui::Image::from_texture((t, size)));
+                                    }
                                 });
                                 let kind = match &t {
                                     Tile::Macro3d { .. } => "Graphical macro",

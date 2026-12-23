@@ -97,6 +97,7 @@ impl AppState {
         doc.of_class(seized_core::function::CLASS)
             .map(|o| o.id)
             .filter(io)
+            .filter(|id| self.in_section(*id))
             .collect()
     }
 
@@ -285,6 +286,7 @@ fn settings_window(
             let names: Vec<String> = d.schemes.keys().cloned().collect();
             if let Some(ask) = scheme_toolbar(
                 ui,
+                state,
                 i,
                 "plc_numbering_schemes",
                 &names,

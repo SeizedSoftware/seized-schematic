@@ -107,6 +107,8 @@ pub enum Dialog {
     EditRevisions(crate::revision_ui::EditDialog),
     DeleteRevisionMarkers(crate::revision_ui::DeleteMarkersDialog),
     DeletedPages(crate::revision_ui::DeletedPagesDialog),
+    /// What an edit in a revision project changed (PDAT-052).
+    DescribeChange(crate::revision_ui::DescribeDialog),
     Dictionary(crate::dictionary_ui::DictionaryDialog),
     Translate(crate::translation_ui::TranslateDialog),
     RemoveTranslation(crate::translation_ui::RemoveDialog),
@@ -196,6 +198,8 @@ pub enum Dialog {
     OptimizeDistributed(crate::terminal_ui::OptimizeDialog),
     Identifiers(crate::numbering_ui::IdentifiersDialog),
     /// Number using PLC data and its preview (NUM-042).
+    /// Smart connect's interruption point symbol schemes (CON-038).
+    InterruptionSchemes(Box<crate::smart_connect_ui::SchemesDialog>),
     PlcNumbering(Box<crate::plc_numbering_ui::RunDialog>),
     PlcNumberingPreview(Box<crate::plc_numbering_ui::PreviewDialog>),
     /// The parts database and its settings (PART-002).
@@ -333,25 +337,21 @@ pub enum Dialog {
     /// Copy an image into the project or keep its source (GED-043).
     CopyImage(crate::image_ui::CopyImageDialog),
     /// Multiple clipboards: the description of what is copied or cut (GED-024).
-    ClipDescription {
-        cut: bool,
-        text: String,
-    },
+    ClipDescription(crate::clipboard::DescribeClip),
     /// Save as for macros (MAC-013).
     SaveMacro(Box<crate::macro_ui::SaveMacroDialog>),
     /// The variant a placed macro is exchanged for (MAC-010).
     ExchangeMacro(crate::macro_ui::ExchangeMacroDialog),
+    /// The macros to insert, with a preview (MAC-015).
+    ChooseMacro(Box<crate::macro_choice_ui::MacroChoice>),
     /// The variant of a macro file to insert (MAC-001).
     InsertMacro(crate::macro_ui::InsertMacroDialog),
     /// Multiple clipboards: which one to paste (GED-024).
-    ChooseClip {
-        chosen: usize,
-    },
-    /// How the devices of a paste are numbered (NUM-028), before it is placed on `page`
-    /// moved by `offset`.
+    ChooseClip(crate::clipboard::ChooseClip),
+    /// How the devices of a paste or a duplicate are numbered (NUM-027, NUM-028), before
+    /// `copy` is made.
     InsertionMode {
-        page: ObjectId,
-        offset: seized_geom::Point,
+        copy: crate::element_edit::Copying,
         mode: seized_core::numbering::CopyMode,
         number_prefix: bool,
         /// FLU-019: fluid devices take the next free circuits.
@@ -373,6 +373,8 @@ pub enum Dialog {
     ImportDxf(Box<crate::dxf_import_ui::DxfImportDialog>),
     DxfMacros(crate::dxf_macro_ui::DxfMacroDialog),
     SqlServer(crate::sql_server_ui::SqlServerDialog),
+    /// Settings: Project management database (PRJ-016).
+    ManagementDatabase(crate::management_database_ui::DatabaseDialog),
     /// The referenced file storage dialog (PAGE-026).
     ReferencedFiles(crate::referenced_ui::ReferencedFilesDialog),
     /// A hyperlink's document, text and description (GED-046).
@@ -388,6 +390,8 @@ pub enum Dialog {
     Component(Box<crate::component_ui::ComponentDialog>),
     /// Block editing of several objects chosen in a navigator or the results list (EDT-042).
     BlockEdit(crate::block_edit::BlockEditDialog),
+    /// Which of a selection's bus ports and PLC connection points to edit (NEWS-015).
+    ObjectSelection(crate::block_edit::ObjectSelectionDialog),
     /// Choose a symbol to place (DEV-026).
     SymbolSelect(crate::symbol_select_ui::SymbolDialog),
     /// The project's symbol libraries (MD-013).
@@ -419,6 +423,44 @@ pub enum Dialog {
         structure: Vec<(Block, String)>,
         error: Option<String>,
     },
+}
+
+impl Dialog {
+    /// The project's objects this dialog shows the properties of (PRJ-054): they are locked
+    /// while it is open. None for dialogs that edit no given object.
+    pub fn edited(&self) -> Vec<ObjectId> {
+        use crate::{comment_ui, text_ui};
+        match self {
+            Dialog::Component(d) => vec![d.id],
+            Dialog::DefinitionPoint(d) => vec![d.id],
+            Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::InterruptionPoint(d) => std::iter::once(d.id)
+                .chain(d.others.iter().copied())
+                .collect(),
+            Dialog::BlockEdit(d) => d.ids.clone(),
+            Dialog::PageProperties { ids, .. } => ids.clone(),
+            Dialog::Text(d) => match d.target {
+                text_ui::TextTarget::Edit(id) => vec![id],
+                text_ui::TextTarget::Insert => Vec::new(),
+            },
+            Dialog::Comment(d) => match d.target {
+                comment_ui::Target::Edit(id) => vec![id],
+                comment_ui::Target::New { .. } => Vec::new(),
+            },
+            Dialog::Hyperlink(d) => d.id.into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the dialog is Properties (global) (EDT-059).
+    pub fn is_global(&self) -> bool {
+        match self {
+            Dialog::Component(d) => d.global,
+            Dialog::DefinitionPoint(d) => d.global,
+            Dialog::InterruptionPoint(d) => d.global,
+            _ => false,
+        }
+    }
 }
 
 /// State of the page numbering dialog (PAGE-020, PAGE-021).
@@ -793,7 +835,7 @@ pub struct AppState {
     /// Work temporarily in the entire project, past the working section (PRJ-077).
     pub section_entire: bool,
     /// The pages of the user's working section while one limits them (ADR-0098).
-    pub section_pages_cache: Option<std::collections::BTreeSet<ObjectId>>,
+    pub section_cache: Option<std::collections::BTreeSet<ObjectId>>,
     /// Automated processing schemes (AUTO-003, ADR-0094).
     pub automation_schemes: SchemeSet,
     pub cleanup_schemes: SchemeSet,
@@ -867,6 +909,10 @@ pub struct AppState {
     pub drawn3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::drawn::Drawn>>,
     /// The SQL Server password of this session (ADR-0105: never stored).
     pub sql_password: String,
+    /// The same of the project management database's server (PRJ-016).
+    pub management_password: String,
+    /// The projects read from that server last.
+    pub management_shown: std::cell::RefCell<Option<crate::management_database_ui::Shown>>,
     /// The property editors add-ins registered (API-032), for this session.
     pub property_editors: Vec<crate::property_editor_ui::CustomEditor>,
     /// The part selection an action opened (API-035).
@@ -906,13 +952,19 @@ pub struct AppState {
     pub identifier_editor: Option<crate::identifier_ui::Editor>,
     /// The conflict window (PRJ-054).
     pub conflict: Option<crate::multi_user_ui::ConflictWindow>,
+    /// What the open properties dialog edits, locked or held by another user (PRJ-054).
+    pub dialog_lock: Option<crate::multi_user_ui::DialogLock>,
+    /// Refresh was asked for while a properties dialog shows held data: it asks again.
+    pub dialog_refresh: bool,
+    /// The objects other users hold in the current project, as of the last refresh.
+    pub held: std::collections::HashSet<ObjectId>,
     /// Copied or cut pages (PAGE-017).
-    pub page_clipboard: Option<crate::page_copy_ui::PageClipboard>,
+    pub page_clipboards: crate::clipboard::Clipboards<crate::page_copy_ui::PageClipboard>,
     /// The format taken by "Copy format" (GED-032).
     pub format_clipboard: Option<crate::format_copy::CopiedFormat>,
     /// Copied or cut elements of the graphical editor (GED-024), with their properties.
     /// The element clipboards (GED-024).
-    pub clipboards: crate::clipboard::Clipboards,
+    pub clipboards: crate::clipboard::Clipboards<crate::clipboard::Elements>,
     /// The operating system's clipboard (GED-009, GED-024).
     pub system_clipboard: Rc<dyn crate::clipboard::SystemClipboard>,
     /// Text last put on the system clipboard, and text the platform handed over with a
@@ -979,6 +1031,11 @@ pub struct AppState {
     /// The part whose device the placing command inserts (FUN-027): repeated after the
     /// device's last function, restarted with Space.
     pub inserting_device: Option<(String, String)>,
+    /// Its functions go in one by one, the next device's too, although the part may have a
+    /// macro (FUN-029).
+    pub inserting_functions: bool,
+    /// The scheme import waiting for the user to decide about a same-named one (NEWS-009).
+    pub undecided_import: std::cell::RefCell<Option<crate::numbering_ui::UndecidedImport>>,
     /// A cable part being inserted as a device, step by step (CAB-012).
     pub inserting_cable: Option<crate::cable_parts_ui::CableInsertion>,
     /// Set while a cable insertion starts its next tool, so starting it does not end it.
@@ -1054,6 +1111,8 @@ pub struct AppState {
     pub(crate) content_cache: RefCell<ContentCache>,
     /// Pages with out-of-date connections, per document revision (UI-012).
     pub(crate) stale_cache: RefCell<crate::autoconnect::StaleCache>,
+    /// Layout spaces with an outdated routing path network (UI-012).
+    pub(crate) stale_networks: RefCell<crate::autoconnect::NetworkCache>,
     /// The page the connection update last saw open (CON-036: update on switching pages).
     pub(crate) connections_page: Option<ObjectId>,
     /// Page navigator state (T1.17).
@@ -1369,7 +1428,7 @@ impl AppState {
             external_edit_schemes: seized_core::external_edit::default_schemes(),
             external_editor: None,
             section_entire: false,
-            section_pages_cache: None,
+            section_cache: None,
             automation_schemes: seized_core::automated::default_schemes(),
             cleanup_schemes: seized_core::cleanup::default_schemes(),
             list_columns: crate::navigator::default_column_schemes(),
@@ -1387,6 +1446,8 @@ impl AppState {
             plug_column_schemes: crate::plug_ui::default_column_schemes(),
             parts: None,
             sql_password: String::new(),
+            management_password: String::new(),
+            management_shown: std::cell::RefCell::default(),
             property_editors: Vec::new(),
             part_request: None,
             dictionary: None,
@@ -1407,7 +1468,10 @@ impl AppState {
             property_clipboard: Vec::new(),
             identifier_editor: None,
             conflict: None,
-            page_clipboard: None,
+            page_clipboards: Default::default(),
+            dialog_lock: None,
+            dialog_refresh: false,
+            held: Default::default(),
             clipboards: Default::default(),
             system_clipboard: Rc::new(crate::clipboard::NoClipboard),
             copied_text: None,
@@ -1440,6 +1504,8 @@ impl AppState {
             connection_settings: None,
             placing_distributed: false,
             inserting_device: None,
+            inserting_functions: false,
+            undecided_import: Default::default(),
             inserting_cable: None,
             starting_cable_step: false,
             last_strip: None,
@@ -1476,6 +1542,7 @@ impl AppState {
             page_index: RefCell::new(None),
             content_cache: RefCell::new(std::collections::HashMap::new()),
             stale_cache: Default::default(),
+            stale_networks: Default::default(),
             connections_page: None,
             session_saved_at: None,
             ribbon: crate::ribbon_ui::RibbonUi::default(),
@@ -1528,6 +1595,10 @@ impl AppState {
         context: &mut seized_core::action::ActionContext,
     ) -> seized_core::action::ActionResult {
         crate::crash::note_action(id);
+        let logged = self
+            .settings
+            .bool(EXTENDED_LOG_SETTING)
+            .then(std::time::Instant::now);
         let actions = Rc::clone(&self.actions);
         if let Some(def) = actions
             .get(id)
@@ -1542,6 +1613,23 @@ impl AppState {
         drop(actions);
         // Scripts loaded or unloaded by the action change the registry now that it is free.
         self.apply_registry_changes();
+        if let Some(from) = logged {
+            // Only the parameters' names: a value may be a password.
+            let names: Vec<&str> = context.params().map(|(k, _)| k).collect();
+            let how = if result.is_ok() { "done" } else { "failed" };
+            let text = format!(
+                "{id} ({}) {how} after {} ms",
+                names.join(", "),
+                from.elapsed().as_millis()
+            );
+            self.log_message(
+                seized_store::system_log::modules::APPLICATION,
+                4,
+                seized_store::system_log::Severity::Note,
+                &text,
+                None,
+            );
+        }
         result
     }
 
@@ -1764,6 +1852,11 @@ impl AppState {
         for w in warnings {
             self.report_error(w);
         }
+        self.load_last_layout();
+    }
+
+    /// Arranges the panels as the settings remember them (UI-017).
+    fn load_last_layout(&mut self) {
         let last = self.settings.text("user.workspace.last");
         if !last.is_empty() {
             self.dock = dock::from_json(&last);
@@ -1921,9 +2014,11 @@ impl AppState {
             Ok(p) => self.projects_dir = PathBuf::from(p),
             Err(e) => self.report_error(format!("Projects folder: {e}")),
         }
+        let tracking = self.revision_tracking();
         if let Some(p) = self.project.as_mut() {
             p.session.history.limit = self.settings.int("user.undo.limit").max(1) as usize;
             p.session.connections = seized_core::connection::Options::from_settings(&self.settings);
+            p.session.tracking = Some(tracking);
         }
         self.install_rules();
         self.install_parts_rules();
@@ -2097,16 +2192,28 @@ impl AppState {
 
     /// Imports a settings file (UI-044) and saves the affected layers.
     /// With `backup`, the current values of the settings the file holds are written there
-    /// first (HLIB-065).
+    /// first (HLIB-065); with `only`, no other settings of the file are taken.
     pub fn import_settings(
         &mut self,
         path: &Path,
+        only: Option<&[&str]>,
         backup: Option<&Path>,
     ) -> Result<String, String> {
         let allow_project = self.can_edit();
+        let layout = |s: &Settings| {
+            (
+                s.text("user.workspace.last"),
+                s.text("user.workspace.flyouts"),
+            )
+        };
+        let before = layout(&self.settings);
         let (n, rejected) =
-            settings_store::import_into(&mut self.settings, path, allow_project, backup)
+            settings_store::import_into(&mut self.settings, path, allow_project, only, backup)
                 .map_err(|e| e.to_string())?;
+        // Else the panels as they stand now would replace the imported arrangement on exit.
+        if layout(&self.settings) != before {
+            self.load_last_layout();
+        }
         settings_store::save_file_layers(&mut self.settings, &self.config, self.env.as_ref())
             .map_err(|e| e.to_string())?;
         if self.settings.is_dirty(Layer::Project)
@@ -2981,7 +3088,7 @@ impl AppState {
 
     /// Grid of a new page (PAGE-024): that of the selected page if it has the same type,
     /// else the project's default for the type's group.
-    fn new_page_grid(&self, page_type: PageType) -> f64 {
+    pub(crate) fn new_page_grid(&self, page_type: PageType) -> f64 {
         let selected = self
             .selected_page
             .and_then(|id| self.session()?.doc.get(id))
@@ -3662,6 +3769,8 @@ pub fn default_projects_dir() -> PathBuf {
         .join("Seized Schematic Projects")
 }
 
+/// Every command run is written to the system message log (UI-012).
+pub const EXTENDED_LOG_SETTING: &str = "user.gui.extended_log";
 /// The system message log's file in the system message folder (RPT-014).
 pub const SYSTEM_LOG_FILE: &str = "system_log.db";
 

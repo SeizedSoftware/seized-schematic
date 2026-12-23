@@ -156,12 +156,15 @@ impl List<'_> {
             .map(|(id, about)| {
                 let mut row: Vec<String> = (0..n_own).map(|c| own(*id, c)).collect();
                 row.extend(extra.iter().map(|k| {
-                    about
+                    let text = about
                         .iter()
                         .filter_map(|id| s.doc.get(*id))
                         .find_map(|o| seized_core::derived::value(&ctx, o, k, 0))
                         .map(|v| v.display(&ctx.display))
-                        .unwrap_or_default()
+                        .unwrap_or_default();
+                    // UI-047: block properties and cross-references as the macro project
+                    // sets.
+                    seized_core::macro_box::shown(&state.settings, &s.registry, k, text)
                 }));
                 row
             })

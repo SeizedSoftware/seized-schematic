@@ -1,7 +1,7 @@
 //! Reusable widgets.
 
 use eframe::egui;
-use seized_core::scheme::{SchemeOrigin, SchemeSet};
+use seized_core::scheme::{SameName, SchemeError, SchemeOrigin, SchemeSet};
 
 use crate::i18n::I18n;
 
@@ -16,8 +16,10 @@ pub enum SchemeCmd {
     Delete,
     Export,
     Import,
-    /// Import replacing same-named schemes (NEWS-009): only on purpose.
+    /// The answers to a same-named scheme in the file (NEWS-009): replace it, or keep it and
+    /// import the others.
     ImportOverwrite,
+    ImportKeep,
 }
 
 /// Scheme selector with the common toolbar: New, Save, Copy, Delete, Export, Import.
@@ -74,12 +76,6 @@ pub fn scheme_bar(
                 true,
                 "Import schemes from a file",
             ),
-            (
-                "Import and overwrite…",
-                SchemeCmd::ImportOverwrite,
-                true,
-                "Import schemes from a file, replacing schemes of the same names",
-            ),
         ];
         for (text, c, enabled, tip) in buttons {
             let resp = ui
@@ -90,7 +86,37 @@ pub fn scheme_bar(
             }
         }
     });
+    if let Some(name) = &set.undecided
+        && let Some(overwrite) = ask_overwrite(ui, i, name)
+    {
+        cmd = Some(if overwrite {
+            SchemeCmd::ImportOverwrite
+        } else {
+            SchemeCmd::ImportKeep
+        });
+    }
     cmd
+}
+
+/// Asks whether an import may replace scheme `name` (NEWS-009); the answer once given.
+pub(crate) fn ask_overwrite(ui: &mut egui::Ui, i: &I18n, name: &str) -> Option<bool> {
+    let mut answer = None;
+    ui.horizontal(|ui| {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!(
+                "{} {name}",
+                i.tr("The file holds a scheme you already have:")
+            ),
+        );
+        if ui.button(i.tr("Overwrite")).clicked() {
+            answer = Some(true);
+        }
+        if ui.button(i.tr("Keep mine")).clicked() {
+            answer = Some(false);
+        }
+    });
+    answer
 }
 
 /// Characters offered by "Special characters" (UI-032): units, signs and arrows of
@@ -479,17 +505,23 @@ pub fn run_scheme_cmd(
             let path = export_scheme(t.set, t.selected, t.config_root)?;
             out.status = Some(format!("{}: {}", i.tr("Exported"), path.display()));
         }
-        SchemeCmd::Import | SchemeCmd::ImportOverwrite => {
+        SchemeCmd::Import | SchemeCmd::ImportOverwrite | SchemeCmd::ImportKeep => {
             let path = std::path::PathBuf::from(name.trim());
-            // NEWS-009: same-named schemes are kept unless overwriting was chosen.
-            let overwrite = cmd == SchemeCmd::ImportOverwrite;
-            let names = import_schemes(t.set, &path, t.origin, overwrite).map_err(|e| {
-                if e.starts_with(EXISTS) {
-                    format!("{e}. {}", i.tr("Choose Import and overwrite to replace it"))
-                } else {
-                    e
+            let same = match cmd {
+                SchemeCmd::ImportOverwrite => SameName::Overwrite,
+                SchemeCmd::ImportKeep => SameName::Keep,
+                _ => SameName::Refuse,
+            };
+            t.set.undecided = None;
+            let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let names = match t.set.import(&text, t.origin, same) {
+                // NEWS-009: the toolbar asks before the scheme is replaced.
+                Err(SchemeError::Exists(n)) => {
+                    t.set.undecided = Some(n);
+                    return Ok(out);
                 }
-            })?;
+                r => r.map_err(|e| e.to_string())?,
+            };
             out.changed = true;
             out.status = Some(format!("{} {}", i.tr("Imported"), names.join(", ")));
         }
@@ -602,24 +634,6 @@ fn export_scheme(
         .and_then(|()| std::fs::write(&path, text))
         .map_err(|e| e.to_string())?;
     Ok(path)
-}
-
-/// How a refused import because of a same-named scheme begins.
-const EXISTS: &str = "A scheme named";
-
-/// Imports the schemes of a file (UI-041); a same-named one is replaced only with
-/// `overwrite` (NEWS-009). Returns their names.
-fn import_schemes(
-    set: &mut SchemeSet,
-    path: &std::path::Path,
-    origin: SchemeOrigin,
-    overwrite: bool,
-) -> Result<Vec<String>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    set.import(&text, origin, overwrite).map_err(|e| match e {
-        seized_core::scheme::SchemeError::Exists(n) => format!("{EXISTS} {n} exists"),
-        e => e.to_string(),
-    })
 }
 
 /// The "insert path variable" menu beside a path field (PAGE-011, GED-046, UI-038): each
@@ -943,12 +957,22 @@ mod tests {
             .to_string();
         run(&mut set, SchemeCmd::Import, DEFAULT_SCHEME, &mut name, "").unwrap();
         assert_eq!(set.get("B").unwrap().values, v("b"), "imported back");
-        // NEWS-009: importing over a same-named scheme is refused, the old one kept;
-        // overwriting is a choice of its own.
+        // NEWS-009 AC: importing a same-named scheme asks first; declining keeps the old.
         run(&mut set, SchemeCmd::Save, "B", &mut name.clone(), "changed").unwrap();
-        let e = run(&mut set, SchemeCmd::Import, DEFAULT_SCHEME, &mut name, "").unwrap_err();
-        assert!(e.contains("B"), "{e}");
+        let out = run(&mut set, SchemeCmd::Import, DEFAULT_SCHEME, &mut name, "").unwrap();
+        assert!(!out.changed);
+        assert_eq!(set.undecided.as_deref(), Some("B"), "the toolbar asks");
         assert_eq!(set.get("B").unwrap().values, v("changed"), "kept");
+        run(
+            &mut set,
+            SchemeCmd::ImportKeep,
+            DEFAULT_SCHEME,
+            &mut name,
+            "",
+        )
+        .unwrap();
+        assert_eq!(set.undecided, None);
+        assert_eq!(set.get("B").unwrap().values, v("changed"), "declined");
         run(
             &mut set,
             SchemeCmd::ImportOverwrite,
