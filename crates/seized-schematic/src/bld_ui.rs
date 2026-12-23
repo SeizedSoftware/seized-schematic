@@ -308,7 +308,7 @@ impl AppState {
                     surface,
                     &ids,
                     (x, (profile - height) / 2.0),
-                    (0.0, m3::DistanceReference::Edges),
+                    &Default::default(),
                     (0.0, 0.0, 0.0),
                 )?;
                 x += run.iter().map(|d| d.2.0).sum::<f64>() + l.spacing;

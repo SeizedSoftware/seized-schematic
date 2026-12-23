@@ -252,11 +252,59 @@ pub fn bottom_placement_area(item: ObjectId, model: &Model) -> Option<Object> {
             _ => None,
         })
         .max_by(|a, b| a.0.total_cmp(&b.0))?;
-    let (frame, outline) = surface_frame(&face.1, down, v3(1.0, 0.0, 0.0));
+    Some(area_on(item, &face.1, down))
+}
+
+/// The placement area around coplanar `points`, its Z along `normal`.
+fn area_on(item: ObjectId, points: &[Vec3], normal: Vec3) -> Object {
+    let (frame, outline) = surface_frame(points, normal, v3(1.0, 0.0, 0.0));
     let (w, h) = outline
         .iter()
         .fold((0.0f64, 0.0f64), |(w, h), (x, y)| (w.max(*x), h.max(*y)));
-    Some(placement_area(item, &frame, w, h))
+    placement_area(item, &frame, w, h)
+}
+
+/// The corners of faces `faces` of `model` and the normal of the first, when it is flat.
+fn flat_faces(model: &Model, faces: &[usize]) -> Option<(Vec<Vec3>, Vec3)> {
+    let FaceKind::Plane { normal, .. } = model.faces.get(*faces.first()?)?.kind else {
+        return None;
+    };
+    let points = faces
+        .iter()
+        .filter_map(|k| model.faces.get(*k))
+        .flat_map(|f| &model.triangles[f.first as usize..(f.first + f.count) as usize])
+        .flat_map(|t| t.map(|i| model.positions[i as usize]))
+        .collect();
+    Some((points, normal.normalized()))
+}
+
+const NOT_FLAT: &str = "The points of the surface do not lie in one plane";
+
+/// A placement area on face `face` of the model of item `item` (P3D-031: Define).
+pub fn area_on_face(item: ObjectId, model: &Model, face: usize) -> Result<Object, String> {
+    let (points, normal) = flat_faces(model, &[face]).ok_or(NOT_FLAT)?;
+    Ok(area_on(item, &points, normal))
+}
+
+/// One mounting surface over faces `faces` of the model of item `item`, which lie in one
+/// plane, named with the item's next free number (P3D-027: Mounting surface).
+pub fn surface_on_faces(
+    doc: &Document,
+    item: ObjectId,
+    model: &Model,
+    faces: &[usize],
+) -> Result<Object, String> {
+    let (points, normal) = flat_faces(model, faces).ok_or(NOT_FLAT)?;
+    let (frame, outline) = surface_frame(&points, normal, v3(1.0, 0.0, 0.0));
+    let taken: Vec<&str> = of_item(doc, item)
+        .iter()
+        .map(|o| o.text(NAME_KEY))
+        .collect();
+    let name = (1..)
+        .map(|n| format!("Mounting surface {n}"))
+        .find(|n| !taken.contains(&n.as_str()))
+        .unwrap_or_default();
+    Ok(mounting_surface(item, &name, &frame, &outline))
 }
 
 /// The nine automatic handles of placement area `o` (P3D-031), in its item's coordinates:
@@ -1079,5 +1127,22 @@ mod tests {
         let g = s.doc.get(gid).unwrap();
         assert!(close(world(&s.doc, g).translation, v3(110.0, 10.0, 5.0)));
         assert_eq!(of_item(&s.doc, item).len(), 2);
+    }
+
+    #[test]
+    fn a_surface_and_an_area_are_put_on_the_faces_picked() {
+        // P3D-027, P3D-031: coplanar faces give one surface around them all.
+        let mut m = Model::cuboid(v3(0.0, 0.0, 0.0), v3(10.0, 20.0, 5.0));
+        m.append(&Model::cuboid(v3(30.0, 0.0, 0.0), v3(40.0, 20.0, 5.0)));
+        let item = ObjectId::new();
+        let doc = Document::new();
+        let s = surface_on_faces(&doc, item, &m, &[1, 7]).unwrap();
+        assert_eq!((dec(&s, WIDTH_KEY), dec(&s, HEIGHT_KEY)), (40.0, 20.0));
+        assert_eq!(s.text(NAME_KEY), "Mounting surface 1");
+        assert!((p3::placement(&s).translation.z - 5.0).abs() < 1e-9);
+        let a = area_on_face(item, &m, 0).unwrap();
+        assert_eq!((dec(&a, WIDTH_KEY), dec(&a, HEIGHT_KEY)), (10.0, 20.0));
+        m.faces[0].kind = FaceKind::Other;
+        assert!(area_on_face(item, &m, 0).is_err());
     }
 }

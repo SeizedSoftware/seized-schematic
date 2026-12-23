@@ -238,13 +238,14 @@ pub fn relative(doc: &Document, from: &Object, to: &Object) -> Rigid {
 }
 
 /// Unite (P3D-026): items `ids` of one layout space become one item with the model `hash`
-/// (theirs, concatenated in the first item's coordinates). It takes the first item's
-/// place, name, definition and protection; the others go in the same command, so undo
-/// straight afterwards separates them again.
+/// (theirs, concatenated in the coordinates of `handle`, a frame in the first item's). It
+/// takes the first item's name, definition and protection and has its origin at the handle;
+/// the others go in the same command, so undo straight afterwards separates them again.
 pub fn unite(
     doc: &Document,
     ids: &[ObjectId],
     hash: &str,
+    handle: &Rigid,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let items: Vec<&Object> = ids
         .iter()
@@ -270,7 +271,7 @@ pub fn unite(
         parent,
         first.text(NAME_KEY),
         hash,
-        &placement(first),
+        &placement(first).then_inner(handle),
         first.text(function::DEFINITION_KEY),
     );
     for key in [protection::SOURCES_KEY, protection::SUSPENDED_KEY] {
@@ -367,7 +368,7 @@ mod tests {
         let (mut s, root) = project();
         let (space, ids) = imported(&mut s, root);
         assert!(
-            unite(&s.doc, &ids, &"d".repeat(64))
+            unite(&s.doc, &ids, &"d".repeat(64), &at(5.0))
                 .and_then(|(_, c)| s.commit("unite", c).map_err(|e| e.to_string()))
                 .is_err(),
             "protected items refuse"
@@ -385,7 +386,7 @@ mod tests {
             s.doc.get(ids[1]).unwrap(),
         );
         assert_eq!(rel.translation, v3(20.0, 0.0, 0.0));
-        let (one, changes) = unite(&s.doc, &ids, &"d".repeat(64)).unwrap();
+        let (one, changes) = unite(&s.doc, &ids, &"d".repeat(64), &at(5.0)).unwrap();
         s.commit("unite", changes).unwrap();
         let items: Vec<ObjectId> = items_in(&s.doc, space).iter().map(|o| o.id).collect();
         assert_eq!(items, [one]);
@@ -395,7 +396,7 @@ mod tests {
         assert_eq!(protection::sources(o), [Source::Import3d]);
         s.undo().unwrap();
         assert_eq!(items_in(&s.doc, space).len(), 2);
-        assert!(unite(&s.doc, &ids[..1], "x").is_err());
+        assert!(unite(&s.doc, &ids[..1], "x", &at(5.0)).is_err());
     }
 
     #[test]
