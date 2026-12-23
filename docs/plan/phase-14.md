@@ -145,14 +145,14 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
 | [ ] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
-| [ ] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
+| [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
 | [ ] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
 | [ ] T14.13 | Manufacturing: drilling, outlines, copper, thermal | 10 gap rows | T14.8, T14.11 | 3 |
-| [ ] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
+| [x] T14.14 | Symbols, devices, macros and schematic editing | 13 gap rows | T14.1 | 2 |
 | [x] T14.15 | 2D panel layout, sequence sheets and GRAFCET | 4 gap rows | T14.1 | 2 |
-| [ ] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
+| [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
 | [ ] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
@@ -161,7 +161,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
 | [ ] T14.23 | Harness: the 3D workspace | HLIB-047 HLIB-040~ HPRJ-024~, 40 gap rows | T14.8 (pick service) | 3 |
 | [ ] T14.24 | Harness: nailboards, cable drawings and reports | 21 gap rows | T14.1 | 2 |
-| [ ] T14.25 | Harness: component library | HLIB-024 HLIB-025 HLIB-073~, 23 gap rows | T14.1 | 2 |
+| [ ] T14.25 | Harness: component library | HLIB-024 HLIB-025, 23 gap rows | T14.1 | 2 |
 | [ ] T14.26 | Configurator: workbench, model and forms | 32 gap rows | T14.1 | 2 |
 | [ ] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
 | [ ] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
@@ -677,7 +677,6 @@ T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
   NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
   P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
-T14.9: P3D-035~ PART-028~ RTE-012~ RTE-013~ RTE-019~ UI-012~
 T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-004..007~ RTE-009..011~
   RTE-014..018~ RTE-020..024~ RTE-026..039~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
@@ -686,8 +685,6 @@ T14.12: API-044~ AUTO-045~ GED-065~ MFG-034~ MFG-035~ P3D-005~ P3D-034~ P3D-044~
 T14.13: AUTO-036~ MD-054..056~ MD-058~ MFG-001~ MFG-006..008~ MFG-010~ MFG-012..014~ MFG-016..018~ MFG-022~
   MFG-024..028~ MFG-030~ MFG-032~ MFG-036..038~ MFG-041~ MFG-042~ MFG-045~ MFG-047~ P3D-011~ P3D-019~ P3D-021~
   PART-027~
-T14.14: AUTO-052~ CON-038~ FUN-021~ FUN-026~ FUN-028~ FUN-029~ FUN-053~ MAC-002~ MAC-008~ MAC-015~ MAC-022~ MAC-025~
-  NEWS-007..009~ NEWS-011~ NEWS-015~ TRM-038~ UI-047~
 T14.15: GED-072 GED-073 GED-075 GED-078 GED-080..084 GED-086..089 PDAT-025
 T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-040..043~ PRJ-045~ PRJ-046~ PRJ-054~
   PRJ-056~ PRJ-058~ PRJ-059~ PRJ-061..065~ PRJ-074~ PRJ-076..081~ UI-012~ UI-032~
@@ -708,10 +705,9 @@ T14.23: HLIB-047 HLIB-004~ HLIB-040~ HPRJ-003..005~ HPRJ-007~ HPRJ-008~ HPRJ-011
 T14.24: HDOC-001~ HDOC-006..016~ HDOC-019~ HDOC-020~ HDOC-022~ HDOC-023~ HDOC-025..037~ HDOC-039..044~ HDOC-046..050~
   HDOC-052..054~ HDOC-056~ HDOC-057~ HDOC-060..062~ HDOC-064~ HDOC-066..075~ HLIB-065~ HLIB-067..069~ HLIB-071~
   HLIB-072~
-T14.25: HLIB-024 HLIB-025 HDOC-017~ HDOC-045~ HLIB-008..010~ HLIB-013~ HLIB-016~ HLIB-017~ HLIB-022~ HLIB-023~
-  HLIB-028~ HLIB-029~ HLIB-031..034~ HLIB-036..038~ HLIB-040..046~ HLIB-049..055~ HLIB-057~ HLIB-058~ HLIB-060..064~
-  HLIB-073~ HPRJ-042~ HPRJ-075~ HPRJ-086~ HPRT-003~ HPRT-005..010~ HPRT-018~ HPRT-020~ HPRT-021~ HPRT-029~ HPRT-032~
-  HPRT-034..036~ HPRT-039~ HPRT-041~ HPRT-043~ HPRT-045~
+T14.25: HLIB-024 HLIB-025 HDOC-017~ HDOC-045~ HLIB-009~ HLIB-010~ HLIB-023~ HLIB-028~ HLIB-029~ HLIB-031~ HLIB-032~
+  HLIB-038~ HLIB-040..046~ HLIB-049..055~ HLIB-057~ HLIB-058~ HLIB-060..064~ HPRJ-042~ HPRJ-075~ HPRJ-086~ HPRT-018~
+  HPRT-020~ HPRT-021~ HPRT-029~ HPRT-032~ HPRT-034..036~ HPRT-039~ HPRT-041~ HPRT-043~ HPRT-045~
 T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069~ ECC-009~ ECC-013~ ECC-015~ ECC-022~ ECC-023~ ECC-026..030~
   ECC-034~ ECC-035~ ECC-043..045~ ECF-039~ ECM-002~ ECM-004~ ECM-005~ ECM-008..010~ ECM-012~ ECM-013~ ECM-015..017~
   ECM-019..022~ ECM-024..028~ ECM-030~ ECM-031~ ECM-035..037~ ECM-040..044~ ECM-046~ ECM-048..050~ ECM-052~ ECM-053~

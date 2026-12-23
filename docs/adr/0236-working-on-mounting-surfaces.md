@@ -33,4 +33,4 @@ it. They have to agree on what a click on a rail means, what happens after a ref
 
 * `Duplicate`, `Unite` and `Save as 3D macro` ask for a point where they took numbers or the first item's origin.
 * A script cannot place by these actions, because they ask for clicks. Scripts have actions of their own.
-* Routing paths and connection points are still typed: their portion uses the same steps.
+* Routing paths and connection points use the same steps (ADR-0239).
