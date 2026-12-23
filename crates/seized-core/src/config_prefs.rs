@@ -19,6 +19,20 @@ pub const CODE_KEYWORD_COLOUR_SETTING: &str = "user.configurator.code_keyword_co
 pub const CODE_STRING_COLOUR_SETTING: &str = "user.configurator.code_string_colour";
 pub const CODE_NUMBER_COLOUR_SETTING: &str = "user.configurator.code_number_colour";
 pub const CODE_COMMENT_COLOUR_SETTING: &str = "user.configurator.code_comment_colour";
+/// The colours of the XML editor's source view (ECC-029), each with its caption.
+pub const XML_COLOUR_SETTINGS: [(&str, &str); 5] = [
+    ("user.configurator.xml_tag_colour", "Element names in XML"),
+    (
+        "user.configurator.xml_attribute_colour",
+        "Attribute names in XML",
+    ),
+    (
+        "user.configurator.xml_value_colour",
+        "Attribute values in XML",
+    ),
+    ("user.configurator.xml_comment_colour", "Comments in XML"),
+    ("user.configurator.xml_text_colour", "Content in XML"),
+];
 pub const TEMP_FOLDER_SETTING: &str = "user.configurator.temp_folder";
 pub const MEDIA_FOLDER_SETTING: &str = "user.configurator.media_folder";
 pub const PROFILING_SETTING: &str = "user.configurator.profiling";

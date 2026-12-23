@@ -1076,16 +1076,12 @@ pub enum Assist {
 pub fn assist(xml: &str, cursor: usize) -> Assist {
     let before = &xml[..cursor.min(xml.len())];
     // Inside a tag: an attribute value or a tag name.
-    let open = before.rfind('<');
-    let close = before.rfind('>');
-    if let Some(o) = open
-        && close.is_none_or(|c| c < o)
+    if let Some(o) = before.rfind('<')
+        && let inside = &before[o + 1..]
+        && (!inside.contains('>') || open_quote(inside).is_some())
     {
-        let inside = &before[o + 1..];
         // In quotes: the values of the attribute before `="`.
-        let quotes = inside.matches('"').count() + inside.matches('\'').count();
-        if quotes % 2 == 1 {
-            let q = inside.rfind(['"', '\'']).expect("an open quote");
+        if let Some(q) = open_quote(inside) {
             let name = inside[..q]
                 .trim_end()
                 .trim_end_matches('=')
@@ -1119,9 +1115,92 @@ pub fn assist(xml: &str, cursor: usize) -> Assist {
     Assist::Nothing
 }
 
-/// The element open at the end of `text`: its tags read in order, closed ones popped.
+/// The formula the cursor is in, for the content assist of formulas (ECC-029, ECC-035).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormulaSpot {
+    /// The formula from its start to the cursor.
+    pub before: String,
+    /// The variables the elements around it bind, outermost first, each with the formula its
+    /// items come from.
+    pub names: Vec<(String, String)>,
+}
+
+/// The formula at byte `cursor` of `xml`: the attribute value or the element content the
+/// cursor is in.
+pub fn formula_at(xml: &str, cursor: usize) -> Option<FormulaSpot> {
+    let before = &xml[..cursor.min(xml.len())];
+    let open = before.rfind('<')?;
+    let inside = &before[open + 1..];
+    let text = match open_quote(inside) {
+        Some(q) => &inside[q + 1..],
+        // Content is a formula where it says so.
+        None => inside
+            .split_once('>')
+            .map(|(_, t)| t.trim_start())
+            .filter(|t| t.starts_with('='))?,
+    };
+    let names = open_tags(before)
+        .into_iter()
+        .filter_map(|(_, tag)| {
+            Some((
+                tag_attribute(tag, "variable")?,
+                tag_attribute(tag, "receiver")?,
+            ))
+        })
+        .collect();
+    Some(FormulaSpot {
+        before: plain(text),
+        names,
+    })
+}
+
+/// Where the quote is that is open at the end of `tag`, the text of a tag from its name on.
+fn open_quote(tag: &str) -> Option<usize> {
+    let mut open: Option<(usize, char)> = None;
+    for (k, c) in tag.char_indices() {
+        match open {
+            Some((_, q)) if q == c => open = None,
+            None if c == '"' || c == '\'' => open = Some((k, c)),
+            None if c == '>' => return None,
+            _ => {}
+        }
+    }
+    open.map(|(k, _)| k)
+}
+
+/// `text` with the entities formulas use resolved.
+fn plain(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The value of attribute `name` in `tag`, the text of a start tag.
+fn tag_attribute(tag: &str, name: &str) -> Option<String> {
+    let mut rest = tag;
+    while let Some(q) = rest.find(['"', '\'']) {
+        let quote = rest[q..].chars().next()?;
+        let written = rest[..q].trim_end().trim_end_matches('=').trim_end();
+        let end = q + 1 + rest[q + 1..].find(quote)?;
+        if written.rsplit(char::is_whitespace).next() == Some(name) {
+            return Some(plain(&rest[q + 1..end]));
+        }
+        rest = &rest[end + 1..];
+    }
+    None
+}
+
+/// The element open at the end of `text`.
 fn enclosing(text: &str) -> Option<String> {
-    let mut stack: Vec<String> = Vec::new();
+    open_tags(text).pop().map(|(name, _)| name)
+}
+
+/// The elements open at the end of `text`, outermost first, each with the text of its start
+/// tag: the tags read in order, closed ones popped.
+fn open_tags(text: &str) -> Vec<(String, &str)> {
+    let mut stack: Vec<(String, &str)> = Vec::new();
     let mut rest = text;
     while let Some(k) = rest.find('<') {
         rest = &rest[k + 1..];
@@ -1132,7 +1211,12 @@ fn enclosing(text: &str) -> Option<String> {
         if rest.starts_with('?') || rest.starts_with('!') {
             continue;
         }
-        let end = rest.find('>').unwrap_or(rest.len());
+        // A `>` in an attribute's formula does not end the tag.
+        let end = rest
+            .match_indices('>')
+            .map(|(k, _)| k)
+            .find(|k| open_quote(&rest[..*k]).is_none())
+            .unwrap_or(rest.len());
         let tag = &rest[..end];
         let closing = tag.starts_with('/');
         let name: String = tag
@@ -1141,14 +1225,17 @@ fn enclosing(text: &str) -> Option<String> {
             .take_while(|c| !c.is_whitespace() && *c != '/' && *c != '>')
             .collect();
         if closing {
-            if let Some(p) = stack.iter().rposition(|s| s.eq_ignore_ascii_case(&name)) {
+            if let Some(p) = stack
+                .iter()
+                .rposition(|(s, _)| s.eq_ignore_ascii_case(&name))
+            {
                 stack.truncate(p);
             }
         } else if !tag.ends_with('/') && !name.is_empty() {
-            stack.push(name);
+            stack.push((name, tag));
         }
     }
-    stack.pop()
+    stack
 }
 
 /// The closing tag content assist inserts after an accepted tag (ECC-029).
@@ -1295,5 +1382,15 @@ mod tests {
         assert_eq!(assist("<", 1), Assist::Tags(vec!["uis"]));
         assert_eq!(assist("<uis>", 5), Assist::Nothing);
         assert_eq!(completion("td"), "<td></td>");
+        // In a formula: what is typed of it, and the variables loops bind around it.
+        let xml = "<uis><form id='a' title='A'><loop receiver=\"mos->x\" variable='m'>\
+                   <label visible=\"m.$A &gt; 1 and 2 > m.\"/>";
+        let at = xml.find("m.\"").unwrap() + 2;
+        let spot = formula_at(xml, at).unwrap();
+        assert_eq!(spot.before, "m.$A > 1 and 2 > m.");
+        assert_eq!(spot.names, [("m".to_string(), "mos->x".to_string())]);
+        assert_eq!(formula_at("<uis><form id='a'>", 18), None);
+        let xml = "<uis><form id='a'><label>=mc.";
+        assert_eq!(formula_at(xml, xml.len()).unwrap().before, "=mc.");
     }
 }

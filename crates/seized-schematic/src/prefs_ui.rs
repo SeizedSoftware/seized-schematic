@@ -182,6 +182,14 @@ impl AppState {
         }
     }
 
+    /// The colours of the XML editor (ECC-029) in the order of the settings, none where the
+    /// theme's holds.
+    pub fn xml_colours(&self) -> [Option<Color32>; 5] {
+        cp::XML_COLOUR_SETTINGS.map(|(key, _)| {
+            cp::parse_colour(&self.settings.text(key)).map(|[r, g, b]| Color32::from_rgb(r, g, b))
+        })
+    }
+
     /// The background of a field with a warning (ECA-022).
     pub fn config_warning_colour(&self) -> Color32 {
         self.colour_setting(cp::WARNING_COLOUR_SETTING)

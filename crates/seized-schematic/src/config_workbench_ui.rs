@@ -12,6 +12,7 @@ use eframe::egui;
 
 use crate::config_assist_ui::formula_field;
 use seized_core::command::Change;
+use seized_core::config_assist::Place;
 use seized_core::config_component::{self as cc, Datum};
 use seized_core::config_log::Severity;
 use seized_core::config_model::{self as cm, AssemblyKind, Connection};
@@ -2668,7 +2669,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                                             v.extreme_bg_color = error_bg;
                                             v.override_text_color = Some(egui::Color32::BLACK);
                                         }
-                                        formula_field(ui, salt, t, w, true, doc, Some(id))
+                                        formula_field(ui, salt, t, w, true, doc, &Place::of(id))
                                     })
                                     .inner
                                     .labelled_by(pl.id)
@@ -2851,7 +2852,7 @@ fn definition_page(
                 width,
                 true,
                 doc,
-                None,
+                &Place::default(),
             )
             .labelled_by(l.id);
             ui.end_row();
@@ -3152,8 +3153,16 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                         ui.text_edit_singleline(n).labelled_by(heads[0]);
                         ui.label(ty.as_str());
                         ui.text_edit_singleline(c).labelled_by(heads[2]);
-                        formula_field(ui, ("config_formula", id, k), f, width, true, doc, None)
-                            .labelled_by(heads[3]);
+                        formula_field(
+                            ui,
+                            ("config_formula", id, k),
+                            f,
+                            width,
+                            true,
+                            doc,
+                            &Place::of(id),
+                        )
+                        .labelled_by(heads[3]);
                         ui.end_row();
                     }
                 });
@@ -3209,7 +3218,7 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         _ => {
             installed_page(ui, &i, doc, id, d, &offer, &mut asks);
             ui.separator();
-            placeholders_page(ui, &i, doc, d);
+            placeholders_page(ui, &i, doc, id, d);
         }
     }
     // ECT-002: the methods are objects of their own, edited apart from the class's draft.
@@ -3257,6 +3266,7 @@ fn installed_page(
             .filter(|k| !d.installed[*k].inherited)
             .collect();
         for (k, inst) in d.installed.iter_mut().enumerate() {
+            let at = inside(doc, class, &inst.of);
             ui.horizontal(|ui| {
                 let nl = ui.label(i.tr("Name"));
                 ui.add_enabled(!inst.inherited, egui::TextEdit::singleline(&mut inst.name))
@@ -3265,8 +3275,7 @@ fn installed_page(
                 let dl = ui.label(i.tr("Disabled"));
                 let on = !inst.inherited;
                 let salt = ("config_disabler", k);
-                formula_field(ui, salt, &mut inst.disabler, 120.0, on, doc, None)
-                    .labelled_by(dl.id);
+                formula_field(ui, salt, &mut inst.disabler, 120.0, on, doc, &at).labelled_by(dl.id);
                 if inst.inherited {
                     ui.weak(i.tr("Inherited"));
                 } else {
@@ -3307,7 +3316,7 @@ fn installed_page(
                                 let pl = ui.label(p.as_str());
                                 let w = ui.spacing().text_edit_width;
                                 let salt = ("config_installed_value", k, p.as_str());
-                                formula_field(ui, salt, t, w, !inst.inherited, doc, None)
+                                formula_field(ui, salt, t, w, !inst.inherited, doc, &at)
                                     .labelled_by(pl.id);
                             });
                         }
@@ -3347,10 +3356,26 @@ fn installed_page(
         .labelled_by(al.id);
 }
 
+/// Where a formula of a component of class `of` standing in class `owner` is evaluated
+/// (ECC-035).
+fn inside(doc: &Document, owner: ObjectId, of: &str) -> Place {
+    Place {
+        classes: cc::class_named(doc, of).map(|c| c.id).into_iter().collect(),
+        owner: Some(owner),
+        ..Place::default()
+    }
+}
+
 /// The placeholders of a component (ECC-007, ECM-024): name, type (a class or interface),
 /// multiplicity, the extension-point flag and the selection formula; inherited ones
 /// read-only.
-fn placeholders_page(ui: &mut egui::Ui, i: &crate::i18n::I18n, doc: &Document, d: &mut ClassDraft) {
+fn placeholders_page(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    class: ObjectId,
+    d: &mut ClassDraft,
+) {
     ui.strong(i.tr("Placeholders"));
     for (k, p) in d.placeholders.iter_mut().enumerate() {
         ui.push_id(("config_placeholder", k), |ui| {
@@ -3367,7 +3392,16 @@ fn placeholders_page(ui: &mut egui::Ui, i: &crate::i18n::I18n, doc: &Document, d
                 }
                 let l = ui.label(i.tr("Selection formula"));
                 let salt = ("config_selection", k);
-                formula_field(ui, salt, &mut p.selection, 160.0, on, doc, None).labelled_by(l.id);
+                formula_field(
+                    ui,
+                    salt,
+                    &mut p.selection,
+                    160.0,
+                    on,
+                    doc,
+                    &inside(doc, class, &p.ty),
+                )
+                .labelled_by(l.id);
                 ui.add_enabled(
                     on,
                     egui::Checkbox::new(&mut p.extension, i.tr("Extension point")),

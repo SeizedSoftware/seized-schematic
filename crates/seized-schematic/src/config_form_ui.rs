@@ -3265,9 +3265,9 @@ mod tests {
         }
         assert_eq!(
             s.form_source_assist(motor),
-            Some(Assist::Tags(vec![
+            Some(src::Offer::Schema(Assist::Tags(vec![
                 "colGroup", "include", "loop", "rowGroup", "td"
-            ]))
+            ])))
         );
         s.accept_form_assist(motor, "td");
         let f = s.form_source(motor).unwrap();
@@ -3288,8 +3288,37 @@ mod tests {
         // The design view shows the tree; a fixed document saves into the class.
         h.get_by_label("Design").click();
         h.run();
-        assert!(h.query_by_label_contains("<> table").is_some());
+        // Everything is done through a node's popup menu: add an attribute, type its value.
+        h.get_by_label_contains("<> table").click_secondary();
+        h.run();
+        h.get_by_label("Add attribute").click();
+        h.run();
+        h.get_by_label("columns").click();
+        h.run();
+        h.get_by_label("Value").type_text("3");
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        h.get_by_label_contains("<> col").click_secondary();
+        h.run();
+        h.get_by_label("Delete").click();
+        h.run();
         let s: &mut AppState = h.state_mut();
+        assert_eq!(
+            s.form_source(motor).unwrap().text,
+            "<uis>\n<form id='a' title='A'>\n<table columns=\"3\">\n</table>\n</form>\n</uis>"
+        );
+        // Ctrl+Space in a formula offers what may follow there.
+        let f = s.form_source(motor).unwrap();
+        f.text = "<uis><form id='a'><label visible=\"1 = $Pl\"/>".into();
+        f.cursor = f.text.len() - 3;
+        let Some(src::Offer::Formula(c)) = s.form_source_assist(motor) else {
+            panic!("no completion")
+        };
+        assert_eq!(c.items[0].insert, "$Place");
+        s.accept_form_assist(motor, "$Place");
+        let f = s.form_source(motor).unwrap();
+        assert_eq!(f.text, "<uis><form id='a'><label visible=\"1 = $Place\"/>");
         s.form_source(motor).unwrap().text = FORM.into();
         s.save_form_source(motor).unwrap();
         assert_eq!(

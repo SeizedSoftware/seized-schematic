@@ -5,6 +5,7 @@ pub mod aml;
 pub mod bending_files;
 pub mod bld_files;
 pub mod bmecat;
+pub mod config_form_outline;
 pub mod config_form_schema;
 pub mod config_form_ui;
 pub mod config_imx;
