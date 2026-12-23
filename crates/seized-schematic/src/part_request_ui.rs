@@ -11,7 +11,8 @@ use crate::state::AppState;
 
 /// An open part selection.
 pub struct PartRequest {
-    editor: PartsEditor,
+    /// Open until the user answers.
+    editor: Option<Box<PartsEditor>>,
     /// Only one part is taken.
     single: bool,
     /// The action run with the choice, and what it was asked to be given besides.
@@ -32,7 +33,7 @@ impl AppState {
             context.remove(own);
         }
         self.part_request = Some(PartRequest {
-            editor: PartsEditor::chooser(),
+            editor: Some(Box::new(PartsEditor::chooser())),
             single: given(c, "SingleSelection") != Some("0"),
             action: action.to_string(),
             context,
@@ -78,27 +79,19 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         return;
     };
     let i = state.i18n.clone();
-    let mut answer = None;
-    egui::Window::new(i.tr("Part selection"))
-        .id(egui::Id::unique("part_request"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            let ed = &mut request.editor;
-            crate::parts_editor::toolbar(state, ui, &i, ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, &i, ed);
-            ui.separator();
-            answer = crate::parts_editor::chooser_ok_cancel(ui, &i, ed);
-        });
-    let Some(ok) = answer else {
+    let chosen = crate::parts_editor::chooser_window(
+        state,
+        ctx,
+        &i,
+        i.tr("Part selection"),
+        "part_request",
+        &mut request.editor,
+    );
+    if request.editor.is_some() {
         state.part_request = Some(request);
         return;
-    };
-    let chosen = if ok {
-        state.parts_chosen(&request.editor)
-    } else {
-        Vec::new()
-    };
+    }
+    let chosen = chosen.unwrap_or_default();
     if let Err(e) = state.answer_part_request(request, &chosen) {
         state.report_error(e);
     }

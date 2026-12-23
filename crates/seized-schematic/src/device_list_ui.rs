@@ -23,7 +23,7 @@ pub struct DeviceListDialog {
     /// default order by system part and device description.
     pub sort: Option<(usize, bool)>,
     /// Add part: the part chooser, open (FUN-036).
-    pub chooser: Option<PartsEditor>,
+    pub chooser: Option<Box<PartsEditor>>,
     pub error: Option<String>,
     pub message: Option<String>,
 }
@@ -429,7 +429,7 @@ pub fn dialog_ui(
         }
         if ui.button(i.tr("Add part…")).clicked() {
             match state.parts_database() {
-                Ok(_) => d.chooser = Some(PartsEditor::chooser()),
+                Ok(_) => d.chooser = Some(Box::new(PartsEditor::chooser())),
                 Err(e) => result = Err(e),
             }
         }
@@ -656,44 +656,19 @@ pub fn dialog_ui(
 
 /// Add part's chooser (FUN-036): OK appends the chosen parts.
 fn chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut DeviceListDialog) {
-    let Some(mut ed) = d.chooser.take() else {
-        return;
-    };
-    let mut keep = true;
-    let mut chosen = None;
-    egui::Window::new(i.tr("Part selection"))
-        .id(egui::Id::unique("device_list_chooser"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    chosen = Some(state.parts_chosen(&ed));
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
+    let chosen = crate::parts_editor::chooser_window(
+        state,
+        ctx,
+        i,
+        i.tr("Part selection"),
+        "device_list_chooser",
+        &mut d.chooser,
+    );
     if let Some(ids) = chosen {
-        let parts: Vec<(String, String)> = state.parts.as_ref().map_or_else(Vec::new, |db| {
-            ids.iter()
-                .filter_map(|id| db.session.doc.get(*id))
-                .map(|o| {
-                    let p = seized_core::parts::Part(o);
-                    (p.number().to_string(), p.variant().to_string())
-                })
-                .collect()
-        });
+        let parts = state.part_names(&ids);
         if let Err(e) = state.add_to_device_list(&parts) {
             d.error = Some(e);
         }
-    }
-    if keep {
-        d.chooser = Some(ed);
     }
 }
 

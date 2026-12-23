@@ -1336,6 +1336,58 @@ fn expand_form_elements(
     *items = out;
 }
 
+/// The layer property `key` of a function is shown on.
+fn property_layer(key: &str) -> i64 {
+    use seized_core::layers as l;
+    match key {
+        seized_core::symbol_starter::DT_KEY => l::DEVICE_TAG_TEXTS,
+        seized_core::symbol::POINT_DESIGNATION => l::POINT_DESIGNATION_TEXTS,
+        // EDT-048: block properties on a layer of their own.
+        seized_core::block_format::VALUE_KEY => l::BLOCK_PROPERTY_TEXTS,
+        seized_core::xref::KEY => l::CROSS_REFERENCE_TEXTS,
+        _ => l::FUNCTION_TEXTS,
+    }
+}
+
+/// `text` of function `f` at `at`, looking as `layer` says.
+fn text_item_on(
+    f: &seized_core::object::Object,
+    layer: &seized_core::layers::Layer,
+    text: String,
+    at: Point,
+    align: i64,
+    angle: f64,
+) -> Item {
+    use seized_core::format::Choice;
+    Item {
+        id: f.id,
+        shape: Shape::Point { at },
+        format: Format::of(f, layer),
+        text: Some(seized_core::text::TextLook {
+            lines: vec![text],
+            at,
+            size: layer.font_size,
+            font: 1,
+            bold: false,
+            italic: false,
+            underline: false,
+            alignment: seized_core::text::Alignment::from_code(align),
+            angle,
+            row_spacing: 1.0,
+            text_box: seized_core::layers::TextBox::None,
+            align_box: None,
+        }),
+        dim: None,
+        image: None,
+        qr: None,
+        link: None,
+        layer: layer.id,
+        placed: None,
+        handle: false,
+        jump: None,
+    }
+}
+
 /// Replaces each component's item (its insertion point) by its symbol variant's shapes and
 /// fixed labels on the symbol graphics layer, and its placed properties (device tag,
 /// connection point designations, function text) on theirs (ADR-0018). Every item keeps the
@@ -1469,48 +1521,18 @@ fn expand_components(
                 }
             }
             let label = (seized_core::boxes::is_device_box(f)
-                || seized_core::panel_layout::is_panel(f)
-                || seized_core::panel_layout::is_placement(f)
                 || seized_core::topology::is_routing_point(f)
                 || seized_core::topology::is_path(f)
                 || seized_core::topology::is_topology_function(f)
                 // ADR-0111: a placed wire harness or cable unit definition.
                 || seized_core::harness::definition_kind(f).is_some())
             .then(|| {
-                // GED-082: a numbered placement shows its legend item, the enclosure
-                // legend saying what it is.
-                let dt = match seized_core::report_panel::legend_item(f)
-                    .filter(|_| seized_core::panel_layout::is_placement(f))
-                {
-                    Some(n) => n.to_string(),
-                    None => seized_core::device_tag::shown(doc, f, &derived.completion),
-                };
-                let mut label = box_label(&it, f, dt)?;
-                // ADR-0256: a turned part's label turns with it, inside its own top left
-                // corner; it stays readable from below or the right.
-                if let Some(body) = seized_core::panel_layout::Body::of(f)
-                    && let Some(look) = label.text.as_mut()
-                {
-                    let turn = body.angle.rem_euclid(360.0);
-                    let over = turn > 90.0 + 1e-6 && turn <= 270.0 + 1e-6;
-                    let corner = if over {
-                        seized_core::panel_layout::Handle::BottomRight
-                    } else {
-                        seized_core::panel_layout::Handle::TopLeft
-                    };
-                    look.angle = if over { turn - 180.0 } else { turn };
-                    let inward = seized_geom::Transform::rotate(look.angle, Point::ORIGIN)
-                        .apply(Point::new(1.0, -1.0));
-                    look.at = body.handle(corner) + inward;
-                    label.shape = Shape::Point { at: look.at };
-                }
-                Some(label)
+                let dt = seized_core::device_tag::shown(doc, f, &derived.completion);
+                box_label(&it, f, dt)
             })
             .flatten();
             // GED-072: a placement with its part's macro shows that instead of its outline.
-            let drawn = seized_core::panel_layout::is_placement(f)
-                .then(|| seized_core::panel_layout::drawn(f))
-                .flatten();
+            let drawn = seized_core::panel_layout::drawn(f);
             // CAB-003: a cable definition line's or shield's cross-references below its
             // start.
             let xref = seized_core::cable::line_of(f).and_then(|(a, _)| {
@@ -1645,6 +1667,42 @@ fn expand_components(
             }
             out.extend(label);
             out.extend(xref);
+            // GED-080: a placement's or panel's property arrangement, turned with it.
+            if let (Some((angle, frame)), Some(a)) = (
+                seized_core::panel_layout::text_frame(f),
+                seized_core::component::arrangements(doc, f),
+            ) {
+                let layer = layers.of_element(f);
+                let mut texts = Vec::new();
+                placed_texts(
+                    &derived,
+                    o,
+                    f,
+                    Point::ORIGIN,
+                    (None, None),
+                    &a.shown.properties,
+                    |p| Some(p.slot),
+                    |p| match p.property.as_str() {
+                        seized_core::report_panel::LEGEND_ITEM_KEY => l::DEVICE_TAG_TEXTS,
+                        key => property_layer(key),
+                    },
+                    layers,
+                    layer,
+                    |text, at, align, angle, id| {
+                        let layer = layers.get(id).unwrap_or(layer);
+                        text_item_on(f, layer, text, at, align, angle)
+                    },
+                    &mut texts,
+                );
+                out.extend(texts.into_iter().map(|mut t| {
+                    t.shape = t.shape.transform(&frame);
+                    if let Some(look) = t.text.as_mut() {
+                        look.at = frame.apply(look.at);
+                        look.angle += angle;
+                    }
+                    t
+                }));
+            }
             continue;
         };
         let definition_point =
@@ -1681,32 +1739,10 @@ fn expand_components(
         let format = colored(Format::of(f, graphic));
         let text_item = |lines: String, at: Point, align: i64, angle: f64, layer_id: i64| {
             let layer = layers.get(layer_id).unwrap_or(graphic);
+            let item = text_item_on(f, layer, lines, at, align, angle);
             Item {
-                id: it.id,
-                shape: Shape::Point { at },
-                format: colored(Format::of(f, layer)),
-                text: Some(TextLook {
-                    lines: vec![lines],
-                    at,
-                    size: layer.font_size,
-                    font: 1,
-                    bold: false,
-                    italic: false,
-                    underline: false,
-                    alignment: Alignment::from_code(align),
-                    angle,
-                    row_spacing: 1.0,
-                    text_box: seized_core::layers::TextBox::None,
-                    align_box: None,
-                }),
-                dim: None,
-                image: None,
-                qr: None,
-                link: None,
-                layer: layer.id,
-                placed: None,
-                handle: false,
-                jump: None,
+                format: colored(item.format.clone()),
+                ..item
             }
         };
         for shape in v.shapes {
@@ -1782,12 +1818,7 @@ fn expand_components(
             .collect();
         let layer_of = |p: &seized_core::arrangement::PlacedProperty| match p.property.as_str() {
             _ if definition_point => l::CONNECTION_TEXTS,
-            seized_core::symbol_starter::DT_KEY => l::DEVICE_TAG_TEXTS,
-            seized_core::symbol::POINT_DESIGNATION => l::POINT_DESIGNATION_TEXTS,
-            // EDT-048: block properties on a layer of their own.
-            seized_core::block_format::VALUE_KEY => l::BLOCK_PROPERTY_TEXTS,
-            seized_core::xref::KEY => l::CROSS_REFERENCE_TEXTS,
-            _ => l::FUNCTION_TEXTS,
+            key => property_layer(key),
         };
         placed_texts(
             &derived,

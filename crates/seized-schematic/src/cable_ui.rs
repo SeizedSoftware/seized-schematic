@@ -75,7 +75,9 @@ fn unit<C: seized_core::format::Choice>(
 /// The Type field's part selection (CAB-030): the chosen part becomes the cable's main
 /// cable part, overwriting type and number of connections without asking.
 pub fn type_chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ComponentDialog) {
-    let Some((n, v)) = crate::part_chooser::window(state, ctx, i, &mut d.type_chooser) else {
+    let Some((n, v)) =
+        crate::parts_editor::choose_part(state, ctx, i, "cable_type_chooser", &mut d.type_chooser)
+    else {
         return;
     };
     let dt = state

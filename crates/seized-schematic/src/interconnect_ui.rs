@@ -1048,7 +1048,13 @@ pub fn body(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Interconn
     }
 
     let ctx = ui.ctx().clone();
-    if let Some(chosen) = crate::part_chooser::window(state, &ctx, i, &mut d.part_chooser) {
+    if let Some(chosen) = crate::parts_editor::choose_part(
+        state,
+        &ctx,
+        i,
+        "interconnect_part_chooser",
+        &mut d.part_chooser,
+    ) {
         d.cable_part = Some(chosen);
     }
     insulation_window(state, &ctx, i, d, &mut act);

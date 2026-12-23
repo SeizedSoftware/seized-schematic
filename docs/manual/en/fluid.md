@@ -48,7 +48,7 @@ The basic project `Hydraulics` shows all this: device tags after ISO 1219-2, a p
 4. {cmd:edit.edit_in_table} can show media code, circuit and item number in columns of their own.
 
 <a id="hoses"></a>
-<!-- help: Configure hose lines; Edit hose line; Hose line configurator; Format type code; Select manufacturer; Select fitting; #hose_format_element; #hose_free_properties -->
+<!-- help: Configure hose lines; Edit hose line; Hose line configurator; Format type code; Select manufacturer; Select fitting; #hose_format_element; #hose_free_properties; #hose_part_chooser -->
 ### Configure hose lines
 
 1. Select hoses, or nothing for all, and choose {cmd:data.configure_hose_lines}.

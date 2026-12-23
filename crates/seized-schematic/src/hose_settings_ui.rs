@@ -646,7 +646,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         Some(Ask::Group(n)) => d.error = d.add_group(n).err(),
         Some(Ask::Part(which)) => {
             d.part_for = which;
-            d.error = crate::part_chooser::open(state, &mut d.chooser).err();
+            match state.parts_database() {
+                Ok(_) => {
+                    d.error = None;
+                    d.chooser = Some(Box::new(crate::parts_editor::PartsEditor::chooser()));
+                }
+                Err(e) => d.error = Some(e),
+            }
         }
         Some(Ask::Image(k)) => {
             if let Some(file) = state.picker.open_file(&state.projects_dir, FileKind::Image)
@@ -669,7 +675,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         },
         None => {}
     }
-    if let Some((number, _)) = crate::part_chooser::window(state, ctx, &i, &mut d.chooser) {
+    if let Some((number, _)) =
+        crate::parts_editor::choose_part(state, ctx, &i, "hose_part_chooser", &mut d.chooser)
+    {
         d.take_part(number);
     }
     format_window(&mut d, &i, ctx);

@@ -316,6 +316,18 @@ pub struct PartsEditor {
     pub assign_templates: Option<Vec<ObjectId>>,
 }
 
+impl PartsEditor {
+    /// A part chooser, without the right to change parts (FUN-049).
+    pub fn chooser() -> PartsEditor {
+        PartsEditor {
+            read_only: true,
+            choosing: true,
+            prop_tree: true,
+            ..PartsEditor::default()
+        }
+    }
+}
+
 /// Multilingual input (PART-035): a part's translatable text, per slot one row per language.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultilingualInput {
@@ -341,18 +353,6 @@ pub struct CategoriesDialog {
     pub name: String,
     pub selected: Option<String>,
     pub error: Option<String>,
-}
-
-impl PartsEditor {
-    /// Parts management as a part selection: read-only, for choosing parts.
-    pub fn chooser() -> Self {
-        PartsEditor {
-            read_only: true,
-            choosing: true,
-            prop_tree: true,
-            ..Default::default()
-        }
-    }
 }
 
 impl AppState {
@@ -1456,6 +1456,62 @@ pub(crate) fn chooser_ok_cancel(ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEdito
         Some(true)
     } else {
         answer
+    }
+}
+
+/// The window of the part chooser open in `slot` (FUN-049): the parts editor's views. OK
+/// returns the chosen parts; OK and Cancel close it.
+pub(crate) fn chooser_window(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    title: &str,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<Vec<ObjectId>> {
+    let ed = slot.as_deref_mut()?;
+    let mut answer = None;
+    egui::Window::new(title)
+        .id(egui::Id::unique(id))
+        .default_size([520.0, 520.0])
+        .show(ctx, |ui| {
+            toolbar(state, ui, i, ed);
+            ui.separator();
+            navigation(state, ui, i, ed);
+            ui.separator();
+            answer = chooser_ok_cancel(ui, i, ed);
+        });
+    let ok = answer?;
+    let chosen = ok.then(|| state.parts_chosen(ed));
+    *slot = None;
+    chosen
+}
+
+/// [`chooser_window`] for one part: the number and variant of the first chosen.
+pub(crate) fn choose_part(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<(String, String)> {
+    let chosen = chooser_window(state, ctx, i, i.tr("Part selection"), id, slot)?;
+    state.part_names(&chosen).into_iter().next()
+}
+
+impl AppState {
+    /// The numbers and variants of parts `ids` of the open parts database.
+    pub(crate) fn part_names(&self, ids: &[ObjectId]) -> Vec<(String, String)> {
+        let Some(db) = &self.parts else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| db.session.doc.get(*id))
+            .map(|o| {
+                let p = seized_core::parts::Part(o);
+                (p.number().to_string(), p.variant().to_string())
+            })
+            .collect()
     }
 }
 

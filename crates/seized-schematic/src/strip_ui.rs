@@ -1173,45 +1173,20 @@ fn accessory_rows(
 
 /// Add alignable accessories' part chooser (TRM-031): OK adds the chosen parts.
 fn accessory_chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut StripEditor) {
-    let Some(mut ed) = d.accessory_chooser.take() else {
-        return;
-    };
-    let mut keep = true;
-    let mut chosen = None;
-    egui::Window::new(i.tr("Add alignable accessories"))
-        .id(egui::Id::unique("strip_accessory_chooser"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    chosen = Some(state.parts_chosen(&ed));
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
+    let chosen = crate::parts_editor::chooser_window(
+        state,
+        ctx,
+        i,
+        i.tr("Add alignable accessories"),
+        "strip_accessory_chooser",
+        &mut d.accessory_chooser,
+    );
     if let Some(ids) = chosen {
-        let parts: Vec<(String, String)> = state.parts.as_ref().map_or_else(Vec::new, |db| {
-            ids.iter()
-                .filter_map(|id| db.session.doc.get(*id))
-                .map(|o| {
-                    let p = seized_core::parts::Part(o);
-                    (p.number().to_string(), p.variant().to_string())
-                })
-                .collect()
-        });
+        let parts = state.part_names(&ids);
         let selected: Vec<ObjectId> = d.selected.clone();
         if let Err(e) = state.add_strip_accessories(&d.strip, &selected, &parts) {
             d.error = Some(i.tr(&e).to_string());
         }
-    }
-    if keep {
-        d.accessory_chooser = Some(ed);
     }
 }
 
