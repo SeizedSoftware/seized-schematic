@@ -234,9 +234,10 @@ pub fn relations(doc: &Document, id: ObjectId) -> Vec<(Relation, ObjectId)> {
 }
 
 /// The formula inspector (ECM-021) on project component `instance`'s parameter `name`: its
-/// evaluation recorded, the root being the parameter and its child the formula giving it.
-pub fn inspect(doc: &Document, instance: ObjectId, name: &str) -> Trace {
-    let mut cx = cf::Context::new(doc).traced();
+/// evaluation recorded, the root being the parameter and its child the formula giving it; with
+/// `others`, the branches its conditionals do not take evaluated as well (ECA-028).
+pub fn inspect(doc: &Document, instance: ObjectId, name: &str, others: bool) -> Trace {
+    let mut cx = cf::Context::new(doc).traced().with_other_branches(others);
     // The result is recorded in the trace.
     let _ = cx.eval(&Expr::Param(name.to_string()), instance);
     cx.take_trace()
@@ -259,6 +260,7 @@ pub fn inspect_formula(doc: &Document, this: ObjectId, text: &str) -> Trace {
                 total: std::time::Duration::ZERO,
                 own: std::time::Duration::ZERO,
                 children: Vec::new(),
+                branch: cf::Branch::Taken,
             });
             t
         }
@@ -270,6 +272,7 @@ mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::config_component::Datum;
+    use crate::config_formula::Branch;
     use crate::config_model::AssemblyKind;
 
     fn model() -> (Document, ObjectId) {
@@ -293,6 +296,7 @@ mod tests {
             ("Zero", "=1 - 1"),
             ("Bad", "=10 / $Zero"),
             ("Sum", "=($Good + 1) + $Bad"),
+            ("Pick", "=$Zero = 0 ? $Good : $Bad"),
         ] {
             let (_, c) = cc::add_parameter(&doc, m, n, "Integer", "", f).unwrap();
             apply_raw(&mut doc, vec![c]);
@@ -302,7 +306,7 @@ mod tests {
         let root = cm::mechatronic_root_of(&doc, p).unwrap();
         let (i, cs) = cc::instantiate(&doc, root, "L.M", "A", None).unwrap();
         apply_raw(&mut doc, cs);
-        let t = inspect(&doc, i, "Sum");
+        let t = inspect(&doc, i, "Sum", true);
         assert_eq!(t.nodes[0].expr, "$Sum");
         assert!(t.nodes[0].result.is_err());
         let path = t.error_path();
@@ -336,7 +340,30 @@ mod tests {
         // Times add up: a node's calculation time is at most its execution time.
         assert!(t.nodes.iter().all(|n| n.own <= n.total));
         // A formula that succeeds has no error path.
-        assert!(inspect(&doc, i, "Good").error_path().is_empty());
+        assert!(inspect(&doc, i, "Good", true).error_path().is_empty());
+        // ECA-028: what a condition leaves out is evaluated too, marked and without a
+        // bearing on the result; or it stands there unevaluated.
+        for others in [true, false] {
+            let t = inspect(&doc, i, "Pick", others);
+            assert_eq!(t.nodes[0].result, Ok(Datum::Int(6)));
+            assert!(t.error_path().is_empty(), "$Bad is not part of the result");
+            let n = t.nodes.iter().find(|n| n.expr == "$Bad").unwrap();
+            assert_eq!(n.branch == Branch::Other, others);
+            assert_eq!(n.branch == Branch::Skipped, !others);
+            assert_eq!(n.result.is_err(), others);
+        }
+        // Profiling keeps what takes longer than allowed, with its name.
+        use crate::config_formula as cf;
+        cf::set_profiling(Some(std::time::Duration::ZERO));
+        cf::take_profile();
+        cc::value(&doc, i, "Good").unwrap();
+        cf::set_profiling(None);
+        cc::value(&doc, i, "Zero").unwrap();
+        let slow = cf::take_profile();
+        assert!(
+            !slow.is_empty() && slow.iter().all(|(n, _)| n.contains("Good")),
+            "{slow:?}"
+        );
         let bad = inspect_formula(&doc, i, "=1 +");
         assert_eq!(bad.error_path(), [0]);
     }

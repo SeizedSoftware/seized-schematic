@@ -21,7 +21,7 @@ use crate::state::AppState;
 const LOG_COMPONENT: &str = "SchematicGenerator";
 
 /// The sort parameter's name (ECC-012), a user setting.
-pub const SORT_SETTING: &str = "user.configurator.sort_parameter";
+pub const SORT_VAR: &str = "config_model.sort_parameter";
 
 /// What a generation made: the project file and the messages of what could not be placed.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,12 +124,11 @@ impl AppState {
         Ok(beside)
     }
 
-    /// The parameter names a schematic reads, as the preferences give them (ADR-0192).
+    /// The parameter names a schematic reads, as the model variables give them (ADR-0192).
     pub fn schematic_names(&self) -> cd::Names {
         use seized_core::identifier::Block;
         let s = |k: &str| {
-            self.settings
-                .text(&format!("user.configurator.{k}"))
+            self.model_var(&format!("config_model.{k}"))
                 .trim()
                 .to_string()
         };
@@ -174,13 +173,32 @@ impl AppState {
             .filter(|o| cm::kind(o) == Some(cm::AssemblyKind::Project))
             .ok_or("Choose a configurator project")?;
         let root = cm::mechatronic_root_of(doc, project).ok_or("The project has no root")?;
-        let sort = match self.settings.text(SORT_SETTING) {
+        let sort = match self.model_var(SORT_VAR) {
             s if s.trim().is_empty() => cd::SORT_ORDER.to_string(),
             s => s.trim().to_string(),
         };
         // ECA-038: what a null value generates.
-        let null = self.settings.text("user.configurator.null_replacement");
+        let null = self.model_var("config_model.null_replacement");
         Ok(cd::plan(doc, root, &sort, &null))
+    }
+
+    /// [`Self::schematic_plan`] for a generation: with the preferences asking for it, what it
+    /// is made from is in the log (ECA-032).
+    fn explained_plan(&mut self, project: ObjectId) -> Result<Plan, String> {
+        if self.explains_structure("schematic")
+            && let Some(doc) = self.config_doc()
+            && let Some(root) = cm::mechatronic_root_of(doc, project)
+        {
+            for line in cd::plugs_and_sockets(doc, root) {
+                self.log_config(
+                    "seized.configurator.StructureGenerator",
+                    seized_core::config_log::Severity::Other,
+                    &line,
+                    None,
+                );
+            }
+        }
+        self.schematic_plan(project)
     }
 
     /// Generate (ADR-0175): configurator project `project`'s schematic as a new project
@@ -202,12 +220,11 @@ impl AppState {
         name: &str,
         only: Option<&[ObjectId]>,
     ) -> Result<Generated, String> {
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let mut messages = plan.messages.clone();
         let names = self.schematic_names();
         let variant_parameter = self
-            .settings
-            .text("user.configurator.variant_parameter")
+            .model_var("config_model.variant_parameter")
             .trim()
             .to_string();
         let cdoc = self.config_doc().ok_or("Choose a model file")?.clone();
@@ -216,8 +233,7 @@ impl AppState {
         let name = match (name.trim(), plan.diagram) {
             ("", Some(d)) => {
                 let p = self
-                    .settings
-                    .text("user.configurator.instance_name_parameter")
+                    .model_var("config_model.instance_name_parameter")
                     .trim()
                     .to_string();
                 named = cc_value_text(&cdoc, &plan.structure, d, &p).unwrap_or_default();
@@ -231,9 +247,7 @@ impl AppState {
         // ECA-051: names too long for a file are reported at the chosen severity; at Error
         // nothing is generated.
         let level = seized_core::config_maintenance::NameCheck::of(
-            &self
-                .settings
-                .text(crate::config_workbench_ui::NAME_CHECK_SETTING),
+            &self.model_var(crate::config_workbench_ui::NAME_CHECK_VAR),
         );
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let (errors, warnings): (Vec<_>, Vec<_>) =
@@ -290,8 +304,7 @@ impl AppState {
             .to_string();
         let plan = self.schematic_plan(project)?;
         let p = self
-            .settings
-            .text("user.configurator.instance_name_parameter")
+            .model_var("config_model.instance_name_parameter")
             .trim()
             .to_string();
         let name = plan
@@ -325,7 +338,7 @@ impl AppState {
         project: ObjectId,
     ) -> Result<Vec<String>, String> {
         self.log_config_action("Generate structure: schematic");
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let mut lines = Vec::new();
         let mut stack: Vec<(ObjectId, usize)> =
@@ -401,7 +414,7 @@ impl AppState {
         reuse: Reuse,
     ) -> Result<Generated, String> {
         let (dir, name) = self.schematic_target(project)?;
-        let plan = self.schematic_plan(project)?;
+        let plan = self.explained_plan(project)?;
         let only = components.map(|c| Self::pages_of(&plan, c));
         if let Some(o) = &only
             && o.is_empty()
@@ -442,8 +455,7 @@ impl AppState {
             let mut messages = plan.messages.clone();
             let names = self.schematic_names();
             let variant = self
-                .settings
-                .text("user.configurator.variant_parameter")
+                .model_var("config_model.variant_parameter")
                 .trim()
                 .to_string();
             let cdoc = self.config_doc().ok_or("Choose a model file")?.clone();
@@ -501,10 +513,10 @@ impl AppState {
         let Some(d) = plan.diagram else {
             return Vec::new();
         };
-        let key = |k: &str| self.settings.text(k).trim().to_string();
+        let key = |k: &str| self.model_var(k).trim().to_string();
         let (pp, ap) = (
-            key("user.configurator.script_parameter"),
-            key("user.configurator.script_arguments_parameter"),
+            key("config_model.script_parameter"),
+            key("config_model.script_arguments_parameter"),
         );
         let Some(path) =
             cc_value_text(cdoc, &plan.structure, d, &pp).filter(|p| !p.trim().is_empty())
@@ -1370,13 +1382,11 @@ pub(crate) mod tests {
         // reported at Warning.
         s.rename_config_object(mach, &format!("M{}", "x".repeat(259)))
             .unwrap();
-        let check = crate::config_workbench_ui::NAME_CHECK_SETTING;
-        s.settings.set(check, Value::Text("error".into())).unwrap();
+        let check = crate::config_workbench_ui::NAME_CHECK_VAR;
+        s.set_model_variable(check, "Error").unwrap();
         let e = s.generate_schematic(p, &out, "Gen3").unwrap_err();
         assert!(e.contains("characters"), "{e}");
-        s.settings
-            .set(check, Value::Text("warning".into()))
-            .unwrap();
+        s.set_model_variable(check, "Warning").unwrap();
         // Nothing was created by the refused run: the same target generates now.
         let g = s.generate_schematic(p, &out, "Gen3").unwrap();
         assert!(
@@ -1590,14 +1600,10 @@ pub(crate) mod tests {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();
-        s.settings
-            .set(
-                "user.configurator.null_replacement",
-                Value::Text("n/a".into()),
-            )
-            .unwrap();
         s.open_configurator().unwrap();
         s.switch_model(&tmp.path().join("m.sscm"), false).unwrap();
+        s.set_model_variable("config_model.null_replacement", "n/a")
+            .unwrap();
         let l = s
             .new_config_assembly(
                 AssemblyKind::Library,
@@ -1833,10 +1839,11 @@ pub(crate) mod tests {
                 root.display().to_string(),
             ),
             ("user.macros_dir", "Macros".to_string()),
-            ("user.configurator.macro_folder", "Configurator".to_string()),
         ] {
             s.settings.set(k, Value::Text(v)).unwrap();
         }
+        s.set_model_variable("config_model.macro_folder", "Configurator")
+            .unwrap();
         let folder = s.config_macro_folder().unwrap().unwrap();
         assert_eq!(folder, root.join("Macros").join("Configurator"));
         std::fs::create_dir_all(folder.join("Page")).unwrap();
@@ -1846,11 +1853,7 @@ pub(crate) mod tests {
             folder.join("Page").join("Motors.sschpm")
         );
         // An absolute macro folder overrides the root; a path variable resolves.
-        s.settings
-            .set(
-                "user.configurator.macro_folder",
-                Value::Text("$(DOCUMENTS)/M".into()),
-            )
+        s.set_model_variable("config_model.macro_folder", "$(DOCUMENTS)/M")
             .unwrap();
         let f = s.config_macro_folder().unwrap().unwrap();
         assert!(!f.display().to_string().contains("$("), "{}", f.display());
@@ -1869,18 +1872,10 @@ pub(crate) mod tests {
             vec![cd::set_resource(page, &page_macro.display().to_string())],
         )
         .unwrap();
-        s.settings
-            .set(
-                "user.configurator.edit_macros_externally",
-                Value::Bool(true),
-            )
+        s.set_model_variable("config_model.edit_macros_externally", "true")
             .unwrap();
         assert!(s.edit_config_macro(page).is_err());
-        s.settings
-            .set(
-                "user.configurator.edit_macros_externally",
-                Value::Bool(false),
-            )
+        s.set_model_variable("config_model.edit_macros_externally", "false")
             .unwrap();
         let dir = s.edit_config_macro(page).unwrap();
         assert!(dir.exists());

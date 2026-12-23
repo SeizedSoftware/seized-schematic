@@ -3065,6 +3065,12 @@ impl PropertyRegistry {
                     ValueType::Text,
                 ),
                 (cc::INSTALLED_CLASS, cc::OF_KEY, "Class", ValueType::Text),
+                (
+                    cc::INSTALLED_CLASS,
+                    cc::INSTALLED_ORDER_KEY,
+                    "Position in the component",
+                    ValueType::Int,
+                ),
                 (cc::INSTANCE_CLASS, cc::OF_KEY, "Class", ValueType::Text),
                 (
                     cc::INSTANCE_CLASS,
@@ -3421,48 +3427,21 @@ impl PropertyRegistry {
                 "Selection formula",
                 ValueType::Text,
             ),
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_extension::CLASS_LIMIT_KEY,
-                "Selection class limit",
-                ValueType::Int,
-            ),
-            // T11.59: activation logic and the obsolete office version (ECA-048, ECA-035).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_model_vars::POSITIVE_LOGIC_KEY,
-                "Activation formulas enable",
-                ValueType::Bool,
-            ),
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_model_vars::OFFICE_VERSION_KEY,
-                "Default office version",
-                ValueType::Text,
-            ),
-            // T11.57: where the model's support requests go (ECA-050).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::support::SUPPORT_ADDRESS_KEY,
-                "Support address",
-                ValueType::Text,
-            ),
-            // T11.55: the parameter the job server fills from a request's JSON (ECA-034).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_job::JSON_PARAMETER_KEY,
-                "Job parameter from JSON",
-                ValueType::Text,
-            ),
-            // T11.39: the 3D layout's angle unit (ECA-047).
-            (
-                crate::config_model::MODEL_CLASS,
-                crate::config_layout3d::ANGLE_UNIT_KEY,
-                "3D layout angle unit",
-                ValueType::Text,
-            ),
         ] {
             self.define(c, PropertyDef::new(key, label, t));
+        }
+        // The model variables (ADR-0182, ADR-0292).
+        for v in crate::config_model_vars::VARIABLES {
+            use crate::config_model_vars::Kind;
+            let t = match v.kind {
+                Kind::Bool => ValueType::Bool,
+                Kind::Int { .. } => ValueType::Int,
+                Kind::Text | Kind::Choice(_) => ValueType::Text,
+            };
+            self.define(
+                crate::config_model::MODEL_CLASS,
+                PropertyDef::new(v.key, v.label, t),
+            );
         }
         // T11.7: a class's form UI document (ADR-0177).
         self.define(

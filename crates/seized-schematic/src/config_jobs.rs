@@ -222,7 +222,9 @@ impl AppState {
         let base_name = eval_text(&job.name).unwrap_or_else(|_| job.name.clone());
         let name = format!("{base_name}{}", identity.suffix);
         // Data is collected in a staging folder and filed once the outcome is known.
-        let staging = std::env::temp_dir().join(format!("seized-job-{id}-{}", std::process::id()));
+        let staging = self
+            .config_temp_dir()
+            .join(format!("seized-job-{id}-{}", std::process::id()));
         let additional = staging.join(RESULTS_DIR);
         std::fs::create_dir_all(&additional).map_err(|e| e.to_string())?;
         // A definition without a trigger of its own is filed into the server's folders.

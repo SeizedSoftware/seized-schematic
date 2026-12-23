@@ -13,8 +13,7 @@ impl AppState {
     /// The parameter names the IO generator reads (ADR-0185).
     pub fn io_names(&self) -> io::Names {
         let s = |k: &str| {
-            self.settings
-                .text(&format!("user.configurator.io_{k}"))
+            self.model_var(&format!("config_model.io_{k}"))
                 .trim()
                 .to_string()
         };
@@ -23,7 +22,9 @@ impl AppState {
             bus_type: s("bus_type_parameter"),
             range: s("range_parameter"),
             location: s("location_parameter"),
-            start_byte: u32::try_from(self.settings.int("user.configurator.io_start_byte"))
+            start_byte: self
+                .model_var("config_model.io_start_byte")
+                .parse()
                 .unwrap_or(0),
         }
     }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A project with one feeder. Its Inspect placeholder stays empty, so Discard is inactive. -->
+<imx version="1.0">
+  <mapping>
+    <moTypeClass alias="Feeder" realName="T_Mechatronic.Stations.Feeder"/>
+  </mapping>
+  <project name="Feeder" delete="true">
+    <libraries>
+      <add type="String" value="T_Mechatronic"/>
+    </libraries>
+    <mo name="Feeder" typeClass="Feeder"/>
+  </project>
+</imx>

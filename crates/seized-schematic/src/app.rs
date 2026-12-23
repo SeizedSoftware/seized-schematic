@@ -2525,6 +2525,7 @@ impl eframe::App for SeizedSchematicApp {
         self.state.poll_local_web();
         self.state.poll_mcp();
         self.state.poll_remote();
+        self.state.log_profile();
         if self.state.mcp_running.is_some() {
             ctx.request_repaint();
         } else if self.state.local_web.is_some()
@@ -2671,7 +2672,10 @@ impl eframe::App for SeizedSchematicApp {
                 crate::harness_window3d_ui::show(&mut self.state, ui);
                 return;
             }
-            if !self.state.has_project() {
+            // The configurator works on its model, with or without a project.
+            let configures = self.state.config_workbench.is_some()
+                && crate::dock::has_config_tab(&self.state.dock);
+            if !self.state.has_project() && !configures {
                 self.start_screen(ui);
                 return;
             }
@@ -2949,6 +2953,7 @@ mod ui_tests {
         }
     }
 
+    mod configurator;
     mod export3d;
     mod harness_library;
     mod harness_window3d;

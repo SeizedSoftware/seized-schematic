@@ -134,8 +134,14 @@ impl AppState {
                 ctx.set(p.name, ca::argument_text(doc, a));
             }
         }
-        reg.execute_via(Channel::Script, self, command, &mut ctx)
-            .map_err(|e| e.to_string())
+        self.log_profile();
+        let start = std::time::Instant::now();
+        let r = reg
+            .execute_via(Channel::Script, self, command, &mut ctx)
+            .map_err(|e| e.to_string());
+        seized_core::config_formula::profile(start.elapsed(), || command.to_string());
+        self.log_profile();
+        r
     }
 
     /// Formula `text` evaluated on component `this` in the workbench, where it may call

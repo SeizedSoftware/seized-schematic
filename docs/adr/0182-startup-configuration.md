@@ -121,3 +121,24 @@ there is no virtual machine whose memory a launcher sizes.
   them laid out by the pattern; a file larger than its limit is moved to `.1`.
 * **Shortcut conflicts.** A key may be kept by two commands of one context ("Keep both"); the Conflicts list shows
   it, and such a key runs neither command until one gives it up, so a conflict never runs the wrong command.
+
+## Amendment (T14.27): the rest of the configurator's preferences
+
+**Spec:** ECA-020, ECA-022 to ECA-024, ECA-026, ECA-028, ECA-029, ECA-032, ECU-088.
+
+* **What a condition leaves out is evaluated apart.** The inspector evaluates the other branch of a conditional as
+  well and shows it grey. Its errors never reach the result or the error path, its time is not counted, it opens no
+  further branches of its own, and it stops after 2,000 nodes: otherwise nested conditions would multiply. With the
+  preference off, the branch reads "Not evaluated".
+* **Profiling is off the formula's path.** The evaluator keeps names and times per thread; the program writes them to
+  the message log between frames and around commands. A formula's time includes what it calls.
+* **Three log sinks, one writer.** The log file, the rolling file and the console each have their own layout pattern;
+  an empty path or an unticked box switches a sink off. The rolling file's period follows from its name pattern: a new
+  name is a new file, so there is no separate period setting to contradict it.
+* **The structure is explained from the result.** The debug output lists plugs and sockets and compares what each plug
+  asked for with where the component went, so the generator itself carries no debug code. Two components that name each
+  other used to vanish from a text structure; now the first gets its parent and the second is reported.
+* **A project switch closes only clean editors.** An editor with unsaved changes stays open in both cases, closing
+  on a switch and the limit on open editors, because neither is a reason to ask or to lose work.
+* **An import reads the file first.** The names come from the file, ticked or not as the preference says; importing
+  without looking takes everything, as before.

@@ -7,7 +7,13 @@
 //! folder a wrongly started client changed is repaired. A resource archive backs up one
 //! discipline's resource folder; it comes back with its full path, below a chosen folder, or
 //! flat.
+//!
+//! An archive can also hold only what changed since another one (ECA-066): since the full one,
+//! which makes a differential backup, or since the one before, an incremental backup. It names
+//! the archive it builds on and every file the folder had, so restoring the archives in order
+//! gives the folder exactly, or is refused.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use crate::list_file::{unzip, zip};
@@ -61,6 +67,17 @@ pub struct Manifest {
     /// The folder it was made from, absolute.
     pub source: PathBuf,
     pub version: String,
+    /// The archive this one holds the changes since, by [`digest`]; none in a full archive.
+    pub since: Option<String>,
+}
+
+/// The SHA-256 of `bytes` in hexadecimal digits.
+fn digest(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// The files below `dir`, by their path relative to it with `/` separators, in name order.
@@ -89,36 +106,133 @@ fn files_below(dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(out)
 }
 
-/// The archive of folder `dir` of kind `kind`, written by program version `version`.
-pub fn backup(dir: &Path, kind: Kind, version: &str) -> Result<Vec<u8>, String> {
+/// The archive of folder `dir` of kind `kind`, written by program version `version`; with
+/// `since`, an archive of the same folder, of the files that changed after that one only.
+pub fn backup(
+    dir: &Path,
+    kind: Kind,
+    version: &str,
+    since: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
     if !dir.is_dir() {
         return Err(format!("{}: no folder", dir.display()));
     }
     let source = std::path::absolute(dir).map_err(|e| e.to_string())?;
-    let mut files = vec![(
-        MANIFEST.to_string(),
-        format!(
-            "Seized Schematic archive\nkind {}\nsource {}\nversion {version}\n",
-            kind.key(),
-            source.display()
-        )
-        .into_bytes(),
-    )];
+    let mut manifest = format!(
+        "Seized Schematic archive\nkind {}\nsource {}\nversion {version}\n",
+        kind.key(),
+        source.display()
+    );
+    let mut before = BTreeMap::new();
+    if let Some(bytes) = since {
+        let entries = unzip(bytes)?;
+        let m = self::manifest(&entries)?;
+        if m.kind != kind || m.source != source {
+            return Err(format!(
+                "The earlier archive is a {} archive of {}",
+                m.kind.key(),
+                m.source.display()
+            ));
+        }
+        before = held(&entries, &m)?;
+        manifest.push_str(&format!("since {}\n", digest(bytes)));
+    }
+    let mut files = Vec::new();
     for (rel, p) in files_below(dir)? {
         let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        if since.is_some() {
+            if rel.contains('\n') {
+                return Err(format!("{}: a line break in the name", p.display()));
+            }
+            let d = digest(&bytes);
+            manifest.push_str(&format!("file {d} {rel}\n"));
+            if before.get(&rel) == Some(&d) {
+                continue;
+            }
+        }
         files.push((rel, bytes));
     }
+    files.insert(0, (MANIFEST.to_string(), manifest.into_bytes()));
     let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
     Ok(zip(&refs))
 }
 
-/// The manifest of archive entries `entries`.
-fn manifest(entries: &[(String, Vec<u8>)]) -> Result<Manifest, String> {
-    let text = entries
+/// The files the folder had when the archive with `entries` and manifest `m` was made, by name
+/// with their [`digest`]: a full archive holds them all, a later one lists them.
+fn held(entries: &[(String, Vec<u8>)], m: &Manifest) -> Result<BTreeMap<String, String>, String> {
+    if m.since.is_none() {
+        return Ok(entries
+            .iter()
+            .filter(|(n, _)| n != MANIFEST)
+            .map(|(n, b)| (n.clone(), digest(b)))
+            .collect());
+    }
+    manifest_text(entries)?
+        .lines()
+        .filter_map(|l| l.strip_prefix("file "))
+        .map(|l| {
+            l.split_once(' ')
+                .map(|(d, n)| (n.to_string(), d.to_string()))
+                .ok_or_else(|| "The archive's list of files is damaged".to_string())
+        })
+        .collect()
+}
+
+/// An archive's kind, source and files.
+type Contents = (Manifest, Vec<(String, Vec<u8>)>);
+
+/// What the folder held when the last of `archives` was made. They are a full archive and those
+/// made since, in order; each has to build on one of those before it.
+fn contents(archives: &[Vec<u8>]) -> Result<Contents, String> {
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut last = None;
+    let mut known: Vec<String> = Vec::new();
+    for (k, bytes) in archives.iter().enumerate() {
+        let entries = unzip(bytes)?;
+        let m = manifest(&entries)?;
+        match &m.since {
+            None if k > 0 => return Err(format!("Archive {} is a full one", k + 1)),
+            Some(_) if k == 0 => {
+                return Err(
+                    "The first archive holds only changes: name the full one before it".into(),
+                );
+            }
+            Some(d) if !known.contains(d) => {
+                return Err(format!(
+                    "Archive {} builds on one that is missing before it",
+                    k + 1
+                ));
+            }
+            _ => {}
+        }
+        let list = held(&entries, &m)?;
+        files.extend(entries.into_iter().filter(|(n, _)| n != MANIFEST));
+        files.retain(|n, _| list.contains_key(n));
+        if let Some((n, _)) = list
+            .iter()
+            .find(|(n, d)| files.get(*n).is_none_or(|b| digest(b) != **d))
+        {
+            return Err(format!("{n}: missing in the archives or damaged"));
+        }
+        known.push(digest(bytes));
+        last = Some(m);
+    }
+    let m = last.ok_or("No archive")?;
+    Ok((m, files.into_iter().collect()))
+}
+
+/// The text of an archive's manifest.
+fn manifest_text(entries: &[(String, Vec<u8>)]) -> Result<String, String> {
+    entries
         .iter()
         .find(|(n, _)| n == MANIFEST)
         .map(|(_, b)| String::from_utf8_lossy(b).into_owned())
-        .ok_or("This is no Seized Schematic archive")?;
+        .ok_or_else(|| "This is no Seized Schematic archive".into())
+}
+
+/// The manifest of archive entries `entries`.
+fn manifest(entries: &[(String, Vec<u8>)]) -> Result<Manifest, String> {
+    let text = manifest_text(entries)?;
     let field = |k: &str| {
         text.lines()
             .find_map(|l| l.strip_prefix(&format!("{k} ")))
@@ -133,6 +247,7 @@ fn manifest(entries: &[(String, Vec<u8>)]) -> Result<Manifest, String> {
         kind,
         source: PathBuf::from(field("source").ok_or("The archive names no source")?),
         version: field("version").unwrap_or_default(),
+        since: field("since"),
     })
 }
 
@@ -175,19 +290,18 @@ fn write_all(files: &[(PathBuf, &Vec<u8>)]) -> Result<(), String> {
     Ok(())
 }
 
-/// Restores archive `bytes` (ECA-067): with `Paths::Full` into the folder it was made from,
+/// Restores `archives`, a full one and those made since in order (ECA-066, ECA-067): with `Paths::Full` into the folder it was made from,
 /// else into `dir` (made when missing) with its tree or flat; with `replace`, what the target
 /// held before is removed first, so it holds exactly the archive (the repair of ECA-053). The
-/// archive must be of kind `kind`. The number of files written.
+/// archives must be of kind `kind`. The number of files written.
 pub fn restore(
-    bytes: &[u8],
+    archives: &[Vec<u8>],
     kind: Kind,
     dir: &Path,
     paths: Paths,
     replace: bool,
 ) -> Result<usize, String> {
-    let entries = unzip(bytes)?;
-    let m = manifest(&entries)?;
+    let (m, entries) = contents(archives)?;
     if m.kind != kind {
         return Err(format!(
             "This is a {} archive, not a {} archive",
@@ -201,7 +315,7 @@ pub fn restore(
     };
     // Every name is checked before anything is touched.
     let mut files: Vec<(PathBuf, &Vec<u8>)> = Vec::new();
-    for (n, b) in entries.iter().filter(|(n, _)| n != MANIFEST) {
+    for (n, b) in &entries {
         let p = target(&dir, n)?;
         let p = match paths {
             Paths::None => dir.join(p.file_name().ok_or_else(|| format!("{n}: no file name"))?),
@@ -257,11 +371,17 @@ mod tests {
         std::fs::write(config.join("user/ada.toml"), "a = 1\n").unwrap();
         std::fs::write(config.join("user/bob.toml"), "b = 2\n").unwrap();
         std::fs::write(config.join("company/basic.toml"), "c = 3\n").unwrap();
-        let archive = backup(&config, Kind::Configuration, "1.0").unwrap();
+        let archive = backup(&config, Kind::Configuration, "1.0", None).unwrap();
         let m = read_manifest(&archive).unwrap();
         assert_eq!((m.kind, m.version.as_str()), (Kind::Configuration, "1.0"));
         let restore = |dir: &Path, replace| {
-            super::restore(&archive, Kind::Configuration, dir, Paths::Relative, replace)
+            super::restore(
+                std::slice::from_ref(&archive),
+                Kind::Configuration,
+                dir,
+                Paths::Relative,
+                replace,
+            )
         };
         // ECA-070 AC: after a reinstall, every user's settings are back.
         let fresh = tmp.path().join("new");
@@ -288,23 +408,42 @@ mod tests {
         // Not an archive of ours, the wrong kind, and names leaving the folder, are refused
         // untouched.
         let none = super::restore(
-            &zip(&[("x.toml", b"x".to_vec())]),
+            &[zip(&[("x.toml", b"x".to_vec())])],
             Kind::Configuration,
             &fresh,
             Paths::Relative,
             true,
         );
         assert!(none.is_err());
-        assert!(super::restore(&archive, Kind::Resources, &fresh, Paths::Relative, true).is_err());
+        assert!(
+            super::restore(
+                std::slice::from_ref(&archive),
+                Kind::Resources,
+                &fresh,
+                Paths::Relative,
+                true
+            )
+            .is_err()
+        );
         let manifest = format!("kind configuration\nsource {}\n", fresh.display());
         let evil = zip(&[
             (MANIFEST, manifest.into_bytes()),
             ("../escape.txt", b"x".to_vec()),
         ]);
-        assert!(super::restore(&evil, Kind::Configuration, &fresh, Paths::Relative, true).is_err());
+        assert!(
+            super::restore(&[evil], Kind::Configuration, &fresh, Paths::Relative, true).is_err()
+        );
         assert!(fresh.join("user/ada.toml").exists(), "nothing removed");
         assert!(!tmp.path().join("escape.txt").exists());
-        assert!(backup(&tmp.path().join("nowhere"), Kind::Configuration, "1.0").is_err());
+        assert!(
+            backup(
+                &tmp.path().join("nowhere"),
+                Kind::Configuration,
+                "1.0",
+                None
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -321,13 +460,13 @@ mod tests {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, t).unwrap();
         }
-        let archive = backup(&res, Kind::Resources, "1.0").unwrap();
+        let archive = backup(&res, Kind::Resources, "1.0", None).unwrap();
         // Full path: the original folder, cleared first (the demo model's files gone).
         std::fs::write(res.join("demo.sschpm"), "demo").unwrap();
         std::fs::remove_file(res.join("Page/Motors.sschpm")).unwrap();
         assert_eq!(
             restore(
-                &archive,
+                std::slice::from_ref(&archive),
                 Kind::Resources,
                 Path::new("ignored"),
                 Paths::Full,
@@ -342,13 +481,94 @@ mod tests {
         assert!(!res.join("demo.sschpm").exists());
         // Relative: the same tree below another folder.
         let other = tmp.path().join("other");
-        restore(&archive, Kind::Resources, &other, Paths::Relative, false).unwrap();
+        restore(
+            std::slice::from_ref(&archive),
+            Kind::Resources,
+            &other,
+            Paths::Relative,
+            false,
+        )
+        .unwrap();
         assert!(other.join("Window/Valve.sschwm").exists() && other.join("readme.txt").exists());
         // No paths: every file directly in the folder.
         let flat = tmp.path().join("flat");
-        restore(&archive, Kind::Resources, &flat, Paths::None, false).unwrap();
+        restore(&[archive], Kind::Resources, &flat, Paths::None, false).unwrap();
         assert!(flat.join("Motors.sschpm").exists() && flat.join("Valve.sschwm").exists());
         assert_eq!(Paths::of("relative"), Ok(Paths::Relative));
         assert!(Paths::of("deep").is_err());
+    }
+
+    #[test]
+    fn differential_and_incremental_backups_restore_the_folder_of_their_day() {
+        // ECA-066: a differential backup needs the full one and itself, an incremental one
+        // every one before it.
+        let tmp = tempfile::tempdir().unwrap();
+        let res = tmp.path().join("res");
+        std::fs::create_dir_all(res.join("a")).unwrap();
+        let write = |n: &str, t: &str| std::fs::write(res.join(n), t).unwrap();
+        write("a/one", "1");
+        write("two", "2");
+        write("three", "3");
+        let make = |since: Option<&Vec<u8>>| {
+            backup(&res, Kind::Resources, "1.0", since.map(Vec::as_slice)).unwrap()
+        };
+        let full = make(None);
+        write("two", "2b");
+        write("four", "4");
+        let monday = make(Some(&full));
+        std::fs::remove_file(res.join("three")).unwrap();
+        write("a/one", "1b");
+        let incremental = make(Some(&monday));
+        let differential = make(Some(&full));
+        let names = |b: &[u8]| -> Vec<String> {
+            unzip(b)
+                .unwrap()
+                .into_iter()
+                .map(|(n, _)| n)
+                .filter(|n| n != MANIFEST)
+                .collect()
+        };
+        assert_eq!(names(&monday), ["four", "two"]);
+        assert_eq!(names(&incremental), ["a/one"]);
+        assert_eq!(names(&differential), ["a/one", "four", "two"]);
+        let into = tmp.path().join("into");
+        let restored = |chain: &[&Vec<u8>]| {
+            let chain: Vec<Vec<u8>> = chain.iter().map(|b| b.to_vec()).collect();
+            restore(&chain, Kind::Resources, &into, Paths::Relative, true)?;
+            Ok::<_, String>(
+                files_below(&into)?
+                    .into_iter()
+                    .map(|(n, p)| (n, std::fs::read_to_string(p).unwrap()))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+        };
+        let day = |files: &[(&str, &str)]| -> Result<BTreeMap<String, String>, String> {
+            Ok(files
+                .iter()
+                .map(|(n, t)| (n.to_string(), t.to_string()))
+                .collect())
+        };
+        let tuesday = day(&[("a/one", "1b"), ("four", "4"), ("two", "2b")]);
+        assert_eq!(
+            restored(&[&full, &monday]),
+            day(&[("a/one", "1"), ("four", "4"), ("three", "3"), ("two", "2b")])
+        );
+        assert_eq!(restored(&[&full, &monday, &incremental]), tuesday);
+        assert_eq!(restored(&[&full, &differential]), tuesday);
+        // Named with a gap, in the wrong order or without the full one, nothing is touched.
+        for wrong in [
+            &[&full, &incremental][..],
+            &[&full, &incremental, &monday],
+            &[&monday, &incremental],
+            &[&full, &full],
+            &[],
+        ] {
+            assert!(restored(wrong).is_err());
+        }
+        assert_eq!(files_below(&into).unwrap().len(), 3);
+        // An archive of another folder is nothing to build on.
+        let other = tmp.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(backup(&other, Kind::Resources, "1.0", Some(&full)).is_err());
     }
 }
