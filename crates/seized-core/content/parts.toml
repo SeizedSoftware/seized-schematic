@@ -287,8 +287,8 @@ functions = [["one_way_flow_control_valve_2_connection_points", ""]]
 
 [[part]]
 number = "SAMPLE.HQ.40UM"
-description = "Compressed-air filter 40 µm, G1/4"
-group = "fluid_power/filters_fluid/compressed_air_filters"
+description = "Line filter 40 µm, G1/4"
+group = "fluid_power/filters_fluid/line_filters"
 size = [40, 160, 40]
 functions = [["filter_2_connection_points", ""]]
 
@@ -298,3 +298,25 @@ description = "Fixed displacement pump 8 cm³"
 group = "fluid_power/pumps_fluid/fixed_displacement_pumps"
 size = [90, 90, 120]
 functions = [["pump_2_connection_points", ""]]
+
+[[part]]
+number = "SAMPLE.QN.G14"
+description = "Pressure relief valve G1/4, 10 to 250 bar"
+group = "fluid_power/valves_fluid/pressure_valves"
+size = [40, 100, 50]
+functions = [["pressure_valve_2_connection_points", ""]]
+
+[[part]]
+number = "SAMPLE.RM.G14"
+description = "Non-return valve G1/4"
+group = "fluid_power/valves_fluid/non_return_valves"
+size = [25, 60, 25]
+functions = [["non_return_valve_2_connection_points", ""]]
+
+# The part template of the DIN 20066 hose scheme (FLU-048): a configured hose line's type code
+# becomes a part made from it.
+[[part]]
+number = "Fluid-Hose-1"
+description = "Hose line, template for configured hose lines"
+group = "fluid_power/connections_fluid/tubes_fluid"
+functions = [["hose_line_definition", ""]]

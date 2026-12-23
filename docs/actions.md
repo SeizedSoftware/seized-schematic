@@ -1889,7 +1889,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Configure hose lines: Configure the selected hose lines, or all, after DIN 20066: identification and type code
 
-Channels: menus, command line, scripts.
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `data.connection_tables`
 
@@ -2881,6 +2881,10 @@ Overwrite bundle connection points: Replace the designations of the bundle conne
 
 Channels: menus, command line, scripts, ribbon customization.
 
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `With` | What replaces the designations; empty: the colours, or the numbers when no connection has a colour | yes |  | , Colours, Numbers |
+
 ## `edit.paste`
 
 Paste: Insert the copied elements at the cursor, or the copied pages
@@ -3581,6 +3585,16 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: F3.
 Interrupt connection: Cut the autoconnect line clicked with an invisible break point
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.bundle_connection_point`
+
+Bundle connection point…: Place bundle connection points, which gather connections into a thick bundle line and split it again; Ctrl and moving the mouse turns them
+
+Channels: menus, command line, scripts, ribbon customization.
+
+| Parameter | Description | Optional | Default | Values |
+|---|---|---|---|---|
+| `Symbol` | 11 straight, 12 angle, 13 T-node, 14 double junction, 15 distributor T-node | yes | 12 | 11, 12, 13, 14, 15 |
 
 ## `insert.cable`
 

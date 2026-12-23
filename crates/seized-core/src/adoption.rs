@@ -2,6 +2,7 @@
 //! is the DT of the component next to it in its search direction shows none; after page
 //! edits, the components that adopted take their new source's DT.
 
+use crate::boxes::Inheritance;
 use crate::command::Change;
 use crate::device_tag::blocks_of;
 use crate::format::Choice;
@@ -148,8 +149,11 @@ fn at(o: &Object) -> Option<seized_geom::Point> {
 /// The component `f` adopts its DT from (DEV-033, DEV-034, EDT-021): the nearest component
 /// with a DT in its search direction whose insertion point lines up with its own, among
 /// those in the same device box as it (outside boxes, any); inside a device box with none
-/// such, the box.
-pub fn source<'a>(doc: &'a Document, f: &Object) -> Option<&'a Object> {
+/// such, the box. None for a kind `inh` keeps from adopting.
+pub fn source<'a>(doc: &'a Document, f: &Object, inh: &Inheritance) -> Option<&'a Object> {
+    if !inh.adopts(f) {
+        return None;
+    }
     let own_box = crate::boxes::device_box(doc, f);
     let along = way_of(doc, f).and_then(|way| {
         let p = at(f)?;
@@ -169,8 +173,8 @@ pub fn source<'a>(doc: &'a Document, f: &Object) -> Option<&'a Object> {
 }
 
 /// Whether component `f` adopts its DT: its full DT is its source's, so it shows none.
-pub fn adopts(doc: &Document, f: &Object) -> bool {
-    source(doc, f).is_some_and(|s| blocks_of(s) == blocks_of(f))
+pub fn adopts(doc: &Document, f: &Object, inh: &Inheritance) -> bool {
+    source(doc, f, inh).is_some_and(|s| blocks_of(s) == blocks_of(f))
 }
 
 /// A page's components as an edit finds them (ADR-0020, ADR-0021), noted before it for
@@ -250,7 +254,7 @@ pub fn note<'a>(
             && takes_part(o)
     }) {
         let blocks = blocks_of(o);
-        if o.text(Block::Device.key()).is_empty() || adopts(doc, o) {
+        if o.text(Block::Device.key()).is_empty() || adopts(doc, o, &c.inheritance) {
             snap.empty.push((o.id, blocks));
         } else {
             let ctx = crate::boxes::context(doc, o, c);
@@ -342,7 +346,7 @@ pub fn refresh(doc: &Document, snap: &Snapshot, c: &crate::device_tag::Completio
         .collect();
     todo.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.id.cmp(&b.0.id)));
     for (o, _) in todo {
-        let Some(src) = source(doc, o) else {
+        let Some(src) = source(doc, o, &c.inheritance) else {
             if !o.text(Block::Device.key()).is_empty() {
                 changes.push(Change::set(
                     o.id,
@@ -364,7 +368,7 @@ pub fn refresh(doc: &Document, snap: &Snapshot, c: &crate::device_tag::Completio
 
 /// The components adopting `f`'s DT along its chain, in order (DEV-036): the one whose
 /// source is `f`, the one whose source is that one, and so on.
-pub fn followers<'a>(doc: &'a Document, f: &Object) -> Vec<&'a Object> {
+pub fn followers<'a>(doc: &'a Document, f: &Object, inh: &Inheritance) -> Vec<&'a Object> {
     let Some(page) = f.parent else {
         return Vec::new();
     };
@@ -375,7 +379,7 @@ pub fn followers<'a>(doc: &'a Document, f: &Object) -> Vec<&'a Object> {
             .children(page)
             .filter(|o| o.class == crate::function::CLASS && o.id != f.id)
             .filter(|o| !chain.iter().any(|c| c.id == o.id))
-            .filter(|o| source(doc, o).is_some_and(|s| s.id == current) && adopts(doc, o))
+            .filter(|o| source(doc, o, inh).is_some_and(|s| s.id == current) && adopts(doc, o, inh))
             .min_by_key(|o| o.id);
         match next {
             Some(o) => {
@@ -474,7 +478,7 @@ pub fn adopted_designations(
 
 /// The components that adopted a DT before the edit and, after it, have none: they found
 /// nothing to adopt (DEV-033 warning).
-pub fn orphans(doc: &Document, snap: &Snapshot) -> usize {
+pub fn orphans(doc: &Document, snap: &Snapshot, inh: &Inheritance) -> usize {
     snap.empty
         .iter()
         .filter(|(_, blocks)| {
@@ -483,7 +487,7 @@ pub fn orphans(doc: &Document, snap: &Snapshot) -> usize {
                 .any(|(b, v)| *b == Block::Device && !v.is_empty())
         })
         .filter_map(|(id, _)| doc.get(*id))
-        .filter(|o| o.text(Block::Device.key()).is_empty() && source(doc, o).is_none())
+        .filter(|o| o.text(Block::Device.key()).is_empty() && source(doc, o, inh).is_none())
         .count()
 }
 
@@ -646,7 +650,11 @@ mod tests {
         let p = page(&mut s);
         component(&mut s, p, pt(100.0, 200.0), "K1");
         let contact = component(&mut s, p, pt(140.0, 200.0), "K1");
-        assert!(adopts(&s.doc, s.doc.get(contact).unwrap()));
+        assert!(adopts(
+            &s.doc,
+            s.doc.get(contact).unwrap(),
+            &Inheritance::default()
+        ));
         let mut frame = crate::plot_frame::built_in()[0].clone();
         frame.name = "Boxes".into();
         frame.adopt_only_from_boxes = true;
@@ -657,7 +665,11 @@ mod tests {
             Value::Text("Boxes".into()),
         ));
         s.commit("frame", c).unwrap();
-        assert!(!adopts(&s.doc, s.doc.get(contact).unwrap()));
+        assert!(!adopts(
+            &s.doc,
+            s.doc.get(contact).unwrap(),
+            &Inheritance::default()
+        ));
     }
 
     #[test]
@@ -670,10 +682,25 @@ mod tests {
         let contact = component(&mut s, p, pt(140.0, 200.0), "K1");
         let other = component(&mut s, p, pt(140.0, 180.0), "K1");
         let doc = &s.doc;
-        assert_eq!(source(doc, doc.get(contact).unwrap()).unwrap().id, coil);
-        assert!(adopts(doc, doc.get(contact).unwrap()));
-        assert!(!adopts(doc, doc.get(coil).unwrap()), "nothing left of it");
-        assert!(!adopts(doc, doc.get(other).unwrap()), "another height");
+        assert_eq!(
+            source(doc, doc.get(contact).unwrap(), &Inheritance::default())
+                .unwrap()
+                .id,
+            coil
+        );
+        assert!(adopts(
+            doc,
+            doc.get(contact).unwrap(),
+            &Inheritance::default()
+        ));
+        assert!(
+            !adopts(doc, doc.get(coil).unwrap(), &Inheritance::default()),
+            "nothing left of it"
+        );
+        assert!(
+            !adopts(doc, doc.get(other).unwrap(), &Inheritance::default()),
+            "another height"
+        );
         // Renaming the coil: the contact follows in the same step.
         let before = snapshot(&s.doc, p, &Default::default());
         let rename = vec![Change::set(
@@ -713,7 +740,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dt(&s, contact), "");
-        assert_eq!(orphans(&s.doc, &before), 1);
+        assert_eq!(orphans(&s.doc, &before, &Inheritance::default()), 1);
         // DEV-034: a cable neither gives nor adopts a DT.
         let cable_key = crate::function_definitions::library()
             .definitions
@@ -734,12 +761,14 @@ mod tests {
         let row = component(&mut s, p, pt(140.0, 200.0), "W1");
         let doc = &s.doc;
         assert_eq!(
-            source(doc, doc.get(row).unwrap()).unwrap().id,
+            source(doc, doc.get(row).unwrap(), &Inheritance::default())
+                .unwrap()
+                .id,
             coil,
             "past the cable"
         );
         assert_eq!(
-            source(doc, doc.get(cable).unwrap()),
+            source(doc, doc.get(cable).unwrap(), &Inheritance::default()),
             None,
             "the cable adopts nothing"
         );
@@ -821,8 +850,18 @@ mod tests {
         )
         .unwrap();
         let doc = &s.doc;
-        assert_eq!(source(doc, doc.get(below).unwrap()).unwrap().id, top);
-        assert_ne!(source(doc, doc.get(below).unwrap()).unwrap().id, left);
+        assert_eq!(
+            source(doc, doc.get(below).unwrap(), &Inheritance::default())
+                .unwrap()
+                .id,
+            top
+        );
+        assert_ne!(
+            source(doc, doc.get(below).unwrap(), &Inheritance::default())
+                .unwrap()
+                .id,
+            left
+        );
         // A row of three: the third adopts through the second.
         let a = component(&mut s, p, pt(100.0, 100.0), "K7");
         let b = component(&mut s, p, pt(120.0, 100.0), "K7");
@@ -846,7 +885,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!((dt(&s, b), dt(&s, c)), ("K8".into(), "K8".into()));
-        let ids: Vec<ObjectId> = followers(&s.doc, s.doc.get(a).unwrap())
+        let ids: Vec<ObjectId> = followers(&s.doc, s.doc.get(a).unwrap(), &Default::default())
             .iter()
             .map(|o| o.id)
             .collect();

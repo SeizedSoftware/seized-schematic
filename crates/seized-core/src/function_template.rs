@@ -23,6 +23,9 @@ pub const SYMBOLIC_ADDRESS_KEY: &str = "func_tpl.symbolic_address";
 pub const DATA_TYPE_KEY: &str = "func_tpl.data_type";
 /// A PLC point's signal range (PLC-005), hand-written: given to the function on selection.
 pub const SIGNAL_RANGE_KEY: &str = "func_tpl.signal_range";
+/// The connection dimensions of a fluid device's or fitting's points (FLU-040), hand-written:
+/// one line for all points, or a line per point, as the function's own.
+pub const CONNECTION_DIMENSION_KEY: &str = "func_tpl.connection_dimension";
 /// The terminal level the template is for (FUN-054); none for any.
 pub const LEVEL_KEY: &str = "func_tpl.level";
 /// The template's row in its part's list, from 1.

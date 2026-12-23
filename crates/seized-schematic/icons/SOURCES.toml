@@ -8,6 +8,7 @@
 "StartInteraction" = { kind = "own", from = "cursor + start triangle" }
 "data.align_connection_designations" = { kind = "own", from = "align-connection-designations" }
 "data.cables" = { kind = "own", from = "cable + badge list" }
+"data.configure_hose_lines" = { kind = "own", from = "hose with a fitting at each end" }
 "data.connection_tables" = { kind = "own", from = "connection-tables" }
 "data.connections_navigator" = { kind = "own", from = "connections-navigator" }
 "data.delete_connection_designations" = { kind = "own", from = "delete-connection-designations" }
@@ -216,6 +217,7 @@
 "insert.comment_polygon" = { kind = "own", from = "polygon + message lines" }
 "insert.angle" = { kind = "own", from = "angle" }
 "insert.break_point" = { kind = "own", from = "break-point" }
+"insert.bundle_connection_point" = { kind = "own", from = "bundle-connection-point" }
 "insert.connection_definition_point" = { kind = "own", from = "connection-definition-point" }
 "insert.diagonal_connection" = { kind = "own", from = "diagonal-connection" }
 "insert.distributed_terminal" = { kind = "own", from = "distributed-terminal" }

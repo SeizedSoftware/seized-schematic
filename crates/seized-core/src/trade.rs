@@ -6,11 +6,11 @@ use crate::command::Change;
 use crate::format::Choice;
 use crate::object::{Document, Object, ObjectId};
 use crate::page::PageType;
-use crate::value::Value;
+use crate::value::{Lang, Value};
 
 /// A function's trade, the catalogue's code (FLU-016).
 pub const KEY: &str = "trade";
-/// A function's subtrade: free text, such as "Water cooling" under cooling (FLU-016).
+/// A function's subtrade: free text in the project's languages, such as "Water cooling" under cooling (FLU-016).
 pub const SUBTRADE_KEY: &str = "subtrade";
 /// A page's trade, the default of what is placed on it (FLU-015).
 pub const PAGE_KEY: &str = "trade";
@@ -32,6 +32,23 @@ crate::format::choice_enum!(
         General = 12 => "General",
     }
 );
+
+impl serde::Serialize for Trade {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Trade {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Trade::ALL
+            .iter()
+            .copied()
+            .find(|t| t.name() == name)
+            .ok_or_else(|| serde::de::Error::custom(format!("no trade named {name:?}")))
+    }
+}
 
 /// The specific fluid trades: what a fluid part and a fluid page choose from.
 pub const FLUID: [Trade; 6] = [
@@ -101,17 +118,60 @@ pub fn of_page(p: &Object) -> Option<Trade> {
 }
 
 /// The trade a new function of definition `definition` takes on page `page` (FLU-016): for
-/// a fluid definition the page's fluid trade, else fluid power (undefined); none for other
-/// definitions, which read as their discipline's.
-pub fn for_new(doc: &Document, definition: &str, page: Option<ObjectId>) -> Option<Trade> {
-    if of_definition(definition) != Trade::FluidPowerUndefined {
+/// a fluid definition, or a general one on a fluid page, `chosen` (what its part is for),
+/// else the page's fluid trade, else that of the fluid function inserted last, else fluid
+/// power (undefined). None for other definitions, which read as their discipline's: on any
+/// other page a general one is electrical engineering.
+pub fn for_new(
+    doc: &Document,
+    definition: &str,
+    page: Option<ObjectId>,
+    chosen: Option<Trade>,
+) -> Option<Trade> {
+    let page = page.and_then(|p| doc.get(p));
+    let fluid = of_definition(definition) == Trade::FluidPowerUndefined
+        || (definition.starts_with("general/")
+            && page.is_some_and(|p| is_fluid_page(crate::page::PageRef(p).page_type())));
+    if !fluid {
         return None;
     }
-    let from_page = page
-        .and_then(|p| doc.get(p))
-        .and_then(of_page)
-        .filter(|t| t.is_fluid());
-    Some(from_page.unwrap_or(Trade::FluidPowerUndefined))
+    Some(
+        chosen
+            .or_else(|| page.and_then(of_page))
+            .filter(|t| t.is_fluid())
+            .or_else(|| last_inserted(doc))
+            .unwrap_or(Trade::FluidPowerUndefined),
+    )
+}
+
+/// The trade of the fluid function inserted last (FLU-016, FLU-019), when it has a specific
+/// one. Object ids grow with their creation, so the highest is the last.
+fn last_inserted(doc: &Document) -> Option<Trade> {
+    doc.of_class(crate::function::CLASS)
+        .filter_map(|o| Some((o.id, stored(o, KEY).filter(|t| FLUID.contains(t))?)))
+        .max_by_key(|(id, _)| *id)
+        .map(|(_, t)| t)
+}
+
+/// The changes to the trade of placed function `o` when it takes definition `definition`
+/// instead (FLU-016): a stored trade that the new definition contradicts goes, and a fluid
+/// definition gets one as a new function does.
+pub fn on_new_definition(doc: &Document, o: &Object, definition: &str) -> Vec<Change> {
+    let new = for_new(doc, definition, o.parent, None);
+    let now = stored(o, KEY);
+    let fits = match new {
+        Some(_) => now.is_some_and(Trade::is_fluid),
+        None => !now.is_some_and(Trade::is_fluid),
+    };
+    if fits {
+        return Vec::new();
+    }
+    vec![Change::SetProp {
+        id: o.id,
+        key: KEY.into(),
+        slot: 0,
+        value: new.map(|t| Value::Int(t.code())),
+    }]
 }
 
 /// The fluid definition an electrical device box, device connection point, PLC box or PLC
@@ -142,6 +202,30 @@ pub fn fluid_counterpart(key: &str) -> Option<String> {
         // The general one of the first group, else the first.
         .min_by_key(|f| !f.general)
         .map(|f| f.key.clone())
+}
+
+/// The subtrades to choose from for trade `t` (FLU-016), in language `lang`: those the
+/// project's functions of the trade have, and those its parts give it.
+pub fn subtrades(doc: &Document, t: Trade, lang: &Lang) -> Vec<String> {
+    let text = |o: &Object, key: &str| {
+        let text = o.get(key)?.as_ml()?.get(lang, lang)?.trim().to_string();
+        (!text.is_empty()).then_some(text)
+    };
+    let functions = doc
+        .of_class(crate::function::CLASS)
+        .filter(|o| of(o) == t)
+        .filter_map(|o| text(o, SUBTRADE_KEY));
+    let part_key = t
+        .part_key()
+        .map(|k| k.replacen("part.trade_", "part.subtrade_", 1));
+    let parts = part_key
+        .iter()
+        .flat_map(|k| doc.of_class(crate::parts::CLASS).filter_map(|p| text(p, k)));
+    functions
+        .chain(parts)
+        .collect::<std::collections::BTreeSet<String>>()
+        .into_iter()
+        .collect()
 }
 
 /// The trades part `part` is flagged with (PART-037).
@@ -179,6 +263,41 @@ pub fn set(functions: &[ObjectId], t: Trade) -> Vec<Change> {
         .iter()
         .map(|id| Change::set(*id, KEY, Value::Int(t.code())))
         .collect()
+}
+
+/// The changes giving the device of `functions` trade `t` (PART-037): its fluid and general
+/// functions, never a solenoid or another electrical function of it (FLU-016). With
+/// `media_code`, a DT after ISO 1219-2 takes the trade's media code and its next free item.
+pub fn set_device(
+    doc: &Document,
+    functions: &[ObjectId],
+    t: Trade,
+    media_code: bool,
+) -> Vec<Change> {
+    use crate::identifier::Block;
+    let fluid: Vec<&Object> = functions
+        .iter()
+        .filter_map(|id| doc.get(*id))
+        .filter(|o| {
+            let d = crate::function::Function(o).definition_key();
+            of_definition(d).is_fluid() || (d.starts_with("general/") && of(o).is_fluid())
+        })
+        .collect();
+    let mut out = set(&fluid.iter().map(|o| o.id).collect::<Vec<_>>(), t);
+    let retag = media_code
+        && fluid.first().is_some_and(|o| {
+            crate::fluid_tag::Parts::parse(o.text(Block::Device.key()))
+                .is_some_and(|p| Some(p.media.as_str()) != crate::fluid_tag::media_code(t))
+        });
+    if retag && let Some(dt) = crate::fluid_tag::propose(doc, t) {
+        // The whole device moves, its solenoids too: they share its DT.
+        out.extend(
+            functions
+                .iter()
+                .map(|id| Change::set(*id, Block::Device.key(), Value::Text(dt.clone()))),
+        );
+    }
+    out
 }
 
 /// Whether page type `t` is a fluid page type (FLU-015).

@@ -257,6 +257,7 @@ pub enum Dialog {
     },
     /// The properties of an interruption point (CON-017).
     InterruptionPoint(Box<crate::interruption_ui::PointDialog>),
+    BundlePoint(Box<crate::bundle_ui::PointDialog>),
     /// Sorting the interruption points of one name (CON-021).
     SortInterruptionPoints(crate::interruption_ui::SortDialog),
     /// Confirmation before deleting interruption points (CON-020).
@@ -434,6 +435,7 @@ impl Dialog {
             Dialog::Component(d) => vec![d.id],
             Dialog::DefinitionPoint(d) => vec![d.id],
             Dialog::PotentialPoint(d) => vec![d.id],
+            Dialog::BundlePoint(d) => d.ids.clone(),
             Dialog::InterruptionPoint(d) => std::iter::once(d.id)
                 .chain(d.others.iter().copied())
                 .collect(),
@@ -600,7 +602,7 @@ pub struct AppState {
     /// The hose line configurator (FLU-045).
     pub hose: Option<crate::hose_ui::HoseConfig>,
     /// The hose line configurator settings (FLU-048, FLU-049).
-    pub hose_settings: Option<crate::hose_ui::HoseSettings>,
+    pub hose_settings: Option<crate::hose_settings_ui::HoseSettings>,
     pub preplanning_nav: crate::preplanning_ui::PreplanningNav,
     pub topology_nav: crate::topology_nav::TopologyNav,
     pub harness_nav: crate::harness_nav::HarnessNav,

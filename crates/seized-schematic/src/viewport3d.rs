@@ -111,6 +111,9 @@ pub struct Viewport3d {
     pub confirm_view: Option<(i64, bool)>,
     /// How long the drawn axes are (mm): a part's window is far smaller than a cabinet.
     pub axis_length: f64,
+    /// The tile the saved views' commands are for, and the tiles' pictures (P3D-010).
+    pub view_tile: i64,
+    pub previews: crate::saved_views_ui::Previews,
     /// The camera's pixels per point of the screen.
     pixels_per_point: f64,
     /// The middle of the view on the screen.
@@ -283,6 +286,8 @@ impl Default for Viewport3d {
             only: None,
             confirm_view: None,
             axis_length: AXIS_LENGTH,
+            view_tile: 1,
+            previews: Default::default(),
             pixels_per_point: 1.0,
             centre: egui::Pos2::ZERO,
         }
@@ -465,18 +470,10 @@ impl Viewport3d {
             size_px,
             samples,
             camera: self.camera,
-            depth: self.depth(),
+            depth: self.scene.depth(&self.camera),
             background,
             scene: self.scene.clone(),
         }
-    }
-
-    /// Half the depth range the renderer maps: the scene's extent about the target, with room.
-    fn depth(&self) -> f64 {
-        self.scene.bounds.map_or(1000.0, |(lo, hi)| {
-            let centre = (lo + hi) * 0.5;
-            ((hi - lo).length() + (centre - self.camera.target).length()) * 1.5 + 1.0
-        })
     }
 }
 

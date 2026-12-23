@@ -238,11 +238,55 @@ pub fn page_object(doc: &crate::object::Document, page: &Object, in_results: boo
     out
 }
 
-/// Function `o` as a filter tests it (FUN-013, PAGE-010): its definition by name and its
-/// representation type by label, the way they are shown, not by key and code.
+/// The properties a function or connection is filtered and sorted by name on, not by code
+/// (FLU-016, FLU-031, FLU-032, FLU-038).
+pub const NAMED: [&str; 3] = [
+    crate::trade::KEY,
+    crate::fluid_line::PORT_KEY,
+    crate::cable::ASSOCIATION_KEY,
+];
+
+/// The name `o` shows for property `key` of [`NAMED`]: its trade, derived when it stores
+/// none, its line's port and association.
+pub fn shown_name(o: &Object, key: &str) -> Option<&'static str> {
+    use crate::format::Choice;
+    let function = o.class == crate::function::CLASS;
+    if !function && o.class != crate::connection::CLASS {
+        return None;
+    }
+    if key == crate::trade::KEY {
+        let trade = if function {
+            crate::trade::of(o)
+        } else {
+            crate::fluid_line::trade_of(o)
+        };
+        Some(trade.name())
+    } else if key == crate::fluid_line::PORT_KEY {
+        crate::fluid_line::port_in(o.get(key)).map(Choice::name)
+    } else if key == crate::cable::ASSOCIATION_KEY {
+        let code = o.get(key).and_then(Value::as_int)?;
+        Some(crate::cable::Association::from_code(code).name())
+    } else {
+        None
+    }
+}
+
+/// `o` with the properties of [`NAMED`] by name.
+pub fn named_object(o: &Object) -> Object {
+    let mut out = o.clone();
+    for key in NAMED {
+        if let Some(name) = shown_name(o, key) {
+            out.props.insert_raw(key, 0, Value::Text(name.to_string()));
+        }
+    }
+    out
+}
+
+/// Function `o` as a filter tests it (FUN-013, PAGE-010): its definition and trade by name and
+/// its representation type by label, the way they are shown, not by key and code.
 pub fn function_object(o: &Object) -> Object {
     let f = crate::function::Function(o);
-    let mut out = o.clone();
+    let mut out = named_object(o);
     let name = f
         .definition()
         .map(|d| d.name().to_string())

@@ -110,9 +110,38 @@ impl TableScheme {
     }
 }
 
-/// The schemes shipped: Default.
+/// The shipped scheme for fluid devices tagged after ISO 1219-2 (FLU-022).
+pub const FLUID_SCHEME: &str = "Fluid devices (ISO 1219-2)";
+
+impl TableScheme {
+    /// The scheme of fluid devices (FLU-022): the higher-level function number, and the DT
+    /// distributed over its media code, circuit and item.
+    pub fn fluid() -> TableScheme {
+        let mut columns = vec![
+            crate::identifier::Block::FunctionDesignation
+                .key()
+                .to_string(),
+        ];
+        columns.extend(TableScheme::default().columns);
+        TableScheme {
+            distribute_dt: true,
+            dt_columns: ["Media code", "Circuit number", "Separator", "Item number"]
+                .map(str::to_string)
+                .to_vec(),
+            columns,
+        }
+    }
+}
+
+/// The schemes shipped: Default, and one for fluid devices (FLU-022).
 pub fn default_schemes() -> crate::scheme::SchemeSet {
-    crate::scheme::SchemeSet::new(SCHEME_GROUP, TableScheme::default().to_values())
+    let mut set = crate::scheme::SchemeSet::new(SCHEME_GROUP, TableScheme::default().to_values());
+    set.ship(
+        FLUID_SCHEME,
+        "Media code, circuit and item number of fluid devices in columns of their own",
+        TableScheme::fluid().to_values(),
+    );
+    set
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -73,18 +73,18 @@ What a definition governs:
 **Details:**
 | discipline | key | areas | categories | groups | definitions |
 |---|---|---|---|---|---|
-| General | `general` | 1 | 12 | 16 | 66 |
+| General | `general` | 1 | 12 | 16 | 67 |
 | Electrical engineering | `electrical_engineering` | 14 | 66 | 287 | 688 |
 | Fluid power | `fluid_power` | 11 | 33 | 135 | 311 |
 | Process engineering | `process_engineering` | 14 | 49 | 171 | 223 |
 | Mechanics | `mechanics` | 4 | 15 | 37 | 69 |
 **Acceptance:** The five disciplines load with exactly the area, category, group and definition counts shown, and user additions appear beside them without altering them.
 ### FDEF-003 Function definitions: General / General special functions `[core]`
-**Shall:** Seized Schematic shall provide the following categories, groups and function definitions in the area "General special functions" of the discipline "General" (66 definitions). Keys derive from the names by lower_snake_case conversion (discipline `general`, area `general_special_functions`).
+**Shall:** Seized Schematic shall provide the following categories, groups and function definitions in the area "General special functions" of the discipline "General" (67 definitions). Keys derive from the names by lower_snake_case conversion (discipline `general`, area `general_special_functions`).
 **Details:**
 | category | count | group | definitions (compact list) |
 |---|---|---|---|
-| Connection | 18 | Connection definition | (1) Connection, general; (2) Conductor / wire; (3) Internal jumper; (4) Jumper; (5) Saddle jumper; (6) Insertable jumper; (7) Wire jumper; (8) Direct connection; (9) Optical fiber; (10) Transmission path; (11) Non-electrical connection; (12) Functional connection (software); (13) Tube; (14) Pipe; (15) Internal; (16) Process engineering; (17) Switching jumper; (18) Phase busbar connection |
+| Connection | 19 | Connection definition | (1) Connection, general; (2) Conductor / wire; (3) Internal jumper; (4) Jumper; (5) Saddle jumper; (6) Insertable jumper; (7) Wire jumper; (8) Direct connection; (9) Optical fiber; (10) Transmission path; (11) Non-electrical connection; (12) Functional connection (software); (13) Tube; (14) Pipe; (15) Internal; (16) Process engineering; (17) Switching jumper; (18) Phase busbar connection; (19) Hose |
 | Change-over contact hook | 4 | Change-over contact hook, 1 connection point | (1) Change-over contact hook, NC contact (three-path) [deprecated]; (2) Change-over contact, center (three-path) [deprecated]; (3) Change-over contact hook, NO contact (three-path) [deprecated]; (4) Change-over contact hook, NO contact (two-path) [deprecated] |
 | Additional coil connection point | 1 | Additional coil connection point, 1 connection point | (1) Additional coil connection point, 1 connection point [deprecated] |
 | Additional coil connection point | 1 | Additional coil connection point, 2 connection points | (1) Additional coil connection point, 2 connection points [deprecated] |
