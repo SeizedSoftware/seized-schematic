@@ -1,100 +1,231 @@
-//! A library part's 2D windows in the desktop (T10.23, ADR-0160; spec HLIB-057, HLIB-058,
-//! HLIB-059, HLIB-060, HLIB-064): the page editor's canvas and drawing commands over the
-//! library document, one tab per window (Ctrl+F2 adds one, Ctrl+Shift+F2 removes it); the
-//! background and global grid with the five grid modes; selection, move, rotate, mirror
-//! and scale through the editor's commands, groups, horizontal and vertical flips, the
-//! stacking order and the fits; the properties panel.
+//! A library part's 2D windows in the desktop (T10.23, T14.25, ADR-0160; spec HLIB-057 to
+//! HLIB-064): the page editor's canvas and drawing commands over the library document, in the
+//! place of the work area as the 3D window is. The part's windows are tabs (Ctrl+F2 adds
+//! one, Ctrl+Shift+F2 removes it); the navigation tree stands on the left, the commands and
+//! properties on the right, and the running command's bar with typed coordinates below. The
+//! mouse is in `harness_window2d_view_ui`, the properties in `harness_window2d_props_ui`.
+
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
-use indexmap::IndexSet;
 use seized_core::command::Change;
 use seized_core::graphics::{self, Restack};
-use seized_core::harness_window2d::{self as w2, GridMode};
-use seized_core::object::ObjectId;
+use seized_core::groups;
+use seized_core::harness_points2d as p2;
+use seized_core::harness_table::{self as ht, Font, Table};
+use seized_core::harness_window2d as w2;
+use seized_core::object::{Document, ObjectId};
 use seized_core::value::Value;
-use seized_geom::{Point, Shape, Transform, pt};
+use seized_geom::{Dim, DimKind, Point, Shape, Transform, pt};
 
 use crate::curves::Curve;
 use crate::harness_library_ui::Ask;
+use crate::harness_tree_ui::{Row, Tree};
+use crate::harness_window2d_view_ui::{Drag, Fit};
+use crate::harness_window3d_view_ui::Handles;
+use crate::i18n::I18n;
 use crate::state::AppState;
 use crate::tools::{Outcome, Tool};
 use crate::widgets::text_field;
 
-/// The commands the page editor has no counterpart for (HLIB-060).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum Extra {
-    #[default]
-    None,
-    /// A dimensionless point per click.
+/// What the navigation tree lists and what is selected (HLIB-057): the drawing's objects,
+/// and what every window has of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Node {
+    Environment,
+    Background,
+    Grid,
+    ConnectingPoint,
+    /// An element, a group or a point.
+    Object(ObjectId),
+}
+
+/// The commands the page editor has no counterpart for: they take points and draw when they
+/// have enough (HLIB-060 to HLIB-063).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    /// A dimensionless point.
     Point,
-    /// A rectangular grid: corner, width point, height point.
-    Grid(Vec<Point>),
-    /// An ellipse by its axes: centre, end of the major axis, minor half-axis.
-    Ellipse(Vec<Point>),
-    /// A text at each click (HLIB-061).
+    /// The first corner, the width's end, the height.
+    Rectangle,
+    /// As a rectangle, with rows and columns.
+    Grid,
+    /// Centre, end of the major axis, minor half-axis.
+    Ellipse,
+    /// Any number of control points; Finish ends it.
+    Spline,
     Text,
-    /// An annotation (HLIB-061): its base, then where its note stands; a leader joins them.
-    Annotation(Vec<Point>),
-    /// A table (HLIB-062): its top-left, then its bottom-right corner.
-    Table(Vec<Point>),
+    /// Its base, then where its note stands.
+    Annotation,
+    /// The two measured points, then where the dimension line runs.
+    Dimension,
+    /// The table's top-left, then its bottom-right corner.
+    Table(Box<Table>),
+    /// A point cable drawings and nailboards measure to (HPRT-043).
+    DimensionPoint,
+    /// The lower-left corner of an imported drawing.
+    Drawing(PathBuf),
 }
 
-/// The table settings new tables take (HLIB-062), and the file they import from.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct TableDraft {
-    pub table: seized_core::harness_table::Table,
-    pub file: String,
-    pub separator: String,
-    pub ignore: String,
-    /// Column and row ranges as typed, e.g. "5-10"; empty takes all.
-    pub columns: String,
-    pub rows: String,
-}
-
-fn range(t: &str) -> Option<(usize, usize)> {
-    let (a, b) = t.split_once('-')?;
-    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-}
-
-impl TableDraft {
-    /// Reads the draft's file into its cells (HLIB-062).
-    pub fn import(&mut self) -> Result<(), String> {
-        let text = std::fs::read_to_string(self.file.trim())
-            .map_err(|e| format!("{}: {e}", self.file.trim()))?;
-        let how = seized_core::harness_table::Import {
-            separator: match self.separator.as_str() {
-                "" | "tab" | "\\t" => '\t',
-                s => s.chars().next().unwrap_or(';'),
-            },
-            ignore: self.ignore.chars().next(),
-            columns: range(&self.columns),
-            rows: range(&self.rows),
-        };
-        self.table.cells = seized_core::harness_table::import(&text, &how);
-        if self.table.cells.is_empty() {
-            return Err("The range holds no cells".into());
+impl Pick {
+    /// How many points it takes; none: until Finish.
+    fn needed(&self) -> Option<usize> {
+        match self {
+            Pick::Point | Pick::Text | Pick::DimensionPoint | Pick::Drawing(_) => Some(1),
+            Pick::Annotation | Pick::Table(_) => Some(2),
+            Pick::Rectangle | Pick::Grid | Pick::Ellipse | Pick::Dimension => Some(3),
+            Pick::Spline => None,
         }
-        Ok(())
+    }
+
+    /// What the next point is, with `n` taken.
+    fn prompt(&self, n: usize) -> &'static str {
+        match (self, n) {
+            (Pick::Point | Pick::DimensionPoint, _) => "Pick where the point goes",
+            (Pick::Text, _) => "Pick where the text goes",
+            (Pick::Drawing(_), _) => "Pick where the drawing's lower left corner goes",
+            (Pick::Rectangle | Pick::Grid, 0) => "Pick the first corner",
+            (Pick::Rectangle | Pick::Grid, 1) => "Pick the end of the width",
+            (Pick::Rectangle | Pick::Grid, _) => "Pick the height",
+            (Pick::Ellipse, 0) => "Pick the centre",
+            (Pick::Ellipse, 1) => "Pick the end of the major axis",
+            (Pick::Ellipse, _) => "Pick the minor half-axis",
+            (Pick::Spline, _) => "Pick control points; the right mouse button finishes",
+            (Pick::Annotation, 0) => "Pick what the annotation points at",
+            (Pick::Annotation, _) => "Pick where the note stands",
+            (Pick::Dimension, 0) => "Pick the first point to measure",
+            (Pick::Dimension, 1) => "Pick the second point to measure",
+            (Pick::Dimension, _) => "Pick where the dimension stands",
+            (Pick::Table(_), 0) => "Pick the table's upper left corner",
+            (Pick::Table(_), _) => "Pick the table's lower right corner",
+        }
+    }
+
+    /// The dimension between the first two of `p`, standing at the third.
+    fn dimension(p: &[Point]) -> Option<Dim> {
+        let &[a, b, at] = p else { return None };
+        let d = b - a;
+        let l = d.length();
+        (l > seized_geom::EPS).then(|| Dim {
+            kind: DimKind::Aligned,
+            chain: Default::default(),
+            points: vec![a, b],
+            angle: d.y.atan2(d.x).to_degrees(),
+            offset: (at - a).dot(pt(-d.y / l, d.x / l)),
+            radius: 0.0,
+            value_at: None,
+        })
+    }
+
+    /// What `points` make; none while they are too few or make nothing.
+    pub fn shapes(&self, p: &[Point], rows: usize, columns: usize) -> Vec<Shape> {
+        let line = |a: Point, b: Point| vec![Shape::Line { a, b }];
+        match (self, p) {
+            (Pick::Point | Pick::DimensionPoint, [at]) => vec![Shape::Point { at: *at }],
+            (Pick::Rectangle, [a, b, c]) => w2::rectangle(*a, *b, *c).into_iter().collect(),
+            (Pick::Grid, [a, b, c]) => {
+                w2::grid_shapes(*a, *b, *c, rows, columns).unwrap_or_default()
+            }
+            (Pick::Ellipse, [a, b, c]) => w2::ellipse(*a, *b, *c).into_iter().collect(),
+            (Pick::Spline, p) if p.len() > 2 => w2::spline(p),
+            (Pick::Dimension, p) if p.len() == 3 => Pick::dimension(p)
+                .map(Shape::Dimension)
+                .into_iter()
+                .collect(),
+            (Pick::Table(_), [a, b]) => vec![Shape::rect(*a, *b)],
+            (_, [a, b]) => line(*a, *b),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// The running command.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Command {
+    /// Pointing and selecting (HLIB-058).
+    #[default]
+    Pointer,
+    /// One of the page editor's commands (HLIB-060).
+    Editor(Tool),
+    Pick(Pick, Vec<Point>),
+    /// Measure distance (HLIB-045): between two points, or a chain with its total until it is
+    /// ended.
+    Measure {
+        chain: bool,
+        points: Vec<Point>,
+        ended: bool,
+    },
+}
+
+impl Command {
+    /// The point a typed length and angle start from.
+    fn reference(&self) -> Option<Point> {
+        match self {
+            Command::Pointer => None,
+            Command::Editor(t) => t.reference(),
+            Command::Pick(_, p) => p.last().copied(),
+            Command::Measure { points, ended, .. } => points.last().copied().filter(|_| !ended),
+        }
+    }
+
+    fn prompt(&self) -> &'static str {
+        match self {
+            Command::Pointer => "Select and drag objects",
+            Command::Editor(t) => t.prompt(),
+            Command::Pick(k, p) => k.prompt(p.len()),
+            Command::Measure { chain: false, .. } => "Pick two points to measure between",
+            Command::Measure { .. } => {
+                "Pick points to measure; the right mouse button ends the chain"
+            }
+        }
+    }
+
+    /// Whether Finish ends it with the points it has.
+    fn finishes(&self) -> bool {
+        matches!(
+            self,
+            Command::Editor(Tool::Polyline { .. })
+                | Command::Pick(Pick::Spline, _)
+                | Command::Measure { chain: true, .. }
+        )
     }
 }
 
 /// An open part's 2D windows.
-#[derive(Default)]
 pub struct Window2d {
     pub part: ObjectId,
     pub window: ObjectId,
     pub view: crate::canvas::CanvasView,
-    pub tool: Tool,
-    pub extra: Extra,
-    pub selection: IndexSet<ObjectId>,
+    /// The view to change to once the drawing's size on screen is known.
+    pub fit: Option<Fit>,
+    pub command: Command,
+    /// What Space starts again.
+    last: Command,
+    pub selection: Vec<Node>,
+    pub tree: Tree<Node>,
+    /// The search over the window's objects (HLIB-057).
+    find: String,
+    /// Under the mouse in the tree.
+    pub tree_hover: Option<Node>,
+    pub handles: Option<Handles>,
+    pub drag: Option<Drag>,
+    /// Where the mouse is, or was last, over the drawing, and whether it is.
+    pub cursor: Point,
+    pub hovered: bool,
     pub rows: usize,
     pub columns: usize,
-    pub scale_factor: f64,
-    /// The text new texts and annotations get (HLIB-061).
+    /// The typed coordinates, or length and angle, of the command bar.
+    typed: [String; 2],
+    polar: bool,
+    /// The typed move, angle and factor of the pointer.
+    by: [String; 2],
+    angle: String,
+    factor: String,
+    /// What new texts and annotations say and look like (HLIB-061).
     pub text: String,
-    pub table: TableDraft,
-    /// The DXF or DWG file the drawing goes to or comes from (HLIB-063).
-    pub drawing_file: String,
+    pub font: Font,
+    /// Table settings (HLIB-062), while open.
+    pub table: Option<crate::harness_table_ui::TableDialog>,
     /// The formula editor open on a text (HDOC-017) or a wire symbol element's property
     /// (HPRT-039).
     pub formula: Option<FormulaEdit>,
@@ -120,8 +251,73 @@ const VIEWS: [(&str, [f64; 3], [f64; 3]); 3] = [
     ("Side", [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
 ];
 
+impl Window2d {
+    fn new(part: ObjectId, window: ObjectId) -> Window2d {
+        let zero = || ["0".to_string(), "0".to_string()];
+        Window2d {
+            part,
+            window,
+            view: Default::default(),
+            fit: Some(Fit::Background),
+            command: Command::Pointer,
+            last: Command::Pointer,
+            selection: Vec::new(),
+            tree: Tree::default(),
+            find: String::new(),
+            tree_hover: None,
+            handles: None,
+            drag: None,
+            cursor: Point::ORIGIN,
+            hovered: false,
+            rows: 2,
+            columns: 2,
+            typed: zero(),
+            polar: false,
+            by: zero(),
+            angle: "90".into(),
+            factor: "2".into(),
+            text: String::new(),
+            font: Font::default(),
+            table: None,
+            formula: None,
+            derivation: Default::default(),
+            derivation_view: 0,
+            message: None,
+        }
+    }
+
+    /// The selected objects.
+    pub fn objects(&self) -> Vec<ObjectId> {
+        self.selection
+            .iter()
+            .filter_map(|n| match n {
+                Node::Object(id) => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn show(&mut self, window: ObjectId) {
+        self.window = window;
+        self.selection.clear();
+        self.command = Command::Pointer;
+        self.drag = None;
+        self.fit = Some(Fit::Background);
+    }
+
+    /// Starts `command`, which ends the running one; its measurement goes (HLIB-045).
+    pub fn start(&mut self, command: Command) {
+        if command != Command::Pointer {
+            self.last = command.clone();
+        }
+        self.command = command;
+        self.drag = None;
+    }
+}
+
 impl AppState {
-    /// Opens part `part`'s 2D windows (HLIB-057), adding the first when it has none.
+    /// Opens part `part`'s 2D windows (HLIB-057), adding the first when it has none, in the
+    /// place of its 3D window.
     pub fn open_part_window2d(&mut self, part: ObjectId) -> Result<(), String> {
         let doc = self.library_doc()?;
         doc.get(part).ok_or("No such part")?;
@@ -129,14 +325,13 @@ impl AppState {
             Some(w) => w.id,
             None => self.add_window2d(part)?,
         };
-        self.harness_w2d = Some(Window2d {
-            part,
-            window,
-            rows: 2,
-            columns: 2,
-            scale_factor: 2.0,
-            ..Window2d::default()
-        });
+        self.close_window3d();
+        // The page editor is out of sight: Del and paste must not reach its selection.
+        self.canvas.has_keys = false;
+        if let Some(l) = &mut self.harness_window {
+            l.behind = true;
+        }
+        self.harness_w2d = Some(Window2d::new(part, window));
         Ok(())
     }
 
@@ -145,54 +340,76 @@ impl AppState {
         let (id, c) = w2::add_window(self.library_doc()?, part);
         self.library_commit("Add 2D window", vec![c])?;
         if let Some(w) = &mut self.harness_w2d {
-            w.window = id;
-            w.selection.clear();
+            w.show(id);
         }
         Ok(id)
     }
 
     /// Removes the shown 2D window (Ctrl+Shift+F2); another one of the part is shown.
     pub fn remove_window2d(&mut self) -> Result<(), String> {
-        let w = self.harness_w2d.as_ref().ok_or("Open the 2D windows")?;
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
         let (part, window) = (w.part, w.window);
         let cs = w2::remove_window(self.library_doc()?, window)?;
         self.library_commit("Remove 2D window", cs)?;
-        let next = w2::windows(self.library_doc()?, part).first().map(|o| o.id);
-        match next {
-            Some(n) => {
-                if let Some(w) = &mut self.harness_w2d {
-                    w.window = n;
-                    w.selection.clear();
-                }
-            }
+        match w2::windows(self.library_doc()?, part).first().map(|o| o.id) {
+            Some(n) => self.harness_w2d.as_mut().expect("open").show(n),
             None => self.harness_w2d = None,
         }
         Ok(())
     }
 
-    fn window2d(&self) -> Result<(ObjectId, Vec<ObjectId>), String> {
-        let w = self.harness_w2d.as_ref().ok_or("Open the 2D windows")?;
-        Ok((w.window, w.selection.iter().copied().collect()))
+    /// The shown window and the selected objects.
+    pub(crate) fn window2d(&self) -> Result<(ObjectId, Vec<ObjectId>), String> {
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
+        Ok((w.window, w.objects()))
     }
 
-    /// Adds `shapes` to the shown window as elements (HLIB-060).
+    fn select_window2d(&mut self, ids: impl IntoIterator<Item = ObjectId>) {
+        if let Some(w) = &mut self.harness_w2d {
+            w.selection = ids.into_iter().map(Node::Object).collect();
+        }
+    }
+
+    /// Adds `shapes` to the shown window as elements (HLIB-060), a drawing of several as a
+    /// group, and selects what it made.
     pub fn draw_window2d(&mut self, shapes: Vec<Shape>) -> Result<Vec<ObjectId>, String> {
         let (window, _) = self.window2d()?;
-        let (ids, cs): (Vec<ObjectId>, Vec<Change>) = shapes
+        let (ids, mut cs): (Vec<ObjectId>, Vec<Change>) = shapes
             .into_iter()
             .map(|s| graphics::new_element(window, s))
             .unzip();
+        let mut made = ids.clone();
+        if ids.len() > 1 {
+            let (g, grouped) = groups::group(window, &ids, None);
+            cs.extend(grouped);
+            made = vec![g];
+        }
         self.library_commit("Draw", cs)?;
+        self.select_window2d(made);
         Ok(ids)
     }
 
-    /// Transforms the selection (HLIB-058: Move, Rotate, Mirror, Scale).
+    /// Transforms the selection (HLIB-058), the connecting point with it.
     pub fn transform_window2d(&mut self, t: &Transform) -> Result<(), String> {
-        let (_, sel) = self.window2d()?;
-        if sel.is_empty() {
+        let (window, sel) = self.window2d()?;
+        let doc = self.library_doc()?;
+        let mut cs = w2::transform(doc, &sel, t);
+        let nodes = &self.harness_w2d.as_ref().ok_or(NOT_OPEN)?.selection;
+        if let (true, Some(o)) = (nodes.contains(&Node::ConnectingPoint), doc.get(window)) {
+            let (p, a) = w2::connecting_point(o);
+            let to = t.apply(p);
+            let x = t.apply_vector(pt(a.to_radians().cos(), a.to_radians().sin()));
+            for (k, v) in [
+                (w2::CP_X_KEY, to.x),
+                (w2::CP_Y_KEY, to.y),
+                (w2::CP_ROTATION_KEY, x.y.atan2(x.x).to_degrees()),
+            ] {
+                cs.push(Change::set(window, k, Value::Dec(v)));
+            }
+        }
+        if cs.is_empty() {
             return Err("Select objects first".into());
         }
-        let cs = w2::transform(self.library_doc()?, &sel, t);
         self.library_commit("Edit", cs)
     }
 
@@ -206,24 +423,28 @@ impl AppState {
     /// Group (at least two objects) and Ungroup (HLIB-058).
     pub fn group_window2d(&mut self) -> Result<ObjectId, String> {
         let (window, sel) = self.window2d()?;
+        let doc = self.library_doc()?;
+        // Points belong to the window, not to a drawing in it.
+        let sel: Vec<ObjectId> = sel
+            .into_iter()
+            .filter(|id| doc.get(*id).is_some_and(|o| o.class != p2::CLASS))
+            .collect();
         if sel.len() < 2 {
             return Err("Select at least two objects to group".into());
         }
-        let (g, cs) = seized_core::groups::group(window, &sel, None);
+        let (g, cs) = groups::group(window, &sel, None);
         self.library_commit("Group", cs)?;
-        if let Some(w) = &mut self.harness_w2d {
-            w.selection = [g].into_iter().collect();
-        }
+        self.select_window2d([g]);
         Ok(g)
     }
 
     pub fn ungroup_window2d(&mut self) -> Result<(), String> {
         let (_, sel) = self.window2d()?;
-        let cs = w2::ungroup(self.library_doc()?, &sel)?;
+        let doc = self.library_doc()?;
+        let inner = direct(doc, &sel);
+        let cs = w2::ungroup(doc, &sel)?;
         self.library_commit("Ungroup", cs)?;
-        if let Some(w) = &mut self.harness_w2d {
-            w.selection.clear();
-        }
+        self.select_window2d(inner);
         Ok(())
     }
 
@@ -232,9 +453,7 @@ impl AppState {
         let (window, sel) = self.window2d()?;
         let (g, cs) = w2::merge(self.library_doc()?, window, &sel)?;
         self.library_commit("Merge group", cs)?;
-        if let Some(w) = &mut self.harness_w2d {
-            w.selection = [g].into_iter().collect();
-        }
+        self.select_window2d([g]);
         Ok(g)
     }
 
@@ -251,10 +470,11 @@ impl AppState {
 
     /// Symbol derivation (HPRT-045) into the shown window with the window's options.
     pub fn derive_window2d(&mut self) -> Result<ObjectId, String> {
-        let w = self.harness_w2d.as_ref().ok_or("Open the 2D windows")?;
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
         let (part, window, d) = (w.part, w.window, w.derivation.clone());
         let (g, cs) = seized_core::harness_symbol::derive(self.library_doc()?, part, window, &d)?;
         self.library_commit("Symbol derivation", cs)?;
+        self.select_window2d([g]);
         Ok(g)
     }
 
@@ -266,159 +486,194 @@ impl AppState {
         self.library_commit("Arrange", cs)
     }
 
-    /// Deletes the selection with the groups it empties.
+    /// Deletes the selection with the groups it empties, or the measurement (HLIB-045). The
+    /// connecting point and the points of the 3D window stay (HPRT-028, HPRT-042).
     pub fn delete_window2d(&mut self) -> Result<(), String> {
         let (window, sel) = self.window2d()?;
+        if let Some(w) = &mut self.harness_w2d
+            && matches!(w.command, Command::Measure { .. })
+        {
+            w.command = Command::Pointer;
+            return Ok(());
+        }
         let doc = self.library_doc()?;
         let gone: std::collections::HashSet<ObjectId> =
             w2::resolve(doc, &sel).into_iter().collect();
-        let mut cs: Vec<Change> = gone.iter().map(|id| Change::Remove(*id)).collect();
+        let mut cs = Vec::new();
+        for id in &gone {
+            cs.push(match doc.get(*id) {
+                Some(o) if o.class == p2::CLASS => p2::remove(doc, *id)?,
+                _ => Change::Remove(*id),
+            });
+        }
         cs.extend(
-            seized_core::groups::emptied(doc, window, &gone)
+            groups::emptied(doc, window, &gone)
                 .into_iter()
                 .map(Change::Remove),
         );
         self.library_commit("Delete", cs)?;
-        if let Some(w) = &mut self.harness_w2d {
-            w.selection.clear();
-        }
+        self.select_window2d([]);
         Ok(())
     }
 
-    /// A click in the shown window (HLIB-058, HLIB-060): the running command takes it (snapped
-    /// by the grid mode), else it selects what is under it; Ctrl adds or removes.
-    pub fn click_window2d(
-        &mut self,
-        p: Point,
-        hovered: Option<ObjectId>,
-        ctrl: bool,
-    ) -> Result<(), String> {
-        let w = self.harness_w2d.as_ref().ok_or("Open the 2D windows")?;
-        let doc = self.library_doc()?;
-        let wo = doc.get(w.window).ok_or("No such 2D window")?;
-        let p = w2::snap(
-            wo,
-            p,
-            &w2::key_points(doc, w.window),
-            w.view.tolerance_mm() * 3.0,
-        );
-        let (rows, columns, factor) = (w.rows, w.columns, w.scale_factor);
-        let w = self.harness_w2d.as_mut().expect("open");
-        match &mut w.extra {
-            Extra::Point => return self.draw_window2d(vec![Shape::Point { at: p }]).map(drop),
-            Extra::Grid(pts) => {
-                pts.push(p);
-                if pts.len() == 3 {
-                    let s = w2::grid_shapes(pts[0], pts[1], pts[2], rows, columns);
-                    pts.clear();
-                    return self
-                        .draw_window2d(s.ok_or("The grid needs a width and a height")?)
-                        .map(drop);
+    /// The running command's next point, as it is (HLIB-060): with its last one the command
+    /// draws and ends, and Space starts it again.
+    pub fn window2d_point(&mut self, p: Point) -> Result<(), String> {
+        let w = self.harness_w2d.as_mut().ok_or(NOT_OPEN)?;
+        match &mut w.command {
+            Command::Pointer => Ok(()),
+            Command::Editor(t) => match t.pick(p) {
+                Outcome::Draw(shapes) => {
+                    w.command = Command::Pointer;
+                    self.draw_window2d(shapes).map(drop)
                 }
-                return Ok(());
-            }
-            Extra::Ellipse(pts) => {
-                pts.push(p);
-                if pts.len() == 3 {
-                    let s = w2::ellipse(pts[0], pts[1], pts[2]);
-                    pts.clear();
-                    return self
-                        .draw_window2d(vec![s.ok_or("The ellipse needs both axes")?])
-                        .map(drop);
+                Outcome::Transform(t) => {
+                    w.command = Command::Pointer;
+                    self.transform_window2d(&t)
                 }
-                return Ok(());
-            }
-            Extra::Text => {
-                let text = w.text.clone();
-                return self.add_window2d_text(p, &text).map(drop);
-            }
-            Extra::Annotation(pts) => {
-                pts.push(p);
-                if pts.len() == 2 {
-                    let (base, note) = (pts[0], pts[1]);
-                    pts.clear();
-                    let text = w.text.clone();
-                    return self.add_window2d_annotation(base, note, &text).map(drop);
+                _ => Ok(()),
+            },
+            Command::Measure {
+                chain,
+                points,
+                ended,
+            } => {
+                if *ended || (!*chain && points.len() == 2) {
+                    points.clear();
+                    *ended = false;
                 }
-                return Ok(());
+                points.push(p);
+                Ok(())
             }
-            Extra::Table(pts) => {
-                pts.push(p);
-                if pts.len() == 2 {
-                    let (a, b) = (pts[0], pts[1]);
-                    pts.clear();
-                    let mut t = w.table.table.clone();
-                    if t.cells.is_empty() {
-                        t = seized_core::harness_table::Table {
-                            cells: seized_core::harness_table::Table::empty(rows, columns).cells,
-                            ..t
-                        };
-                    }
-                    let (window, _) = self.window2d()?;
-                    let (g, cs) = seized_core::harness_table::add(window, &t, a, b);
-                    self.library_commit("Table", cs)?;
-                    if let Some(w) = &mut self.harness_w2d {
-                        w.selection = [g].into_iter().collect();
-                    }
+            Command::Pick(pick, points) => {
+                points.push(p);
+                if pick.needed() != Some(points.len()) {
+                    return Ok(());
                 }
-                return Ok(());
+                let (pick, points) = (pick.clone(), std::mem::take(points));
+                w.command = Command::Pointer;
+                self.finish_window2d_pick(pick, points)
             }
-            Extra::None => {}
         }
-        if w.tool == Tool::Idle {
-            let selectable = hovered.filter(|id| doc_flag(self, *id, w2::SELECTABLE_KEY));
-            let w = self.harness_w2d.as_mut().expect("open");
-            match (selectable, ctrl) {
-                (Some(id), true) => {
-                    if !w.selection.shift_remove(&id) {
-                        w.selection.insert(id);
-                    }
+    }
+
+    /// Finish, the right mouse button and Space: ends a polyline, a polygon, a spline or a
+    /// chain of measurements with the points it has.
+    pub fn finish_window2d(&mut self) -> Result<(), String> {
+        let w = self.harness_w2d.as_mut().ok_or(NOT_OPEN)?;
+        match &mut w.command {
+            Command::Editor(t @ Tool::Polyline { .. }) => {
+                let shapes = t.complete();
+                if shapes.is_empty() {
+                    return Err("It needs more points".into());
                 }
-                (Some(id), false) => w.selection = [id].into_iter().collect(),
-                (None, false) => w.selection.clear(),
-                (None, true) => {}
+                w.command = Command::Pointer;
+                self.draw_window2d(shapes).map(drop)
             }
-            return Ok(());
-        }
-        match w.tool.pick(p) {
-            Outcome::Draw(shapes) => self.draw_window2d(shapes).map(drop),
-            Outcome::Transform(t) => self.transform_window2d(&t),
-            Outcome::AskScale(origin) => self.transform_window2d(&Transform::scale(factor, origin)),
-            Outcome::Select(a, b) => {
-                let r = seized_geom::Rect::from_corners(a, b);
-                let doc = self.library_doc()?;
-                let (window, _) = self.window2d()?;
-                let inside: IndexSet<ObjectId> = graphics::elements(doc, window)
-                    .into_iter()
-                    .filter(|o| graphics::shape_of(o).is_some_and(|s| s.inside(r)))
-                    .map(|o| seized_core::groups::unit_of(doc, o.id, true))
-                    .collect();
-                if let Some(w) = &mut self.harness_w2d {
-                    w.selection = inside;
-                }
+            Command::Pick(Pick::Spline, points) => {
+                let points = std::mem::take(points);
+                w.command = Command::Pointer;
+                self.finish_window2d_pick(Pick::Spline, points)
+            }
+            Command::Measure {
+                chain: true, ended, ..
+            } => {
+                *ended = true;
                 Ok(())
             }
             _ => Ok(()),
         }
     }
 
+    /// Space (HLIB-060): finishes the running command, or starts the last one again.
+    pub fn repeat_window2d(&mut self) -> Result<(), String> {
+        let w = self.harness_w2d.as_mut().ok_or(NOT_OPEN)?;
+        if w.command == Command::Pointer {
+            let last = w.last.clone();
+            w.start(last);
+            return Ok(());
+        }
+        self.finish_window2d()
+    }
+
+    fn finish_window2d_pick(&mut self, pick: Pick, mut p: Vec<Point>) -> Result<(), String> {
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
+        let (window, rows, columns) = (w.window, w.rows, w.columns);
+        let text = w.text.clone();
+        match pick {
+            Pick::Text => self.add_window2d_text(p[0], &text).map(drop),
+            Pick::Annotation => self.add_window2d_annotation(p[0], p[1], &text).map(drop),
+            Pick::Dimension => {
+                let doc = self.library_doc()?;
+                // HLIB-061: the ends taken from key points stay on them.
+                let held = w2::anchored(doc, window, &mut p[..2], EXACT);
+                let dim = Pick::dimension(&p).ok_or("The dimension needs two points")?;
+                let (id, c) = seized_core::dimension::new_dimension(window, dim, &self.settings);
+                let mut cs = vec![c];
+                cs.extend(held.map(|v| Change::set(id, w2::ANCHORS_KEY, v)));
+                self.library_commit("Dimension", cs)?;
+                self.select_window2d([id]);
+                Ok(())
+            }
+            Pick::Table(t) => {
+                let (g, cs) = ht::add(window, &t, p[0], p[1]);
+                self.library_commit("Table", cs)?;
+                self.select_window2d([g]);
+                Ok(())
+            }
+            Pick::DimensionPoint => {
+                let (id, c) = p2::add_dimension_point(self.library_doc()?, window, p[0], "")?;
+                self.library_commit("Dimension point", vec![c])?;
+                self.select_window2d([id]);
+                Ok(())
+            }
+            Pick::Drawing(file) => self.import_window2d(&file, Some(p[0])).map(drop),
+            Pick::Point | Pick::Rectangle | Pick::Grid | Pick::Ellipse | Pick::Spline => {
+                let shapes = pick.shapes(&p, rows, columns);
+                if shapes.is_empty() {
+                    return Err("These points make no shape".into());
+                }
+                self.draw_window2d(shapes).map(drop)
+            }
+        }
+    }
+
+    fn window2d_text(&self, window: ObjectId, at: Point, text: &str) -> (ObjectId, Change) {
+        use seized_core::text as tx;
+        let f = self
+            .harness_w2d
+            .as_ref()
+            .map(|w| w.font)
+            .unwrap_or_default();
+        let text = if text.trim().is_empty() {
+            self.i18n.tr("Text").to_string()
+        } else {
+            text.to_string()
+        };
+        tx::new_text(
+            window,
+            at,
+            [
+                (tx::CONTENT_KEY, Value::Text(text)),
+                (tx::SIZE_KEY, Value::Coord(f.size)),
+                (tx::FONT_KEY, Value::Int(f.font)),
+                (tx::BOLD_KEY, Value::Bool(f.bold)),
+                (tx::ITALIC_KEY, Value::Bool(f.italic)),
+            ],
+        )
+    }
+
     /// A text at `p` (HLIB-061).
     pub fn add_window2d_text(&mut self, p: Point, text: &str) -> Result<ObjectId, String> {
         let (window, _) = self.window2d()?;
-        let (id, c) = seized_core::text::new_text(
-            window,
-            p,
-            [(
-                seized_core::text::CONTENT_KEY,
-                Value::Text(text.to_string()),
-            )],
-        );
+        let (id, c) = self.window2d_text(window, p, text);
         self.library_commit("Text", vec![c])?;
+        self.select_window2d([id]);
         Ok(id)
     }
 
     /// An annotation (HLIB-061): the note's text at `note`, a leader from `base` to it, both
-    /// grouped so they move together.
+    /// grouped so they move together. A base on a key point follows it.
     pub fn add_window2d_annotation(
         &mut self,
         base: Point,
@@ -426,19 +681,15 @@ impl AppState {
         text: &str,
     ) -> Result<ObjectId, String> {
         let (window, _) = self.window2d()?;
-        let (t, ct) = seized_core::text::new_text(
-            window,
-            note,
-            [(
-                seized_core::text::CONTENT_KEY,
-                Value::Text(text.to_string()),
-            )],
-        );
+        let held = w2::anchored(self.library_doc()?, window, &mut [base], EXACT);
+        let (t, ct) = self.window2d_text(window, note, text);
         let (l, cl) = graphics::new_element(window, Shape::Line { a: base, b: note });
-        let (g, cg) = seized_core::groups::group(window, &[t, l], None);
+        let (g, cg) = groups::group(window, &[t, l], None);
         let mut cs = vec![ct, cl];
+        cs.extend(held.map(|v| Change::set(l, w2::ANCHORS_KEY, v)));
         cs.extend(cg);
         self.library_commit("Annotation", cs)?;
+        self.select_window2d([g]);
         Ok(g)
     }
 
@@ -512,713 +763,645 @@ impl AppState {
         std::fs::write(file, bytes).map_err(|e| format!("{}: {e}", file.display()))
     }
 
-    /// Imports a DXF or DWG drawing into the shown 2D window at its place (HLIB-063); the
-    /// imported elements keep only the common properties. Returns how many came in.
-    pub fn import_window2d(&mut self, file: &std::path::Path) -> Result<usize, String> {
+    /// Imports a DXF or DWG drawing into the shown 2D window (HLIB-063), its lower left corner
+    /// at `at`, or at its own place; the imported elements keep only the common properties.
+    /// Returns how many came in.
+    pub fn import_window2d(&mut self, file: &Path, at: Option<Point>) -> Result<usize, String> {
         let (window, _) = self.window2d()?;
         let converter = self.settings.text(crate::dxf_ui::CONVERTER_SETTING);
         let drawing = crate::dxf_import_ui::read_drawing(file, &converter, &self.i18n)?;
-        let objs = crate::dxf_import_ui::objects(
+        let mut objs = crate::dxf_import_ui::objects(
             window,
             &drawing.elements,
             &Default::default(),
             &seized_io::dxf::Maps::default(),
         );
+        let area = objs
+            .iter()
+            .filter_map(|o| graphics::shape_of(o).map(Shape::bounds))
+            .reduce(seized_geom::Rect::union);
+        if let (Some(at), Some(area)) = (at, area) {
+            let t = Transform::translate(at - area.min);
+            for o in &mut objs {
+                if let Some(s) = graphics::shape_of(o).map(|s| s.transform(&t)) {
+                    o.props
+                        .insert_raw(graphics::GEOMETRY_KEY, 0, Value::Shape(s));
+                }
+            }
+        }
         let n = objs.len();
         // HPRT-046: one symbol named after the file, merged until exploded.
         let ids: Vec<ObjectId> = objs
             .iter()
-            .filter(|o| seized_core::groups::group_of(o).is_none())
+            .filter(|o| groups::group_of(o).is_none())
             .map(|o| o.id)
             .collect();
         let mut cs: Vec<Change> = objs.into_iter().map(Change::Insert).collect();
+        let mut made = None;
         if !ids.is_empty() {
-            cs.extend(w2::imported_symbol(window, &ids, file).1);
+            let (g, merged) = w2::imported_symbol(window, &ids, file);
+            cs.extend(merged);
+            made = Some(g);
         }
         self.library_commit("Import drawing", cs)?;
+        self.select_window2d(made);
         Ok(n)
     }
 
+    /// Edit > Import > Drawing: asks for the file; the next click places it (HLIB-063).
+    fn import_window2d_dialog(&mut self) -> Result<(), String> {
+        let Some(f) = self
+            .picker
+            .open_file(&self.projects_dir, crate::picker::FileKind::Cad)
+        else {
+            return Ok(());
+        };
+        let w = self.harness_w2d.as_mut().ok_or(NOT_OPEN)?;
+        w.start(Command::Pick(Pick::Drawing(f), Vec::new()));
+        Ok(())
+    }
+
+    /// Edit > Export > Drawing: asks where the DXF or DWG file goes (HLIB-063).
+    fn export_window2d_dialog(&mut self) -> Result<(), String> {
+        let w = self.harness_w2d.as_ref().ok_or(NOT_OPEN)?;
+        let number = self
+            .library_doc()?
+            .get(w.part)
+            .map(|o| seized_core::parts::Part(o).number().to_string())
+            .unwrap_or_default();
+        let Some(f) = self.model_target(&number, crate::picker::FileKind::Cad, "dxf") else {
+            return Ok(());
+        };
+        self.export_window2d(&f)
+    }
+
     /// Sets a property of the window or of an element.
-    fn set_window2d(&mut self, id: ObjectId, key: &'static str, v: Value) -> Result<(), String> {
+    pub(crate) fn set_window2d(
+        &mut self,
+        id: ObjectId,
+        key: &'static str,
+        v: Value,
+    ) -> Result<(), String> {
         // HPRT-047: nothing in a merged group is edited.
         w2::check_editable(self.library_doc()?, &[id])?;
         self.library_commit("Property", vec![Change::set(id, key, v)])
     }
 }
 
-fn doc_flag(s: &AppState, id: ObjectId, key: &str) -> bool {
-    s.library_doc()
-        .ok()
-        .and_then(|d| d.get(id))
-        .is_some_and(|o| o.get(key).and_then(Value::as_bool) != Some(false))
+const NOT_OPEN: &str = "Open the 2D windows";
+
+/// A point is on a key point within this, mm: the grid mode put it there.
+const EXACT: f64 = 1e-6;
+
+/// What the groups of `ids` hold directly.
+fn direct(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
+    doc.iter()
+        .filter(|o| groups::group_of(o).is_some_and(|g| ids.contains(&g)))
+        .map(|o| o.id)
+        .collect()
 }
 
-/// The sheet the canvas draws: the window's background, without a frame.
-fn sheet(size: (f64, f64)) -> seized_io::scene::FrameView {
-    let mut frame = seized_core::plot_frame::built_in()[0].clone();
-    frame.size_mm = size;
-    frame.columns.count = 0;
-    frame.rows.count = 0;
-    frame.lines.clear();
-    frame.fields.clear();
-    let path_texts = frame.default_path_texts();
-    seized_io::scene::FrameView {
-        frame: std::rc::Rc::new(frame),
-        scale: 1.0,
-        size_mm: size,
-        columns: Vec::new(),
-        rows: Vec::new(),
-        path_texts,
-        fields: Vec::new(),
+/// The rows of the navigation tree of window `window` (HLIB-057): what every window has,
+/// then its drawing from the front to the back, groups holding their members, then its
+/// points.
+pub fn tree_rows(doc: &Document, window: ObjectId, i: &I18n) -> Vec<Row<Node>> {
+    let row = |id: Node, depth: usize, label: String, parent: bool| Row {
+        id,
+        depth,
+        label,
+        parent,
+    };
+    let mut out = vec![row(Node::Environment, 0, i.tr("Environment").into(), true)];
+    for (n, label) in [
+        (Node::Background, "Background"),
+        (Node::Grid, "Grid"),
+        (Node::ConnectingPoint, "Connecting point"),
+    ] {
+        out.push(row(n, 1, i.tr(label).into(), false));
+    }
+    let elements = graphics::elements(doc, window);
+    // A group stands where its front element does.
+    let mut held: std::collections::HashMap<Option<ObjectId>, Vec<ObjectId>> = Default::default();
+    for o in elements.iter().rev() {
+        let mut at = *o;
+        loop {
+            let g = groups::group_of(at).filter(|g| doc.get(*g).is_some());
+            let list = held.entry(g).or_default();
+            if list.contains(&at.id) {
+                break;
+            }
+            list.push(at.id);
+            match g.and_then(|g| doc.get(g)) {
+                Some(g) => at = g,
+                None => break,
+            }
+        }
+    }
+    let mut stack: Vec<(usize, ObjectId)> = held
+        .get(&None)
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|id| (0, *id))
+        .collect();
+    while let Some((depth, id)) = stack.pop() {
+        let Some(o) = doc.get(id) else { continue };
+        let inner = held.get(&Some(id)).map(Vec::as_slice).unwrap_or_default();
+        out.push(row(
+            Node::Object(id),
+            depth,
+            label(doc, o, i),
+            !inner.is_empty(),
+        ));
+        stack.extend(inner.iter().rev().map(|c| (depth + 1, *c)));
+    }
+    for o in p2::in_window(doc, window) {
+        let name = o.text(p2::NAME_KEY);
+        let kind = match o.text(p2::KIND_KEY) {
+            p2::END => "End point",
+            p2::CLIP => "Clip point",
+            p2::PIN => "Pin",
+            _ => "Dimension point",
+        };
+        let name = format!("{} {name}", i.tr(kind));
+        out.push(row(Node::Object(o.id), 0, name.trim().into(), false));
+    }
+    out
+}
+
+/// What object `o` is called in the tree: its name, else what it is, a text with what it
+/// says.
+pub fn label(doc: &Document, o: &seized_core::object::Object, i: &I18n) -> String {
+    let name = o.text(w2::ELEMENT_NAME_KEY);
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    if ht::of(doc, o.id).is_some() {
+        return i.tr("Table").into();
+    }
+    if groups::is_group(o) {
+        return i.tr("Group").into();
+    }
+    let kind = i.tr(graphics::kind_name(o));
+    match o.get(seized_core::text::CONTENT_KEY) {
+        Some(Value::Text(t)) => format!("{kind} {}", t.lines().next().unwrap_or_default()),
+        _ => kind.into(),
     }
 }
 
-/// The 2D windows' window.
-pub fn window(state: &mut AppState, ctx: &egui::Context) {
+/// The 2D windows over the work area (HLIB-057).
+pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let Some(mut w) = state.harness_w2d.take() else {
         return;
     };
-    let i = state.i18n.clone();
-    let mut open = true;
-    let mut asks: Vec<Ask> = Vec::new();
-    let mut click: Option<(Point, Option<ObjectId>, bool)> = None;
-    if !ctx.egui_wants_keyboard_input() {
-        ctx.input(|inp| {
-            if inp.key_pressed(egui::Key::F2) && inp.modifiers.command {
-                let part = w.part;
-                if inp.modifiers.shift {
-                    asks.push(Box::new(|s: &mut AppState| s.remove_window2d()));
-                } else {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.add_window2d(part).map(drop)
-                    }));
-                }
-            }
-            if inp.key_pressed(egui::Key::Escape) {
-                w.tool = Tool::Idle;
-                w.extra = Extra::None;
-            }
-            if inp.key_pressed(egui::Key::Space) {
-                let shapes = w.tool.complete();
-                if !shapes.is_empty() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.draw_window2d(shapes).map(drop)
-                    }));
-                }
-            }
-            if inp.key_pressed(egui::Key::Delete) && !w.selection.is_empty() {
-                asks.push(Box::new(|s: &mut AppState| s.delete_window2d()));
-            }
+    let known = state
+        .library_doc()
+        .is_ok_and(|d| d.get(w.part).is_some() && d.get(w.window).is_some());
+    if !known {
+        return;
+    }
+    if let Ok(doc) = state.library_doc() {
+        w.selection.retain(|n| match n {
+            Node::Object(id) => doc.get(*id).is_some(),
+            _ => true,
         });
     }
-    egui::Window::new(i.tr("2D windows"))
-        .id(egui::Id::unique("harness_window2d"))
-        .open(&mut open)
-        .default_size([760.0, 520.0])
-        .show(ctx, |ui| {
-            let Ok(doc) = state.library_doc() else { return };
-            // The window tabs (HLIB-057).
-            ui.horizontal(|ui| {
-                for o in w2::windows(doc, w.part) {
-                    if ui
-                        .selectable_label(o.id == w.window, o.text(w2::NAME_KEY))
-                        .clicked()
-                    {
-                        w.window = o.id;
-                        w.selection.clear();
-                    }
-                }
-                let part = w.part;
-                if ui.small_button("+").on_hover_text("Ctrl+F2").clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.add_window2d(part).map(drop)
-                    }));
-                }
-                if ui
-                    .small_button("−")
-                    .on_hover_text("Ctrl+Shift+F2")
-                    .clicked()
-                {
-                    asks.push(Box::new(|s: &mut AppState| s.remove_window2d()));
-                }
-            });
-            let Some(wo) = doc.get(w.window) else { return };
-            // The commands (HLIB-058, HLIB-060).
-            ui.horizontal_wrapped(|ui| {
-                let mut start = |t: Tool| {
-                    w.tool = t;
-                    w.extra = Extra::None;
-                };
-                if ui.small_button(i.tr("Pointer")).clicked() {
-                    start(Tool::Idle);
-                }
-                for (label, t) in [
-                    ("Line", Tool::Line { start: None }),
-                    (
-                        "Polyline",
-                        Tool::Polyline {
-                            points: Vec::new(),
-                            closed: false,
-                        },
-                    ),
-                    (
-                        "Polygon",
-                        Tool::Polyline {
-                            points: Vec::new(),
-                            closed: true,
-                        },
-                    ),
-                    (
-                        "Rectangle",
-                        Tool::Rectangle {
-                            first: None,
-                            from_center: false,
-                        },
-                    ),
-                    ("Circle", Tool::Curve(Curve::Circle { center: None })),
-                    (
-                        "Circle through three points",
-                        Tool::Curve(Curve::Circle3 { points: Vec::new() }),
-                    ),
-                    (
-                        "Arc about centre",
-                        Tool::Curve(Curve::ArcCenter {
-                            center: None,
-                            radius: None,
-                            start: None,
-                            sector: false,
-                        }),
-                    ),
-                    (
-                        "Arc through three points",
-                        Tool::Curve(Curve::Arc3 { points: Vec::new() }),
-                    ),
-                    ("Spline", Tool::Curve(Curve::Spline { points: Vec::new() })),
-                    ("Select area", Tool::SelectArea { first: None }),
-                    ("Move", Tool::Move { base: None }),
-                    ("Rotate", Tool::Rotate { pivot: None }),
-                    ("Mirror", Tool::Mirror { first: None }),
-                    ("Scale", Tool::Scale),
-                ] {
-                    if ui.small_button(i.tr(label)).clicked() {
-                        start(t);
-                    }
-                }
-                for (label, e) in [
-                    ("Point", Extra::Point),
-                    ("Grid", Extra::Grid(Vec::new())),
-                    ("Ellipse", Extra::Ellipse(Vec::new())),
-                    ("Text", Extra::Text),
-                    ("Annotation", Extra::Annotation(Vec::new())),
-                    ("Table", Extra::Table(Vec::new())),
-                ] {
-                    if ui.small_button(i.tr(label)).clicked() {
-                        w.tool = Tool::Idle;
-                        w.extra = e;
-                    }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i.tr("Text"));
-                ui.add(text_field(&mut w.text, 120.0));
-                ui.label(i.tr("Rows"));
-                ui.add(egui::DragValue::new(&mut w.rows).range(1..=200));
-                ui.label(i.tr("Columns"));
-                ui.add(egui::DragValue::new(&mut w.columns).range(1..=200));
-                ui.label(i.tr("Scale factor"));
-                ui.add(
-                    egui::DragValue::new(&mut w.scale_factor)
-                        .range(0.01..=100.0)
-                        .speed(0.01),
-                );
-                for (label, ask) in [
-                    (
-                        "Group",
-                        Box::new(|s: &mut AppState| s.group_window2d().map(drop)) as Ask,
-                    ),
-                    ("Ungroup", Box::new(|s: &mut AppState| s.ungroup_window2d())),
-                    (
-                        "Merge group",
-                        Box::new(|s: &mut AppState| s.merge_window2d().map(drop)),
-                    ),
-                    (
-                        "Explode symbol",
-                        Box::new(|s: &mut AppState| s.explode_window2d()),
-                    ),
-                    (
-                        "Flip horizontally",
-                        Box::new(|s: &mut AppState| s.flip_window2d(true)),
-                    ),
-                    (
-                        "Flip vertically",
-                        Box::new(|s: &mut AppState| s.flip_window2d(false)),
-                    ),
-                    (
-                        "Bring to front",
-                        Box::new(|s: &mut AppState| s.restack_window2d(Restack::Front)),
-                    ),
-                    (
-                        "Bring forward",
-                        Box::new(|s: &mut AppState| s.restack_window2d(Restack::Forward)),
-                    ),
-                    (
-                        "Send backward",
-                        Box::new(|s: &mut AppState| s.restack_window2d(Restack::Backward)),
-                    ),
-                    (
-                        "Send to back",
-                        Box::new(|s: &mut AppState| s.restack_window2d(Restack::Back)),
-                    ),
-                ] {
-                    if ui.small_button(i.tr(label)).clicked() {
-                        asks.push(ask);
-                    }
-                }
-                if ui.small_button(i.tr("Fit")).clicked() {
-                    w.view.request_fit();
-                }
-                // HLIB-063: the drawing to and from DXF or DWG.
-                ui.add(text_field(&mut w.drawing_file, 120.0))
-                    .on_hover_text(i.tr("DXF or DWG file"));
-                let f = std::path::PathBuf::from(w.drawing_file.trim());
-                if ui.small_button(i.tr("Export drawing")).clicked() {
-                    let f = f.clone();
-                    asks.push(Box::new(move |s: &mut AppState| s.export_window2d(&f)));
-                }
-                if ui.small_button(i.tr("Import drawing")).clicked() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.import_window2d(&f).map(drop)
-                    }));
-                }
-            });
-            // Table settings and import (HLIB-062).
-            if matches!(w.extra, Extra::Table(_)) {
-                let d = &mut w.table;
-                ui.horizontal_wrapped(|ui| {
-                    let mut title = d.table.title.clone().unwrap_or_default();
-                    let mut note = d.table.note.clone().unwrap_or_default();
-                    ui.label(i.tr("Title"));
-                    ui.add(text_field(&mut title, 90.0));
-                    ui.label(i.tr("Note"));
-                    ui.add(text_field(&mut note, 90.0));
-                    d.table.title = (!title.is_empty()).then_some(title);
-                    d.table.note = (!note.is_empty()).then_some(note);
-                    ui.checkbox(&mut d.table.header, i.tr("Use header"));
-                    ui.checkbox(&mut d.table.sorted, i.tr("Sort"));
-                    ui.checkbox(&mut d.table.numeric_sort, i.tr("Numeric sorting"));
-                });
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(i.tr("File"));
-                    ui.add(text_field(&mut d.file, 140.0));
-                    for (label, v, wid) in [
-                        ("Separator", &mut d.separator, 24.0),
-                        ("Ignore lines starting with", &mut d.ignore, 24.0),
-                        ("Columns", &mut d.columns, 48.0),
-                        ("Rows", &mut d.rows, 48.0),
-                    ] {
-                        ui.label(i.tr(label));
-                        ui.add(text_field(v, wid));
-                    }
-                    if ui.button(i.tr("Import")).clicked() {
-                        w.message = d.import().err();
-                    }
-                    ui.label(format!("{} × {}", d.table.cells.len(), d.table.columns()));
-                });
-            }
-            // Background and grid (HLIB-059).
-            let ((bw, bh), shown) = w2::background(wo);
-            let ((gx, gy), mode) = w2::grid(wo);
-            let id = w.window;
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i.tr("Background"));
-                for (name, pw, ph) in w2::PRESETS {
-                    if ui.small_button(name).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_window2d(id, w2::WIDTH_KEY, Value::Dec(pw))?;
-                            s.set_window2d(id, w2::HEIGHT_KEY, Value::Dec(ph))
-                        }));
-                    }
-                }
-                for (key, v) in [
-                    (w2::WIDTH_KEY, bw),
-                    (w2::HEIGHT_KEY, bh),
-                    (w2::GRID_X_KEY, gx),
-                    (w2::GRID_Y_KEY, gy),
-                ] {
-                    let mut x = v;
-                    let r = ui.add(egui::DragValue::new(&mut x).range(0.0..=10_000.0));
-                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && x != v {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_window2d(id, key, Value::Dec(x))
-                        }));
-                    }
-                }
-                let mut b = shown;
-                if ui.checkbox(&mut b, i.tr("Show background")).changed() {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.set_window2d(id, w2::BACKGROUND_SHOWN_KEY, Value::Bool(b))
-                    }));
-                }
-            });
-            // HPRT-042: the connecting point, never created or removed, only moved and turned.
-            let (cp, cp_rot) = w2::connecting_point(wo);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i.tr("Connecting point"));
-                for (key, v) in [
-                    (w2::CP_X_KEY, cp.x),
-                    (w2::CP_Y_KEY, cp.y),
-                    (w2::CP_ROTATION_KEY, cp_rot),
-                ] {
-                    let mut x = v;
-                    let r = ui.add(egui::DragValue::new(&mut x));
-                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && x != v {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_window2d(id, key, Value::Dec(x))
-                        }));
-                    }
-                }
-            });
-            // HPRT-044: which uses this window is the default for; Part > Defaults.
-            let uses = w2::defaults_of(doc, id);
-            ui.horizontal_wrapped(|ui| {
-                ui.label(i.tr("Default for"));
-                for u in w2::Use::ALL {
-                    if ui
-                        .selectable_label(uses.contains(&u), i.tr(u.label()))
-                        .clicked()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            let c = w2::set_default(s.library_doc()?, id, u)?;
-                            s.library_commit("Default window", vec![c])
-                        }));
-                    }
-                }
-                if uses.is_empty() {
-                    ui.weak(i.tr("(no default use)"));
-                }
-            });
-            points_panel(ui, &i, doc, id, &mut asks);
-            ui.horizontal_wrapped(|ui| {
-                for m in GridMode::ALL {
-                    if ui.selectable_label(m == mode, i.tr(m.label())).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_window2d(id, w2::GRID_MODE_KEY, Value::Text(m.key().into()))
-                        }));
-                    }
-                }
-            });
-            // The properties of the selection (HLIB-064), a text's formula (HDOC-017), a
-            // wire symbol element's driven properties (HPRT-039); nothing of a merged group
-            // (HPRT-047).
-            if let Some(sel) = w.selection.first().copied()
-                && let Some(o) = doc.get(sel)
-            {
-                if let Err(e) = w2::check_editable(doc, &[sel]) {
-                    ui.weak(i.tr(&e));
-                } else {
-                    properties(ui, &i, o, &mut asks);
-                    if o.class == seized_core::props::class::TEXT
-                        && w.formula.is_none()
-                        && ui.small_button(i.tr("Formula…")).clicked()
-                    {
-                        w.formula = Some(FormulaEdit {
-                            target: sel,
-                            property: None,
-                            want: seized_core::formula::Type::Text,
-                            formula: seized_core::formula::Formula::of(o).unwrap_or_default(),
-                        });
-                    }
-                    let wire_symbol = doc
-                        .get(w.part)
-                        .and_then(seized_core::harness_library::item_type)
-                        == Some(seized_core::harness_library::ItemType::WireSymbol);
-                    if wire_symbol {
-                        driven_properties(ui, &i, o, &mut w.formula, &mut asks);
-                    }
-                }
-            }
-            if let Some(edit) = &mut w.formula {
-                let (target, property) = (edit.target, edit.property);
-                match crate::formula_ui::editor(ui, &i, doc, &mut edit.formula, edit.want) {
-                    Some(true) => {
-                        let f = edit.formula.clone();
-                        asks.push(Box::new(move |s: &mut AppState| match property {
-                            None => s.set_window2d(
-                                target,
-                                seized_core::formula::FORMULA_KEY,
-                                f.to_value(),
-                            ),
-                            Some(p) => {
-                                let doc = s.library_doc()?;
-                                let o = doc.get(target).ok_or("The element is gone")?;
-                                let c = seized_core::harness_symbol::set_formula(o, p, Some(f))?;
-                                s.library_commit("Formula", vec![c])
-                            }
-                        }));
-                        w.formula = None;
-                    }
-                    Some(false) => w.formula = None,
-                    None => {}
-                }
-            }
-            derivation_panel(ui, &i, &mut w, &mut asks);
+    let i = state.i18n.clone();
+    let mut asks: Vec<Ask> = Vec::new();
+    let mut open = true;
+    egui::Panel::top("w2d_bar").show(ui, |ui| bar(state, ui, &i, &mut w, &mut open, &mut asks));
+    egui::Panel::left("w2d_tree")
+        .default_size(190.0)
+        .show(ui, |ui| navigation(state, ui, &i, &mut w));
+    egui::Panel::right("w2d_tools")
+        .default_size(330.0)
+        .show(ui, |ui| {
             if let Some(m) = &w.message {
-                ui.colored_label(ui.visuals().warn_fg_color, m);
+                ui.colored_label(ui.visuals().warn_fg_color, i.tr(m));
             }
-            // The drawing.
-            let display = state.display_format();
-            let languages = state.display_languages();
-            let Some(mut content) = seized_io::scene::content_of(
-                doc,
-                w.window,
-                &seized_io::scene::SceneOptions {
-                    settings: &state.settings,
-                    languages: &languages,
-                    project: None,
-                    display: &display,
-                    show_invisible: false,
-                    empty_text: None,
-                    edit_background: false,
-                },
-            ) else {
-                return;
-            };
-            // ADR-0163: texts with a formula show its value, here with the part as its
-            // context (the library has no document or project).
-            let part = doc.get(w.part);
-            for it in &mut content.items {
-                if let (Some(look), Some(o)) = (&mut it.text, doc.get(it.id))
-                    && let Some(f) = seized_core::formula::Formula::of(o)
-                {
-                    let env = seized_core::formula::Env {
-                        doc,
-                        object: Some(o),
-                        part,
-                        document: None,
-                        project: None,
-                        format: &display,
-                    };
-                    look.lines = vec![seized_core::formula::show(&f, &env)];
-                }
-            }
-            w.view.grid_mm = gx.max(gy).max(0.01) as f32;
-            w.view.show_grid = w2::grid_shown(wo);
-            w.view.snap_grid = false;
-            let cursor = w.view.cursor_mm.map(|c| pt(f64::from(c.x), f64::from(c.y)));
-            let subject: Vec<Shape> =
-                w2::resolve(doc, &w.selection.iter().copied().collect::<Vec<_>>())
-                    .iter()
-                    .filter_map(|id| doc.get(*id))
-                    .filter_map(graphics::shape_of)
-                    .cloned()
-                    .collect();
-            let mut overlay = cursor
-                .map(|c| w.tool.preview(c, &subject))
-                .unwrap_or_default();
-            // The connecting point (HPRT-042) and the end and clip points (HPRT-027) as
-            // arrows, never part of the drawing; a clip point ringed.
-            {
-                let (p, a) = w2::connecting_point(wo);
-                overlay.extend(arrow(p, a));
-                for o in seized_core::harness_points2d::points(doc, w.part) {
-                    if o.parent != Some(wo.id) {
-                        continue;
-                    }
-                    use seized_core::harness_points2d as p2;
-                    let (p, a) = p2::placement(o);
-                    let size = o.get(p2::SIZE_KEY).and_then(Value::as_dec).unwrap_or(0.5);
-                    match o.text(p2::KIND_KEY) {
-                        p2::CLIP => {
-                            overlay.extend(arrow(p, a));
-                            overlay.push(Shape::Circle {
-                                center: p,
-                                radius: 2.0,
-                            });
-                        }
-                        // HPRT-041: round or square, of the 3D pin's size.
-                        p2::PIN if o.text(p2::SHAPE_KEY) == "square" => {
-                            overlay.push(Shape::rect(
-                                pt(p.x - size, p.y - size),
-                                pt(p.x + size, p.y + size),
-                            ));
-                        }
-                        p2::PIN => overlay.push(Shape::Circle {
-                            center: p,
-                            radius: size,
-                        }),
-                        // HPRT-043: a cross.
-                        p2::DIMENSION => {
-                            overlay.push(Shape::Line {
-                                a: pt(p.x - 1.5, p.y - 1.5),
-                                b: pt(p.x + 1.5, p.y + 1.5),
-                            });
-                            overlay.push(Shape::Line {
-                                a: pt(p.x - 1.5, p.y + 1.5),
-                                b: pt(p.x + 1.5, p.y - 1.5),
-                            });
-                        }
-                        _ => overlay.extend(arrow(p, a)),
-                    }
-                }
-            }
-            let tracked: Vec<Shape> = Vec::new();
-            let none_arrows = [];
-            let none_marks = [];
-            let images = std::collections::HashMap::new();
-            let fonts = std::collections::HashMap::new();
-            let scene = crate::canvas::Scene {
-                content: &content,
-                overlay: &overlay,
-                tracked: (&tracked, egui::Color32::TRANSPARENT),
-                selected: &w.selection,
-                agent_marked: &[],
-                unit_of: &|id| id,
-                window: None,
-                base: None,
-                background: seized_core::color::Background::from_key(
-                    &state.settings.text("user.graphics.background"),
-                ),
-                crosshairs: false,
-                insertion_points: false,
-                point_arrows: &none_arrows,
-                qr_shift_jis: false,
-                images: &images,
-                greeking: state.settings.int(seized_core::settings::GREEKING_SETTING) as f32,
-                text_box_mm: None,
-                fonts: &fonts,
-                message_marks: &none_marks,
-            };
-            let size = if shown { (bw, bh) } else { (0.0, 0.0) };
-            let (response, hovered) = w.view.show(ui, &sheet(size), &scene);
-            if response.clicked()
-                && let Some(c) = w.view.cursor_mm
-            {
-                let ctrl = ui.input(|k| k.modifiers.command);
-                click = Some((pt(f64::from(c.x), f64::from(c.y)), hovered, ctrl));
-            }
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    commands(ui, &i, &mut w, &mut asks);
+                    ui.separator();
+                    crate::harness_window2d_props_ui::panel(state, ui, &i, &mut w, &mut asks);
+                    derivation_panel(ui, &i, &mut w, &mut asks);
+                });
         });
+    egui::Panel::bottom("w2d_command").show(ui, |ui| command_bar(ui, &i, &mut w, &mut asks));
+    crate::harness_table_ui::window(ui.ctx(), &i, &mut w, &mut asks);
+    let input = crate::harness_window2d_view_ui::draw(state, ui, &mut w);
     if !open {
         return;
     }
     state.harness_w2d = Some(w);
-    let mut message = None;
-    if let Some((p, hovered, ctrl)) = click {
-        message = state.click_window2d(p, hovered, ctrl).err();
+    if let Some(input) = input {
+        asks.push(Box::new(move |s: &mut AppState| s.window2d_mouse(&input)));
     }
+    // What went wrong stays to be read until something else is done.
     for a in asks {
-        if let Err(e) = a(state) {
-            message = Some(e);
+        let r = a(state);
+        if let Some(w) = &mut state.harness_w2d {
+            w.message = r.err();
         }
     }
-    if let Some(w) = &mut state.harness_w2d {
-        w.message = message;
-    }
+    state.window2d_keys(ui.ctx());
 }
 
-/// The properties panel (HLIB-064): name and flags, position, rotation and scale.
-fn properties(
+/// The window tabs, the views, and the ways to the part's other windows.
+fn bar(
+    state: &AppState,
     ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    o: &seized_core::object::Object,
+    i: &I18n,
+    w: &mut Window2d,
+    open: &mut bool,
     asks: &mut Vec<Ask>,
 ) {
-    let id = o.id;
-    egui::CollapsingHeader::new(i.tr("Properties"))
-        .default_open(true)
-        .show(ui, |ui| {
-            egui::Grid::new("w2d_props").show(ui, |ui| {
-                ui.label(i.tr("Name"));
-                let mut name = o.text(w2::ELEMENT_NAME_KEY).to_string();
-                if crate::widgets::kept(ui, id, &mut name, |ui, t| ui.add(text_field(t, 180.0))) {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.set_window2d(id, w2::ELEMENT_NAME_KEY, Value::Text(name))
-                    }));
-                }
-                ui.end_row();
-                for (key, label) in [
-                    (w2::SELECTABLE_KEY, "Selectable"),
-                    (w2::HIGHLIGHTABLE_KEY, "Highlightable"),
-                ] {
-                    let mut on = o.get(key).and_then(Value::as_bool) != Some(false);
-                    ui.label(i.tr(label));
-                    if ui.checkbox(&mut on, "").changed() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_window2d(id, key, Value::Bool(on))
-                        }));
-                    }
-                    ui.end_row();
-                }
-                if let Some(shape) = graphics::shape_of(o) {
-                    let b = shape.bounds();
-                    ui.label(i.tr("Position"));
-                    ui.label(format!("{:.2} {:.2}", b.min.x, b.min.y));
-                    ui.end_row();
-                }
-                let (r, sc) = w2::rotation_and_scale(o);
-                let (mut r2, mut s2) = (r, sc);
-                ui.label(i.tr("Rotation"));
-                let rr = ui.add(egui::DragValue::new(&mut r2).suffix("°"));
-                ui.end_row();
-                ui.label(i.tr("Scale"));
-                let rs = ui.add(
-                    egui::DragValue::new(&mut s2)
-                        .range(0.01..=100.0)
-                        .speed(0.01),
-                );
-                ui.end_row();
-                let done = |x: &egui::Response| x.drag_stopped() || (x.changed() && !x.dragged());
-                if (done(&rr) || done(&rs)) && (r2 != r || s2 != sc) {
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        let cs = w2::set_rotation_and_scale(s.library_doc()?, id, r2, s2)?;
-                        s.library_commit("Rotate and scale", cs)
-                    }));
-                }
-            });
-        });
-}
-
-/// A wire symbol element's formula-driven properties (HPRT-039): assigned ones in blue,
-/// unassigned in grey; Edit opens the formula editor ending in the property's type, Clear
-/// removes the formula.
-fn driven_properties(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    o: &seized_core::object::Object,
-    editing: &mut Option<FormulaEdit>,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::harness_symbol as hs;
-    let set = hs::formulas(o);
-    egui::Grid::new("w2d_driven").show(ui, |ui| {
-        for (key, name, ty) in hs::driven(o) {
-            let assigned = set.get(key);
-            let color = if assigned.is_some() {
-                egui::Color32::from_rgb(60, 120, 220)
-            } else {
-                egui::Color32::GRAY
-            };
-            ui.colored_label(color, i.tr(name));
-            ui.label(assigned.map(|f| f.describe()).unwrap_or_default());
-            if editing.is_none() && ui.small_button(i.tr("Edit")).clicked() {
-                *editing = Some(FormulaEdit {
-                    target: o.id,
-                    property: Some(key),
-                    want: ty,
-                    formula: assigned.cloned().unwrap_or_default(),
-                });
+    let Ok(doc) = state.library_doc() else { return };
+    let part = w.part;
+    ui.horizontal_wrapped(|ui| {
+        if let Some(o) = doc.get(part) {
+            ui.strong(seized_core::parts::Part(o).number());
+        }
+        for o in w2::windows(doc, part) {
+            if ui
+                .selectable_label(o.id == w.window, o.text(w2::NAME_KEY))
+                .clicked()
+            {
+                w.show(o.id);
             }
-            if assigned.is_some() && ui.small_button(i.tr("Clear")).clicked() {
-                let id = o.id;
-                asks.push(Box::new(move |s: &mut AppState| {
-                    let doc = s.library_doc()?;
-                    let c = hs::set_formula(doc.get(id).ok_or("The element is gone")?, key, None)?;
-                    s.library_commit("Clear formula", vec![c])
-                }));
-            }
-            ui.end_row();
+        }
+        if ui
+            .small_button("+")
+            .on_hover_text(format!("{} (Ctrl+F2)", i.tr("Add 2D window")))
+            .clicked()
+        {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.add_window2d(part).map(drop)
+            }));
+        }
+        if ui
+            .small_button("−")
+            .on_hover_text(format!("{} (Ctrl+Shift+F2)", i.tr("Remove 2D window")))
+            .clicked()
+        {
+            asks.push(Box::new(|s: &mut AppState| s.remove_window2d()));
+        }
+        ui.separator();
+        if ui.small_button(i.tr("Fit")).clicked() {
+            w.fit = Some(Fit::Drawing);
+        }
+        if ui.small_button(i.tr("Fit to background")).clicked() {
+            w.fit = Some(Fit::Background);
+        }
+        let to = egui::Button::new(i.tr("Zoom to")).small();
+        if ui.add_enabled(!w.selection.is_empty(), to).clicked() {
+            w.fit = Some(Fit::Selection);
+        }
+        let on = matches!(w.drag, Some(Drag::Zoom(_)));
+        let area = egui::Button::selectable(on, i.tr("Zoom to area")).small();
+        if ui.add(area).clicked() {
+            w.drag = (!on).then_some(Drag::Zoom(None));
+        }
+        crate::harness_window3d_ui::highlighting(state, ui, i, asks);
+        ui.separator();
+        if ui.button(i.tr("Import drawing")).clicked() {
+            asks.push(Box::new(|s: &mut AppState| s.import_window2d_dialog()));
+        }
+        if ui.button(i.tr("Export drawing")).clicked() {
+            asks.push(Box::new(|s: &mut AppState| s.export_window2d_dialog()));
+        }
+        ui.separator();
+        let library = |s: &mut AppState| {
+            s.harness_window.get_or_insert_with(Default::default).behind = false;
+            Ok(())
+        };
+        if ui.button(i.tr("Harness library")).clicked() {
+            asks.push(Box::new(library));
+        }
+        if ui.button(i.tr("3D window")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| s.open_part_window3d(part)));
+        }
+        if ui.button(i.tr("Close")).clicked() {
+            *open = false;
         }
     });
+}
+
+/// The search and the tree (HLIB-057).
+fn navigation(state: &AppState, ui: &mut egui::Ui, i: &I18n, w: &mut Window2d) {
+    let Ok(doc) = state.library_doc() else { return };
+    ui.add(text_field(&mut w.find, 170.0).hint_text(i.tr("Search")))
+        .accessible_name(i.tr("Search"));
+    let mut rows = tree_rows(doc, w.window, i);
+    let find = w.find.trim().to_lowercase();
+    if !find.is_empty() {
+        rows.retain(|r| r.label.to_lowercase().contains(&find));
+        for r in &mut rows {
+            (r.depth, r.parent) = (0, false);
+        }
+    }
+    let (hovered, opened) = w.tree.show(ui, &rows, &mut w.selection);
+    w.tree_hover = hovered;
+    if opened.is_some() {
+        w.fit = Some(Fit::Selection);
+    }
+}
+
+/// The commands (HLIB-058, HLIB-060 to HLIB-063).
+fn commands(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask>) {
+    let curve = |c: Curve| Command::Editor(Tool::Curve(c));
+    let pick = |p: Pick| Command::Pick(p, Vec::new());
+    let polyline = |closed: bool| {
+        Command::Editor(Tool::Polyline {
+            points: Vec::new(),
+            closed,
+        })
+    };
+    let measure = |chain: bool| Command::Measure {
+        chain,
+        points: Vec::new(),
+        ended: false,
+    };
+    let none = Vec::<Point>::new;
+    let groups: [(&str, Vec<(&str, Command)>); 5] = [
+        (
+            "Lines",
+            vec![
+                ("Line", Command::Editor(Tool::Line { start: None })),
+                ("Polyline", polyline(false)),
+                ("Spline", pick(Pick::Spline)),
+                ("Point", pick(Pick::Point)),
+            ],
+        ),
+        (
+            "Rectangular",
+            vec![
+                ("Rectangle", pick(Pick::Rectangle)),
+                ("Polygon", polyline(true)),
+                ("Grid", pick(Pick::Grid)),
+            ],
+        ),
+        (
+            "Circular",
+            vec![
+                ("Circle", curve(Curve::Circle { center: None })),
+                (
+                    "Circle through three points",
+                    curve(Curve::Circle3 { points: none() }),
+                ),
+                (
+                    "Arc about centre",
+                    curve(Curve::ArcCenter {
+                        center: None,
+                        radius: None,
+                        start: None,
+                        sector: false,
+                    }),
+                ),
+                (
+                    "Arc through three points",
+                    curve(Curve::Arc3 { points: none() }),
+                ),
+                ("Ellipse", pick(Pick::Ellipse)),
+                (
+                    "Ellipse through three points",
+                    curve(Curve::Ellipse3 { points: none() }),
+                ),
+            ],
+        ),
+        (
+            "Auxiliary",
+            vec![
+                ("Text", pick(Pick::Text)),
+                ("Annotation", pick(Pick::Annotation)),
+                ("Dimension", pick(Pick::Dimension)),
+                ("Dimension point", pick(Pick::DimensionPoint)),
+            ],
+        ),
+        (
+            "Measure distance",
+            vec![("Linear", measure(false)), ("Continued", measure(true))],
+        ),
+    ];
+    let pointer = egui::Button::selectable(w.command == Command::Pointer, i.tr("Pointer"));
+    if ui.add(pointer.small()).clicked() {
+        w.start(Command::Pointer);
+    }
+    for (title, list) in groups {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(i.tr(title));
+            for (name, c) in list {
+                let on = w.command != Command::Pointer && w.last == c;
+                if ui
+                    .add(egui::Button::selectable(on, i.tr(name)).small())
+                    .clicked()
+                {
+                    w.start(c);
+                }
+            }
+            if title == "Auxiliary" && ui.small_button(i.tr("Table…")).clicked() {
+                w.table = Some(Default::default());
+            }
+        });
+    }
+    let some = !w.objects().is_empty();
+    ui.add_enabled_ui(some, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(i.tr("Arrange"));
+            let all: [(&str, Ask); 10] = [
+                (
+                    "Group",
+                    Box::new(|s: &mut AppState| s.group_window2d().map(drop)),
+                ),
+                ("Ungroup", Box::new(|s: &mut AppState| s.ungroup_window2d())),
+                (
+                    "Merge group",
+                    Box::new(|s: &mut AppState| s.merge_window2d().map(drop)),
+                ),
+                (
+                    "Explode symbol",
+                    Box::new(|s: &mut AppState| s.explode_window2d()),
+                ),
+                (
+                    "Flip horizontally",
+                    Box::new(|s: &mut AppState| s.flip_window2d(true)),
+                ),
+                (
+                    "Flip vertically",
+                    Box::new(|s: &mut AppState| s.flip_window2d(false)),
+                ),
+                (
+                    "Bring to front",
+                    Box::new(|s: &mut AppState| s.restack_window2d(Restack::Front)),
+                ),
+                (
+                    "Bring forward",
+                    Box::new(|s: &mut AppState| s.restack_window2d(Restack::Forward)),
+                ),
+                (
+                    "Send backward",
+                    Box::new(|s: &mut AppState| s.restack_window2d(Restack::Backward)),
+                ),
+                (
+                    "Send to back",
+                    Box::new(|s: &mut AppState| s.restack_window2d(Restack::Back)),
+                ),
+            ];
+            for (label, ask) in all {
+                if ui.small_button(i.tr(label)).clicked() {
+                    asks.push(ask);
+                }
+            }
+            let mirror = Command::Editor(Tool::Mirror { first: None });
+            if ui.small_button(i.tr("Mirror")).clicked() {
+                w.start(mirror);
+            }
+        });
+    });
+}
+
+pub(crate) fn num(t: &str) -> Option<f64> {
+    let v: f64 = t.trim().replace(',', ".").parse().ok()?;
+    v.is_finite().then_some(v)
+}
+
+/// The command bar (HLIB-058, HLIB-060): what the running command waits for, its next point
+/// as typed coordinates or as a length and an angle from the last one, and its options; with
+/// the pointer, the handles and the typed move, turn and scale.
+fn command_bar(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong(i.tr(w.command.prompt()));
+        if w.command == Command::Pointer {
+            pointer_bar(ui, i, w, asks);
+            return;
+        }
+        let options = match &w.command {
+            Command::Pick(p, _) => Some(p.clone()),
+            _ => None,
+        };
+        if let Some(Pick::Text | Pick::Annotation) = options {
+            let l = ui.label(i.tr("Text")).id;
+            ui.add(text_field(&mut w.text, 140.0)).labelled_by(l);
+            crate::harness_table_ui::font_fields(ui, i, "w2d_text", &mut w.font);
+        }
+        if let Some(Pick::Grid) = options {
+            for (label, v) in [("Rows", &mut w.rows), ("Columns", &mut w.columns)] {
+                let l = ui.label(i.tr(label)).id;
+                ui.add(egui::DragValue::new(v).range(1..=200))
+                    .labelled_by(l);
+            }
+        }
+        let from = w.command.reference();
+        ui.add_enabled(
+            from.is_some(),
+            egui::Checkbox::new(&mut w.polar, i.tr("Length and angle")),
+        );
+        let polar = w.polar && from.is_some();
+        let names = if polar {
+            ["Length", "Angle"]
+        } else {
+            ["X", "Y"]
+        };
+        for (name, t) in names.into_iter().zip(&mut w.typed) {
+            let l = ui.label(i.tr(name)).id;
+            ui.add(text_field(t, 60.0)).labelled_by(l);
+        }
+        if ui.button(i.tr("OK")).clicked() {
+            let [a, b] = [0, 1].map(|k| num(&w.typed[k]));
+            match (a, b, from.filter(|_| polar)) {
+                (Some(l), Some(a), Some(from)) => {
+                    let p = from.polar(l, a);
+                    asks.push(Box::new(move |s: &mut AppState| s.window2d_point(p)));
+                }
+                (Some(x), Some(y), None) => {
+                    asks.push(Box::new(move |s: &mut AppState| s.window2d_point(pt(x, y))));
+                }
+                _ => w.message = Some("Type two numbers".into()),
+            }
+        }
+        if w.command.finishes() && ui.button(i.tr("Finish")).clicked() {
+            asks.push(Box::new(|s: &mut AppState| s.finish_window2d()));
+        }
+        if let Command::Measure { points, .. } = &w.command
+            && points.len() > 1
+        {
+            let total: f64 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
+            ui.label(format!("{} {total:.2} mm", i.tr("Total")));
+        }
+        if ui.button(i.tr("Cancel")).clicked() {
+            w.start(Command::Pointer);
+        }
+    });
+}
+
+/// Move, Rotate and Scale of the selection (HLIB-058): the handles to drag, and the same as
+/// typed values and buttons.
+fn pointer_bar(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask>) {
+    if w.selection.is_empty() {
+        return;
+    }
+    for (h, label, tip) in [
+        (Handles::Move, "Move", "Drag an arrow, or the object itself"),
+        (
+            Handles::Rotate,
+            "Rotate",
+            "Drag the ring; Ctrl turns in steps of 15°",
+        ),
+        (Handles::Scale, "Scale", "Drag the end of the line"),
+    ] {
+        let on = w.handles == Some(h);
+        let b = egui::Button::selectable(on, i.tr(label)).small();
+        if ui.add(b).on_hover_text(i.tr(tip)).clicked() {
+            w.handles = (!on).then_some(h);
+        }
+    }
+    let mut ask = |t: Box<dyn FnOnce(Point) -> Transform>| {
+        asks.push(Box::new(move |s: &mut AppState| {
+            let at = s.window2d_pivot().ok_or("Select objects first")?;
+            s.transform_window2d(&t(at))
+        }));
+    };
+    match w.handles {
+        Some(Handles::Move) => {
+            for (name, t) in ["X", "Y"].into_iter().zip(&mut w.by) {
+                let l = ui.label(name).id;
+                ui.add(text_field(t, 50.0)).labelled_by(l);
+            }
+            let [x, y] = [0, 1].map(|k| num(&w.by[k]));
+            if ui.button(i.tr("OK")).clicked() {
+                match (x, y) {
+                    (Some(x), Some(y)) => ask(Box::new(move |_| Transform::translate(pt(x, y)))),
+                    _ => w.message = Some("Type two numbers".into()),
+                }
+            }
+        }
+        Some(Handles::Rotate) => {
+            let l = ui.label(i.tr("Angle")).id;
+            ui.add(text_field(&mut w.angle, 50.0)).labelled_by(l);
+            let a = num(&w.angle);
+            for (label, way) in [("Counter-clockwise", 1.0), ("Clockwise", -1.0)] {
+                if ui.button(i.tr(label)).clicked() {
+                    match a {
+                        Some(a) => ask(Box::new(move |c| Transform::rotate(way * a, c))),
+                        None => w.message = Some("Type a number".into()),
+                    }
+                }
+            }
+        }
+        Some(Handles::Scale) => {
+            let l = ui.label(i.tr("Factor")).id;
+            ui.add(text_field(&mut w.factor, 50.0)).labelled_by(l);
+            let f = num(&w.factor).filter(|f| *f > 0.0);
+            if ui.button(i.tr("OK")).clicked() {
+                match f {
+                    Some(f) => ask(Box::new(move |c| Transform::scale(f, c))),
+                    None => w.message = Some("The scale must be more than 0".into()),
+                }
+            }
+        }
+        None => {}
+    }
 }
 
 /// Symbol derivation (HPRT-045): the view, the lines and what is shown on request, then
@@ -1291,112 +1474,6 @@ fn derivation_panel(
                 asks.push(Box::new(|s: &mut AppState| s.derive_window2d().map(drop)));
             }
         });
-}
-
-/// The window's points (HPRT-028, HPRT-041, HPRT-043): each moved and turned in its
-/// fields; custom dimension points also renamed, given a customized length and deleted, and
-/// added here.
-fn points_panel(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    doc: &seized_core::object::Document,
-    window: seized_core::object::ObjectId,
-    asks: &mut Vec<Ask>,
-) {
-    use seized_core::harness_points2d as p2;
-    let points = p2::in_window(doc, window);
-    egui::CollapsingHeader::new(format!("{} ({})", i.tr("Points"), points.len()))
-        .id_salt("w2d_points")
-        .show(ui, |ui| {
-            egui::Grid::new("w2d_points_grid")
-                .striped(true)
-                .show(ui, |ui| {
-                    for o in points {
-                        let id = o.id;
-                        let custom = o.text(p2::KIND_KEY) == p2::DIMENSION;
-                        if custom {
-                            let mut name = o.text(p2::NAME_KEY).to_string();
-                            if crate::widgets::kept(ui, id, &mut name, |ui, t| {
-                                ui.add(text_field(t, 80.0))
-                            }) {
-                                asks.push(Box::new(move |s: &mut AppState| {
-                                    let c = p2::rename(s.library_doc()?, id, &name)?;
-                                    s.library_commit("Rename point", vec![c])
-                                }));
-                            }
-                        } else {
-                            ui.label(o.text(p2::NAME_KEY));
-                        }
-                        let (at, rot) = p2::placement(o);
-                        let mut v = [at.x, at.y, rot];
-                        let mut done = false;
-                        for x in &mut v {
-                            let r = ui.add(egui::DragValue::new(x).speed(0.5));
-                            done |= r.drag_stopped() || (r.changed() && !r.dragged());
-                        }
-                        if done && v != [at.x, at.y, rot] {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                let cs = p2::move_to(s.library_doc()?, id, pt(v[0], v[1]), v[2])?;
-                                s.library_commit("Move point", cs)
-                            }));
-                        }
-                        if custom {
-                            ui.label(format!("{} {:.1}", i.tr("Length"), p2::length(doc, o)));
-                            let mut l = p2::placed_length(doc, o);
-                            let r = ui
-                                .add(egui::DragValue::new(&mut l).speed(0.5))
-                                .on_hover_text(i.tr("Customized length"));
-                            if r.drag_stopped() || (r.changed() && !r.dragged()) {
-                                asks.push(Box::new(move |s: &mut AppState| {
-                                    s.library_commit(
-                                        "Customized length",
-                                        vec![seized_core::command::Change::set(
-                                            id,
-                                            p2::CUSTOM_LENGTH_KEY,
-                                            Value::Quantity(seized_core::units::Quantity::in_base(
-                                                seized_core::units::UnitGroup::Length,
-                                                l,
-                                            )),
-                                        )],
-                                    )
-                                }));
-                            }
-                            if ui.small_button("🗑").clicked() {
-                                asks.push(Box::new(move |s: &mut AppState| {
-                                    let c = p2::remove(s.library_doc()?, id)?;
-                                    s.library_commit("Delete point", vec![c])
-                                }));
-                            }
-                        }
-                        ui.end_row();
-                    }
-                });
-            if ui.button(i.tr("Add dimension point")).clicked() {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    let (_, c) =
-                        p2::add_dimension_point(s.library_doc()?, window, pt(0.0, 0.0), "")?;
-                    s.library_commit("Dimension point", vec![c])
-                }));
-            }
-        });
-}
-
-/// An arrow from `p` pointing along `degrees`, 8 mm long.
-fn arrow(p: seized_geom::Point, degrees: f64) -> [Shape; 3] {
-    let d = pt(degrees.to_radians().cos(), degrees.to_radians().sin());
-    let n = pt(-d.y, d.x);
-    let tip = p + d * 8.0;
-    [
-        Shape::Line { a: p, b: tip },
-        Shape::Line {
-            a: tip,
-            b: tip - d * 2.0 + n * 1.2,
-        },
-        Shape::Line {
-            a: tip,
-            b: tip - d * 2.0 - n * 1.2,
-        },
-    ]
 }
 
 #[cfg(test)]

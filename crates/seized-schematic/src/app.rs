@@ -2661,10 +2661,14 @@ impl eframe::App for SeizedSchematicApp {
         let strips = crate::flyout_ui::strips(&mut self.state, ui);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            // HLIB-040: a library part's 3D window takes the whole work area. The library is of
-            // no project, and beside the project's panels its view would be a narrow strip.
+            // HLIB-040, HLIB-057: a library part's 3D window or its 2D windows take the whole
+            // work area. The library is of no project, and beside the project's panels its view would be a narrow strip.
             if self.state.open_window3d_part().is_some() {
                 crate::harness_window3d_ui::show(&mut self.state, ui);
+                return;
+            }
+            if self.state.harness_w2d.is_some() {
+                crate::harness_window2d_ui::show(&mut self.state, ui);
                 return;
             }
             if !self.state.has_project() {
@@ -2856,7 +2860,6 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
         crate::config_workbench_ui::prune_editors(&mut self.state);
-        crate::harness_window2d_ui::window(&mut self.state, &ctx);
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
         crate::filter_ui::picker(&mut self.state, &ctx);
