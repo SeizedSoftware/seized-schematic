@@ -156,7 +156,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [ ] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [ ] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
-| [ ] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
+| [x] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
 | [ ] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003~, 6 gap rows | T14.1 | 2 |
 | [ ] T14.21 | Fluid power and single-line diagrams | 11 gap rows | T14.1 | 2 |
 | [ ] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
