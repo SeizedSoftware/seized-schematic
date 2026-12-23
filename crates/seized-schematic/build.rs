@@ -2,7 +2,8 @@
 //! becomes an entry of `ICONS` in `$OUT_DIR/icons.rs` (keys `<action id>` and `ui/<name>`,
 //! sorted), so adding an icon is adding its file. The user manual (ADR-0229) is embedded the
 //! same way: every `docs/manual/<language>/<name>.md` becomes an entry of `MANUAL` in
-//! `$OUT_DIR/manual.rs`. On Windows, also the program's own icon and version (ADR-0226).
+//! `$OUT_DIR/manual.rs`, and the files `i18n/<language>/*.toml` the entry of that language in
+//! `BUNDLES` in `$OUT_DIR/i18n.rs`. On Windows, also the program's own icon and version (ADR-0226).
 
 use std::fmt::Write;
 use std::path::Path;
@@ -29,25 +30,27 @@ fn main() {
     windows_resource();
     icons();
     manual();
+    translations();
 }
 
-fn manual() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/manual");
+/// (language, name, path) of every `<dir>/<language>/<name>.<extension>`, sorted.
+fn language_files(dir: &Path, extension: &str) -> Vec<(String, String, std::path::PathBuf)> {
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut files: Vec<(String, String, std::path::PathBuf)> = Vec::new();
-    for lang in std::fs::read_dir(&dir).expect("the manual exists") {
-        let lang = lang.expect("manual folder entry").path();
+    let mut files = Vec::new();
+    for lang in std::fs::read_dir(dir).expect("the folder of the languages exists") {
+        let lang = lang.expect("folder entry").path();
         if !lang.is_dir() {
             continue;
         }
         println!("cargo:rerun-if-changed={}", lang.display());
-        for e in std::fs::read_dir(&lang).expect("a manual language folder") {
-            let p = e.expect("manual folder entry").path();
-            if p.extension().is_some_and(|x| x == "md") {
+        for e in std::fs::read_dir(&lang).expect("a language folder") {
+            let p = e.expect("folder entry").path();
+            if p.extension().is_some_and(|x| x == extension) {
+                println!("cargo:rerun-if-changed={}", p.display());
                 let name = |p: &Path| {
                     p.file_stem()
                         .and_then(|s| s.to_str())
-                        .expect("manual file names are UTF-8")
+                        .expect("file names are UTF-8")
                         .to_string()
                 };
                 files.push((name(&lang), name(&p), p));
@@ -55,9 +58,35 @@ fn manual() {
         }
     }
     files.sort();
+    files
+}
+
+fn write_generated(name: &str, content: String) {
+    let path = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(name);
+    std::fs::write(path, content).expect("writing a generated file");
+}
+
+fn translations() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
+    let files = language_files(&dir, "toml");
+    let mut out = String::from("static BUNDLES: &[(&str, &[&str])] = &[\n");
+    for language in files.chunk_by(|a, b| a.0 == b.0) {
+        writeln!(out, "    ({:?}, &[", language[0].0).expect("writing to a string");
+        for (_, _, f) in language {
+            writeln!(out, "        include_str!({:?}),", f.display().to_string())
+                .expect("writing to a string");
+        }
+        out.push_str("    ]),\n");
+    }
+    out.push_str("];\n");
+    write_generated("i18n.rs", out);
+}
+
+fn manual() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/manual");
+    let files = language_files(&dir, "md");
     let mut out = String::from("static MANUAL: &[(&str, &str, &str)] = &[\n");
     for (lang, name, f) in &files {
-        println!("cargo:rerun-if-changed={}", f.display());
         writeln!(
             out,
             "    ({lang:?}, {name:?}, include_str!({:?})),",
@@ -66,8 +95,7 @@ fn manual() {
         .expect("writing to a string");
     }
     out.push_str("];\n");
-    let path = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("manual.rs");
-    std::fs::write(path, out).expect("writing the manual table");
+    write_generated("manual.rs", out);
 }
 
 fn icons() {
@@ -99,6 +127,5 @@ fn icons() {
         .expect("writing to a string");
     }
     out.push_str("];\n");
-    let path = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("icons.rs");
-    std::fs::write(path, out).expect("writing the icon table");
+    write_generated("icons.rs", out);
 }

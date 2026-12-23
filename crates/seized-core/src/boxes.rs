@@ -452,7 +452,8 @@ pub fn place_existing(
 ) -> Result<Vec<crate::command::Change>, String> {
     use crate::command::Change;
     let o = doc.get(id).ok_or("the box no longer exists")?;
-    if !is_device_box(o) {
+    // ADR-0266: a wire harness or cable unit definition is drawn as a box too.
+    if !is_device_box(o) && crate::harness::definition_kind(o).is_none() {
         return Err("Only boxes are drawn".into());
     }
     if Function(o).is_placed(doc) {

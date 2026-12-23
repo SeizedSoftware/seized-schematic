@@ -113,11 +113,14 @@ fn stored<'a>(ctx: &Context<'a>, o: &Object) -> Option<&'a Object> {
 
 /// A part reference's subset of a length: the number and its unit.
 fn subset(ctx: &Context<'_>, o: &Object) -> Option<(f64, LengthUnit)> {
-    let v = o
-        .get("part_ref.subset_length_value")
-        .and_then(Value::as_dec)?;
+    // CAB-050: a routing path's follows its routing length.
+    if owner(ctx, o).is_some_and(crate::topology::is_path) {
+        return crate::routing::reference_length(ctx.doc, o, ctx.project_length_unit)
+            .map(|mm| (mm, LengthUnit::Mm));
+    }
+    let v = o.get(pr::SUBSET_KEY).and_then(Value::as_dec)?;
     let unit = LengthUnit::from_code(
-        o.get("part_ref.unit_for_subset_length")
+        o.get(pr::SUBSET_UNIT_KEY)
             .and_then(Value::as_int)
             .unwrap_or(0),
     );

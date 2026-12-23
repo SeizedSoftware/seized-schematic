@@ -145,13 +145,14 @@ The colours of the 3D view are in the settings, on the page **3D**.
 * A device whose part names a 3D macro as its **Graphical macro** is placed as the macro draws it. A part without one is shown as a box of its size.
 
 <a id="route-wires"></a>
-<!-- help: panel:Wiring manager; Routing path network -->
+<!-- help: panel:Wiring manager; Bundle routing connections; Routing path network -->
 ### Route the wires in 3D
 
 1. Place ducts. Where wires run outside ducts, draw paths with {cmd:view3d.routing_path}: each click goes on from the last one until Esc, and the ends of ducts and paths catch the click.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
 4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
+5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 
 Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge. A tilde (~) in the status bar says that a duct or path was changed since the network was generated.
 
