@@ -4,7 +4,7 @@
 //! about where they differ. The rows are the dialog's until OK.
 
 use eframe::egui;
-use seized_core::command::Change;
+use seized_core::command::Edit;
 use seized_core::function::Function;
 use seized_core::object::ObjectId;
 use seized_core::part_reference::{self as pr, Resolution, Row, Transfer};
@@ -167,13 +167,9 @@ impl AppState {
 
     /// The changes OK makes for the tab (ADR-0065): the project's copies of the parts it
     /// lacks, the rows, and the first part's data at the function.
-    pub fn parts_changes(
-        &mut self,
-        function: ObjectId,
-        tab: &PartsTab,
-    ) -> Result<Vec<Change>, String> {
+    pub fn parts_changes(&mut self, function: ObjectId, tab: &PartsTab) -> Result<Edit, String> {
         if !tab.changed {
-            return Ok(Vec::new());
+            return Ok(Edit::default());
         }
         let wanted: Vec<(String, String)> = tab
             .rows
@@ -185,8 +181,10 @@ impl AppState {
         out.extend(pr::set_rows(project, function, &tab.rows)?);
         // FUN-037: the device selection's templates and new functions.
         if let Some(fit) = &tab.fit {
-            out.extend(self.device_changes(function, fit)?);
-            return Ok(out);
+            let mut edit = self.device_changes(function, fit)?;
+            out.append(&mut edit.user);
+            edit.user = out;
+            return Ok(edit);
         }
         let resolutions: Vec<(String, Resolution)> = tab
             .transfers
@@ -200,7 +198,10 @@ impl AppState {
                 .find(|(k, _)| *k == t.function_key)
                 .map_or(Resolution::Overwrite, |(_, r)| *r)
         }));
-        Ok(out)
+        Ok(Edit {
+            user: out,
+            ..Edit::default()
+        })
     }
 }
 
@@ -669,6 +670,7 @@ fn chooser(
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
+    use seized_core::command::Change;
     use seized_core::value::Value;
 
     #[test]

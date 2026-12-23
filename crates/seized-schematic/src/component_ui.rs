@@ -295,10 +295,7 @@ impl AppState {
                 rows: seized_core::topology::pattern(&s.doc, o, &self.completion()),
             }),
             configure: None,
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             layer: o
                 .get(seized_core::layers::LAYER_KEY)
                 .and_then(Value::as_int),
@@ -873,8 +870,11 @@ impl AppState {
             .map(|(b, v)| (*b, v.as_str()))
             .collect();
         // ADR-0065: the Parts tab's rows, the project's copies and the first part's data.
+        let mut system = Vec::new();
         if let Some(tab) = &d.parts {
-            changes.extend(self.parts_changes(d.id, tab)?);
+            let edit = self.parts_changes(d.id, tab)?;
+            changes.extend(edit.user);
+            system = edit.system;
         }
         let p = self.project.as_ref().ok_or("no project is open")?;
         changes.extend(seized_core::identifier_db::register(
@@ -913,7 +913,7 @@ impl AppState {
                 &label,
                 seized_core::command::Edit {
                     user: changes,
-                    system: Vec::new(),
+                    system,
                 },
                 |doc| {
                     let mut derived = seized_core::adoption::refresh(doc, &before, &completion);
@@ -2083,7 +2083,11 @@ fn definition_row(
             });
             d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
                 choosing: true,
-                min_points,
+                offer: crate::function_definitions_ui::Offer {
+                    min_points,
+                    point_type: def.and_then(seized_core::plc::point_type),
+                    ..Default::default()
+                },
                 keep_logic: d.keep_logic,
                 selected: seized_core::function_definitions::library()
                     .definitions

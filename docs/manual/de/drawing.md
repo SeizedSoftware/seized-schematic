@@ -16,7 +16,7 @@ Ist **Konstruktionsmodus** in der Statusleiste eingeschaltet, fragt ein Bearbeit
 
 | Hilfe | Wirkung |
 |---|---|
-| **Am Raster fangen** | Punkte springen auf das Raster der Seite |
+| **Am Raster fangen** | Punkte springen auf das Raster der Seite. Das Raster in der Statusleiste bietet Ihre Größen an und nimmt eine andere als Eingabe; **Diese Rastergröße merken** fügt sie hinzu |
 | **Objektfang** | Punkte springen auf Enden, Mitten, Mittelpunkte und Kreuzungen von Elementen |
 | **Schnellfang** | platzierte Symbole rasten auf Verbindungslinien ein; gedrücktes Q bewirkt das für den Moment |
 | X oder Y nach dem ersten Punkt | hält den nächsten Punkt auf gleicher Höhe oder genau darüber |
@@ -77,7 +77,7 @@ Der Wert gehört immer zu den gemessenen Punkten. Wenn Sie ein Element zusammen 
 
 | Befehl | Wirkung |
 |---|---|
-| {cmd:edit.move} | verschiebt; Strg kopiert |
+| {cmd:edit.move} | verschiebt; Strg kopiert. Kopierte Betriebsmittel werden nummeriert wie beim [Einfügen eines Makros](macros.md#insert-macro) |
 | {cmd:edit.duplicate} | mehrere Kopien in gleichen Abständen |
 | {cmd:edit.rotate}, {cmd:edit.mirror}, {cmd:edit.scale} | drehen, spiegeln oder skalieren um einen gewählten Punkt |
 | {cmd:edit.stretch} | verschiebt die Punkte in einem Fenster, der Rest bleibt |
@@ -95,7 +95,7 @@ Klicken wählt ein Element, das Aufziehen eines Fensters mehrere. Ein von rechts
 
 {cmd:edit.copy}, {cmd:edit.cut} und {cmd:edit.paste} arbeiten mit Seiten, Elementen und Texten, auch zwischen Projekten. Während Sie die Kopie platzieren, hält X oder Y sie auf einer Linie mit dem Original.
 
-Eine Benutzereinstellung behält mehrere Zwischenablagen. Dann bekommt jede Kopie eine Beschreibung, und beim Einfügen wählen Sie eine aus.
+Eine Benutzereinstellung behält mehrere Zwischenablagen, getrennt für Elemente und Seiten. Dann bekommt jede Kopie eine Beschreibung, und beim Einfügen wählen Sie eine aus. **Vorschau** zeigt die Seite oder die Elemente, die Sie kopiert haben.
 
 <a id="groups"></a>
 ### Elemente gruppieren und Blöcke bilden

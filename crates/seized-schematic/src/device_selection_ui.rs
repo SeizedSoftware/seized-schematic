@@ -4,7 +4,7 @@
 //! functions and its missing functions are created.
 
 use eframe::egui;
-use seized_core::command::Change;
+use seized_core::command::{Change, Edit};
 use seized_core::device_selection::{self as ds, Fit, Options};
 use seized_core::find::Pattern;
 use seized_core::function::{self, Function};
@@ -344,10 +344,11 @@ impl AppState {
 
     /// Change symbol if function differs (FUN-040): each paired function of another
     /// definition than its template takes the template's definition and, when placed, the
-    /// first symbol of it where the project has one.
-    fn changed_symbols(&self, fit: &Fit) -> Result<Vec<Change>, String> {
+    /// first symbol of it where the project has one. The symbol is Seized Schematic's to
+    /// write (`system`): the user edits the function, not its symbol reference.
+    fn changed_symbols(&self, fit: &Fit) -> Result<Edit, String> {
         if !self.settings.bool(CHANGE_SYMBOL_SETTING) {
-            return Ok(Vec::new());
+            return Ok(Edit::default());
         }
         let project = &self.session().ok_or("no project is open")?.doc;
         let central = &self
@@ -356,7 +357,7 @@ impl AppState {
             .ok_or("No parts database open")?
             .session
             .doc;
-        let mut out = Vec::new();
+        let mut out = Edit::default();
         for (f, t) in &fit.pairs {
             let (Some(fo), Some(to)) = (project.get(*f), central.get(*t)) else {
                 continue;
@@ -369,13 +370,13 @@ impl AppState {
             // its symbol, which fits since the pairing let its definition stand for the
             // template's group.
             if Function(fo).is_placed(project)
-                && let Some((lib, num)) = self.symbol_for_definition(def)
+                && let Some((lib, num)) = self.symbol_showing(def)
             {
-                out.extend(seized_core::component::swap_symbol(
+                out.system.extend(seized_core::component::swap_symbol(
                     project, *f, &lib, num, false,
                 )?);
             }
-            out.push(Change::set(
+            out.user.push(Change::set(
                 *f,
                 function::DEFINITION_KEY,
                 Value::Text(def.into()),
@@ -585,7 +586,7 @@ impl AppState {
 
     /// The changes choosing the part of `fit` makes at the device beyond its rows (FUN-037):
     /// template data, new functions and the part's data at the main function.
-    pub fn device_changes(&mut self, main: ObjectId, fit: &Fit) -> Result<Vec<Change>, String> {
+    pub fn device_changes(&mut self, main: ObjectId, fit: &Fit) -> Result<Edit, String> {
         let options = self.device_selection_options();
         let c = self.completion();
         self.parts_database()?;
@@ -597,14 +598,15 @@ impl AppState {
             .doc;
         let project = &self.session().ok_or("no project is open")?.doc;
         let part = central.get(fit.part).ok_or("The part is gone")?;
-        let mut changes = self.changed_symbols(fit)?;
-        changes.extend(ds::apply(project, central, fit, main, options, &c)?);
+        let mut edit = self.changed_symbols(fit)?;
+        edit.user
+            .extend(ds::apply(project, central, fit, main, options, &c)?);
         let f = project.get(main).ok_or("The function is gone")?;
         let transfers = pr::transfers(central, f, part);
-        changes.extend(pr::apply_transfers(main, &transfers, |_| {
+        edit.user.extend(pr::apply_transfers(main, &transfers, |_| {
             pr::Resolution::Overwrite
         }));
-        Ok(changes)
+        Ok(edit)
     }
 
     /// Chooses the part of `fit` for the device of `main` (FUN-037): the part stored in the
@@ -635,10 +637,12 @@ impl AppState {
         for (f, r) in &module_rows {
             changes.extend(pr::set_rows(project, *f, r)?);
         }
-        changes.extend(self.device_changes(main, fit)?);
+        let mut edit = self.device_changes(main, fit)?;
+        changes.append(&mut edit.user);
+        edit.user = changes;
         let p = self.project.as_mut().ok_or("no project is open")?;
         p.session
-            .commit("Device selection", changes)
+            .commit_edit("Device selection", edit)
             .map_err(|e| e.to_string())?;
         if !left.is_empty() {
             self.status = format!(

@@ -740,11 +740,12 @@ impl SeizedSchematicApp {
             Dialog::SpecialText(_) => "Insert special text",
             Dialog::Block(_) => "Block properties",
             Dialog::CopyImage(_) => "Copy image file",
-            Dialog::ClipDescription { cut: false, .. } => "Copy",
-            Dialog::ClipDescription { cut: true, .. } => "Cut",
-            Dialog::ChooseClip { .. } => "Paste",
+            Dialog::ClipDescription(d) if d.cut => "Cut",
+            Dialog::ClipDescription(_) => "Copy",
+            Dialog::ChooseClip(_) => "Paste",
             Dialog::SaveMacro(_) => "Save as macro",
             Dialog::InsertMacro(_) => "Insert macro",
+            Dialog::ChooseMacro(_) => "Choose macro",
             Dialog::ExchangeMacro(_) => "Exchange macro variant",
             Dialog::InsertionMode { .. } => "Insertion mode",
             Dialog::Image(_) => "Image file",
@@ -789,6 +790,7 @@ impl SeizedSchematicApp {
             Dialog::InterruptionPoint(_) => "Interruption point",
             Dialog::PotentialPoint(_) => "Potential definition point",
             Dialog::BlockEdit(_) => "Properties",
+            Dialog::ObjectSelection(_) => "Object selection",
             Dialog::CarryDesignation { .. } => "Carry over connection designation",
             Dialog::ConfirmDeletePotential { .. } => "Delete potential",
             Dialog::SortInterruptionPoints(_) => "Sort interruption points",
@@ -913,6 +915,7 @@ impl SeizedSchematicApp {
             Dialog::Reports(_) => "Reports",
             Dialog::Labeling(_) => "Manufacturing data export / Labeling",
             Dialog::RunCheck(_) => "Run check",
+            Dialog::InterruptionSchemes(_) => "Interruption point symbol schemes",
             Dialog::PlcNumbering(_) => "Number using PLC data",
             Dialog::PlcNumberingPreview(_) => "Preview of numbering using PLC data",
             Dialog::Designations(_) => "Connection point designations",
@@ -1520,6 +1523,9 @@ impl SeizedSchematicApp {
                 Dialog::ExchangeMacro(d) => {
                     keep = !crate::macro_ui::exchange_macro_ui(&mut self.state, ui, &i, d);
                 }
+                Dialog::ChooseMacro(d) => {
+                    keep = !crate::macro_choice_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
                 Dialog::InsertMacro(d) => {
                     keep = !crate::macro_ui::insert_macro_ui(&mut self.state, ui, &i, d);
                 }
@@ -1573,6 +1579,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::Subclasses(d) => {
                     keep = !crate::subclass_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::InterruptionSchemes(d) => {
+                    keep = !crate::smart_connect_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PlcNumbering(d) => {
                     keep = !crate::plc_numbering_ui::run_ui(&mut self.state, ui, &i, d);
@@ -1720,6 +1729,9 @@ impl SeizedSchematicApp {
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
+                Dialog::ObjectSelection(d) => {
+                    keep = !crate::block_edit::object_selection_ui(&mut self.state, ui, &i, d);
+                }
                 Dialog::BlockEdit(d) => {
                     keep = !crate::block_edit::dialog_ui(&mut self.state, ui, &i, d);
                 }
@@ -1821,23 +1833,11 @@ impl SeizedSchematicApp {
                     keep = !crate::image_ui::copy_image_ui(&mut self.state, ui, &i, d);
                 }
                 // GED-024: several clipboards, each with a description.
-                Dialog::ClipDescription { cut, text } => {
-                    let l = ui.label(i.tr("Description"));
-                    ui.text_edit_singleline(text).labelled_by(l.id).request_focus();
-                    match ok_cancel(ui, &i, "OK") {
-                        Some(true) => {
-                            if let Err(e) = self.state.store_clip(*cut, text.trim().to_string()) {
-                                self.state.status = e;
-                            }
-                            keep = false;
-                        }
-                        Some(false) => keep = false,
-                        None => {}
-                    }
+                Dialog::ClipDescription(d) => {
+                    keep = !crate::clipboard::describe_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::InsertionMode {
-                    page,
-                    offset,
+                    copy,
                     mode,
                     number_prefix,
                     number_circuit,
@@ -1865,7 +1865,7 @@ impl SeizedSchematicApp {
                     ui.checkbox(always, i.tr("Always use this insertion mode"));
                     match ok_cancel(ui, &i, "OK") {
                         Some(true) => {
-                            let (page, offset) = (*page, *offset);
+                            let copy = *copy;
                             if let Err(e) =
                                 self.state.choose_insertion_mode(
                                     *mode,
@@ -1877,7 +1877,7 @@ impl SeizedSchematicApp {
                                 self.state.status = e;
                             }
                             keep = false;
-                            if let Err(e) = self.state.place_clipboard(page, offset) {
+                            if let Err(e) = self.state.make_copy(copy) {
                                 self.state.status = e;
                             }
                         }
@@ -1885,66 +1885,8 @@ impl SeizedSchematicApp {
                         None => {}
                     }
                 }
-                Dialog::ChooseClip { chosen } => {
-                    ui.label(i.tr("Choose the clipboard to paste"));
-                    let fmt = self.state.display_format();
-                    let clips: Vec<(String, String, String)> = self
-                        .state
-                        .clipboards
-                        .list()
-                        .iter()
-                        .map(|c| {
-                            (
-                                c.description.clone(),
-                                format!("{} ({})", i.tr("Elements"), c.objects.len()),
-                                seized_core::value::Value::DateTime(c.at).display(&fmt),
-                            )
-                        })
-                        .collect();
-                    // MAC-025: Description, Type, Date/time and a delete button; the newest
-                    // first, as the last copied is the likeliest.
-                    let mut remove = None;
-                    egui::Grid::new("paste_chooser")
-                        .num_columns(4)
-                        .striped(true)
-                        .show(ui, |ui| {
-                            for h in ["Description", "Type", "Date/time", ""] {
-                                ui.strong(i.tr(h));
-                            }
-                            ui.end_row();
-                            for (k, (d, t, at)) in clips.iter().enumerate().rev() {
-                                let shown = if d.is_empty() { "–" } else { d.as_str() };
-                                ui.selectable_value(chosen, k, shown);
-                                ui.label(t);
-                                ui.label(at);
-                                if ui
-                                    .small_button("×")
-                                    .on_hover_text(i.tr("Delete"))
-                                    .clicked()
-                                {
-                                    remove = Some(k);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    if let Some(k) = remove {
-                        self.state.clipboards.remove(k);
-                        *chosen = self.state.clipboards.list().len().saturating_sub(1);
-                        if self.state.clipboards.is_empty() {
-                            keep = false;
-                        }
-                    }
-                    match ok_cancel(ui, &i, "Paste") {
-                        Some(true) => {
-                            self.state.clipboards.choose(*chosen);
-                            if let Err(e) = self.state.place_chosen_clip() {
-                                self.state.status = e;
-                            }
-                            keep = false;
-                        }
-                        Some(false) => keep = false,
-                        None => {}
-                    }
+                Dialog::ChooseClip(d) => {
+                    keep = !crate::clipboard::choose_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::Image(d) => {
                     keep = !crate::image_ui::image_dialog_ui(&mut self.state, ui, &i, d);
@@ -6000,6 +5942,25 @@ mod ui_tests {
         h.key_press(egui::Key::Escape);
         h.run();
 
+        // A copied drawing holds no text, yet takes the system clipboard over: Ctrl+V pastes
+        // it and not what the other program copied before.
+        let s = &mut h.state_mut().state;
+        s.element_selection.ids = [ids[1]].into_iter().collect();
+        s.copy_elements(false).unwrap();
+        let own = system.text.borrow().clone().unwrap();
+        assert!(!own.is_empty() && own != "Motor\nM1", "{own}");
+        h.run();
+        h.event(egui::Event::Paste(own));
+        h.run();
+        let tool = &h.state().state.tools.active;
+        assert!(matches!(tool, crate::tools::Tool::Place { .. }), "{tool:?}");
+        h.key_press(egui::Key::Escape);
+        h.run();
+        // So do copied pages.
+        h.state_mut().state.copy_pages(false).unwrap();
+        let names = system.text.borrow().clone().unwrap();
+        assert!(names.ends_with('1') || names.ends_with('2'), "{names}");
+
         // The page list's cells, with their headers in HTML only.
         let s = &mut h.state_mut().state;
         s.canvas.has_keys = false;
@@ -8699,7 +8660,7 @@ mod ui_tests {
         let mut clip = h.state().state.load_copy_source(&b).unwrap();
         clip.copies.truncate(2);
         let s = &mut h.state_mut().state;
-        s.page_clipboard = Some(clip);
+        s.put_pages(String::new(), clip, None);
         s.open_paste_dialog().unwrap();
         h.run();
         h.get_by_label("OK").click();
@@ -9475,8 +9436,12 @@ mod ui_tests {
             let (_, v) = seized_core::component::placed_variant(doc, doc.get(id).unwrap()).unwrap();
             let at = v.points.iter().find(|p| p.direction == d).unwrap().at;
             let dy = if d == Direction::Down { -20.0 } else { 20.0 };
-            s.place_interruption_point(page, pt(at.x, at.y + dy), variant, Vec::new())
-                .unwrap();
+            s.place_interruption_point(
+                page,
+                pt(at.x, at.y + dy),
+                &seized_core::interruption::Placement::new(variant, Vec::new()),
+            )
+            .unwrap();
             match &mut s.dialog {
                 Some(crate::state::Dialog::InterruptionPoint(d)) => d.displayed = "L1".into(),
                 other => panic!("the properties open: {:?}", other.is_some()),
@@ -13972,7 +13937,7 @@ mod ui_tests {
         project_with_pages(&mut h, tmp.path(), &["1"]);
         let s = &mut h.state_mut().state;
         let clip = s.load_copy_source(&source).unwrap();
-        s.page_clipboard = Some(clip);
+        s.put_pages(String::new(), clip, None);
         s.open_paste_dialog().unwrap();
         let Some(Dialog::PastePages(d)) = s.dialog.clone() else {
             panic!("paste dialog")

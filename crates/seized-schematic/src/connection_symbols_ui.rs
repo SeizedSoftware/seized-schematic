@@ -179,11 +179,14 @@ impl AppState {
                 variant: Some(variant),
             },
             // ADR-0045: picked in the insert center, it is inserted like its command.
-            cs::INTERRUPTION_POINT => Tool::PlaceInterruptionPoint {
-                variant,
-                ctrl_travel: 0.0,
-                name: Vec::new(),
-            },
+            cs::INTERRUPTION_POINT | cs::INTERRUPTION_POINT_THROUGH => {
+                Tool::PlaceInterruptionPoint {
+                    number,
+                    variant,
+                    ctrl_travel: 0.0,
+                    name: Vec::new(),
+                }
+            }
             cs::NET_DEFINITION_POINT => Tool::PlaceNetPoint,
             cs::PIPING_DEFINITION_POINT => Tool::PlacePipingPoint { object: None },
             cs::POTENTIAL_DEFINITION_POINT | cs::POTENTIAL_CONNECTION_POINT => {
@@ -274,10 +277,17 @@ impl AppState {
                 self.tools.on_page(page);
                 Some(self.track_at(page, p, tol, signal))
             }
-            Tool::PlaceInterruptionPoint { variant, name, .. } => {
+            Tool::PlaceInterruptionPoint {
+                number,
+                variant,
+                name,
+                ..
+            } => {
                 self.tools.on_page(page);
                 let p = self.constrain(p);
-                Some(self.place_interruption_point(page, p, variant, name))
+                let mut placement = seized_core::interruption::Placement::new(variant, name);
+                placement.number = number;
+                Some(self.place_interruption_point(page, p, &placement))
             }
             Tool::PlaceBundlePoint {
                 number, variant, ..

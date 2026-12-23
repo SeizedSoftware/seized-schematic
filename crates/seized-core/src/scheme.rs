@@ -74,6 +74,18 @@ pub const DEFAULT_SCHEME: &str = "Default";
 pub struct SchemeSet {
     pub group: String,
     schemes: BTreeMap<String, Scheme>,
+    /// The scheme a refused import would have replaced, until the user decided (NEWS-009).
+    pub undecided: Option<String>,
+}
+
+/// What an import does with a scheme whose name the set already has (NEWS-009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameName {
+    /// Import nothing and say which it is.
+    Refuse,
+    Overwrite,
+    /// The set keeps its own; the file's other schemes come in.
+    Keep,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,6 +118,7 @@ impl SchemeSet {
         Self {
             group: group.into(),
             schemes,
+            undecided: None,
         }
     }
 
@@ -230,13 +243,13 @@ impl SchemeSet {
     }
 
     /// Imports one or several schemes (UI-041 "Import"). Imported schemes get `origin`
-    /// (user or project). Returns the imported names; existing names are refused unless
-    /// `overwrite` is set (shipped schemes are never overwritten).
+    /// (user or project). Returns the imported names; `same` says what becomes of existing
+    /// ones (shipped schemes are never overwritten).
     pub fn import(
         &mut self,
         text: &str,
         origin: SchemeOrigin,
-        overwrite: bool,
+        same: SameName,
     ) -> Result<Vec<String>, SchemeError> {
         let file: ExportFile =
             toml::from_str(text).map_err(|e| SchemeError::Import(e.to_string()))?;
@@ -249,15 +262,21 @@ impl SchemeSet {
         for s in &file.scheme {
             check_name(&s.name)?;
             match self.schemes.get(&s.name) {
+                Some(_) if same == SameName::Keep => {}
                 Some(e) if e.origin.read_only() => {
                     return Err(SchemeError::ReadOnly(s.name.clone()));
                 }
-                Some(_) if !overwrite => return Err(SchemeError::Exists(s.name.clone())),
+                Some(_) if same == SameName::Refuse => {
+                    return Err(SchemeError::Exists(s.name.clone()));
+                }
                 _ => {}
             }
         }
         let mut names = Vec::new();
         for mut s in file.scheme {
+            if same == SameName::Keep && self.schemes.contains_key(&s.name) {
+                continue;
+            }
             s.origin = origin;
             names.push(s.name.clone());
             self.schemes.insert(s.name.clone(), s);
@@ -389,19 +408,23 @@ mod tests {
 
         let mut b = SchemeSet::new("filter.pages", defaults());
         assert_eq!(
-            b.import(&text, SchemeOrigin::Project, false).unwrap(),
+            b.import(&text, SchemeOrigin::Project, SameName::Refuse)
+                .unwrap(),
             ["A", "B"]
         );
         assert_eq!(b.get("A").unwrap().origin, SchemeOrigin::Project);
         assert!(matches!(
-            b.import(&text, SchemeOrigin::User, false),
+            b.import(&text, SchemeOrigin::User, SameName::Refuse),
             Err(SchemeError::Exists(_))
         ));
-        assert!(b.import(&text, SchemeOrigin::User, true).is_ok());
+        assert!(
+            b.import(&text, SchemeOrigin::User, SameName::Overwrite)
+                .is_ok()
+        );
 
         let mut wrong = SchemeSet::new("pdf_export", defaults());
         assert!(matches!(
-            wrong.import(&text, SchemeOrigin::User, false),
+            wrong.import(&text, SchemeOrigin::User, SameName::Refuse),
             Err(SchemeError::Import(_))
         ));
     }
