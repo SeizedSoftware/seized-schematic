@@ -233,7 +233,7 @@ impl AppState {
                 .map(|f| seized_core::device_tag::shown(doc, f, &c))
                 .unwrap_or_default()
         };
-        format!("{} → {}", end(k.source()), end(k.target()))
+        format!("{} – {}", end(k.source()), end(k.target()))
     }
 }
 

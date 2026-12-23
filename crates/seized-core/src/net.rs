@@ -891,13 +891,11 @@ pub fn indexes(doc: &Document) -> BTreeMap<ObjectId, Indexes> {
         chains: Vec<Vec<u32>>,
         order: BTreeMap<u32, Vec<u32>>,
     }
+    /// Unchained, then the definition point and the place in its chains.
+    type Place = (bool, Option<(ObjectId, usize)>);
     let mut points: BTreeMap<ObjectId, Point> = BTreeMap::new();
     for list in by_net.into_values() {
-        let mut rows: Vec<(
-            (bool, Option<(ObjectId, usize)>),
-            ConnectionRef<'_>,
-            Indexes,
-        )> = Vec::new();
+        let mut rows: Vec<(Place, ConnectionRef<'_>, Indexes)> = Vec::new();
         for c in list {
             let mut x = Indexes::default();
             // Behind every chained connection.
