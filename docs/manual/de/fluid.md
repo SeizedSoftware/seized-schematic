@@ -49,7 +49,7 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 
 1. Legen Sie eine Seite der Art **Topologie** an, wenn vorhanden mit einem Gebäudeplan im Hintergrund.
 2. Platzieren Sie {cmd:insert.routing_point} an Ecken und Abzweigen und verbinden Sie sie mit {cmd:insert.routing_path}. Geben Sie die Länge jedes Wegs ein.
-3. Wählen Sie Betriebsmittel im Betriebsmittel-Navigator und platzieren Sie sie mit {cmd:insert.topology_function}.
+3. Wählen Sie Betriebsmittel im Betriebsmittel-Navigator und platzieren Sie sie mit {cmd:insert.topology_function}. Jedes erhält ein Symbol, das für den Maßstab der Seite gemacht ist.
 4. {cmd:topology.route} findet für jede markierte Verbindung, ohne Markierung für alle, den kürzesten Weg und speichert Weg und Länge. Geroutete Verbindungen werden entlang ihrer Wege gezeichnet, die übrigen als direkte Linien.
 5. Für ein anderes Stockwerk platzieren Sie {cmd:insert.partial_routing_path_up} auf einem Routingpunkt, dann {cmd:insert.partial_routing_path_down} auf dem Punkt des anderen Stockwerks. Die beiden gehören zusammen, und Kabel gehen von einem zum anderen über.
 
@@ -57,6 +57,7 @@ Auf einer Seite der Art **Schaltplan einpolig** steht eine Linie für einen ganz
 * {cmd:topology.change_route} verlegt Kabel auf einen anderen Weg. Mit der Maus ziehen Sie die Mitte eines Wegs auf einen anderen Weg.
 * **Verbindungsfilter…** im Kontextmenü eines Wegs wählt, welche Verbindungen ihn benutzen dürfen. Die Liste der Werte steht in den Projekteinstellungen. **Verbindungsfilter aus** lässt alle durch, ohne die Auswahl zu verlieren.
 * {cmd:insert.structure_routing_point} platziert einen Punkt, der für einen ganzen Ort steht, zum Beispiel einen Schrank. **Topologiefunktionen erzeugen…** in seinem Kontextmenü im Navigator bindet die Betriebsmittel dieses Orts an ihn an. Mit **Die erzeugten Funktionen automatisch platzieren** stehen sie danach in Spalten neben dem Punkt.
+* Um ein Topologiesymbol zu platzieren, bevor das Betriebsmittel feststeht, laden Sie mit {cmd:master.symbol_libraries} die Bibliothek für den Maßstab der Seite: `Topology_1`, `Topology_20`, `Topology_50` oder `Topology_100`. Das Einfügezentrum bietet dann ihre Symbole an. Eine Kabellinie auf einer Topologieseite ist ein Topologiekabel.
 * **Bestelllängen…** addiert, was Sie bestellen müssen, in den Längen, die der Lieferant liefert. Eine Artikelsummenstückliste kann dieselben Mengen zeigen.
 
 <a id="single-line"></a>

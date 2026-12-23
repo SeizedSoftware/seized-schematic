@@ -80,7 +80,7 @@ impl AppState {
     /// show it (CAB-050).
     fn path_subset(&self, o: &seized_core::object::Object) -> Option<f64> {
         use seized_core::connection_data::LengthUnit;
-        let mm = seized_core::topology::length(&self.session()?.doc, o)?;
+        let mm = seized_core::topology::length(o)?;
         let unit = seized_core::cable::project_length_unit(&self.settings);
         Some(LengthUnit::Mm.convert(mm, unit, unit))
     }

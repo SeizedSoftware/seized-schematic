@@ -572,7 +572,7 @@ pub fn topology_tab(
             } else {
                 ui.label(i.tr("Routing length (automatic)"));
                 ui.label(
-                    tp::automatic_length(&s.doc, o)
+                    tp::automatic_length(o)
                         .map(|l| format!("{l:.1}"))
                         .unwrap_or_default(),
                 );

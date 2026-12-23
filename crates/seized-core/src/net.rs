@@ -453,7 +453,7 @@ pub fn members(doc: &Document, ndp: ObjectId) -> BTreeMap<u32, End> {
 /// What the project's net definition points manage, for the pages' connection updates.
 #[derive(Debug, Clone, Default)]
 pub struct Managed {
-    /// The points of the nets whose definition point stores daisy chains, with that point.
+    /// The points of the nets whose definition point stores its connections, with that point.
     members: HashMap<End, ObjectId>,
     /// The connections the chains make, with their definition point.
     pub pairs: Vec<(End, End, ObjectId)>,
@@ -464,10 +464,12 @@ impl Managed {
         let mut out = Managed::default();
         let mut seen: BTreeSet<(End, End)> = BTreeSet::new();
         for o in doc.of_class(CLASS) {
-            let chains = chains(o);
-            if chains.is_empty() {
+            // A point whose chains were all deleted manages its net all the same: it has no
+            // connections then (CON-045). One that never stored any leaves it to the lines.
+            if o.get(CHAINS_KEY).is_none() {
                 continue;
             }
+            let chains = chains(o);
             let ends = member_ends(o);
             let ids = ids_in(doc, &ends);
             for e in ends {
@@ -506,7 +508,7 @@ impl Managed {
         left && !self.is_empty() && ends.into_iter().any(|e| self.members.contains_key(&e))
     }
 
-    /// Whether `e` is a point of a net whose definition point stores daisy chains.
+    /// Whether `e` is a point of a net whose definition point stores its connections.
     pub(crate) fn has(&self, e: End) -> bool {
         self.members.contains_key(&e)
     }
@@ -1145,9 +1147,9 @@ pub(crate) mod tests {
         // One chain less: nothing takes its place.
         n.set(set_chains(ndp, &[vec![above, right]]));
         assert_eq!(n.wired(), [(0, 2, true)]);
-        // Without chains, and without the point, the lines wire the net again.
+        // Without any chain the net has no connections; without the point the lines wire it.
         n.set(set_chains(ndp, &[]));
-        assert_eq!(n.wired(), before);
+        assert!(n.wired().is_empty());
         n.set(set_chains(ndp, &[vec![above, right]]));
         n.set(Change::Remove(ndp));
         assert_eq!(n.wired(), before);

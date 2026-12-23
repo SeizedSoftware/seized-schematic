@@ -440,6 +440,10 @@ pub fn is_shield(o: &Object) -> bool {
     role(o) == Some(ReportRole::Shield)
 }
 
+/// The definition of cable definition lines on topology pages (CAB-043): a cable like the
+/// others, its line without a topology connection point.
+pub const TOPOLOGY_CABLE: &str = "electrical_engineering/cable_antenna/cable/cable/topology_cable";
+
 /// The group of the conduit, piping and hose line definitions (FLU-032).
 pub const CONDUIT_GROUP: &str = "fluid_power/conduit_line/conduit_line/conduit_line";
 
@@ -564,8 +568,11 @@ pub fn new_line(
     let page_obj = doc.get(page).ok_or("no such page")?;
     // FLU-032: on a fluid page the cable command draws a conduit definition line.
     let fluid = crate::trade::is_fluid_page(crate::page::PageRef(page_obj).page_type());
+    let topology = crate::page::PageRef(page_obj).page_type() == crate::page::PageType::Topology;
     let key = if fluid && !shield {
         ConduitKind::Conduit.definition_key()
+    } else if topology && !shield {
+        TOPOLOGY_CABLE.into()
     } else {
         definition_key(shield).ok_or("no cable definition")?
     };

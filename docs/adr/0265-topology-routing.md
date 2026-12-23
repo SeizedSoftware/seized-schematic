@@ -23,11 +23,25 @@ topology functions) stay unrouted and are reported.
 **Splicers.** The track is searched again through the splicers of a connection. A splicer the track cannot reach gives a
 message, and the connection keeps the track without it.
 
-**Marks have paper sizes.** Routing points, paths and topology functions are drawn by the program in millimetres of the
-page. They look the same at every page scale, so there are no symbol libraries per scale.
+**Topology symbols.** A symbol is a topology symbol when it says for which page scale it is made. Its insertion point is
+the topology connection point, and it has no other connection points. A page holds real millimetres, so a symbol for
+1:50 is fifty times the size of the one for 1:1 and both read the same on paper. The delivered libraries `Topology_1`,
+`Topology_20`, `Topology_50` and `Topology_100` are made from one description: a frame with the drawing of the function
+category in it. The number of a category's symbol is the same in all four and never changes.
 
-**A topology cable is a cable.** It keeps its function definition and has the representation type Topology. A second
-definition would have to be kept in step with the first.
+**Which symbol a function gets.** Placing takes, from the project's libraries and the delivered library nearest the page's
+scale, the symbol made for the nearest scale, then the one nearest the function definition: the definition itself, its
+category, the general one. The delivered library is added to the project with the first symbol used from it. A topology
+symbol placed on any page makes its function a topology function.
+
+**What the program draws itself.** Routing points, paths, routed connections and the marks of functions without a symbol
+have paper sizes: they are multiplied by the page's scale.
+
+**A topology cable** has a definition of its own in the category of cables. Every rule asks for the category or for what
+the definition does in reports, so it is a cable everywhere. Cable definition lines drawn on topology pages get it.
+
+**Lengths.** The automatic length of a path is the length of its line. The page holds real millimetres, so ADR-0110's
+multiplication with the page scale counted the scale twice.
 
 **Partial paths.** A partial path leads up or down from a routing point to another level. The second one placed takes the
 device tag of the only partial path without a counterpart, becomes the auxiliary function of the pair, and the search
@@ -49,13 +63,17 @@ parts list can show them with placeholder texts like any other property.
 
 ## Alternatives considered
 
-* *Symbol libraries per page scale:* the same three marks many times over, and a page would look wrong after its scale
-  changes.
-* *A definition "topology cable":* every rule that asks for a cable would need a second case.
+* *One symbol library, scaled while drawing:* a symbol would then have a size on the page that its library does not
+  show, and a user could not make one for a scale.
+* *Keeping the cable definition for topology cables:* the specification names the topology cable, and reports could not
+  tell the two apart.
 * *Height difference as an input:* it could contradict the length.
 
 ## Consequences
 
 * A connection routed in a layout space and on topology pages has one routing connection. The last routing run decides
   what it shows.
-* Lengths in a project change when it is routed again, because splicers and partial paths now count.
+* Lengths in a project change when it is routed again, because splicers and partial paths now count, and because the page
+  scale no longer counts twice.
+* Placed symbols keep their library when the scale of their page is changed. Exchange the symbols for the ones of the new
+  scale.

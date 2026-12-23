@@ -47,7 +47,8 @@ What exists:
   * Its intermediate vertices are graphics only.
 * **Lengths.**
   * The manual routing length is `topology_routing_length`.
-  * The automatic length, `topology_routing_length_automatic`, is derived: the polyline's length times the page scale.
+  * The automatic length, `topology_routing_length_automatic`, is derived: the polyline's length (its
+    product with the page scale until ADR-0265).
 * **Path types.**
   * A path's type is `topology_routing_path_type_routing_path`, multilingual text as the catalogue has it.
   * A routed object, a cable function or a connection, stores its track as the ids of the paths it passes, in order,
@@ -68,7 +69,7 @@ What exists:
 * **A topology function is a separate function of the same device** as the multi-line function it stands for: the
   same DT, the same definition, the topology representation, and a point for geometry.
   * The point is its one topology connection point, where paths end.
-  * It is drawn as a small square with its DT. The topology symbol libraries sized for page scales are a gap.
+  * It is drawn as a small square with its DT. The topology symbol libraries came with ADR-0265.
 * **Terminals and strips.** For a terminal, the topology function is its strip's: the terminal strip definition with
   the strip's DT, because only strips are topology functions.
 * **One per device, strips once per network.**

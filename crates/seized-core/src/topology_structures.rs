@@ -223,6 +223,10 @@ pub fn place_automatically(
     ) else {
         return Err("Place the structure routing point first".into());
     };
+    // As far apart on paper at every scale, like the symbols.
+    let scale = doc
+        .get(page)
+        .map_or(1.0, |p| crate::page::PageRef(p).scale());
     // Rows already taken by an earlier run are left out.
     let taken = |p: seized_geom::Point| {
         doc.children(page)
@@ -231,13 +235,18 @@ pub fn place_automatically(
     };
     let mut places = (0..).map(|k| {
         let (column, row) = (k / 10, k % 10);
-        at + seized_geom::Point::new(20.0 * f64::from(column + 1), -10.0 * f64::from(row))
+        at + seized_geom::Point::new(
+            20.0 * scale * f64::from(column + 1),
+            -15.0 * scale * f64::from(row),
+        )
     });
+    let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
     let mut out = Vec::new();
     for id in unplaced(doc, srp, c) {
         let to = places.find(|p| !taken(*p)).expect("the places have no end");
-        out.extend(tp::place(doc, id, page, to)?);
+        out.extend(tp::place_showing(doc, id, page, to, &mut symbols)?);
     }
+    out.extend(symbols.library_changes(doc)?);
     Ok(out)
 }
 

@@ -348,7 +348,7 @@ impl AppState {
                         .map(|d| d.name().to_string())
                         .unwrap_or_default(),
                     path_type: tp::path_type(o, &self.lang, &self.lang).to_string(),
-                    length: tp::length(doc, o)
+                    length: tp::length(o)
                         .filter(|_| kind != NavKind::Target)
                         .map(|l| format!("{l:.0}"))
                         .unwrap_or_default(),

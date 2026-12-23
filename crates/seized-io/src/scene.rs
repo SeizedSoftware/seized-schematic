@@ -806,6 +806,8 @@ fn routing_connections(
     let Some(layer) = layers.get(seized_core::layers::CONNECTIONS) else {
         return Vec::new();
     };
+    // As wide on paper at every page scale, like the paths.
+    let scale = doc.get(page).map_or(1.0, |p| PageRef(p).scale());
     let format = Format::of(&seized_core::object::Object::new(routing::CLASS), layer);
     if format.invisible && !o.show_invisible {
         return Vec::new();
@@ -822,7 +824,7 @@ fn routing_connections(
                     UNROUTED_COLOR
                 },
                 // Wider than the path drawn over it, which would hide it.
-                thickness: if c.routed { 1.0 } else { 0.0 },
+                thickness: if c.routed { scale } else { 0.0 },
                 ..format.clone()
             },
             text: None,
@@ -1414,42 +1416,44 @@ fn expand_components(
     let Some(page_obj) = doc.get(page) else {
         return;
     };
+    let page_scale = PageRef(page_obj).scale();
     let derived = seized_core::derived::Context::new(doc, o.settings, o.display.clone());
     let mut out = Vec::with_capacity(items.len());
     // ADR-0021: a box shows its DT (a structure box its identifiers) inside its upper left
     // corner, on the device tag layer.
-    let box_label = |it: &Item, o: &seized_core::object::Object, text: String| -> Option<Item> {
-        let at = seized_core::boxes::anchor(o)?;
-        let at = Point::new(at.x + 1.0, at.y - 1.0);
-        let layer = layers
-            .get(l::DEVICE_TAG_TEXTS)
-            .unwrap_or(layers.of_element(o));
-        (!text.is_empty()).then(|| Item {
-            shape: Shape::Point { at },
-            format: Format::of(o, layer),
-            text: Some(TextLook {
-                lines: vec![text],
-                at,
-                size: layer.font_size,
-                font: 1,
-                bold: false,
-                italic: false,
-                underline: false,
-                alignment: Alignment::UpperLeft,
-                angle: 0.0,
-                row_spacing: layer.row_spacing,
-                text_box: seized_core::layers::TextBox::None,
-                align_box: None,
-            }),
-            dim: None,
-            image: None,
-            qr: None,
-            link: None,
-            layer: layer.id,
-            placed: None,
-            ..it.clone()
-        })
-    };
+    let box_label =
+        |it: &Item, o: &seized_core::object::Object, text: String, k: f64| -> Option<Item> {
+            let at = seized_core::boxes::anchor(o)?;
+            let at = Point::new(at.x + k, at.y - k);
+            let layer = layers
+                .get(l::DEVICE_TAG_TEXTS)
+                .unwrap_or(layers.of_element(o));
+            (!text.is_empty()).then(|| Item {
+                shape: Shape::Point { at },
+                format: Format::of(o, layer),
+                text: Some(TextLook {
+                    lines: vec![text],
+                    at,
+                    size: layer.font_size * k,
+                    font: 1,
+                    bold: false,
+                    italic: false,
+                    underline: false,
+                    alignment: Alignment::UpperLeft,
+                    angle: 0.0,
+                    row_spacing: layer.row_spacing,
+                    text_box: seized_core::layers::TextBox::None,
+                    align_box: None,
+                }),
+                dim: None,
+                image: None,
+                qr: None,
+                link: None,
+                layer: layer.id,
+                placed: None,
+                ..it.clone()
+            })
+        };
     for it in items.drain(..) {
         // ADR-0043: a connection definition point is drawn like a component: its symbol's
         // shapes and its arrangement's texts, on layers of its own.
@@ -1478,7 +1482,7 @@ fn expand_components(
                             .filter(|(b, v)| !v.is_empty() && ctx.block(*b) != v)
                             .map(|(b, v)| (*b, v.as_str())),
                     );
-                    box_label(&it, o, text)
+                    box_label(&it, o, text, 1.0)
                 });
             let mut it = it;
             // EDT-029: the outline leaves the label's corner out.
@@ -1494,6 +1498,16 @@ fn expand_components(
             continue;
         };
         let mut it = it;
+        // ADR-0265: what the program draws of a topology itself looks the same at every
+        // page scale, as its symbols do.
+        let k = if f.class == seized_core::function::CLASS
+            && seized_core::function::Function(f).representation()
+                == seized_core::function::Representation::Topology
+        {
+            page_scale
+        } else {
+            1.0
+        };
         // CAB-041: a routing path without a colour of its own is dark red, a generated
         // one orange.
         if seized_core::topology::is_path(f)
@@ -1506,7 +1520,8 @@ fn expand_components(
                 PATH_COLOR
             };
         }
-        let Some((_, v)) = seized_core::component::placed_variant(doc, f) else {
+        it.format.thickness *= k;
+        let Some((symbol, v)) = seized_core::component::placed_variant(doc, f) else {
             // A device box, mounting panel or part placement (ADR-0106): its outline and
             // its displayed DT.
             // ADR-0110: routing points and paths too; a routing point as a small circle, a
@@ -1518,13 +1533,13 @@ fn expand_components(
                 let mark = if seized_core::topology::is_routing_point(f) {
                     Some(Shape::Circle {
                         center: at,
-                        radius: 1.0,
+                        radius: k,
                     })
                 } else if seized_core::topology::is_topology_function(f) {
                     Some(Shape::Rectangle {
-                        corner: Point::new(at.x - 2.0, at.y - 2.0),
-                        width: 4.0,
-                        height: 4.0,
+                        corner: Point::new(at.x - 2.0 * k, at.y - 2.0 * k),
+                        width: 4.0 * k,
+                        height: 4.0 * k,
                         angle: 0.0,
                     })
                 } else {
@@ -1556,7 +1571,7 @@ fn expand_components(
                     Some(n) => n.to_string(),
                     None => seized_core::device_tag::shown(doc, f, &derived.completion),
                 };
-                let mut label = box_label(&it, f, dt)?;
+                let mut label = box_label(&it, f, dt, k)?;
                 // ADR-0256: a turned part's label turns with it, inside its own top left
                 // corner; it stays readable from below or the right.
                 if let Some(body) = seized_core::panel_layout::Body::of(f)
@@ -1636,7 +1651,7 @@ fn expand_components(
                     text: Some(TextLook {
                         lines: vec![text],
                         at,
-                        size: layer.font_size,
+                        size: layer.font_size * k,
                         font: 1,
                         bold: false,
                         italic: false,
@@ -1745,7 +1760,10 @@ fn expand_components(
             }
             fm
         };
-        let format = colored(Format::of(f, graphic));
+        // CAB-043: a topology symbol for pages of 1:50 has lines and texts 50 times as large.
+        let k = symbol.topology.unwrap_or(1.0);
+        let mut format = colored(Format::of(f, graphic));
+        format.thickness *= k;
         let text_item = |lines: String, at: Point, align: i64, angle: f64, layer_id: i64| {
             let layer = layers.get(layer_id).unwrap_or(graphic);
             Item {
@@ -1755,7 +1773,7 @@ fn expand_components(
                 text: Some(TextLook {
                     lines: vec![lines],
                     at,
-                    size: layer.font_size,
+                    size: layer.font_size * k,
                     font: 1,
                     bold: false,
                     italic: false,
@@ -2217,5 +2235,85 @@ mod tests {
         assert!(r > 200 && (80..=170).contains(&g) && b < 50, "orange");
         let [r, g, b] = on_white(ROUTED_COLOR);
         assert!(r > 180 && b > 100 && r > b && b > g, "pink");
+    }
+
+    #[test]
+    fn topology_marks_and_symbols_keep_their_size_on_paper() {
+        // CAB-043, ADR-0265: at 1:50 a page is 50 times as large, and so are its marks, its
+        // symbols and their device tags.
+        use seized_core::props::class;
+        use seized_core::value::{Lang, Value};
+        use seized_core::{function, topology};
+        const COIL: &str = "electrical_engineering/coils_contacts_and_protective_circuits/coil/coil_2_connection_points/coil_general";
+        let settings = seized_core::settings::Settings::new(
+            seized_core::settings::SettingsRegistry::standard(),
+        );
+        let languages = seized_core::translation::Display::single(Lang::new("en"));
+        let display = DisplayFormat::new(Lang::new("en"), Lang::new("en"));
+        let drawn = |scale: f64| {
+            let root = seized_core::object::Object::new(class::PROJECT);
+            let mut page = seized_core::object::Object::new(class::PAGE);
+            page.parent = Some(root.id);
+            page.props
+                .insert_raw("page_type", 0, Value::Text("topology".into()));
+            page.props.insert_raw("scale", 0, Value::Dec(scale));
+            let (root, page_id, mut doc) = (root.clone(), page.id, Document::new());
+            let root_id = root.id;
+            let c = seized_core::device_tag::Completion::default();
+            let apply = |doc: &mut Document, changes: Vec<seized_core::command::Change>| {
+                for ch in &changes {
+                    match ch {
+                        seized_core::command::Change::Insert(o) => {
+                            doc.insert(o.clone());
+                        }
+                        other => panic!("{other:?}"),
+                    }
+                }
+            };
+            apply(
+                &mut doc,
+                vec![
+                    seized_core::command::Change::Insert(root),
+                    seized_core::command::Change::Insert(page),
+                ],
+            );
+            let tag = [(seized_core::identifier::Block::Device, "K1".to_string())];
+            let (k, ch) = function::create(&doc, root_id, COIL, &tag, &c).unwrap();
+            apply(&mut doc, ch);
+            let at = Point::new(0.0, 0.0);
+            let (t, ch) = topology::new_topology_function(&doc, page_id, k, at, &c).unwrap();
+            apply(&mut doc, ch);
+            let (p, ch) = topology::new_routing_point(&doc, page_id, at, false, &tag, &c).unwrap();
+            apply(&mut doc, ch);
+            let content = content_of(
+                &doc,
+                page_id,
+                &SceneOptions {
+                    settings: &settings,
+                    languages: &languages,
+                    project: Some(root_id),
+                    display: &display,
+                    show_invisible: false,
+                    empty_text: None,
+                    edit_background: false,
+                },
+            )
+            .unwrap();
+            let of = |id| content.items.iter().filter(move |i| i.id == id);
+            let text = |id| {
+                of(id)
+                    .filter_map(|i| i.text.as_ref())
+                    .find(|x| x.lines.iter().any(|l| l.contains("K1")))
+                    .expect("the device tag")
+                    .size
+            };
+            let frame = of(t).map(|i| i.shape.bounds().width()).fold(0.0, f64::max);
+            let circle = of(p).map(|i| i.shape.bounds().width()).fold(0.0, f64::max);
+            [frame, circle, text(t), text(p)]
+        };
+        let (one, fifty) = (drawn(1.0), drawn(50.0));
+        for (a, b) in one.into_iter().zip(fifty) {
+            assert!(a > 0.0 && (b - 50.0 * a).abs() < 1e-6, "{one:?} {fifty:?}");
+        }
     }
 }

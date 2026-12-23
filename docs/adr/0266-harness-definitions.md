@@ -28,8 +28,9 @@ none", and each has its own setting. A connection's part follows the harness of 
 and of the file, and the rows are filtered by filter schemes. Export takes the selection of the navigator or the graphical
 editor, or the entire project.
 
-**The file** stays the program's own JSON of ADR-0111. The specification names no public format, and a native format of one
-design tool would tie the exchange to it.
+**The file** stays the program's own JSON of ADR-0111. The harness workspace reads and writes it, so the round trip with
+a harness design tool works inside the program. The specification names no format of another tool. Reading one needs its
+published schema and sample files, which the project does not have.
 
 ## Alternatives considered
 

@@ -69,7 +69,8 @@ impl AppState {
                     tp::new_topology_function(doc, page, source, p, &c)?
                 };
                 let label = self.i18n.tr("Insert topology function").to_string();
-                self.commit_on_page(page, label, changes)?;
+                // The symbol reference is Seized Schematic's to write.
+                self.commit_on_page_with(page, label, Vec::new(), changes)?;
                 self.tools.on_page(page);
                 if let Tool::TopologyFunction { queue } = &mut self.tools.active {
                     queue.remove(0);
@@ -245,12 +246,13 @@ impl AppState {
             return Err("There is nothing to place".into());
         }
         let label = self.i18n.tr("Place topology functions").to_string();
-        self.commit_on_page(
+        // The symbol references are Seized Schematic's to write.
+        self.commit_on_page_with(
             page.ok_or("Place the structure routing point first")?,
             label,
+            Vec::new(),
             changes,
         )
-        .map(|_| ())
     }
 }
 
@@ -467,8 +469,8 @@ mod tests {
             s.apply_component(&d).unwrap();
         }
         let doc = &s.session().unwrap().doc;
-        assert_eq!(tp::length(doc, doc.get(paths[0]).unwrap()), Some(3000.0));
-        assert_eq!(tp::length(doc, doc.get(paths[1]).unwrap()), Some(100.0));
+        assert_eq!(tp::length(doc.get(paths[0]).unwrap()), Some(3000.0));
+        assert_eq!(tp::length(doc.get(paths[1]).unwrap()), Some(100.0));
         let mut wire = seized_core::object::Object::new(seized_core::connection::CLASS);
         wire.parent = Some(page);
         let w = wire.id;

@@ -110,6 +110,7 @@ pub fn library() -> SymbolLibrary {
             default_arrangements: Default::default(),
             block_formats: Vec::new(),
             connection: None,
+            topology: None,
             variants: [
                 (A, all.clone()),
                 (B, all),

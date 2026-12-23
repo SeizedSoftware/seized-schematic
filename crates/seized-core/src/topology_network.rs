@@ -76,7 +76,7 @@ impl Network {
                         path: Some(o.id),
                         a,
                         b,
-                        length: tp::length(doc, o).unwrap_or(0.0),
+                        length: tp::length(o).unwrap_or(0.0),
                         filter: filter_values(o),
                     });
                 }
@@ -112,7 +112,7 @@ impl Network {
             path: Some(o.id),
             a,
             b,
-            length: tp::length(doc, o).unwrap_or(0.0).abs(),
+            length: tp::length(o).unwrap_or(0.0).abs(),
             filter: filter_values(o),
         });
     }

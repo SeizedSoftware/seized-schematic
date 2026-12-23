@@ -13,7 +13,8 @@ net is wired twice.
 **When a net is left to its definition point.** The point has daisy chains, and the net has a junction that names no
 targets. With the project option "Manage all net connections in the net definition point" it is enough that no junction
 names targets. A managed net makes no automatic connections. While the point has no chains, the net connects as
-before, so that nothing is lost by placing a point.
+before, so that nothing is lost by placing a point. A point whose chains were all deleted has said that nothing is wired:
+its net has no connections until chains are made again.
 
 **Who makes the chains' connections.** The page update that also makes the placed connections. They have the
 administration type "net-based" and a course: along the lines where there are any, through paired interruption points onto

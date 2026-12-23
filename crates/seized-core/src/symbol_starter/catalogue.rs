@@ -6,12 +6,13 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use seized_geom::Shape;
 use serde::Deserialize;
 
 use super::glyphs::{Drive, Rest, arrow, block, contacts, round};
-use super::{Drawing, Standard, built, circle, electrical, fluid, l, poly, process};
+use super::{Drawing, Standard, built, circle, electrical, fluid, l, poly, process, topology};
 use crate::function_definitions::{Definition, ReportRole, library as definitions};
-use crate::symbol::{Symbol, SymbolLibrary, Variant, VariantName};
+use crate::symbol::{Label, Symbol, SymbolLibrary, Variant, VariantName};
 
 /// Symbol numbers by function definition (`content/symbol_numbers.toml`).
 #[derive(Deserialize)]
@@ -20,6 +21,8 @@ struct Numbers {
     electrical: BTreeMap<String, u32>,
     fluid: BTreeMap<String, u32>,
     process: BTreeMap<String, u32>,
+    /// By category: discipline, area and category of a definition's key.
+    topology: BTreeMap<String, u32>,
 }
 
 fn numbers() -> &'static Numbers {
@@ -324,6 +327,29 @@ pub(super) fn process_symbols() -> impl Iterator<Item = (u32, &'static Definitio
     })
 }
 
+/// The categories the topology libraries have a symbol for, with its number.
+pub(super) fn topology_numbers() -> impl Iterator<Item = (&'static String, &'static u32)> {
+    numbers().topology.iter()
+}
+
+/// What the symbol of `def` shows, without its connection points and texts: its letters,
+/// shapes and labels. None where no library has one.
+pub(crate) fn shapes(def: &Definition) -> Option<(&'static str, Vec<Shape>, Vec<Label>)> {
+    let n = numbers();
+    if n.electrical.contains_key(&def.key) {
+        let (letters, d) = electrical::draw(def, Standard::Iec)?;
+        Some((letters, d.shapes, d.labels))
+    } else if n.fluid.contains_key(&def.key) {
+        let (letters, d) = fluid::draw(def)?;
+        Some((letters, d.shapes, d.labels))
+    } else if n.process.contains_key(&def.key) {
+        let d = process::draw(def)?;
+        Some((d.letters, d.shapes, d.labels))
+    } else {
+        None
+    }
+}
+
 /// Variant A of starter symbol `s` in the hand of `std`, when the catalogue draws its
 /// definition with the same points: then either can stand for the other on a page.
 pub(super) fn redrawn(s: &Symbol, std: Standard) -> Option<Variant> {
@@ -384,7 +410,11 @@ fn delivered() -> impl Iterator<Item = Delivered> {
             Box::new(crate::sequence::library),
         ),
     ];
-    starters.chain(fields).chain(others)
+    let scales = topology::SCALES.into_iter().map(|scale| {
+        let draw: Box<dyn Fn() -> SymbolLibrary> = Box::new(move || topology::library(scale));
+        (topology::name(scale), draw)
+    });
+    starters.chain(fields).chain(others).chain(scales)
 }
 
 /// The names of the delivered libraries (ADR-0232), the starters first.
@@ -440,14 +470,17 @@ mod tests {
                 let at = format!("{} {} {}", lib.name, s.number, s.description);
                 s.validate().unwrap_or_else(|e| panic!("{at}: {e}"));
                 assert!(s.number < 3000, "{at}: a legacy number");
+                let a = &s.variants[&VariantName::A];
+                assert!(!a.shapes.is_empty(), "{at}: nothing drawn");
+                if s.topology.is_some() {
+                    continue;
+                }
                 let def = definitions().get(s.function.as_deref().unwrap()).unwrap();
                 match def.point_count() {
                     Some(n) => assert_eq!(n, s.point_count(), "{at}"),
                     None => assert!(s.point_count() > 0, "{at}"),
                 }
                 assert_eq!(s.variants.len(), 8, "{at}");
-                let a = &s.variants[&VariantName::A];
-                assert!(!a.shapes.is_empty(), "{at}: nothing drawn");
                 let mut places = HashSet::new();
                 for p in &a.points {
                     for c in [p.at.x, p.at.y] {

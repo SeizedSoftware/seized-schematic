@@ -113,7 +113,7 @@ The project settings under **Smart connect** have a page for each trade, chosen 
 
 1. Draw the net's junctions with **Draw as point**, so that they name no targets.
 2. Place the net definition point on a line of the net. The connections the net has are taken over as chains.
-3. On the tab **Net connections** select the first connection point and click **Create daisy chain**. Click the other points in the order of the wire. **End daisy chain** finishes it.
+3. On the tab **Net connections** select the first connection point and click **Create daisy chain**. Click the other points in the order of the wire. **End daisy chain** finishes it. A net whose chains are all deleted has no connections.
 4. **Edit connection…** gives one connection of a chain its own data, for example another colour.
 
 **Change target order** says which wire of a point comes first when several leave it. A note tells you while the chains leave the net in several parts. {cmd:view.net_tracking} highlights the net on every page.

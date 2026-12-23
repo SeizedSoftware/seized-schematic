@@ -148,6 +148,7 @@ pub fn new_partial_path(
             0,
             Value::Int(if h >= 0.0 { UP } else { DOWN }),
         );
+        changes = with_arrow(doc, page, changes, h >= 0.0)?;
     }
     Ok((id, changes))
 }
@@ -181,7 +182,56 @@ pub fn next_partial_path(
     o.props
         .insert_raw(function::MAIN_KEY, 0, Value::Bool(alone.is_none()));
     o.props.insert_raw(DIRECTION_KEY, 0, Value::Int(direction));
-    Ok((id, changes))
+    Ok((id, with_arrow(doc, page, changes, up)?))
+}
+
+/// The changes turning the arrows of placed partial paths whose direction is no longer the
+/// one they show (CAB-047).
+pub fn turned_arrows(doc: &Document) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for o in doc.of_class(function::CLASS).filter(|o| is_partial(o)) {
+        let (Some(page), Some(Value::Int(direction))) = (o.parent, o.get(DIRECTION_KEY)) else {
+            continue;
+        };
+        if *direction == 0 || !Function(o).is_placed(doc) {
+            continue;
+        }
+        let up = *direction == UP;
+        let shown = crate::component::SymbolRef::of(o).map(|r| r.number);
+        if shown == Some(crate::connection_symbol::partial_path(up)) {
+            continue;
+        }
+        let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
+        out.extend(
+            symbols
+                .partial_path(up)
+                .into_iter()
+                .flatten()
+                .map(|(key, value)| Change::set(o.id, key, value)),
+        );
+        if out.iter().all(|c| !matches!(c, Change::Insert(_))) {
+            out.extend(symbols.library_changes(doc)?);
+        }
+    }
+    Ok(out)
+}
+
+/// The changes inserting a partial routing path, with its symbol for page `page`: the arrow
+/// up or down (CAB-047, CAB-053).
+fn with_arrow(
+    doc: &Document,
+    page: ObjectId,
+    mut changes: Vec<Change>,
+    up: bool,
+) -> Result<Vec<Change>, String> {
+    let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
+    if let Some(Change::Insert(o)) = changes.first_mut() {
+        for (key, value) in symbols.partial_path(up).into_iter().flatten() {
+            o.props.insert_raw(key, 0, value);
+        }
+    }
+    changes.extend(symbols.library_changes(doc)?);
+    Ok(changes)
 }
 
 /// A partial path's height difference, signed: up positive (CAB-047); none without
@@ -729,7 +779,7 @@ pub fn reference_length(doc: &Document, r: &Object, project: cd::LengthUnit) -> 
     let owner = doc.get(r.parent?)?;
     if tp::is_path(owner) {
         // The pair of a partial path is one path: the main one's.
-        return tp::length(doc, owner).map(f64::abs);
+        return tp::length(owner).map(f64::abs);
     }
     if let Some(v) = r.get(pr::SUBSET_KEY).and_then(Value::as_dec) {
         let unit = cd::LengthUnit::from_code(
@@ -1321,7 +1371,8 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn commit(&mut self, ch: Vec<Change>) {
-            self.s.commit("t", ch).unwrap();
+            // Symbol references are not the user's to write.
+            self.s.commit_system("t", ch).unwrap();
         }
 
         /// A device `dt` (a coil with points A1, A2) and its topology function at `at`

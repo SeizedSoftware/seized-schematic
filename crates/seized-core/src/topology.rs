@@ -31,7 +31,7 @@ pub const TARGET_KEY: &str = "topology_target_of_routing_path";
 pub const PATH_TYPE_KEY: &str = "topology_routing_path_type_routing_path";
 /// The manual routing length (CAB-041, CAB-059); empty: the automatic one counts.
 pub const LENGTH_KEY: &str = "topology_routing_length";
-/// The routing length computed from the geometry and the page scale (CAB-041), derived.
+/// The routing length computed from the geometry (CAB-041), derived.
 pub const AUTOMATIC_LENGTH_KEY: &str = "topology_routing_length_automatic";
 /// A routed object's track: the ids of the paths it passes, in order (ADR-0110).
 pub const TRACK_IDS_KEY: &str = "topology_routing_track_ids";
@@ -277,6 +277,20 @@ pub fn place(
     page: ObjectId,
     at: Point,
 ) -> Result<Vec<Change>, String> {
+    let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
+    let mut out = place_showing(doc, id, page, at, &mut symbols)?;
+    out.extend(symbols.library_changes(doc)?);
+    Ok(out)
+}
+
+/// [`place`], with the page's symbols at hand: for placing many at once.
+pub(crate) fn place_showing(
+    doc: &Document,
+    id: ObjectId,
+    page: ObjectId,
+    at: Point,
+    symbols: &mut crate::topology_symbols::Symbols,
+) -> Result<Vec<Change>, String> {
     let o = doc.get(id).ok_or("the function no longer exists")?;
     if is_path(o) || nav_kind(o).is_none() {
         return Err("Not a routing point or topology function".into());
@@ -285,6 +299,15 @@ pub fn place(
         return Err("The function is placed already".into());
     }
     let mut out = placed_as(id, page, Shape::Point { at }).to_vec();
+    if is_topology_function(o) {
+        let values = symbols.choose(Function(o).definition_key());
+        out.extend(
+            values
+                .into_iter()
+                .flatten()
+                .map(|(key, value)| Change::set(id, key, value)),
+        );
+    }
     for p in doc
         .of_class(function::CLASS)
         .filter(|p| is_path(p) && !Function(p).is_placed(doc))
@@ -409,17 +432,14 @@ pub fn ends(o: &Object) -> Option<(ObjectId, ObjectId)> {
     Some((id(SOURCE_KEY)?, id(TARGET_KEY)?))
 }
 
-/// The automatic routing length of path `o` (CAB-041): its polyline's length at its page's
-/// scale.
-pub fn automatic_length(doc: &Document, o: &Object) -> Option<f64> {
+/// The automatic routing length of path `o` (CAB-041): its polyline's length. A page holds
+/// real millimetres whatever its scale (GED-004: the scale enlarges the sheet), so this is
+/// the length a dimension along the path shows.
+pub fn automatic_length(o: &Object) -> Option<f64> {
     let Some(Shape::Polyline { points, .. }) = crate::graphics::shape_of(o) else {
         return None;
     };
-    let scale = o
-        .parent
-        .and_then(|p| doc.get(p))
-        .map_or(1.0, |p| crate::page::PageRef(p).scale());
-    Some(points.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>() * scale)
+    Some(points.windows(2).map(|w| w[0].distance(w[1])).sum::<f64>())
 }
 
 /// Whether path `o` was generated (CAB-041, CAB-055): it joins a topology function without
@@ -437,12 +457,12 @@ pub fn manual_length(o: &Object) -> Option<f64> {
 
 /// The routing length of path `o` (CAB-041): the manual one, else the automatic one. A
 /// generated path only stands for being near its routing point: nothing is computed for it.
-pub fn length(doc: &Document, o: &Object) -> Option<f64> {
+pub fn length(o: &Object) -> Option<f64> {
     manual_length(o).or_else(|| {
         if is_automatic(o) {
             Some(0.0)
         } else {
-            automatic_length(doc, o)
+            automatic_length(o)
         }
     })
 }
@@ -874,7 +894,8 @@ pub fn stands_for(t: &Object, f: &Object) -> bool {
 
 /// The changes making function `source`'s topology function at `at` on `page` (CAB-044):
 /// a new function of `source`'s device, its DT and its topology definition, of the topology
-/// representation, drawn without a symbol at its topology connection point. Refused where
+/// representation, with the topology symbol of its category for the page's scale at its
+/// topology connection point. Refused where
 /// the device has a topology function already, unless it is a terminal strip (CAB-043: a
 /// strip may be in several networks).
 pub fn new_topology_function(
@@ -902,7 +923,21 @@ pub fn new_topology_function(
         ));
     }
     let tag = crate::device_tag::blocks_of(o);
-    insert_topology(doc, page, &definition, Shape::Point { at }, &tag, c)
+    let (id, mut changes) = insert_topology(doc, page, &definition, Shape::Point { at }, &tag, c)?;
+    if let Some(Change::Insert(o)) = changes.first_mut() {
+        let mut symbols = crate::topology_symbols::Symbols::of(doc, page);
+        show_symbol(o, &mut symbols);
+        changes.extend(symbols.library_changes(doc)?);
+    }
+    Ok((id, changes))
+}
+
+/// Gives new topology function `o` its symbol (CAB-043); without one the program marks it with a square.
+pub(crate) fn show_symbol(o: &mut Object, symbols: &mut crate::topology_symbols::Symbols) {
+    let values = symbols.choose(Function(o).definition_key());
+    for (key, value) in values.into_iter().flatten() {
+        o.props.insert_raw(key, 0, value);
+    }
 }
 
 /// The changes giving function `f` an unplaced topology function (CAB-055, CAB-058).
@@ -1286,15 +1321,16 @@ mod tests {
         assert_eq!(Function(o).representation(), Representation::Topology);
         assert_eq!(ends(o), Some((a, b)));
         let auto = 50.0 + 50.0f64.hypot(50.0);
-        assert!((length(&s.doc, o).unwrap() - auto).abs() < 1e-9);
-        // A manual length counts instead; the page scale scales the automatic one.
+        assert!((length(o).unwrap() - auto).abs() < 1e-9);
+        // A manual length counts instead. The page scale leaves the automatic one: a page of
+        // 1:10 is ten times as large, its millimetres are the same.
         s.commit("len", vec![Change::set(p, LENGTH_KEY, Value::Dec(3000.0))])
             .unwrap();
-        assert_eq!(length(&s.doc, s.doc.get(p).unwrap()), Some(3000.0));
+        assert_eq!(length(s.doc.get(p).unwrap()), Some(3000.0));
         s.commit("scale", vec![Change::set(page, "scale", Value::Dec(10.0))])
             .unwrap();
-        let a10 = automatic_length(&s.doc, s.doc.get(p).unwrap()).unwrap();
-        assert!((a10 - auto * 10.0).abs() < 1e-9);
+        let a10 = automatic_length(s.doc.get(p).unwrap()).unwrap();
+        assert!((a10 - auto).abs() < 1e-9);
     }
 
     #[test]

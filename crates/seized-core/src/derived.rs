@@ -370,7 +370,7 @@ pub fn value(ctx: &Context<'_>, o: &Object, key: &str, slot: u16) -> Option<Valu
             return (!text.is_empty()).then_some(Value::Text(text));
         }
         crate::topology::AUTOMATIC_LENGTH_KEY => {
-            return crate::topology::automatic_length(ctx.doc, o).map(Value::Dec);
+            return crate::topology::automatic_length(o).map(Value::Dec);
         }
         crate::routing::HEIGHT_KEY => {
             return crate::routing::height_difference(o).map(|h| Value::Text(format!("{h:+}")));

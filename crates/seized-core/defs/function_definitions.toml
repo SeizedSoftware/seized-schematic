@@ -1317,6 +1317,7 @@ points = 0
 report = "cable"
 definitions = [
   { name = "Cable definition" },
+  { name = "Topology cable" },
 ]
 
 [[area.group]]

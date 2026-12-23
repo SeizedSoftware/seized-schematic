@@ -3471,6 +3471,7 @@ mod tests {
                 default_arrangements: Default::default(),
                 block_formats: Vec::new(),
                 connection: None,
+                topology: None,
                 variants: [(VariantName::A, v)].into_iter().collect(),
             },
         );

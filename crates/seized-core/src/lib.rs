@@ -371,6 +371,7 @@ pub mod thermal;
 pub mod topology;
 pub mod topology_network;
 pub mod topology_structures;
+pub mod topology_symbols;
 pub mod trade;
 pub mod translation;
 pub mod units;

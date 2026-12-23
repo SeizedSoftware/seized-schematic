@@ -828,6 +828,14 @@ impl AppState {
                 },
                 |doc| {
                     let mut derived = seized_core::adoption::refresh(doc, &before, &completion);
+                    // CAB-047: a partial routing path's arrow follows its direction.
+                    if edited
+                        .iter()
+                        .any(|k| k == seized_core::routing::DIRECTION_KEY)
+                    {
+                        derived
+                            .extend(seized_core::routing::turned_arrows(doc).unwrap_or_default());
+                    }
                     // PLC-010, PLC-013: a PLC point's data goes to its other representations.
                     if let Some(o) = doc.get(d.id) {
                         let edited: Vec<&str> = edited.iter().map(String::as_str).collect();
