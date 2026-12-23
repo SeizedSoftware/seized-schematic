@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use seized_cloud::Client;
-use seized_core::cloud::{NewAccount, NewFolder, Transport};
+use seized_core::cloud::{NewAccount, NewFolder, NewTeam, Transport};
 use seized_core::cloud_access::Role;
 use seized_server::InProcess;
 
@@ -91,4 +91,19 @@ fn a_folder_goes_only_below_one_of_its_own_organization() {
     assert_eq!(folder(&s.acme, Some("nowhere"), "Mine").unwrap_err(), e);
     assert!(s.acme.folders().unwrap().is_empty());
     s.other.delete_folder(&theirs.id).unwrap();
+}
+
+#[test]
+fn a_refused_team_leaves_nothing_behind() {
+    let s = server();
+    let me = s.acme.me().unwrap().account.id;
+    let e = s
+        .acme
+        .add_team(&NewTeam {
+            name: "Panel".into(),
+            members: vec![me.clone(), me],
+        })
+        .unwrap_err();
+    assert!(e.contains("listed twice"), "{e}");
+    assert!(s.acme.teams().unwrap().is_empty());
 }

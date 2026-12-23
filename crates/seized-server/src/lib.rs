@@ -594,19 +594,29 @@ async fn add_team(
                 format!("{m} is no member"),
             ));
         }
+        if let Some((_, m)) =
+            (n.members.iter().enumerate()).find(|(k, m)| n.members[..*k].contains(m))
+        {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!("{m} is listed twice"),
+            ));
+        }
+        let tx = c.unchecked_transaction().map_err(internal)?;
         let id = uuid::Uuid::new_v4().to_string();
-        c.execute(
+        tx.execute(
             "INSERT INTO teams (id, organization, name) VALUES (?1, ?2, ?3)",
             params![id, who.organization, n.name],
         )
         .map_err(internal)?;
         for m in &n.members {
-            c.execute(
+            tx.execute(
                 "INSERT INTO team_members (team, account) VALUES (?1, ?2)",
                 params![id, m],
             )
             .map_err(internal)?;
         }
+        tx.commit().map_err(internal)?;
         Ok((
             StatusCode::CREATED,
             axum::Json(Team {
