@@ -440,6 +440,24 @@ pub fn named(name: &str) -> Option<SymbolLibrary> {
     delivered().find(|(n, _)| n == name).map(|(_, draw)| draw())
 }
 
+/// The standard delivered library `name` is drawn for and the library holding the same
+/// symbols in the hand of standard `to` (TRN-033); none for one of no standard, or of `to`
+/// already. A function definition has the same number in every standard.
+pub fn twin(name: &str, to: Standard) -> Option<(Standard, String)> {
+    Standard::ALL
+        .into_iter()
+        .filter(|from| *from != to)
+        .find_map(|from| {
+            if super::starter_name(from) == name {
+                return Some((from, super::starter_name(to)));
+            }
+            Field::ALL
+                .into_iter()
+                .find(|f| electrical_name(from, *f) == name)
+                .map(|f| (from, electrical_name(to, f)))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

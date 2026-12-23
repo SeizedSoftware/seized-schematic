@@ -277,6 +277,23 @@ pub fn text_menu(resp: &egui::Response, text: &mut String, i: &I18n) {
     text_menu_with(resp, text, i, |_| {});
 }
 
+/// The part of `text` marked in the field `resp` (character positions, start and end); the
+/// end of the text twice when the field has no cursor.
+fn marked_range(state: &egui::text_edit::TextEditState, text: &str) -> (usize, usize) {
+    let len = text.chars().count();
+    state.cursor.char_range().map_or((len, len), |r| {
+        let (x, y) = (r.primary.index.0.min(len), r.secondary.index.0.min(len));
+        (x.min(y), x.max(y))
+    })
+}
+
+/// The text marked in the field `resp` showing `text`; empty when nothing is.
+pub fn marked_text(ctx: &egui::Context, resp: &egui::Response, text: &str) -> String {
+    let (a, b) =
+        egui::TextEdit::load_state(ctx, resp.id).map_or((0, 0), |state| marked_range(&state, text));
+    text.chars().skip(a).take(b - a).collect()
+}
+
 /// [`text_menu`] with `extra` items after the standard ones (TRN-016: a multilingual field's
 /// translation items).
 pub fn text_menu_with(
@@ -289,15 +306,7 @@ pub fn text_menu_with(
     resp.context_menu(|ui| {
         let ctx = ui.ctx().clone();
         let mut state = egui::TextEdit::load_state(&ctx, resp.id).unwrap_or_default();
-        let len = text.chars().count();
-        let (a, b) = state
-            .cursor
-            .char_range()
-            .map(|r| {
-                let (x, y) = (r.primary.index.0.min(len), r.secondary.index.0.min(len));
-                (x.min(y), x.max(y))
-            })
-            .unwrap_or((len, len));
+        let (a, b) = marked_range(&state, text);
         let selected: String = text.chars().skip(a).take(b - a).collect();
         // Replaces the selection, puts the cursor after the insertion, focuses the field.
         let mut put = |text: &mut String, insert: &str| {
@@ -814,7 +823,7 @@ pub fn language_rows(
         "" => i.tr("All displayed languages").to_string(),
         VARIABLE => i.tr("One language (variable)").to_string(),
         NEUTRAL => i.tr("Language-neutral").to_string(),
-        code => code.to_string(),
+        code => crate::dictionary_ui::language_label(i, code),
     };
     let l = ui.label(i.tr("Language"));
     egui::ComboBox::from_id_salt(id)

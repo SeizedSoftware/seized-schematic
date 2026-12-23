@@ -674,7 +674,7 @@ fn device_dialog(
                 "blocks".to_string(),
                 Value::Text(d.scheme.to_text()),
             )]);
-            let origin = if state.can_edit() {
+            let origin = if state.can_edit() || state.target_schemes {
                 SchemeOrigin::Project
             } else {
                 SchemeOrigin::User

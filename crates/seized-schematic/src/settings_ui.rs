@@ -293,6 +293,13 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // TRN-038: what a change of standard stored for later runs.
+    if page == "User/Management" {
+        if ui.button(i.tr("Stored assignments…")).clicked() {
+            state.open_stored_assignments();
+        }
+        ui.separator();
+    }
     // FLU-048: the configurator's schemes are edited in its own dialog.
     if page
         .strip_prefix("User/")

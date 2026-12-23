@@ -307,6 +307,19 @@ pub enum Target {
     By(Vec3),
 }
 
+impl Target {
+    /// How far a point of the layout space goes that is picked up at `base` and put down here.
+    pub fn from(self, doc: &Document, base: Vec3) -> Result<Vec3, String> {
+        match self {
+            Target::By(v) => Ok(v),
+            Target::Surface(s, (x, y)) => {
+                let s = doc.get(s).ok_or("the mounting surface no longer exists")?;
+                Ok(lg::world(doc, s).apply(v3(x, y, 0.0)) - base)
+            }
+        }
+    }
+}
+
 /// The placements of items `ids` moved by picking them up at scene point `base` and putting
 /// that point down at `target` (P3D-022, GED-025): the superior item, and the transform
 /// relative to it. An item put down on a surface stands on it as it stood on its own, turned
