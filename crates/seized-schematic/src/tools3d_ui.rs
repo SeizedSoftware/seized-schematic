@@ -220,6 +220,9 @@ pub struct Tools3d {
     focus: bool,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
+    /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
+    /// once for the preview.
+    bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
     /// The last measurement, drawn until the next command.
     measured: Option<(Vec3, Vec3)>,
 }
@@ -665,6 +668,7 @@ impl AppState {
     ) {
         self.tools3d.measured = None;
         self.tools3d.typed.clear();
+        self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
             command,
             picks: Vec::new(),
@@ -906,9 +910,9 @@ impl AppState {
         r.devices
             .iter()
             .take(n)
-            .map(|f| d3::ToPlace {
-                function: *f,
-                size: d3::part_dimensions(doc, *f).unwrap_or(self.place_ui.dimensions),
+            .map(|f| {
+                let fallback = self.place_ui.dimensions;
+                crate::devices3d_ui::to_place(doc, *f, &self.tools3d.bodies, fallback)
             })
             .collect()
     }

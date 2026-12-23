@@ -121,7 +121,7 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 * {cmd:layout_space.import_step} liest eine STEP-Datei in ein Makroprojekt. Vereinen Sie ihre Teile, legen Sie über der Ansicht unter **Montagehilfen** ihre Montageflächen, Bezugspunkte und Basispunkte fest und speichern Sie sie als 3D-Makro. Nennen Sie das [Makro](glossary.md#macro) am Artikel. **Detaillierungsgrad** bestimmt, wie fein Rundungen gezeichnet werden. **Einzelne Elemente** macht jedes Objekt der Datei zu einem eigenen Objekt.
 * {cmd:layout_space.import_design_space} liest ein Gehäuse aus einem mechanischen CAD-System in einen neuen Bauraum. **Importieren** liest die Datei und listet dann ihre Objekte auf: Geben Sie jedem seine **Funktionsdefinition**, und schließen Sie mit **Importieren** ab. Die Zuordnungen lassen sich als **Schema** aufheben.
 * Eine große Datei braucht eine Weile. **Abbrechen** oder das Schließen des Dialogs beendet den Import und lässt das Projekt, wie es war.
-* Ein Artikel ohne Modell erscheint als Quader in seiner Größe.
+* Ein Gerät, dessen Artikel ein 3D-Makro als **Grafisches Makro** nennt, wird so platziert, wie das Makro es zeichnet. Ein Artikel ohne ein solches erscheint als Quader in seiner Größe.
 
 <a id="route-wires"></a>
 ### Die Drähte in 3D verlegen

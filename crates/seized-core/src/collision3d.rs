@@ -399,6 +399,11 @@ pub fn update_placement(
         .get(id)
         .filter(|o| p3::is_item(o))
         .ok_or("Select a 3D placement")?;
+    if !o.text(crate::macros::INSTANCE_KEY).is_empty() {
+        return Err(
+            "Updating of part placement not possible: the item comes from a 3D macro".into(),
+        );
+    }
     let size = crate::devices3d::part_dimensions(doc, id).ok_or(
         "Updating of part placement not possible: the part has no width, height and depth",
     )?;
@@ -548,6 +553,7 @@ mod tests {
             &[ToPlace {
                 function: fid,
                 size: (45.0, 90.0, 70.0),
+                body: None,
             }],
             (0.0, DistanceReference::Edges),
             &mut store(),

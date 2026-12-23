@@ -126,7 +126,7 @@ The colours of the 3D view are in the settings, on the page **3D**.
 * {cmd:layout_space.import_step} reads a STEP file into a [macro](glossary.md#macro) project. Unite its parts, define its mounting surfaces, handles and base points under **Mounting aids** above the view, and save it as a 3D macro. Name the macro at the part. **Degree of detailing** sets how finely curves are drawn. **Separate items** makes every object of the file an item of its own.
 * {cmd:layout_space.import_design_space} reads an enclosure from a mechanical CAD system into a new layout space. **Import** reads the file and then lists its objects: give each its **Function definition**, and **Import** again finishes. The assignments can be kept as a **Scheme**.
 * A large file takes a while. **Cancel**, or closing the dialog, ends the import and leaves the project as it was.
-* A part without a model is shown as a box of its size.
+* A device whose part names a 3D macro as its **Graphical macro** is placed as the macro draws it. A part without one is shown as a box of its size.
 
 <a id="route-wires"></a>
 <!-- help: panel:Wiring manager -->

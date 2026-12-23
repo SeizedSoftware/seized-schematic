@@ -93,6 +93,20 @@ pub fn placement(o: &Object) -> Rigid {
     }
 }
 
+/// Puts item or logic element `o`, not stored yet, at `t` relative to its parent.
+pub fn put(o: &mut Object, t: &Rigid) {
+    for c in set_placement(o.id, t) {
+        if let Change::SetProp {
+            key,
+            value: Some(v),
+            ..
+        } = c
+        {
+            o.props.insert_raw(&key, 0, v);
+        }
+    }
+}
+
 /// The changes giving item `id` the transform `t` relative to its parent.
 pub fn set_placement(id: ObjectId, t: &Rigid) -> Vec<Change> {
     let q = t.rotation;
@@ -184,16 +198,7 @@ pub fn new_item(parent: ObjectId, name: &str, hash: &str, t: &Rigid, definition:
         .insert_raw(function::DEFINITION_KEY, 0, Value::Text(definition.into()));
     o.props.insert_raw(NAME_KEY, 0, Value::Text(name.into()));
     o.props.insert_raw(MODEL_KEY, 0, Value::Text(hash.into()));
-    for c in set_placement(o.id, t) {
-        if let Change::SetProp {
-            key,
-            value: Some(v),
-            ..
-        } = c
-        {
-            o.props.insert_raw(&key, 0, v);
-        }
-    }
+    put(&mut o, t);
     o
 }
 

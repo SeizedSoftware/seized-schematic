@@ -657,6 +657,7 @@ mod tests {
             &[crate::devices3d::ToPlace {
                 function: fid,
                 size: (400.0, 200.0, 60.0),
+                body: None,
             }],
             (0.0, m3::DistanceReference::Edges),
             &mut st,

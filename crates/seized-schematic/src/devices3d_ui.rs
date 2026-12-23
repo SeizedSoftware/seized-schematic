@@ -3,6 +3,8 @@
 //! selected ones one after another onto a mounting surface, the layout space navigator's
 //! Hide, Show and Delete, and busbar systems.
 
+use std::collections::HashMap;
+
 use seized_core::arrange3d::Arrangement;
 use seized_core::devices3d::{self as d3, Busbars, ToPlace};
 use seized_core::logic3d::{self as lg, Kind};
@@ -10,6 +12,7 @@ use seized_core::object::{Document, ObjectId};
 use seized_core::placement3d as p3;
 
 use crate::filter_ui::NavList;
+use crate::macro3d_ui::DeviceBody;
 use crate::state::AppState;
 
 /// The 3D mounting layout navigator's inputs.
@@ -68,6 +71,24 @@ pub fn devices(
         .collect()
 }
 
+/// Device `function` as it is placed: by its body of `bodies`, else a cuboid.
+pub(crate) fn to_place(
+    doc: &Document,
+    function: ObjectId,
+    bodies: &HashMap<ObjectId, DeviceBody>,
+    fallback: (f64, f64, f64),
+) -> ToPlace {
+    let body = bodies.get(&function);
+    ToPlace {
+        function,
+        size: body
+            .map(|b| b.size)
+            .or_else(|| d3::part_dimensions(doc, function))
+            .unwrap_or(fallback),
+        body: body.map(|b| b.body.clone()),
+    }
+}
+
 /// The mounting surfaces of layout space `space`, labelled by item and surface.
 pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
     let mut out = Vec::new();
@@ -111,8 +132,9 @@ impl AppState {
     }
 
     /// Place (P3D-006): devices `functions` onto mounting surface `surface` as `a` arranges
-    /// them, the first one's handle at `at`, each a cuboid of its part's dimensions or of
-    /// `fallback`, the Dimensions dialog's values (P3D-018).
+    /// them, the first one's handle at `at`, each as its part's 3D macro draws it, else a
+    /// cuboid of its part's dimensions or of `fallback`, the Dimensions dialog's values
+    /// (P3D-018).
     pub fn place_devices_3d(
         &mut self,
         surface: ObjectId,
@@ -121,16 +143,17 @@ impl AppState {
         a: &Arrangement,
         fallback: (f64, f64, f64),
     ) -> Result<Vec<ObjectId>, String> {
+        let bodies = self.device_bodies(functions);
+        for b in bodies.values() {
+            self.store_body(b)?;
+        }
         self.place_built("Place devices", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
             let devices: Vec<ToPlace> = functions
                 .iter()
-                .map(|f| ToPlace {
-                    function: *f,
-                    size: d3::part_dimensions(doc, *f).unwrap_or(fallback),
-                })
+                .map(|f| to_place(doc, *f, &bodies, fallback))
                 .collect();
             let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
             let frames = seized_core::arrange3d::row(&sizes, at, a);

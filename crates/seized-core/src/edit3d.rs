@@ -30,16 +30,7 @@ pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec
         c.props.remove(GROUP_KEY, 0);
     }
     if let Some(c) = copies.first_mut() {
-        for ch in p3::set_placement(c.id, t) {
-            if let Change::SetProp {
-                key,
-                value: Some(v),
-                ..
-            } = ch
-            {
-                c.props.insert_raw(&key, 0, v);
-            }
-        }
+        p3::put(c, t);
     }
     copies.into_iter().map(Change::Insert).collect()
 }
