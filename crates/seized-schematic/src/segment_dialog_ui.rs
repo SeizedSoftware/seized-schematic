@@ -867,7 +867,7 @@ fn over(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut SegmentDial
         }
         Over::CableType(ed) | Over::Templates(ed) => {
             let mut open = Some(std::mem::take(ed));
-            let chosen = crate::parts_editor::part_window(state, ctx, i, "segment_part", &mut open);
+            let chosen = crate::parts_editor::choose_part(state, ctx, i, "segment_part", &mut open);
             match open {
                 Some(e) => *ed = e,
                 None => keep = false,

@@ -316,6 +316,18 @@ pub struct PartsEditor {
     pub assign_templates: Option<Vec<ObjectId>>,
 }
 
+impl PartsEditor {
+    /// A part chooser, without the right to change parts (FUN-049).
+    pub fn chooser() -> PartsEditor {
+        PartsEditor {
+            read_only: true,
+            choosing: true,
+            prop_tree: true,
+            ..PartsEditor::default()
+        }
+    }
+}
+
 /// Multilingual input (PART-035): a part's translatable text, per slot one row per language.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultilingualInput {
@@ -1437,50 +1449,11 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
 }
 
 impl crate::state::AppState {
-    /// A chooser of one part of the parts database, for [`part_window`].
+    /// A chooser of one part of the parts database, for [`choose_part`].
     pub fn part_chooser(&mut self) -> Result<Box<PartsEditor>, String> {
         self.parts_database()?;
-        Ok(Box::new(PartsEditor {
-            read_only: true,
-            choosing: true,
-            prop_tree: true,
-            ..Default::default()
-        }))
+        Ok(Box::new(PartsEditor::chooser()))
     }
-}
-
-/// The part selection window `id` while `open` holds a chooser (FUN-036); OK gives the
-/// chosen part's number and variant (the first, when several are marked).
-pub fn part_window(
-    state: &mut AppState,
-    ctx: &egui::Context,
-    i: &I18n,
-    id: &str,
-    open: &mut Option<Box<PartsEditor>>,
-) -> Option<(String, String)> {
-    let mut ed = open.take()?;
-    let mut answer = None;
-    let id = egui::Id::unique(id);
-    crate::help::name_dialog(ctx, id, "part_selection");
-    egui::Window::new(i.tr("Part selection"))
-        .id(id)
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            navigation(state, ui, i, &mut ed);
-            ui.separator();
-            answer = chooser_ok_cancel(ui, i, &mut ed);
-        });
-    if answer.is_none() {
-        *open = Some(ed);
-        return None;
-    }
-    let id = answer
-        .filter(|ok| *ok)
-        .and_then(|_| state.parts_chosen(&ed).first().copied())?;
-    let p = seized_core::parts::Part(state.parts.as_ref()?.session.doc.get(id)?);
-    Some((p.number().to_string(), p.variant().to_string()))
 }
 
 /// A chooser's OK and Cancel (FUN-049): OK also when the comparison's Select part
@@ -1491,6 +1464,62 @@ pub(crate) fn chooser_ok_cancel(ui: &mut egui::Ui, i: &I18n, ed: &mut PartsEdito
         Some(true)
     } else {
         answer
+    }
+}
+
+/// The window of the part chooser open in `slot` (FUN-049): the parts editor's views. OK
+/// returns the chosen parts; OK and Cancel close it.
+pub(crate) fn chooser_window(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    title: &str,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<Vec<ObjectId>> {
+    let ed = slot.as_deref_mut()?;
+    let mut answer = None;
+    egui::Window::new(title)
+        .id(egui::Id::unique(id))
+        .default_size([520.0, 520.0])
+        .show(ctx, |ui| {
+            toolbar(state, ui, i, ed);
+            ui.separator();
+            navigation(state, ui, i, ed);
+            ui.separator();
+            answer = chooser_ok_cancel(ui, i, ed);
+        });
+    let ok = answer?;
+    let chosen = ok.then(|| state.parts_chosen(ed));
+    *slot = None;
+    chosen
+}
+
+/// [`chooser_window`] for one part: the number and variant of the first chosen.
+pub(crate) fn choose_part(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    i: &I18n,
+    id: &str,
+    slot: &mut Option<Box<PartsEditor>>,
+) -> Option<(String, String)> {
+    let chosen = chooser_window(state, ctx, i, i.tr("Part selection"), id, slot)?;
+    state.part_names(&chosen).into_iter().next()
+}
+
+impl AppState {
+    /// The numbers and variants of parts `ids` of the open parts database.
+    pub(crate) fn part_names(&self, ids: &[ObjectId]) -> Vec<(String, String)> {
+        let Some(db) = &self.parts else {
+            return Vec::new();
+        };
+        ids.iter()
+            .filter_map(|id| db.session.doc.get(*id))
+            .map(|o| {
+                let p = seized_core::parts::Part(o);
+                (p.number().to_string(), p.variant().to_string())
+            })
+            .collect()
     }
 }
 

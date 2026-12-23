@@ -69,6 +69,21 @@ pub fn is_placement(o: &Object) -> bool {
     o.class == function::CLASS && Function(o).definition_key().starts_with(PLACEMENT_PREFIX)
 }
 
+/// The part placement definitions a placement can have (GED-080), as keys.
+pub fn placement_definitions() -> impl Iterator<Item = &'static str> {
+    crate::function_definitions::library()
+        .definitions
+        .iter()
+        .map(|d| d.key.as_str())
+        .filter(|k| k.starts_with(PLACEMENT_PREFIX))
+}
+
+/// Whether the placement definition `key` is a terminal's: only those have a designation
+/// (GED-080).
+pub fn is_terminal_placement(key: &str) -> bool {
+    key.strip_prefix(PLACEMENT_PREFIX) == Some("part_placement/part_placement_terminal")
+}
+
 /// Whether `o` is a detailed placement: shown again, never counted (GED-074).
 pub fn is_detailed(o: &Object) -> bool {
     is_placement(o) && Function(o).representation() == Representation::DetailedPanelLayout
@@ -255,6 +270,74 @@ impl Handle {
     }
 }
 
+/// The arrangement subjects of part placements and of mounting panels (GED-080, ADR-0256):
+/// they have no symbol, so their named arrangements are bound to these.
+pub const PLACEMENT_ARRANGEMENT: &str = "<part placement>";
+pub const PANEL_ARRANGEMENT: &str = "<mounting panel>";
+
+/// What the arrangements of placement or mounting panel `o` are bound to.
+pub fn arrangement_subject(o: &Object) -> Option<crate::component::SymbolRef> {
+    let library = if is_placement(o) {
+        PLACEMENT_ARRANGEMENT
+    } else if is_panel(o) {
+        PANEL_ARRANGEMENT
+    } else {
+        return None;
+    };
+    Some(crate::component::SymbolRef {
+        library: library.into(),
+        number: 0,
+        variant: crate::symbol::VariantName::A,
+    })
+}
+
+/// The "Default setting" of placement or mounting panel `o`: its DT in the top left corner,
+/// for a placement an enclosure legend numbers its legend item instead (GED-082); under it
+/// the cross-reference to its main function, where the project shows one (EDT-010).
+pub fn default_arrangement(o: &Object) -> crate::arrangement::Arrangement {
+    use crate::arrangement::{Dock, PlacedProperty};
+    let name = if is_placement(o) && crate::report_panel::legend_item(o).is_some() {
+        crate::report_panel::LEGEND_ITEM_KEY
+    } else {
+        crate::symbol_starter::DT_KEY
+    };
+    let placed = |key: &str| {
+        PlacedProperty::of(&crate::symbol::Placeholder {
+            property: key.into(),
+            slot: 0,
+            at: Point::new(1.0, -1.0),
+            align: crate::text::Alignment::UpperLeft.code(),
+            angle: 0.0,
+            rotated: None,
+        })
+    };
+    let mut main = placed(name);
+    main.dock = Dock::Bottom.code();
+    let mut reference = placed(crate::xref::KEY);
+    reference.docked = true;
+    crate::arrangement::Arrangement {
+        variant: crate::symbol::VariantName::A,
+        properties: vec![main, reference],
+    }
+}
+
+/// The angle and place on the page of the frame the texts of placement or mounting panel
+/// `o` are arranged in: its top left corner, turned with it. A part standing on its head
+/// keeps readable texts, from the corner that is then its top left.
+pub fn text_frame(o: &Object) -> Option<(f64, Transform)> {
+    arrangement_subject(o)?;
+    let body = Body::of(o)?;
+    let turn = body.angle.rem_euclid(360.0);
+    let (angle, corner) = if turn > 90.0 + 1e-6 && turn <= 270.0 + 1e-6 {
+        (turn - 180.0, Handle::BottomRight)
+    } else {
+        (turn, Handle::TopLeft)
+    };
+    let at =
+        Transform::rotate(angle, Point::ORIGIN).then(Transform::translate(body.handle(corner)));
+    Some((angle, at))
+}
+
 /// How the graphic `v` of a part lies in footprint `fp`, from the graphic's coordinates to
 /// the part's: scaled to fit, centred. None for a graphic without extent.
 fn fit(v: &Variant, fp: &Footprint) -> Option<Transform> {
@@ -281,7 +364,7 @@ pub fn outline_of(body: &Body, graphic: Option<&Variant>) -> Vec<Shape> {
         .map_or_else(|| vec![body.shape()], |v| v.shapes)
 }
 
-/// What placement `o` is drawn with on its page and the angle of its texts (GED-072): its
+/// What placement or mounting panel `o` is drawn with on its page and the angle of its texts (GED-072): its
 /// part's macro in its rectangle; none for one drawn as the rectangle.
 pub fn drawn(o: &Object) -> Option<(Variant, f64)> {
     let v: Variant = serde_json::from_str(o.get(GRAPHIC_KEY)?.as_text()?).ok()?;
@@ -717,29 +800,47 @@ pub fn new_panel(
     Ok((id, changes))
 }
 
+/// The body of a mounting panel of part `part` drawn by its macro `graphic`, its lower left
+/// corner at `corner` (GED-074): the part's size, else the macro's; refused without either.
+pub fn panel_body(part: &Object, graphic: Option<&Variant>, corner: Point) -> Result<Body, String> {
+    let macro_size = graphic
+        .and_then(crate::macro_graphic::bounds)
+        .map(|b| Footprint {
+            width: b.width(),
+            height: b.height(),
+            ..Footprint::default()
+        });
+    let fp = Footprint::of_part(part).or(macro_size).ok_or_else(|| {
+        format!(
+            "Part {} has no width and height: the panel cannot be placed",
+            crate::parts::Part(part).number()
+        )
+    })?;
+    Ok(Body {
+        corner,
+        angle: 0.0,
+        footprint: fp,
+    })
+}
+
 /// The changes making a mounting panel of part `part` with its lower left corner at
-/// `corner` (GED-074 "mounting panel as device"): sized by the part, which it carries.
-/// Refused for a part without dimensions.
+/// `corner` (GED-074 "mounting panel as device"): drawn by the part's macro `graphic` and
+/// sized by the part, else by the macro. Refused without either size.
 pub fn new_panel_of_part(
     doc: &Document,
     page: ObjectId,
     corner: Point,
     part: &Object,
+    graphic: Option<&Variant>,
     tag: &[(Block, String)],
     c: &Completion,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let p = crate::parts::Part(part);
-    let fp = Footprint::of_part(part).ok_or_else(|| {
-        format!(
-            "Part {} has no width and height: the panel cannot be placed",
-            p.number()
-        )
-    })?;
-    let r = Rect::from_corners(
-        corner,
-        Point::new(corner.x + fp.width, corner.y + fp.height),
-    );
+    let r = panel_body(part, graphic, corner)?.bounds();
     let (id, mut changes) = new_panel(doc, page, r, tag, c)?;
+    if let (Some(v), Some(Change::Insert(o))) = (graphic, changes.first_mut()) {
+        o.props.insert_raw(GRAPHIC_KEY, 0, graphic_value(v));
+    }
     changes.extend(pr::new_references(
         id,
         &[pr::Row::new(p.number(), p.variant())],
@@ -1440,21 +1541,48 @@ fn same(a: &Footprint, b: &Footprint) -> bool {
 pub fn apply_dimensions(doc: &Document, u: &DimensionUpdate) -> Vec<Change> {
     let mut out = Vec::new();
     for o in u.placements.iter().filter_map(|id| doc.get(*id)) {
-        let Some(b) = Body::of(o) else { continue };
-        let fp = &u.new;
-        let on = Handle::MiddleLeft;
-        let body = Body::new(*fp, on.on(fp), b.angle, b.handle(on));
-        out.push(Change::set(
-            o.id,
-            crate::graphics::GEOMETRY_KEY,
-            Value::Shape(body.shape()),
-        ));
-        for ((_, key), value) in PART_CLEARANCES
-            .iter()
-            .zip([fp.left, fp.right, fp.above, fp.below])
-        {
-            out.push(Change::set(o.id, key, Value::Dec(value)));
-        }
+        out.extend(resized(o, &u.new));
+    }
+    out
+}
+
+/// The changes giving placement `o` the footprint `fp`, about the middle of its left edge.
+fn resized(o: &Object, fp: &Footprint) -> Vec<Change> {
+    let Some(b) = Body::of(o) else {
+        return Vec::new();
+    };
+    let on = Handle::MiddleLeft;
+    let body = Body::new(*fp, on.on(fp), b.angle, b.handle(on));
+    let mut out = vec![Change::set(
+        o.id,
+        crate::graphics::GEOMETRY_KEY,
+        Value::Shape(body.shape()),
+    )];
+    for ((_, key), value) in PART_CLEARANCES
+        .iter()
+        .zip([fp.left, fp.right, fp.above, fp.below])
+    {
+        out.push(Change::set(o.id, key, Value::Dec(value)));
+    }
+    out
+}
+
+/// The changes drawing placement `o` as another part (GED-080): the size of `part`, unless
+/// the placement's was entered by hand or `part` has none, and its `graphic`.
+pub fn redrawn(o: &Object, part: &Object, graphic: Option<&Variant>) -> Vec<Change> {
+    let manual = o.get(MANUAL_KEY).and_then(Value::as_bool) == Some(true);
+    let mut out = Footprint::of_part(part)
+        .filter(|_| !manual)
+        .map(|fp| resized(o, &fp))
+        .unwrap_or_default();
+    let graphic = graphic.map(graphic_value);
+    if o.get(GRAPHIC_KEY) != graphic.as_ref() {
+        out.push(Change::SetProp {
+            id: o.id,
+            key: GRAPHIC_KEY.into(),
+            slot: 0,
+            value: graphic,
+        });
     }
     out
 }
@@ -1647,6 +1775,7 @@ mod tests {
             f.page,
             Point::new(1000.0, 0.0),
             &plate,
+            None,
             &tag("MP2"),
             &f.c,
         )

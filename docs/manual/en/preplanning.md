@@ -37,7 +37,7 @@ A segment definition says which kinds of segments exist in the project, which da
 **Tree view…** chooses what the tree shows below the segments: PLC addresses, function templates, linked functions, pages, documents.
 
 <a id="segment-data"></a>
-<!-- help: Segment; #segment_choice; #segment_macro_choice -->
+<!-- help: Segment; #segment_choice; #segment_macro_choice; #segment_part; #preplanning_part -->
 ### Enter a segment's data
 
 Double-click a segment. The dialog has the tabs its definition shows. **OK** stores everything as one step.

@@ -101,17 +101,56 @@ pub const AT_SUPPLY_POINTS_SETTING: &str = "project.cross_references.display.at_
 pub const SCHEMATIC_TO_OVERVIEW_SETTING: &str =
     "project.cross_references.display.schematic_to_overview";
 pub const FIRST_ONLY_SETTING: &str = "project.cross_references.display.first_only";
-/// EDT-010: main functions refer to their device tag list entries, and with the second
-/// setting the auxiliary functions of their device too.
-pub const DEVICE_TAG_LIST_SETTING: &str = "project.cross_references.display.device_tag_list";
+/// The settings of one representation type's references outside the schematic (EDT-010:
+/// switched on per pair of page types).
+pub struct OutsidePair {
+    pub representation: Representation,
+    /// Main functions of the representation refer to their device tag list entries.
+    pub to_device_tag_list: &'static str,
+    /// Main functions refer to their part placements on mounting panels.
+    pub to_mounting_panel: &'static str,
+    /// Part placements refer to their main function.
+    pub from_mounting_panel: &'static str,
+}
+
+pub const OUTSIDE_PAIRS: [OutsidePair; 5] = [
+    OutsidePair {
+        representation: Representation::MultiLine,
+        to_device_tag_list: "project.cross_references.display.multi_line_to_device_tag_list",
+        to_mounting_panel: "project.cross_references.display.multi_line_to_mounting_panel",
+        from_mounting_panel: "project.cross_references.display.mounting_panel_to_multi_line",
+    },
+    OutsidePair {
+        representation: Representation::SingleLine,
+        to_device_tag_list: "project.cross_references.display.single_line_to_device_tag_list",
+        to_mounting_panel: "project.cross_references.display.single_line_to_mounting_panel",
+        from_mounting_panel: "project.cross_references.display.mounting_panel_to_single_line",
+    },
+    OutsidePair {
+        representation: Representation::Overview,
+        to_device_tag_list: "project.cross_references.display.overview_to_device_tag_list",
+        to_mounting_panel: "project.cross_references.display.overview_to_mounting_panel",
+        from_mounting_panel: "project.cross_references.display.mounting_panel_to_overview",
+    },
+    OutsidePair {
+        representation: Representation::FluidPower,
+        to_device_tag_list: "project.cross_references.display.fluid_power_to_device_tag_list",
+        to_mounting_panel: "project.cross_references.display.fluid_power_to_mounting_panel",
+        from_mounting_panel: "project.cross_references.display.mounting_panel_to_fluid_power",
+    },
+    OutsidePair {
+        representation: Representation::PAndI,
+        to_device_tag_list: "project.cross_references.display.pandi_to_device_tag_list",
+        to_mounting_panel: "project.cross_references.display.pandi_to_mounting_panel",
+        from_mounting_panel: "project.cross_references.display.mounting_panel_to_pandi",
+    },
+];
+/// EDT-010: the auxiliary functions of a device refer to its device tag list entry too.
 pub const DEVICE_TAG_LIST_AUXILIARY_SETTING: &str =
     "project.cross_references.display.device_tag_list_auxiliary";
 /// EDT-011: the marker before references to device tag list entries.
 pub const DEVICE_TAG_LIST_MARKER_SETTING: &str =
     "project.cross_references.general.prefix.device_tag_list";
-/// EDT-010: main functions refer to their device's part placements on mounting panels,
-/// and the placements back.
-pub const MOUNTING_PANEL_SETTING: &str = "project.cross_references.display.mounting_panel";
 /// EDT-010, EDT-011: the marker before references between main functions and placements.
 pub const PANEL_LAYOUT_MARKER_SETTING: &str =
     "project.cross_references.general.prefix.panel_layout";
@@ -256,12 +295,14 @@ pub struct Matrix {
     pub at_supply_points: bool,
     /// Only the first reference of each representation type.
     pub first_only: bool,
-    /// Schematic to device tag list (EDT-010).
-    pub device_tag_list: bool,
+    /// The representation types referring to the device tag list (EDT-010).
+    pub to_device_tag_list: Vec<Representation>,
     /// The auxiliary functions of a device refer to its device tag list entry too.
     pub device_tag_list_auxiliary: bool,
-    /// Main functions and their part placements on mounting panels (EDT-010).
-    pub mounting_panel: bool,
+    /// The representation types whose main functions refer to their part placements on
+    /// mounting panels, and those the placements refer back to (EDT-010).
+    pub to_mounting_panel: Vec<Representation>,
+    pub from_mounting_panel: Vec<Representation>,
     /// EDT-006: each additional representation type with the representation type its
     /// placements refer to, and back; off when absent.
     pub additional: Vec<(Representation, Representation)>,
@@ -350,6 +391,13 @@ impl Default for Settings {
 
 impl Settings {
     pub fn from_settings(s: &crate::settings::Settings) -> Settings {
+        let pairs = |on: fn(&OutsidePair) -> &'static str| {
+            OUTSIDE_PAIRS
+                .iter()
+                .filter(|p| s.bool(on(p)))
+                .map(|p| p.representation)
+                .collect()
+        };
         Settings {
             format: Format::from_settings(s),
             by_column: s.bool(BY_COLUMN_SETTING),
@@ -368,12 +416,13 @@ impl Settings {
                 schematic_to_overview: s.bool(SCHEMATIC_TO_OVERVIEW_SETTING),
                 at_supply_points: s.bool(AT_SUPPLY_POINTS_SETTING),
                 first_only: s.bool(FIRST_ONLY_SETTING),
-                device_tag_list: s.bool(DEVICE_TAG_LIST_SETTING),
+                to_device_tag_list: pairs(|p| p.to_device_tag_list),
                 device_tag_list_auxiliary: s.bool(DEVICE_TAG_LIST_AUXILIARY_SETTING),
-                mounting_panel: s.bool(MOUNTING_PANEL_SETTING),
                 pre_planning: s.bool(PRE_PLANNING_SETTING),
                 pandi: s.bool(PANDI_SETTING),
                 pre_planning_reports: s.bool(PRE_PLANNING_REPORTS_SETTING),
+                to_mounting_panel: pairs(|p| p.to_mounting_panel),
+                from_mounting_panel: pairs(|p| p.from_mounting_panel),
                 additional: ADDITIONAL_SETTINGS
                     .iter()
                     .filter_map(|(a, path)| additional_target(&s.text(path)).map(|t| (*a, t)))
@@ -968,26 +1017,31 @@ pub fn text(
         .join("\n")
 }
 
-/// The mounting panel references of function `f` (EDT-010): with the display matrix's
-/// "mounting panel", a placed main function refers to its device's counted part placements
-/// in graphic order, and a part placement to its device's main function.
+/// The mounting panel references of function `f` (EDT-010): a placed main function refers to
+/// its device's counted part placements in graphic order, and a part placement to its
+/// device's main function, each where the display matrix has the main function's
+/// representation type on in that direction.
 pub fn panel_references<'a>(
     doc: &'a Document,
     f: &Object,
     c: &Completion,
     s: &Settings,
 ) -> Vec<&'a Object> {
-    if !s.matrix.mounting_panel || f.class != function::CLASS {
+    let on = |to: &[Representation], main: &Object| to.contains(&Function(main).representation());
+    if f.class != function::CLASS {
         return Vec::new();
     }
     if crate::panel_layout::is_placement(f) {
         return crate::panel_layout::main_function_of(doc, c, f.id)
             .and_then(|id| doc.get(id))
-            .filter(|m| page_of(doc, m).is_some())
+            .filter(|m| page_of(doc, m).is_some() && on(&s.matrix.from_mounting_panel, m))
             .into_iter()
             .collect();
     }
-    if !Function(f).is_main() || crate::panel_layout::is_panel(f) {
+    if !Function(f).is_main()
+        || crate::panel_layout::is_panel(f)
+        || !on(&s.matrix.to_mounting_panel, f)
+    {
         return Vec::new();
     }
     let mut out: Vec<&Object> = function::device_of(doc, f.id, c)
@@ -1001,7 +1055,7 @@ pub fn panel_references<'a>(
 }
 
 /// The device tag list entries function `f` refers to (EDT-010): with the display matrix's
-/// "device tag list", a main function shown "always" refers to the entries read from it;
+/// "to device tag list" on for `f`'s representation type, a main function shown "always" refers to the entries read from it;
 /// with "auxiliary functions too", each function of its device does. One per report page,
 /// in page order.
 pub fn device_tag_list_entries<'a>(
@@ -1010,7 +1064,11 @@ pub fn device_tag_list_entries<'a>(
     c: &Completion,
     s: &Settings,
 ) -> Vec<&'a Object> {
-    if !s.matrix.device_tag_list {
+    if !s
+        .matrix
+        .to_device_tag_list
+        .contains(&Function(f).representation())
+    {
         return Vec::new();
     }
     let main = if Function(f).is_main() {
@@ -1280,9 +1338,16 @@ mod tests {
         s.commit("place", ch).unwrap();
         let mut x = Settings::default();
         assert!(!refs(&s, k1, &x).contains("/2"), "off by default");
-        x.matrix.mounting_panel = true;
         x.panel_layout_marker = "#".into();
+        x.matrix.to_mounting_panel = vec![Representation::SingleLine];
+        assert!(
+            !refs(&s, k1, &x).contains("/2"),
+            "on for another page type only"
+        );
+        x.matrix.to_mounting_panel = vec![Representation::MultiLine];
         assert_eq!(refs(&s, k1, &x), "#/2.5");
+        assert_eq!(refs(&s, placed, &x), "", "each direction on its own");
+        x.matrix.from_mounting_panel = vec![Representation::MultiLine];
         assert_eq!(refs(&s, placed, &x), "#/1.2");
     }
 

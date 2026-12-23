@@ -42,7 +42,7 @@ A part can have variants with the same part number. For example, one enclosure c
 * The tab for function templates lists the functions with their connection points. The first is the [main function](glossary.md#main-function).
 
 <a id="assign"></a>
-<!-- help: #part_selection; Add part; #parts_tab_device_selection; #part_comparison; Select trade -->
+<!-- help: #part_selection; #bom_chooser; Add part; #parts_tab_device_selection; #part_comparison; Select trade -->
 ### Assign a part to a device
 
 1. Double-click the device and open the tab **Parts**.
@@ -59,6 +59,8 @@ A part can have variants with the same part number. For example, one enclosure c
 
 * **Add part…**, **Exchange part…** and **Quantity…** work on many devices at once.
 * **Add project part…** adds a part that belongs to no device, for example documentation.
+* The **List** has a column for the **Placement** on a mounting panel and one for the **Representation type**. A right-click on a column title chooses more columns.
+* A double-click opens the properties of the placed part. For a part that is not placed yet, it opens **Edit part…** in the navigator.
 * **Renumber item numbers…** gives the parts their item numbers.
 * **Export…** writes the list, **Import…** reads changes back.
 

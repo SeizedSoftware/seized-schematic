@@ -780,7 +780,7 @@ impl SeizedSchematicApp {
             Dialog::BackupMasterData(_) => "Back up master data",
             Dialog::RestoreMasterData(_) => "Restore master data",
             Dialog::SymbolSelect(_) => "Symbol selection",
-            Dialog::Component(_) => "Properties (components)",
+            Dialog::Component(d) => d.subject.title(),
             Dialog::SyncTexts(_) => "Synchronize function texts",
             Dialog::PropertyArrangements(_) => "Property arrangements",
             Dialog::Text(d) => match d.target {
@@ -2944,6 +2944,7 @@ mod ui_tests {
     mod manual;
     mod panel_layout;
     mod pilot_cabinet;
+    mod placement_properties;
     mod plc;
     mod preplanning;
     mod preplanning_graphics;

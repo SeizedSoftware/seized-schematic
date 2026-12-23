@@ -1458,7 +1458,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     let i = state.i18n.clone();
     if let Some((parent, ed)) = state.preplanning_nav.part.take() {
         let mut ed = Some(ed);
-        let chosen = crate::parts_editor::part_window(state, ctx, &i, "preplanning_part", &mut ed);
+        let chosen = crate::parts_editor::choose_part(state, ctx, &i, "preplanning_part", &mut ed);
         state.preplanning_nav.part = ed.map(|ed| (parent, ed));
         if let Some((number, variant)) = chosen
             && let Err(e) = state.ask_new_device(parent, &number, &variant)
