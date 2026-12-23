@@ -558,6 +558,62 @@ mod tests {
     }
 
     #[test]
+    fn an_assembly_on_a_panel_is_listed_by_its_single_parts_on_request() {
+        // GED-082: broken up as the parts list's setting says, every line under the
+        // placement's legend item; each line counts one towards the total amount.
+        use crate::part_structure::{POS_PART_KEY, POSITIONS, Setting};
+        let mut f = fixture();
+        f.panel("MP1", 0.0);
+        let mut central = Document::new();
+        let db = crate::parts::new_database("C");
+        let db_id = db.id;
+        central.insert(db);
+        let mut assembly = None;
+        for number in ["ASM", "P1", "P2"] {
+            let mut p = part(number);
+            p.parent = Some(db_id);
+            if number == "ASM" {
+                let kind = crate::parts::RecordType::Assembly.code();
+                p.props
+                    .insert_raw(crate::parts::RECORD_TYPE_KEY, 0, Value::Int(kind));
+                assembly = Some(p.clone());
+            }
+            central.insert(p);
+        }
+        let assembly = assembly.unwrap();
+        for child in ["P1", "P2"] {
+            let fields = [(POS_PART_KEY, Value::Text(child.into()))];
+            let (_, c) = POSITIONS.add(&central, assembly.id, &fields);
+            let Change::Insert(o) = c else { panic!() };
+            central.insert(o);
+        }
+        let all: Vec<(String, String)> = ["ASM", "P1", "P2"]
+            .map(|n| (n.to_string(), String::new()))
+            .to_vec();
+        let stored = crate::part_reference::store_parts(&f.s.doc, &central, &all).unwrap();
+        f.s.commit("parts", stored).unwrap();
+        let k1 = f.place(&assembly, "K1", 10.0, 100.0);
+        let lines = |f: &Fixture, layer| {
+            let break_up = crate::report::BreakUp {
+                key: crate::part_structure::BREAK_UP_KEYS[0],
+                layer: Some(layer),
+            };
+            records(&f.s.doc, &f.c, &break_up)
+                .into_iter()
+                .map(|i| {
+                    let r = &i.record.objects;
+                    assert_eq!(r["part_placement"][0].id, k1);
+                    let count = r["part_reference"][0].get(crate::part_reference::COUNT_KEY);
+                    assert_eq!(count, Some(&Value::Int(1)));
+                    r["part"][0].text(crate::parts::NUMBER_KEY).to_string()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lines(&f, Setting::No), ["ASM"]);
+        assert_eq!(lines(&f, Setting::Yes(1)), ["P1", "P2"]);
+    }
+
+    #[test]
     fn a_page_with_two_model_views_gives_two_legends_and_one_when_suppressed() {
         // P3D-055 AC.
         use crate::command::{Change, Session};

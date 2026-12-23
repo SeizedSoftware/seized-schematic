@@ -221,14 +221,14 @@ impl AppState {
         }
         self.panel_layout_nav.new_device = None;
         self.start_placing_parts(
-            vec![Pending::Part(ToPlace {
+            vec![Pending::Part(Box::new(ToPlace {
                 number: d.number.trim().into(),
                 variant: d.variant.trim().into(),
                 tag: d.tag.trim().into(),
                 // GED-081: a new device takes the panel's structure.
                 inherit: true,
                 ..ToPlace::default()
-            })],
+            }))],
             false,
         );
         Ok(())

@@ -50,17 +50,17 @@ fn part(s: &mut AppState, number: &str, more: &[(&str, Value)]) {
     let changes = size
         .iter()
         .chain(more)
-        .map(|(k, v)| Change::set(id, *k, v.clone()))
+        .map(|(k, v)| Change::set(id, k, v.clone()))
         .collect();
     db.session.commit("d", changes).unwrap();
 }
 
 fn pending(number: &str, tag: &str) -> Pending {
-    Pending::Part(ToPlace {
+    Pending::Part(Box::new(ToPlace {
         number: number.into(),
         tag: tag.into(),
         ..ToPlace::default()
-    })
+    }))
 }
 
 fn placements(s: &AppState, page: ObjectId) -> Vec<&seized_core::object::Object> {
@@ -114,6 +114,11 @@ fn a_part_is_drawn_by_its_macro_turned_and_scaled_into_its_dimensions() {
         s.panel_outline().len() >= 2,
         "its macro hangs on the cursor"
     );
+    assert_eq!(
+        s.position_on_panel(page, pt(150.0, 140.0)),
+        Some(pt(150.0, 140.0))
+    );
+    assert_eq!(s.position_on_panel(page, pt(450.0, 140.0)), None);
     s.pick_with(page, pt(150.0, 150.0), 1.0, false).unwrap();
     let placed = placements(s, page);
     assert_eq!(placed.len(), 1);

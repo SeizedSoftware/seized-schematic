@@ -48,7 +48,7 @@ pub struct Extension {
 /// A placement waiting for its click (GED-076): a part, or a whole terminal strip.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
-    Part(ToPlace),
+    Part(Box<ToPlace>),
     Strip {
         tag: String,
         footprint: pl::Footprint,
@@ -285,7 +285,7 @@ impl AppState {
         let how = self.panel_placing();
         match queue.first() {
             Some(Pending::Part(p)) => self
-                .panel_items(std::slice::from_ref(p))
+                .panel_items(std::slice::from_ref(&**p))
                 .and_then(|items| items[0].body(Point::ORIGIN, &how))
                 .map(|b| pl::outline_of(&b, p.graphic.as_ref()))
                 .unwrap_or_default(),
@@ -294,6 +294,20 @@ impl AppState {
             }
             None => Vec::new(),
         }
+    }
+
+    /// While parts are placed: `p` of `page` from the lower left corner of the mounting panel
+    /// it lies on (GED-074).
+    pub(crate) fn position_on_panel(&self, page: ObjectId, p: Point) -> Option<Point> {
+        if !matches!(self.tools.active, crate::tools::Tool::PlacePart { .. }) {
+            return None;
+        }
+        let doc = &self.session()?.doc;
+        doc.children(page)
+            .filter(|o| pl::is_panel(o))
+            .filter_map(|o| Some(seized_core::graphics::shape_of(o)?.bounds()))
+            .find(|r| (r.min.x..=r.max.x).contains(&p.x) && (r.min.y..=r.max.y).contains(&p.y))
+            .map(|r| Point::new(p.x - r.min.x, p.y - r.min.y))
     }
 
     /// The placing defaults of the user settings (GED-086).
@@ -308,7 +322,7 @@ impl AppState {
             return;
         }
         self.draw_parts(queue.iter_mut().filter_map(|p| match p {
-            Pending::Part(p) => Some(p),
+            Pending::Part(p) => Some(&mut **p),
             Pending::Strip { .. } => None,
         }));
         self.start_tool(crate::tools::Tool::PlacePart {
@@ -366,7 +380,7 @@ impl AppState {
                     page,
                     at: p,
                     rail,
-                    part: part.clone(),
+                    part: (**part).clone(),
                     width: fp.width,
                     height: fp.height,
                     horizontal: fp.right,
@@ -628,12 +642,12 @@ impl AppState {
                 }
             }
             for _ in 0..r.unplaced() {
-                out.push(Pending::Part(ToPlace {
+                out.push(Pending::Part(Box::new(ToPlace {
                     number: r.number.clone(),
                     variant: r.variant.clone(),
                     tag: r.dt.clone(),
                     ..ToPlace::default()
-                }));
+                })));
             }
         }
         Ok(out)
@@ -903,11 +917,11 @@ mod tests {
             .set(pl::APPLY_SETTING, Value::Text("manual".into()))
             .unwrap();
         let one = |dt: &str| {
-            Pending::Part(ToPlace {
+            Pending::Part(Box::new(ToPlace {
                 number: "ACME.K".into(),
                 tag: dt.into(),
                 ..ToPlace::default()
-            })
+            }))
         };
         s.start_placing_parts(vec![one("=A1+O1-K3"), one("=A1+O1-K4")], false);
         let count = |s: &AppState| {

@@ -157,10 +157,20 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     };
     view.grid_mm = facts.coords.grid_mm as f32;
     view.cad_wheel = state.settings.text("user.graphics.scroll") == "CAD";
-    // TRM-022: placing a terminal tells which strip it joins.
-    let hint = view
-        .pick_point()
-        .and_then(|c| state.terminal_hint(id, state.constrain(geom(c))));
+    // TRM-022: placing a terminal tells which strip it joins; GED-074: placing parts, the
+    // position on their mounting panel.
+    let hint = view.pick_point().and_then(|c| {
+        let at = state.constrain(geom(c));
+        state.terminal_hint(id, at).or_else(|| {
+            let d = state.position_on_panel(id, at)?;
+            Some(format!(
+                "{}: X {}  Y {}",
+                state.i18n.tr("Mounting panel"),
+                state.fmt_length(d.x),
+                state.fmt_length(d.y)
+            ))
+        })
+    });
     let asked = egui::Panel::bottom(("editor_status", id))
         .resizable(false)
         .show(ui, |ui| {

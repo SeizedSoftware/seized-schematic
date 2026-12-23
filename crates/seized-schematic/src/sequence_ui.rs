@@ -536,18 +536,17 @@ impl AppState {
     }
 }
 
+/// What a command of [`register`] does.
+type Run = Box<dyn Fn(&mut AppState) -> Result<(), String>>;
+
 pub fn register(r: &mut ActionRegistry<AppState>) {
-    let mut command =
-        |name: &'static str,
-         label: &'static str,
-         help: &'static str,
-         run: Box<dyn Fn(&mut AppState) -> Result<(), String>>| {
-            r.register(
-                ActionDef::new(name, label, help).channels(crate::actions::NOT_ON_RIBBON),
-                move |s: &mut AppState, _| run(s).map_err(crate::actions::fail),
-            );
-            r.enabled_when(name, AppState::can_edit);
-        };
+    let mut command = |name: &'static str, label: &'static str, help: &'static str, run: Run| {
+        r.register(
+            ActionDef::new(name, label, help).channels(crate::actions::NOT_ON_RIBBON),
+            move |s: &mut AppState, _| run(s).map_err(crate::actions::fail),
+        );
+        r.enabled_when(name, AppState::can_edit);
+    };
     command(
         "insert.place_functional",
         "Place functional",
