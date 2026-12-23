@@ -2402,7 +2402,21 @@ fn page_content(
             let Some(v) = symbol.as_ref().and_then(|s| s.variants.get(&g.variant)) else {
                 continue;
             };
-            let v = v.transformed(&seized_geom::Transform::translate(t.at), (false, false));
+            // RPT-015: with an alignment box the graphic is reduced to it and centred in it.
+            let v = match t.box_size {
+                Some((w, h)) if w > 0.0 && h > 0.0 => {
+                    let v = crate::sequence::fitted(v, seized_geom::Point::ORIGIN, (w, h));
+                    let middle = crate::macro_graphic::bounds(&v)
+                        .map_or(seized_geom::Point::ORIGIN, |b| b.center());
+                    let corner = box_corner(t.at, t.align, (w, h));
+                    let to = seized_geom::Point::new(corner.x + w / 2.0, corner.y + h / 2.0);
+                    v.transformed(
+                        &seized_geom::Transform::translate(to - middle),
+                        (false, false),
+                    )
+                }
+                _ => v.transformed(&seized_geom::Transform::translate(t.at), (false, false)),
+            };
             for s in v.shapes {
                 out.push(mark(crate::graphics::new_element(page, s).1));
             }
@@ -2416,14 +2430,7 @@ fn page_content(
             (crate::form::Display::Image | crate::form::Display::Qr, Some((w, h)))
                 if w > 0.0 && h > 0.0 =>
             {
-                // The box sits on the insertion point as the text's alignment says.
-                let a = crate::text::Alignment::from_code(t.align);
-                let above = match t.align % 4 {
-                    3 => h,
-                    2 => h / 2.0,
-                    _ => 0.0,
-                };
-                let corner = seized_geom::Point::new(t.at.x - a.horizontal() * w, t.at.y - above);
+                let corner = box_corner(t.at, t.align, (w, h));
                 let frame = seized_geom::Shape::Rectangle {
                     corner,
                     width: w,
@@ -2453,6 +2460,19 @@ fn page_content(
         }
     }
     out
+}
+
+/// The lower left corner of the box of `size` that sits on the insertion point `at` as the
+/// text alignment `align` says.
+fn box_corner(at: seized_geom::Point, align: i64, (w, h): (f64, f64)) -> seized_geom::Point {
+    use crate::format::Choice;
+    let above = match align % 4 {
+        3 => h,
+        2 => h / 2.0,
+        _ => 0.0,
+    };
+    let left = crate::text::Alignment::from_code(align).horizontal() * w;
+    seized_geom::Point::new(at.x - left, at.y - above)
 }
 
 /// The object generated object `o` (a report text) was read from, while it exists
