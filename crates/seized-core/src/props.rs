@@ -961,11 +961,32 @@ impl PropertyRegistry {
             )
             .category("3D"),
         );
-        // T8.11: element groups of 3D items and auxiliary lines.
+        // P3D-045: the settings of one placement.
         self.define(
             crate::function::CLASS,
-            PropertyDef::new(crate::edit3d::GROUP_KEY, "Group", ValueType::Text).internal(),
+            PropertyDef::new(
+                crate::placement3d::ATTACHED_KEY,
+                "Immovably attached to superior item",
+                ValueType::Bool,
+            )
+            .category("3D"),
         );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::drilling::USED_PATTERN_KEY,
+                "Used drilling pattern",
+                ValueType::Text,
+            )
+            .category("3D"),
+        );
+        // T8.11: element groups of 3D items, with their handles, and auxiliary lines.
+        for class in [crate::function::CLASS, crate::logic3d::CLASS] {
+            self.define(
+                class,
+                PropertyDef::new(crate::edit3d::GROUP_KEY, "Group", ValueType::Text).internal(),
+            );
+        }
         for key in crate::edit3d::AUX_KEYS {
             self.define(
                 crate::edit3d::AUX_CLASS,

@@ -188,6 +188,7 @@ mod tests {
             .map(|f| crate::devices3d::ToPlace {
                 function: *f,
                 size: (6.0, 45.0, 40.0),
+                body: None,
             })
             .collect();
         let (_, c) = crate::devices3d::place_devices(

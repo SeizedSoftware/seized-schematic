@@ -588,3 +588,151 @@ fn an_activated_surface_is_seen_from_the_front_with_its_grid() {
     h.run_steps(4);
     assert_eq!(h.state().state.view3d.overlay.len(), 0);
 }
+
+#[test]
+fn a_group_moves_by_the_handle_defined_on_it() {
+    // P3D-028: the superior handle; P3D-022: the group moves as one.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let a = rail(&mut h, panel, 200.0, (100.0, 300.0));
+    let b = rail(&mut h, panel, 300.0, (100.0, 300.0));
+    h.state_mut().state.group_3d(&[a, b]).unwrap();
+    h.run_steps(3);
+    command(&mut h, "Mounting aids", "Handle");
+    // The lower left corner of the lower rail.
+    click_on(&mut h, panel, (101.0, 183.5));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    click_on(&mut h, panel, (250.0, 200.0));
+    assert_eq!(h.state().state.selection3d.len(), 2);
+    let (from_a, from_b) = (place_of(&h, a), place_of(&h, b));
+    command(&mut h, "Edit", "Move");
+    let r = h.state().state.tools3d.running.clone().unwrap();
+    assert_eq!(r.picks.len(), 1, "held already: {}", h.state().state.status);
+    // One click puts the corner on the grid point.
+    click_on(&mut h, panel, (200.0, 500.0));
+    assert_eq!(
+        place_of(&h, a),
+        (200.0, 500.0),
+        "{}",
+        h.state().state.status
+    );
+    let by = (200.0 - from_a.0, 500.0 - from_a.1);
+    assert_eq!(place_of(&h, b), (from_b.0 + by.0, from_b.1 + by.1));
+}
+
+#[test]
+fn the_placement_tab_names_an_item_and_attaches_it_to_the_one_below() {
+    // P3D-045.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let id = rail(&mut h, panel, 200.0, (100.0, 300.0));
+    h.state_mut().state.open_properties(id, false);
+    h.run_steps(6);
+    h.get_by_role_and_label(Role::TextInput, "Legend item")
+        .click();
+    h.run_steps(2);
+    h.input_mut().events.push(egui::Event::Text("7".into()));
+    h.run_steps(2);
+    for label in [
+        "Output in mounting list",
+        "Item requires holes in mounting surface",
+        "Immovably attached to superior item",
+    ] {
+        h.get_by_role_and_label(Role::CheckBox, label).click();
+        h.run_steps(2);
+    }
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(4);
+    let o = doc(&h).get(id).unwrap();
+    assert_eq!(o.text(seized_core::collision3d::LEGEND_KEY), "7");
+    assert!(seized_core::mounting_list::flagged(o));
+    assert_eq!(
+        o.get(seized_core::machining::REQUIRES_HOLES_KEY),
+        Some(&Value::Bool(false)),
+        "on until it is switched off"
+    );
+    assert!(p3::attached(o));
+    // Moving the rail now takes its panel along.
+    let below = o.parent.unwrap();
+    h.state_mut().state.select_3d(&[id], false);
+    h.state_mut().state.start_tool3d(Command::Move).unwrap();
+    let r = h.state().state.tools3d.running.clone().unwrap();
+    assert_eq!(r.items(), [below]);
+}
+
+#[test]
+fn a_new_device_is_chosen_from_the_parts_and_placed_with_a_click() {
+    // P3D-006: New device.
+    use seized_core::{function_template as ft, parts};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+    let coil = {
+        let doc = &s.session().unwrap().doc;
+        let lib = seized_core::function_definitions::library();
+        seized_core::project_symbols::libraries(doc)
+            .iter()
+            .flat_map(|l| seized_core::project_symbols::symbols(doc, l.id).unwrap_or_default())
+            .filter_map(|x| x.function)
+            .find(|d| lib.get(d).is_some_and(|x| x.main && !x.general))
+            .unwrap()
+    };
+    let db = s.parts.as_mut().unwrap();
+    let (part, c) = parts::new_part(&db.session.doc, db.root, "K", "").unwrap();
+    db.session.commit("p", vec![c]).unwrap();
+    let (_, c) = ft::add(&db.session.doc, part, &coil).unwrap();
+    db.session.commit("t", vec![c]).unwrap();
+    h.state_mut().run(
+        "data.mounting_layout_3d_navigator",
+        &mut ActionContext::new(),
+    );
+    h.run_steps(8);
+    look(&mut h, Viewpoint::Top);
+    let before = count(&h);
+    h.get_by_role_and_label(Role::Button, "New device…").click();
+    h.run_steps(6);
+    let Some(crate::state::Dialog::NewDevice(d)) = &mut h.state_mut().state.dialog else {
+        panic!("{}", h.state().state.status);
+    };
+    d.chooser.sel = Some(crate::parts_editor::Sel::Record(part));
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(6);
+    assert!(h.state().state.dialog.is_none());
+    click_on(&mut h, panel, (200.0, 300.0));
+    assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
+}
+
+#[test]
+fn a_locked_area_shows_where_nothing_may_be_placed() {
+    // P3D-020.
+    use crate::viewport3d::Mark3d;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    command(&mut h, "Place", "Locked area");
+    click_on(&mut h, panel, (100.0, 100.0));
+    click_on(&mut h, panel, (300.0, 250.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let filled = |h: &Checked| {
+        let marks = &h.state().state.view3d.overlay;
+        marks
+            .iter()
+            .filter(|m| matches!(m, Mark3d::Fill { .. }))
+            .count()
+    };
+    assert_eq!(filled(&h), 0, "{}", h.state().state.status);
+    // While something is placed on the surface, and on the activated surface.
+    command(&mut h, "Place", "Mounting rail");
+    let p = on(&h, panel, (400.0, 600.0));
+    point(&mut h, p);
+    assert_eq!(filled(&h), 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(filled(&h), 0);
+    h.state_mut().state.activate_surface(panel);
+    h.run_steps(3);
+    assert_eq!(filled(&h), 1);
+}

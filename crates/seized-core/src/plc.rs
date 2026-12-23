@@ -383,6 +383,58 @@ pub const SUBDEVICE_LENGTH_OUTPUTS_KEY: &str = "plc_subdevice_data_length_output
 pub const SUBDEVICE_TYPE_KEY: &str = "plc_subdevice_plc_type_designation";
 pub const SUBDEVICE_INDEX_IN_FILE_KEY: &str = "plc_subdevice_device_description_index_in_file";
 
+pub const SUBDEVICE_SAFETY_KEYS: [&str; 4] = [
+    "plc_subdevice_safety_address_source",
+    "plc_subdevice_safety_address_target",
+    "plc_subdevice_safety_address_lower_value",
+    "plc_subdevice_safety_address_upper_value",
+];
+/// A card's own safety addresses, in the order of [`Safety`].
+pub const SAFETY_KEYS: [&str; 4] = [
+    "safety_address_source",
+    "safety_address_target",
+    "safety_address_lower_value",
+    "safety_address_upper_value",
+];
+
+/// The addresses of a card or subdevice in a safety network (PLC-023): source and target are
+/// entered, the limits come from the PLC tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Safety {
+    pub source: String,
+    pub target: String,
+    pub lower: String,
+    pub upper: String,
+}
+
+impl Safety {
+    /// The addresses `o` has under `keys` in `slot`.
+    pub fn of(o: &Object, keys: [&str; 4], slot: u16) -> Safety {
+        let [source, target, lower, upper] = keys.map(|k| {
+            o.props
+                .get(k, slot)
+                .and_then(Value::as_text)
+                .unwrap_or("")
+                .to_string()
+        });
+        Safety {
+            source,
+            target,
+            lower,
+            upper,
+        }
+    }
+
+    /// The four values in the order of the keys.
+    pub fn values(&self) -> [&str; 4] {
+        [&self.source, &self.target, &self.lower, &self.upper]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values().iter().all(|v| v.is_empty())
+    }
+}
+
 /// The subdevice index of point or port `o` (PLC-023): 0 when it belongs to the card itself.
 pub fn subdevice_index(o: &Object) -> u16 {
     o.get(SUBDEVICE_INDEX_KEY)
@@ -419,8 +471,51 @@ pub struct Subdevice {
     pub position: String,
     pub start_inputs: String,
     pub start_outputs: String,
+    /// The data lengths in bits: for checks and the address space only.
+    pub length_inputs: String,
+    pub length_outputs: String,
     pub type_designation: String,
     pub index_in_file: String,
+    pub safety: Safety,
+}
+
+/// A part's subdevice data and the card's property a selection copies it to (PLC-023), slot by
+/// slot.
+pub const SUBDEVICE_TRANSFER: [(&str, &str); 6] = [
+    ("part.plc_subdevice_n_name", SUBDEVICE_NAME_KEY),
+    (
+        "part.plc_subdevice_n_position_slot_module",
+        SUBDEVICE_POSITION_KEY,
+    ),
+    (
+        "part.plc_subdevice_n_data_length_inputs",
+        SUBDEVICE_LENGTH_INPUTS_KEY,
+    ),
+    (
+        "part.plc_subdevice_n_data_length_outputs",
+        SUBDEVICE_LENGTH_OUTPUTS_KEY,
+    ),
+    (
+        "part.plc_subdevice_n_plc_type_designation",
+        SUBDEVICE_TYPE_KEY,
+    ),
+    (
+        "part.plc_subdevice_n_device_description_index_in_file",
+        SUBDEVICE_INDEX_IN_FILE_KEY,
+    ),
+];
+
+/// The subdevices part `part` defines (PLC-023).
+pub fn part_subdevices(part: &Object) -> Vec<Subdevice> {
+    let mut card = Object::new(function::CLASS);
+    for (from, to) in SUBDEVICE_TRANSFER {
+        for k in 1..=SUBDEVICES {
+            if let Some(v) = part.props.get(from, k) {
+                card.props.insert_raw(to, k, v.clone());
+            }
+        }
+    }
+    subdevices(&card)
 }
 
 /// The subdevices card `card` defines (PLC-023): those with a name or a position, by index.
@@ -439,11 +534,60 @@ pub fn subdevices(card: &Object) -> Vec<Subdevice> {
             position: get(SUBDEVICE_POSITION_KEY, k),
             start_inputs: get(SUBDEVICE_START_INPUTS_KEY, k),
             start_outputs: get(SUBDEVICE_START_OUTPUTS_KEY, k),
+            length_inputs: get(SUBDEVICE_LENGTH_INPUTS_KEY, k),
+            length_outputs: get(SUBDEVICE_LENGTH_OUTPUTS_KEY, k),
             type_designation: get(SUBDEVICE_TYPE_KEY, k),
             index_in_file: get(SUBDEVICE_INDEX_IN_FILE_KEY, k),
+            safety: Safety::of(card, SUBDEVICE_SAFETY_KEYS, k),
         })
         .filter(|s| !s.name.is_empty() || !s.position.is_empty())
         .collect()
+}
+
+/// The bytes a card or one of its subdevices occupies in the address space of its CPU
+/// (PLC-017, PLC-023), for one direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddressRange {
+    pub input: bool,
+    /// The subdevice, 0 for the card itself.
+    pub subdevice: u16,
+    /// The first byte, and the one after the last.
+    pub start: u64,
+    pub end: u64,
+}
+
+/// The start addresses of card `b` for its inputs and its outputs (PLC-017): outputs count from
+/// the second one where there is one, else from the first like inputs.
+pub fn start_addresses(b: &Object) -> (&str, &str) {
+    let first = b.text(START_ADDRESS_KEY);
+    let second = b.text(START_ADDRESS_2_KEY);
+    (first, if second.is_empty() { first } else { second })
+}
+
+/// The address ranges of card `b` (PLC-017, PLC-023): its own and its subdevices', each where a
+/// start address and a data length are entered.
+pub fn address_ranges(b: &Object) -> Vec<AddressRange> {
+    let bits = |t: &str| t.trim().parse::<u64>().unwrap_or(0);
+    let mut out = Vec::new();
+    let mut add = |input, subdevice, start: &str, length: &str| {
+        let length = bits(length);
+        if let (Ok(start), true) = (start.trim().parse::<u64>(), length > 0) {
+            out.push(AddressRange {
+                input,
+                subdevice,
+                start,
+                end: start + length.div_ceil(8),
+            });
+        }
+    };
+    let (inputs, outputs) = start_addresses(b);
+    add(true, 0, inputs, b.text(LENGTH_INPUTS_KEY));
+    add(false, 0, outputs, b.text(LENGTH_OUTPUTS_KEY));
+    for sd in subdevices(b) {
+        add(true, sd.index, &sd.start_inputs, &sd.length_inputs);
+        add(false, sd.index, &sd.start_outputs, &sd.length_outputs);
+    }
+    out
 }
 
 /// The configuration project of PLC function `o` (PLC-001, PLC-038): a bus port's own when
@@ -594,9 +738,11 @@ pub fn counterparts<'a>(doc: &'a Document, o: &Object, c: &Completion) -> Vec<&'
 }
 
 /// The data a PLC point shares with its other representations (PLC-010): copied as edited.
-const SHARED: [&str; 4] = [
+const SHARED: [&str; 6] = [
     ADDRESS_KEY,
     DATA_TYPE_KEY,
+    crate::plc_symbolic::UDT_NAME_KEY,
+    crate::plc_symbolic::UDT_TYPE_KEY,
     SIGNAL_RANGE_KEY,
     DEACTIVATED_KEY,
 ];

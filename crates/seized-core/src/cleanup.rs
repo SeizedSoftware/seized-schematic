@@ -240,7 +240,7 @@ fn run(
         "plc.designations" => (out, n) = write_back(doc, ctx, false)?,
         "plc.pin_designations" => (out, n) = write_back(doc, ctx, true)?,
         "plc.data_types" => {
-            out = crate::plc_exchange::fill_data_types(doc);
+            out = crate::plc_exchange::fill_data_types(doc, completion, ctx.determination);
             out.retain(|c| in_scope(&c.target()));
             n = out.len();
         }
@@ -449,6 +449,7 @@ mod tests {
             translation_languages: &[],
             pages: &Default::default(),
             settings: &[],
+            determination: &Default::default(),
             scope: &|_, _| true,
         };
         let root = s
