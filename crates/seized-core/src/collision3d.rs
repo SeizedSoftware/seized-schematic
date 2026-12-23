@@ -360,7 +360,8 @@ pub fn locked_area(surface: &Object, x: f64, y: f64, w: f64, h: f64) -> Result<O
     Ok(o)
 }
 
-fn rect(o: &Object) -> Option<[f64; 4]> {
+/// The rectangle of locked area `o` on its surface: position and size.
+pub fn rect(o: &Object) -> Option<[f64; 4]> {
     let v: Vec<f64> = o
         .text(LOCKED_KEY)
         .split(',')
@@ -378,7 +379,7 @@ pub fn in_locked_area(
     (w, h): (f64, f64),
 ) -> bool {
     doc.children(surface)
-        .filter(|o| o.class == LOCKED_CLASS)
+        .filter(|o| o.class == LOCKED_CLASS && !crate::drilling::restricts_cutouts(o))
         .filter_map(rect)
         .any(|[lx, ly, lw, lh]| {
             x < lx + lw - TOUCH && lx < x + w - TOUCH && y < ly + lh - TOUCH && ly < y + h - TOUCH
@@ -398,6 +399,11 @@ pub fn update_placement(
         .get(id)
         .filter(|o| p3::is_item(o))
         .ok_or("Select a 3D placement")?;
+    if !o.text(crate::macros::INSTANCE_KEY).is_empty() {
+        return Err(
+            "Updating of part placement not possible: the item comes from a 3D macro".into(),
+        );
+    }
     let size = crate::devices3d::part_dimensions(doc, id).ok_or(
         "Updating of part placement not possible: the part has no width, height and depth",
     )?;
@@ -547,6 +553,7 @@ mod tests {
             &[ToPlace {
                 function: fid,
                 size: (45.0, 90.0, 70.0),
+                body: None,
             }],
             (0.0, DistanceReference::Edges),
             &mut store(),

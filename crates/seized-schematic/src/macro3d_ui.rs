@@ -2,6 +2,7 @@
 //! the open layout space as a variant, and placing a variant onto a mounting surface turned
 //! in 90° steps.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -9,8 +10,8 @@ use seized_core::macro3d as m3d;
 use seized_core::macros::{Kind, Variant};
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
-use seized_geom::model3d::{Quat, Rigid};
-use seized_geom::view3d::Vec3;
+use seized_geom::model3d::{Model, Quat, Rigid};
+use seized_geom::view3d::{Vec3, v3};
 use seized_store::macro_file::{self, NewVariant, SaveError};
 
 use crate::state::AppState;
@@ -39,7 +40,122 @@ impl Default for Macro3dUi {
     }
 }
 
+/// A part's 3D macro read for placing its device (P3D-018).
+#[derive(Debug, Clone)]
+pub struct DeviceBody {
+    pub body: Arc<seized_core::devices3d::Body>,
+    /// The box around it, from the surface it stands on.
+    pub size: (f64, f64, f64),
+    models: Vec<(String, Arc<Model>)>,
+}
+
+/// Reads variant `letter` (else the first one) of 3D macro `path` as a device's body.
+fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
+    let letter = match letter {
+        Some(l) => l,
+        None => {
+            let all = macro_file::variants(path)?;
+            all.first().ok_or("The macro has no variant")?.letter
+        }
+    };
+    let loaded = macro_file::load(path, letter)?;
+    if loaded.variant.representation != Some(m3d::representation()) {
+        return Err(format!("{} is no 3D macro", path.display()));
+    }
+    let mut models = Vec::new();
+    for hash in p3::models(&loaded.objects) {
+        let m = Arc::new(macro_file::model(path, &hash)?);
+        models.push((hash, m));
+    }
+    // Where each item stands relative to the handle, parents coming first.
+    let mut at: HashMap<ObjectId, Rigid> = HashMap::new();
+    let (mut lo, mut hi) = (
+        v3(f64::MAX, f64::MAX, f64::MAX),
+        v3(f64::MIN, f64::MIN, f64::MIN),
+    );
+    for o in loaded.objects.iter().filter(|o| p3::is_item(o)) {
+        let above = o.parent.and_then(|p| at.get(&p)).copied();
+        let t = above
+            .unwrap_or(Rigid::IDENTITY)
+            .then_inner(&p3::placement(o));
+        at.insert(o.id, t);
+        let hash = o.text(p3::MODEL_KEY);
+        let Some((a, b)) = models
+            .iter()
+            .find(|(h, _)| h == hash)
+            .and_then(|(_, m)| m.bounds())
+        else {
+            continue;
+        };
+        for k in 0..8 {
+            let pick = |bit: u8, a: f64, b: f64| if k & bit == 0 { a } else { b };
+            let p = t.apply(v3(pick(1, a.x, b.x), pick(2, a.y, b.y), pick(4, a.z, b.z)));
+            lo = v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+            hi = v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        }
+    }
+    if hi.x <= lo.x || hi.y <= lo.y || hi.z <= 0.0 {
+        return Err(format!("{} draws nothing on its surface", path.display()));
+    }
+    let name = path
+        .file_stem()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Ok(DeviceBody {
+        body: Arc::new(seized_core::devices3d::Body {
+            elements: loaded.objects,
+            corner: (lo.x, lo.y),
+            source: (name, letter),
+        }),
+        size: (hi.x - lo.x, hi.y - lo.y, hi.z),
+        models,
+    })
+}
+
 impl AppState {
+    /// The bodies of devices `functions` whose part has a 3D macro (P3D-018). One that cannot
+    /// be read is named in the status line, and its device is a cuboid.
+    pub fn device_bodies(&mut self, functions: &[ObjectId]) -> HashMap<ObjectId, DeviceBody> {
+        let mut out = HashMap::new();
+        let Some(s) = self.session() else { return out };
+        let macros: Vec<(ObjectId, (std::path::PathBuf, Option<char>))> = functions
+            .iter()
+            .filter_map(|f| {
+                let part = seized_core::drilling::part_of(&s.doc, s.doc.get(*f)?)?;
+                let m = seized_core::part_macro::graphical(part)?;
+                Some((*f, self.macro_location(&m)))
+            })
+            // The graphical macro of a part can be a 2D one, for the panel layout.
+            .filter(|(_, (path, _))| Kind::of_path(path) == Some(Kind::Layout3d))
+            .collect();
+        let mut read: HashMap<_, Option<DeviceBody>> = HashMap::new();
+        for (f, at) in macros {
+            let body = read
+                .entry(at.clone())
+                .or_insert_with(|| match read_body(&at.0, at.1) {
+                    Ok(b) => Some(b),
+                    Err(e) => {
+                        self.status = e;
+                        None
+                    }
+                });
+            if let Some(b) = body {
+                out.insert(f, b.clone());
+            }
+        }
+        out
+    }
+
+    /// Stores the models of `body` with the project.
+    pub(crate) fn store_body(&mut self, body: &DeviceBody) -> Result<(), String> {
+        let project = self.project_file()?;
+        for (_, m) in &body.models {
+            let hash = seized_store::models::store(&project, m)?;
+            self.models3d.insert(hash, m.clone());
+        }
+        Ok(())
+    }
+
     /// Save as 3D macro (P3D-044): items `ids` of the open layout space (all of them when
     /// none are given) as variant `ui.variant` of the macro file `ui.file`, relative to
     /// `handle`, with their models embedded. An existing variant is replaced only with
@@ -248,5 +364,97 @@ mod tests {
         let hash = doc.get(placed[0]).unwrap().text(p3::MODEL_KEY).to_string();
         let project = s.project.as_ref().unwrap().path.clone();
         assert!(seized_store::models::load(&project, &hash).is_ok());
+    }
+
+    #[test]
+    fn a_device_is_placed_as_the_3d_macro_of_its_part_draws_it() {
+        // P3D-018, PART-014: two items saved round a handle in their middle.
+        use seized_core::command::Change;
+        use seized_core::value::Value;
+        use seized_core::{function_template as ft, part_macro as pm, parts};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = crate::actions::tests::test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let surface = |s: &crate::state::AppState| {
+            crate::devices3d_ui::surfaces(&s.session().unwrap().doc, space)[0].0
+        };
+        let on = surface(&s);
+        let rails = [0.0, 60.0].map(|y| {
+            s.place_length_item(
+                on,
+                LengthKind::MountingRail,
+                (35.0, 7.5),
+                ((100.0, 200.0 + y), (180.0, 200.0 + y)),
+            )
+            .unwrap()
+        });
+        let file = tmp.path().join("macros").join("Relay.sschlm");
+        s.macro3d_ui.file = file.display().to_string();
+        // The panel is 3 mm thick; the rails lie at 182.5 to 277.5 across.
+        s.save_3d_macro(
+            &rails,
+            Vec3 {
+                x: 140.0,
+                y: 230.0,
+                z: 3.0,
+            },
+        )
+        .unwrap();
+        s.delete_items_3d(&rails).unwrap();
+        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+        let db = s.parts.as_mut().unwrap();
+        let (part, c) = parts::new_part(&db.session.doc, db.root, "K", "").unwrap();
+        db.session.commit("p", vec![c]).unwrap();
+        let definition = seized_core::panel_layout::PLACEMENT;
+        let (_, c) = ft::add(&db.session.doc, part, definition).unwrap();
+        let macro_file = Value::Text(file.display().to_string());
+        db.session
+            .commit(
+                "t",
+                vec![c, Change::set(part, pm::GRAPHICAL_KEY, macro_file)],
+            )
+            .unwrap();
+        let device = s.generate_device("K", "", &[], false).unwrap()[0];
+        let bodies = s.device_bodies(&[device]);
+        assert_eq!(bodies[&device].size, (80.0, 95.0, 7.5), "{}", s.status);
+        let at = (300.0, 400.0);
+        let none = (0.0, 0.0, 0.0);
+        let placed = s
+            .place_devices_3d(on, &[device], at, &Default::default(), none)
+            .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let item = doc.get(placed[0]).unwrap();
+        let below: Vec<_> = doc.children(item.id).filter(|o| p3::is_item(o)).collect();
+        assert_eq!((placed.len(), below.len()), (1, 1), "one device");
+        let tag = seized_core::identifier::Block::Device.key();
+        assert!(!item.text(tag).is_empty());
+        assert_eq!(item.text(tag), doc.get(device).unwrap().text(tag));
+        // Its lower left corner is where it was put.
+        let mut corners: Vec<Vec3> = [item, below[0]]
+            .map(|o| p3::world(doc, o).translation)
+            .to_vec();
+        corners.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let want = [(300.0, 400.0), (300.0, 460.0)];
+        for (c, (x, y)) in corners.iter().zip(want) {
+            assert!((c.x - x).abs() < 1e-6 && (c.y - y).abs() < 1e-6, "{c:?}");
+        }
+        // Without its macro file it is a cuboid of the given dimensions, and that is said.
+        std::fs::remove_file(&file).unwrap();
+        s.status.clear();
+        let cuboid = s
+            .place_devices_3d(
+                on,
+                &[device],
+                (50.0, 50.0),
+                &Default::default(),
+                (40.0, 60.0, 50.0),
+            )
+            .unwrap();
+        assert!(s.status.contains("Relay"), "{}", s.status);
+        let doc = &s.session().unwrap().doc;
+        let bounds = s.item_bounds(doc, doc.get(cuboid[0]).unwrap()).unwrap();
+        assert_eq!(bounds.1.x, 40.0);
     }
 }

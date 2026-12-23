@@ -566,7 +566,18 @@ impl PropertyRegistry {
                 "Local connection point pattern",
                 ValueType::Bool,
             )
-            .category("Connection point pattern"),
+            .category("Connection point pattern")
+            // The connection point table changes it together with the points (ADR-0239).
+            .internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::point_pattern3d::RENAMED_KEY,
+                "Connection point identities",
+                ValueType::Text,
+            )
+            .internal(),
         );
         for key in r3::PATH_START_KEYS.into_iter().chain(r3::PATH_END_KEYS) {
             self.define(
@@ -583,6 +594,16 @@ impl PropertyRegistry {
                 PropertyDef::new(key, name, ValueType::Dec).category("Routing path"),
             );
         }
+        self.define(
+            r3::PATH_CLASS,
+            PropertyDef::new(
+                r3::PATH_AUTOMATIC_LENGTH_KEY,
+                "Length (automatic)",
+                ValueType::Dec,
+            )
+            .category("Routing path")
+            .read_only(),
+        );
         self.define(
             ls::CLASS,
             PropertyDef::new(r3::SIGNATURE_KEY, "Routing network", ValueType::Text).internal(),
@@ -940,11 +961,32 @@ impl PropertyRegistry {
             )
             .category("3D"),
         );
-        // T8.11: element groups of 3D items and auxiliary lines.
+        // P3D-045: the settings of one placement.
         self.define(
             crate::function::CLASS,
-            PropertyDef::new(crate::edit3d::GROUP_KEY, "Group", ValueType::Text).internal(),
+            PropertyDef::new(
+                crate::placement3d::ATTACHED_KEY,
+                "Immovably attached to superior item",
+                ValueType::Bool,
+            )
+            .category("3D"),
         );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                crate::drilling::USED_PATTERN_KEY,
+                "Used drilling pattern",
+                ValueType::Text,
+            )
+            .category("3D"),
+        );
+        // T8.11: element groups of 3D items, with their handles, and auxiliary lines.
+        for class in [crate::function::CLASS, crate::logic3d::CLASS] {
+            self.define(
+                class,
+                PropertyDef::new(crate::edit3d::GROUP_KEY, "Group", ValueType::Text).internal(),
+            );
+        }
         for key in crate::edit3d::AUX_KEYS {
             self.define(
                 crate::edit3d::AUX_CLASS,

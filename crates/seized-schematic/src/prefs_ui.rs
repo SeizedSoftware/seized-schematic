@@ -351,10 +351,10 @@ mod tests {
         }
         assert!(tmp.path().join("logs").join("config.log.1").exists());
         assert!(std::fs::metadata(&file).unwrap().len() <= 1024);
-        // The colours fall back to the default when the text is no colour.
+        // Text that is no colour is refused.
         s.settings
             .set(cp::ERROR_COLOUR_SETTING, Value::Text("nonsense".into()))
-            .unwrap();
+            .unwrap_err();
         assert_eq!(s.config_error_colour(), Color32::from_rgb(255, 150, 150));
     }
 }

@@ -15,6 +15,9 @@ pub const GRID_SIZE_SETTING: &str = "user.view3d.grid_size";
 /// Its lines shown on the surface worked on, and the sizes offered for its increment.
 pub const GRID_SHOW_SETTING: &str = "user.view3d.grid_show";
 pub const GRID_SIZES_SETTING: &str = "user.view3d.grid_sizes";
+/// The colours of colliding items and of the surface placed on (GED-050).
+pub const COLLISION_COLOR_SETTING: &str = "user.view3d.collision_color";
+pub const ACTIVE_SURFACE_COLOR_SETTING: &str = "user.view3d.active_surface_color";
 /// What item names show (P3D-003, Configure representation): keys of
 /// [`crate::devices3d::REPRESENTATION`], comma-separated.
 pub const REPRESENTATION_SETTING: &str = "user.view3d.representation";
