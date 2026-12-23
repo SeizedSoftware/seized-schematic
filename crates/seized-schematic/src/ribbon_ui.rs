@@ -1160,7 +1160,7 @@ mod tests {
     #[test]
     fn all_ui_strings_are_in_the_bundled_fonts() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut texts = vec![include_str!("../i18n/de.toml").to_string()];
+        let mut texts: Vec<String> = crate::i18n::sources().map(str::to_string).collect();
         // Property names, categories and descriptions are shown verbatim and carry units
         // such as "m³/h" and "°C".
         let reg = seized_core::props::PropertyRegistry::shared();
