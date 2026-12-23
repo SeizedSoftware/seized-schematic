@@ -424,7 +424,7 @@ impl Drop for Background {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config_jobs::tests::{model_file, value};
     use seized_core::cloud::{JobInfo, JobState, NewJob, Transport};
@@ -504,7 +504,7 @@ mod tests {
     }
 
     /// Job `id` once finished (within a minute).
-    fn finished(c: &Client, id: &str) -> JobInfo {
+    pub(crate) fn finished(c: &Client, id: &str) -> JobInfo {
         for _ in 0..1200 {
             let j = c.job(id).unwrap();
             if matches!(j.state, JobState::Succeeded | JobState::Failed) {

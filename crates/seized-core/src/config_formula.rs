@@ -262,7 +262,10 @@ pub fn frozen_formula(doc: &Document, d: &Datum) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        other => literal_formula(other).unwrap_or_else(|| "null".into()),
+        // Without the sign that starts a formula: this may stand inside a list.
+        other => literal_formula(other)
+            .and_then(|f| f.strip_prefix('=').map(String::from))
+            .unwrap_or_else(|| "null".into()),
     }
 }
 
@@ -4107,5 +4110,23 @@ mod tests {
         assert!(calc("=1 /* open").is_err());
         assert!(calc("=(1").is_err());
         assert!(calc("=1 2").is_err());
+    }
+
+    #[test]
+    fn a_frozen_collection_of_values_reads_back() {
+        // ECS-011: texts, numbers and truth values inside lists and maps.
+        let doc = Document::new();
+        let d = Datum::Map(
+            crate::config_component::MapKind::OrderedMap,
+            vec![
+                (Datum::Str("it's".into()), Datum::Int(5)),
+                (
+                    Datum::Str("b".into()),
+                    Datum::List(vec![Datum::Bool(true), Datum::Null, Datum::Real(0.5)]),
+                ),
+            ],
+        );
+        let f = format!("={}", frozen_formula(&doc, &d));
+        assert_eq!(evaluate(&doc, ObjectId::new(), &f), Ok(d), "{f}");
     }
 }

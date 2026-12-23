@@ -9021,3 +9021,7 @@
 "Abstract: other components derive from it" = "Abstrakt: Andere Komponenten sind davon abgeleitet"
 "Component editors open at most" = "Höchstzahl offener Komponenteneditoren"
 "Opening another closes the one opened first that has no unsaved changes; 0: no limit (ECA-023)" = "Ein weiterer schließt den zuerst geöffneten ohne ungespeicherte Änderungen; 0: keine Grenze (ECA-023)"
+"Write the tutorial files" = "Tutorialdateien schreiben"
+"Write the tutorial files…" = "Tutorialdateien schreiben…"
+"Models, import files, job definitions and finished libraries, in a new or empty folder (ECT-009)" = "Modelle, Importdateien, Auftragsdefinitionen und fertige Bibliotheken, in einen neuen oder leeren Ordner (ECT-009)"
+"The tutorial is in" = "Das Tutorial liegt in"

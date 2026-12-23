@@ -54,6 +54,7 @@ mod config_resource_ui;
 mod config_script_ui;
 mod config_text_ui;
 mod config_tools_ui;
+mod config_tutorial;
 mod config_workbench_ui;
 mod connection_nav;
 mod connection_numbering_ui;

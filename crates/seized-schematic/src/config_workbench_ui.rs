@@ -2076,6 +2076,21 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         if ui.button(i.tr("Add the feeder sample")).clicked() {
             asks.push(Box::new(|s: &mut AppState| s.add_feeder_sample()));
         }
+        if ui
+            .button(i.tr("Write the tutorial files…"))
+            .on_hover_text(i.tr("Models, import files, job definitions and finished libraries, in a new or empty folder (ECT-009)"))
+            .clicked()
+        {
+            asks.push(Box::new(|s: &mut AppState| {
+                let Some(d) = s.picker.pick_folder(&s.config_base_dir()) else {
+                    return Ok(());
+                };
+                s.run_config_command(
+                    "config.write_tutorial",
+                    &[seized_core::config_component::Datum::Str(d.display().to_string())],
+                )
+            }));
+        }
         // ECA-033: the model's variables, among them the selection class limit (ECA-049)
         // and the 3D layout's angle unit (ECA-047), in their editor.
         if ui.button(i.tr("Model variables…")).clicked() {

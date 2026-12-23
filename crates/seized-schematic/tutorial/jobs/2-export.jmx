@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Creates the project and exports it, with the libraries it uses, to a fixed folder. Another
+     incoming file gives another project: the definition stays as it is. -->
+<jobdefinition name="Export" model="../models/upgraded.sscm">
+  <fileTrigger>
+    <incomingFolder value="../input/2"/>
+    <outputFolder value="../output"/>
+    <failedFolder value="../error"/>
+    <filter value="*.imx"/>
+  </fileTrigger>
+  <actions>
+    <action name="config.import_imx" arguments="trigger.filePath"/>
+    <action name="config.export_model" arguments="{export} + 'Feeder.sscmx', List{'Feeder'}"/>
+  </actions>
+</jobdefinition>
