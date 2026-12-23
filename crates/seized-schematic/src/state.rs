@@ -515,6 +515,8 @@ pub struct AppState {
     pub exit_confirmed: bool,
     pub status: String,
     pub dialog: Option<Dialog>,
+    /// The dialog that opened `dialog` over itself; it comes back when that one closes.
+    pub waiting_dialog: Option<Box<Dialog>>,
     pub projects_dir: PathBuf,
     /// Default folder for basic projects (`user.templates_dir`, expanded).
     pub templates_dir: PathBuf,
@@ -866,6 +868,8 @@ pub struct AppState {
     pub component_table_schemes: SchemeSet,
     /// The Edit plug dialog's column schemes (TRM-044).
     pub plug_column_schemes: SchemeSet,
+    /// The connection point table's column schemes (P3D-035).
+    pub point_column_schemes: SchemeSet,
     /// The central parts database, once opened (PART-002, ADR-0064).
     pub parts: Option<seized_store::parts_store::PartsDb>,
     /// The open parts database's format; only the current one is edited (NEWS-001).
@@ -889,8 +893,8 @@ pub struct AppState {
     pub place_ui: crate::devices3d_ui::PlaceUi,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
-    /// The routing inputs of the layout space navigator (T8.7).
-    pub routing_ui: crate::routing3d_ui::RoutingUi,
+    /// The report of the last Generate routing path network, open (RTE-019).
+    pub network_report: Option<Vec<seized_core::routing3d::Report>>,
     /// The wiring manager's filter and selection (RTE-006).
     pub wiring_ui: crate::wiring3d_ui::WiringUi,
     /// The layout space navigator's editing inputs (T8.11).
@@ -1241,6 +1245,7 @@ impl AppState {
             exit_confirmed: false,
             status: "Ready".into(),
             dialog: None,
+            waiting_dialog: None,
             projects_dir: default_projects_dir(),
             templates_dir: default_projects_dir(),
             symbols_dir: default_projects_dir(),
@@ -1308,7 +1313,7 @@ impl AppState {
             logic_ui: Default::default(),
             place_ui: Default::default(),
             tools3d: Default::default(),
-            routing_ui: Default::default(),
+            network_report: None,
             wiring_ui: Default::default(),
             edit3d_ui: Default::default(),
             layout_clipboard: None,
@@ -1455,7 +1460,8 @@ impl AppState {
                 seized_core::function::TABLE_SCHEME_GROUP,
                 std::collections::BTreeMap::new(),
             ),
-            plug_column_schemes: crate::plug_ui::default_column_schemes(),
+            plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
+            point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
             sql_connection_string: String::new(),
@@ -1766,6 +1772,12 @@ impl AppState {
         ));
         warnings.extend(seized_store::scheme_store::load(
             &mut self.plug_column_schemes,
+            &self.config,
+            &user,
+            None,
+        ));
+        warnings.extend(seized_store::scheme_store::load(
+            &mut self.point_column_schemes,
             &self.config,
             &user,
             None,

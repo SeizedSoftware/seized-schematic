@@ -1026,7 +1026,12 @@ mod tests {
                 .next(),
             Some("92.5")
         );
-        let holes = crate::drilling::part_holes(&doc, part, None);
+        let [reference] = crate::drilling::REFS.of(&doc, part.id)[..] else {
+            panic!("the part names one drilling pattern");
+        };
+        let name = reference.text(crate::drilling::REF_NAME_KEY);
+        let drilled = crate::drilling::pattern(&doc, name).unwrap();
+        let holes = crate::drilling::holes(&doc, drilled, (0.0, 0.0), None);
         assert_eq!(holes.len(), 1);
         assert_eq!(holes[0].at, (5.0, 7.0));
         // Other names, as a catalog in another language has them.

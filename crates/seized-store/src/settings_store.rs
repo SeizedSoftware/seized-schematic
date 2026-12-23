@@ -293,6 +293,8 @@ pub const OTHER_AREAS: &[(&str, &[&str])] = &[
             "user.table_edit.scheme",
             "user.plug_editor.columns",
             "user.plug_editor.column_scheme",
+            "user.connection_points.columns",
+            "user.connection_points.column_scheme",
         ],
     ),
     (

@@ -36,7 +36,7 @@ counts them. Seized Draft and the repository split (ADR-0033) stay parked; they 
 * New projects get about 50 IEC symbols and a few forms; no macros, parts or sample projects are delivered.
 * No `TODO`, `FIXME`, `todo!()` or `unimplemented!()` in the code. Ignored tests: four performance measurements, the
   loopback test of the MCP server, and the plugin template test, which CI runs separately.
-* CI is green on Linux, Windows and macOS. Pull requests run Linux only.
+* CI is green on Linux, Windows and macOS. Draft pull requests run Linux only (ADR-0312).
 
 **Not verified:** the Acceptance lines of the delivered requirements were not re-tested one by one, and the program
 was not run for this plan. The live page could not be opened from the build environment; its template and data file in
@@ -129,7 +129,8 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    when the ledger and this plan disagree, and when a portion is ticked while it has open rows.
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
-   screen; and a manual `ci.yml` run is green on Windows and macOS before the last pull request of the portion.
+   screen; and Windows and macOS are green too on the last pull request of the portion: they run once it is no
+   draft any more, and a job without a machine is asked for again by itself.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
@@ -145,7 +146,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
 | [ ] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
-| [ ] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
+| [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
 | [ ] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
@@ -155,7 +156,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.16 | Projects, pages, revisions and working together | PRJ-016~ EDT-041~ UI-012~, 14 gap rows | T14.1 | 2 |
 | [x] T14.17 | Translation and change of standard | 5 gap rows | T14.1 | 2 |
 | [ ] T14.18 | Cables, topology, nets and harness definitions | 8 gap rows | T14.1 | 2 |
-| [ ] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
+| [x] T14.19 | PLC: navigation, generation and exchange | SYS-013, 6 gap rows | T14.1 | 2 |
 | [x] T14.20 | Parts, reports, labelling and rights | UI-053 PART-003 | T14.1 | 2 |
 | [ ] T14.21 | Fluid power and single-line diagrams | 11 gap rows | T14.1 | 2 |
 | [ ] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
@@ -677,7 +678,6 @@ T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
   NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
   P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
-T14.9: P3D-035~ PART-028~ RTE-012~ RTE-013~ RTE-019~
 T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-004..007~ RTE-009..011~
   RTE-014..018~ RTE-020..024~ RTE-026..039~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~
@@ -692,7 +692,7 @@ T14.16: EDT-041~ PAGE-047~ PDAT-048~ PDAT-049~ PDAT-052~ PRJ-016~ PRJ-026~ PRJ-0
 T14.17: TRN-001 TRN-004 TRN-014 TRN-031..038
 T14.18: AUTO-042~ CAB-041~ CAB-043..048~ CAB-050~ CAB-052..054~ CAB-056~ CAB-058~ CAB-060..063~ CAB-070~ CAB-071~
   CAB-073..075~ CON-009~ CON-039~ CON-043..047~ CON-050~
-T14.19: SYS-013 API-055~ AUTO-034~ PLC-004~ PLC-017~ PLC-023..025~ PLC-040..044~ PLC-047~ PLC-054~
+T14.19: SYS-013 API-055 AUTO-034 PLC-004 PLC-017 PLC-023..025 PLC-040..044 PLC-047 PLC-054
 T14.20: UI-053 PART-003
 T14.21: CON-015~ FLU-002~ FLU-005..007~ FLU-009~ FLU-012..016~ FLU-018~ FLU-020..022~ FLU-024~ FLU-025~ FLU-028~
   FLU-029~ FLU-031..033~ FLU-035~ FLU-036~ FLU-038..041~ FLU-043~ FLU-045..049~ PART-037~

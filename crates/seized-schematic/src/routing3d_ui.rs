@@ -1,11 +1,12 @@
 //! Connection points, routing paths and the routing path network in the application (T8.7,
 //! ADR-0121; spec P3D-035, RTE-012, RTE-013, RTE-019, UI-012~).
 
+use eframe::egui;
 use seized_core::action::{ActionContext, ActionError, Param};
 use seized_core::command::Change;
-use seized_core::device_tag::Completion;
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::{Document, Object, ObjectId};
 use seized_core::placement3d as p3;
+use seized_core::point_pattern3d as pp;
 use seized_core::routing3d::{self as r3, RoutingDirection};
 use seized_geom::model3d::Rigid;
 use seized_geom::view3d::{Mesh, Vec3, v3};
@@ -18,28 +19,6 @@ const PATH_COLOR: [f32; 4] = [0.15, 0.35, 0.95, 1.0];
 const POINT_SIZE: f64 = 3.0;
 const ARROW_LENGTH: f64 = 15.0;
 const PATH_THICKNESS: f64 = 2.0;
-
-/// The navigator's inputs for routing (T8.7).
-#[derive(Debug, Clone)]
-pub struct RoutingUi {
-    pub path_start: (f64, f64, f64),
-    pub path_end: (f64, f64, f64),
-    pub point_designation: String,
-    pub point_position: (f64, f64, f64),
-    pub direction: usize,
-}
-
-impl Default for RoutingUi {
-    fn default() -> Self {
-        RoutingUi {
-            path_start: (0.0, 0.0, 0.0),
-            path_end: (100.0, 0.0, 0.0),
-            point_designation: "1".into(),
-            point_position: (0.0, 0.0, 0.0),
-            direction: 0,
-        }
-    }
-}
 
 /// A bar from `a` to `b` of `thickness`.
 pub(crate) fn bar(a: Vec3, b: Vec3, thickness: f64, color: [f32; 4]) -> Option<Mesh> {
@@ -64,47 +43,102 @@ pub(crate) fn bar(a: Vec3, b: Vec3, thickness: f64, color: [f32; 4]) -> Option<M
     Some(m)
 }
 
-/// The meshes of `space`'s connection points (red cuboids with arrows, RTE-012) and paths
-/// (blue, RTE-013), as the views ask.
-pub fn meshes(
-    doc: &Document,
-    space: ObjectId,
-    points: bool,
-    network: bool,
-    tolerance: f64,
-    c: &Completion,
+/// The meshes of connection points `points` of items: red cuboids, and arrows for their
+/// directions (RTE-012).
+pub fn point_meshes(
+    points: &[(ObjectId, r3::Point)],
+    designations: bool,
+    directions: bool,
 ) -> Vec<Mesh> {
     let mut out = Vec::new();
-    if points {
-        for item in p3::items_in(doc, space) {
-            for p in r3::points(doc, item, c) {
-                let h = POINT_SIZE / 2.0;
-                let mut cube = Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), POINT_COLOR);
-                for q in &mut cube.positions {
-                    *q = *q + p.position;
-                }
-                out.push(cube);
-                out.extend(bar(
-                    p.position,
-                    p.position + p.direction * ARROW_LENGTH,
-                    1.0,
-                    POINT_COLOR,
-                ));
+    for (_, p) in points {
+        if designations {
+            let h = POINT_SIZE / 2.0;
+            let mut cube = Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), POINT_COLOR);
+            for q in &mut cube.positions {
+                *q = *q + p.position;
+            }
+            out.push(cube);
+        }
+        if directions {
+            let end = p.position + p.direction * ARROW_LENGTH;
+            out.extend(bar(p.position, end, 1.0, POINT_COLOR));
+            // The two barbs of its head.
+            let side = p.direction.cross(if p.direction.z.abs() < 0.9 {
+                v3(0.0, 0.0, 1.0)
+            } else {
+                v3(0.0, 1.0, 0.0)
+            });
+            for side in [side, side * -1.0] {
+                let barb = end + (side.normalized() - p.direction) * (ARROW_LENGTH / 5.0);
+                out.extend(bar(end, barb, 1.0, POINT_COLOR));
             }
         }
     }
-    if network {
-        let net = r3::network(doc, space, tolerance);
-        for e in &net.edges {
-            out.extend(bar(
-                net.nodes[e.a],
-                net.nodes[e.b],
-                PATH_THICKNESS,
-                PATH_COLOR,
-            ));
-        }
-    }
     out
+}
+
+/// The meshes of layout space `space`'s routing path network, blue (RTE-013).
+pub fn network_meshes(doc: &Document, space: ObjectId, tolerance: f64) -> Vec<Mesh> {
+    let net = r3::network(doc, space, tolerance);
+    net.edges
+        .iter()
+        .filter_map(|e| bar(net.nodes[e.a], net.nodes[e.b], PATH_THICKNESS, PATH_COLOR))
+        .collect()
+}
+
+fn placement(doc: &Document, id: ObjectId) -> Result<&Object, String> {
+    doc.get(id)
+        .filter(|o| p3::is_item(o))
+        .ok_or_else(|| "Select a 3D placement".to_string())
+}
+
+/// The report of Generate (RTE-019): what each layout space's network was made from, and
+/// whether it hangs together.
+pub fn report_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(reports) = &state.network_report else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    egui::Window::new(i.tr("Routing path network"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let doc = state.session().map(|s| &s.doc);
+            egui::Grid::new("network_report")
+                .striped(true)
+                .show(ui, |ui| {
+                    for h in [
+                        "Layout space",
+                        "Wire ducts",
+                        "Routing paths",
+                        "Routing aids",
+                        "Separate networks",
+                    ] {
+                        ui.strong(i.tr(h));
+                    }
+                    ui.end_row();
+                    for r in reports {
+                        let name = doc.and_then(|d| d.get(r.space));
+                        ui.label(
+                            name.map(seized_core::layout_space::label)
+                                .unwrap_or_default(),
+                        );
+                        for n in [r.ducts, r.manual_paths, r.aids, r.networks] {
+                            ui.label(n.to_string());
+                        }
+                        ui.end_row();
+                    }
+                });
+            if reports.iter().any(|r| r.networks > 1) {
+                ui.label(i.tr("Wires do not get from one separate network to another."));
+            }
+        });
+    if !open {
+        state.network_report = None;
+    }
 }
 
 impl AppState {
@@ -132,13 +166,49 @@ impl AppState {
             .ok_or_else(|| "Open a layout space".to_string())
     }
 
-    /// Generate routing path network (RTE-019) for the open layout space.
+    /// The layout spaces Generate works on: those chosen in the navigator, else the open one.
+    fn network_spaces(&self) -> Vec<ObjectId> {
+        let Some(s) = self.session() else {
+            return Vec::new();
+        };
+        let is_space = |id: &ObjectId| {
+            s.doc
+                .get(*id)
+                .is_some_and(|o| o.class == seized_core::layout_space::CLASS)
+        };
+        let chosen = self.layout_space_selection.iter().copied();
+        let chosen: Vec<ObjectId> = chosen.filter(is_space).collect();
+        if chosen.is_empty() {
+            self.view3d
+                .layout_space
+                .filter(is_space)
+                .into_iter()
+                .collect()
+        } else {
+            chosen
+        }
+    }
+
+    /// Generate routing path network (RTE-019) for the chosen layout spaces, each its own:
+    /// one report for them all.
     pub fn generate_network(&mut self) -> Result<(), String> {
-        let space = self.open_space()?;
+        let spaces = self.network_spaces();
+        if spaces.is_empty() {
+            return Err("Open a layout space".into());
+        }
         let tol = self.routing_tolerance();
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let c = r3::generate(doc, space, tol)?;
-        self.commit_routing("Generate routing path network", vec![c])
+        let changes = spaces
+            .iter()
+            .map(|space| r3::generate(doc, *space, tol))
+            .collect::<Result<Vec<Change>, String>>()?;
+        let reports: Vec<r3::Report> = spaces
+            .iter()
+            .map(|space| r3::report(doc, *space, tol))
+            .collect();
+        self.commit_routing("Generate routing path network", changes)?;
+        self.network_report = Some(reports);
+        Ok(())
     }
 
     /// Delete automatic routing paths (RTE-019) of the open layout space.
@@ -159,20 +229,63 @@ impl AppState {
         Ok(id)
     }
 
-    /// Connection point > Define (P3D-035) on placement `item`.
+    /// Connection point > Define (P3D-035): point `designation` of placement `item` at `at`,
+    /// wires leaving it along `direction` (layout space coordinates). An empty designation
+    /// takes the next one.
     pub fn define_connection_point(
         &mut self,
         item: ObjectId,
         designation: &str,
         at: Vec3,
+        direction: Vec3,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let o = doc
-            .get(item)
-            .filter(|o| p3::is_item(o))
-            .ok_or("Select a 3D placement")?;
-        let changes = r3::define_point(doc, o, designation, at, &self.completion());
-        self.commit_routing("Define connection point", changes)
+        let o = placement(doc, item)?;
+        let c = self.completion();
+        let designation = match designation.trim() {
+            "" => pp::next_designation(doc, o, &c),
+            d => d.to_string(),
+        };
+        let local = p3::world(doc, o).inverse();
+        let (at, direction) = (local.apply(at), local.apply_direction(direction));
+        let outside = self.item_bounds(doc, o).is_some_and(|(lo, hi)| {
+            [(at.x, lo.x, hi.x), (at.y, lo.y, hi.y), (at.z, lo.z, hi.z)]
+                .iter()
+                .any(|(v, lo, hi)| *v < lo - 1e-6 || *v > hi + 1e-6)
+        });
+        let changes = pp::define_point(doc, o, &designation, at, direction, &c);
+        self.commit_routing("Define connection point", changes)?;
+        self.status = format!(
+            "{} {designation}",
+            self.i18n.tr("Connection point defined:")
+        );
+        if outside {
+            self.status = format!(
+                "{}. {}",
+                self.status,
+                self.i18n.tr("It lies outside the item")
+            );
+        }
+        Ok(())
+    }
+
+    /// Connection point > Change direction (P3D-035): wires leave point `point` of placement
+    /// `item`, or all of its points, along `direction` (layout space coordinates).
+    pub fn change_point_direction(
+        &mut self,
+        item: ObjectId,
+        point: Option<ObjectId>,
+        direction: Vec3,
+    ) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let o = placement(doc, item)?;
+        let c = self.completion();
+        if r3::point_objects(doc, o, &c).is_empty() {
+            return Err("The item has no connection points".into());
+        }
+        let direction = p3::world(doc, o).inverse().apply_direction(direction);
+        let changes = pp::set_direction(doc, o, point, direction, &c);
+        self.commit_routing("Change direction", changes)
     }
 
     /// Change routing direction (P3D-035) of placements `items`.
@@ -193,12 +306,21 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     for (id, label, help, run) in [
         (
             "view.connection_points_3d",
-            "Connection point designations and directions",
-            "Show the connection points of 3D placements as red cuboids with their directions",
+            "Connection point designations",
+            "Show the connection points of 3D placements as red cuboids with their designations, the placements see-through",
             (|s: &mut AppState| {
                 s.view3d.show_points = !s.view3d.show_points;
                 Ok(())
             }) as fn(&mut AppState) -> Result<(), String>,
+        ),
+        (
+            "view.connection_directions_3d",
+            "Connection point directions",
+            "Show the direction wires leave each connection point in as a red arrow",
+            |s: &mut AppState| {
+                s.view3d.show_directions = !s.view3d.show_directions;
+                Ok(())
+            },
         ),
         (
             "view.routing_network_3d",
@@ -221,7 +343,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "routing3d.generate",
             "Generate routing path network",
-            "Join the wire ducts and routing paths of the open layout space into the routing path network",
+            "Join the wire ducts and routing paths of the chosen layout spaces, else of the open one, into their routing path networks",
             AppState::generate_network,
         ),
         (
@@ -237,7 +359,43 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         );
         r.enabled_when(id, in_space);
     }
+    r.enabled_when("routing3d.generate", |s| {
+        s.can_edit() && !s.network_spaces().is_empty()
+    });
+    r.enabled_when("routing3d.delete_automatic", move |s| {
+        in_space(s) && s.can_edit()
+    });
+    for ((id, label), d) in ROUTING_DIRECTIONS.into_iter().zip(RoutingDirection::ALL) {
+        r.register(
+            ActionDef::new(
+                id,
+                label,
+                "Set where the wires of the selected 3D placements look for the routing path network",
+            )
+            .channels(crate::actions::NOT_ON_RIBBON),
+            move |s: &mut AppState, _| {
+                let items = s.selected_items_3d();
+                s.change_routing_direction(&items, d)
+                    .map_err(crate::actions::fail)
+            },
+        );
+        r.enabled_when(id, move |s| {
+            in_space(s) && s.can_edit() && !s.selection3d.is_empty()
+        });
+    }
 }
+
+/// The actions changing the routing direction (P3D-035), by [`RoutingDirection::ALL`].
+pub const ROUTING_DIRECTIONS: [(&str, &str); 5] = [
+    (
+        "routing3d.direction_automatic",
+        "Routing direction: automatic",
+    ),
+    ("routing3d.direction_up", "Routing direction: up"),
+    ("routing3d.direction_down", "Routing direction: down"),
+    ("routing3d.direction_left", "Routing direction: left"),
+    ("routing3d.direction_right", "Routing direction: right"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -252,9 +410,9 @@ mod tests {
         s.create_project(tmp.path(), "P").unwrap();
         let space = s.new_layout_space().unwrap();
         let panel = s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
-        s.define_connection_point(panel, "1", v3(10.0, 10.0, 3.0))
+        s.define_connection_point(panel, "1", v3(10.0, 10.0, 3.0), v3(0.0, 0.0, 1.0))
             .unwrap();
-        s.define_connection_point(panel, "2", v3(20.0, 10.0, 3.0))
+        s.define_connection_point(panel, "", v3(20.0, 10.0, 3.0), v3(0.0, 0.0, 1.0))
             .unwrap();
         s.change_routing_direction(&[panel], RoutingDirection::Down)
             .unwrap();
@@ -266,14 +424,19 @@ mod tests {
             .iter()
             .filter(|m| m.color == POINT_COLOR)
             .count();
-        assert_eq!(red, 4, "two cuboids, two arrows");
-        assert!(!s.view3d.network_outdated, "nothing to route on yet");
-        assert_eq!(s.routing_markers(), "");
+        assert_eq!(red, 2, "two cuboids");
+        let designations: Vec<&str> = s
+            .view3d
+            .points
+            .iter()
+            .map(|(_, p)| p.designation.as_str())
+            .collect();
+        assert_eq!(designations, ["1", "2"]);
+        assert_eq!(s.routing_markers(), "", "nothing to route on yet");
         let a = s
             .add_routing_path(v3(0.0, 0.0, 50.0), v3(200.0, 0.0, 50.0))
             .unwrap();
         s.sync_view3d();
-        assert!(s.view3d.network_outdated);
         // UI-012: in the main window too, "*" only with the layout space open.
         assert_eq!(s.routing_markers(), "~*");
         s.view3d.layout_space = None;
@@ -282,7 +445,7 @@ mod tests {
         s.generate_network().unwrap();
         s.view3d.show_network = true;
         s.sync_view3d();
-        assert!(!s.view3d.network_outdated);
+        assert_eq!(s.routing_markers(), "");
         let blue = s
             .view3d
             .scene

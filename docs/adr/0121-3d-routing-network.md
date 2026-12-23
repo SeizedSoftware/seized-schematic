@@ -1,6 +1,6 @@
 # ADR-0121: The 3D routing network
 
-**Status:** accepted (2026-11-20); how connection points enter the network superseded by ADR-0238 · **Spec:** P3D-035, RTE-012, RTE-013, RTE-019, UI-012~, PART-028~ (T8.7); RTE-001…028
+**Status:** accepted (2026-11-20); how connection points enter the network superseded by ADR-0238; defining, showing and storing them and the network's marker extended by ADR-0239 · **Spec:** P3D-035, RTE-012, RTE-013, RTE-019, UI-012~, PART-028~ (T8.7); RTE-001…028
 (T8.8, T8.9) · **Builds on:** ADR-0110 (topology routing), ADR-0119 (3D scene model), ADR-0128 (device logic)
 
 ## Context

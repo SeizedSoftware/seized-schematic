@@ -721,6 +721,15 @@ impl SeizedSchematicApp {
         if self.state.dialog.is_none() && std::mem::take(&mut self.state.paths_prompt) {
             self.state.dialog = Some(Dialog::UpdatePaths);
         }
+        // The dialog a closed one was opened from comes back.
+        if self.state.dialog.is_none()
+            && let Some(mut waiting) = self.state.waiting_dialog.take()
+        {
+            if let Dialog::GeneratePlc(d) = waiting.as_mut() {
+                self.state.resume_plc_generation(d);
+            }
+            self.state.dialog = Some(*waiting);
+        }
         // PRJ-054, PRJ-055: what a properties dialog edits is locked while it is open. Held
         // by another user it shows for viewing, until a refresh finds it free again.
         self.state.lock_dialog_shown();
@@ -2751,6 +2760,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::keys_ui::show(&mut self.state, &ctx);
         self.customize_window(&ctx);
         self.system_messages(&ctx);
+        crate::routing3d_ui::report_window(&mut self.state, &ctx);
         crate::workspace_ui::show(&mut self.state, &ctx, &mut self.workspace_name);
         crate::identifier_ui::show(&mut self.state, &ctx);
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
@@ -2922,8 +2932,10 @@ mod ui_tests {
     mod manual;
     mod panel_layout;
     mod pilot_cabinet;
+    mod plc;
     mod projects;
     mod property_model;
+    mod routing3d;
     mod sequence;
     mod standard_change;
     mod translation;
