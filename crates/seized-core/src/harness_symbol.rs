@@ -34,7 +34,7 @@ pub struct LineStyle {
 impl LineStyle {
     /// How hidden edges are drawn at first: grey, dotted and thin.
     pub const HIDDEN: LineStyle = LineStyle {
-        color: 8,
+        color: 242,
         line_type: 2,
         width: 0.18,
     };
@@ -123,6 +123,7 @@ pub fn project(doc: &Document, part: ObjectId, d: &Derivation) -> Vec<(Shape, Op
         .map(|(_, m)| Model {
             edges: seized_geom::design::edges(&m)
                 .into_iter()
+                .chain(seized_geom::design::silhouette(&m, d.basis.toward))
                 .map(|(a, b)| vec![a, b])
                 .collect(),
             positions: m.positions,
@@ -438,11 +439,7 @@ mod tests {
             ..Derivation::default()
         };
         let with_hidden = Derivation {
-            hidden: Some(LineStyle {
-                color: 8,
-                line_type: 2,
-                width: 0.18,
-            }),
+            hidden: Some(LineStyle::HIDDEN),
             ..visible_only.clone()
         };
         let a = project(&s.doc, part, &visible_only);

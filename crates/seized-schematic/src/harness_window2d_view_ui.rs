@@ -824,15 +824,13 @@ impl AppState {
 
     /// Takes the running command's last point back.
     fn step_back_window2d(&mut self) {
-        match self.harness_w2d.as_mut().map(|w| &mut w.command) {
-            Some(
-                Command::Pick(_, points)
-                | Command::Measure { points, .. }
-                | Command::Editor(Tool::Polyline { points, .. }),
-            ) => {
-                points.pop();
-            }
-            _ => {}
+        if let Some(
+            Command::Pick(_, points)
+            | Command::Measure { points, .. }
+            | Command::Editor(Tool::Polyline { points, .. }),
+        ) = self.harness_w2d.as_mut().map(|w| &mut w.command)
+        {
+            points.pop();
         }
     }
 

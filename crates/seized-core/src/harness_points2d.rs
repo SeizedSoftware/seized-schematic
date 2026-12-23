@@ -155,13 +155,13 @@ fn wanted(doc: &Document, part: &Object) -> Vec<Wanted> {
             let at = w3::pin_position(p);
             let of_settings = square || t.is_special_component();
             let own = length(p.get(pn::RADIUS_KEY));
-            let size = Some(PIN_SIZE_SETTING)
-                .filter(|_| of_settings)
+            let size = of_settings
+                .then_some(PIN_SIZE_SETTING)
                 .and_then(|k| length(setting(k)))
                 .or(own)
                 .unwrap_or(PIN_SIZE);
-            let color = Some(PIN_COLOR_SETTING)
-                .filter(|_| of_settings)
+            let color = of_settings
+                .then_some(PIN_COLOR_SETTING)
                 .and_then(|k| setting(k)?.as_text())
                 .filter(|c| !c.is_empty())
                 .unwrap_or(p.text(pn::COLOR_KEY));
