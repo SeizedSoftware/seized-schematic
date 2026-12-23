@@ -1610,7 +1610,12 @@ fn preview(state: &mut AppState, ui: &mut egui::Ui) {
     // UI-040: the parts selected in the parts editor show their images and macros.
     if !state.part_preview.is_empty() {
         let ids = state.part_preview.clone();
-        crate::parts_editor::part_tiles(state, ui, &i, &ids);
+        // While parts management is open its selection is what is shown.
+        if state.parts_editor.is_some() {
+            state.in_parts_management(|s| crate::parts_editor::part_tiles(s, ui, &i, &ids));
+        } else {
+            crate::parts_editor::part_tiles(state, ui, &i, &ids);
+        }
         return;
     }
     // FUN-018: objects selected in a navigator show their pages, with where they are

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::value::Value;
+use crate::value::{Lang, MlText, Value};
 
 /// The columns the connection point table of 3D placements shows as delivered (P3D-035).
 pub const CONNECTION_POINT_COLUMNS: &str = "cpp_point.connection_point_designation,\
@@ -57,6 +57,9 @@ pub enum SettingType {
     },
     Dec,
     Text,
+    /// A text of several lines in several languages, stored as [`translations_text`] writes
+    /// it (RPT-021).
+    Translated,
     /// One of a fixed set of keys.
     Choice(&'static [&'static str]),
     /// A file or directory path; may contain path variables.
@@ -77,6 +80,21 @@ pub enum SettingType {
     InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
     Form(&'static str),
+}
+
+/// The texts of a [`SettingType::Translated`] setting. A plain text stands for `source`, the
+/// language it was typed in, and so for every language without its own.
+pub fn translations(stored: &str, source: &Lang) -> MlText {
+    serde_json::from_str(stored).unwrap_or_else(|_| MlText::single(source.clone(), stored))
+}
+
+/// What a [`SettingType::Translated`] setting stores for `texts`; empty without any.
+pub fn translations_text(texts: &MlText) -> String {
+    if texts.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(texts).expect("texts serialize")
+    }
 }
 
 /// Declaration of one setting.
@@ -245,6 +263,7 @@ impl SettingDef {
             (SettingType::Dec, Value::Dec(_)) => Ok(()),
             (
                 SettingType::Text
+                | SettingType::Translated
                 | SettingType::Path
                 | SettingType::Font
                 | SettingType::DefinitionPointSymbol
@@ -5643,6 +5662,60 @@ impl SettingsRegistry {
                 "The user of a server login (ADR-0105)",
             ),
             def(
+                "user.parts.selection.source",
+                Layer::User,
+                "Parts",
+                Choice(&["same", "file", "server"]),
+                t("same"),
+                "Part selection: data source",
+                "Part selection finds its parts in the database of parts management, in a file or on an SQL Server of its own (PART-003, ADR-0271)",
+            ),
+            def(
+                "user.parts.selection.database",
+                Layer::User,
+                "Parts",
+                Path,
+                t(""),
+                "Part selection: parts database",
+                "The parts database file of part selection (PART-003)",
+            ),
+            def(
+                "user.parts.selection.sql_server",
+                Layer::User,
+                "Parts",
+                Text,
+                t(""),
+                "Part selection: SQL Server",
+                "The server of part selection's database (PART-003)",
+            ),
+            def(
+                "user.parts.selection.sql_catalog",
+                Layer::User,
+                "Parts",
+                Text,
+                t(""),
+                "Part selection: SQL Server database",
+                "The database (catalog) part selection finds its parts in (PART-003)",
+            ),
+            def(
+                "user.parts.selection.sql_login",
+                Layer::User,
+                "Parts",
+                Choice(&["integrated", "server"]),
+                t("integrated"),
+                "Part selection: SQL Server login",
+                "The operating system's login (Windows) or a server login; the password is never stored (PART-003)",
+            ),
+            def(
+                "user.parts.selection.sql_user",
+                Layer::User,
+                "Parts",
+                Text,
+                t(""),
+                "Part selection: SQL Server user",
+                "The user of a server login (PART-003)",
+            ),
+            def(
                 "user.parts.tree_configuration",
                 Layer::User,
                 "Parts",
@@ -6230,7 +6303,7 @@ impl SettingsRegistry {
                 crate::report::VARIABLE_VALUES_SETTING,
                 Layer::Project,
                 "Reports/Display and output",
-                Text,
+                Translated,
                 t("Variable"),
                 "Replace variable values with",
                 "What a summarized parts list whose form replaces variable values shows for a property bound to a placeholder object with several value sets (RPT-021)",
@@ -8586,6 +8659,21 @@ mod tests {
 
     fn settings() -> Settings {
         Settings::new(SettingsRegistry::standard())
+    }
+
+    #[test]
+    fn a_translated_setting_keeps_its_lines_and_languages() {
+        // RPT-021: the replacement text is a translatable text of several lines. One typed
+        // before it was translatable counts for every language.
+        let (en, de) = (Lang::new("en"), Lang::new("de"));
+        let old = translations("Variable", &en);
+        assert_eq!(old.get(&de, &en), Some("Variable"));
+        let mut texts = old;
+        texts.set(de.clone(), "Je nach\nVariante");
+        let back = translations(&translations_text(&texts), &en);
+        assert_eq!(back.get(&de, &en), Some("Je nach\nVariante"));
+        assert_eq!(back.get(&en, &en), Some("Variable"));
+        assert_eq!(translations_text(&MlText::default()), "");
     }
 
     #[test]

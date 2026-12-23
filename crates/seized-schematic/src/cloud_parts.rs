@@ -94,7 +94,7 @@ impl AppState {
     /// Closes the parts database and its editor before its file is replaced.
     fn close_parts(&mut self) {
         self.parts_editor = None;
-        self.parts = None;
+        self.close_managed_parts();
     }
 
     /// Downloads cloud database `id`'s current revision over the local copy.

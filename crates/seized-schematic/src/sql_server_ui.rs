@@ -19,6 +19,8 @@ pub struct SqlServerDialog {
     pub name: String,
     /// The server's databases, once asked for (PART-003).
     pub databases: Vec<String>,
+    /// Whether it is about part selection's own database (PART-003).
+    pub selection: bool,
     /// What the last command reported.
     pub message: Option<Result<String, String>>,
 }
@@ -76,7 +78,17 @@ impl AppState {
             server: self.sql_server(),
             name: "Parts".into(),
             databases: Vec::new(),
+            selection: false,
             message: None,
+        }
+    }
+
+    /// The same for part selection's own database (PART-003).
+    pub fn selection_server_dialog(&self) -> SqlServerDialog {
+        SqlServerDialog {
+            server: self.selection_server(),
+            selection: true,
+            ..self.sql_server_dialog()
         }
     }
 
@@ -88,7 +100,7 @@ impl AppState {
         self.store_server("user.parts", server)?;
         self.sql_password = server.password.clone();
         self.sql_connection_string = server.connection_string.clone();
-        self.parts = None;
+        self.close_managed_parts();
         Ok(())
     }
 
@@ -96,7 +108,7 @@ impl AppState {
     pub fn use_parts_file(&mut self, path: &str) -> Result<(), String> {
         self.set_setting(SOURCE_SETTING, Value::Text(SOURCE_FILE.into()))?;
         self.set_setting(DATABASE_SETTING, Value::Text(path.to_string()))?;
-        self.parts = None;
+        self.close_managed_parts();
         Ok(())
     }
 
@@ -313,12 +325,24 @@ pub fn dialog_ui(
     ui.separator();
     ui.horizontal(|ui| {
         let mut close = false;
-        if ui
-            .button(i.tr("Use as parts database"))
-            .on_hover_text(i.tr("The parts come from this database from now on"))
-            .clicked()
-        {
-            match state.use_sql_server_parts(&d.server) {
+        let (label, hint) = if d.selection {
+            (
+                "Use for part selection",
+                "Parts are selected from this database; parts management keeps its own",
+            )
+        } else {
+            (
+                "Use as parts database",
+                "The parts come from this database from now on",
+            )
+        };
+        if ui.button(i.tr(label)).on_hover_text(i.tr(hint)).clicked() {
+            let used = if d.selection {
+                state.select_from_server(&d.server)
+            } else {
+                state.use_sql_server_parts(&d.server)
+            };
+            match used {
                 Ok(()) => close = true,
                 Err(e) => d.message = Some(Err(e)),
             }

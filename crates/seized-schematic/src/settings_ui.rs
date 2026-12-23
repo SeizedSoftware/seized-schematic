@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use eframe::egui;
-use seized_core::settings::{Layer, SettingDef, SettingType};
-use seized_core::value::Value;
+use seized_core::settings::{Layer, SettingDef, SettingType, translations, translations_text};
+use seized_core::value::{Lang, Value};
 use seized_store::settings_store;
 
 use crate::state::AppState;
@@ -541,6 +541,12 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             }
                             r
                         }
+                        SettingType::Translated => {
+                            let stored = current.as_text().unwrap_or_default();
+                            let (r, texts) = translated_ui(state, ui, d.path, stored);
+                            new_value = texts.map(Value::Text);
+                            r
+                        }
                         SettingType::Dec | SettingType::Text | SettingType::Path => {
                             let model_text = match &current {
                                 Value::Dec(x) => x.to_string(),
@@ -606,6 +612,56 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                 ui.end_row();
             }
         });
+}
+
+/// The texts of a translated setting, one field for the source language and each translation
+/// language of the project. Returns what to store once a changed field is left.
+fn translated_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    path: &str,
+    stored: &str,
+) -> (egui::Response, Option<String>) {
+    let source = state.source_lang();
+    let mut texts = translations(stored, &source);
+    let mut langs = vec![source];
+    for l in state.translation_languages() {
+        let l = Lang::new(&l);
+        if !langs.contains(&l) {
+            langs.push(l);
+        }
+    }
+    let mut changed = None;
+    let r = ui.vertical(|ui| {
+        for l in &langs {
+            ui.horizontal(|ui| {
+                let label = ui.label(l.to_string());
+                let key = format!("{path}#{l}");
+                let shown = texts.get_exact(l).unwrap_or_default().to_string();
+                let typed = match &state.settings_ui.editing {
+                    Some((k, t)) if *k == key => Some(t.clone()),
+                    _ => None,
+                };
+                let is_editing = typed.is_some();
+                let mut text = typed.unwrap_or(shown);
+                let r = ui
+                    .add(
+                        egui::TextEdit::multiline(&mut text)
+                            .desired_rows(2)
+                            .desired_width(300.0),
+                    )
+                    .labelled_by(label.id);
+                if r.has_focus() {
+                    state.settings_ui.editing = Some((key, text));
+                } else if is_editing {
+                    state.settings_ui.editing = None;
+                    texts.set(l.clone(), text);
+                    changed = Some(translations_text(&texts));
+                }
+            });
+        }
+    });
+    (r.response, changed.filter(|c| c != stored))
 }
 
 /// Restores the defaults of page `page` (ECA-019: only the displayed category) or, with
@@ -789,6 +845,41 @@ mod tests {
             }),
             dir.to_path_buf(),
         )
+    }
+
+    #[test]
+    fn a_translated_setting_has_a_field_for_each_language() {
+        // RPT-021: the replacement for variable values, in the project's languages.
+        use egui_kittest::kittest::Queryable;
+        use seized_core::report::VARIABLE_VALUES_SETTING;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        s.set_setting(
+            seized_core::translation::LANGUAGES_SETTING,
+            Value::Text("de".into()),
+        )
+        .unwrap();
+        let source = s.source_lang();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(900.0, 900.0))
+            .build_ui_state(
+                |ui, s: &mut AppState| {
+                    settings_grid(s, ui, "Project/Reports/Display and output");
+                },
+                s,
+            );
+        h.run_steps(3);
+        h.get_by_label("de").focus();
+        h.run_steps(2);
+        h.get_by_label("de").type_text("Je nach Variante");
+        h.run_steps(2);
+        h.get_by_label(&source.to_string()).focus();
+        h.run_steps(3);
+        let stored = h.state().settings.text(VARIABLE_VALUES_SETTING).to_string();
+        let texts = translations(&stored, &source);
+        assert_eq!(texts.get_exact(&Lang::new("de")), Some("Je nach Variante"));
+        assert_eq!(texts.get_exact(&source), Some("Variable"));
     }
 
     #[test]

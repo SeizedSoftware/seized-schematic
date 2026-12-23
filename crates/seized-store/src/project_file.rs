@@ -704,6 +704,29 @@ pub(crate) fn hold_closed(path: &Path) -> Result<Option<fs::File>> {
     Ok(guard)
 }
 
+/// Makes room for a new project `name` in `dir`: one that is there is moved to the trash
+/// with `overwrite`, never while anyone has it open, and refused otherwise.
+pub fn make_room(dir: &Path, name: &str, overwrite: bool, env: &dyn Environment) -> Result<()> {
+    let path = dir.join(format!("{name}.{PROJECT_EXT}"));
+    let data = data_dir_of(&path);
+    if !path.exists() && !data.exists() {
+        return Ok(());
+    }
+    if !overwrite {
+        return Err(ProjectError::Exists(path));
+    }
+    if path.exists() {
+        // Checked before anything is touched; released before the folder moves (a folder
+        // with an open file in it cannot move on every platform).
+        drop(hold_closed(&path)?);
+        env.trash(&path)?;
+    }
+    if data.exists() {
+        env.trash(&data)?;
+    }
+    Ok(())
+}
+
 /// Puts a closed project at `<dir>/<new_name>.ssch` with its data folder next to it.
 fn relocate(path: &Path, dir: &Path, new_name: &str) -> Result<PathBuf> {
     validate_name(new_name)?;
