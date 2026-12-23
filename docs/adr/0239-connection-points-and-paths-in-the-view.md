@@ -34,10 +34,9 @@ part's.
   empty field in the table is no value, not 0.
 * **Generate connection point pattern** writes `New_<n>` into the parts database and opens it there. The project is not
   changed: which parts get the pattern is decided in the parts database.
-* **The marker "~" in the main status bar** looks at all layout spaces, not only the open one, and is computed once per
-  revision of the document. *Generate routing path network* takes the layout spaces chosen in the navigator, else the
-  open one, and reports them together. A layout space with several separate networks is named, because wires do not get
-  from one to another.
+* **The marker in the main status bar** replaces the 3D view's: "~" for any layout space of the project, "*" for the open
+  one. *Generate routing path network* takes the layout spaces chosen in the navigator, else the open one, and reports
+  them together. A layout space with several separate networks is named, because wires do not get from one to another.
 * **Column schemes have one implementation** (`column_schemes`) for the plug table and this one.
 
 ## Consequences

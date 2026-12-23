@@ -58,7 +58,7 @@ fn paths_go_on_from_each_other_and_snap_to_the_paths_there() {
     let drawn = paths(&h);
     assert_eq!(drawn.len(), 2, "{}", status(&h));
     assert!(near(drawn[0].1, drawn[1].0), "{drawn:?}");
-    assert!(h.state().state.network_marker());
+    assert_eq!(h.state().state.routing_markers(), "~*");
 
     // Its start is caught by the middle of the first path, its end lies 40 mm above the face.
     command(&mut h, "Routing", "Draw routing path");
@@ -76,7 +76,7 @@ fn paths_go_on_from_each_other_and_snap_to_the_paths_there() {
     command(&mut h, "Routing", "Generate routing path network");
     let report = h.state().state.network_report.as_ref().unwrap();
     assert_eq!((report[0].manual_paths, report[0].networks), (3, 1));
-    assert!(!h.state().state.network_marker());
+    assert_eq!(h.state().state.routing_markers(), "");
     h.get_by_label("Routing path network");
 
     // Its cross-section and length, picked in the view.

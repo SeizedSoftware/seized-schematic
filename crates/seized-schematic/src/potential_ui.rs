@@ -528,7 +528,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
         }
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Potential => potential_tab(ui, i, d, &names),
         Tab::Display => {
             let lang = state.lang.clone();
@@ -548,7 +548,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
             }
         }
         Tab::Graphic => crate::definition_point_ui::graphic_tab(state, ui, i, &mut d.line),
-    }
+    });
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }

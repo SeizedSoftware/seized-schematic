@@ -141,10 +141,6 @@ pub fn report_window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
-/// Whether a network of the project is outdated, for its root object, the document's revision
-/// and the bits of the tolerance.
-pub(crate) type NetworkState = ((ObjectId, u64, u64), bool);
-
 impl AppState {
     /// The project's duct tolerance (RTE-019).
     pub fn routing_tolerance(&self) -> f64 {
@@ -213,24 +209,6 @@ impl AppState {
         self.commit_routing("Generate routing path network", changes)?;
         self.network_report = Some(reports);
         Ok(())
-    }
-
-    /// The main status bar's marker for the routing path network of any layout space
-    /// (UI-012), computed once per document revision and tolerance.
-    pub(crate) fn network_marker(&self) -> bool {
-        let Some(p) = self.project.as_ref() else {
-            return false;
-        };
-        let tolerance = self.routing_tolerance();
-        let key = (p.root, p.session.doc.revision(), tolerance.to_bits());
-        if let Some((k, outdated)) = self.network_cache.get()
-            && k == key
-        {
-            return outdated;
-        }
-        let outdated = !r3::outdated_spaces(&p.session.doc, tolerance).is_empty();
-        self.network_cache.set(Some((key, outdated)));
-        outdated
     }
 
     /// Delete automatic routing paths (RTE-019) of the open layout space.
@@ -454,16 +432,20 @@ mod tests {
             .map(|(_, p)| p.designation.as_str())
             .collect();
         assert_eq!(designations, ["1", "2"]);
-        assert!(!s.network_marker(), "nothing to route on yet");
+        assert_eq!(s.routing_markers(), "", "nothing to route on yet");
         let a = s
             .add_routing_path(v3(0.0, 0.0, 50.0), v3(200.0, 0.0, 50.0))
             .unwrap();
         s.sync_view3d();
-        assert!(s.network_marker());
+        // UI-012: in the main window too, "*" only with the layout space open.
+        assert_eq!(s.routing_markers(), "~*");
+        s.view3d.layout_space = None;
+        assert_eq!(s.routing_markers(), "~");
+        s.view3d.layout_space = Some(space);
         s.generate_network().unwrap();
         s.view3d.show_network = true;
         s.sync_view3d();
-        assert!(!s.network_marker());
+        assert_eq!(s.routing_markers(), "");
         let blue = s
             .view3d
             .scene

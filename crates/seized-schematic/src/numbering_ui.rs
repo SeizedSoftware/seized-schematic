@@ -1096,6 +1096,8 @@ impl AppState {
                     })
             })
             .filter(|x| doc.get(x.main).is_some_and(|o| self.function_visible(o)))
+            // PRJ-076: the user's working section, as wide as the project is asked for.
+            .filter(|x| self.in_section(x.main))
             // NUM-039: what PLC-data numbering numbered stays, unless asked otherwise.
             .filter(|x| {
                 !d.skip_plc

@@ -33,6 +33,8 @@ impl AppState {
             .filter(|o| o.class == layout_space::CLASS)
             .ok_or("the layout space no longer exists")?;
         self.view3d.open(id);
+        // PRJ-054: one user at a time changes a layout space.
+        self.lock_opened_page(id, "layout space");
         if !crate::dock::contains(&self.dock, crate::dock::Tab::View3d) {
             crate::dock::toggle_panel(&mut self.dock, &mut self.flyouts, crate::dock::Tab::View3d);
         }

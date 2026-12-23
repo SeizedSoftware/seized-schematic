@@ -635,15 +635,6 @@ pub fn outdated(doc: &Document, space: ObjectId, tolerance: f64) -> bool {
     }
 }
 
-/// The layout spaces of project `doc` whose network is outdated (UI-012).
-pub fn outdated_spaces(doc: &Document, tolerance: f64) -> Vec<ObjectId> {
-    layout_space::layout_spaces(doc)
-        .into_iter()
-        .map(|o| o.id)
-        .filter(|id| outdated(doc, *id, tolerance))
-        .collect()
-}
-
 /// What a layout space's network was generated from (RTE-019).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -858,7 +849,7 @@ mod tests {
             networks: 2,
         };
         assert_eq!(report(&s.doc, space, DEFAULT_TOLERANCE), expected);
-        assert!(outdated_spaces(&s.doc, DEFAULT_TOLERANCE).is_empty());
+        assert!(!outdated(&s.doc, space, DEFAULT_TOLERANCE));
         assert_eq!(automatic_length(s.doc.get(pid).unwrap()), 300.0);
         let net = network(&s.doc, space, DEFAULT_TOLERANCE);
         assert!(net.connects(pid, d[0]));

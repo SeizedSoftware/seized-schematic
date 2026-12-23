@@ -23,9 +23,47 @@ pub struct SettingsUi {
     pub io_extend: bool,
     /// Import makes a backup of the values it replaces first (HLIB-065).
     pub io_backup: bool,
+    /// The chosen areas of [`settings_store::OTHER_AREAS`] (UI-044).
+    pub io_other: BTreeSet<&'static str>,
+    /// An export would replace this file; the next press of the button does it.
+    pub io_replace: Option<PathBuf>,
+    /// The page open before the search began: clearing the search returns to it (UI-042).
+    pub before_search: Option<String>,
     pub message: Option<String>,
     /// The name of the next MCP client token (MCP-001).
     pub mcp_client_name: String,
+}
+
+/// Texts of the dialogs a settings page opens (UI-042): a search for them finds the page.
+const FOLLOW_UP: &[(&str, &[&str])] = &[
+    (
+        "User/Interfaces",
+        &[
+            "Labeling schemes…",
+            "File type",
+            "Character set",
+            "Allow umlauts",
+            "Decimal places",
+        ],
+    ),
+    ("User/Paths", &["Directories"]),
+    ("User/AI agents (MCP)", &["New client", "Create token"]),
+    ("Master data", &["Symbol libraries…", "Add symbol library…"]),
+];
+
+/// Whether the shown texts of setting `d` or its page contain `q` (UI-042: in any case,
+/// inside words, in the dialog language only).
+fn is_hit(i: &crate::i18n::I18n, d: &SettingDef, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    let has = |text: &str| i.tr(text).to_lowercase().contains(&q);
+    let page = d.page_path();
+    q.is_empty()
+        || has(d.label)
+        || has(d.description)
+        || page.split('/').any(has)
+        || FOLLOW_UP
+            .iter()
+            .any(|(p, texts)| page.ends_with(p) && texts.iter().any(|t| has(t)))
 }
 
 /// Pages visible for the current state and search, as sorted page paths.
@@ -39,14 +77,7 @@ pub fn visible_pages(state: &AppState) -> Vec<String> {
         .filter(|d| d.layer != Layer::Project || state.has_project())
         // UI-045: pages the user has no right to are not listed.
         .filter(|d| state.may(&seized_core::rights::settings_page(&d.page_path())))
-        .filter(|d| {
-            d.matches(q)
-                || state
-                    .i18n
-                    .tr(d.label)
-                    .to_lowercase()
-                    .contains(&q.to_lowercase())
-        })
+        .filter(|d| is_hit(&state.i18n, d, q))
         .map(SettingDef::page_path)
         .collect();
     pages.into_iter().collect()
@@ -83,6 +114,15 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         return;
     }
     let i = state.i18n.clone();
+    let searching = !state.settings_ui.search.trim().is_empty();
+    match (&state.settings_ui.before_search, searching) {
+        (None, true) => state.settings_ui.before_search = Some(state.settings_ui.page.clone()),
+        (Some(page), false) => {
+            state.settings_ui.page = page.clone();
+            state.settings_ui.before_search = None;
+        }
+        _ => {}
+    }
     let pages = visible_pages(state);
     if !pages.contains(&state.settings_ui.page) {
         state.settings_ui.page = pages.first().cloned().unwrap_or_default();
@@ -109,6 +149,7 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                         .id_salt("settings_tree")
                         .show(ui, |ui| {
                             let mut reset_page = None;
+                            let mut exchange = None;
                             for page in tree_nodes(&pages) {
                                 let depth = page.matches('/').count();
                                 let name = page.rsplit('/').next().unwrap_or(&page);
@@ -130,7 +171,16 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                                         .cloned()
                                         .unwrap_or(page.clone());
                                 }
+                                // UI-044: a node goes with the pages below it.
                                 resp.context_menu(|ui| {
+                                    if ui.button(i.tr("Export…")).clicked() {
+                                        exchange = Some((page.clone(), true));
+                                        ui.close();
+                                    }
+                                    if ui.button(i.tr("Import…")).clicked() {
+                                        exchange = Some((page.clone(), false));
+                                        ui.close();
+                                    }
                                     if ui.button(i.tr("Go to default")).clicked() {
                                         reset_page = Some(page.clone());
                                         ui.close();
@@ -142,6 +192,11 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                             }
                             if let Some(p) = reset_page {
                                 reset_page_defaults(state, &p, true);
+                            }
+                            match exchange {
+                                Some((node, true)) => export_node(state, &node),
+                                Some((node, false)) => import_node(state, &node),
+                                None => {}
                             }
                         });
                 });
@@ -520,9 +575,7 @@ fn reset_page_defaults(state: &mut AppState, page: &str, below: bool) {
         .settings
         .registry
         .iter()
-        .filter(|d| {
-            d.page_path() == page || (below && d.page_path().starts_with(&format!("{page}/")))
-        })
+        .filter(|d| d.page_path() == page || (below && settings_store::is_below(d, page)))
         .map(|d| d.path)
         .collect();
     for p in paths {
@@ -547,51 +600,127 @@ fn io_row(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         );
     });
     ui.horizontal(|ui| {
+        ui.menu_button(i.tr("Other settings areas"), |ui| {
+            for (area, _) in settings_store::OTHER_AREAS {
+                let mut on = state.settings_ui.io_other.contains(area);
+                if ui.checkbox(&mut on, i.tr(area)).changed() {
+                    if on {
+                        state.settings_ui.io_other.insert(area);
+                    } else {
+                        state.settings_ui.io_other.remove(area);
+                    }
+                }
+            }
+        });
         let path = PathBuf::from(&state.settings_ui.io_path);
         let has_path = !state.settings_ui.io_path.trim().is_empty();
         if ui
             .add_enabled(has_path, egui::Button::new(i.tr("Export page")))
             .clicked()
         {
-            let paths: Vec<&str> = defs_on_page(state, page).iter().map(|d| d.path).collect();
-            let values = settings_store::export_values(&state.settings, &paths);
-            state.settings_ui.message = Some(
-                match settings_store::write_export(&path, &values, state.settings_ui.io_extend) {
-                    Ok(()) => format!("{}: {}", i.tr("Exported"), path.display()),
-                    Err(e) => e.to_string(),
-                },
-            );
+            let paths = node_paths(state, page);
+            export_to(state, &path, &paths, false);
         }
         // HLIB-065: every setting at once but the language.
         if ui
             .add_enabled(has_path, egui::Button::new(i.tr("Export all")))
             .clicked()
         {
-            let paths = settings_store::exportable(&state.settings, state.has_project());
-            let values = settings_store::export_values(&state.settings, &paths);
-            state.settings_ui.message = Some(
-                match settings_store::write_export(&path, &values, state.settings_ui.io_extend) {
-                    Ok(()) => format!("{}: {}", i.tr("Exported"), path.display()),
-                    Err(e) => e.to_string(),
-                },
-            );
+            let mut paths = settings_store::exportable(&state.settings, state.has_project());
+            // No page is below no node: the chosen other areas alone.
+            paths.extend(node_paths(state, ""));
+            export_to(state, &path, &paths, false);
         }
         if ui
             .add_enabled(has_path, egui::Button::new(i.tr("Import")))
             .clicked()
         {
-            let backup = state
-                .settings_ui
-                .io_backup
-                .then(|| backup_path(&path, crate::harness_project_ui::now()));
-            state.settings_ui.message =
-                Some(match state.import_settings(&path, backup.as_deref()) {
-                    Ok(msg) => msg,
-                    Err(e) => e,
-                });
-            state.settings_ui.editing = None;
+            import_from(state, &path, None);
         }
     });
+}
+
+/// The settings page `node` with those below it and the chosen other areas hold (UI-044).
+fn node_paths(state: &AppState, node: &str) -> Vec<&'static str> {
+    let other: Vec<&str> = state.settings_ui.io_other.iter().copied().collect();
+    settings_store::exportable_below(&state.settings, node, &other)
+}
+
+/// Writes settings `paths` to `path`. An existing file that is not extended is replaced
+/// only when `replace` is on or the export is asked for again.
+fn export_to(state: &mut AppState, path: &std::path::Path, paths: &[&str], replace: bool) {
+    let i = state.i18n.clone();
+    let extend = state.settings_ui.io_extend;
+    let asked = state.settings_ui.io_replace.take().as_deref() == Some(path);
+    if path.exists() && !extend && !replace && !asked {
+        state.settings_ui.io_replace = Some(path.to_path_buf());
+        state.settings_ui.message = Some(format!(
+            "{} {}",
+            path.display(),
+            i.tr("exists already. Export again to replace it, or extend it.")
+        ));
+        return;
+    }
+    let values = settings_store::export_values(&state.settings, paths);
+    state.settings_ui.message = Some(match settings_store::write_export(path, &values, extend) {
+        Ok(()) => format!("{}: {}", i.tr("Exported"), path.display()),
+        Err(e) => e.to_string(),
+    });
+}
+
+/// Imports the settings of `path`, or only those `only` names.
+fn import_from(state: &mut AppState, path: &std::path::Path, only: Option<&[&str]>) {
+    let backup = state
+        .settings_ui
+        .io_backup
+        .then(|| backup_path(path, crate::harness_project_ui::now()));
+    state.settings_ui.message = Some(match state.import_settings(path, only, backup.as_deref()) {
+        Ok(msg) => msg,
+        Err(e) => e,
+    });
+    state.settings_ui.editing = None;
+}
+
+/// The file name offered for an export of `node` (UI-044): its categories.
+fn export_name(node: &str) -> String {
+    let name: String = node
+        .chars()
+        .map(|c| match c {
+            '/' => ' ',
+            c if c.is_alphanumeric() || " ,.-()".contains(c) => c,
+            _ => '_',
+        })
+        .collect();
+    format!("{name}.toml")
+}
+
+/// Export… in the tree (UI-044): `node` with everything below it into a chosen file.
+fn export_node(state: &mut AppState, node: &str) {
+    let name = export_name(node);
+    let Some(path) = state.picker.save_file(
+        &state.projects_dir,
+        &name,
+        crate::picker::FileKind::SettingsPages,
+    ) else {
+        return;
+    };
+    let paths = node_paths(state, node);
+    // The file dialog has asked whether to replace the file.
+    export_to(state, &path, &paths, true);
+    state.settings_ui.io_path = path.display().to_string();
+}
+
+/// Import… in the tree (UI-044): what a chosen file holds of `node` and below it.
+fn import_node(state: &mut AppState, node: &str) {
+    let Some(path) = state
+        .picker
+        .open_file(&state.projects_dir, crate::picker::FileKind::SettingsPages)
+    else {
+        return;
+    };
+    let paths = node_paths(state, node);
+    import_from(state, &path, Some(&paths));
+    state.settings_ui.io_path = path.display().to_string();
 }
 
 /// Where an import of `file` backs up the values it replaces (HLIB-065): beside it, stamped
@@ -703,6 +832,57 @@ mod tests {
         // A group's context menu resets what is below it.
         reset_page_defaults(&mut s, "User/Configurator", true);
         assert!(s.settings.bool(cp::EXIT_CONFIRMATION_SETTING));
+    }
+
+    #[test]
+    fn search_reads_the_shown_language_and_the_dialogs_a_page_opens() {
+        // UI-042: a text of a follow-up dialog lists its parent page.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        s.settings_ui.search = "symbol libraries…".into();
+        assert!(!visible_pages(&s).iter().any(|p| p.starts_with("User/")));
+        s.create_project(tmp.path(), "P").unwrap();
+        assert!(visible_pages(&s).iter().any(|p| p.ends_with("Master data")));
+        s.set_setting("user.gui.language", Value::Text("de".into()))
+            .unwrap();
+        s.settings_ui.search = "gewicht".into();
+        assert!(visible_pages(&s).contains(&"User/Display/Units".to_string()));
+    }
+
+    #[test]
+    fn a_cleared_search_returns_to_the_page_open_before() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        s.settings_ui.open = true;
+        s.settings_ui.page = "User/Interfaces".into();
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1000.0, 800.0))
+            .build_ui_state(|ui, s: &mut AppState| show(s, ui.ctx()), s);
+        h.run();
+        h.state_mut().settings_ui.search = "weight".into();
+        h.run();
+        assert_eq!(h.state().settings_ui.page, "User/Display/Units");
+        h.state_mut().settings_ui.search.clear();
+        h.run();
+        assert_eq!(h.state().settings_ui.page, "User/Interfaces");
+    }
+
+    #[test]
+    fn an_export_asks_before_it_replaces_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = state(tmp.path());
+        let file = tmp.path().join(export_name("User/Display/Date, time"));
+        assert!(file.ends_with("User Display Date, time.toml"));
+        std::fs::write(&file, "").unwrap();
+        let paths = node_paths(&s, "User/Display");
+        export_to(&mut s, &file, &paths, false);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        export_to(&mut s, &file, &paths, false);
+        assert!(
+            std::fs::read_to_string(&file)
+                .unwrap()
+                .contains("length_unit")
+        );
     }
 
     #[test]

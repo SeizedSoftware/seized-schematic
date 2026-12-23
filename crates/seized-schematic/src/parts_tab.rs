@@ -460,6 +460,7 @@ fn parts_data(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, row: &Row) {
     let reg = seized_core::props::PropertyRegistry::shared();
     egui::ScrollArea::vertical()
         .id_salt("parts_tab_data")
+        .vscroll(crate::multi_user_ui::scrolls(ui))
         .max_height(200.0)
         .show(ui, |ui| {
             egui::Grid::new("parts_tab_data_grid")
@@ -504,6 +505,7 @@ fn reference_data(
     let highlight = egui::Color32::from_rgb(255, 230, 120);
     egui::ScrollArea::vertical()
         .id_salt("parts_tab_reference")
+        .vscroll(crate::multi_user_ui::scrolls(ui))
         .max_height(200.0)
         .show(ui, |ui| {
             egui::Grid::new("parts_tab_reference_grid")

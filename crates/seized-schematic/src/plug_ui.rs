@@ -653,6 +653,7 @@ pub fn editor_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Plug
     ];
     egui::ScrollArea::both()
         .id_salt("plug_editor")
+        .vscroll(crate::multi_user_ui::scrolls(ui))
         .max_height(420.0)
         .show(ui, |ui| {
             egui::Grid::new("plug_rows")

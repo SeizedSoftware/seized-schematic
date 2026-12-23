@@ -198,6 +198,7 @@ mod macro_generation_ui;
 mod macro_nav;
 mod macro_ui;
 mod maintenance_actions;
+mod management_database_ui;
 mod management_ui;
 mod master_data_backup_ui;
 mod master_data_ui;
