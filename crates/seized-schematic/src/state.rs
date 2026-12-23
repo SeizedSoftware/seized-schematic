@@ -1828,6 +1828,11 @@ impl AppState {
         for w in warnings {
             self.report_error(w);
         }
+        self.load_last_layout();
+    }
+
+    /// Arranges the panels as the settings remember them (UI-017).
+    fn load_last_layout(&mut self) {
         let last = self.settings.text("user.workspace.last");
         if !last.is_empty() {
             self.dock = dock::from_json(&last);
@@ -2163,16 +2168,28 @@ impl AppState {
 
     /// Imports a settings file (UI-044) and saves the affected layers.
     /// With `backup`, the current values of the settings the file holds are written there
-    /// first (HLIB-065).
+    /// first (HLIB-065); with `only`, no other settings of the file are taken.
     pub fn import_settings(
         &mut self,
         path: &Path,
+        only: Option<&[&str]>,
         backup: Option<&Path>,
     ) -> Result<String, String> {
         let allow_project = self.can_edit();
+        let layout = |s: &Settings| {
+            (
+                s.text("user.workspace.last"),
+                s.text("user.workspace.flyouts"),
+            )
+        };
+        let before = layout(&self.settings);
         let (n, rejected) =
-            settings_store::import_into(&mut self.settings, path, allow_project, backup)
+            settings_store::import_into(&mut self.settings, path, allow_project, only, backup)
                 .map_err(|e| e.to_string())?;
+        // Else the panels as they stand now would replace the imported arrangement on exit.
+        if layout(&self.settings) != before {
+            self.load_last_layout();
+        }
         settings_store::save_file_layers(&mut self.settings, &self.config, self.env.as_ref())
             .map_err(|e| e.to_string())?;
         if self.settings.is_dirty(Layer::Project)

@@ -9,6 +9,8 @@ pub enum FileKind {
     Ribbon,
     /// A ribbon command's own image (UI-029).
     Svg,
+    /// Settings of the settings dialog's pages (UI-044).
+    SettingsPages,
     /// A settings exchange file (API-026).
     SettingsXml,
     /// A script (ADR-0093).
@@ -94,6 +96,7 @@ impl FileKind {
             FileKind::Ribbon => ("TOML", &["toml"]),
             FileKind::Step => ("STEP", &["step", "stp"]),
             FileKind::Svg => ("SVG image", &["svg"]),
+            FileKind::SettingsPages => ("Settings", &["toml"]),
             FileKind::SettingsXml => ("Settings", &["xml"]),
             FileKind::Script => ("Script", &["rhai"]),
             FileKind::Plugin => ("Plugin", &["wasm"]),

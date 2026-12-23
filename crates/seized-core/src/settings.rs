@@ -100,15 +100,6 @@ impl SettingDef {
     pub fn is_hidden(&self) -> bool {
         self.page.is_empty()
     }
-
-    /// Whether `query` (case-insensitive substring) matches the label, description or page.
-    pub fn matches(&self, query: &str) -> bool {
-        let q = query.to_lowercase();
-        q.is_empty()
-            || self.label.to_lowercase().contains(&q)
-            || self.description.to_lowercase().contains(&q)
-            || self.page_path().to_lowercase().contains(&q)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -8486,22 +8477,6 @@ mod tests {
         assert!(d.parse_text("9").is_err());
         let d = r.get("user.gui.language").unwrap();
         assert!(d.parse_text("de").is_ok() && d.parse_text("xx").is_err());
-    }
-
-    #[test]
-    fn search_matches_labels_inside_words() {
-        let r = SettingsRegistry::standard();
-        let hits: Vec<_> = r
-            .iter()
-            .filter(|d| d.matches("UNIT"))
-            .map(|d| d.path)
-            .collect();
-        assert!(hits.contains(&"user.display.length_unit"));
-        assert!(r.iter().all(|d| d.matches("")));
-        assert_eq!(
-            r.get("user.display.decimals").unwrap().page_path(),
-            "User/Display/Units"
-        );
     }
 
     #[test]

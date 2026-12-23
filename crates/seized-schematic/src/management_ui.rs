@@ -446,23 +446,36 @@ impl AppState {
         Ok(())
     }
 
+    /// Refuses moving the project at `path` to the trash when its state protects it: filed
+    /// off, or completed. A reference project is completed by nature; the right to delete
+    /// reference projects decides on it, a temporary one needs none (PDAT-041).
+    fn check_deletable(&self, path: &Path) -> Result<(), String> {
+        let named = |e: String| format!("{}: {e}", path.display());
+        let state = project_file::read_project_file(path)
+            .map(|f| f.state)
+            .map_err(|e| named(e.to_string()))?;
+        match state {
+            project_file::ProjectState::Completed => {
+                let doc = project_file::db_path_of(path)
+                    .and_then(|db| Ok(seized_store::ProjectDb::open(&db, true)?.load()?))
+                    .map_err(|e| named(e.to_string()))?;
+                if !seized_core::revision::is_reference_project(&doc) {
+                    return Err(named(ProjectError::Protected(state).to_string()));
+                }
+                self.check_reference_delete(&doc).map_err(named)
+            }
+            project_file::ProjectState::FiledOff => {
+                Err(named(ProjectError::Protected(state).to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Moves managed projects to the trash (PRJ-018).
     pub fn management_delete(&mut self, paths: &[PathBuf]) -> Result<(), String> {
         // PRJ-002: filed-off and completed projects cannot be deleted here.
         for p in paths {
-            let state = project_file::read_project_file(p)
-                .map(|f| f.state)
-                .map_err(|e| e.to_string())?;
-            if matches!(
-                state,
-                project_file::ProjectState::FiledOff | project_file::ProjectState::Completed
-            ) {
-                return Err(format!(
-                    "{}: {}",
-                    p.display(),
-                    ProjectError::Protected(state)
-                ));
-            }
+            self.check_deletable(p)?;
         }
         for p in paths {
             project_file::delete(p, self.env.as_ref()).map_err(|e| e.to_string())?;

@@ -199,6 +199,16 @@ pub fn is_reference_project(doc: &Document) -> bool {
     project(doc).is_some_and(|p| !p.text(ORIGINAL_KEY).is_empty())
 }
 
+/// Whether deleting `doc` needs the right to delete reference projects (PDAT-041): a
+/// reference project does, unless it was made as a temporary one.
+pub fn is_kept_reference(doc: &Document) -> bool {
+    is_reference_project(doc)
+        && !project(doc)
+            .and_then(|p| p.get(TEMPORARY_REFERENCE_KEY))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
 /// The project's state.
 pub fn state(doc: &Document) -> State {
     project(doc)
