@@ -1986,10 +1986,8 @@ impl AppState {
 
 /// The 3D view with its menus and what the mouse does in it.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
-    // A layout space deleted (or undone away) closes in the view. A library part's window
-    // is of the harness library, whatever project is open.
+    // A layout space deleted (or undone away) closes in the view.
     if let Some(id) = state.view3d.layout_space
-        && state.open_window3d_part() != Some(id)
         && state.session().is_none_or(|s| s.doc.get(id).is_none())
     {
         state.view3d.close();
@@ -1999,11 +1997,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
     if state.mouse_space().is_none() {
         state.cancel_tool3d();
-        if state.open_window3d_part().is_some() {
-            crate::harness_window3d_ui::show(state, ui);
-        } else {
-            state.view3d.ui(ui, &state.settings, &i);
-        }
+        state.view3d.ui(ui, &state.settings, &i);
         return;
     }
     bar(state, ui, &i);

@@ -31,6 +31,8 @@ pub enum RenderMode {
 /// The open 3D window.
 #[derive(Debug, Default)]
 pub struct Window3d {
+    /// The layout space the 3D view showed before, shown again on Close.
+    pub before: Option<ObjectId>,
     pub part: ObjectId,
     pub selection: Vec<ObjectId>,
     pub mode: RenderMode,
@@ -68,16 +70,21 @@ impl AppState {
         let doc = self.library_doc()?;
         doc.get(part).ok_or("No such part")?;
         let contents = w3::contents(doc, part, COLOR);
+        // The project's space the view goes back to: never another part's window.
+        let before = match self.open_window3d_part() {
+            Some(_) => self.harness_w3d.as_ref().and_then(|w| w.before),
+            None => self.view3d.layout_space,
+        };
         self.view3d.open_scaled(part, EMPTY_SIZE);
+        // The page editor is out of sight: Del and paste must not reach its selection.
+        self.canvas.has_keys = false;
         self.view3d.nearest_cube = true;
-        if !crate::dock::contains(&self.dock, crate::dock::Tab::View3d) {
-            crate::dock::toggle_panel(&mut self.dock, &mut self.flyouts, crate::dock::Tab::View3d);
-        }
         if let Some(l) = &mut self.harness_window {
             l.behind = true;
         }
         self.harness_w3d = Some(Window3d {
             part,
+            before,
             typed: ["0".into(), "0".into(), "0".into()],
             axis: 2,
             angle: "90".into(),
@@ -469,14 +476,14 @@ fn num(t: &str) -> Option<f64> {
     t.trim().replace(',', ".").parse().ok()
 }
 
-/// The 3D window in the 3D view's tab (HLIB-040): the tree on the left, the tools and
+/// The 3D window over the work area (HLIB-040): the tree on the left, the tools and
 /// properties on the right, the view between them. Panels beside the view, not a window over
 /// it: a click on the part must never land on a button that covers it.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.take_window3d_click();
     panels(state, ui);
     let i = state.i18n.clone();
-    state.sync_window3d_view();
+    state.sync_view3d();
     state.view3d.ui(ui, &state.settings, &i);
     if state.open_window3d_part().is_some() {
         state.window3d_mouse(ui.ctx());
@@ -563,7 +570,10 @@ fn panels(state: &mut AppState, ui: &mut egui::Ui) {
                 .show(ui, |ui| tools(state, ui, &i, &mut w, &mut ask));
         });
     if !open {
-        state.view3d.close();
+        match w.before {
+            Some(space) => state.view3d.open(space),
+            None => state.view3d.close(),
+        }
         return;
     }
     crate::harness_chooser_ui::window(state, &ctx, &i, &mut w.chooser, &mut ask);

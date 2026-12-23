@@ -2661,13 +2661,14 @@ impl eframe::App for SeizedSchematicApp {
         let strips = crate::flyout_ui::strips(&mut self.state, ui);
 
         egui::CentralPanel::no_frame().show(ui, |ui| {
+            // HLIB-040: a library part's 3D window takes the whole work area. The library is of
+            // no project, and beside the project's panels its view would be a narrow strip.
+            if self.state.open_window3d_part().is_some() {
+                crate::harness_window3d_ui::show(&mut self.state, ui);
+                return;
+            }
             if !self.state.has_project() {
-                // The panels belong to a project; a library part's 3D window does not.
-                if self.state.open_window3d_part().is_some() {
-                    crate::tools3d_ui::show(&mut self.state, ui);
-                } else {
-                    self.start_screen(ui);
-                }
+                self.start_screen(ui);
                 return;
             }
             let s = &mut self.state;
