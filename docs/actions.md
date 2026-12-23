@@ -906,7 +906,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `DataSourceType` | 0 a parts database file, 1 an SQL Server, 3 a cloud parts database | yes | 0 | 0, 1, 3 |
 | `DataBaseFileName` | The parts database file (type 0) | yes |  |  |
-| `SqlServer` | The server: host, host,port or host\instance,port | yes |  |  |
+| `SqlServer` | The server: host, host,port, host\instance or host\instance,port | yes |  |  |
 | `SqlCatalog` | The database | yes |  |  |
 | `SqlUserName` | The user of a server login | yes |  |  |
 | `SqlPassword` | The password of a server login, kept for the session | yes |  |  |

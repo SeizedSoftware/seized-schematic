@@ -308,7 +308,11 @@ pub const OTHER_AREAS: &[(&str, &[&str])] = &[
     ),
     (
         "Favorites",
-        &["user.insert_center.favorites", "user.insert_center.scheme"],
+        &[
+            "user.insert_center.favorites",
+            "user.insert_center.favorite_parts",
+            "user.insert_center.scheme",
+        ],
     ),
     (
         "Change of standard",
@@ -663,6 +667,7 @@ mod tests {
             seized_core::dictionary::RECENT_SETTING,
             "user.templates.recent",
             "user.management.sql_recent",
+            "user.rights.cloud_account",
             "user.backup.per_project",
             "user.insert_center.recent",
             "user.labeling.scheme",

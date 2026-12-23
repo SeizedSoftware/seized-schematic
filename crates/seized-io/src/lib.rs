@@ -12,6 +12,7 @@ pub mod config_table;
 pub mod device_page;
 pub mod drill_template;
 pub mod dxf;
+pub mod eclass;
 pub mod export3d;
 pub mod folder_archive;
 pub mod harness_report;

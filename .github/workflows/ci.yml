@@ -1,9 +1,9 @@
 name: CI
 
-# Linux runs on every pull request. Windows and macOS join once a pull request is no draft any more,
-# on every push to main, and on demand: `gh workflow run CI --ref <branch>`. GitHub often has no
-# macOS machine free, so drafts do not ask for one (ADR-0312). A job that got no machine is asked
-# for again by retry.yml.
+# Linux runs on every pull request, Windows once it is no draft any more. All three systems run on
+# every push to main and on demand: `gh workflow run CI --ref <branch>`. GitHub has too few macOS
+# machines to have pull requests wait for one (ADR-0312). A job that got no machine is asked for
+# again by retry.yml.
 #
 # Every job runs on GitHub's hosted runners. Never add a self-hosted one: anyone can open a pull
 # request, and its code would run on that machine.
@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os || ((github.event_name != 'pull_request' || !github.event.pull_request.draft) && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest"]')) }}
+        os: ${{ fromJSON(inputs.os || (github.event_name != 'pull_request' && '["ubuntu-latest","windows-latest","macos-latest"]' || github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest"]')) }}
     env:
       # Full debug information makes linking the test programs slow and takes more disk than the
       # runners have. Line tables keep the backtraces readable.

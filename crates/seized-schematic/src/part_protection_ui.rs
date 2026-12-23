@@ -189,6 +189,7 @@ mod tests {
         );
         s.import_parts(
             &[package],
+            None,
             seized_core::parts_exchange::Behaviour::UpdateExisting,
             "",
             "",

@@ -242,7 +242,7 @@ pub const CATEGORIES: [&str; 14] = [
     "Soldering lug",
     "Wrap post",
 ];
-pub const LEGACY_CATEGORIES: [&str; 12] = [
+pub const LEGACY_CATEGORIES: [&str; 14] = [
     "Screw clamp single",
     "Screw clamp double",
     "Cage clamp",
@@ -255,6 +255,8 @@ pub const LEGACY_CATEGORIES: [&str; 12] = [
     "Nipple",
     "Compression nut",
     "Compression fitting",
+    "Internal thread",
+    "External thread",
 ];
 /// The user setting holding the company's own categories, one per line.
 pub const CATEGORIES_SETTING: &str = "user.parts.connection_categories";
@@ -498,7 +500,7 @@ mod tests {
         let last = list.last().unwrap();
         assert_eq!(
             (last.name.as_str(), last.builtin, last.number),
-            ("Solder cup", false, 27)
+            ("Solder cup", false, 29)
         );
         assert!(remove_category(&own, "Screw").is_err());
         assert_eq!(remove_category(&own, "Solder cup").unwrap(), "");

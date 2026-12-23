@@ -369,6 +369,9 @@ impl SeizedSchematicApp {
                 }
                 ui.add_space(6.0);
                 for (k, (letter, label, cmd)) in COMMANDS.iter().enumerate() {
+                    if matches!(cmd, Command::Action(id) if self.state.is_revoked(id)) {
+                        continue;
+                    }
                     let enabled = match cmd {
                         Command::Action(id) => self.state.action_enabled(id),
                         Command::Page(PageKind::Info | PageKind::Delete | PageKind::SaveBasic) => {

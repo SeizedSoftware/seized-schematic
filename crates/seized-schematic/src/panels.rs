@@ -14,6 +14,10 @@ pub const SHOW_EXTERNAL_TARGETS_SETTING: &str = "user.graphics.show_external_tar
 
 /// Renders a docked panel.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
+    state.in_window(tab.title(), |state| contents(state, ui, tab));
+}
+
+fn contents(state: &mut AppState, ui: &mut egui::Ui, tab: Tab) {
     match tab {
         Tab::Pages => crate::navigator::show(state, ui),
         Tab::Properties => crate::property_panel::show(state, ui),
