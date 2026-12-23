@@ -108,6 +108,7 @@ fn contexts_of_the_program() -> BTreeSet<String> {
     )));
     for (file, titles) in [
         ("element_edit.rs", "fn title("),
+        ("component_ui.rs", "pub fn title("),
         ("connection_symbols_ui.rs", "pub fn dialog_title("),
         ("connection_numbering_ui.rs", "pub fn title("),
     ] {
@@ -129,6 +130,10 @@ fn contexts_of_the_program() -> BTreeSet<String> {
                 if name == "app.rs" && rest.starts_with("i.tr(title)") {
                     continue;
                 }
+                // The part chooser's id is its caller's, below.
+                if name == "parts_editor.rs" && rest.contains("Id::unique(id)") {
+                    continue;
+                }
                 let before = &text[text.floor_char_boundary(at.saturating_sub(300))..at];
                 let line = text[..at].lines().count();
                 let context = if let Some(id) = literal_after(rest, "Id::unique(\"") {
@@ -144,6 +149,15 @@ fn contexts_of_the_program() -> BTreeSet<String> {
                     )
                 };
                 out.insert(context);
+            }
+        }
+        for call in ["chooser_window(", "choose_part("] {
+            for (at, _) in text.match_indices(call) {
+                let args = text[at..].split("&mut ").next().unwrap_or_default();
+                let args = args.split(';').next().unwrap_or_default();
+                // The last text before the slot is the id; a title has spaces.
+                let id = args.rsplit('"').nth(1);
+                out.extend(id.filter(|t| !t.contains(' ')).map(|t| format!("#{t}")));
             }
         }
     }
