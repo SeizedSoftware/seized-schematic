@@ -4,6 +4,7 @@
 
 use seized_core::action::ActionRegistry;
 use seized_core::command::Change;
+use seized_core::edit3d as e3;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
@@ -223,12 +224,18 @@ impl AppState {
         name: &str,
         frame: &Rigid,
     ) -> Result<(), String> {
-        let o = if kind == Kind::Handle {
-            lg::handle(item, name.trim(), frame)
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let grouped = doc
+            .get(item)
+            .filter(|o| kind == Kind::Handle && !o.text(e3::GROUP_KEY).is_empty());
+        let changes = if let Some(o) = grouped {
+            e3::set_group_handle(doc, o, name.trim(), frame)
+        } else if kind == Kind::Handle {
+            vec![Change::Insert(lg::handle(item, name.trim(), frame))]
         } else {
-            lg::new(item, kind, name.trim(), frame)
+            vec![Change::Insert(lg::new(item, kind, name.trim(), frame))]
         };
-        self.commit_3d(kind.label(), vec![Change::Insert(o)])
+        self.commit_3d(kind.label(), changes)
     }
 
     /// Mounting line (P3D-029) on `item` from `a` to `b` (layout space coordinates), what is

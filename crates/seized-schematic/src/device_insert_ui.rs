@@ -36,6 +36,8 @@ pub fn drag_part(ui: &egui::Ui, r: &egui::Response, number: &str, variant: &str)
 pub struct NewDevice {
     pub structure: Vec<(Block, String)>,
     pub chooser: PartsEditor,
+    /// Placed with the next click in the 3D view (P3D-006).
+    pub place_3d: bool,
     pub error: Option<String>,
 }
 
@@ -246,6 +248,7 @@ impl AppState {
                 prop_tree: true,
                 ..Default::default()
             },
+            place_3d: false,
             error: None,
         })
     }
@@ -459,7 +462,14 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
                 return false;
             };
             match state.generate_device(&part.0, &part.1, &d.structure, false) {
-                Ok(_) => true,
+                Ok(functions) => {
+                    if d.place_3d
+                        && let Err(e) = state.place_generated_3d(&functions)
+                    {
+                        state.status = e;
+                    }
+                    true
+                }
                 Err(e) => {
                     d.error = Some(e);
                     false
