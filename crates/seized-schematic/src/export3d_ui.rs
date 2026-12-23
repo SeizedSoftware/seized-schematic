@@ -668,7 +668,9 @@ mod tests {
         for f in files {
             let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
             assert!(text.contains("IFCELECTRICDISTRIBUTIONBOARD"));
-            assert!(!text.to_lowercase().contains("cut"), "no cut-outs");
+            // With the hyphen: the random ids of the file can spell "cut".
+            assert!(!text.to_lowercase().contains("cut-out"), "no cut-outs");
+            assert!(!text.contains("IFCOPENINGELEMENT"), "no cut-outs");
         }
         let step = tmp.path().join("step");
         let mut c = ActionContext::from([
