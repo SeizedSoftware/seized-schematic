@@ -5,11 +5,13 @@
 use std::sync::Arc;
 
 use eframe::egui;
+use seized_core::object::ObjectId;
 use seized_core::settings::Settings;
 use seized_core::view3d_settings as vs;
 use seized_geom::drawn::Placed;
+use seized_geom::pick3d::{Picker, Ray};
 use seized_geom::view3d::{
-    Animation, Camera, Mesh, View, Viewpoint, basis, cube_region, cube_view, quarter_turn, v3,
+    Animation, Camera, Mesh, Vec3, View, Viewpoint, basis, cube_region, cube_view, quarter_turn, v3,
 };
 
 use crate::i18n::I18n;
@@ -44,7 +46,7 @@ pub struct Viewport3d {
     pub rotate_mode: bool,
     pub scene: Arc<Scene>,
     /// The layout space shown (ADR-0119); none: the view is empty.
-    pub layout_space: Option<seized_core::object::ObjectId>,
+    pub layout_space: Option<ObjectId>,
     /// The camera was fitted to the scene once it had a size.
     fitted: bool,
     /// The view's size in pixels in the last frame (HPRJ-050: an image shows what it showed).
@@ -53,7 +55,7 @@ pub struct Viewport3d {
     /// harness document's views only then, so the page editor keeps F2).
     pub hovered: bool,
     /// A box to zoom to at the next frame (HPRJ-067: Zoom to).
-    zoom_request: Option<(seized_geom::view3d::Vec3, seized_geom::view3d::Vec3)>,
+    zoom_request: Option<(Vec3, Vec3)>,
     /// What the scene's items were built from: each item's model hash and world transform
     /// (ADR-0120), so the scene is rebuilt only when they change.
     items_key: Vec<ItemKey>,
@@ -66,9 +68,9 @@ pub struct Viewport3d {
     /// The open layout space's routing network is outdated (UI-012~, ADR-0121).
     pub network_outdated: bool,
     /// Routing path network tracking from this duct or path (RTE-020).
-    pub tracking: Option<seized_core::object::ObjectId>,
+    pub tracking: Option<ObjectId>,
     /// The items the last refused command would have made collide (P3D-037).
-    pub collisions: Vec<seized_core::object::ObjectId>,
+    pub collisions: Vec<ObjectId>,
     /// Ducts coloured by their fill capacity (RTE-026).
     pub show_fill: bool,
     /// Mounting clearances count as part of their items in the collision check (P3D-038).
@@ -82,17 +84,105 @@ pub struct Viewport3d {
     pub nearest_cube: bool,
     /// The last click on the scene, until a document's selection takes it (HPRJ-080).
     pub clicked: Option<Click>,
+    /// The mouse over the scene in the last frame; none while it navigates (ADR-0235).
+    pub hover: Option<Click>,
+    /// A left drag over the scene, until the frame after its end.
+    pub dragged: Option<Dragged>,
+    /// The scene's items as commands pick them, kept with the scene (ADR-0235).
+    pub picker: Arc<Picker<ObjectId>>,
+    /// The scene point under the mouse, for the status bar (GED-003).
+    pub at: Option<Vec3>,
+    /// What the running command draws over the scene.
+    pub overlay: Vec<Mark3d>,
+    /// The one mounting surface shown and placed on (P3D-012: Activate directly).
+    pub active_surface: Option<ObjectId>,
+    /// Only the items of this kind shown (P3D-004), without hiding the others in the project.
+    pub only: Option<Only>,
+    /// The saved view waiting for an answer: its tile, and whether it is to be deleted rather
+    /// than replaced (P3D-010).
+    pub confirm_view: Option<(i64, bool)>,
+    /// The camera's pixels per point of the screen.
+    pixels_per_point: f64,
+    /// The middle of the view on the screen.
+    centre: egui::Pos2,
+}
+
+/// Show > Only … (P3D-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Only {
+    MountingPanels,
+    Doors,
+}
+
+impl Only {
+    pub fn definition(self) -> &'static str {
+        match self {
+            Only::MountingPanels => seized_core::mechanics3d::MOUNTING_PANEL_DEFINITION,
+            Only::Doors => seized_core::mechanics3d::DOOR_DEFINITION,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Only::MountingPanels => "Only mounting panels",
+            Only::Doors => "Only doors",
+        }
+    }
+}
+
+/// Drawn over the scene, in its coordinates (ADR-0235): previews, highlights and snap points.
+/// They cost no new scene, so they follow the mouse in a cabinet of any size.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mark3d {
+    Line {
+        points: Vec<Vec3>,
+        color: egui::Color32,
+        width: f32,
+    },
+    /// A flat convex area.
+    Fill {
+        points: Vec<Vec3>,
+        color: egui::Color32,
+    },
+    /// A square around a point.
+    Point {
+        at: Vec3,
+        color: egui::Color32,
+        filled: bool,
+    },
+    Text {
+        at: Vec3,
+        text: String,
+    },
+}
+
+/// A left drag over the scene.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dragged {
+    pub from: Click,
+    pub to: Click,
+    /// The button is up.
+    pub done: bool,
 }
 
 /// A click on the 3D scene: the ray under the pointer and the modifiers held.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Click {
-    pub origin: seized_geom::view3d::Vec3,
-    pub dir: seized_geom::view3d::Vec3,
+    pub origin: Vec3,
+    pub dir: Vec3,
     pub ctrl: bool,
     pub alt: bool,
     /// Where on the screen, for a list popup.
     pub screen: egui::Pos2,
+}
+
+impl Click {
+    pub fn ray(&self) -> Ray {
+        Ray {
+            origin: self.origin,
+            dir: self.dir,
+        }
+    }
 }
 
 /// How an item is drawn: plain, selected, or colliding (P3D-037).
@@ -163,6 +253,16 @@ impl Default for Viewport3d {
             power_density: false,
             nearest_cube: false,
             clicked: None,
+            hover: None,
+            dragged: None,
+            picker: Default::default(),
+            at: None,
+            overlay: Vec::new(),
+            active_surface: None,
+            only: None,
+            confirm_view: None,
+            pixels_per_point: 1.0,
+            centre: egui::Pos2::ZERO,
         }
     }
 }
@@ -192,6 +292,9 @@ pub fn axes() -> Vec<Mesh> {
         ),
     ]
 }
+
+/// How near the mouse must come to a point or an edge to take it, in points of the screen.
+const SNAP_POINTS: f64 = 8.0;
 
 /// Wheel scroll points per zoom step.
 const SCROLL_PER_STEP: f64 = 50.0;
@@ -235,13 +338,35 @@ impl Viewport3d {
         }
     }
 
+    /// Looks straight at a face with normal `n`, the whole scene in view.
+    pub fn face(&mut self, n: Vec3, animate: bool) {
+        // Rounded, so that a face square to an axis gives that named viewpoint.
+        let degrees = |radians: f64| (radians.to_degrees() * 1e6).round() / 1e6;
+        let elevation = degrees(n.z.clamp(-1.0, 1.0).asin());
+        // Straight from above or below the X axis stays to the right.
+        let azimuth = if elevation.abs() > 89.9 {
+            Viewpoint::Top.view().azimuth
+        } else {
+            degrees(n.y.atan2(n.x))
+        };
+        self.go_to(
+            View {
+                azimuth,
+                elevation,
+                roll: 0.0,
+            },
+            animate,
+        );
+        self.fit_all();
+    }
+
     /// Shows layout space `id` (P3D-001): its axes, from the isometric default view; the
     /// camera is fitted anew.
-    pub fn open(&mut self, id: seized_core::object::ObjectId) {
+    pub fn open(&mut self, id: ObjectId) {
         let revision = self.scene.revision + 1;
         self.scene = Arc::new(Scene::new(axes(), Vec::new(), revision));
         self.layout_space = Some(id);
-        self.items_key.clear();
+        self.forget_items();
         self.camera.view = Viewpoint::SouthWest.view();
         self.animation = None;
         self.fitted = false;
@@ -253,7 +378,7 @@ impl Viewport3d {
     }
 
     /// Zoom to (HPRJ-067): the camera takes in box `lo..hi` at the next frame.
-    pub fn zoom_to(&mut self, lo: seized_geom::view3d::Vec3, hi: seized_geom::view3d::Vec3) {
+    pub fn zoom_to(&mut self, lo: Vec3, hi: Vec3) {
         self.zoom_request = Some((lo, hi));
     }
 
@@ -277,7 +402,19 @@ impl Viewport3d {
         let revision = self.scene.revision + 1;
         self.scene = Arc::new(Scene::new(Vec::new(), Vec::new(), revision));
         self.layout_space = None;
+        self.forget_items();
+    }
+
+    /// Nothing of the scene shown before is left to pick.
+    fn forget_items(&mut self) {
         self.items_key.clear();
+        self.picker = Default::default();
+        self.overlay.clear();
+        self.active_surface = None;
+        self.only = None;
+        self.confirm_view = None;
+        self.clicked = None;
+        self.dragged = None;
     }
 
     /// Advances a running animation by `dt` seconds; whether it still runs.
@@ -376,7 +513,7 @@ fn cube(ui: &mut egui::Ui, rect: egui::Rect, view: View) -> Option<[i8; 3]> {
     let (right, up, forward) = basis(view);
     let half = f64::from(rect.width()) * 0.3;
     let centre = rect.center();
-    let to_screen = |p: seized_geom::view3d::Vec3| {
+    let to_screen = |p: Vec3| {
         egui::pos2(
             centre.x + (p.dot(right) * half) as f32,
             centre.y - (p.dot(up) * half) as f32,
@@ -421,8 +558,139 @@ fn cube(ui: &mut egui::Ui, rect: egui::Rect, view: View) -> Option<[i8; 3]> {
 }
 
 impl Viewport3d {
-    /// The viewport with its cube and status bar, filling `ui`.
-    pub fn ui(&mut self, ui: &mut egui::Ui, settings: &Settings, i: &I18n) {
+    /// The pointer at `p` over the view drawn in `rect`: its line of sight and what is held.
+    fn click_at(&self, ui: &egui::Ui, rect: egui::Rect, p: egui::Pos2) -> Click {
+        let ppp = f64::from(ui.ctx().pixels_per_point());
+        let c = rect.center();
+        let at = (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp);
+        let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
+        let (origin, dir) = self.camera.ray(at, self.depth());
+        Click {
+            origin,
+            dir,
+            ctrl,
+            alt,
+            screen: p,
+        }
+    }
+
+    /// The mouse over the scene, for the command or the selection that takes it (ADR-0235).
+    fn read_pointer(&mut self, ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response) {
+        // A click on the scene (HPRJ-080): its ray and modifiers, for the open document's
+        // selection to take.
+        if resp.clicked()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            self.clicked = Some(self.click_at(ui, rect, p));
+        }
+        let navigates = resp.dragged_by(egui::PointerButton::Middle) || self.animation.is_some();
+        // Something dragged here from a navigator keeps the hover to itself.
+        let dropping = resp.contains_pointer() && egui::DragAndDrop::has_any_payload(ui.ctx());
+        self.hover = resp
+            .hover_pos()
+            .or_else(|| ui.input(|i| i.pointer.latest_pos()).filter(|_| dropping))
+            .filter(|_| !navigates)
+            .map(|p| self.click_at(ui, rect, p));
+        if self.dragged.is_some_and(|d| d.done) {
+            self.dragged = None;
+        }
+        if self.rotate_mode {
+            self.dragged = None;
+            return;
+        }
+        let left = egui::PointerButton::Primary;
+        if resp.drag_started_by(left)
+            && let Some(p) = ui.input(|i| i.pointer.press_origin())
+        {
+            let from = self.click_at(ui, rect, p);
+            self.dragged = Some(Dragged {
+                from,
+                to: from,
+                done: false,
+            });
+        }
+        if let Some(mut d) = self.dragged {
+            if let Some(p) = resp.interact_pointer_pos() {
+                d.to = self.click_at(ui, rect, p);
+            }
+            d.done = !resp.dragged_by(left);
+            self.dragged = Some(d);
+        }
+    }
+
+    /// Draws the marks over the scene.
+    fn draw_overlay(&self, painter: &egui::Painter) {
+        let on_screen = |p: &Vec3| self.on_screen(*p);
+        for m in &self.overlay {
+            match m {
+                Mark3d::Line {
+                    points,
+                    color,
+                    width,
+                } => {
+                    painter.line(
+                        points.iter().map(on_screen).collect(),
+                        egui::Stroke::new(*width, *color),
+                    );
+                }
+                Mark3d::Fill { points, color } => {
+                    painter.add(egui::Shape::convex_polygon(
+                        points.iter().map(on_screen).collect(),
+                        *color,
+                        egui::Stroke::NONE,
+                    ));
+                }
+                Mark3d::Point { at, color, filled } => {
+                    let r = egui::Rect::from_center_size(on_screen(at), egui::vec2(9.0, 9.0));
+                    if *filled {
+                        painter.rect_filled(r, 0.0, *color);
+                    }
+                    painter.rect_stroke(
+                        r,
+                        0.0,
+                        egui::Stroke::new(2.0, *color),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+                Mark3d::Text { at, text } => {
+                    let font = egui::FontId::proportional(13.0);
+                    let galley =
+                        painter.layout_no_wrap(text.clone(), font, egui::Color32::from_gray(20));
+                    let r = egui::Rect::from_min_size(
+                        on_screen(at) + egui::vec2(10.0, -22.0),
+                        galley.size(),
+                    );
+                    painter.rect_filled(
+                        r.expand(3.0),
+                        2.0,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 220),
+                    );
+                    painter.galley(r.min, galley, egui::Color32::from_gray(20));
+                }
+            }
+        }
+    }
+
+    /// Where scene point `p` is on the screen.
+    pub fn on_screen(&self, p: Vec3) -> egui::Pos2 {
+        let (x, y) = self.camera.to_screen(p);
+        let ppp = self.pixels_per_point;
+        self.centre + egui::vec2((x / ppp) as f32, (y / ppp) as f32)
+    }
+
+    /// How far beside the mouse a point or an edge is still taken (mm).
+    pub fn reach(&self) -> f64 {
+        SNAP_POINTS * self.pixels_per_point * self.camera.scale
+    }
+
+    /// Where the pointer is in the view, in pixels from its centre.
+    pub fn pixels(&self, c: &Click) -> (f64, f64) {
+        self.camera.to_screen(c.origin)
+    }
+
+    /// The viewport with its cube and status bar, filling `ui`; what the mouse does over the
+    /// scene.
+    pub fn ui(&mut self, ui: &mut egui::Ui, settings: &Settings, i: &I18n) -> egui::Response {
         let animate = settings.bool(vs::ANIMATE_SETTING);
         let bar_height = ui.spacing().interact_size.y + 6.0;
         let avail = ui.available_size();
@@ -431,6 +699,8 @@ impl Viewport3d {
             egui::Sense::click_and_drag(),
         );
         let ppp = f64::from(ui.ctx().pixels_per_point());
+        self.pixels_per_point = ppp;
+        self.centre = rect.center();
         let size = (
             f64::from(rect.width()) * ppp,
             f64::from(rect.height()) * ppp,
@@ -442,7 +712,13 @@ impl Viewport3d {
         if !self.fitted
             && let Some((lo, hi)) = self.scene.bounds
         {
+            // While the view turns: as it will be seen at the end.
+            let now = self.camera.view;
+            if let Some(a) = &self.animation {
+                self.camera.view = a.to;
+            }
             self.camera.fit(lo, hi, size);
+            self.camera.view = now;
             self.fitted = true;
         }
         if let Some((lo, hi)) = self.zoom_request.take() {
@@ -507,23 +783,7 @@ impl Viewport3d {
                 false,
             );
         }
-        // A click on the scene (HPRJ-080): its ray and modifiers, for the open document's
-        // selection to take.
-        if resp.clicked()
-            && let Some(p) = resp.interact_pointer_pos()
-        {
-            let c = rect.center();
-            let at = (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp);
-            let (ctrl, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
-            let (origin, dir) = self.camera.ray(at, self.depth());
-            self.clicked = Some(Click {
-                origin,
-                dir,
-                ctrl,
-                alt,
-                screen: p,
-            });
-        }
+        self.read_pointer(ui, rect, &resp);
         if self.tick(f64::from(ui.input(|inp| inp.stable_dt))) {
             ui.ctx().request_repaint();
         }
@@ -535,6 +795,7 @@ impl Viewport3d {
         );
         ui.painter()
             .add(eframe::egui_wgpu::Callback::new_paint_callback(rect, frame));
+        self.draw_overlay(&ui.painter_at(rect));
         // The status bar below the view first: the overlays placed after it do not move it.
         if self.layout_space.is_none() {
             ui.painter().text(
@@ -550,6 +811,7 @@ impl Viewport3d {
         if settings.bool(vs::CUBE_VISIBLE_SETTING) {
             self.cube_ui(ui, rect, settings, i, animate);
         }
+        resp
     }
 
     fn cube_ui(
@@ -660,13 +922,6 @@ impl Viewport3d {
     fn status_bar(&mut self, ui: &mut egui::Ui, i: &I18n, animate: bool) {
         ui.horizontal(|ui| {
             let v = self.camera.view;
-            ui.label(format!(
-                "{} {:.0}°, {} {:.0}°",
-                i.tr("Azimuth"),
-                v.azimuth,
-                i.tr("Elevation"),
-                v.elevation
-            ));
             let current = Viewpoint::ALL.into_iter().find(|p| p.view() == v);
             let mut chosen = None;
             let l = ui.label(i.tr("Viewpoint"));
@@ -698,6 +953,18 @@ impl Viewport3d {
                     i.tr("Routing network outdated"),
                 );
             }
+            if let Some(p) = self.at {
+                ui.monospace(format!("X {:.1}  Y {:.1}  Z {:.1}", p.x, p.y, p.z));
+            }
+            // Last, and cut off when the view is narrow.
+            let angle = format!(
+                "{} {:.0}°, {} {:.0}°",
+                i.tr("Azimuth"),
+                v.azimuth,
+                i.tr("Elevation"),
+                v.elevation
+            );
+            ui.add(egui::Label::new(angle).truncate());
         });
     }
 }

@@ -5,6 +5,7 @@
 
 pub mod action;
 pub mod adoption;
+pub mod arrange3d;
 pub mod arrangement;
 pub mod automated;
 pub mod base64;
