@@ -224,6 +224,7 @@ pub mod harness_search;
 pub mod harness_special;
 pub mod harness_style;
 pub mod harness_symbol;
+pub mod harness_sync;
 pub mod harness_table;
 pub mod harness_task_checks;
 pub mod harness_task_more_checks;

@@ -795,6 +795,47 @@ pub fn open_parts(server: &Server) -> Result<(crate::parts_store::PartsDb, Forma
     Ok((crate::parts_store::PartsDb { session, root }, format))
 }
 
+/// Takes or keeps lease `name` on the database of `server` for `holder`, for `seconds` from now
+/// by the server's clock (ADR-0286): whether `holder` has it. It is another's until theirs
+/// runs out.
+pub fn take_lease(server: &Server, name: &str, holder: &str, seconds: i32) -> Result<bool, String> {
+    let catalog = server.catalog.trim().to_string();
+    run(async move {
+        let mut client = server.connect(&catalog).await?;
+        // The value is the holder and when the lease ends, in seconds since 2000. One statement
+        // decides, so two who ask at the same time cannot both get it.
+        let taken = client
+            .execute(
+                "DECLARE @now BIGINT = DATEDIFF_BIG(SECOND, '2000-01-01', SYSUTCDATETIME());
+                 MERGE meta WITH (HOLDLOCK) AS m USING (SELECT @P1 AS [key]) AS w ON m.[key] = w.[key]
+                 WHEN MATCHED AND (LEFT(m.value, CHARINDEX('|', m.value)) = @P2 + '|'
+                     OR CAST(SUBSTRING(m.value, CHARINDEX('|', m.value) + 1, 20) AS BIGINT) < @now)
+                     THEN UPDATE SET value = CONCAT(@P2, '|', @now + @P3)
+                 WHEN NOT MATCHED THEN INSERT ([key], value) VALUES (@P1, CONCAT(@P2, '|', @now + @P3));",
+                &[&name, &holder, &seconds],
+            )
+            .await
+            .map_err(sql)?;
+        Ok(taken.total() > 0)
+    })
+}
+
+/// Gives lease `name` of `holder` back before it runs out.
+pub fn end_lease(server: &Server, name: &str, holder: &str) -> Result<(), String> {
+    let catalog = server.catalog.trim().to_string();
+    run(async move {
+        let mut client = server.connect(&catalog).await?;
+        client
+            .execute(
+                "DELETE FROM meta WHERE [key] = @P1 AND LEFT(value, CHARINDEX('|', value)) = @P2 + '|'",
+                &[&name, &holder],
+            )
+            .await
+            .map(drop)
+            .map_err(sql)
+    })
+}
+
 /// Copies the parts database on `server` as it is into a new file at `path`, the back-up an
 /// upgrade keeps (NEWS-001).
 fn back_up(server: &Server, path: &std::path::Path) -> Result<(), String> {

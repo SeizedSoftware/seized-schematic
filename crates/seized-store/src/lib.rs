@@ -20,6 +20,7 @@ pub mod harness_bookmarks;
 pub mod harness_files;
 pub mod harness_library;
 pub mod images;
+pub mod library_sync;
 pub mod macro_collection;
 pub mod macro_file;
 pub mod management;
@@ -287,6 +288,14 @@ impl ProjectDb {
 
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// A number that changes when another connection writes to the database (ADR-0286): what
+    /// was read before is out of date then.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }
 
     /// Loads every object into a fresh document.

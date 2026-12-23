@@ -254,6 +254,32 @@ pub fn is_shared(db: &PartsDb) -> bool {
         == Some(true)
 }
 
+/// Joins shared file library `file`, open as `db`, for user `name` (HLIB-008): parts are locked
+/// one by one while the returned presence file is held. None where there is nothing to join: a
+/// library on a server, or one opened as a copy.
+pub fn join(db: &mut PartsDb, file: &Path, name: &str) -> Result<Option<std::fs::File>, String> {
+    let mut users = file.as_os_str().to_owned();
+    users.push(".users");
+    let users = PathBuf::from(users);
+    let failed = |e: std::io::Error| format!("{}: {e}", users.display());
+    let Some(store) = db.session.sink_mut::<crate::ProjectDb>() else {
+        return Ok(None);
+    };
+    std::fs::create_dir_all(&users).map_err(failed)?;
+    let lease = uuid::Uuid::new_v4().to_string();
+    let presence = std::fs::File::create(users.join(format!("{lease}.lock"))).map_err(failed)?;
+    presence.try_lock().map_err(|e| failed(e.into()))?;
+    let who = seized_core::command::Holder {
+        sign_in: lease.clone(),
+        name: name.to_string(),
+        ..Default::default()
+    };
+    store
+        .join(&lease, &who, &users)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(presence))
+}
+
 /// The format checks of HLIB-002 on an open library: a newer one is refused; an older one
 /// asks first and, with `upgrade`, is backed up and stamped.
 fn check_format(db: &mut PartsDb, path: &Path, upgrade: bool) -> Result<Option<Gate>, String> {

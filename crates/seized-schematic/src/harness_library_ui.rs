@@ -437,29 +437,12 @@ impl AppState {
                 store::Location::File { path } => Some(path),
                 _ => None,
             })?;
-        let mut users = file.as_os_str().to_owned();
-        users.push(".users");
-        let users = PathBuf::from(users);
-        std::fs::create_dir_all(&users).ok()?;
-        let lease = seized_core::uuid::Uuid::new_v4().to_string();
-        let presence = std::fs::File::create(users.join(format!("{lease}.lock"))).ok()?;
-        presence.try_lock().ok()?;
-        let who = seized_core::command::Holder {
-            sign_in: lease.clone(),
-            name: self.editor(),
-            ..Default::default()
-        };
-        let joined = db
-            .session
-            .sink_mut::<seized_store::ProjectDb>()
-            .map(|d| d.join(&lease, &who, &users));
-        match joined {
-            Some(Ok(())) => Some(presence),
-            Some(Err(e)) => {
+        match store::join(db, &file, &self.editor()) {
+            Ok(presence) => presence,
+            Err(e) => {
                 self.report_error(format!("Shared library: {e}"));
                 None
             }
-            None => None,
         }
     }
 
