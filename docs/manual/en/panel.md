@@ -29,6 +29,15 @@ A [layout space](glossary.md#layout-space) is a 3D room for one enclosure or pan
 * The mouse wheel zooms.
 * The cube at the corner turns the view: click a side, an edge or a corner. {cmd:view3d.home} returns to the start.
 
+<a id="select-3d"></a>
+### Selecting in the 3D view
+
+* The item under the mouse is outlined. A click selects it, together with its group. Ctrl and a click adds an item or takes it out.
+* Alt and a click lists all items at the spot, also those behind.
+* Drag a frame from left to right to select what lies inside. Drag it from right to left to select what it touches too.
+* Drag a selected item to move the selection. With Ctrl you drag a copy.
+* A double-click opens the properties. The right mouse button offers the commands for the selection.
+
 ## Proceed as follows
 
 <a id="panel-2d"></a>
@@ -60,17 +69,56 @@ A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends
 ### Build a cabinet in 3D
 
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
-2. Place an **Enclosure** or a **Free mounting panel**, then rails and ducts. Enter positions and lengths as numbers.
-3. {cmd:data.mounting_layout_3d_navigator} lists the devices. Select some and the mounting surface, and click **Place**. They are placed one after the other at the **Distance** you enter.
-4. Items that would collide are refused and shown in colour.
+2. In the 3D view choose **Place**, then **Enclosure** or **Free mounting panel**. Set the size in the line above the view and click where it stands.
+3. Choose **Place**, then **Mounting rail** or **Wire duct**. Click the start point and the end point on the mounting panel. The command goes on with the next one until you press Esc.
+4. {cmd:data.mounting_layout_3d_navigator} lists the devices. Tick some, click **Place devices**, and click on a rail or a panel in the view. They stand side by side at the **Distance** you set. You can also drag them onto the surface.
 
-The context menu of the layout space navigator hides, copies, turns, groups and aligns items, and measures distances.
+The preview shows where a click places. It turns red where items would collide, and the program refuses such a place.
+
+* Corners, middles and centres of holes are caught when the mouse is near them. **Snap to grid** catches the crossings of a grid on the surface.
+* Ctrl and two clicks give the point half way between them.
+* A door in front of the panel does not matter: the click goes to the panel behind it. **Activate directly** shows one surface alone, from the front and with its grid.
+* {cmd:view3d.next_handle} changes the handle the item hangs on. On a rail, devices are held by their middle.
+* You can type a value instead of clicking: X and Y on the surface, `angle<length`, or a length towards the mouse. After the first point, X and Y count from it.
+
+**Tree** and **List** switch the layout space navigator between what stands on what and a sorted list. **Configure representation** sets what the names of items show, here and in the 3D view. {cmd:view3d.only_mounting_panels} and {cmd:view3d.only_doors} leave the rest out of the view, and {cmd:view3d.show_all} brings everything back.
+
+<a id="views-3d"></a>
+### Save a view of a cabinet
+
+1. Open {cmd:data.layout_spaces_navigator} and unfold **Layout space views**.
+2. Turn the 3D view as you want it, hide what is in the way, and click **Add current view** at one of the ten places.
+3. Type a name for it.
+
+**Use view** brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each place can have a key of its own in the settings of the shortcuts.
+
+<a id="edit-3d"></a>
+### Change a 3D layout
+
+1. Select the items in the 3D view.
+2. Choose a command under **Edit** or **Align** above the view, or with the right mouse button.
+3. Click what the line above the view asks for.
+
+| Command | What it does |
+|---|---|
+| {cmd:view3d.move} | Moves the selection from a base point to a target. An item put down on another surface belongs to it from then on |
+| {cmd:view3d.duplicate} | Copies in the same way. **Total** says how many there are in all |
+| {cmd:view3d.rotate_90} | Turns the selection on its surface by a right angle |
+| {cmd:view3d.rotate} | Turns by any **Angle** about an edge. The end you click nearer to sets the direction |
+| {cmd:view3d.change_length} | Moves the nearer end of a rail or duct. A typed number is the change in length |
+| {cmd:view3d.fit} | Ends the selected rails and ducts at one point |
+| {cmd:layout_space.unite} | Makes one item out of several. The point you click is its handle |
+| {cmd:view3d.align_horizontal} | Puts the middles on one line |
+| {cmd:view3d.space_horizontal} | Makes the gaps equal |
+| {cmd:view3d.line_up_left} | Closes the gaps |
+| {cmd:view3d.measure} | Measures between two points |
+| {cmd:view3d.auxiliary_line} | Draws a line whose ends and crossings are caught |
 
 <a id="models-3d"></a>
 <!-- help: #import3d; #import3d_definitions -->
 ### Use 3D models
 
-* {cmd:layout_space.import_step} reads a STEP file into a [macro](glossary.md#macro) project. Unite its parts, generate mounting surfaces and save it as a 3D macro. Name the macro at the part. **Degree of detailing** sets how finely curves are drawn. **Separate items** makes every object of the file an item of its own.
+* {cmd:layout_space.import_step} reads a STEP file into a [macro](glossary.md#macro) project. Unite its parts, define its mounting surfaces, handles and base points under **Mounting aids** above the view, and save it as a 3D macro. Name the macro at the part. **Degree of detailing** sets how finely curves are drawn. **Separate items** makes every object of the file an item of its own.
 * {cmd:layout_space.import_design_space} reads an enclosure from a mechanical CAD system into a new layout space. **Import** reads the file and then lists its objects: give each its **Function definition**, and **Import** again finishes. The assignments can be kept as a **Scheme**.
 * A large file takes a while. **Cancel**, or closing the dialog, ends the import and leaves the project as it was.
 * A part without a model is shown as a box of its size.

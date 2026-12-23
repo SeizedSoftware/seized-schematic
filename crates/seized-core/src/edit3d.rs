@@ -1,8 +1,9 @@
-//! Editing 3D objects (T8.11; spec P3D-022…025, P3D-036, P3D-039, P3D-040, GED-025~):
+//! Editing 3D objects (T8.11; spec P3D-022…025, P3D-039, P3D-040, GED-025~):
 //! duplicating with a constant spacing, grouping, rotating about an axis, fitting
-//! length-variable items to a common edge, lining up, auxiliary lines and measuring.
+//! length-variable items to a common edge, auxiliary lines and measuring.
 
 use crate::command::Change;
+use crate::logic3d as lg;
 use crate::mechanics3d::{self as m3, Store};
 use crate::object::{Document, Object, ObjectId};
 use crate::placement3d::{self as p3};
@@ -18,20 +19,12 @@ pub const AUX_KEYS: [&str; 6] = [
     "aux3d_x1", "aux3d_y1", "aux3d_z1", "aux3d_x2", "aux3d_y2", "aux3d_z2",
 ];
 
-/// Copies of item `id` with everything beneath it, the whole subtree given new ids and
-/// shifted by `offset` (in its parent's coordinates).
-fn copy_subtree(doc: &Document, id: ObjectId, offset: Vec3) -> Vec<Change> {
-    let parent = doc.get(id).and_then(|o| o.parent);
-    let mut copies = doc.copy_subtree(id, parent);
-    if let (Some(c), Some(src)) = (copies.first_mut(), doc.get(id)) {
-        let t = p3::placement(src);
-        for ch in p3::set_placement(
-            c.id,
-            &Rigid {
-                translation: t.translation + offset,
-                rotation: t.rotation,
-            },
-        ) {
+/// A copy of item `id` with everything beneath it, given new ids and mounted on `parent` at
+/// `t` (P3D-022).
+pub fn copy_to(doc: &Document, id: ObjectId, parent: ObjectId, t: &Rigid) -> Vec<Change> {
+    let mut copies = doc.copy_subtree(id, Some(parent));
+    if let Some(c) = copies.first_mut() {
+        for ch in p3::set_placement(c.id, t) {
             if let Change::SetProp {
                 key,
                 value: Some(v),
@@ -44,25 +37,6 @@ fn copy_subtree(doc: &Document, id: ObjectId, offset: Vec3) -> Vec<Change> {
         c.props.remove(GROUP_KEY, 0);
     }
     copies.into_iter().map(Change::Insert).collect()
-}
-
-/// Duplicate (P3D-022): `total` items in all from item `id`, the copies `spacing` apart
-/// (in its parent's coordinates); total 5 gives four copies.
-pub fn duplicate(
-    doc: &Document,
-    id: ObjectId,
-    total: u32,
-    spacing: Vec3,
-) -> Result<Vec<Change>, String> {
-    doc.get(id)
-        .filter(|o| p3::is_item(o))
-        .ok_or("Select a 3D item")?;
-    if total < 2 {
-        return Err("The total must be at least 2".into());
-    }
-    Ok((1..total)
-        .flat_map(|k| copy_subtree(doc, id, spacing * f64::from(k)))
-        .collect())
 }
 
 // --- Logical structure (P3D-005) ---------------------------------------------------------
@@ -244,9 +218,60 @@ pub fn rotate(
     Ok(p3::set_placement(id, &local))
 }
 
-/// Fit (P3D-024): each length-variable item of `ids` lengthened or shortened so its end
-/// reaches the plane through `edge` across its length (layout space coordinates), so all
-/// end flush there.
+/// Change length (P3D-024): length-variable item `id` made `length` long, its start or its
+/// end moving. What is mounted on it stays where it is.
+pub fn change_length(
+    doc: &Document,
+    id: ObjectId,
+    length: f64,
+    at_start: bool,
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    let mut out = m3::set_length(doc, id, length, store)?;
+    if !at_start {
+        return Ok(out);
+    }
+    let o = doc.get(id).ok_or("the item no longer exists")?;
+    let by = |d: f64| Rigid {
+        translation: v3(d, 0.0, 0.0),
+        rotation: Quat::IDENTITY,
+    };
+    // The item grows by `d` before its old start, so what it carries counts from there.
+    let d = length - m3::length_of(o);
+    out.extend(p3::set_placement(id, &p3::placement(o).then_inner(&by(-d))));
+    let gone: Vec<ObjectId> = out
+        .iter()
+        .filter_map(|c| match c {
+            Change::Remove(x) => Some(*x),
+            _ => None,
+        })
+        .collect();
+    for c in doc.children(id).filter(|c| !gone.contains(&c.id)) {
+        if p3::is_item(c) || lg::kind(c).is_some() {
+            out.extend(p3::set_placement(
+                c.id,
+                &by(d).then_inner(&p3::placement(c)),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// The start and end of length-variable item `o` in its layout space, in the middle of its
+/// top (P3D-024: where its snap points sit).
+pub fn length_ends(doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
+    m3::length_kind(o)?;
+    let (w, h) = m3::profile_of(o);
+    let t = p3::world(doc, o);
+    Some((
+        t.apply(v3(0.0, w / 2.0, h)),
+        t.apply(v3(m3::length_of(o), w / 2.0, h)),
+    ))
+}
+
+/// Fit (P3D-025): each length-variable item of `ids` lengthened or shortened at the end
+/// nearer the plane through `edge` across its length (layout space coordinates), so all end
+/// flush there.
 pub fn fit(
     doc: &Document,
     ids: &[ObjectId],
@@ -259,49 +284,11 @@ pub fn fit(
         if m3::length_kind(o).is_none() {
             return Err(format!("{} is not length-variable", o.text(p3::NAME_KEY)));
         }
-        let w = p3::world(doc, o);
-        let along = w.apply_direction(v3(1.0, 0.0, 0.0));
-        let length = (edge - w.translation).dot(along);
-        out.extend(m3::set_length(doc, *id, length, store)?);
-    }
-    Ok(out)
-}
-
-/// Line up (P3D-036): items `ids` moved along `direction` (a unit axis of their common
-/// parent) so they follow each other without gaps from the first in that direction; their
-/// sizes along it are `sizes`.
-pub fn line_up(
-    doc: &Document,
-    ids: &[ObjectId],
-    sizes: &[f64],
-    direction: Vec3,
-) -> Result<Vec<Change>, String> {
-    if ids.len() != sizes.len() || ids.len() < 2 {
-        return Err("Select at least two items to line up".into());
-    }
-    let mut items: Vec<(f64, ObjectId, f64, Rigid)> = ids
-        .iter()
-        .zip(sizes)
-        .map(|(id, s)| {
-            let o = doc.get(*id).ok_or("the item no longer exists")?;
-            let t = p3::placement(o);
-            Ok((t.translation.dot(direction), *id, *s, t))
-        })
-        .collect::<Result<_, String>>()?;
-    // Leftward lining up keeps the item furthest in -direction and pulls the rest to it.
-    items.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut at = items[0].0;
-    let mut out = Vec::new();
-    for (pos, id, size, t) in items {
-        let shift = at - pos;
-        out.extend(p3::set_placement(
-            id,
-            &Rigid {
-                translation: t.translation + direction * shift,
-                rotation: t.rotation,
-            },
-        ));
-        at += size;
+        let at = p3::world(doc, o).inverse().apply(edge).x;
+        let length = m3::length_of(o);
+        let at_start = at < length / 2.0;
+        let new = if at_start { length - at } else { at };
+        out.extend(change_length(doc, *id, new, at_start, store)?);
     }
     Ok(out)
 }
@@ -316,7 +303,8 @@ pub fn auxiliary_line(space: ObjectId, a: Vec3, b: Vec3) -> Object {
     o
 }
 
-fn aux_ends(o: &Object) -> (Vec3, Vec3) {
+/// The ends of auxiliary line `o`.
+pub fn aux_ends(o: &Object) -> (Vec3, Vec3) {
     let d = |k: &str| match o.get(k) {
         Some(Value::Dec(x)) => *x,
         _ => 0.0,
@@ -395,7 +383,7 @@ mod tests {
     use super::*;
     use crate::command::Session;
     use crate::layout_space;
-    use crate::logic3d::{self as lg, Kind};
+    use crate::logic3d::Kind;
     use crate::mechanics3d::{LengthHandle, LengthKind};
     use crate::props::{PropertyRegistry, class};
     use seized_geom::model3d::Model;
@@ -464,8 +452,9 @@ mod tests {
         // P3D-022 AC; P3D-024 AC: typing -50 shortens a rail by 50 mm.
         let (mut s, space, panel, surface) = panel();
         let r = rail(&mut s, surface, 100.0, 400.0);
-        s.commit("dup", duplicate(&s.doc, r, 5, v3(0.0, 100.0, 0.0)).unwrap())
-            .unwrap();
+        let up = crate::arrange3d::Target::By(v3(0.0, 100.0, 0.0));
+        let c = crate::arrange3d::copy_items(&s.doc, &[r], Vec3::default(), up, 5).unwrap();
+        s.commit("dup", c).unwrap();
         let rails: Vec<&Object> = p3::items_in(&s.doc, space)
             .into_iter()
             .filter(|o| m3::length_kind(o).is_some())
@@ -551,31 +540,35 @@ mod tests {
     }
 
     #[test]
-    fn modules_line_up_leftward_without_gaps() {
-        // P3D-036 AC.
-        let (mut s, space, _, _) = panel();
-        let mut ids = Vec::new();
-        for x in [100.0, 170.0, 260.0, 400.0] {
-            let o = p3::new_item(
-                space,
-                "Module",
-                "",
-                &Rigid {
-                    translation: v3(x, 50.0, 0.0),
-                    rotation: Quat::IDENTITY,
-                },
-                "",
-            );
-            ids.push(o.id);
-            s.commit("m", vec![Change::Insert(o)]).unwrap();
-        }
-        let c = line_up(&s.doc, &ids, &[45.0; 4], v3(1.0, 0.0, 0.0)).unwrap();
-        s.commit("line up", c).unwrap();
-        let xs: Vec<f64> = ids
-            .iter()
-            .map(|i| p3::placement(s.doc.get(*i).unwrap()).translation.x)
-            .collect();
-        assert_eq!(xs, [100.0, 145.0, 190.0, 235.0]);
+    fn a_rail_changed_at_its_start_keeps_its_end_and_what_is_on_it() {
+        // P3D-024 at the other end, P3D-025 on the left side of the items.
+        let (mut s, _, _, surface) = panel();
+        let r = rail(&mut s, surface, 100.0, 300.0);
+        let module = p3::new_item(
+            r,
+            "Module",
+            "",
+            &Rigid {
+                translation: v3(200.0, 0.0, 7.5),
+                rotation: Quat::IDENTITY,
+            },
+            "",
+        );
+        let m = module.id;
+        s.commit("module", vec![Change::Insert(module)]).unwrap();
+        let ends = |s: &Session| length_ends(&s.doc, s.doc.get(r).unwrap()).unwrap();
+        let before = ends(&s);
+        assert!(close(before.0, v3(50.0, 100.0, 10.5)), "{before:?}");
+        let on_it = p3::world(&s.doc, s.doc.get(m).unwrap()).translation;
+        let c = fit(&s.doc, &[r], v3(0.0, 700.0, 3.0), &mut store()).unwrap();
+        s.commit_system("fit", c).unwrap();
+        assert!((length(&s, r) - 350.0).abs() < 1e-9);
+        let after = ends(&s);
+        assert!(close(after.1, before.1) && close(after.0, v3(0.0, 100.0, 10.5)));
+        assert!(close(
+            p3::world(&s.doc, s.doc.get(m).unwrap()).translation,
+            on_it
+        ));
     }
 
     #[test]

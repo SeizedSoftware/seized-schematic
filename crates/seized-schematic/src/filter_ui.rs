@@ -107,10 +107,14 @@ pub enum NavList {
     /// The 2D panel layout navigator (GED-073): the parts of the devices and their
     /// placements, as [`seized_core::panel_tree::tested`] makes them.
     PanelLayout,
+    /// The layout space navigator (P3D-003): the items of its layout spaces.
+    LayoutSpaces,
+    /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
+    MountingLayout,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 12] = [
+    pub const ALL: [NavList; 14] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -123,6 +127,8 @@ impl NavList {
         NavList::Macros,
         NavList::Segments,
         NavList::PanelLayout,
+        NavList::LayoutSpaces,
+        NavList::MountingLayout,
     ];
 
     /// The scheme group of its filters.
@@ -140,6 +146,8 @@ impl NavList {
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
             NavList::PanelLayout => "filter.panel_layout",
+            NavList::LayoutSpaces => "filter.layout_spaces",
+            NavList::MountingLayout => "filter.mounting_layout_3d",
         }
     }
 
@@ -171,6 +179,8 @@ impl NavList {
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
             NavList::Bom | NavList::PanelLayout => false,
             NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
+            NavList::MountingLayout => !seized_core::placement3d::is_item(o),
         }
     }
 

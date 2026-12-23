@@ -190,12 +190,22 @@ pub fn box_of(
     bounds: &dyn Fn(&Object) -> Option<(Vec3, Vec3)>,
     with_clearances: bool,
 ) -> Option<Obb> {
-    let (mut lo, mut hi) = bounds(o)?;
-    if with_clearances && let Some([l, r, above, below, front]) = clearances(doc, o) {
-        lo = lo - v3(l, below, 0.0);
-        hi = hi + v3(r, above, front);
-    }
+    let (lo, hi) = bounds(o).map(|b| {
+        if with_clearances {
+            with_clearance(doc, o, b)
+        } else {
+            b
+        }
+    })?;
     Some(Obb::new(&p3::world(doc, o), lo, hi))
+}
+
+/// Bounds `lo..hi` of item `o` grown by its part's mounting clearances (P3D-038).
+pub fn with_clearance(doc: &Document, o: &Object, (lo, hi): (Vec3, Vec3)) -> (Vec3, Vec3) {
+    match clearances(doc, o) {
+        Some([l, r, above, below, front]) => (lo - v3(l, below, 0.0), hi + v3(r, above, front)),
+        None => (lo, hi),
+    }
 }
 
 /// The colliding pairs of layout space `space` (P3D-037), each once.
@@ -278,6 +288,34 @@ pub fn check_changes(
         .into_iter()
         .flat_map(|s| collisions(&copy, s, bounds, with_clearances))
         .filter(|(a, b)| touched.contains(a) || touched.contains(b))
+        .collect()
+}
+
+/// The items of layout space `space` that boxes `boxes`, mounted on `parent`, would collide
+/// with (P3D-037: a preview shows it before anything is placed). Items below one of `without`
+/// are not counted: they are the ones being moved.
+pub fn hit_by(
+    doc: &Document,
+    space: ObjectId,
+    parent: ObjectId,
+    boxes: &[Obb],
+    without: &[ObjectId],
+    bounds: &dyn Fn(&Object) -> Option<(Vec3, Vec3)>,
+    with_clearances: bool,
+) -> Vec<ObjectId> {
+    let mut new = Object::new(crate::function::CLASS);
+    new.parent = Some(parent);
+    let gone: std::collections::HashSet<ObjectId> =
+        without.iter().flat_map(|id| doc.subtree(*id)).collect();
+    p3::items_in(doc, space)
+        .into_iter()
+        .filter(|o| !gone.contains(&o.id) && !exempt(doc, &new, o))
+        .filter(|o| {
+            box_of(doc, o, bounds, with_clearances)
+                .map(|b| b.shrunk(TOUCH))
+                .is_some_and(|b| boxes.iter().any(|n| n.shrunk(TOUCH).overlaps(&b)))
+        })
+        .map(|o| o.id)
         .collect()
 }
 

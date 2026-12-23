@@ -511,7 +511,6 @@ pub(crate) mod routing_tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::identifier::Block;
-    use seized_core::mechanics3d::DistanceReference;
     use seized_core::object::Object;
     use seized_core::value::Value;
 
@@ -557,7 +556,7 @@ pub(crate) mod routing_tests {
             surface,
             &fs[..1],
             (100.0, 600.0),
-            (0.0, DistanceReference::Edges),
+            &Default::default(),
             (40.0, 80.0, 60.0),
         )
         .unwrap();
@@ -565,7 +564,7 @@ pub(crate) mod routing_tests {
             surface,
             &fs[1..],
             (600.0, 600.0),
-            (0.0, DistanceReference::Edges),
+            &Default::default(),
             (40.0, 80.0, 60.0),
         )
         .unwrap();

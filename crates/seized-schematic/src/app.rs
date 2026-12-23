@@ -2899,6 +2899,7 @@ mod ui_tests {
     mod pilot_cabinet;
     mod property_model;
     mod sequence;
+    mod view3d_mouse;
 
     #[test]
     fn the_production_client_covers_the_window_and_leaves() {

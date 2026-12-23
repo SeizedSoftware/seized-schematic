@@ -28,6 +28,15 @@ Ein [Bauraum](glossary.md#layout-space) ist ein 3D-Raum für einen Schrank oder 
 * Das Mausrad zoomt.
 * Der Würfel in der Ecke dreht die Ansicht: Klicken Sie auf eine Seite, eine Kante oder eine Ecke. {cmd:view3d.home} kehrt zum Anfang zurück.
 
+<a id="select-3d"></a>
+### In der 3D-Ansicht auswählen
+
+* Das Teil unter der Maus wird umrandet. Ein Klick wählt es mit seiner Gruppe aus. Strg und ein Klick nimmt ein Teil dazu oder heraus.
+* Alt und ein Klick listet alle Teile an der Stelle auf, auch die dahinter.
+* Ziehen Sie einen Rahmen von links nach rechts, um auszuwählen, was darin liegt. Von rechts nach links wählt er auch aus, was er berührt.
+* Ziehen Sie ein ausgewähltes Teil, um die Auswahl zu verschieben. Mit Strg ziehen Sie eine Kopie.
+* Ein Doppelklick öffnet die Eigenschaften. Die rechte Maustaste bietet die Befehle für die Auswahl an.
+
 ## Vorgehensweise
 
 <a id="panel-2d"></a>
@@ -56,16 +65,55 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:in
 ### Einen Schrank in 3D aufbauen
 
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
-2. Platzieren Sie ein **Gehäuse** oder eine **Freie Montageplatte**, dann Schienen und Kanäle. Geben Sie Positionen und Längen als Zahlen ein.
-3. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Wählen Sie einige und die Montagefläche und klicken Sie auf **Platzieren**. Sie werden nacheinander im eingegebenen **Abstand** platziert.
-4. Teile, die kollidieren würden, werden abgelehnt und farbig gezeigt.
+2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
+3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen.
 
-Das Kontextmenü des Bauraum-Navigators verbirgt, kopiert, dreht, gruppiert und fluchtet Teile und misst Abstände.
+Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
+
+* Ecken, Mitten und Lochmitten werden gefangen, wenn die Maus in ihrer Nähe ist. **Am Raster fangen** fängt die Schnittpunkte eines Rasters auf der Fläche.
+* Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
+* Eine Tür vor der Platte stört nicht: Der Klick geht auf die Platte dahinter. **Direkt aktivieren** zeigt eine Fläche allein, von vorn und mit ihrem Raster.
+* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten.
+* Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
+
+**Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
+
+<a id="views-3d"></a>
+### Eine Ansicht eines Schranks speichern
+
+1. Öffnen Sie {cmd:data.layout_spaces_navigator} und klappen Sie **Bauraumansichten** auf.
+2. Drehen Sie die 3D-Ansicht wie gewünscht, blenden Sie aus, was im Weg ist, und klicken Sie an einem der zehn Plätze auf **Aktuelle Ansicht hinzufügen**.
+3. Geben Sie ihr einen Namen.
+
+**Ansicht verwenden** holt sie zurück. **Blickwinkel** und **Sichtbarkeit** legen fest, ob sie die Blickrichtung, das Ausgeblendete oder beides ändert. Jeder Platz kann in den Einstellungen der Tastenkürzel eine eigene Taste bekommen.
+
+<a id="edit-3d"></a>
+### Einen 3D-Aufbau ändern
+
+1. Wählen Sie die Teile in der 3D-Ansicht aus.
+2. Wählen Sie einen Befehl unter **Bearbeiten** oder **Ausrichten** über der Ansicht oder mit der rechten Maustaste.
+3. Klicken Sie an, wonach die Zeile über der Ansicht fragt.
+
+| Befehl | Was er tut |
+|---|---|
+| {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
+| {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
+| {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
+| {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante. Das näher angeklickte Ende bestimmt die Richtung |
+| {cmd:view3d.change_length} | Verschiebt das nähere Ende einer Schiene oder eines Kanals. Eine eingegebene Zahl ist die Längenänderung |
+| {cmd:view3d.fit} | Lässt die ausgewählten Schienen und Kanäle an einem Punkt enden |
+| {cmd:layout_space.unite} | Macht aus mehreren Teilen eines. Der angeklickte Punkt ist sein Bezugspunkt |
+| {cmd:view3d.align_horizontal} | Setzt die Mitten auf eine Linie |
+| {cmd:view3d.space_horizontal} | Macht die Lücken gleich groß |
+| {cmd:view3d.line_up_left} | Schließt die Lücken |
+| {cmd:view3d.measure} | Misst zwischen zwei Punkten |
+| {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
 
 <a id="models-3d"></a>
 ### 3D-Modelle verwenden
 
-* {cmd:layout_space.import_step} liest eine STEP-Datei in ein Makroprojekt. Vereinen Sie ihre Teile, erzeugen Sie Montageflächen und speichern Sie sie als 3D-Makro. Nennen Sie das [Makro](glossary.md#macro) am Artikel. **Detaillierungsgrad** bestimmt, wie fein Rundungen gezeichnet werden. **Einzelne Elemente** macht jedes Objekt der Datei zu einem eigenen Objekt.
+* {cmd:layout_space.import_step} liest eine STEP-Datei in ein Makroprojekt. Vereinen Sie ihre Teile, legen Sie über der Ansicht unter **Montagehilfen** ihre Montageflächen, Bezugspunkte und Basispunkte fest und speichern Sie sie als 3D-Makro. Nennen Sie das [Makro](glossary.md#macro) am Artikel. **Detaillierungsgrad** bestimmt, wie fein Rundungen gezeichnet werden. **Einzelne Elemente** macht jedes Objekt der Datei zu einem eigenen Objekt.
 * {cmd:layout_space.import_design_space} liest ein Gehäuse aus einem mechanischen CAD-System in einen neuen Bauraum. **Importieren** liest die Datei und listet dann ihre Objekte auf: Geben Sie jedem seine **Funktionsdefinition**, und schließen Sie mit **Importieren** ab. Die Zuordnungen lassen sich als **Schema** aufheben.
 * Eine große Datei braucht eine Weile. **Abbrechen** oder das Schließen des Dialogs beendet den Import und lässt das Projekt, wie es war.
 * Ein Artikel ohne Modell erscheint als Quader in seiner Größe.
