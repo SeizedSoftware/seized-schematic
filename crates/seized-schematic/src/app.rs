@@ -1940,7 +1940,7 @@ impl SeizedSchematicApp {
                     keep = !crate::qr_ui::qr_dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::FunctionDefinitions(d) => {
-                    keep = crate::function_definitions_ui::dialog_ui(ui, &i, d)
+                    keep = crate::function_definitions_ui::dialog_ui(&mut self.state, ui, &i, d)
                         == crate::function_definitions_ui::Answer::Open;
                 }
                 Dialog::SyncTexts(d) => {

@@ -49,6 +49,9 @@ impl Element {
 /// The package kind this program writes (FDEF-056).
 pub const PACKAGE_KIND: &str = "seized-schematic-parts";
 
+/// A user's function definition a template names (ADR-0254).
+const OWN_DEFINITION: &str = "function-definition";
+
 /// How an element's attributes map to an object class (ADR-0072): the class, the key prefix
 /// stripped, and the names the spec spells differently (key without prefix, attribute).
 struct Spec {
@@ -608,6 +611,23 @@ pub fn export(doc: &Document, ids: &[ObjectId], complete: bool, unit: LengthUnit
             root.children.push(element_of(&DEFINITION, p, unit));
         }
     }
+    // The user's function definitions the templates name (ADR-0254).
+    let mut own: Vec<&str> = Vec::new();
+    for v in parts::parts(doc).filter(|o| numbers.iter().any(|n| n == Part(o).number())) {
+        for t in crate::function_template::templates(doc, v.id) {
+            let key = t.text(crate::function_template::DEFINITION_KEY);
+            if let Some(text) = crate::own_definitions::text(key)
+                && !own.contains(&text)
+            {
+                own.push(text);
+            }
+        }
+    }
+    for text in own {
+        let mut e = Element::new(OWN_DEFINITION);
+        e.set("data", text);
+        root.children.push(e);
+    }
     for id in records {
         let Some(o) = doc.get(id) else { continue };
         let e = match o.class.as_str() {
@@ -868,7 +888,13 @@ pub fn import(
             "Package kind {k} is not {PACKAGE_KIND}; read as far as possible"
         ));
     }
-    // Property definitions first, so the parts' values are known (FDEF-098): only added.
+    // Function definitions first: the templates name them.
+    for e in pkg.children.iter().filter(|e| e.name == OWN_DEFINITION) {
+        if let Err(err) = crate::own_definitions::register(e.attr("data").unwrap_or("")) {
+            out.warnings.push(format!("Function definition: {err}"));
+        }
+    }
+    // Then property definitions, so the parts' values are known (FDEF-098): only added.
     let mut reg = reg.clone();
     let mut defs = Document::new();
     for e in pkg.children.iter().filter(|e| e.name == DEFINITION.element) {
@@ -952,7 +978,7 @@ pub fn import(
                 });
                 (&ADDRESS, None, parts::SHORT_NAME_KEY, found)
             }
-            "part" | "parts-package" | "property-definition" => continue,
+            "part" | "parts-package" | "property-definition" | OWN_DEFINITION => continue,
             other => {
                 let w = format!("Element {other} skipped");
                 if !out.warnings.contains(&w) {

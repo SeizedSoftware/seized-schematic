@@ -265,6 +265,7 @@ pub mod numbering_pattern;
 pub mod object;
 pub mod options;
 pub mod outline;
+pub mod own_definitions;
 pub mod page;
 pub mod page_copy;
 pub mod panel_layout;

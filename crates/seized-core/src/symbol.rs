@@ -311,6 +311,13 @@ pub struct SymbolArrangement {
     pub texts: Vec<Placeholder>,
 }
 
+/// What a symbol's text holds beside the symbol: the text of its function definition when
+/// that is a user's own (ADR-0254).
+#[derive(Serialize, Deserialize)]
+struct WithDefinition {
+    own_definition: Option<String>,
+}
+
 /// One symbol (DEV-018).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Symbol {
@@ -619,12 +626,34 @@ impl Symbol {
 
     /// The symbol file's text.
     pub fn to_toml(&self) -> String {
-        toml::to_string(self).expect("a symbol serialises")
+        let mut text = toml::to_string(self).expect("a symbol serialises");
+        // A user's own function definition goes along, so the symbol opens anywhere.
+        if let Some(own) = self
+            .function
+            .as_deref()
+            .and_then(crate::own_definitions::text)
+        {
+            let with = WithDefinition {
+                own_definition: Some(own.to_string()),
+            };
+            text = toml::to_string(&with).expect("a text serialises") + &text;
+        }
+        text
     }
 
     /// Read a symbol file and validate it.
     pub fn from_toml(text: &str) -> Result<Symbol, SymbolError> {
-        let s: Symbol = toml::from_str(text).map_err(|e| SymbolError::Parse(e.to_string()))?;
+        let parse = |e: toml::de::Error| SymbolError::Parse(e.to_string());
+        let s: Symbol = toml::from_str(text).map_err(parse)?;
+        if s.function
+            .as_deref()
+            .is_some_and(crate::own_definitions::is_own)
+        {
+            let with: WithDefinition = toml::from_str(text).map_err(parse)?;
+            if let Some(own) = with.own_definition {
+                crate::own_definitions::register(&own).map_err(SymbolError::Parse)?;
+            }
+        }
         s.validate()?;
         Ok(s)
     }

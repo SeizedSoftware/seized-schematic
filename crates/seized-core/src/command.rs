@@ -968,6 +968,8 @@ impl Session {
                     v.extend(crate::sequence::after_edit(&self.doc, &applied));
                     // ADR-0257: the lines between GRAFCET elements follow the elements.
                     v.extend(crate::grafcet::after_edit(&self.doc, &applied, &inverse));
+                    // ADR-0254: a user's function definition comes with what uses it.
+                    v.extend(crate::own_definitions::after_edit(&self.doc, &applied));
                     v
                 }
                 // ADR-0090: in a revision project the pages an edit touched become drafts.

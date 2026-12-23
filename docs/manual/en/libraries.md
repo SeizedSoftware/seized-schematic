@@ -142,6 +142,18 @@ The project settings choose the plot frame for new pages. A page can have its ow
 
 {cmd:master.function_definitions} is the list of everything a symbol can be, by category and group. For each definition it shows the connection points and the attributes, for example whether it can be a [main function](glossary.md#main-function).
 
+You can add definitions of your own beside the delivered ones, which stay as they are:
+
+1. Select the definition that comes closest and choose **New…**.
+2. Choose or type the **Category** and the **Definition group**, and type the **Name**.
+3. Set the number of **Connection points**. **Logic…** says what each of them does.
+4. Under **Store in** choose the **Project**, the **User library** or both.
+5. Confirm with **OK**.
+
+The user library is a file in the folder of the symbol libraries. You find its definitions in every project, and so does everyone who uses that folder. A project keeps the definitions it uses, and so do macros, symbols and exported parts. You can pass them on without your library.
+
+**Edit…** changes a definition everywhere in the open project. The number of connection points stays while the definition is in use. **Delete** takes away a definition that the project does not use.
+
 ## Reference
 
 <a id="editor-navigation"></a>

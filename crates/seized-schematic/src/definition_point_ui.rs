@@ -75,13 +75,19 @@ pub struct ConnectionSubject {
     pub target: Option<seized_core::connection::End>,
 }
 
-/// The connection definitions offered (CON-027: only connection definitions).
-pub fn connection_definitions() -> Vec<(&'static str, &'static str)> {
+/// The connection definitions offered (CON-027: only connection definitions), the
+/// project's own after the delivered ones.
+pub fn connection_definitions(state: &AppState) -> Vec<(&'static str, &'static str)> {
     let prefix = connection::definition_for(seized_core::point_logic::PointKind::Undefined);
     let group = prefix.rsplit_once('/').map_or("", |(g, _)| g);
+    let own = state
+        .session()
+        .map(|s| seized_core::own_definitions::in_document(&s.doc))
+        .unwrap_or_default();
     seized_core::function_definitions::library()
         .definitions
         .iter()
+        .chain(own)
         .filter(|d| !d.deprecated && d.key.starts_with(group))
         .map(|d| (d.key.as_str(), d.name()))
         .collect()
@@ -785,7 +791,7 @@ fn data_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut DefinitionPoi
         }
         let l = ui.add_enabled(rest, egui::Label::new(i.tr("Function definition")));
         ui.add_enabled_ui(rest, |ui| {
-            let defs = connection_definitions();
+            let defs = connection_definitions(state);
             let current = defs.iter().find(|(k, _)| *k == d.definition).map_or_else(
                 || i.tr("From the connection points").to_string(),
                 |(_, n)| i.tr(n).to_string(),

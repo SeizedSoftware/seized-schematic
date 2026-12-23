@@ -5114,7 +5114,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         def(
             "master.function_definitions",
             "Function definitions",
-            "Browse the function definitions delivered with Seized Schematic",
+            "Browse the function definitions and add your own",
             None,
         ),
         |s: &mut AppState, _| {

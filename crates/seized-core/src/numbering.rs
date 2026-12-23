@@ -819,9 +819,17 @@ impl Online {
     /// The identifier a new function of `definition` gets (NUM-031): the first of the
     /// identifier set's, else `fallback` (its symbol's letters).
     pub fn identifier<'a>(&'a self, definition: &str, fallback: &'a str) -> &'a str {
-        self.identifiers
-            .get(definition)
-            .and_then(|ids| ids.first())
+        use crate::own_definitions as own;
+        let of = |k: &str| self.identifiers.get(k).and_then(|ids| ids.first());
+        // A user's own definition without an entry takes what its group has (ADR-0254).
+        let of_group = || {
+            let (group, _) = definition.rsplit_once('/')?;
+            let library = crate::function_definitions::library();
+            let mut keys = library.definitions.iter().map(|d| &d.key);
+            of(keys.find(|k| k.rsplit_once('/').is_some_and(|(g, _)| g == group))?)
+        };
+        of(own::settings_key(definition))
+            .or_else(|| own::is_own(definition).then(of_group).flatten())
             .map_or(fallback, String::as_str)
     }
 }

@@ -130,6 +130,18 @@ Die Projekteinstellungen wählen das Normblatt für neue Seiten. Eine Seite kann
 
 {cmd:master.function_definitions} ist die Liste von allem, was ein Symbol sein kann, nach Kategorie und Gruppe. Zu jeder Definition zeigt sie die Anschlüsse und die Merkmale, zum Beispiel ob sie eine [Hauptfunktion](glossary.md#main-function) sein kann.
 
+Neben den mitgelieferten Definitionen, die bleiben, wie sie sind, können Sie eigene anlegen:
+
+1. Wählen Sie die Definition, die am nächsten kommt, und dann **Neu…**.
+2. Wählen oder schreiben Sie **Kategorie** und **Definitionsgruppe** und füllen Sie **Name** aus.
+3. Stellen Sie die Zahl der **Anschlüsse** ein. **Logik…** legt fest, was jeder von ihnen tut.
+4. Wählen Sie unter **Speichern in** das **Projekt**, die **Benutzerbibliothek** oder beides.
+5. Bestätigen Sie mit **OK**.
+
+Die Benutzerbibliothek ist eine Datei im Ordner der Symbolbibliotheken. Ihre Definitionen finden Sie in jedem Projekt, und ebenso alle, die diesen Ordner benutzen. Ein Projekt behält die Definitionen, die es benutzt, ebenso Makros, Symbole und exportierte Artikel. Sie können sie ohne Ihre Bibliothek weitergeben.
+
+**Bearbeiten…** ändert eine Definition überall im geöffneten Projekt. Die Zahl der Anschlüsse bleibt, solange die Definition benutzt wird. **Löschen** entfernt eine Definition, die das Projekt nicht benutzt.
+
 ## Referenz
 
 <a id="editor-navigation"></a>

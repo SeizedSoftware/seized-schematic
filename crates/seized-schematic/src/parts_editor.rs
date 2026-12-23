@@ -3147,7 +3147,7 @@ fn dialogs(state: &mut AppState, ctx: &egui::Context, i: &I18n, ed: &mut PartsEd
         egui::Window::new(i.tr("Function definition"))
             .default_width(880.0)
             .show(ctx, |ui| {
-                match crate::function_definitions_ui::dialog_ui(ui, i, &mut d) {
+                match crate::function_definitions_ui::dialog_ui(state, ui, i, &mut d) {
                     crate::function_definitions_ui::Answer::Open => {}
                     crate::function_definitions_ui::Answer::Closed => keep = false,
                     crate::function_definitions_ui::Answer::Chosen(key) => {

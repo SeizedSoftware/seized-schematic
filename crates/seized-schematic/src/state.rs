@@ -520,6 +520,8 @@ pub struct AppState {
     pub templates_dir: PathBuf,
     /// Folder of the symbol libraries (`user.symbols_dir`, expanded).
     pub symbols_dir: PathBuf,
+    /// The function definitions on offer (ADR-0254).
+    pub definitions: crate::function_definitions_ui::Offered,
     /// Folder of the forms (`user.forms_dir`, expanded; ADR-0066).
     pub forms_dir: PathBuf,
     /// Folder of the macros (`user.macros_dir`, expanded; ADR-0086).
@@ -1235,6 +1237,7 @@ impl AppState {
             projects_dir: default_projects_dir(),
             templates_dir: default_projects_dir(),
             symbols_dir: default_projects_dir(),
+            definitions: Default::default(),
             forms_dir: default_projects_dir(),
             macros_dir: default_projects_dir(),
             last_macro: None,
