@@ -1,22 +1,23 @@
 //! Nailboards (T10.12, ADR-0158; spec HDOC-001, HDOC-003, HDOC-008, HDOC-031): a 2D document
 //! of the harness project owning a 1:1 graphics page; its sources (harnesses of one kind of
 //! 3D document); the harness topology flattened with true segment lengths and directions
-//! from the best-fit plane; the generated page content with its source signature; and the
-//! nailboard's own bending radii, never below the original.
+//! from the best-fit plane; the source signature; and the nailboard's own bending radii,
+//! never below the original. What is drawn from the layout is [`crate::harness_drawing`]'s.
 
 use std::collections::BTreeMap;
 
+use seized_geom::Point;
 use seized_geom::view3d::{Vec3, v3};
-use seized_geom::{Dim, DimKind, Point, Shape};
 
 use crate::command::Change;
-use crate::harness_doc as hd;
+pub use crate::harness_drawing::update;
+use crate::harness_drawing_layout as hl;
+pub use crate::harness_drawing_layout::{Layout, Pin, Segment};
 use crate::harness_groups as hg;
-use crate::harness_paths::{self as hpa, End, EndSide};
+use crate::harness_paths as hpa;
 use crate::harness_project::{self as hpj, DocKind};
-use crate::harness_routing as hr;
 use crate::object::{Document, Object, ObjectId};
-use crate::value::{Lang, MlText, Value};
+use crate::value::Value;
 
 /// The nailboard's page (ADR-0158).
 pub const PAGE_KEY: &str = "harness_nailboard.page";
@@ -32,16 +33,6 @@ pub const RADII_KEY: &str = "harness_nailboard.radii";
 pub const OF_KEY: &str = "nailboard_of";
 /// The margin round the drawing, mm.
 const MARGIN: f64 = 20.0;
-/// The size of drawn control points and pins, mm.
-const POINT_RADIUS: f64 = 2.0;
-const PIN_RADIUS: f64 = 3.0;
-/// How far dimensions stand off their segment, mm.
-const DIM_OFFSET: f64 = 8.0;
-/// How far stacked decorations stand apart, mm (HDOC-016).
-const DECORATION_STEP: f64 = 5.0;
-/// Half the length of a gap's strokes across its segment, mm (HDOC-046).
-const GAP_STROKE: f64 = 4.0;
-
 /// One source: a harness and its 3D document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Source {
@@ -146,42 +137,6 @@ pub fn set_sources(doc: &Document, nb: &Object, want: &[Source]) -> Result<Chang
     ))
 }
 
-/// The nailboard topology flattened (ADR-0158).
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Layout {
-    /// Node positions on the board, mm.
-    pub nodes: Vec<[f64; 2]>,
-    pub segments: Vec<Segment>,
-    /// Wire ends: the node and their label (`X1:2`).
-    pub pins: Vec<(usize, String)>,
-    /// Bundle control points: the node and the control point's id.
-    pub points: Vec<(usize, ObjectId)>,
-    /// Where each connectable object's symbol goes (HPRT-042): the placement, the node its
-    /// longest wire ends at, and the node that wire comes from.
-    pub symbols: Vec<(ObjectId, usize, usize)>,
-    /// The shrunk segments (HDOC-046): their two nodes, the shrink, and the length drawn.
-    pub gaps: Vec<(usize, usize, crate::harness_board_segments::Shrink, f64)>,
-}
-
-/// One segment of the board: two nodes, its true length and the path it belongs to.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Segment {
-    pub a: usize,
-    pub b: usize,
-    pub length: f64,
-    pub source: ObjectId,
-}
-
-/// The members of `sources` that are paths of `kind`.
-fn paths<'a>(doc: &'a Document, sources: &[Source], kind: &str) -> Vec<&'a Object> {
-    sources
-        .iter()
-        .flat_map(|s| hg::members(doc, s.document, s.harness))
-        .filter_map(|m| doc.get(m))
-        .filter(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == kind)
-        .collect()
-}
-
 /// The unit normal of the best-fit plane through `pts` (the direction of least spread),
 /// with the two in-plane axes, largest spread first.
 fn best_fit(pts: &[Vec3]) -> (Vec3, Vec3, Vec3) {
@@ -238,140 +193,130 @@ fn best_fit(pts: &[Vec3]) -> (Vec3, Vec3, Vec3) {
     (ev[2].1, ev[0].1, ev[1].1)
 }
 
-/// The harness topology of `sources` flattened at 1:1 (ADR-0158): bundle points as nodes
-/// joined within the connection threshold, segments with their true lengths, directions
-/// from the best-fit plane (a workdesk's XY as is); wires through no bundle are segments of
-/// their own; wire ends are pins at the nearest node, or nodes of their own beyond it. The
-/// board's own edits `adjust` (T10.65) then turn segments, shorten shrunk ones and shift
-/// moved parts.
+/// A bend's arc (HDOC-031): for a turn of `turn` radians with radius `r`, how much of each
+/// side it takes.
+fn tangent(r: f64, turn: f64) -> f64 {
+    r * (turn / 2.0).tan()
+}
+
+/// The harness topology of `sources` flattened at 1:1 (ADR-0158): segments with their true
+/// lengths, directions from the best-fit plane (a workdesk's XY as is), each part beside the
+/// ones before. The board's own edits `adjust` (T10.65) then turn segments, shorten shrunk
+/// ones and shift moved parts. Control points in `radii` are rounded, their sides set
+/// further apart so that the way along the arc keeps its true length. `board` adds the
+/// user points of that nailboard (HDOC-030).
 pub fn flatten(
     doc: &Document,
     sources: &[Source],
     adjust: &crate::harness_board_segments::Adjust,
+    radii: &BTreeMap<ObjectId, f64>,
+    board: Option<ObjectId>,
 ) -> Layout {
-    let tol = hr::DEFAULT_THRESHOLD;
-    let mut nodes3: Vec<Vec3> = Vec::new();
-    let node = |p: Vec3, nodes3: &mut Vec<Vec3>| -> usize {
-        match nodes3.iter().position(|n| (*n - p).length() <= tol) {
-            Some(i) => i,
-            None => {
-                nodes3.push(p);
-                nodes3.len() - 1
-            }
-        }
-    };
-    let mut edges: Vec<(usize, usize, f64, ObjectId)> = Vec::new();
-    let mut points = Vec::new();
-    for b in paths(doc, sources, "bundle") {
-        let pts = hpa::points(doc, b);
-        let ids: Vec<usize> = pts.iter().map(|p| node(p.at, &mut nodes3)).collect();
-        let cps = hpa::control_points(doc, b.id);
-        for (k, c) in cps.iter().enumerate() {
-            // Point k + 1 of the path is control point k: the start is point 0.
-            if let Some(n) = ids.get(k + 1) {
-                points.push((*n, c.id));
-            }
-        }
-        let r = b
-            .get(hpa::RADIUS_KEY)
-            .and_then(Value::as_dec)
-            .unwrap_or(0.0);
-        for (k, w) in ids.windows(2).enumerate() {
-            if w[0] != w[1] {
-                let len = seized_geom::harness_path::span_length(
-                    &pts,
-                    hpa::interpolation(b),
-                    r,
-                    k,
-                    k + 1,
-                );
-                edges.push((w[0], w[1], len, b.id));
-            }
-        }
-    }
-    let mut pins = Vec::new();
-    // Per placement: its longest wire's end node, where that wire comes from, its length.
-    let mut longest: std::collections::BTreeMap<ObjectId, (usize, Option<usize>, f64)> =
-        std::collections::BTreeMap::new();
-    for w in paths(doc, sources, "wire") {
-        let routed = !hr::routed(w).is_empty();
-        let mut ends = Vec::new();
-        let mut at_pin: Vec<(ObjectId, usize, Option<usize>)> = Vec::new();
-        for side in [EndSide::A, EndSide::B] {
-            let e = hpa::end(w, side);
-            let Some(p) = hpa::end_position(doc, e).map(|p| v3(p[0], p[1], p[2])) else {
-                continue;
-            };
-            let label = match e {
-                End::Pin { placement, pin } => {
-                    let pl = doc.get(placement);
-                    let name = pl.map(|x| x.text(hd::NAME_KEY)).unwrap_or("");
-                    let pin = doc
-                        .get(pin)
-                        .map(|x| x.text(crate::harness_pins::DESIGNATION_KEY))
-                        .unwrap_or("");
-                    format!("{name}:{pin}")
-                }
-                End::Aux(a) => doc
-                    .get(a)
-                    .map(|x| x.text(hd::NAME_KEY).to_string())
-                    .unwrap_or_default(),
-                End::Free(_) => String::new(),
-            };
-            let near = nodes3
-                .iter()
-                .enumerate()
-                .min_by(|a, b| (*a.1 - p).length().total_cmp(&(*b.1 - p).length()))
-                .map(|(i, n)| (i, (*n - p).length()));
-            let n = match near {
-                Some((i, d)) if d <= tol => i,
-                Some((i, d)) if routed => {
-                    // The wire leaves its bundle's nearest point for its pin.
-                    nodes3.push(p);
-                    let n = nodes3.len() - 1;
-                    edges.push((i, n, d, w.id));
-                    if let End::Pin { placement, .. } = e {
-                        at_pin.push((placement, n, Some(i)));
-                    }
-                    pins.push((n, label));
-                    ends.push(n);
-                    continue;
-                }
-                _ => node(p, &mut nodes3),
-            };
-            if let End::Pin { placement, .. } = e {
-                at_pin.push((placement, n, None));
-            }
-            pins.push((n, label));
-            ends.push(n);
-        }
-        let len = hr::raw_length(doc, w);
-        for (pl, n, from) in at_pin {
-            // Unless it leaves a bundle, the wire comes from its other end.
-            let from = from.or_else(|| ends.iter().copied().find(|x| *x != n));
-            if longest.get(&pl).is_none_or(|l| len > l.2) {
-                longest.insert(pl, (n, from, len));
-            }
-        }
-        if !routed && let [a, b] = ends[..] {
-            edges.push((a, b, hr::raw_length(doc, w), w.id));
-        }
-    }
-    // Directions: the best-fit plane, or a workdesk's XY.
+    let g = hl::graph(doc, &hl::harness_members(doc, sources), board, false);
     let workdesk = sources
         .first()
         .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk));
     let (_, u, v) = if workdesk {
         (v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0))
     } else {
-        best_fit(&nodes3)
+        best_fit(&g.nodes)
     };
-    let cp_of: BTreeMap<usize, ObjectId> = points.iter().map(|(n, c)| (*n, *c)).collect();
+    // HDOC-046: the lengths drawn: a shrunk stretch's segments give up the shrinking in
+    // proportion to their length.
+    let mut drawn: Vec<f64> = g.segments.iter().map(|s| s.length).collect();
     let mut gaps = Vec::new();
-    let mut component: Vec<usize> = vec![usize::MAX; nodes3.len()];
-    let mut pos: Vec<Option<[f64; 2]>> = vec![None; nodes3.len()];
+    let node_of = |id: ObjectId| g.points.iter().find(|(_, c)| *c == id).map(|(n, _)| *n);
+    for s in &adjust.shrinks {
+        let (Some(a), Some(b)) = (node_of(s.a), node_of(s.b)) else {
+            continue;
+        };
+        let (dist, by) = hl::distances(&g.segments, a, &|_| true);
+        let Some(length) = dist.get(&b).copied().filter(|l| *l > s.shrinking) else {
+            continue;
+        };
+        let way = hl::trace(&g.segments, &by, a, b);
+        for n in &way[1..] {
+            let k = by[n];
+            drawn[k] *= (length - s.shrinking) / length;
+        }
+        gaps.push((a, b, s.clone(), length - s.shrinking));
+    }
+    let (nodes, from) = place(&g, &drawn, adjust, u, v);
+    // Rounded bends: only where two segments of paths meet, and never larger than fits.
+    let mut bends = BTreeMap::new();
+    let mut longer = drawn.clone();
+    for (n, cp) in &g.points {
+        let Some(r) = radii.get(cp).copied().filter(|r| *r > 0.0) else {
+            continue;
+        };
+        let at: Vec<usize> = (0..g.segments.len())
+            .filter(|k| g.segments[*k].a == *n || g.segments[*k].b == *n)
+            .collect();
+        let [k, j] = at[..] else { continue };
+        if gaps.iter().any(|(a, b, ..)| a == n || b == n) {
+            continue;
+        }
+        let away = |k: usize| {
+            let s = &g.segments[k];
+            let o = if s.a == *n { s.b } else { s.a };
+            pt(nodes[o]) - pt(nodes[*n])
+        };
+        let (d, e) = (away(k), away(j));
+        let turn = std::f64::consts::PI
+            - ((d.x * e.x + d.y * e.y) / (d.length() * e.length()).max(1e-12))
+                .clamp(-1.0, 1.0)
+                .acos();
+        if turn < 1e-3 {
+            continue;
+        }
+        let most = drawn[k].min(drawn[j]) * 0.45;
+        let r = r.min(most / (turn / 2.0).tan().max(1e-9));
+        let t = tangent(r, turn);
+        bends.insert(*n, (r, t));
+        for x in [k, j] {
+            longer[x] += t - r * turn / 2.0;
+        }
+    }
+    let (nodes, from) = if bends.is_empty() {
+        (nodes, from)
+    } else {
+        place(&g, &longer, adjust, u, v)
+    };
+    Layout {
+        nodes,
+        segments: g.segments,
+        pins: g.pins,
+        points: g.points,
+        marks: g.marks,
+        symbols: g.symbols,
+        gaps,
+        from,
+        bends,
+        units: Vec::new(),
+    }
+}
+
+/// The node positions of `g` with segments `drawn` long, and the segment each was placed
+/// from.
+fn place(
+    g: &hl::Graph,
+    drawn: &[f64],
+    adjust: &crate::harness_board_segments::Adjust,
+    u: Vec3,
+    v: Vec3,
+) -> (Vec<[f64; 2]>, Vec<Option<usize>>) {
+    let count = g.nodes.len();
+    let mut angle_at: BTreeMap<usize, f64> = BTreeMap::new();
+    for (n, c) in &g.points {
+        if let Some(a) = adjust.angles.get(c) {
+            angle_at.insert(*n, *a);
+        }
+    }
+    let mut component = vec![usize::MAX; count];
+    let mut from = vec![None; count];
+    let mut pos: Vec<Option<[f64; 2]>> = vec![None; count];
     let mut origin_x = 0.0;
-    for start in 0..nodes3.len() {
+    for start in 0..count {
         if pos[start].is_some() {
             continue;
         }
@@ -382,40 +327,29 @@ pub fn flatten(
         let mut max_x: f64 = origin_x;
         while let Some(a) = queue.pop_front() {
             let pa = pos[a].expect("placed");
-            for (x, y, len, _) in &edges {
-                let (from, to) = if *x == a {
-                    (*x, *y)
-                } else if *y == a {
-                    (*y, *x)
+            for (k, s) in g.segments.iter().enumerate() {
+                let to = if s.a == a {
+                    s.b
+                } else if s.b == a {
+                    s.a
                 } else {
                     continue;
                 };
                 if pos[to].is_some() {
                     continue;
                 }
-                let d = nodes3[to] - nodes3[from];
+                let d = g.nodes[to] - g.nodes[a];
                 let (du, dv) = (d.dot(u), d.dot(v));
                 let l2 = (du * du + dv * dv).sqrt();
                 // HDOC-043: a moved segment points where it was moved to.
-                let dir = match cp_of.get(&to).and_then(|c| adjust.angles.get(c)) {
+                let dir = match angle_at.get(&to) {
                     Some(a) => [a.to_radians().cos(), a.to_radians().sin()],
                     None if l2 < 1e-9 => [1.0, 0.0],
                     None => [du / l2, dv / l2],
                 };
-                // HDOC-046: a shrunk segment is drawn shorter.
-                let shrink = cp_of
-                    .get(&from)
-                    .zip(cp_of.get(&to))
-                    .and_then(|(a, b)| adjust.shrink_between(*a, *b));
-                let len = match shrink {
-                    Some(s) => {
-                        gaps.push((from, to, s.clone(), len - s.shrinking));
-                        len - s.shrinking
-                    }
-                    None => *len,
-                };
-                let p = [pa[0] + dir[0] * len, pa[1] + dir[1] * len];
+                let p = [pa[0] + dir[0] * drawn[k], pa[1] + dir[1] * drawn[k]];
                 component[to] = start;
+                from[to] = Some(k);
                 max_x = max_x.max(p[0]);
                 pos[to] = Some(p);
                 queue.push_back(to);
@@ -436,7 +370,8 @@ pub fn flatten(
     // HDOC-043: a moved harness or sub-harness, after the placing on the sheet, so moving
     // one part never shifts the others.
     for (cp, d) in &adjust.offsets {
-        let Some(c) = points
+        let Some(c) = g
+            .points
             .iter()
             .find(|(_, x)| x == cp)
             .map(|(n, _)| component[*n])
@@ -450,44 +385,53 @@ pub fn flatten(
             }
         }
     }
-    Layout {
-        nodes,
-        segments: edges
-            .into_iter()
-            .map(|(a, b, length, source)| Segment {
-                a,
-                b,
-                length,
-                source,
-            })
-            .collect(),
-        pins,
-        points,
-        symbols: longest
-            .into_iter()
-            .filter_map(|(pl, (n, from, _))| Some((pl, n, from?)))
-            .collect(),
-        gaps,
+    (nodes, from)
+}
+
+/// The bending radii nailboard `nb`'s control points are drawn with (HDOC-012, HDOC-031):
+/// its own, else, with Round bending radii on, the source's; a workdesk's always round.
+fn drawn_radii(doc: &Document, nb: &Object) -> BTreeMap<ObjectId, f64> {
+    let own = radii(nb);
+    let src = sources(nb);
+    let workdesk = src
+        .first()
+        .is_some_and(|s| kind_of(doc, s.document) == Some(DocKind::Workdesk));
+    if !workdesk && !crate::harness_display::active(doc, nb).flag("control_point.round_radii") {
+        return own;
+    }
+    let mut out = BTreeMap::new();
+    for m in hl::harness_members(doc, &src) {
+        for c in hpa::control_points(doc, m) {
+            out.insert(c.id, original_radius(doc, c.id));
+        }
+    }
+    out.extend(own);
+    out
+}
+
+/// The layout of drawing `board` as it is drawn: a nailboard flattened with its own edits, a
+/// cable drawing schematic.
+pub fn layout(doc: &Document, board: &Object) -> Layout {
+    if is_cable_drawing(board) {
+        crate::harness_cable_drawing::layout(doc, board)
+    } else {
+        flatten(
+            doc,
+            &sources(board),
+            &crate::harness_board_segments::Adjust::of(board),
+            &drawn_radii(doc, board),
+            Some(board.id),
+        )
     }
 }
 
-/// The signature of `sources` (ADR-0158): what the derivation reads, hashed.
+/// The signature of `sources` (ADR-0158): what the derivation reads, hashed. The source
+/// alone: the board's own edits do not make it out of date.
 pub fn signature(doc: &Document, sources: &[Source]) -> String {
-    use std::hash::{Hash, Hasher};
+    use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    // The source alone: the board's own edits do not make it out of date.
-    let l = flatten(
-        doc,
-        sources,
-        &crate::harness_board_segments::Adjust::default(),
-    );
-    for p in &l.nodes {
-        p.map(f64::to_bits).hash(&mut h);
-    }
-    for s in &l.segments {
-        (s.a, s.b, s.length.to_bits(), s.source).hash(&mut h);
-    }
-    l.pins.hash(&mut h);
+    let g = hl::graph(doc, &hl::harness_members(doc, sources), None, false);
+    hl::hash_graph(doc, &g, &mut h);
     format!("{:016x}", h.finish())
 }
 
@@ -513,308 +457,6 @@ pub fn is_cable_drawing(o: &Object) -> bool {
 
 fn pt(p: [f64; 2]) -> Point {
     seized_geom::pt(p[0], p[1])
-}
-
-/// [`tagged`] with its role (T10.70) and the display set's style for it; a value the
-/// element has already (the radius check's red) stays.
-fn tagged_as(
-    c: Change,
-    of: ObjectId,
-    role: &str,
-    set: &crate::harness_display::DisplaySet,
-) -> Change {
-    match tagged(c, of) {
-        Change::Insert(mut o) => {
-            o.props.insert_raw(
-                crate::harness_display::ROLE_KEY,
-                0,
-                Value::Text(role.into()),
-            );
-            for (k, v) in crate::harness_display::style(set, role) {
-                if o.get(k).is_none() {
-                    o.props.insert_raw(k, 0, v);
-                }
-            }
-            Change::Insert(o)
-        }
-        other => other,
-    }
-}
-
-fn tagged(c: Change, of: ObjectId) -> Change {
-    match c {
-        Change::Insert(mut o) => {
-            o.props.insert_raw(OF_KEY, 0, Value::Text(of.0.to_string()));
-            Change::Insert(o)
-        }
-        other => other,
-    }
-}
-
-/// Update (ADR-0158): the changes replacing nailboard `nb`'s generated page content with
-/// the current derivation, its signature and time stamped.
-pub fn update(
-    doc: &Document,
-    nb: &Object,
-    settings: &crate::settings::Settings,
-    now: i64,
-) -> Result<Vec<Change>, String> {
-    if is_cable_drawing(nb) {
-        return crate::harness_cable_drawing::update(doc, nb, settings, now);
-    }
-    let page = ObjectId::parse(nb.text(PAGE_KEY)).ok_or("The nailboard has no page")?;
-    doc.get(page).ok_or("The nailboard's page is gone")?;
-    let src = sources(nb);
-    let l = flatten(doc, &src, &crate::harness_board_segments::Adjust::of(nb));
-    // HDOC-050: what the user hid, made unselectable or highlighted stays so.
-    let kept = crate::harness_board::kept_states(doc, page);
-    // HDOC-018: the drawing's display set, and what avoids it keeps its look.
-    let set = crate::harness_display::active(doc, nb);
-    let avoided = crate::harness_display::avoided(doc, page);
-    let mut out: Vec<Change> = doc
-        .children(page)
-        .filter(|o| !o.text(OF_KEY).is_empty())
-        .map(|o| Change::Remove(o.id))
-        .collect();
-    // HDOC-038: with the check on, segments at an undersized bend red and dashed.
-    let undersized: Vec<usize> = if crate::harness_board_segments::checking(nb) {
-        let bad = crate::harness_board_segments::undersized(doc, nb);
-        l.points
-            .iter()
-            .filter(|(_, cp)| bad.contains(cp))
-            .map(|(n, _)| *n)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    for s in &l.segments {
-        let (a, b) = (l.nodes[s.a], l.nodes[s.b]);
-        let (_, mut c) = crate::graphics::new_element(page, Shape::Line { a: pt(a), b: pt(b) });
-        if (undersized.contains(&s.a) || undersized.contains(&s.b))
-            && let Change::Insert(o) = &mut c
-        {
-            use crate::harness_board_segments as bs;
-            o.props
-                .insert_raw(crate::format::COLOR_KEY, 0, Value::Int(bs::CHECK_COLOR));
-            o.props.insert_raw(
-                crate::format::LINE_TYPE_KEY,
-                0,
-                Value::Int(bs::CHECK_LINE_TYPE),
-            );
-        }
-        out.push(tagged_as(c, s.source, "segment", &set));
-        let dim = Dim {
-            kind: DimKind::Aligned,
-            chain: Default::default(),
-            points: vec![pt(a), pt(b)],
-            angle: (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees(),
-            offset: DIM_OFFSET,
-            radius: 0.0,
-            value_at: None,
-        };
-        let (_, c) = crate::dimension::new_dimension(page, dim, settings);
-        out.push(tagged_as(c, s.source, "dimension", &set));
-    }
-    // HDOC-012: control points as large as the set says. Not shown, they are drawn with no
-    // size rather than hidden: what is bound to them reads their place, and the user's own
-    // Hide stays the user's.
-    let cp_radius = match set.number("control_point.size") {
-        _ if !set.flag("control_point.show") => 0.0,
-        r if r > 0.0 => r,
-        _ => POINT_RADIUS,
-    };
-    for (n, cp) in &l.points {
-        let (_, c) = crate::graphics::new_element(
-            page,
-            Shape::Circle {
-                center: pt(l.nodes[*n]),
-                radius: cp_radius,
-            },
-        );
-        out.push(tagged_as(c, *cp, "control_point", &set));
-    }
-    let pin_radius = match set.number("pin.size") {
-        r if r > 0.0 => r,
-        _ => PIN_RADIUS,
-    };
-    for (n, label) in &l.pins {
-        let at = l.nodes[*n];
-        let (_, c) = crate::graphics::new_element(
-            page,
-            Shape::Circle {
-                center: pt(at),
-                radius: pin_radius,
-            },
-        );
-        out.push(tagged_as(c, nb.id, "pin", &set));
-        let (_, c) = crate::text::new_text(
-            page,
-            pt([at[0] + pin_radius + 1.0, at[1] + pin_radius + 1.0]),
-            [(
-                crate::text::CONTENT_KEY,
-                Value::MlText(MlText::single(Lang::new("en"), label)),
-            )],
-        );
-        out.push(tagged_as(c, nb.id, "pin_label", &set));
-    }
-    // HPRT-042: each connectable object's symbol from its part's 2D window, its connecting
-    // point on the longest wire's end, turned to the direction that wire comes in.
-    // HDOC-013: unless the set leaves connectable object symbols out.
-    let symbols: &[(ObjectId, usize, usize)] = if set.flag("connectable_symbol.place") {
-        &l.symbols
-    } else {
-        &[]
-    };
-    for (pl, n, from) in symbols {
-        let Some(part) = doc.get(*pl).and_then(|o| {
-            crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-        }) else {
-            continue;
-        };
-        let (a, b) = (l.nodes[*from], l.nodes[*n]);
-        let dir = (b[1] - a[1]).atan2(b[0] - a[0]).to_degrees();
-        for s in crate::harness_window2d::symbol_shapes(doc, part.id, pt(b), dir) {
-            let (_, c) = crate::graphics::new_element(page, s);
-            out.push(tagged_as(c, *pl, "symbol", &set));
-        }
-    }
-    // HDOC-016: the set's connector decorations beside each connector whose conditions
-    // hold, stacked per orientation, the highest priority nearest.
-    if set.decorations.contains_key("connector") {
-        let fmt = crate::value::DisplayFormat::from_settings(settings, Lang::new("en"));
-        let project = doc
-            .of_class(crate::props::class::PROJECT)
-            .find(|o| o.parent.is_none());
-        for (pl, n, _) in &l.symbols {
-            let Some(o) = doc.get(*pl) else { continue };
-            let env = crate::formula::Env {
-                doc,
-                object: Some(o),
-                part: crate::part_reference::stored(
-                    doc,
-                    o.text(hd::PART_KEY),
-                    o.text(hd::VARIANT_KEY),
-                ),
-                document: o.parent.and_then(|d| doc.get(d)),
-                project,
-                format: &fmt,
-            };
-            let at = l.nodes[*n];
-            let mut stacked: BTreeMap<crate::harness_display::Orientation, usize> = BTreeMap::new();
-            for (d, text) in set.decorate("connector", &env) {
-                let k = stacked.entry(d.orientation).or_insert(0);
-                let (dx, dy) = d.orientation.direction();
-                let off = d.margin + DECORATION_STEP * *k as f64;
-                *k += 1;
-                let (_, c) = crate::text::new_text(
-                    page,
-                    pt([at[0] + dx * off, at[1] + dy * off]),
-                    [
-                        (crate::text::CONTENT_KEY, Value::Text(text)),
-                        (crate::format::COLOR_KEY, Value::Int(d.color)),
-                    ],
-                );
-                out.push(tagged_as(c, *pl, "decoration", &set));
-            }
-        }
-    }
-    // HDOC-046: each gap as two strokes across its segment, the gap length apart, with its
-    // label.
-    for (a, b, s, drawn) in &l.gaps {
-        let (pa, pb) = (l.nodes[*a], l.nodes[*b]);
-        let len = ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2))
-            .sqrt()
-            .max(1e-9);
-        let d = [(pb[0] - pa[0]) / len, (pb[1] - pa[1]) / len];
-        let n = [-d[1], d[0]];
-        let mid = [(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0];
-        let half = (s.gap / 2.0).min(len / 2.0);
-        for k in [-half, half] {
-            let c = [mid[0] + d[0] * k, mid[1] + d[1] * k];
-            let shape = Shape::Line {
-                a: pt([c[0] - n[0] * GAP_STROKE, c[1] - n[1] * GAP_STROKE]),
-                b: pt([c[0] + n[0] * GAP_STROKE, c[1] + n[1] * GAP_STROKE]),
-            };
-            let (_, ch) = crate::graphics::new_element(page, shape);
-            out.push(tagged_as(ch, nb.id, "gap", &set));
-        }
-        if let Some(text) = s.label.text(s, *drawn) {
-            let at = [
-                mid[0] + n[0] * (GAP_STROKE + 2.0),
-                mid[1] + n[1] * (GAP_STROKE + 2.0),
-            ];
-            let (_, ch) = crate::text::new_text(
-                page,
-                pt(at),
-                [(
-                    crate::text::CONTENT_KEY,
-                    Value::MlText(MlText::single(Lang::new("en"), &text)),
-                )],
-            );
-            out.push(tagged(ch, nb.id));
-        }
-    }
-    // HDOC-032, HDOC-050: board dimensions measured again; HDOC-035: spider diagrams drawn
-    // again (their old lines went with the derived content).
-    out.extend(crate::harness_board_dims::refresh_dimensions(doc, page, &l));
-    // HDOC-034: the raster drawn again (its old drawing went with the derived content).
-    if let Some(r) = crate::harness_board_raster::of_board(doc, nb.id) {
-        out.extend(crate::harness_board_raster::draw(
-            page,
-            r.id,
-            &crate::harness_board_raster::Raster::of(r),
-        ));
-    }
-    // HDOC-050: board tables filled again from the harnesses.
-    out.extend(crate::harness_board_tables::refresh(doc, nb, page));
-    out.extend(crate::harness_board_dims::draw_spiders(
-        doc, nb.id, page, false,
-    ));
-    // HDOC-024, HDOC-040: what is bound to a control point follows it; fan points are drawn
-    // at theirs. The old fan lines went with the other derived content above.
-    let positions: BTreeMap<ObjectId, seized_geom::Point> = l
-        .points
-        .iter()
-        .map(|(n, cp)| (*cp, pt(l.nodes[*n])))
-        .collect();
-    out.extend(crate::harness_board_bound::follow(doc, page, &positions));
-    out.extend(
-        crate::harness_board_bound::draw_fans(doc, nb.id, page, &positions)
-            .into_iter()
-            .filter(|c| !matches!(c, Change::Remove(_))),
-    );
-    // Each new element's slot, counted in the order they are made, which is their drawing
-    // order.
-    let new_slots: BTreeMap<ObjectId, crate::harness_display::Slot> =
-        crate::harness_display::slots(out.iter().filter_map(|c| match c {
-            Change::Insert(o) => Some(o),
-            _ => None,
-        }))
-        .into_iter()
-        .collect();
-    for c in &mut out {
-        let Change::Insert(o) = c else { continue };
-        let Some(src) = crate::harness_board::source_of(o) else {
-            continue;
-        };
-        if let Some(states) = kept.get(&src) {
-            for k in states {
-                o.props.insert_raw(k, 0, Value::Bool(true));
-            }
-        }
-        if let Some(keep) = new_slots.get(&o.id).and_then(|slot| avoided.get(slot)) {
-            for (k, v) in keep {
-                o.props.insert_raw(k, 0, v.clone());
-            }
-        }
-    }
-    out.push(Change::set(
-        nb.id,
-        SIGNATURE_KEY,
-        Value::Text(signature(doc, &src)),
-    ));
-    out.push(Change::set(nb.id, UPDATED_KEY, Value::Int(now)));
-    Ok(out)
 }
 
 /// The original bending radius of control point `cp` (HDOC-031): its actual radius in the
@@ -874,7 +516,7 @@ pub fn set_radius(doc: &Document, nb: &Object, cp: ObjectId, r: f64) -> Result<C
 pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
-    use crate::harness_paths::{Draft, PathKind};
+    use crate::harness_paths::{Draft, End, PathKind};
     use seized_geom::harness_path::Interpolation;
 
     pub(crate) fn document(doc: &mut Document, kind: DocKind) -> ObjectId {
@@ -914,6 +556,8 @@ pub(crate) mod tests {
                 harness: h,
             }],
             &crate::harness_board_segments::Adjust::default(),
+            &BTreeMap::new(),
+            None,
         );
         assert_eq!(l.nodes.len(), 3);
         let len = |s: &Segment| {

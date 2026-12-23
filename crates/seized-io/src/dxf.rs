@@ -85,7 +85,7 @@ impl Maps {
         if aci == 7 {
             return seized_core::color::INK;
         }
-        nearest_index(aci_rgb(aci))
+        seized_core::color::nearest_index(aci_rgb(aci))
     }
 
     /// The line type CAD line type `name` maps back to (PAGE-038, import): the scheme's,
@@ -148,21 +148,6 @@ impl Maps {
                 )
             })
     }
-}
-
-/// The palette colour (on white) nearest to `rgb`; the inverse and background colours are
-/// not drawing colours.
-pub fn nearest_index(rgb: [u8; 3]) -> u8 {
-    use seized_core::color::{BACKGROUND, Background, INVERSE};
-    let d = |c: [u8; 3]| {
-        (0..3)
-            .map(|k| (i32::from(c[k]) - i32::from(rgb[k])).pow(2))
-            .sum::<i32>()
-    };
-    (0..=u8::MAX)
-        .filter(|i| *i != INVERSE && *i != BACKGROUND)
-        .min_by_key(|i| d(seized_core::color::rgb(*i, Background::White)))
-        .unwrap_or(seized_core::color::INK)
 }
 
 /// A name CAD accepts: no characters its tables refuse.
