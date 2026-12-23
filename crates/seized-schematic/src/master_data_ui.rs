@@ -77,7 +77,7 @@ impl AppState {
 
     /// What the project's settings name besides its objects: the standard plot frame and
     /// the forms of the report output settings.
-    fn master_data_from_settings(&self) -> Vec<(Category, String)> {
+    pub(crate) fn master_data_from_settings(&self) -> Vec<(Category, String)> {
         let mut out = vec![(
             Category::PlotFrame,
             self.settings

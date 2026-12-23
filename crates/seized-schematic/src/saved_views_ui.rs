@@ -469,12 +469,9 @@ mod tests {
             .unwrap();
         assert!(!s.can_edit(), "placement commands are disabled");
         s.open_layout_space(space).unwrap();
-        let m = s.measure_3d(
-            seized_geom::view3d::v3(0.0, 0.0, 0.0),
-            seized_geom::view3d::v3(3.0, 4.0, 9.0),
-            true,
-        );
-        assert_eq!(m.distance, 5.0);
+        let at = |x, y| crate::pick3d_ui::Pick::at(seized_geom::view3d::v3(x, y, 0.0));
+        s.measure_3d(at(0.0, 0.0), at(3.0, 4.0));
+        assert!(s.status.contains("5.0 mm"), "{}", s.status);
         // The saved view moves the camera only: visibility would change the project.
         s.view3d.camera.scale = 1.0;
         s.use_layout_view(1).unwrap();

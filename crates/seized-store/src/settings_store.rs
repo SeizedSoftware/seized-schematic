@@ -665,6 +665,7 @@ mod tests {
         const HERE_ONLY: &[&str] = &[
             seized_core::automated::LAST_SCHEME_SETTING,
             seized_core::dictionary::RECENT_SETTING,
+            seized_core::dictionary::RECENT_SERVERS_SETTING,
             "user.templates.recent",
             "user.management.sql_recent",
             "user.rights.cloud_account",

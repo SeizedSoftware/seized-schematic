@@ -87,6 +87,7 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
 * Eine Tür vor der Platte stört nicht: Der Klick geht auf die Platte dahinter. **Direkt aktivieren** zeigt eine Fläche allein, von vorn und mit ihrem Raster.
 * {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten.
+* Liegen mehrere Montageflächen an derselben Stelle, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick eine aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie.
 * Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
 
 **Baum** und **Liste** schalten den Bauraum-Navigator zwischen dem Aufbau und einer sortierten Liste um. Ein Doppelklick auf ein Objekt holt es in den Blick. Mit der rechten Maustaste zeigt **Liste mit Vorauswahl** nur die markierten Objekte, und **In Tabelle bearbeiten** öffnet ihre Eigenschaften in einer Tabelle. Sperrflächen und Ausbrüche stehen unter der Montagefläche, auf der sie liegen; dort können Sie sie löschen. **Darstellung konfigurieren** legt fest, was die Namen der Teile zeigen, hier und in der 3D-Ansicht. {cmd:view3d.only_mounting_panels} und {cmd:view3d.only_doors} lassen den Rest aus der Ansicht weg, und {cmd:view3d.show_all} holt alles zurück.
@@ -113,15 +114,18 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
 | {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
-| {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante. Das näher angeklickte Ende bestimmt die Richtung |
+| {cmd:view3d.rotate} | Dreht die Auswahl um ihre Mitte um einen beliebigen **Winkel**. Die gewählte Kante oder Hilfslinie gibt die Richtung der Achse an; solange die Montagehilfen angezeigt werden, sind auch die Achsen von Montagepunkten wählbar. Das näher angeklickte Ende bestimmt die Richtung |
 | {cmd:view3d.change_length} | Verschiebt das nähere Ende einer Schiene oder eines Kanals. Eine eingegebene Zahl ist die Längenänderung |
 | {cmd:view3d.fit} | Lässt die ausgewählten Schienen und Kanäle an einem Punkt enden |
 | {cmd:layout_space.unite} | Macht aus mehreren Teilen eines. Der angeklickte Punkt ist sein Bezugspunkt |
 | {cmd:view3d.align_horizontal} | Setzt die Mitten auf eine Linie |
 | {cmd:view3d.space_horizontal} | Macht die Lücken gleich groß |
 | {cmd:view3d.line_up_left} | Schließt die Lücken |
-| {cmd:view3d.measure} | Misst zwischen zwei Punkten |
+| {cmd:view3d.measure} | Misst zwischen zwei Punkten oder Kanten. Ein Fenster zeigt den kürzesten Abstand und die Koordinaten. **Parallel zur Montagefläche** misst auf der Fläche, die beide teilen, ohne die Höhe |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
+| {cmd:view3d.parallel_line} | Zeichnet eine Linie parallel zu einer Kante oder einer anderen Linie durch den Punkt, den Sie wählen. Ein Klick wählt eine Linie aus. Ziehen Sie sie, oder verwenden Sie {cmd:view3d.move} und {cmd:view3d.duplicate} wie bei Teilen und {cmd:view3d.delete} zum Entfernen |
+| {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
+| {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 

@@ -1348,25 +1348,10 @@ pub fn starter(std: Standard) -> SymbolLibrary {
     lib
 }
 
-/// The NFPA starter library (ADR-0115): each variant A lies on a horizontal rung, so the
-/// IEC-to-NFPA scheme is the identity on numbers and variants.
+/// The NFPA starter library (ADR-0115): each variant A lies on a horizontal rung, so
+/// `standard_change::delivered` keeps numbers and variants.
 pub fn nfpa_library() -> SymbolLibrary {
     starter(Standard::Nfpa)
-}
-
-/// The IEC-to-NFPA assignment scheme (TRN-033, TRN-036): every starter symbol and variant
-/// to the NFPA symbol of the same number and variant.
-pub fn iec_to_nfpa() -> crate::standard_change::Scheme {
-    let mut rows = Vec::new();
-    crate::standard_change::auto_fill(&mut rows, &library());
-    crate::standard_change::suggest(&mut rows, &library(), &nfpa_library());
-    crate::standard_change::Scheme {
-        name: "IEC to NFPA".into(),
-        source_library: NAME.into(),
-        target_library: NFPA_NAME.into(),
-        individual: true,
-        rows,
-    }
 }
 
 /// The delivered P&I diagram library (NEWS-026, PRE-052): process engineering symbols on a

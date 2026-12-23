@@ -1,0 +1,12 @@
+# Portion T14.8: the 3D view with the mouse.
+
+"Drag a side, or pick it" = "Eine Seite ziehen oder wählen"
+"Pick its new place, or type a change" = "Neue Lage wählen oder Änderung eingeben"
+"Change size of mounting surface" = "Größe der Montagefläche ändern"
+"Move the sides of a mounting surface" = "Die Seiten einer Montagefläche verschieben"
+"Field size" = "Feldgröße"
+"Move the sides of the area of a mounting surface that is machined" = "Die Seiten des Bereichs einer Montagefläche verschieben, der bearbeitet wird"
+"Pick a side" = "Eine Seite wählen"
+"Pick a side, then type by how much it moves out" = "Eine Seite wählen, dann eingeben, um wie viel sie nach außen rückt"
+"The sides must not meet or cross" = "Die Seiten dürfen sich nicht berühren oder kreuzen"
+"The mounting surface of a rail or duct follows its size" = "Die Montagefläche einer Schiene oder eines Kanals folgt ihrer Größe"

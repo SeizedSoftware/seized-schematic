@@ -2975,6 +2975,8 @@ mod ui_tests {
     mod property_model;
     mod routing3d;
     mod sequence;
+    mod standard_change;
+    mod translation;
     mod view3d_mouse;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a

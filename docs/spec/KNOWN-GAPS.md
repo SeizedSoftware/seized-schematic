@@ -25,7 +25,6 @@ ECC-024 (form UI as XML description; see ECU), T14.26 · P3D-059 (viewer mode, l
 | ECM | 3D placement rotation direction differs between surfaces and macros/grid; import name conflict (index vs. overwrite) | T14.26 |
 | MFG (busbar losses) | Formula reconstructed from stated inputs: R = (1/(σ·A))·(1+α·45 K), P = I²·R·l | T14.13 |
 | ECU | `freezeLeft`/`freezeRight` could be read as boolean or as counts (spec: integers) | T14.26 |
-| TRN-018 | "One language (variable)" setting interpreted | T14.17 |
 | HLIB | Default category tree (type > supplier vs. type + manufacturer); "DWF 2010" probably DXF | T14.25 |
 | CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 | SYS-021 | "Not permitted wins over Allowed" is a Seized Schematic decision | T14.32 |
@@ -58,7 +57,6 @@ something is missing.
 | Portion | Requirements |
 |---|---|
 | T14.3 | API-001 · API-033 · API-049 · API-055 · AUTO-045 · AUTO-046 · AUTO-047 · AUTO-049 · AUTO-055 |
-| T14.17 | TRN-032 |
 | T14.23 | HPRJ-032 · HPRJ-065 · HPRJ-078 · HWS-029 |
 | T14.24 | HDOC-022 · HDOC-037 · HDOC-065 · HDOC-070 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
