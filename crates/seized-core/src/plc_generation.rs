@@ -5,6 +5,9 @@
 //! The placing itself is FUN-028's placement through a macro, repeated: this module only
 //! decides what is placed where.
 
+use std::collections::BTreeMap;
+
+use crate::command::Change;
 use crate::device_tag::Completion;
 use crate::function::{Function, Representation};
 use crate::object::{Document, Object, ObjectId};
@@ -19,6 +22,8 @@ pub const GENERATED_KEY: &str = "plc.generated";
 /// (PLC-051), one `<card id> <insertion>` per line, so regeneration removes them with
 /// their device.
 pub const WIRING_KEY: &str = "plc.wiring";
+/// Project setting (PLC-025): the interruption macro of rack overviews.
+pub const INTERRUPTION_SETTING: &str = "project.plc.rack_interruption_macro";
 
 /// What a generation run makes pages of (PLC-050), in generation order: single-line,
 /// multi-line, the I/O overviews, the rack overviews.
@@ -316,9 +321,22 @@ pub fn generated(p: &Object) -> Option<Kind> {
     }
 }
 
+/// Where the handle of a wiring macro of point `o` on `page` can lie (PLC-050): on the point,
+/// and last on the next grid point in its direction, where generation puts it. A point whose
+/// symbol gives no connection point has its insertion point only.
+pub fn wiring_spots(doc: &Document, o: &Object, page: &Object) -> Vec<Point> {
+    match crate::connection::object_points(doc, o).first() {
+        Some(p) => {
+            let grid = crate::page::PageRef(page).grid_mm();
+            vec![p.at, wiring_handle(p.at, p.direction, grid)]
+        }
+        None => crate::component::insertion_point(o).into_iter().collect(),
+    }
+}
+
 /// Where a wiring macro's handle goes for a point at `at` facing `direction` (PLC-051): the
 /// next grid point beyond it in that direction, on the page's `grid`.
-pub fn wiring_handle(at: Point, direction: crate::symbol::Direction, grid: f64) -> Point {
+fn wiring_handle(at: Point, direction: crate::symbol::Direction, grid: f64) -> Point {
     let v = direction.vector();
     let step = |x: f64, d: f64| {
         if d == 0.0 || grid <= 0.0 {
@@ -335,25 +353,127 @@ pub fn wiring_handle(at: Point, direction: crate::symbol::Direction, grid: f64) 
     Point::new(step(at.x, v.x), step(at.y, v.y))
 }
 
-/// The wiring insertions page `p` records (PLC-051): (card, insertion).
-pub fn wiring_of(p: &Object) -> Vec<(String, String)> {
+/// A wiring macro generation placed on a page (PLC-051): for which card, as which macro
+/// insertion, at which point and from which file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Wiring {
+    pub card: String,
+    pub instance: String,
+    /// The point's connection point designation; it can hold spaces.
+    pub point: String,
+    pub file: String,
+}
+
+/// The wiring insertions page `p` records (PLC-051): one a line, the card, the insertion and
+/// the point separated by spaces, the file behind a tab.
+pub fn wiring_of(p: &Object) -> Vec<Wiring> {
     p.text(WIRING_KEY)
         .lines()
         .filter_map(|l| {
-            let (c, i) = l.split_once(' ')?;
-            Some((c.to_string(), i.to_string()))
+            let mut parts = l.splitn(3, ' ');
+            let (card, instance) = (parts.next()?, parts.next()?);
+            let (point, file) = parts.next().and_then(|r| r.split_once('\t'))?;
+            Some(Wiring {
+                card: card.into(),
+                instance: instance.into(),
+                point: point.into(),
+                file: file.into(),
+            })
         })
         .collect()
 }
 
-/// Page `p`'s wiring record with insertion `instance` of `card` added.
-pub fn with_wiring(p: &Object, card: ObjectId, instance: &str) -> Value {
-    let mut text = p.text(WIRING_KEY).to_string();
-    if !text.is_empty() {
-        text.push('\n');
+/// The change making `wiring` the wiring record of page `p`.
+pub fn set_wiring(p: ObjectId, wiring: &[Wiring]) -> Change {
+    let lines: Vec<String> = wiring
+        .iter()
+        .map(|w| format!("{} {} {}\t{}", w.card, w.instance, w.point, w.file))
+        .collect();
+    Change::SetProp {
+        id: p,
+        key: WIRING_KEY.into(),
+        slot: 0,
+        value: (!lines.is_empty()).then(|| Value::Text(lines.join("\n"))),
     }
-    text.push_str(&format!("{card} {instance}"));
-    Value::Text(text)
+}
+
+/// The wiring macros already placed at the points of `card` (PLC-050): the macro file by
+/// connection point designation. Generation's own are recorded on their page, while one of
+/// their objects is still there; one placed by hand is found by its macro box, whose handle
+/// lies on the point or on the next grid point in its direction, and `file_of` finds the
+/// file of the box's macro name.
+pub fn placed_wiring(
+    doc: &Document,
+    card: ObjectId,
+    c: &Completion,
+    file_of: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let id = card.to_string();
+    for f in functions(doc, card, c) {
+        let Some(o) = doc.get(f).filter(|o| crate::plc::is_point(o)) else {
+            continue;
+        };
+        let point = o
+            .props
+            .get(crate::symbol::POINT_DESIGNATION, 1)
+            .and_then(Value::as_text)
+            .map_or("", str::trim);
+        let page = o
+            .parent
+            .and_then(|p| doc.get(p))
+            .filter(|p| p.class == crate::props::class::PAGE);
+        let (false, Some(page)) = (point.is_empty() || out.contains_key(point), page) else {
+            continue;
+        };
+        let recorded = wiring_of(page).into_iter().find(|w| {
+            w.card == id
+                && w.point == point
+                && doc
+                    .children(page.id)
+                    .any(|x| x.text(crate::macros::INSTANCE_KEY) == w.instance)
+        });
+        let by_hand = || {
+            let spots = wiring_spots(doc, o, page);
+            crate::macro_box::on_page(doc, page.id)
+                .into_iter()
+                .filter(|b| {
+                    let handle = crate::macro_box::settings(b)
+                        .handle
+                        .map(|(x, y)| Point::new(x, y))
+                        .or_else(|| crate::macro_box::default_handle(b));
+                    handle
+                        .is_some_and(|h| spots.iter().any(|q| (q.x - h.x).hypot(q.y - h.y) < 1e-6))
+                })
+                .find_map(|b| file_of(b.text(crate::macro_box::NAME_KEY)))
+        };
+        if let Some(file) = recorded.map(|w| w.file).or_else(by_hand) {
+            out.insert(point.to_string(), file);
+        }
+    }
+    out
+}
+
+/// The page per representation type (in [`Kind::ALL`] order) that `card`'s functions are
+/// placed on already (PLC-054), the first of `pages`, which is the project's page order.
+/// A rack overview is told from an I/O overview by the generated page it lies on.
+pub fn placed_pages(
+    doc: &Document,
+    card: ObjectId,
+    pages: &[ObjectId],
+    c: &Completion,
+) -> [Option<ObjectId>; 4] {
+    let placed: Vec<(ObjectId, Representation)> = functions(doc, card, c)
+        .into_iter()
+        .filter_map(|f| doc.get(f))
+        .filter_map(|o| Some((o.parent?, crate::function::Function(o).representation())))
+        .collect();
+    Kind::ALL.map(|kind| {
+        pages.iter().copied().find(|p| {
+            let on_rack = doc.get(*p).and_then(generated) == Some(Kind::Rack);
+            on_rack == (kind == Kind::Rack) && placed.contains(&(*p, kind.representation()))
+        })
+    })
 }
 
 /// What regenerating `rep` for `devices` gives up (PLC-053): the generated pages of `rep`
@@ -396,9 +516,11 @@ pub fn regeneration(
     for page in &out.pages {
         // PLC-051: the wiring macros placed for these devices go with them.
         if let Some(p) = doc.get(*page) {
-            for (card, i) in wiring_of(p) {
-                if devices.iter().any(|d| d.to_string() == card) && !instances.contains(&i) {
-                    instances.push(i);
+            for w in wiring_of(p) {
+                if devices.iter().any(|d| d.to_string() == w.card)
+                    && !instances.contains(&w.instance)
+                {
+                    instances.push(w.instance);
                 }
             }
         }
@@ -515,5 +637,35 @@ mod tests {
             max: Point::new(900.0, 900.0),
         };
         assert_eq!(l.place(big), Some(Point::new(0.0, 0.0)));
+    }
+
+    #[test]
+    fn a_wiring_macro_placed_by_hand_is_found_by_its_macro_box() {
+        // PLC-050: the box's handle lies on the point, or on the next grid point; the macro
+        // of a box elsewhere is another's.
+        use crate::plc::tests::{DI, P, c};
+        use seized_geom::{Shape, pt};
+        let file = |name: &str| Some(format!("{name}.file"));
+        for (at, found) in [(pt(40.0, 200.0), true), (pt(100.0, 100.0), false)] {
+            let mut p = P::new(PageType::SchematicMultiLine);
+            let card = p.add(crate::plc::BOX_DEFINITION, "A1", None, &[]);
+            p.point(DI, "A1", pt(40.0, 200.0), "1", &[]);
+            let outline = Shape::Rectangle {
+                corner: pt(at.x, at.y - 10.0),
+                width: 10.0,
+                height: 10.0,
+                angle: 0.0,
+            };
+            let (id, insert) =
+                crate::macro_box::new(p.page, outline, crate::macro_box::Usage::Referencing);
+            let name = Change::set(id, crate::macro_box::NAME_KEY, Value::Text("Wire".into()));
+            p.s.commit("box", vec![insert, name]).unwrap();
+            let wiring = placed_wiring(&p.s.doc, card, &c(), file);
+            let expected: Vec<(String, String)> = found
+                .then(|| ("1".to_string(), "Wire.file".to_string()))
+                .into_iter()
+                .collect();
+            assert_eq!(wiring.into_iter().collect::<Vec<_>>(), expected);
+        }
     }
 }
