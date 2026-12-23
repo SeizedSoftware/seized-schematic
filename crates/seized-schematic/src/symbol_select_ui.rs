@@ -21,6 +21,8 @@ pub struct SymbolDialog {
     pub focused: bool,
     /// Unplaced functions the chosen symbol places (FUN-029); none places new ones.
     pub existing: Vec<seized_core::object::ObjectId>,
+    /// The function whose functional placement the chosen symbol draws (GED-089).
+    pub functional_for: Option<seized_core::object::ObjectId>,
     /// The component whose symbol the chosen one replaces (DEV-024, FUN-011): the list
     /// offers what fits it, and OK swaps instead of placing.
     pub swap_for: Option<seized_core::object::ObjectId>,
@@ -382,9 +384,17 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Symb
             .map_or(VariantName::A, |r| {
                 r.symbol.default_variant(r.default_variant)
             });
-        if let Err(e) =
-            state.start_placing(library, number, variant, std::mem::take(&mut d.existing))
-        {
+        if let Err(e) = match d.functional_for {
+            Some(function) => state.start_place_functional_symbol(
+                function,
+                seized_core::component::SymbolRef {
+                    library,
+                    number,
+                    variant,
+                },
+            ),
+            None => state.start_placing(library, number, variant, std::mem::take(&mut d.existing)),
+        } {
             state.report_error(e);
         }
         return true;

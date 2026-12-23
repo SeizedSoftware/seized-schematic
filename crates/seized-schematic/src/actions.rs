@@ -5515,6 +5515,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::updates_ui::register(&mut r);
     crate::model_vars_ui::register(&mut r);
     crate::mcp::register(&mut r);
+    crate::remote::register(&mut r);
     crate::harness_hub_ui::register(&mut r);
     crate::harness_group_ui::register(&mut r);
     crate::harness_nailboard_ui::register(&mut r);
@@ -5793,6 +5794,9 @@ pub fn default_ribbon() -> Ribbon {
                             button("insert.mounting_panel"),
                             button("insert.locked_area"),
                             button("data.panel_layout_navigator"),
+                            button("insert.window_legends"),
+                            button("edit.legend_items"),
+                            button("edit.update_main_elements"),
                             button("edit.swap_representation"),
                             button("insert.routing_point"),
                             button("insert.structure_routing_point"),

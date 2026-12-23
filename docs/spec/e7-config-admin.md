@@ -520,9 +520,8 @@ This area covers everything an administrator or configurator developer needs to 
 ### ECA-054 External application connection ports `[ext]`
 **Shall:** Seized Schematic shall allow the port(s) used to connect to the external schematic application to be changed and extended.
 **Details:**
-- Default port 80; change when occupied.
-- On a first install on a host, a URL-registration step runs automatically from 2024; a registration tool lists existing port assignments, allows changing the default and adding further ports.
-- Scripted change: edit the URL value of the service keys in the machine registry (both 64-bit and 32-bit views) and register each URL with the HTTP namespace reservation command (user = domain\user). Up to four workers need four ports.
+- The configurator generates inside the schematic application, so generation needs no port (ADR-0223). The ports concern programs that control the application from outside (API-017, API-018).
+- The ports are a list in the workstation settings; each running instance takes the first free one, so up to four workers find four ports. Nothing is registered with the operating system.
 **Acceptance:** After changing the port generation works on the new port.
 
 ### ECA-055 Startup and runtime option mechanism `[core]`

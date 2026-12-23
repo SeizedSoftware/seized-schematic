@@ -1,6 +1,7 @@
 # ADR-0116: Operational sequence sheets and GRAFCET
 
-**Status:** accepted (2026-11-19) · **Spec:** GED-087…090, RPT-015 (graphical functional diagram) · **Builds
+**Status:** accepted (2026-11-19), changed by ADR-0257 (branches, following the source) and ADR-0258
+(special symbols) · **Spec:** GED-087…090, RPT-015 (graphical functional diagram) · **Builds
 on:** ADR-0007 (texts), ADR-0011 (groups), ADR-0022 (auxiliary functions), ADR-0067 (report records)
 
 ## Context

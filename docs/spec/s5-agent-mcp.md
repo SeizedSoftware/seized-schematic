@@ -8,7 +8,7 @@ open protocol through which AI applications reach tools and data. This area spec
 it exposes, how an agent's changes stay safe, reviewable and undoable, and how it is tested. It builds on the action
 registry and calling contexts ([API](s4-api.md)), the automation actions ([AUTO](17-automation-actions.md)), the
 property model, the project checks, the configurator's commands and formulas, and the unit of work every edit goes
-through. The older remote-control service and HTTP action endpoint (API-017, API-018) stay for existing integrations;
+through. The remote-control service and HTTP action endpoint (API-017, API-018) stay for existing integrations;
 this server is the way for agents.
 
 ## Concepts and data model
