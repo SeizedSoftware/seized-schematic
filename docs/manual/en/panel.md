@@ -107,6 +107,7 @@ The preview shows where a click places. If a part can be mounted in several ways
 Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
 
 <a id="edit-3d"></a>
+<!-- help: #view3d_measurement -->
 ### Change a 3D layout
 
 1. Select the items in the 3D view.
