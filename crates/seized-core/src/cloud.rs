@@ -54,7 +54,7 @@ pub struct Token {
     pub expires: Option<i64>,
 }
 
-/// A token to create.
+/// A token to create, ending no later than the token that creates it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NewToken {
     pub expires: Option<i64>,

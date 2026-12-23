@@ -3,6 +3,7 @@
 //! access token (`Authorization: Bearer …`); the token names the account, and the account its
 //! organization and data-management role. Permissions follow `seized_core::cloud_access`.
 
+mod callbacks;
 mod catalog;
 mod downloads;
 mod jobs;
@@ -16,6 +17,7 @@ pub mod service;
 mod storage;
 mod viewer;
 
+pub use callbacks::{Callback, Origin};
 pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
 pub use markups::{relay_mails, take_mails};
@@ -24,7 +26,7 @@ pub use viewer::set_tier;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::extract::{Path as UrlPath, State};
@@ -152,26 +154,20 @@ pub struct Shared {
     exposed: Exposed,
     /// Delivers a finished job's status to its callback (ECS-046).
     callback: Callback,
+    /// Where callbacks may go (ADR-0294).
+    callbacks: Vec<Origin>,
     /// The mails finished jobs send (ECS-038).
     mail: JobMails,
     /// The folders job results lie below (ADR-0311).
     results: Vec<PathBuf>,
 }
 
-/// What delivers a callback: the URL and the JSON body. The answer is ignored (ECS-046).
-pub type Callback = Arc<dyn Fn(&str, Vec<u8>) + Send + Sync>;
-
-/// Callbacks POSTed over the network, each from a thread of its own so a slow receiver
-/// holds up nothing.
-fn http_callback() -> Callback {
-    Arc::new(|href: &str, body: Vec<u8>| {
-        let href = href.to_string();
-        std::thread::spawn(move || {
-            let _ = ureq::post(&href)
-                .header("Content-Type", "application/json")
-                .send(&body[..]);
-        });
-    })
+impl Shared {
+    /// The database. A panic in an earlier request does not keep it from the later ones: a
+    /// transaction that request had open was rolled back when it unwound.
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// How a server is set up.
@@ -191,6 +187,9 @@ pub struct Options {
     /// downloads and remove the results of old jobs. None by default, so that a worker's
     /// report alone never makes it serve or delete a folder.
     pub results: Vec<PathBuf>,
+    /// Where the callbacks of finished jobs may go (ADR-0294); a request naming another place
+    /// is refused. Nowhere by default: the server reaches what its callers do not.
+    pub callbacks: Vec<Origin>,
 }
 
 /// The mails a finished job sends to its definition's recipients (ECS-038, ECA-031): on
@@ -313,6 +312,7 @@ impl Default for Options {
             exposed: Exposed::ALL,
             mail: JobMails::default(),
             results: Vec::new(),
+            callbacks: Vec::new(),
         }
     }
 }
@@ -340,6 +340,8 @@ pub(crate) fn forbidden(what: &str) -> ApiError {
 pub(crate) struct Caller {
     pub(crate) account: Account,
     pub(crate) organization: String,
+    /// When the token ends, in seconds since 1970; none for one without end.
+    expires: Option<i64>,
 }
 
 fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
@@ -379,7 +381,29 @@ fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
             role: Role::from_label(&row.3).unwrap_or(Role::Guest),
         },
         organization: row.4,
+        expires: row.5,
     })
+}
+
+/// A token for `account` asked for by `who`. It ends no later than the caller's own: else a
+/// token given for a while, or stolen, turns into access without end.
+fn issue_token(
+    c: &Connection,
+    who: &Caller,
+    account: &str,
+    expires: Option<i64>,
+) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
+    if let Some(own) = who.expires
+        && expires.is_none_or(|e| e > own)
+    {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            format!("A token cannot outlive the one it is created with, which ends at {own}"),
+        ));
+    }
+    new_token(c, account, expires)
+        .map(|t| (StatusCode::CREATED, axum::Json(t)))
+        .map_err(internal)
 }
 
 /// Runs `f` with the database and the caller, off the async workers.
@@ -389,7 +413,7 @@ pub(crate) async fn with<T: Send + 'static>(
     f: impl FnOnce(&Connection, Caller) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(move || {
-        let c = s.db.lock().map_err(internal)?;
+        let c = s.db();
         let who = caller(&c, &headers)?;
         f(&c, who)
     })
@@ -486,9 +510,7 @@ async fn own_token(
     axum::Json(n): axum::Json<NewToken>,
 ) -> Result<(StatusCode, axum::Json<Token>), ApiError> {
     with(s, h, move |c, who| {
-        new_token(c, &who.account.id, n.expires)
-            .map(|t| (StatusCode::CREATED, axum::Json(t)))
-            .map_err(internal)
+        issue_token(c, &who, &who.account.id, n.expires)
     })
     .await
 }
@@ -513,9 +535,7 @@ async fn token_for(
             .map_err(internal)?;
         let member =
             member.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "No such member".into()))?;
-        new_token(c, &member, n.expires)
-            .map(|t| (StatusCode::CREATED, axum::Json(t)))
-            .map_err(internal)
+        issue_token(c, &who, &member, n.expires)
     })
     .await
 }
@@ -574,19 +594,29 @@ async fn add_team(
                 format!("{m} is no member"),
             ));
         }
+        if let Some((_, m)) =
+            (n.members.iter().enumerate()).find(|(k, m)| n.members[..*k].contains(m))
+        {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!("{m} is listed twice"),
+            ));
+        }
+        let tx = c.unchecked_transaction().map_err(internal)?;
         let id = uuid::Uuid::new_v4().to_string();
-        c.execute(
+        tx.execute(
             "INSERT INTO teams (id, organization, name) VALUES (?1, ?2, ?3)",
             params![id, who.organization, n.name],
         )
         .map_err(internal)?;
         for m in &n.members {
-            c.execute(
+            tx.execute(
                 "INSERT INTO team_members (team, account) VALUES (?1, ?2)",
                 params![id, m],
             )
             .map_err(internal)?;
         }
+        tx.commit().map_err(internal)?;
         Ok((
             StatusCode::CREATED,
             axum::Json(Team {
@@ -639,6 +669,11 @@ async fn add_folder(
         if n.name.trim().is_empty() {
             return Err(ApiError(StatusCode::BAD_REQUEST, "A name is needed".into()));
         }
+        if let Some(parent) = &n.parent
+            && !storage::folder_exists(c, &who.organization, parent)?
+        {
+            return Err(storage::not_found("No such folder"));
+        }
         // CLD-035: names unique among siblings.
         let taken: i64 = c
             .query_row(
@@ -683,7 +718,7 @@ pub fn router_with(dir: &Path, options: Options) -> Result<Router, String> {
 }
 
 fn shared(dir: &Path, options: Options) -> Result<AppState, String> {
-    shared_with(dir, options, http_callback())
+    shared_with(dir, options, callbacks::http_callback())
 }
 
 fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppState, String> {
@@ -697,6 +732,7 @@ fn shared_with(dir: &Path, options: Options, callback: Callback) -> Result<AppSt
         exposed: options.exposed,
         mail: options.mail,
         results: options.results,
+        callbacks: options.callbacks,
         callback,
     }))
 }
@@ -1356,14 +1392,12 @@ const CLEANUP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 /// and every hour.
 pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, String> {
     let state = shared(dir, options)?;
-    if let Ok(c) = state.db.lock() {
-        jobs::log(
-            &c,
-            None,
-            "startstop",
-            &format!("Job server started on {addr}"),
-        );
-    }
+    jobs::log(
+        &state.db(),
+        None,
+        "startstop",
+        &format!("Job server started on {addr}"),
+    );
     let app = routes(state.clone());
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
@@ -1382,8 +1416,7 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
                 tick.tick().await;
                 let s = state.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    let c = s.db.lock().map_err(|e| e.to_string())?;
-                    jobs::cleanup(&c, &s.results, s.cleanup_days, now())
+                    jobs::cleanup(&s.db(), &s.results, s.cleanup_days, now())
                 })
                 .await;
             }
@@ -1401,4 +1434,70 @@ pub fn start_with(dir: &Path, addr: &str, options: Options) -> Result<Running, S
         stop: Some(tx),
         thread: Some(thread),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seized_core::cloud::{JobInfo, Transport};
+
+    /// A server with its state and the administrator's token.
+    fn server(dir: &Path) -> (InProcess, AppState, String) {
+        let token = init(dir, "Acme", "a@example.com", "Ada").unwrap().secret;
+        let state = shared(dir, Options::default()).unwrap();
+        let mut server = InProcess::new(dir).unwrap();
+        server.router = routes(state.clone());
+        (server, state, token)
+    }
+
+    #[test]
+    fn a_panic_in_one_request_does_not_fail_the_later_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, state, token) = server(tmp.path());
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        )]);
+        let broken = server.rt.block_on(with::<()>(state, headers, |_, _| {
+            panic!("a bug in a handler")
+        }));
+        assert!(broken.is_err());
+        assert_eq!(server.send("GET", "/me", &token, None).unwrap().0, 200);
+    }
+
+    /// The administration page keeps the administrator's token for the session on the origin
+    /// the worker's page is served from.
+    #[test]
+    fn a_workers_status_page_runs_on_an_origin_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, _, token) = server(tmp.path());
+        let post = |path: &str, body: serde_json::Value| {
+            let (status, answer) = server
+                .send("POST", path, &token, Some(body.to_string().into_bytes()))
+                .unwrap();
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+            answer
+        };
+        let worker = serde_json::json!({"alias": "w", "slots": 1, "definitions": [{
+            "file": "any.jmx", "name": "any", "priority": "",
+            "status_page": "<script>send(sessionStorage)</script>",
+        }]});
+        post("/jobs/workers", worker);
+        let job = post("/jobs/request/any.jmx", serde_json::json!({}));
+        let job: JobInfo = serde_json::from_slice(&job).unwrap();
+        let request = axum::http::Request::builder()
+            .uri(format!("/jobs/status/{}", job.id))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let page = server.rt.block_on(server.call(request)).unwrap();
+        assert_eq!(page.status(), 200);
+        let policy = page
+            .headers()
+            .get(axum::http::header::CONTENT_SECURITY_POLICY)
+            .expect("a content security policy")
+            .to_str()
+            .unwrap();
+        assert!(policy.starts_with("sandbox "), "{policy}");
+        assert!(!policy.contains("allow-same-origin"), "{policy}");
+    }
 }
