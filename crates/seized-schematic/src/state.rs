@@ -1375,7 +1375,7 @@ impl AppState {
                 seized_core::function::TABLE_SCHEME_GROUP,
                 std::collections::BTreeMap::new(),
             ),
-            plug_column_schemes: crate::plug_ui::default_column_schemes(),
+            plug_column_schemes: crate::plug_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
             property_editors: Vec::new(),

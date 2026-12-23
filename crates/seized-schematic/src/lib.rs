@@ -33,6 +33,7 @@ mod cmdline;
 mod code_editor;
 mod collision3d_ui;
 mod color_ui;
+mod column_schemes;
 mod comment_ui;
 mod compare_ui;
 mod component_ui;
