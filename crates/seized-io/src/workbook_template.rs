@@ -49,6 +49,54 @@ pub struct PageValues {
     pub header: Vec<String>,
     pub labels: Vec<Vec<String>>,
     pub footer: Vec<String>,
+    /// PRJ-059: the marker of each label column's format, where the template's format sheet
+    /// defines it.
+    pub formats: Vec<&'static str>,
+    /// The first label rows that are automatic header data, in the `#HD#` format.
+    pub header_rows: usize,
+}
+
+/// The formats an external editing template's format sheet can define (PRJ-059): the
+/// objects' keys, properties a file cannot change and those it can, automatic header data.
+pub const KEY_FORMAT: &str = "#ID#";
+pub const READ_ONLY_FORMAT: &str = "#RO#";
+pub const CHANGEABLE_FORMAT: &str = "#RW#";
+pub const HEADER_DATA_FORMAT: &str = "#HD#";
+
+/// The cell styles of the format sheet's markers: the first sheet but the filled one that
+/// holds any, none when there is no such sheet.
+fn formats_of(
+    files: &[(String, Vec<u8>)],
+    all: &[Sheet],
+    filled: &Sheet,
+    shared: &[String],
+) -> BTreeMap<String, String> {
+    all.iter()
+        .filter(|s| s.path != filled.path)
+        .filter_map(|s| {
+            let (_, xml) = files.iter().find(|(n, _)| *n == s.path)?;
+            let sheet = parse_sheet(&String::from_utf8_lossy(xml)).ok()?;
+            let mut out = BTreeMap::new();
+            for (r, (_, cells)) in &sheet.rows.rows {
+                for (c, xml) in cells {
+                    let text = cell_text(xml, shared).trim().to_uppercase();
+                    let format = [
+                        KEY_FORMAT,
+                        READ_ONLY_FORMAT,
+                        CHANGEABLE_FORMAT,
+                        HEADER_DATA_FORMAT,
+                    ];
+                    if format.contains(&text.as_str())
+                        && let Some(style) = sheet.rows.style(*r, *c)
+                    {
+                        out.insert(text, style);
+                    }
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        })
+        .next()
+        .unwrap_or_default()
 }
 
 /// A worksheet of the template: its name, its part's path and its relationship id.
@@ -283,6 +331,18 @@ impl Rows {
         attr(&xml[..tag_end], "s")
     }
 
+    /// Gives the cell at `(r, c)` style `style`.
+    fn set_style(&mut self, r: u32, c: u32, style: &str) {
+        let Some(xml) = self.rows.get_mut(&r).and_then(|row| row.1.get_mut(&c)) else {
+            return;
+        };
+        let tag_end = xml.find('>').unwrap_or(xml.len());
+        *xml = match attr(&xml[..tag_end], "s") {
+            Some(old) => xml.replacen(&format!(" s=\"{old}\""), &format!(" s=\"{style}\""), 1),
+            None => xml.replacen("<c ", &format!("<c s=\"{style}\" "), 1),
+        };
+    }
+
     /// `values` from `(r, c)` rightwards, each cell keeping its style, else `style`.
     fn put(&mut self, r: u32, c: u32, values: &[String], style: Option<&str>) {
         for (k, v) in values.iter().enumerate() {
@@ -391,6 +451,7 @@ fn fill_sheet(
     shared: &[String],
     values: &PageValues,
     markers: &Markers,
+    formats: &BTreeMap<String, String>,
 ) -> Result<String, String> {
     let mut s = parse_sheet(xml)?;
     let header = s.rows.find(markers.header, shared)?;
@@ -439,7 +500,18 @@ fn fill_sheet(
             s.rows.put(r, c, &[String::new()], style.as_deref());
         }
         for (k, row) in values.labels.iter().enumerate() {
-            s.rows.put(r + k as u32, c, row, style.as_deref());
+            let r = r + k as u32;
+            s.rows.put(r, c, row, style.as_deref());
+            for col in 0..row.len() {
+                let format = if k < values.header_rows {
+                    Some(&HEADER_DATA_FORMAT)
+                } else {
+                    values.formats.get(col)
+                };
+                if let Some(style) = format.and_then(|f| formats.get(*f)) {
+                    s.rows.set_style(r, c + col as u32, style);
+                }
+            }
             note(c, row);
         }
     }
@@ -509,9 +581,10 @@ pub fn fill_with(
     let xml = get(&files, &target.path).ok_or("the template's worksheet is missing")?;
     let empty = [PageValues::default()];
     let pages = if pages.is_empty() { &empty[..] } else { pages };
+    let formats = formats_of(&files, &all, &target, &shared);
     let filled: Vec<String> = pages
         .iter()
-        .map(|p| fill_sheet(&xml, &shared, p, markers))
+        .map(|p| fill_sheet(&xml, &shared, p, markers, &formats))
         .collect::<Result<_, _>>()?;
     let set = |files: &mut Vec<(String, Vec<u8>)>, n: &str, data: Vec<u8>| match files
         .iter_mut()
@@ -853,6 +926,65 @@ mod tests {
         assert!(fill_report(&none, &data).is_err());
     }
 
+    #[test]
+    fn the_format_sheet_formats_the_columns_and_the_header_data() {
+        // PRJ-059: styles 1 to 4 stand on the format sheet at the four markers.
+        let row = |cells: &[&str]| cells.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+        let book = write_xlsx(&[
+            ("Data", vec![row(&["#H#"]), row(&["###"])]),
+            (
+                "Formats",
+                vec![row(&[
+                    KEY_FORMAT,
+                    READ_ONLY_FORMAT,
+                    CHANGEABLE_FORMAT,
+                    HEADER_DATA_FORMAT,
+                ])],
+            ),
+        ]);
+        let files: Vec<(String, Vec<u8>)> = unzip(&book)
+            .unwrap()
+            .into_iter()
+            .map(|(n, d)| {
+                if n != "xl/worksheets/sheet2.xml" {
+                    return (n, d);
+                }
+                let mut xml = String::from_utf8(d).unwrap();
+                for (style, cell) in ["A1", "B1", "C1", "D1"].iter().enumerate() {
+                    let tag = format!("<c r=\"{cell}\"");
+                    assert!(xml.contains(&tag), "{xml}");
+                    let from = xml.find(&tag).unwrap() + tag.len();
+                    xml.insert_str(from, &format!(" s=\"{}\"", style + 1));
+                }
+                (n, xml.into_bytes())
+            })
+            .collect();
+        let refs: Vec<(&str, Vec<u8>)> =
+            files.iter().map(|(n, d)| (n.as_str(), d.clone())).collect();
+        let page = PageValues {
+            header: row(&["Key", "DT", "Text"]),
+            labels: vec![row(&["#keys", "a", "b"]), row(&["17/1", "-K1", "Motor"])],
+            formats: vec![KEY_FORMAT, READ_ONLY_FORMAT, CHANGEABLE_FORMAT],
+            header_rows: 1,
+            ..PageValues::default()
+        };
+        let out = fill_with(&zip(&refs), &[page], &[], &EXTERNAL_EDITING).unwrap();
+        let files = unzip(&out).unwrap();
+        let (_, xml) = files
+            .iter()
+            .find(|(n, _)| n == "xl/worksheets/sheet1.xml")
+            .unwrap();
+        let sheet = parse_sheet(&String::from_utf8_lossy(xml)).unwrap();
+        let styles = |r: u32| -> Vec<Option<String>> {
+            let (_, cells) = &sheet.rows.rows[&r];
+            cells.keys().map(|c| sheet.rows.style(r, *c)).collect()
+        };
+        let s = |n: &str| Some(n.to_string());
+        let (first, _) = sheet.rows.rows.first_key_value().unwrap();
+        assert_eq!(styles(first + 1), [s("4"), s("4"), s("4")]);
+        assert_eq!(styles(first + 2), [s("1"), s("2"), s("3")]);
+    }
+
     fn template() -> Vec<u8> {
         // Five language sheets, each with its markers (RPT-042 acceptance).
         let sheet = |title: &str| {
@@ -904,6 +1036,7 @@ mod tests {
                 vec!["-K2".into(), "A2".into()],
             ],
             footer: vec!["end".into()],
+            ..PageValues::default()
         };
         let out = fill(&template(), &[page], &["en_US".into()]).unwrap();
         let en = sheet_rows(&out, "xl/worksheets/sheet2.xml");
@@ -931,6 +1064,7 @@ mod tests {
             header: Vec::new(),
             labels: vec![vec![dt.into()]],
             footer: Vec::new(),
+            ..PageValues::default()
         };
         let out = fill(&template(), &[page("-X1"), page("-X2")], &["de_DE".into()]).unwrap();
         let files = unzip(&out).unwrap();

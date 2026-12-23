@@ -57,6 +57,9 @@ pub struct Editor {
     pub awaiting_paste: bool,
     /// Insert into search results asked for this stored designation (PDAT-003).
     pub insert_results: Option<String>,
+    /// Who manages the identifiers already (PRJ-054): only descriptions can be edited here
+    /// then, each by one user at a time.
+    pub managed_by: Option<String>,
     /// Row and designation when its field took focus.
     editing: Option<(usize, String)>,
     /// The table as loaded, to tell whether there is anything to apply.
@@ -195,10 +198,11 @@ impl Editor {
 }
 
 impl AppState {
-    /// Opens the management window on the first block of the page structure.
+    /// Opens the management window on the first block of the page structure. One user at a
+    /// time manages the structure identifiers; further users edit their descriptions
+    /// (PRJ-054).
     pub fn open_identifier_editor(&mut self) -> Result<(), String> {
-        // PRJ-054: one user at a time manages the structure identifiers.
-        self.lock_identifiers()?;
+        let managed_by = self.identifier_manager()?;
         let block = self
             .page_structure
             .shown
@@ -223,11 +227,22 @@ impl AppState {
             new_identifier: None,
             awaiting_paste: false,
             insert_results: None,
+            managed_by,
             editing: None,
             loaded: Vec::new(),
         };
         ed.load(block, rows);
         self.identifier_editor = Some(ed);
+        Ok(())
+    }
+
+    /// Takes over what the others changed and, once nobody manages the identifiers any
+    /// more, the management (PRJ-054).
+    fn refresh_identifier_editor(&mut self, ed: &mut Editor) -> Result<(), String> {
+        self.refresh_shared();
+        ed.managed_by = self.identifier_manager()?;
+        let rows = self.identifier_rows(ed.block)?;
+        ed.load(ed.block, rows);
         Ok(())
     }
 
@@ -334,9 +349,27 @@ impl AppState {
             })
     }
 
-    /// Gives the project the editor's table (PDAT-012) and reloads it.
+    /// Gives the project the editor's table (PDAT-012) and reloads it; while another user
+    /// manages the identifiers only the descriptions, as a step that can be undone.
     fn apply_identifier_editor(&mut self, ed: &mut Editor) -> Result<(), String> {
         let lang = self.lang.clone();
+        if ed.managed_by.is_some() {
+            let label = self.i18n.tr("Structure description").to_string();
+            let p = self.project.as_mut().ok_or("no project is open")?;
+            // The rows left alone are not written: their users may be at them.
+            let changed: Vec<DraftRow> = ed
+                .drafts()
+                .into_iter()
+                .filter(|d| !ed.loaded.contains(d))
+                .collect();
+            let changes = identifier_db::describe_all(&p.session.doc, &changed, &lang);
+            p.session
+                .commit(&label, changes)
+                .map_err(|e| e.to_string())?;
+            let rows = self.identifier_rows(ed.block)?;
+            ed.load(ed.block, rows);
+            return Ok(());
+        }
         let p = self.project.as_mut().ok_or("no project is open")?;
         let rows = ed.drafts();
         let changes = apply_draft(
@@ -397,7 +430,25 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                         ui.selectable_value(&mut ed.tree, true, i.tr("Tree"));
                         ui.selectable_value(&mut ed.tree, false, i.tr("List"));
                     });
-                    toolbar(state, ui, &i, &mut ed);
+                    if let Some(who) = ed.managed_by.clone() {
+                        ui.horizontal(|ui| {
+                            ui.colored_label(
+                                ui.visuals().warn_fg_color,
+                                format!("{} {who}", i.tr("Only descriptions can be edited: the identifiers are managed by")),
+                            );
+                            if ui
+                                .add_enabled(!ed.is_dirty(), egui::Button::new(i.tr("Refresh")))
+                                .on_disabled_hover_text(i.tr("Apply or cancel the changes first."))
+                                .clicked()
+                                && let Err(e) = state.refresh_identifier_editor(&mut ed)
+                            {
+                                ed.message = Some(e);
+                            }
+                        });
+                    }
+                    ui.add_enabled_ui(ed.managed_by.is_none(), |ui| {
+                        toolbar(state, ui, &i, &mut ed);
+                    });
                     if let Some(id) = ed.protect.take()
                         && let Err(e) = state.open_protection(vec![id])
                     {
@@ -413,7 +464,9 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
                         ui.separator();
                         tree(state, ui, &i, &mut ed);
                     } else {
-                        find_replace(state, ui, &i, &mut ed);
+                        ui.add_enabled_ui(ed.managed_by.is_none(), |ui| {
+                            find_replace(state, ui, &i, &mut ed);
+                        });
                         ui.separator();
                         table(state, ui, &i, &mut ed);
                     }
@@ -444,14 +497,17 @@ pub fn show(state: &mut AppState, ctx: &egui::Context) {
         close = true;
     }
     if let Some(what) = ed.confirm {
-        let mut answer = None;
-        egui::Modal::new(egui::Id::unique("identifier_confirm")).show(ctx, |ui| {
-            ui.label(i.tr(
-                "Updating renames identifiers on all pages and can change the page order. \
+        // Descriptions rename nothing: there is nothing to confirm.
+        let mut answer = ed.managed_by.is_some().then_some(true);
+        if answer.is_none() {
+            egui::Modal::new(egui::Id::unique("identifier_confirm")).show(ctx, |ui| {
+                ui.label(i.tr(
+                    "Updating renames identifiers on all pages and can change the page order. \
                  It cannot be undone. Update the project?",
-            ));
-            answer = crate::app::ok_cancel(ui, &i, "Update");
-        });
+                ));
+                answer = crate::app::ok_cancel(ui, &i, "Update");
+            });
+        }
         match answer {
             Some(true) => {
                 ed.confirm = None;
@@ -812,9 +868,10 @@ fn tree(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mut Edi
         });
 }
 
-fn table(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mut Editor) {
-    let syntax = &state.page_structure.syntax;
-    let status = row_status(&ed.drafts(), ed.block, syntax);
+fn table(state: &mut AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mut Editor) {
+    let syntax = state.page_structure.syntax.clone();
+    let status = row_status(&ed.drafts(), ed.block, &syntax);
+    let managing = ed.managed_by.is_none();
     let sep = syntax.separator(ed.block).to_string();
     egui::ScrollArea::vertical()
         .max_height(300.0)
@@ -855,11 +912,13 @@ fn table(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mut Ed
                         row_label.dnd_set_drag_payload(DraggedRow(n));
                         if let Some(from) = row_label.dnd_release_payload::<DraggedRow>()
                             && from.0 != n
+                            && managing
                         {
                             moved = Some((from.0, n));
                         }
                         let r = ui
-                            .add(
+                            .add_enabled(
+                                managing,
                                 egui::TextEdit::singleline(&mut ed.rows[n].draft.value)
                                     .desired_width(140.0),
                             )
@@ -884,13 +943,25 @@ fn table(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, ed: &mut Ed
                                     Some((before, ed.rows[n].draft.value.trim().to_string()));
                             }
                         }
+                        // PRJ-054: one user per identifier at a time.
+                        let free = ed.rows[n]
+                            .draft
+                            .id
+                            .is_none_or(|id| !state.held_by_others(&[id]));
                         let d = ui
-                            .add(
+                            .add_enabled(
+                                free,
                                 egui::TextEdit::singleline(&mut ed.rows[n].draft.description)
                                     .desired_width(200.0),
                             )
                             .labelled_by(description_header.unwrap_or(row_label.id));
                         if d.gained_focus() {
+                            if let Some(id) = ed.rows[n].draft.id
+                                && let Err(e) = state.lock_objects(&[id])
+                            {
+                                d.surrender_focus();
+                                ed.message = Some(e);
+                            }
                             ed.selected = Some(n);
                             ed.column = Column::Description;
                             prefill_find(ed);

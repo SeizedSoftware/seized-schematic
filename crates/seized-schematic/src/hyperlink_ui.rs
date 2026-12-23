@@ -147,42 +147,49 @@ pub fn hyperlink_dialog_ui(
     i: &I18n,
     d: &mut HyperlinkDialog,
 ) -> bool {
-    egui::Grid::new("hyperlink").num_columns(2).show(ui, |ui| {
-        let l = ui.label(i.tr("Document"));
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut d.document).desired_width(260.0))
-                .labelled_by(l.id);
-            crate::widgets::path_variable_menu(ui, i, &state.project_path_vars(), &mut d.document);
-            if ui.button(i.tr("Browse…")).clicked()
-                && let Some(f) = state
-                    .picker
-                    .open_file(&state.projects_dir, crate::picker::FileKind::Document)
-            {
-                // GED-046: the text defaults to the file's name without extension.
-                if d.text.trim().is_empty()
-                    || Some(d.text.as_str())
-                        == d.file
-                            .as_ref()
-                            .and_then(|p| p.file_stem())
-                            .and_then(|s| s.to_str())
+    crate::multi_user_ui::fields(ui, i, |ui| {
+        egui::Grid::new("hyperlink").num_columns(2).show(ui, |ui| {
+            let l = ui.label(i.tr("Document"));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut d.document).desired_width(260.0))
+                    .labelled_by(l.id);
+                crate::widgets::path_variable_menu(
+                    ui,
+                    i,
+                    &state.project_path_vars(),
+                    &mut d.document,
+                );
+                if ui.button(i.tr("Browse…")).clicked()
+                    && let Some(f) = state
+                        .picker
+                        .open_file(&state.projects_dir, crate::picker::FileKind::Document)
                 {
-                    d.text = f
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    // GED-046: the text defaults to the file's name without extension.
+                    if d.text.trim().is_empty()
+                        || Some(d.text.as_str())
+                            == d.file
+                                .as_ref()
+                                .and_then(|p| p.file_stem())
+                                .and_then(|s| s.to_str())
+                    {
+                        d.text = f
+                            .file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                    }
+                    d.document = f.to_string_lossy().into_owned();
+                    d.file = Some(f);
                 }
-                d.document = f.to_string_lossy().into_owned();
-                d.file = Some(f);
-            }
+            });
+            ui.end_row();
+            let l = ui.label(i.tr("Text"));
+            ui.text_edit_singleline(&mut d.text).labelled_by(l.id);
+            ui.end_row();
+            let l = ui.label(i.tr("Description"));
+            ui.text_edit_singleline(&mut d.description)
+                .labelled_by(l.id);
+            ui.end_row();
         });
-        ui.end_row();
-        let l = ui.label(i.tr("Text"));
-        ui.text_edit_singleline(&mut d.text).labelled_by(l.id);
-        ui.end_row();
-        let l = ui.label(i.tr("Description"));
-        ui.text_edit_singleline(&mut d.description)
-            .labelled_by(l.id);
-        ui.end_row();
     });
     // GED-045: a file can be copied into the project; web and mail addresses never are.
     if d.file.is_some() {
