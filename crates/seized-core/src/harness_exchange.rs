@@ -183,6 +183,57 @@ impl Row {
         matches!(self.item, Item::Function(_))
     }
 
+    /// What the file gives property `key`; none for one it does not carry.
+    pub fn source_value(&self, key: &str) -> Option<&str> {
+        let (harness, unit, properties) = match &self.item {
+            Item::Function(Some(f)) => (&f.wire_harness_name, &f.cable_unit_name, &f.properties),
+            Item::Connection(Some(k)) => (&k.wire_harness_name, &k.cable_unit_name, &k.properties),
+            _ => return None,
+        };
+        if key == Kind::Harness.name_key() {
+            Some(harness)
+        } else if key == Kind::CableUnit.name_key() {
+            Some(unit)
+        } else {
+            properties.get(key).map(String::as_str)
+        }
+    }
+
+    /// The item as an object a filter can test (CAB-073): the project's, else one with the
+    /// file's values.
+    pub fn as_object(&self, doc: &Document) -> Object {
+        if let Some(o) = self.project.and_then(|id| doc.get(id)) {
+            return o.clone();
+        }
+        let mut o = Object::new(if self.is_function() {
+            function::CLASS
+        } else {
+            crate::connection::CLASS
+        });
+        let (names, properties) = match &self.item {
+            Item::Function(Some(f)) => {
+                o.props.insert_raw(
+                    function::DEFINITION_KEY,
+                    0,
+                    Value::Text(f.definition.clone()),
+                );
+                ([&f.wire_harness_name, &f.cable_unit_name], &f.properties)
+            }
+            Item::Connection(Some(k)) => {
+                ([&k.wire_harness_name, &k.cable_unit_name], &k.properties)
+            }
+            _ => return o,
+        };
+        for (kind, name) in [Kind::Harness, Kind::CableUnit].into_iter().zip(names) {
+            o.props
+                .insert_raw(kind.name_key(), 0, Value::Text(name.clone()));
+        }
+        for (k, v) in properties {
+            o.props.insert_raw(k, 0, Value::Text(v.clone()));
+        }
+        o
+    }
+
     pub fn marked_delete(&self) -> bool {
         match &self.item {
             Item::Function(Some(f)) => f.delete,

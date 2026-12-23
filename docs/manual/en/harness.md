@@ -27,9 +27,9 @@ Harness projects and libraries are files of their own, beside the schematic proj
 <!-- help: panel:Wire harnesses; Delete; Rename; #harness_new_window; Export wire harness data; Synchronize wire harness data -->
 ### Define harnesses in the schematic
 
-{cmd:data.harness_navigator} lists the wire harnesses and cable units of the schematic project. **New** creates a definition. In the properties of plugs, wires and cables enter the name of their harness.
+{cmd:data.harness_navigator} lists the wire harnesses and cable units of the schematic project. **New** creates a definition. **Place** in its context menu draws it as a box around its devices on a page. In the properties of plugs, wires and cables enter the name of their harness.
 
-**Export…** writes the data of a harness for a harness program. **Import…** reads changes back and shows them for approval first.
+**Export…** writes the data of a harness for a harness program. **Import…** reads changes back and shows them for approval first, with a column for each property. **Only relevant columns** hides those without a change. An export takes the selected harnesses, or everything with **Apply to entire project**.
 
 <a id="new-harness"></a>
 <!-- help: New harness project; #harness_structure; #harness_project_files -->

@@ -2997,25 +2997,32 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         );
         r.enabled_when(id, |s| s.can_edit() && !s.open_pages().is_empty());
     }
-    // CON-050: potential and signal tracking.
-    for (id, label, description, signal) in [
+    // CON-050: potential, signal and net tracking.
+    use crate::potential_ui::Tracked;
+    for (id, label, description, tracked) in [
         (
             "view.potential_tracking",
             "Potential tracking",
             "Click a connection: its potential is highlighted on every page",
-            false,
+            Tracked::Potential,
         ),
         (
             "view.signal_tracking",
             "Signal tracking",
             "Click a connection: its signal is highlighted on every page",
-            true,
+            Tracked::Signal,
+        ),
+        (
+            "view.net_tracking",
+            "Net tracking",
+            "Click a connection line: its net is highlighted on every page",
+            Tracked::Net,
         ),
     ] {
         r.register(
             def(id, label, description, None),
             move |s: &mut AppState, _| {
-                s.start_tracking(signal);
+                s.start_tracking(tracked);
                 Ok(())
             },
         );
@@ -5833,7 +5840,13 @@ pub fn default_ribbon() -> Ribbon {
                             button("edit.swap_representation"),
                             button("insert.routing_point"),
                             button("insert.structure_routing_point"),
-                            button("insert.routing_path"),
+                            Item::Split {
+                                main: Entry::new("insert.routing_path"),
+                                more: vec![
+                                    Entry::new("insert.partial_routing_path_up"),
+                                    Entry::new("insert.partial_routing_path_down"),
+                                ],
+                            },
                             button("insert.topology_function"),
                             button("topology.route"),
                             button("topology.change_route"),
@@ -6113,7 +6126,11 @@ pub fn default_ribbon() -> Ribbon {
                             button("data.interruption_points"),
                             button("data.potentials"),
                             button("view.potential_tracking"),
-                            button("view.signal_tracking"),
+                            // One button, so the tab keeps its width.
+                            Item::Split {
+                                main: Entry::new("view.signal_tracking"),
+                                more: vec![Entry::new("view.net_tracking")],
+                            },
                             button("data.update_connections"),
                             button("edit.exchange_source_target"),
                             button("data.connection_tables"),

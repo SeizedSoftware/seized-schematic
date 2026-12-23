@@ -36,6 +36,9 @@ pub fn drag_part(ui: &egui::Ui, r: &egui::Response, number: &str, variant: &str)
 pub struct NewDevice {
     pub structure: Vec<(Block, String)>,
     pub chooser: PartsEditor,
+    /// The device gets its topology function too (CAB-058: New device in the topology
+    /// navigator).
+    pub topology: bool,
     /// Placed with the next click in the 3D view (P3D-006).
     pub place_3d: bool,
     pub error: Option<String>,
@@ -251,6 +254,7 @@ impl AppState {
         Ok(NewDevice {
             structure,
             chooser: PartsEditor::chooser(),
+            topology: false,
             place_3d: false,
             error: None,
         })
@@ -267,6 +271,11 @@ impl AppState {
         };
         if is_cable {
             return self.insert_cable_part(number, variant);
+        }
+        // CAB-044: on a topology page the device goes in by its topology macro, else as
+        // the topology function of its main function.
+        if self.on_topology_page() {
+            return self.insert_topology_device(number, variant);
         }
         // GED-074: on a panel layout page a mounting panel's part becomes a panel.
         if self.on_panel_layout()
@@ -492,7 +501,15 @@ pub fn new_device_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut 
                 d.error = Some(i.tr("Choose a part").to_string());
                 return false;
             };
-            match state.generate_device(&part.0, &part.1, &d.structure, false) {
+            let made = state
+                .generate_device(&part.0, &part.1, &d.structure, false)
+                .and_then(|functions| {
+                    if let (true, Some(main)) = (d.topology, functions.first()) {
+                        state.new_unplaced_target(*main)?;
+                    }
+                    Ok(functions)
+                });
+            match made {
                 Ok(functions) => {
                     if d.place_3d
                         && let Err(e) = state.place_generated_3d(&functions)

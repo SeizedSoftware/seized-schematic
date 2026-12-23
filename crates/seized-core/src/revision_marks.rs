@@ -593,6 +593,35 @@ pub fn clear_object_markers(doc: &Document, objects: &[ObjectId]) -> Vec<Change>
     out
 }
 
+/// Give `objects` revision marker `m` with note `text` (CON-051, CAB-075: Edit revision
+/// marker), or delete theirs without one.
+pub fn set_object_markers(
+    doc: &Document,
+    objects: &[ObjectId],
+    m: Option<Marker>,
+    text: &str,
+) -> Vec<Change> {
+    let Some(m) = m else {
+        return clear_object_markers(doc, objects);
+    };
+    let text = text.trim();
+    objects
+        .iter()
+        .filter(|id| doc.get(**id).is_some())
+        .flat_map(|id| {
+            [
+                Change::set(*id, MARKER_KEY, Value::Int(m.code())),
+                Change::SetProp {
+                    id: *id,
+                    key: MARKER_TEXT_KEY.into(),
+                    slot: 0,
+                    value: (!text.is_empty()).then(|| Value::Text(text.into())),
+                },
+            ]
+        })
+        .collect()
+}
+
 fn unmark(o: &Object, out: &mut Vec<Change>) {
     for key in [MARKER_KEY, MARKER_TEXT_KEY] {
         if o.get(key).is_some() {

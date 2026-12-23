@@ -682,61 +682,26 @@ fn editor_input(
         state.pending_direct_edit = None;
         state.open_component(id);
     }
-    // CON-049: a double-click on a potential point opens its properties.
-    let potential_hit = view.cursor_mm.and_then(|p| {
+    // CON-015, CON-017, CON-027, CON-047, CON-049: a double-click on an interruption point,
+    // a bundle connection point or a connection, net or potential definition point opens
+    // its properties.
+    let connection_point_hit = view.cursor_mm.and_then(|p| {
         let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::potential::is(doc.get(id)?).then_some(id)
+        let o = state.session()?.doc.get(id)?;
+        (o.class == seized_core::definition_point::CLASS
+            || seized_core::net::is(o)
+            || seized_core::potential::is(o)
+            || seized_core::bundle::is(o)
+            || seized_core::interruption::is(o))
+        .then_some(id)
     });
     if !running
         && !on_block
         && response.double_clicked()
-        && let Some(id) = potential_hit
+        && let Some(id) = connection_point_hit
     {
         state.pending_direct_edit = None;
-        state.open_potential_point(id);
-    }
-    // CON-017: a double-click on an interruption point opens its properties.
-    let interruption_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::interruption::is(doc.get(id)?).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = interruption_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_interruption_point(id);
-    }
-    // CON-015: a double-click on a bundle connection point opens its properties.
-    let bundle_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        seized_core::bundle::is(doc.get(id)?).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = bundle_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_bundle_points(&[id]);
-    }
-    // CON-027: a double-click on a connection definition point opens its properties.
-    let definition_point_hit = view.cursor_mm.and_then(|p| {
-        let id = state.page_content(page)?.hit(geom(p), tol)?.id;
-        let doc = &state.session()?.doc;
-        (doc.get(id)?.class == seized_core::definition_point::CLASS).then_some(id)
-    });
-    if !running
-        && !on_block
-        && response.double_clicked()
-        && let Some(id) = definition_point_hit
-    {
-        state.pending_direct_edit = None;
-        state.open_definition_point(id);
+        state.open_properties(id, false);
     }
     // CON-007: a double-click on a junction lists its variants (not for angles).
     let junction_hit = view.cursor_mm.and_then(|p| {
@@ -864,7 +829,12 @@ fn editor_input(
                             && state.element_selection.contains(*id)
                     })
             });
-            if let Some((_, placed)) = hit {
+            // CAB-056: a route is taken by its path's middle or its unrouted line.
+            view.route_from = from
+                .filter(|_| !ctrl)
+                .and_then(|p| state.route_handle(page, geom(p), tol));
+            if view.route_from.is_some() {
+            } else if let Some((_, placed)) = hit {
                 // A property text of the one selected component moves alone (DEV-040).
                 view.move_placed = placed.filter(|_| state.element_selection.ids.len() == 1);
                 view.move_from = from;
@@ -873,6 +843,9 @@ fn editor_input(
             }
         }
         if response.drag_stopped_by(egui::PointerButton::Primary) {
+            if let (Some(handle), Some(to)) = (view.route_from.take(), view.cursor_mm) {
+                result = state.drop_route(page, handle, geom(to), tol);
+            }
             let placed = view.move_placed.take();
             if let (Some(from), Some(to)) = (view.move_from.take(), view.cursor_mm) {
                 // With snap to grid on, elements on the grid stay on it (GED-018).
@@ -901,7 +874,8 @@ fn editor_input(
     if running
         && (state.can_multi_connect()
             || state.drags_definition_points()
-            || state.drags_potential_points())
+            || state.drags_potential_points()
+            || state.drags_net_points())
     {
         if response.drag_started_by(egui::PointerButton::Primary) {
             state.multi_connect = view
@@ -916,6 +890,8 @@ fn editor_input(
                 state.place_definition_points_across(page, from, to)
             } else if state.drags_potential_points() {
                 state.place_potential_points_across(page, from, to)
+            } else if state.drags_net_points() {
+                state.place_net_points_across(page, from, to)
             } else {
                 state.place_multi_connect(page, from, to)
             };
@@ -995,6 +971,10 @@ fn editor_input(
             } else {
                 state.next_macro_target();
             }
+        }
+        // CAB-047: Backspace turns the routing path into a partial one.
+        if key(egui::Key::Backspace) {
+            state.next_path_kind();
         }
         // FUN-027, CON-022: Backspace opens the Insert device options.
         if key(egui::Key::Backspace)
