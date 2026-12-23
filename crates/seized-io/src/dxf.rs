@@ -603,8 +603,13 @@ pub fn export(
         };
         w.d.add_entity(Entity::new(EntityType::Insert(ins)));
     }
+    file_of(&w.d)
+}
+
+/// The DXF file of `d`, repaired.
+fn file_of(d: &Drawing) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    w.d.save(&mut out).map_err(|e| e.to_string())?;
+    d.save(&mut out).map_err(|e| e.to_string())?;
     Ok(repair(&out))
 }
 
@@ -621,6 +626,9 @@ pub fn export(
 ///   miss the names of table entries. They are dropped from R12 files.
 /// * From R13 on it writes table heads without a handle, which then get one, and every
 ///   entity's transparency as 0, which is no valid transparency; it is dropped (by layer).
+/// * It writes the height of an image definition's pixels under code 12 instead of 21, for
+///   which readers refuse the file, and leaves out the dictionaries that every drawing with
+///   objects starts them with and that list the images. Both are added.
 ///
 /// A file it cannot read as text code pairs passes unchanged.
 fn repair(dxf: &[u8]) -> Vec<u8> {
@@ -649,8 +657,10 @@ fn repair(dxf: &[u8]) -> Vec<u8> {
         .map(|k| k + 1);
     let mut next = seed.and_then(|k| u64::from_str_radix(pairs[k].1.trim(), 16).ok());
     let mut keep = vec![true; pairs.len()];
-    // A pair written after the pair at its index.
-    let mut after: HashMap<usize, (String, String)> = HashMap::new();
+    // The pairs written after the pair at its index.
+    let mut after: HashMap<usize, Vec<(&str, String)>> = HashMap::new();
+    // Image definitions: where their handles stand.
+    let mut images: Vec<usize> = Vec::new();
     let r12 = pairs
         .windows(2)
         .any(|w| w[0].1 == "$ACADVER" && w[1].1.trim() == "AC1009");
@@ -687,10 +697,18 @@ fn repair(dxf: &[u8]) -> Vec<u8> {
                     keep[markers[0]] = false;
                 }
             }
+            "IMAGEDEF" => {
+                images.extend(handle);
+                for pair in &mut pairs[k + 1..end] {
+                    if pair.0 == "12" {
+                        pair.2 = if eol == "\n" { " 21\n" } else { " 21\r\n" };
+                    }
+                }
+            }
             "BLOCK" => block_handle = handle.map(|h| pairs[h].1.clone()),
             "TABLE" if !r12 && handle.is_none() => {
                 if let (Some(n), true) = (next.as_mut(), k + 1 < end && pairs[k + 1].0 == "2") {
-                    after.insert(k + 1, ("5".into(), format!("{n:X}")));
+                    after.insert(k + 1, vec![("5", format!("{n:X}"))]);
                     *n += 1;
                 }
             }
@@ -721,6 +739,31 @@ fn repair(dxf: &[u8]) -> Vec<u8> {
         }
         k = end.max(k + 1);
     }
+    let objects = pairs
+        .windows(2)
+        .position(|w| w[0].1 == "SECTION" && w[1].0 == "2" && w[1].1 == "OBJECTS");
+    if let (false, Some(k), Some(n)) = (images.is_empty(), objects, next.as_mut()) {
+        let (root, list) = (format!("{n:X}"), format!("{:X}", *n + 1));
+        *n += 2;
+        let dictionary = |handle: &str, owner: &str| {
+            vec![
+                ("0", "DICTIONARY".to_string()),
+                ("5", handle.into()),
+                ("330", owner.into()),
+                ("100", "AcDbDictionary".into()),
+                ("281", "1".into()),
+            ]
+        };
+        let mut written = dictionary(&root, "0");
+        written.extend([("3", "ACAD_IMAGE_DICT".into()), ("350", list.clone())]);
+        written.extend(dictionary(&list, &root));
+        for (number, at) in images.iter().enumerate() {
+            let name = format!("Image {}", number + 1);
+            written.extend([("3", name), ("350", pairs[*at].1.clone())]);
+            after.insert(*at, vec![("330", list.clone())]);
+        }
+        after.insert(k + 1, written);
+    }
     if let (Some(k), Some(n)) = (seed, next) {
         pairs[k].1 = format!("{n:X}");
     }
@@ -731,7 +774,7 @@ fn repair(dxf: &[u8]) -> Vec<u8> {
             out.push_str(value);
             out.push_str(eol);
         }
-        if let Some((c, v)) = after.get(&k) {
+        for (c, v) in after.get(&k).into_iter().flatten() {
             out.push_str(&format!("{c:>3}{eol}{v}{eol}"));
         }
     }
@@ -2118,9 +2161,7 @@ pub fn nc_field(
             None => unresolved.push(c.outline.clone()),
         }
     }
-    let mut out = Vec::new();
-    w.d.save(&mut out).map_err(|e| e.to_string())?;
-    Ok((out, unresolved))
+    Ok((file_of(&w.d)?, unresolved))
 }
 
 /// The copper DXF of one unfold (MFG-033, ADR-0141): the rectangle on the outline layer,
@@ -2198,9 +2239,7 @@ pub fn copper_unfold(
             add(&mut d, EntityType::Text(t), &l);
         }
     }
-    let mut out = Vec::new();
-    d.save(&mut out).map_err(|e| e.to_string())?;
-    Ok(out)
+    file_of(&d)
 }
 
 #[cfg(test)]
@@ -2945,6 +2984,44 @@ mod nc_tests {
     use seized_core::machining::{DxfScheme, Feature, Field, HoleMode};
 
     #[test]
+    fn an_image_definition_has_the_codes_readers_ask_for() {
+        // What tools/validate found with ezdxf: "Missing required y coordinate".
+        let maps = Maps::default();
+        let mut w = Writer {
+            d: Drawing::new(),
+            maps: &maps,
+            layer_names: HashMap::new(),
+            line_types: Vec::new(),
+            sink: None,
+        };
+        w.d.header.version = AcadVersion::R2018;
+        let frame = Shape::rect(pt(0.0, 0.0), pt(40.0, 20.0));
+        w.image(&frame, "logo.png", (4, 2), "0");
+        let text = String::from_utf8(file_of(&w.d).unwrap()).unwrap();
+        let (_, definition) = text.split_once("AcDbRasterImageDef").unwrap();
+        let codes: Vec<&str> = definition
+            .lines()
+            .skip(1)
+            .step_by(2)
+            .map(str::trim)
+            .take_while(|code| *code != "0")
+            .collect();
+        assert_eq!(codes, ["90", "1", "10", "20", "11", "21", "280", "281"]);
+        // The objects start with the root dictionary; it leads to the image.
+        let (_, objects) = text.split_once("OBJECTS").unwrap();
+        let values: Vec<&str> = objects.lines().map(str::trim).skip(1).collect();
+        let handle = |of: &str| {
+            let k = values.iter().rposition(|v| *v == of).unwrap();
+            values[k + 2]
+        };
+        assert_eq!(values[1], "DICTIONARY");
+        let list = values.iter().position(|v| *v == "ACAD_IMAGE_DICT").unwrap();
+        assert_eq!(values[list + 2], handle("DICTIONARY"));
+        let image = values.iter().position(|v| *v == "Image 1").unwrap();
+        assert_eq!(values[image + 2], handle("IMAGEDEF"));
+    }
+
+    #[test]
     fn small_holes_as_holes_and_large_as_outlines() {
         // MFG-014 AC: "small as hole, large as outline" with limit 20 mm: a 25 mm hole is an
         // outline, a 10 mm hole a circle with its text.
@@ -2974,7 +3051,9 @@ mod nc_tests {
         };
         let (bytes, unresolved) = nc_field(&field, &s, &mut |_| None).unwrap();
         assert!(unresolved.is_empty());
-        let d = Drawing::load(&mut std::io::Cursor::new(bytes)).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("\n440\r\n"), "repaired like every DXF file");
+        let d = Drawing::load(&mut std::io::Cursor::new(&bytes)).unwrap();
         let circles: Vec<(f64, f64, String)> = d
             .entities()
             .filter_map(|e| match &e.specific {
