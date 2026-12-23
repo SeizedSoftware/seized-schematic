@@ -781,6 +781,7 @@ impl SeizedSchematicApp {
             Dialog::EditRevisions(_) => "Edit revision data",
             Dialog::DeleteRevisionMarkers(_) => "Delete revision markers",
             Dialog::DeletedPages(_) => "Deleted pages",
+            Dialog::DescribeChange(_) => "Describe the change",
             Dialog::Dictionary(_) => "Dictionary",
             Dialog::Translate(_) => "Translate",
             Dialog::RemoveTranslation(_) => "Remove translation",
@@ -1314,6 +1315,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::DeletedPages(d) => {
                     keep = !crate::revision_ui::deleted_pages_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::DescribeChange(d) => {
+                    keep = !crate::revision_ui::describe_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::DeleteRevisionMarkers(d) => {
                     keep = !crate::revision_ui::delete_markers_ui(&mut self.state, ui, &i, d);
@@ -2638,6 +2642,7 @@ impl eframe::App for SeizedSchematicApp {
                 crate::dock::prune_pages(&mut s.dock, |id| !gone.contains(&id));
             }
             s.refresh_edited_report();
+            s.ask_unexplained();
             s.prune_element_selection();
             if s.selected_page
                 .is_some_and(|id| s.session().and_then(|x| x.doc.get(id)).is_none())

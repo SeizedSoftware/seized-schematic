@@ -2242,6 +2242,18 @@ pub fn build_registry() -> ActionRegistry<AppState> {
         |s: &mut AppState, _| s.ask_deleted_pages().map_err(fail),
     );
     r.enabled_when("data.revision_deleted_pages", |s| s.project.is_some());
+    r.register(
+        def(
+            "data.revision_delete_permanently",
+            "Delete permanently",
+            "Delete the selected deletion markers with what they store; Delete puts them back",
+            None,
+        ),
+        |s: &mut AppState, _| s.delete_permanently().map_err(fail),
+    );
+    r.enabled_when("data.revision_delete_permanently", |s| {
+        s.can_edit() && !s.selected_deletion_markers().is_empty()
+    });
     // TRN-001…011 (ADR-0091): the dictionary.
     r.register(
         def(
@@ -6208,6 +6220,7 @@ pub fn default_ribbon() -> Ribbon {
                                     Entry::new("data.revision_add_markers"),
                                     Entry::new("data.revision_delete_markers"),
                                     Entry::new("data.revision_deleted_pages"),
+                                    Entry::new("data.revision_delete_permanently"),
                                     Entry::new("tools.compress"),
                                     Entry::new("tools.clean_up"),
                                     Entry::new("data.revision_remove_protection"),

@@ -821,7 +821,7 @@ fn records_of<'a>(
         DEVICE_TAG_LIST => device_tag_list(doc, c, settings.by_position),
         SYMBOL_OVERVIEW => symbol_overview(doc),
         PROJECT_OPTIONS_OVERVIEW => project_options_overview(doc),
-        REVISION_OVERVIEW => revision_overview(doc, &ctx.pages),
+        REVISION_OVERVIEW => revision_overview(doc, &ctx.pages, form.deleted_pages),
         PLACEHOLDER_OVERVIEW => {
             let pages: Vec<ObjectId> = crate::page::pages(doc, &ctx.pages)
                 .into_iter()
@@ -1194,22 +1194,33 @@ fn placeholder_overview<'a>(doc: &'a Document, pages: &[ObjectId]) -> Vec<Item<'
 /// The revision overview (PDAT-056): each completion of each page, pages in page order and
 /// their completions in order; the record's slot is the completion's, so its revision index,
 /// description, reason, user and date show. Page types on the never-complete list have
-/// none.
-fn revision_overview<'a>(doc: &'a Document, st: &PageStructure) -> Vec<Item<'a>> {
+/// none. With `deleted` the pages deleted in the revision project follow (PDAT-049), whose
+/// entries keep their revision data where a completion keeps its.
+fn revision_overview<'a>(doc: &'a Document, st: &PageStructure, deleted: bool) -> Vec<Item<'a>> {
     let project = doc.of_class(class::PROJECT).next();
-    let mut out = Vec::new();
-    for p in crate::page::pages(doc, st) {
-        for slot in crate::revision::completions(p.0) {
-            let mut record = Record::with("record", p.0);
-            record.objects.insert("page".into(), vec![p.0]);
-            if let Some(pr) = project {
-                record.objects.insert("project".into(), vec![pr]);
-            }
-            record.slots.insert("record".into(), slot);
-            record.slots.insert("page".into(), slot);
-            record.name = p.name().to_string();
-            out.push(plain(record));
+    let row = |page: &'a Object, slot: u16| {
+        let mut record = Record::with("record", page);
+        record.objects.insert("page".into(), vec![page]);
+        if let Some(pr) = project {
+            record.objects.insert("project".into(), vec![pr]);
         }
+        record.slots.insert("record".into(), slot);
+        record.slots.insert("page".into(), slot);
+        record.name = PageRef(page).name().to_string();
+        plain(record)
+    };
+    let mut out: Vec<Item<'a>> = crate::page::pages(doc, st)
+        .into_iter()
+        .flat_map(|p| {
+            crate::revision::completions(p.0)
+                .into_iter()
+                .map(move |slot| (p.0, slot))
+        })
+        .map(|(p, slot)| row(p, slot))
+        .collect();
+    if deleted {
+        let gone = crate::revision::deleted_pages(doc);
+        out.extend(gone.iter().filter_map(|d| doc.get(d.id)).map(|p| row(p, 1)));
     }
     out
 }
@@ -2902,12 +2913,15 @@ const STAMP_KEYS: [&str; 4] = [
 ];
 
 /// What a page is, for comparing an updated page with the one it replaces: its properties
-/// but the stamps, and its contents' classes and properties, in a fixed order.
-fn page_signature<'a>(page: &Object, contents: impl Iterator<Item = &'a Object>) -> Vec<String> {
+/// but the stamps and its revision data, and its contents' classes and properties, in a fixed order.
+pub(crate) fn page_signature<'a>(
+    page: &Object,
+    contents: impl Iterator<Item = &'a Object>,
+) -> Vec<String> {
     let own: Vec<String> = page
         .props
         .iter()
-        .filter(|(k, _, _)| !STAMP_KEYS.contains(k))
+        .filter(|(k, _, _)| !STAMP_KEYS.contains(k) && !crate::revision::is_bookkeeping(k))
         .map(|(k, slot, v)| format!("{k}#{slot}={v:?}"))
         .collect();
     let mut inner: Vec<String> = contents
@@ -2915,6 +2929,7 @@ fn page_signature<'a>(page: &Object, contents: impl Iterator<Item = &'a Object>)
             let props: Vec<String> = o
                 .props
                 .iter()
+                .filter(|(k, _, _)| !crate::revision::is_bookkeeping(k))
                 .map(|(k, slot, v)| format!("{k}#{slot}={v:?}"))
                 .collect();
             format!("{}:{}", o.class, props.join(";"))
@@ -3038,6 +3053,29 @@ mod tests {
             .collect();
         assert_eq!(indices, ["A", "B"]);
         assert!(RESOLVED_TYPES.contains(&REVISION_OVERVIEW));
+        drop(items);
+        drop(ctx);
+        // PDAT-049: with the form's property the deleted pages follow, by full name.
+        let (_, c) = rv::generate(&s.doc, r, "R1", &Default::default(), "me", 1).unwrap();
+        s.commit_system("revision", c).unwrap();
+        s.commit("delete", vec![Change::Remove(p)]).unwrap();
+        let fmt = crate::value::DisplayFormat::from_settings(&settings, Lang::new("en"));
+        let ctx = crate::derived::Context::new(&s.doc, &settings, fmt);
+        let names = |deleted_pages: bool| -> Vec<Option<Value>> {
+            let form = Form {
+                deleted_pages,
+                ..Form::new("f", REVISION_OVERVIEW)
+            };
+            records(&ctx, REVISION_OVERVIEW, &RecordSettings::default(), &form)
+                .iter()
+                .map(|i| {
+                    let page = i.record.objects["page"][0];
+                    crate::derived::value(&ctx, page, crate::derived::PAGE_NAME_FULL_KEY, 1)
+                })
+                .collect()
+        };
+        assert_eq!(names(true), [Some(Value::Text("/1".into()))]);
+        assert!(names(false).is_empty());
     }
 
     #[test]

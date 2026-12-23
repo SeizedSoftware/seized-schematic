@@ -95,8 +95,10 @@ impl AppState {
     pub fn update_section_scope(&mut self) {
         let scope = self.section_scope();
         self.section_pages_cache = scope.clone();
+        let tracking = self.revision_tracking();
         if let Some(p) = self.project.as_mut() {
             p.session.scope = scope;
+            p.session.tracking = Some(tracking);
         }
     }
 

@@ -107,6 +107,8 @@ pub enum Dialog {
     EditRevisions(crate::revision_ui::EditDialog),
     DeleteRevisionMarkers(crate::revision_ui::DeleteMarkersDialog),
     DeletedPages(crate::revision_ui::DeletedPagesDialog),
+    /// What an edit in a revision project changed (PDAT-052).
+    DescribeChange(crate::revision_ui::DescribeDialog),
     Dictionary(crate::dictionary_ui::DictionaryDialog),
     Translate(crate::translation_ui::TranslateDialog),
     RemoveTranslation(crate::translation_ui::RemoveDialog),
@@ -1904,9 +1906,11 @@ impl AppState {
             Ok(p) => self.projects_dir = PathBuf::from(p),
             Err(e) => self.report_error(format!("Projects folder: {e}")),
         }
+        let tracking = self.revision_tracking();
         if let Some(p) = self.project.as_mut() {
             p.session.history.limit = self.settings.int("user.undo.limit").max(1) as usize;
             p.session.connections = seized_core::connection::Options::from_settings(&self.settings);
+            p.session.tracking = Some(tracking);
         }
         self.install_rules();
         self.install_parts_rules();
