@@ -769,11 +769,17 @@ pub const TABLE_SCHEME_KEYS: &str = "keys";
 /// The user setting naming the table configuration in use.
 pub const TABLE_SCHEME_SETTING: &str = "user.properties.function_table_scheme";
 /// The kinds' default tables.
-pub const DEFAULT_TABLE: &str = "general=technical_characteristics,engraving_text,manual_cross_reference\nterminals=main_terminal,terminal_category,technical_characteristics\nplugs=plug_designation,technical_characteristics\nplc=technical_characteristics,engraving_text";
+pub const DEFAULT_TABLE: &str = "general=technical_characteristics,engraving_text,manual_cross_reference\nterminals=main_terminal,terminal_category,technical_characteristics\nplugs=plug_designation,technical_characteristics\nplc=technical_characteristics,engraving_text\nplacement=legend_item,technical_characteristics\nmounting_panel=suppress_generation_of_the_enclosure_legend,mounting_site_describing";
 
 /// The kind of function a table configuration applies to (DEV-039: general devices,
-/// terminals, plugs, PLC connection points).
+/// terminals, plugs, PLC connection points; GED-080: part placements, mounting panels).
 pub fn table_kind(f: Function<'_>) -> &'static str {
+    if crate::panel_layout::is_placement(f.0) {
+        return "placement";
+    }
+    if crate::panel_layout::is_panel(f.0) {
+        return "mounting_panel";
+    }
     match f.definition().map(|d| d.report) {
         Some(ReportRole::Terminal) => "terminals",
         Some(ReportRole::Pin) => "plugs",
@@ -782,10 +788,12 @@ pub fn table_kind(f: Function<'_>) -> &'static str {
     }
 }
 
-/// The keys configured for `kind` in the setting's text.
+/// The keys configured for `kind` in the setting's text; the default ones for a kind the
+/// text does not name, as one stored before the kind existed.
 pub fn table_keys(setting: &str, kind: &str) -> Vec<String> {
     setting
         .lines()
+        .chain(DEFAULT_TABLE.lines())
         .find_map(|l| l.strip_prefix(kind)?.strip_prefix('='))
         .map(|keys| {
             keys.split(',')
@@ -1316,6 +1324,11 @@ mod tests {
         );
         assert_eq!(table_keys(&s, "general"), ["remark_x", "engraving_text"]);
         assert_eq!(table_keys(&s, "plc"), table_keys(DEFAULT_TABLE, "plc"));
+        assert_eq!(
+            table_keys("general=remark_x", "placement"),
+            table_keys(DEFAULT_TABLE, "placement"),
+            "a text stored before the kind existed"
+        );
         let mut p = Project::new();
         let di = p.add(true, PLC_DI, "A1");
         let coil = p.add(true, COIL, "K1");

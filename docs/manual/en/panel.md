@@ -41,11 +41,11 @@ A [layout space](glossary.md#layout-space) is a 3D room for one enclosure or pan
 ## Proceed as follows
 
 <a id="panel-2d"></a>
-<!-- help: panel:2D panel layout; Extension and distance; Panel layout settings; Update main elements -->
+<!-- help: panel:2D panel layout; Extension and distance; Panel layout settings; Update main elements; Mounting panel -->
 ### Lay out a panel in 2D
 
 1. Create a page of the type **Panel layout** and set its scale, for example 1:5.
-2. Draw a {cmd:insert.mounting_panel}, and rails and ducts from the parts database.
+2. Draw a {cmd:insert.mounting_panel}, or place one from the parts database, and rails and ducts from the parts database.
 3. {cmd:data.panel_layout_navigator} lists the parts of the devices with the quantity still unplaced.
 4. Select parts, choose **Place on mounting rail** or **Place on mounting panel**, and click. Several parts go side by side.
 
@@ -53,10 +53,23 @@ A [layout space](glossary.md#layout-space) is a 3D room for one enclosure or pan
 * The program refuses to place parts over each other. You can accept such a place for one part.
 * A rail is any line, polyline, polygon, rectangle or spline you drew. Parts stand on it side by side and turn with it.
 * A part is drawn by its [macro](glossary.md#macro) when it has one, else as a rectangle. **Settings…** in the navigator opens the **Panel layout settings**: the **Rotation angle**, the handle and where size and look come from.
+* A mounting panel from the parts database is always drawn by its macro. When it has none, the program asks whether to use the dimensions of the part.
 * **Update part dimensions** takes over changed sizes from the parts database.
 * **Update main elements** gives the main functions the parts of the selected placements, for panels drawn before the schematic.
 
 The navigator shows a **Tree** or a **List**. A check mark means that a part is placed. The tree is **Identifier-based** or, with a level for the macros of the parts, **Macro-based**. Hold Ctrl or Shift to select several rows. A double-click goes to the part on its page. A right-click on a column title chooses the columns of the list. **Part preview** shows the part you selected last.
+
+<a id="placement-properties"></a>
+<!-- help: Properties (part placement); Properties (mounting panel); #placement_part_chooser -->
+### Edit a placed part or a mounting panel
+
+Double-click a placed part or a mounting panel.
+
+* The first tab holds the device tag. For a placed part it also has the function definition, the part and the **Representation type**. **…** beside the part exchanges it, and the drawing follows.
+* **Detailed panel layout** is for a part drawn a second time, for example enlarged. It is not counted again.
+* A mounting panel has the tab **Parts** when it is a **Main function**.
+* **Add properties…** adds rows to the table: tick the properties you need. The cross in a row removes the property with its value.
+* **Display** and **Format** arrange the texts, as for a [component](devices.md#component-properties). The texts turn with the part.
 
 <a id="legend"></a>
 <!-- help: Edit legend item -->

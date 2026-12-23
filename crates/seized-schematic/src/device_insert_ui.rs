@@ -245,12 +245,7 @@ impl AppState {
         self.parts_database()?;
         Ok(NewDevice {
             structure,
-            chooser: PartsEditor {
-                read_only: true,
-                choosing: true,
-                prop_tree: true,
-                ..Default::default()
-            },
+            chooser: PartsEditor::chooser(),
             topology: false,
             place_3d: false,
             error: None,
@@ -273,6 +268,18 @@ impl AppState {
         // the topology function of its main function.
         if self.on_topology_page() {
             return self.insert_topology_device(number, variant);
+        }
+        // GED-074: on a panel layout page a mounting panel's part becomes a panel.
+        if self.on_panel_layout()
+            && self
+                .master_part(number, variant)
+                .is_some_and(seized_core::panel_layout::is_panel_part)
+        {
+            return self.place_new_device(&crate::panel_layout_nav::NewDevice {
+                number: number.into(),
+                variant: variant.into(),
+                ..Default::default()
+            });
         }
         // MAC-012, PART-014: a part with a schematic macro goes in as that macro.
         if let Some((file, letter)) = self.part_macro(number, variant)
