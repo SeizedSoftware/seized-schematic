@@ -62,7 +62,7 @@ pub fn export(
         },
         Format::Xml => Written {
             bytes: rep::to_xml(doc, o).into_bytes(),
-            style_sheet: Some((t.style_sheet_name(), t.style_sheet())),
+            style_sheet: Some((t.style_sheet_name(), t.style_sheet().to_string())),
         },
         Format::Xlsx => {
             let mut rows = vec![rep::header(o, tr)];

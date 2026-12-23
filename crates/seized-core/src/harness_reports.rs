@@ -3,15 +3,17 @@
 //! harness model to rows (main, sub-entity and totals rows); one column registry per type;
 //! exports to txt, csv and xml with the type's style sheet. Never stored, never stale.
 
+use std::borrow::Cow;
+
 use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_groups as hg;
 use crate::harness_nailboard::Source;
-use crate::harness_paths::{self as hpa, End, EndField, EndSide};
-use crate::harness_pins as pn;
-use crate::harness_routing as hr;
-use crate::harness_translation::Translations;
+use crate::harness_report_cells::{Entry, cell, mm, plain};
+use crate::harness_report_types::{self as types, Query};
+use crate::harness_translation::{self as trn, Translations};
 use crate::object::{Document, Object, ObjectId};
+use crate::table_filter::Filter;
 use crate::value::Value;
 
 /// The report's type (HDOC-055).
@@ -20,6 +22,8 @@ pub const TYPE_KEY: &str = "harness_report.type";
 pub const SOURCES_KEY: &str = "harness_report.sources";
 /// Its columns, by key, in order (HDOC-053: column order).
 pub const COLUMNS_KEY: &str = "harness_report.columns";
+/// The rows shown, as [`crate::table_filter::parse`] reads it (HDOC-019).
+pub const FILTER_KEY: &str = "harness_report.filter";
 /// HDOC-068: reported lengths are rounded up to the next multiple of this (mm, on the
 /// project root); 0 or none leaves them.
 pub const ROUNDING_KEY: &str = "project.harness_length_rounding";
@@ -118,19 +122,7 @@ impl ReportType {
 
     /// The type's column registry (ADR-0159).
     pub fn columns(self) -> &'static [Column] {
-        use crate::harness_report_types as rt;
-        match self {
-            ReportType::Accessory => rt::ACCESSORY,
-            ReportType::AssemblyDevice => rt::ASSEMBLY,
-            ReportType::BomAggregated => rt::BOM_AGGREGATED,
-            ReportType::BomSingleLine => rt::BOM_SINGLE_LINE,
-            ReportType::Cable => rt::CABLE,
-            ReportType::CableUnits => rt::CABLE_UNITS,
-            ReportType::ConnectableObject | ReportType::SpecialComponents => rt::CONNECTABLE,
-            ReportType::SurfaceProtection => rt::SURFACE_PROTECTION,
-            ReportType::WireHarnesses => rt::HARNESSES,
-            ReportType::WireList => WIRE_LIST,
-        }
+        crate::harness_report_cells::registry(self)
     }
 
     /// The type's settings (HDOC-056): key and label.
@@ -146,7 +138,9 @@ impl ReportType {
             ],
             ReportType::ConnectableObject => &[("show_pins", "Show pins in separate rows")],
             ReportType::SpecialComponents => &[("show_pins", "Show pins")],
-            ReportType::CableUnits => &[("group_by_part", "Group by part number")],
+            ReportType::CableUnits | ReportType::WireHarnesses => {
+                &[("group_by_part", "Group by part number")]
+            }
             ReportType::WireList => &[
                 ("show_cables", "Show cables"),
                 ("show_cable_content", "Show cable content"),
@@ -164,33 +158,72 @@ impl ReportType {
         matches!(self, ReportType::WireHarnesses | ReportType::CableUnits)
     }
 
-    /// The columns a new report of the type shows.
-    pub fn default_columns(self) -> Vec<&'static str> {
-        self.columns().iter().map(|c| c.key).collect()
+    /// The columns a new report of the type shows: a readable few of its set.
+    pub fn default_columns(self) -> &'static [&'static str] {
+        match self {
+            ReportType::Accessory => &["host", "part_number", "variant", "amount"],
+            ReportType::AssemblyDevice => &["name", "part_number", "variant", "type"],
+            ReportType::BomAggregated => &["part_number", "variant", "quantity_length", "supplier"],
+            ReportType::BomSingleLine => &["name", "part_number", "variant", "length"],
+            ReportType::Cable => &[
+                "name",
+                "harness",
+                "part_number",
+                "color",
+                "cross_section",
+                "length",
+            ],
+            ReportType::CableUnits => &["name", "document", "part_number", "content", "quantity"],
+            ReportType::ConnectableObject | ReportType::SpecialComponents => {
+                &["name", "part_number", "variant", "type", "pins", "pin"]
+            }
+            ReportType::SurfaceProtection => &["name", "part_number", "variant", "length"],
+            ReportType::WireHarnesses => {
+                &["name", "document", "part_number", "members", "quantity"]
+            }
+            // HDOC-057: the lengths; HPRJ-085: the coatings of both ends.
+            ReportType::WireList => &[
+                "name",
+                "harness",
+                "part_number",
+                "from_object",
+                "from_pin",
+                "to_object",
+                "to_pin",
+                "cross_section",
+                "raw_length",
+                "global_extra_length",
+                "extra_length",
+                "embedded_length",
+                "length",
+                "stripping_length_from",
+                "stripping_length_to",
+                "coating_from",
+                "coating_length_from",
+                "coating_material_from",
+                "coating_to",
+                "coating_length_to",
+                "coating_material_to",
+            ],
+        }
     }
 
-    /// The type's XSLT style sheet (HDOC-058), written beside an xml export.
-    pub fn style_sheet(self) -> String {
-        let cols: String = self
-            .columns()
-            .iter()
-            .map(|c| format!("<th>{}</th>", xml_text(c.caption)))
-            .collect();
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
+    /// The type's XSLT style sheet (HDOC-058), written beside an xml export; the export
+    /// names its columns itself, so one sheet fits every choice of columns.
+    pub fn style_sheet(self) -> &'static str {
+        r#"<?xml version="1.0" encoding="UTF-8"?>
 <xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
 <xsl:output method="html" encoding="UTF-8"/>
 <xsl:template match="/report">
 <html><head><title><xsl:value-of select="@name"/></title>
-<style>table{{border-collapse:collapse}}td,th{{border:1px solid #999;padding:2px 6px}}tr.main{{background:#dfd}}tr.totals{{background:#ffd}}</style>
+<style>table{border-collapse:collapse}td,th{border:1px solid #999;padding:2px 6px}tr.main{background:#dfd}tr.totals{background:#ffd}</style>
 </head><body><h1><xsl:value-of select="@name"/></h1>
-<table><tr>{cols}</tr>
-<xsl:for-each select="row"><tr class="{{@kind}}"><xsl:for-each select="*"><td><xsl:value-of select="."/></td></xsl:for-each></tr></xsl:for-each>
+<table><tr><xsl:for-each select="columns/column"><th><xsl:value-of select="."/></th></xsl:for-each></tr>
+<xsl:for-each select="row"><tr class="{@kind}"><xsl:for-each select="*"><td><xsl:value-of select="."/></td></xsl:for-each></tr></xsl:for-each>
 </table></body></html>
 </xsl:template>
 </xsl:stylesheet>
 "#
-        )
     }
 
     pub fn style_sheet_name(self) -> String {
@@ -199,41 +232,11 @@ impl ReportType {
 }
 
 /// A column: its key, its caption.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Column {
-    pub key: &'static str,
-    pub caption: &'static str,
+    pub key: Cow<'static, str>,
+    pub caption: Cow<'static, str>,
 }
-
-const fn col(key: &'static str, caption: &'static str) -> Column {
-    Column { key, caption }
-}
-
-/// The wire list's columns (HDOC-057: lengths from and to).
-pub const WIRE_LIST: &[Column] = &[
-    col("name", "Name"),
-    col("harness", "Wire harness"),
-    col("part_number", "Part number"),
-    col("from_object", "From object"),
-    col("from_pin", "From pin"),
-    col("to_object", "To object"),
-    col("to_pin", "To pin"),
-    col("cross_section", "Cross-section"),
-    col("raw_length", "Raw length"),
-    col("global_extra_length", "Global extra length"),
-    col("extra_length", "Extra length"),
-    col("embedded_length", "Embedded length"),
-    col("length", "Length"),
-    col("stripping_length_from", "Stripping length from"),
-    col("stripping_length_to", "Stripping length to"),
-    // HPRJ-085: the coatings of both ends.
-    col("coating_from", "Coating from"),
-    col("coating_length_from", "Coating length from"),
-    col("coating_material_from", "Coating material from"),
-    col("coating_to", "Coating to"),
-    col("coating_length_to", "Coating length to"),
-    col("coating_material_to", "Coating material to"),
-];
 
 /// What a row is (HDOC-053's row colours).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +261,8 @@ impl RowKind {
 pub struct Row {
     pub kind: RowKind,
     pub object: Option<ObjectId>,
+    /// The number and variant of the part it reports, empty for none.
+    pub part: (String, String),
     pub cells: Vec<String>,
 }
 
@@ -347,7 +352,8 @@ pub fn search(rows: &[Row], needle: &str, case_sensitive: bool, all: bool) -> Ve
     }
 }
 
-/// A report template (HDOC-055): the type, columns, settings and export header of a report.
+/// A report template (HDOC-055): the type, columns, settings, export header and
+/// translation of a report. Its filter stays with it (HDOC-019).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Template {
     pub version: u32,
@@ -355,6 +361,9 @@ pub struct Template {
     pub columns: Vec<String>,
     pub settings: Vec<String>,
     pub header: bool,
+    /// The translation language, when the report has user-defined translation (HDOC-049).
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 /// Save as template (HDOC-055): what report `o` is set to.
@@ -363,9 +372,10 @@ pub fn save_template(o: &Object) -> Result<Template, String> {
     Ok(Template {
         version: 1,
         report_type: t.key().to_string(),
-        columns: columns(o).iter().map(|c| c.key.to_string()).collect(),
+        columns: shown(o).iter().map(Shown::text).collect(),
         settings: settings(o),
         header: with_header(o),
+        language: trn::language_of(o).map(str::to_string),
     })
 }
 
@@ -380,6 +390,12 @@ pub fn from_template(id: ObjectId, t: &Template) -> Result<Vec<Change>, String> 
         Change::set(id, COLUMNS_KEY, Value::Text(t.columns.join(","))),
         Change::set(id, SETTINGS_KEY, Value::Text(t.settings.join(","))),
         Change::set(id, HEADER_KEY, Value::Bool(t.header)),
+        Change::set(id, trn::ENABLED_KEY, Value::Bool(t.language.is_some())),
+        Change::set(
+            id,
+            trn::LANGUAGE_KEY,
+            Value::Text(t.language.clone().unwrap_or_default()),
+        ),
     ])
 }
 
@@ -411,127 +427,165 @@ pub fn sources_text(s: &[Source]) -> String {
         .join("\n")
 }
 
-/// The report's columns: its own, else the type's defaults; unknown keys dropped.
-pub fn columns(o: &Object) -> Vec<Column> {
+/// How a column orders the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Sort {
+    Ascending,
+    Descending,
+}
+
+/// A shown column of a report or a drawing's table.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Shown {
+    pub key: String,
+    pub sort: Option<Sort>,
+}
+
+impl Shown {
+    pub fn new(key: &str) -> Shown {
+        Shown {
+            key: key.to_string(),
+            sort: None,
+        }
+    }
+
+    /// `key`, `key:asc` or `key:desc`.
+    fn text(&self) -> String {
+        match self.sort {
+            None => self.key.clone(),
+            Some(Sort::Ascending) => format!("{}:asc", self.key),
+            Some(Sort::Descending) => format!("{}:desc", self.key),
+        }
+    }
+
+    fn read(text: &str) -> Shown {
+        let (key, sort) = match text.rsplit_once(':') {
+            Some((k, "asc")) => (k, Some(Sort::Ascending)),
+            Some((k, "desc")) => (k, Some(Sort::Descending)),
+            _ => (text, None),
+        };
+        Shown {
+            key: key.to_string(),
+            sort,
+        }
+    }
+}
+
+/// The columns of report `o`, its own or the type's defaults; unknown keys dropped.
+pub fn shown(o: &Object) -> Vec<Shown> {
     let Some(t) = report_type(o) else {
         return Vec::new();
     };
-    let own: Vec<&str> = o
+    let own: Vec<Shown> = o
         .text(COLUMNS_KEY)
         .split(',')
         .map(str::trim)
         .filter(|k| !k.is_empty())
+        .map(Shown::read)
         .collect();
-    let keys = if own.is_empty() {
-        t.default_columns()
+    if own.is_empty() {
+        t.default_columns().iter().map(|k| Shown::new(k)).collect()
     } else {
-        own
-    };
-    keys.into_iter()
-        .filter_map(|k| t.columns().iter().find(|c| c.key == k).copied())
+        own.into_iter()
+            .filter(|c| column(t, &c.key).is_some())
+            .collect()
+    }
+}
+
+/// The change giving report `id` the columns `columns`.
+pub fn set_columns(id: ObjectId, columns: &[Shown]) -> Change {
+    let text = columns.iter().map(Shown::text).collect::<Vec<_>>();
+    Change::set(id, COLUMNS_KEY, Value::Text(text.join(",")))
+}
+
+/// Report `o`'s filter.
+pub fn filter(o: &Object) -> Option<Filter> {
+    crate::table_filter::parse(o.text(FILTER_KEY))
+        .ok()
+        .flatten()
+}
+
+/// The change giving report `id` the filter `f`.
+pub fn set_filter(id: ObjectId, f: Option<&Filter>) -> Change {
+    let text = f.map(Filter::text).unwrap_or_default();
+    Change::set(id, FILTER_KEY, Value::Text(text))
+}
+
+/// Two cells in order: numbers by value, a unit behind them or not, other texts with the
+/// numbers inside them by value.
+fn compare(a: &str, b: &str) -> std::cmp::Ordering {
+    use crate::table_filter::number;
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => x.total_cmp(&y),
+        _ => natural(a).cmp(&natural(b)),
+    }
+}
+
+/// `rows` as a report or a drawing's table shows them: only those `filter` lets pass, which
+/// sees the `captions` of the shown columns, those `first` puts in front in its order, then
+/// as `columns` sort, the first of them foremost. A sub row stays with its main row.
+pub(crate) fn arrange(
+    rows: Vec<(Entry, Vec<String>)>,
+    columns: &[Shown],
+    captions: &[String],
+    filter: Option<&Filter>,
+    first: &dyn Fn(&Entry) -> usize,
+) -> Vec<(Entry, Vec<String>)> {
+    let mut groups: Vec<Vec<(Entry, Vec<String>)>> = Vec::new();
+    for r in rows {
+        match groups.last_mut().filter(|_| r.0.kind == RowKind::Sub) {
+            Some(g) => g.push(r),
+            None => groups.push(vec![r]),
+        }
+    }
+    let sorts: Vec<(usize, Sort)> = columns
+        .iter()
+        .enumerate()
+        .filter_map(|(k, c)| Some((k, c.sort?)))
+        .collect();
+    groups.sort_by(|a, b| {
+        let (a, b) = (&a[0], &b[0]);
+        sorts
+            .iter()
+            .fold(first(&a.0).cmp(&first(&b.0)), |o, (k, sort)| {
+                o.then_with(|| {
+                    let c = compare(&a.1[*k], &b.1[*k]);
+                    match sort {
+                        Sort::Ascending => c,
+                        Sort::Descending => c.reverse(),
+                    }
+                })
+            })
+    });
+    groups
+        .into_iter()
+        .flatten()
+        .filter(|(_, cells)| filter.is_none_or(|f| f.passes(captions, cells)))
         .collect()
 }
 
-/// Lengths are reported in mm with one decimal.
-fn mm(v: f64) -> String {
-    format!("{v:.1}")
-}
-
-fn global_extra(doc: &Document, w: &Object) -> f64 {
-    w.parent
-        .and_then(|d| doc.get(d))
-        .and_then(|d| d.get(hr::EXTRA_LENGTH_KEY))
-        .and_then(Value::as_dec)
-        .unwrap_or(0.0)
-}
-
-fn end_object(doc: &Document, w: &Object, side: EndSide) -> (String, String) {
-    match hpa::end(w, side) {
-        End::Pin { placement, pin } => (
-            doc.get(placement)
-                .map(|p| p.text(hd::NAME_KEY).to_string())
-                .unwrap_or_default(),
-            doc.get(pin)
-                .map(|p| p.text(pn::DESIGNATION_KEY).to_string())
-                .unwrap_or_default(),
-        ),
-        End::Aux(a) => (
-            doc.get(a)
-                .map(|p| p.text(hd::NAME_KEY).to_string())
-                .unwrap_or_default(),
-            String::new(),
-        ),
-        End::Free(_) => (String::new(), String::new()),
-    }
-}
-
-/// A wire list coating cell (HPRJ-085): `coating_…`, `coating_length_…` or
-/// `coating_material_…` of the from or to end.
-fn coating_cell(w: &Object, key: &str) -> Option<String> {
-    let (field, end) = key.strip_prefix("coating")?.rsplit_once('_')?;
-    let side = match end {
-        "from" => EndSide::A,
-        "to" => EndSide::B,
-        _ => return None,
+/// The report's columns ([`shown`]). A `userdef_…` or `master_…` column (HDOC-005: a column
+/// for a free property) is captioned by the property's name.
+pub fn columns(o: &Object) -> Vec<Column> {
+    let Some(t) = report_type(o) else {
+        return Vec::new();
     };
-    let c = crate::harness_connections::coating(w, side);
-    Some(match field {
-        "" => if c.is_some() { "Yes" } else { "" }.to_string(),
-        "_length" => c.map(|(l, _)| mm(l)).unwrap_or_default(),
-        "_material" => c.map(|(_, m)| m).unwrap_or_default(),
-        _ => return None,
+    shown(o).iter().filter_map(|c| column(t, &c.key)).collect()
+}
+
+/// Column `key` of report type `t`.
+pub fn column(t: ReportType, key: &str) -> Option<Column> {
+    use crate::harness_report_keywords as kw;
+    let known = t.columns().iter().find(|c| c.key == key).cloned();
+    known.or_else(|| {
+        let name = key
+            .strip_prefix(kw::USERDEF_PREFIX)
+            .or_else(|| key.strip_prefix(kw::MASTER_PREFIX))?;
+        Some(Column {
+            key: key.to_string().into(),
+            caption: kw::unescape(name).into(),
+        })
     })
-}
-
-/// The wire list's cell `key` for wire `w` (HDOC-057).
-fn wire_cell(doc: &Document, w: &Object, key: &str) -> String {
-    let raw = hr::raw_length(doc, w);
-    let global = global_extra(doc, w);
-    let length = hr::length(doc, w);
-    // Extra: what Length adds beyond the raw, global extra and embedded lengths (the pins'
-    // fixed extra lengths); embedded: its loops (HPRJ-082).
-    let embedded = crate::harness_loops::embedded(doc, w);
-    let extra = length - raw - global - embedded;
-    match key {
-        "name" => w.text(hd::NAME_KEY).to_string(),
-        "harness" => hg::harness_of(doc, w)
-            .and_then(|h| doc.get(h))
-            .map(|h| h.text(hd::NAME_KEY).to_string())
-            .unwrap_or_default(),
-        "part_number" => w.text(hpa::PART_KEY).to_string(),
-        "from_object" => end_object(doc, w, EndSide::A).0,
-        "from_pin" => end_object(doc, w, EndSide::A).1,
-        "to_object" => end_object(doc, w, EndSide::B).0,
-        "to_pin" => end_object(doc, w, EndSide::B).1,
-        "cross_section" => hpa::end_value(doc, w, EndSide::A, EndField::CrossSection)
-            .map(|v| format!("{v}"))
-            .unwrap_or_default(),
-        "raw_length" => mm(rounded(doc, raw)),
-        "global_extra_length" => mm(global),
-        "extra_length" => mm(extra),
-        "embedded_length" => mm(embedded),
-        "length" => mm(rounded(doc, length)),
-        "stripping_length_from" => hpa::end_value(doc, w, EndSide::A, EndField::StrippingLength)
-            .map(mm)
-            .unwrap_or_default(),
-        "stripping_length_to" => hpa::end_value(doc, w, EndSide::B, EndField::StrippingLength)
-            .map(mm)
-            .unwrap_or_default(),
-        _ => coating_cell(w, key).unwrap_or_default(),
-    }
-}
-
-/// The wires of `sources`, by name with numbers by value.
-fn wires<'a>(doc: &'a Document, sources: &[Source]) -> Vec<&'a Object> {
-    let mut v: Vec<&Object> = sources
-        .iter()
-        .flat_map(|s| hg::members(doc, s.document, s.harness))
-        .filter_map(|m| doc.get(m))
-        .filter(|o| o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == "wire")
-        .collect();
-    v.sort_by_key(|o| natural(o.text(hd::NAME_KEY)));
-    v.dedup_by_key(|o| o.id);
-    v
 }
 
 pub(crate) fn natural(s: &str) -> Vec<(String, u64)> {
@@ -559,70 +613,126 @@ pub(crate) fn natural(s: &str) -> Vec<(String, u64)> {
     out
 }
 
-/// Report `o`'s rows (ADR-0159): for the wire list one main row per wire and a totals row
-/// with the summed lengths.
+/// What report `o` of type `kind` asks for (HDOC-054: some types cover their variant).
+pub fn query(doc: &Document, o: &Object, kind: ReportType) -> Query {
+    Query {
+        kind,
+        sources: match o.parent {
+            Some(v) if kind.project_wide() => {
+                types::whole_variant(doc, v, kind == ReportType::CableUnits)
+            }
+            _ => sources(o),
+        },
+        config: crate::harness_options::selected(doc, o).map(|c| c.id),
+        settings: settings(o),
+    }
+}
+
+/// Report `o`'s rows (ADR-0159, ADR-0284): its type's entries, sorted and filtered, and, when a column of it is
+/// totalled, the totals row.
 pub fn rows(doc: &Document, o: &Object) -> Vec<Row> {
-    let cols = columns(o);
     let Some(t) = report_type(o) else {
         return Vec::new();
     };
-    match t {
-        ReportType::WireList => {
-            let ws = wires(doc, &sources(o));
-            // HDOC-056: the cables first, each followed by its content when asked.
-            let mut out: Vec<Row> = Vec::new();
-            if setting(o, "show_cables") {
-                let mut cables: Vec<&Object> =
-                    crate::harness_nailboard::source_objects(doc, &sources(o))
-                        .into_iter()
-                        .filter(|c| {
-                            c.class == hd::PATH_CLASS && c.text(hd::PATH_KIND_KEY) == "cable"
-                        })
-                        .collect();
-                cables.sort_by_key(|c| natural(c.text(hd::NAME_KEY)));
-                for c in cables {
-                    out.push(Row {
-                        kind: RowKind::Main,
-                        object: Some(c.id),
-                        cells: cols
-                            .iter()
-                            .map(|k| crate::harness_report_types::path_cell(doc, c, k.key))
-                            .collect(),
-                    });
-                    if setting(o, "show_cable_content") {
-                        out.extend(crate::harness_report_types::cable_content(
-                            doc, c, &cols, true, true,
-                        ));
-                    }
-                }
+    let cols = columns(o);
+    let captions: Vec<String> = cols.iter().map(|c| c.caption.to_string()).collect();
+    let all = types::entries(doc, &query(doc, o, t))
+        .into_iter()
+        .map(|e| {
+            let cells = cols.iter().map(|c| cell(doc, &e, &c.key)).collect();
+            (e, cells)
+        })
+        .collect();
+    let listed = arrange(all, &shown(o), &captions, filter(o).as_ref(), &|_| 0);
+    let (entries, cells): (Vec<Entry>, Vec<Vec<String>>) = listed.into_iter().unzip();
+    let mut out: Vec<Row> = entries
+        .iter()
+        .zip(cells)
+        .map(|(e, cells)| Row {
+            kind: e.kind,
+            object: e.object,
+            part: e.part.clone(),
+            cells,
+        })
+        .collect();
+    out.extend(totals(doc, t, &entries, &cols));
+    out
+}
+
+/// The totals row (HDOC-053): the costs, weights and thresholds of lead time (the longest)
+/// and temperature (the range every part stands), of the main rows, whose sub rows are part
+/// of them; for the wire list the wires' lengths too, wherever a wire is listed.
+fn totals(doc: &Document, t: ReportType, entries: &[Entry], cols: &[Column]) -> Option<Row> {
+    let number = |e: &Entry, key: &str| cell(doc, e, key).parse::<f64>().ok();
+    let main = |key: &str| -> Vec<f64> {
+        entries
+            .iter()
+            .filter(|e| e.kind == RowKind::Main)
+            .filter_map(|e| number(e, key))
+            .collect()
+    };
+    let is_wire = |e: &&Entry| {
+        e.object
+            .and_then(|o| doc.get(o))
+            .is_some_and(|o| o.text(hd::PATH_KIND_KEY) == "wire")
+    };
+    // Costs in different currencies do not add up: each its own sum.
+    let cost = |key: &str| {
+        let mut by: Vec<(String, f64)> = Vec::new();
+        for e in entries.iter().filter(|e| e.kind == RowKind::Main) {
+            let Some(v) = number(e, key) else { continue };
+            let currency = cell(doc, e, "currency");
+            match by.iter_mut().find(|(c, _)| *c == currency) {
+                Some((_, n)) => *n += v,
+                None => by.push((currency, v)),
             }
-            out.extend(ws.iter().map(|w| Row {
-                kind: RowKind::Main,
-                object: Some(w.id),
-                cells: cols.iter().map(|c| wire_cell(doc, w, c.key)).collect(),
-            }));
-            let total = |key: &str| -> f64 {
-                ws.iter()
-                    .filter_map(|w| wire_cell(doc, w, key).parse::<f64>().ok())
-                    .sum()
-            };
-            out.push(Row {
-                kind: RowKind::Totals,
-                object: None,
-                cells: cols
-                    .iter()
-                    .enumerate()
-                    .map(|(k, c)| match c.key {
-                        "raw_length" | "length" => mm(total(c.key)),
-                        _ if k == 0 => "Total".to_string(),
-                        _ => String::new(),
-                    })
-                    .collect(),
-            });
-            out
         }
-        other => crate::harness_report_types::rows(doc, o, other, &cols),
+        match by.as_slice() {
+            [] => String::new(),
+            [(_, n)] => format!("{n:.2}"),
+            many => many
+                .iter()
+                .map(|(c, n)| format!("{n:.2} {c}").trim_end().to_string())
+                .collect::<Vec<_>>()
+                .join(" + "),
+        }
+    };
+    let extreme = |key: &str, pick: fn(f64, f64) -> f64| {
+        main(key)
+            .into_iter()
+            .reduce(pick)
+            .map(plain)
+            .unwrap_or_default()
+    };
+    let list = t == ReportType::WireList;
+    let total = |key: &str| -> Option<String> {
+        Some(match key {
+            "raw_length" | "length" if list => mm(entries
+                .iter()
+                .filter(is_wire)
+                .filter_map(|e| number(e, key))
+                .sum()),
+            "raw_total_cost" | "total_cost" => cost(key),
+            "total_weight" => plain(main(key).iter().sum()),
+            "lead_time" | "temperature_min" => extreme(key, f64::max),
+            "temperature_max" => extreme(key, f64::min),
+            _ => return None,
+        })
+    };
+    let cells: Vec<Option<String>> = cols.iter().map(|c| total(&c.key)).collect();
+    if !list && (entries.is_empty() || cells.iter().all(Option::is_none)) {
+        return None;
     }
+    Some(Row {
+        kind: RowKind::Totals,
+        object: None,
+        part: Default::default(),
+        cells: cells
+            .into_iter()
+            .enumerate()
+            .map(|(k, c)| c.unwrap_or_else(|| if k == 0 { "Total" } else { "" }.to_string()))
+            .collect(),
+    })
 }
 
 /// The header row: the columns' captions, in the report's translation language when it has
@@ -630,7 +740,7 @@ pub fn rows(doc: &Document, o: &Object) -> Vec<Row> {
 pub fn header(o: &Object, tr: Option<&Translations>) -> Vec<String> {
     columns(o)
         .iter()
-        .map(|c| crate::harness_translation::shown(o, tr, c.caption))
+        .map(|c| crate::harness_translation::shown(o, tr, &c.caption))
         .collect()
 }
 
@@ -709,7 +819,7 @@ fn xml_text(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// The xml export (HDOC-058): one `row` per row with one child per column named by its key,
+/// The xml export (HDOC-058): the columns' captions, then one `row` per row with one child per column named by its key,
 /// free properties prefixed `userdef_`, naming the type's style sheet.
 pub fn to_xml(doc: &Document, o: &Object) -> String {
     let Some(t) = report_type(o) else {
@@ -722,29 +832,21 @@ pub fn to_xml(doc: &Document, o: &Object) -> String {
         t.key(),
         xml_text(o.text(crate::harness_project::NAME_KEY))
     );
+    out.push_str("  <columns>");
+    for c in &cols {
+        out.push_str(&format!("<column>{}</column>", xml_text(&c.caption)));
+    }
+    out.push_str("</columns>\n");
     for r in rows(doc, o) {
         out.push_str(&format!("  <row kind=\"{}\">", r.kind.key()));
         for (c, v) in cols.iter().zip(&r.cells) {
-            let tag = xml_name(c.key);
+            let tag = &c.key;
             out.push_str(&format!("<{tag}>{}</{tag}>", xml_text(v)));
         }
         out.push_str("</row>\n");
     }
     out.push_str("</report>\n");
     out
-}
-
-/// A column's element name: registry keys as they are, free properties as `userdef_…`
-/// (HDOC-058).
-pub fn xml_name(key: &str) -> String {
-    let builtin = ReportType::ALL
-        .iter()
-        .any(|t| t.columns().iter().any(|c| c.key == key));
-    if builtin {
-        key.to_string()
-    } else {
-        crate::harness_report_keywords::userdef(key)
-    }
 }
 
 /// The report document `name` of a harness project, if any.
@@ -761,8 +863,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::command::apply_raw;
     use crate::harness_library::ItemType;
-    use crate::harness_paths::{Draft, PathKind};
+    use crate::harness_paths::{self as hpa, Draft, End, PathKind};
+    use crate::harness_pins as pn;
     use crate::harness_project::{self as hpj, DocKind};
+    use crate::harness_routing as hr;
     use seized_geom::harness_path::Interpolation;
 
     /// The slice: connectors X1 and X2 (pins 1 and 2, fixed extra length 3), a bundle
@@ -902,7 +1006,7 @@ pub(crate) mod tests {
             vec![Change::set(root, ROUNDING_KEY, Value::Dec(0.0))],
         );
         let w = sources(doc.get(r).unwrap())[0].document;
-        let wire = wires(&doc, &sources(doc.get(r).unwrap()))[0].id;
+        let wire = rows(&doc, doc.get(r).unwrap())[0].object.unwrap();
         let raw = hr::raw_length(&doc, doc.get(wire).unwrap());
         let before = hr::length(&doc, doc.get(wire).unwrap());
         apply_raw(
@@ -928,11 +1032,12 @@ pub(crate) mod tests {
                 .position(|c| c.key == key)
                 .unwrap()
         };
-        // Aggregated: both connectors in one line.
+        // Aggregated: both connectors in one line, both wires by their length in another.
         retype(&mut doc, r, ReportType::BomAggregated, &[]);
         let rows_now = rows(&doc, doc.get(r).unwrap());
-        assert_eq!(rows_now.len(), 1);
-        assert_eq!(rows_now[0].cells[col(&doc, "quantity")], "2");
+        assert_eq!(rows_now.len(), 2);
+        assert_eq!(rows_now[0].cells[col(&doc, "quantity_length")], "2");
+        assert_eq!(rows_now[1].cells[col(&doc, "quantity_length")], "941.0 mm");
         // Single-line: each connector and each wire piece.
         retype(&mut doc, r, ReportType::BomSingleLine, &[]);
         assert_eq!(rows(&doc, doc.get(r).unwrap()).len(), 4);
@@ -1107,7 +1212,7 @@ pub(crate) mod tests {
         golden("wire_list.csv", &to_csv(&doc, o, None));
         golden("wire_list.xml", &to_xml(&doc, o));
         golden("wire_list.txt", &to_txt(&doc, o, None));
-        golden("wire_list.xsl", &ReportType::WireList.style_sheet());
+        golden("wire_list.xsl", ReportType::WireList.style_sheet());
         assert!(to_xml(&doc, o).contains("href=\"wire_list.xsl\""));
     }
 
@@ -1124,10 +1229,39 @@ pub(crate) mod tests {
             header(o, None),
             vec!["Length".to_string(), "Name".to_string()]
         );
-        assert_eq!(xml_name("length"), "length");
-        assert_eq!(xml_name("Colour code"), "userdef_Colour_x0020_code");
         assert_eq!(csv_field("a,b"), "\"a,b\"");
         assert_eq!(csv_field("say \"x\""), "\"say \"\"x\"\"\"");
         assert!(find(&doc, "Wire list 1").is_some());
+    }
+
+    #[test]
+    fn a_report_is_sorted_and_filtered_in_its_exports_and_totals_what_it_shows() {
+        // HDOC-005, HDOC-019: sorted by a column, longest wire first, then only that one.
+        let (mut doc, r) = slice();
+        let mut cols = vec![Shown::new("name"), Shown::new("length")];
+        cols[1].sort = Some(Sort::Descending);
+        apply_raw(&mut doc, vec![set_columns(r, &cols)]);
+        assert_eq!(shown(doc.get(r).unwrap()), cols);
+        let lengths = |doc: &Document| -> Vec<f64> {
+            rows(doc, doc.get(r).unwrap())
+                .iter()
+                .map(|x| x.cells[1].parse().unwrap())
+                .collect()
+        };
+        let all = lengths(&doc);
+        assert!(
+            all[0] > all[1] && (all[2] - all[0] - all[1]).abs() < 0.11,
+            "{all:?}"
+        );
+        let f = crate::table_filter::parse(&format!("Length >= {}", all[0])).unwrap();
+        apply_raw(&mut doc, vec![set_filter(r, f.as_ref())]);
+        assert_eq!(filter(doc.get(r).unwrap()), f);
+        assert_eq!(lengths(&doc), [all[0], all[0]], "the wire and the total");
+        assert_eq!(to_csv(&doc, doc.get(r).unwrap(), None).lines().count(), 3);
+        // A template keeps the order, not the filter.
+        let t = save_template(doc.get(r).unwrap()).unwrap();
+        assert_eq!(t.columns, ["name", "length:desc"]);
+        assert_eq!(compare("9.5 mm", "10.25 mm"), std::cmp::Ordering::Less);
+        assert_eq!(compare("X10", "X9"), std::cmp::Ordering::Greater);
     }
 }

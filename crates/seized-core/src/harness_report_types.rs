@@ -1,458 +1,440 @@
-//! The report types beside the wire list (T10.74, ADR-0159; spec HDOC-055, HDOC-056): their
-//! column registries and how each turns the harness model into rows, with the per-type
-//! settings of HDOC-056 deciding which sub-entity rows follow a main row.
+//! The rows of the harness report types (T10.74, T14.24; ADR-0159, ADR-0284; spec HDOC-055,
+//! HDOC-056): which entries each type has for the harnesses it covers, and which sub-rows
+//! its settings add. What stands in their cells is `harness_report_cells`'s. The tables on
+//! nailboards and cable drawings show the same entries.
 
 use crate::harness_accessories as ha;
+use crate::harness_attached as at;
 use crate::harness_cable as hc;
+use crate::harness_cable_place as cp;
+use crate::harness_cable_units as cu;
 use crate::harness_doc as hd;
 use crate::harness_groups as hg;
-use crate::harness_library::ItemType;
-use crate::harness_paths as hpa;
+use crate::harness_library::{self as hl, ItemType};
+use crate::harness_nailboard::{Source, source_members, source_objects};
 use crate::harness_pins as pn;
 use crate::harness_project::{self as hpj, DocKind};
-use crate::harness_protection as hp;
-use crate::harness_reports::{Column, ReportType, Row, RowKind, setting, sources};
+use crate::harness_protection as pr;
+use crate::harness_report_cells::{self as cells, Entry, cell, part_of};
+use crate::harness_reports::{ReportType, RowKind, natural};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
-const fn col(key: &'static str, caption: &'static str) -> Column {
-    Column { key, caption }
+/// HDOC-068: whether the aggregated bill of materials merges the variants of a part, on
+/// the project root.
+pub const GROUP_VARIANTS_KEY: &str = "project.harness_group_variants";
+
+/// What a report or a drawing table asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Query {
+    pub kind: ReportType,
+    /// The harnesses and cable units covered.
+    pub sources: Vec<Source>,
+    /// The electrical configuration the harnesses are taken in, none for all of them.
+    pub config: Option<ObjectId>,
+    /// The switched-on settings (HDOC-056).
+    pub settings: Vec<String>,
 }
 
-pub const ACCESSORY: &[Column] = &[
-    col("host", "Host"),
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("amount", "Amount"),
-];
-
-pub const ASSEMBLY: &[Column] = &[
-    col("name", "Name"),
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("type", "Type"),
-];
-
-pub const BOM_AGGREGATED: &[Column] = &[
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("quantity", "Quantity"),
-    col("supplier", "Supplier"),
-];
-
-pub const BOM_SINGLE_LINE: &[Column] = &[
-    col("name", "Name"),
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("length", "Length"),
-];
-
-pub const CABLE: &[Column] = &[
-    col("name", "Name"),
-    col("harness", "Wire harness"),
-    col("part_number", "Part number"),
-    col("color", "Color"),
-    col("cross_section", "Cross-section"),
-    col("length", "Length"),
-];
-
-pub const CABLE_UNITS: &[Column] = &[
-    col("name", "Name"),
-    col("document", "Document"),
-    col("part_number", "Part number"),
-    col("content", "Content"),
-    col("quantity", "Quantity"),
-];
-
-pub const CONNECTABLE: &[Column] = &[
-    col("name", "Name"),
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("type", "Type"),
-    col("pins", "Pins"),
-    col("pin", "Pin"),
-];
-
-pub const SURFACE_PROTECTION: &[Column] = &[
-    col("name", "Name"),
-    col("part_number", "Part number"),
-    col("variant", "Variant"),
-    col("length", "Length"),
-];
-
-pub const HARNESSES: &[Column] = &[
-    col("name", "Name"),
-    col("document", "Document"),
-    col("members", "Members"),
-    col("quantity", "Quantity"),
-];
-
-fn mm(v: f64) -> String {
-    format!("{v:.1}")
-}
-
-fn name_of(doc: &Document, id: ObjectId) -> String {
-    doc.get(id)
-        .map(|o| o.text(hd::NAME_KEY).to_string())
-        .unwrap_or_default()
-}
-
-/// A row of `kind` with the cells `get` gives for `cols`.
-fn row(
-    kind: RowKind,
-    object: Option<ObjectId>,
-    cols: &[Column],
-    get: impl Fn(&str) -> String,
-) -> Row {
-    Row {
-        kind,
-        object,
-        cells: cols.iter().map(|c| get(c.key)).collect(),
+impl Query {
+    fn on(&self, key: &str) -> bool {
+        self.settings.iter().any(|k| k == key)
     }
 }
 
-/// The 3D documents of report `o`'s variant (HDOC-054: wire harnesses and cable units reports
-/// cover all of them).
-fn variant_documents<'d>(doc: &'d Document, o: &Object) -> Vec<&'d Object> {
-    let Some(v) = o.parent else {
-        return Vec::new();
-    };
+/// Every harness, or with `units` every cable unit, of the 3D documents of `variant`
+/// (HDOC-054: the wire harnesses and cable units reports cover all of them).
+pub fn whole_variant(doc: &Document, variant: ObjectId, units: bool) -> Vec<Source> {
     [DocKind::Workspace, DocKind::Workdesk, DocKind::Cablespace]
         .into_iter()
-        .flat_map(|k| hpj::documents(doc, v, k))
-        .collect()
-}
-
-fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    crate::part_reference::stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-}
-
-fn type_label(o: &Object) -> String {
-    hd::item_type(o)
-        .map(|t| t.label().to_string())
-        .unwrap_or_default()
-}
-
-fn placement_cell(o: &Object, key: &str) -> String {
-    match key {
-        "name" => o.text(hd::NAME_KEY).to_string(),
-        "part_number" => o.text(hd::PART_KEY).to_string(),
-        "variant" => o.text(hd::VARIANT_KEY).to_string(),
-        "type" => type_label(o),
-        _ => String::new(),
-    }
-}
-
-/// The pin rows of placement `o` (HDOC-056: show pins).
-fn pin_rows(doc: &Document, o: &Object, cols: &[Column]) -> Vec<Row> {
-    let Some(part) = stored(doc, o) else {
-        return Vec::new();
-    };
-    pn::top_pins(doc, part.id)
-        .into_iter()
-        .map(|p| {
-            row(RowKind::Sub, Some(p.id), cols, |k| match k {
-                "pin" => p.text(pn::DESIGNATION_KEY).to_string(),
-                "name" => o.text(hd::NAME_KEY).to_string(),
-                _ => String::new(),
+        .flat_map(|k| hpj::documents(doc, variant, k))
+        .flat_map(|d| {
+            let of = if units {
+                cu::units(doc, d.id)
+            } else {
+                hg::harnesses(doc, d.id)
+            };
+            of.into_iter().map(move |h| Source {
+                document: d.id,
+                harness: h.id,
             })
         })
         .collect()
 }
 
-/// A cable node's cell (HDOC-056: a cable's wires and other content).
-fn node_cell(n: &Object, key: &str) -> String {
-    match key {
-        "name" => match hc::node_kind(n) {
-            Some(hc::Node::Wire) | None => n.text(hc::NODE_NAME_KEY).to_string(),
-            Some(k) => format!("{}: {}", k.label(), n.text(hc::NODE_NAME_KEY)),
-        },
-        "color" => n.text(hc::NODE_COLOR_KEY).to_string(),
-        "cross_section" => n
-            .get(hc::NODE_SECTION_KEY)
-            .and_then(Value::as_dec)
-            .map(|v| format!("{v}"))
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
-/// The rows below cable path `cable`: its wires (`wires`) and its other nodes (`other`), in
-/// tree order.
-pub(crate) fn cable_content(
-    doc: &Document,
-    cable: &Object,
-    cols: &[Column],
-    wires: bool,
-    other: bool,
-) -> Vec<Row> {
-    let Some(part) =
-        crate::part_reference::stored(doc, cable.text(hpa::PART_KEY), cable.text(hpa::VARIANT_KEY))
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut stack: Vec<&Object> = hc::children(doc, part.id).into_iter().rev().collect();
-    while let Some(n) = stack.pop() {
-        let is_wire = hc::node_kind(n) == Some(hc::Node::Wire);
-        if (is_wire && wires) || (!is_wire && other) {
-            out.push(row(RowKind::Sub, Some(n.id), cols, |k| node_cell(n, k)));
-        }
-        stack.extend(hc::children(doc, n.id).into_iter().rev());
-    }
-    out
-}
-
-/// A cable or wire path's cell in the cable and single-line reports.
-pub(crate) fn path_cell(doc: &Document, p: &Object, key: &str) -> String {
-    match key {
-        "name" => p.text(hd::NAME_KEY).to_string(),
-        "harness" => hg::harness_of(doc, p)
-            .map(|h| name_of(doc, h))
-            .unwrap_or_default(),
-        "part_number" => p.text(hpa::PART_KEY).to_string(),
-        "variant" => p.text(hpa::VARIANT_KEY).to_string(),
-        "length" => mm(crate::harness_reports::rounded(
-            doc,
-            crate::harness_routing::length(doc, p),
-        )),
-        _ => String::new(),
-    }
+fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
+    let (n, v) = part_of(o);
+    crate::part_reference::stored(doc, &n, &v)
 }
 
 fn is_path(o: &Object, kind: &str) -> bool {
     o.class == hd::PATH_CLASS && o.text(hd::PATH_KIND_KEY) == kind
 }
 
-/// `(part number, supplier)` lines counted from bill of materials `lines`, merged by part
-/// number unless `separately`: merged lines show the variant and supplier they share, else
-/// "-".
-fn aggregated(doc: &Document, objects: &[&Object], separately: bool) -> Vec<[String; 4]> {
-    let lines = crate::harness_path_parts::bill_of_materials_of(doc, objects);
-    let mut out: Vec<[String; 4]> = Vec::new();
-    for l in lines {
-        let supplier = crate::part_reference::stored(doc, &l.number, &l.variant)
-            .map(|p| p.text(crate::parts::SUPPLIER_KEY).to_string())
-            .unwrap_or_default();
-        let found = out
-            .iter_mut()
-            .find(|r| r[0] == l.number && (!separately || r[3] == supplier));
-        match found {
-            Some(r) => {
-                let q: usize = r[2].parse().unwrap_or(0);
-                r[2] = (q + l.quantity).to_string();
-                if r[1] != l.variant {
-                    r[1] = "-".into();
-                }
-                if r[3] != supplier {
-                    r[3] = "-".into();
-                }
+/// An accessory's amount (HPRT-010): a count, or a length in mm.
+fn amount(text: &str) -> (f64, Option<f64>) {
+    let t = text.trim();
+    let digits = t
+        .trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace())
+        .replace(',', ".");
+    let Ok(n) = digits.trim().parse::<f64>() else {
+        return (1.0, None);
+    };
+    match t[digits.len().min(t.len())..].trim() {
+        "" => (n, None),
+        "m" => (1.0, Some(n * 1000.0)),
+        "cm" => (1.0, Some(n * 10.0)),
+        _ => (1.0, Some(n)),
+    }
+}
+
+/// The entry of accessory `a`: its host and its amount.
+pub fn accessory(doc: &Document, kind: RowKind, a: &Object) -> Entry {
+    let host = ObjectId::parse(a.text(ha::HOST_KEY)).and_then(|h| doc.get(h));
+    let text = a.text(ha::AMOUNT_KEY);
+    let mut e = Entry::of(doc, kind, a)
+        .with("host", host.map_or("", |h| h.text(hd::NAME_KEY)))
+        .with("amount", if text.is_empty() { "1" } else { text });
+    if a.class == ha::CLASS {
+        (e.quantity, e.length) = amount(text);
+    }
+    e
+}
+
+/// The accessories among `objects`: those no graphics have, and the attached seals, plugs
+/// and terminals; graphical ones are placed parts.
+fn is_accessory(o: &Object) -> bool {
+    o.class == ha::CLASS || o.class == at::CLASS && o.text(at::SHOWN_KEY).is_empty()
+}
+
+/// Every piece the bills of materials count (HDOC-026, HDOC-055): placed parts (an assembly
+/// or device broken up by its parts), accessories, wires, cables, ducts and protections;
+/// parts kept out of bills of materials left out.
+pub fn bill(doc: &Document, objects: &[&Object]) -> Vec<Entry> {
+    let counted = |p: Option<&Object>| p.is_none_or(crate::harness_part::in_bill_of_materials);
+    let mut out = Vec::new();
+    for o in objects {
+        let part = stored(doc, o);
+        if o.class == hd::PLACEMENT_CLASS {
+            if let Some(p) = part.filter(|p| breaks_up(p)) {
+                out.extend(
+                    contents(doc, p, o, RowKind::Main)
+                        .into_iter()
+                        .map(|(_, e)| e)
+                        .filter(|e| {
+                            counted(crate::part_reference::stored(doc, &e.part.0, &e.part.1))
+                        }),
+                );
+            } else if counted(part) {
+                out.push(Entry::of(doc, RowKind::Main, o));
             }
-            None => out.push([l.number, l.variant, l.quantity.to_string(), supplier]),
+        } else if is_accessory(o) {
+            if counted(part) {
+                out.push(accessory(doc, RowKind::Main, o));
+            }
+        } else if (o.class == pr::CLASS
+            || o.class == pr::SHRINK_CLASS
+            // A cable's wires are the cable's.
+            || o.class == hd::PATH_CLASS && cp::cable_of(o).is_none())
+            && !part_of(o).0.is_empty()
+            && counted(part)
+        {
+            out.push(Entry::of(doc, RowKind::Main, o));
         }
     }
     out
 }
 
-/// Report `o`'s rows for type `t` (any but the wire list), its columns `cols`.
-pub fn rows(doc: &Document, o: &Object, t: ReportType, cols: &[Column]) -> Vec<Row> {
-    let objects = crate::harness_nailboard::source_objects(doc, &sources(o));
-    let on = |k: &str| setting(o, k);
-    let placements = || {
-        objects
-            .iter()
-            .copied()
-            .filter(|x| x.class == hd::PLACEMENT_CLASS)
+/// Whether part `p` is an assembly or device whose parts replace it in bills (HWS-011).
+pub fn breaks_up(p: &Object) -> bool {
+    matches!(
+        hl::item_type(p),
+        Some(ItemType::Assembly | ItemType::Device)
+    ) && p
+        .get(crate::harness_path_parts::BREAK_UP_KEY)
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// The parts of assembly or device part `part`, placed as `p` (HPRT-029), each with its item
+/// in the part. Their entries are the parts, not the placement.
+pub fn contents(
+    doc: &Document,
+    part: &Object,
+    p: &Object,
+    kind: RowKind,
+) -> Vec<(crate::harness_part_logic::Insert, Entry)> {
+    crate::harness_part_logic::contents(doc, part.id)
+        .into_iter()
+        .map(|(_, i)| {
+            let mut e = Entry::new(kind, None);
+            e.host = Some(p.id);
+            e.part = (i.number.clone(), i.variant.clone());
+            e.length = i.length;
+            e.objects = vec![p.id];
+            (i, e.with("name", p.text(hd::NAME_KEY)))
+        })
+        .collect()
+}
+
+/// The aggregated bill: a row per part, by number and variant; variants merge when the
+/// project groups them and suppliers stay apart when asked. Merged rows show "-" where
+/// they differ.
+fn aggregated(doc: &Document, objects: &[&Object], separately: bool) -> Vec<Entry> {
+    let grouped = doc
+        .of_class(crate::props::class::PROJECT)
+        .find(|o| o.parent.is_none())
+        .and_then(|r| r.get(GROUP_VARIANTS_KEY))
+        .and_then(Value::as_bool)
+        == Some(true);
+    let mut out: Vec<Entry> = Vec::new();
+    for e in bill(doc, objects) {
+        let same = |x: &Entry| {
+            x.part.0 == e.part.0
+                && (grouped || x.part.1 == e.part.1)
+                && x.length.is_some() == e.length.is_some()
+                && (!separately || cell(doc, x, "supplier") == cell(doc, &e, "supplier"))
+        };
+        match out.iter_mut().find(|x| same(x)) {
+            Some(x) => {
+                if x.part.1 != e.part.1 {
+                    x.own.retain(|(k, _)| *k != "variant");
+                    x.own.push(("variant", "-".into()));
+                }
+                if cell(doc, x, "supplier") != cell(doc, &e, "supplier") {
+                    x.own.push(("supplier", "-".into()));
+                }
+                let n = x.quantity + e.quantity;
+                x.length = x
+                    .length
+                    .zip(e.length)
+                    .map(|(a, b)| (a * x.quantity + b * e.quantity) / n);
+                x.quantity = n;
+                x.objects.extend(e.objects);
+            }
+            // A row of many objects is none of them: only the part speaks for it.
+            None => out.push(Entry { object: None, ..e }),
+        }
+    }
+    out.sort_by(|a, b| a.part.cmp(&b.part));
+    out
+}
+
+/// The rows below cable `cable`: its wires and its other content, in the order of its
+/// part's tree. A wire laid in the document is that wire, with its ends and lengths.
+fn cable_content(doc: &Document, cable: &Object, wires: bool, other: bool) -> Vec<Entry> {
+    let Some(part) = stored(doc, cable) else {
+        return Vec::new();
     };
+    let laid = cable
+        .parent
+        .map(|d| cp::content(doc, d, cable.id))
+        .unwrap_or_default();
     let mut out = Vec::new();
-    match t {
-        ReportType::WireList => {}
-        ReportType::Accessory => {
-            for a in objects.iter().filter(|x| x.class == ha::CLASS) {
-                out.push(row(RowKind::Main, Some(a.id), cols, |k| match k {
-                    "host" => ObjectId::parse(a.text(ha::HOST_KEY))
-                        .map(|h| name_of(doc, h))
-                        .unwrap_or_default(),
-                    "part_number" => a.text(ha::PART_KEY).to_string(),
-                    "variant" => a.text(ha::VARIANT_KEY).to_string(),
-                    "amount" => match a.text(ha::AMOUNT_KEY) {
-                        "" => "1".to_string(),
-                        v => v.to_string(),
-                    },
-                    _ => String::new(),
-                }));
-            }
-        }
-        ReportType::AssemblyDevice => {
-            for p in placements().filter(|p| {
-                matches!(
-                    hd::item_type(p),
-                    Some(ItemType::Assembly | ItemType::Device)
-                )
-            }) {
-                out.push(row(RowKind::Main, Some(p.id), cols, |k| {
-                    placement_cell(p, k)
-                }));
-                if on("show_sub_parts")
-                    && let Some(part) = stored(doc, p)
-                {
-                    for (_, i) in crate::harness_part_logic::contents(doc, part.id) {
-                        out.push(row(RowKind::Sub, None, cols, |k| match k {
-                            "part_number" => i.number.clone(),
-                            "variant" => i.variant.clone(),
-                            _ => String::new(),
-                        }));
-                    }
-                }
-                if on("show_accessories")
-                    && let Some(d) = p.parent
-                {
-                    for a in ha::of_host(doc, d, p.id) {
-                        out.push(row(RowKind::Sub, Some(a.id), cols, |k| match k {
-                            "part_number" => a.text(ha::PART_KEY).to_string(),
-                            "variant" => a.text(ha::VARIANT_KEY).to_string(),
-                            "type" => "Accessory".to_string(),
-                            _ => String::new(),
-                        }));
-                    }
-                }
-            }
-        }
-        ReportType::BomAggregated => {
-            for l in aggregated(doc, &objects, on("suppliers_separately")) {
-                out.push(row(RowKind::Main, None, cols, |k| match k {
-                    "part_number" => l[0].clone(),
-                    "variant" => l[1].clone(),
-                    "quantity" => l[2].clone(),
-                    "supplier" => l[3].clone(),
-                    _ => String::new(),
-                }));
-            }
-        }
-        ReportType::BomSingleLine => {
-            // HDOC-055: each placed part and each wire piece separately.
-            for p in placements() {
-                out.push(row(RowKind::Main, Some(p.id), cols, |k| {
-                    placement_cell(p, k)
-                }));
-            }
-            for w in objects
+    let mut stack: Vec<&Object> = hc::children(doc, part.id).into_iter().rev().collect();
+    while let Some(n) = stack.pop() {
+        let is_wire = hc::node_kind(n) == Some(hc::Node::Wire);
+        if is_wire && wires || !is_wire && other {
+            let path = laid
                 .iter()
-                .filter(|x| is_path(x, "wire") || is_path(x, "cable"))
-            {
-                out.push(row(RowKind::Main, Some(w.id), cols, |k| {
-                    path_cell(doc, w, k)
-                }));
-            }
+                .find(|p| p.text(cp::NODE_KEY) == n.id.to_string())
+                .filter(|_| is_wire);
+            let mut e = match path {
+                Some(p) => Entry::of(doc, RowKind::Sub, p),
+                None => Entry::new(RowKind::Sub, Some(n.id)),
+            };
+            e.host = Some(cable.id);
+            out.push(e);
         }
-        ReportType::Cable => {
-            for c in objects.iter().filter(|x| is_path(x, "cable")) {
-                out.push(row(RowKind::Main, Some(c.id), cols, |k| {
-                    path_cell(doc, c, k)
-                }));
-                out.extend(cable_content(
-                    doc,
-                    c,
-                    cols,
-                    on("show_wires"),
-                    on("show_other_content"),
-                ));
-            }
-        }
-        ReportType::CableUnits => {
-            let mut units: Vec<(&Object, &Object)> = variant_documents(doc, o)
-                .into_iter()
-                .flat_map(|d| {
-                    crate::harness_cable_units::units(doc, d.id)
-                        .into_iter()
-                        .map(move |u| (d, u))
-                })
-                .collect();
-            units.sort_by_key(|(_, u)| u.text(hd::NAME_KEY).to_lowercase());
-            let part = |u: &Object| u.text(crate::harness_cable_units::PART_KEY).to_string();
-            if on("group_by_part") {
-                let mut parts: Vec<(String, usize)> = Vec::new();
-                for (_, u) in &units {
-                    match parts.iter_mut().find(|(p, _)| *p == part(u)) {
-                        Some(e) => e.1 += 1,
-                        None => parts.push((part(u), 1)),
-                    }
-                }
-                for (p, n) in parts {
-                    out.push(row(RowKind::Main, None, cols, |k| match k {
-                        "part_number" => p.clone(),
-                        "quantity" => n.to_string(),
-                        _ => String::new(),
-                    }));
-                }
-            } else {
-                for (d, u) in units {
-                    out.push(row(RowKind::Main, Some(u.id), cols, |k| match k {
-                        "name" => u.text(hd::NAME_KEY).to_string(),
-                        "document" => d.text(hpj::NAME_KEY).to_string(),
-                        "part_number" => part(u),
-                        "content" => crate::harness_cable_units::content(u).len().to_string(),
-                        "quantity" => "1".to_string(),
-                        _ => String::new(),
-                    }));
-                }
-            }
-        }
-        ReportType::ConnectableObject | ReportType::SpecialComponents => {
-            let special = t == ReportType::SpecialComponents;
-            for p in placements().filter(|p| {
-                let is_special = hd::item_type(p).is_some_and(ItemType::is_special_component);
-                let has_pins =
-                    stored(doc, p).is_some_and(|part| !pn::top_pins(doc, part.id).is_empty());
-                if special {
-                    is_special
-                } else {
-                    has_pins && !is_special
-                }
-            }) {
-                let pins = pin_rows(doc, p, cols);
-                let count = pins.len();
-                out.push(row(RowKind::Main, Some(p.id), cols, |k| match k {
-                    "pins" => count.to_string(),
-                    _ => placement_cell(p, k),
-                }));
-                if on("show_pins") {
-                    out.extend(pins);
-                }
-            }
-        }
-        ReportType::SurfaceProtection => {
-            for p in objects
-                .iter()
-                .filter(|x| x.class == hp::CLASS || x.class == hp::SHRINK_CLASS)
-            {
-                out.push(row(RowKind::Main, Some(p.id), cols, |k| match k {
-                    "name" => p.text(hd::NAME_KEY).to_string(),
-                    "part_number" => p.text(hp::PART_KEY).to_string(),
-                    "variant" => p.text(hp::VARIANT_KEY).to_string(),
-                    "length" => p
-                        .get(hp::LENGTH_KEY)
-                        .and_then(Value::as_dec)
-                        .map(mm)
-                        .unwrap_or_default(),
-                    _ => String::new(),
-                }));
-            }
-        }
-        ReportType::WireHarnesses => {
-            for d in variant_documents(doc, o) {
-                for h in hg::harnesses(doc, d.id) {
-                    let n = hg::members(doc, d.id, h.id).len();
-                    out.push(row(RowKind::Main, Some(h.id), cols, |k| match k {
-                        "name" => h.text(hd::NAME_KEY).to_string(),
-                        "document" => d.text(hpj::NAME_KEY).to_string(),
-                        "members" => n.to_string(),
-                        "quantity" => "1".to_string(),
-                        _ => String::new(),
-                    }));
-                }
-            }
+        stack.extend(hc::children(doc, n.id).into_iter().rev());
+    }
+    out
+}
+
+/// Placed part `p` with a row per pin after it when `pins`.
+fn with_pins(doc: &Document, p: &Object, pins: bool) -> Vec<Entry> {
+    let mut out = vec![Entry::of(doc, RowKind::Main, p)];
+    if let Some(part) = stored(doc, p).filter(|_| pins) {
+        for pin in pn::top_pins(doc, part.id) {
+            let mut e = Entry::new(RowKind::Sub, Some(pin.id));
+            e.host = Some(p.id);
+            e.own = cells::pin_cells(doc, p, part, pin);
+            e.own.push(("name", p.text(hd::NAME_KEY).to_string()));
+            out.push(e);
         }
     }
     out
+}
+
+/// Assembly or device `p` (HDOC-026): its composition and, over all its parts and
+/// accessories, its total weight; the parts and accessories below it when asked.
+fn assembly(doc: &Document, p: &Object, parts: bool, accessories: bool) -> Vec<Entry> {
+    let name = p.text(hd::NAME_KEY);
+    let below = |mut e: Entry| {
+        e.host = Some(p.id);
+        e.with("assembly_name", name).with("part_of", name)
+    };
+    let contents: Vec<Entry> = stored(doc, p)
+        .map(|part| contents(doc, part, p, RowKind::Sub))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, e)| below(e))
+        .collect();
+    let extra: Vec<Entry> = p
+        .parent
+        .map(|d| ha::of_host(doc, d, p.id))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| below(accessory(doc, RowKind::Sub, a)).with("type", "Accessory"))
+        .collect();
+    let mut main = Entry::of(doc, RowKind::Main, p).with("assembly_name", name);
+    let composition: Vec<&str> = contents.iter().map(|e| e.part.0.as_str()).collect();
+    main = main.with("composition", composition.join(", "));
+    let weights: Vec<f64> = contents
+        .iter()
+        .chain(&extra)
+        .filter_map(|e| {
+            let part = crate::part_reference::stored(doc, &e.part.0, &e.part.1)?;
+            cells::weight(e, part)
+        })
+        .collect();
+    if !contents.is_empty() && !weights.is_empty() {
+        main = main.with("total_weight", cells::plain(weights.iter().sum()));
+    }
+    let mut out = vec![main];
+    if parts {
+        out.extend(contents);
+    }
+    if accessories {
+        out.extend(extra);
+    }
+    out
+}
+
+/// The harnesses or cable units `sources` themselves, a row each, or with `by_part` one
+/// per part number whatever else differs (HDOC-027, HDOC-056).
+fn containers(doc: &Document, sources: &[Source], by_part: bool) -> Vec<Entry> {
+    let mut out: Vec<Entry> = Vec::new();
+    for s in sources {
+        let Some(h) = doc.get(s.harness) else {
+            continue;
+        };
+        let n = source_members(doc, s).len().to_string();
+        let part = if h.class == cu::CLASS {
+            h.text(cu::PART_KEY)
+        } else {
+            h.text(hg::PART_KEY)
+        };
+        let mut e = Entry::new(RowKind::Main, Some(h.id));
+        e.part.0 = part.to_string();
+        e.own = vec![("members", n.clone()), ("content", n)];
+        // Without a part number a harness is one of its own.
+        let same = |x: &&mut Entry| by_part && !part.is_empty() && x.part.0 == part;
+        match out.iter_mut().find(same) {
+            Some(x) => {
+                let name = format!("{}, {}", cell(doc, x, "name"), h.text(hd::NAME_KEY));
+                x.quantity += 1.0;
+                x.objects.push(h.id);
+                x.object = None;
+                x.own = vec![("name", name)];
+            }
+            None => out.push(e),
+        }
+    }
+    if by_part {
+        out.sort_by(|a, b| a.part.cmp(&b.part));
+    } else {
+        out.sort_by_key(|e| natural(&cell(doc, e, "name")));
+    }
+    out
+}
+
+/// The entries of `q`, main rows each followed by the sub-rows its settings ask for.
+pub fn entries(doc: &Document, q: &Query) -> Vec<Entry> {
+    let mut objects = source_objects(doc, &q.sources, q.config.and_then(|c| doc.get(c)));
+    if q.kind != ReportType::BomAggregated {
+        objects.sort_by_key(|o| natural(o.text(hd::NAME_KEY)));
+    }
+    let main = |o: &&Object| Entry::of(doc, RowKind::Main, o);
+    let placements = |want: &dyn Fn(ItemType, &Object) -> bool| -> Vec<&Object> {
+        objects
+            .iter()
+            .copied()
+            .filter(|p| p.class == hd::PLACEMENT_CLASS)
+            .filter(|p| hd::item_type(p).is_some_and(|t| want(t, p)))
+            .collect()
+    };
+    match q.kind {
+        ReportType::Accessory => {
+            let graphical =
+                |o: &Object| o.class == hd::PLACEMENT_CLASS && !o.text(ha::HOST_KEY).is_empty();
+            objects
+                .iter()
+                .filter(|o| is_accessory(o) || graphical(o))
+                .map(|a| accessory(doc, RowKind::Main, a))
+                .collect()
+        }
+        ReportType::AssemblyDevice => {
+            placements(&|t, _| matches!(t, ItemType::Assembly | ItemType::Device))
+                .into_iter()
+                .flat_map(|p| assembly(doc, p, q.on("show_sub_parts"), q.on("show_accessories")))
+                .collect()
+        }
+        ReportType::BomAggregated => aggregated(doc, &objects, q.on("suppliers_separately")),
+        ReportType::BomSingleLine => bill(doc, &objects),
+        ReportType::Cable => cables(
+            doc,
+            &objects,
+            q.on("show_wires"),
+            q.on("show_other_content"),
+        ),
+        ReportType::CableUnits | ReportType::WireHarnesses => {
+            containers(doc, &q.sources, q.on("group_by_part"))
+        }
+        ReportType::ConnectableObject => placements(&|t, p| {
+            !t.is_special_component()
+                && stored(doc, p).is_some_and(|part| !pn::top_pins(doc, part.id).is_empty())
+        })
+        .into_iter()
+        .flat_map(|p| with_pins(doc, p, q.on("show_pins")))
+        .collect(),
+        ReportType::SpecialComponents => placements(&|t, _| t.is_special_component())
+            .into_iter()
+            .flat_map(|p| with_pins(doc, p, q.on("show_pins")))
+            .collect(),
+        ReportType::SurfaceProtection => objects
+            .iter()
+            .filter(|p| p.class == pr::CLASS || p.class == pr::SHRINK_CLASS)
+            .map(main)
+            .collect(),
+        ReportType::WireList => {
+            // HDOC-056: the cables first, each followed by its content when asked.
+            let content = q.on("show_cable_content");
+            let mut out = if q.on("show_cables") {
+                cables(doc, &objects, content, content)
+            } else {
+                Vec::new()
+            };
+            // A wire shown below its cable is not shown again.
+            let shown: Vec<Option<ObjectId>> = out.iter().map(|e| e.object).collect();
+            out.extend(
+                objects
+                    .iter()
+                    .filter(|w| is_path(w, "wire") && !shown.contains(&Some(w.id)))
+                    .map(main),
+            );
+            out
+        }
+    }
+}
+
+fn cables(doc: &Document, objects: &[&Object], wires: bool, other: bool) -> Vec<Entry> {
+    objects
+        .iter()
+        .filter(|c| is_path(c, "cable"))
+        .flat_map(|c| {
+            std::iter::once(Entry::of(doc, RowKind::Main, c))
+                .chain(cable_content(doc, c, wires, other))
+        })
+        .collect()
 }
