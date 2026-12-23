@@ -8,9 +8,9 @@ Usage: python3 tools/check_plan.py docs/plan/phase-0-1.md UI PRJ PAGE PDAT SYS
 With --inherit (repeatable), every requirement an earlier plan assigns to the named destination (a mapping line
 starting with it) must also be assigned in this plan, plain or as a remainder.
 
-The newest plan is also checked against the gap ledger, section 8 of docs/spec/KNOWN-GAPS.md, so that a known gap cannot
-be counted as delivered: every row there is `Decided` or `Open T14.n: IDs`; an open row's task is in the plan and not
-ticked, and the plan's mapping has each of its IDs under that task. The plan may list rows that have no state yet, under
+The newest plan is also checked against the gap ledger, section 8 of docs/spec/KNOWN-GAPS.md with its rows in
+docs/spec/gaps/, so that a known gap cannot be counted as delivered: every row there is `Decided` or `Open T14.n: IDs`; an
+open row is in the file of its task (t14-n.md); that task is in the plan and not ticked, and the plan's mapping has each of its IDs under that task. The plan may list rows that have no state yet, under
 "## Gap rows without a state" by task; they pass while that task is open.
 """
 import glob
@@ -47,13 +47,16 @@ def newest_plan():
 
 
 def ledger_rows():
-    """(line number, cells) of every row of the gap ledger. A `|` inside a cell is escaped as `\\|`."""
-    inside = False
-    for n, line in enumerate(open(os.path.join(spec_dir, "KNOWN-GAPS.md"), encoding="utf8"), 1):
-        if line.startswith("## "):
-            inside = line.startswith("## 8.")
-        elif inside and line.startswith("|") and not re.match(r"\| Where \||\|-", line):
-            yield n, [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+    """(file name, line number, cells) of every row of the gap ledger. A `|` inside a cell is escaped as `\\|`."""
+    # A row merged into the old table would be checked by nobody.
+    ledger = [os.path.join(spec_dir, "KNOWN-GAPS.md"), *sorted(glob.glob(os.path.join(spec_dir, "gaps", "*.md")))]
+    for path in ledger:
+        inside = os.path.basename(path) != "KNOWN-GAPS.md"
+        for n, line in enumerate(open(path, encoding="utf8"), 1):
+            if line.startswith("## "):
+                inside = line.startswith("## 8.")
+            elif inside and line.startswith("|") and not re.match(r"\| Where \||\|-", line):
+                yield os.path.basename(path), n, [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
 def row_name(where):
@@ -79,9 +82,11 @@ def ledger_errors():
     assigned = {(dest, rid) for dest, rid, _ in mapping(plan)}
     waiting = stateless_rows(text)
     errors, count = [], {"decided": 0, "open": 0, "without a state": 0}
-    for n, cells in ledger_rows():
+    for file, n, cells in ledger_rows():
         name = row_name(cells[0])
-        at = f"KNOWN-GAPS.md:{n} {name}:"
+        at = f"{file}:{n} {name}:"
+        if file == "KNOWN-GAPS.md":
+            errors.append(f"{at} rows belong in docs/spec/gaps/")
         if len(cells) == 2:
             count["without a state"] += 1
             if name not in waiting:
@@ -101,6 +106,9 @@ def ledger_errors():
             continue
         count["open"] += 1
         task = m.group(1)
+        own = task.lower().replace(".", "-") + ".md"
+        if file != own:
+            errors.append(f"{at} open for {task}, so it belongs in {own}")
         if done.get(task, True):
             errors.append(f"{at} open, but {task} is done or not in the plan")
         for rid in m.group(2).split():
@@ -109,7 +117,7 @@ def ledger_errors():
             elif (task, rid) not in assigned:
                 errors.append(f"{at} {rid} is open, but the mapping has no {rid}~ under {task}")
     if not any(count.values()):
-        errors.append("KNOWN-GAPS.md: no rows found in section 8")
+        errors.append("docs/spec/gaps: no rows found")
     return errors, "gap ledger: " + "  ".join(f"{k}: {v}" for k, v in count.items())
 
 seen, rest = {}, {}
