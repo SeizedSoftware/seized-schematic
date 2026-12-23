@@ -129,8 +129,8 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    when the ledger and this plan disagree, and when a portion is ticked while it has open rows.
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
-   screen; and Windows and macOS are green too on the last pull request of the portion: they run once it is no
-   draft any more, and a job without a machine is asked for again by itself.
+   screen; and Windows is green too on the last pull request of the portion: it runs once that is no draft any
+   more. macOS runs on `main` after the merge.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
