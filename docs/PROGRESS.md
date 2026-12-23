@@ -172,15 +172,11 @@ One paragraph per phase; the plan rows and ADRs hold the detail.
 ## Open items
 
 **Resume with [`plan/phase-14.md`](plan/phase-14.md)**: everything left until 1.0, cut into portions with their briefs, order
-and open decisions. The items below are covered there (T14.35, T14.9, and T14.4, T14.5 and T14.30 to T14.32).
+and open decisions. The items below are covered there (T14.35, and T14.4, T14.5 and T14.30 to T14.32).
 
 1. **JT exchange (T9.7).** Blocked by ADR-0145: no reference JT files and no reader to verify against. The JT
    paths refuse with a message naming the ADR.
-2. **Connection points in the 3D view (the rest of T14.9).** Wire lengths are right since ADR-0238: a connection enters a
-   duct opposite its connection point, and a placed device uses its part's connection point pattern. The pilot cabinet
-   (`app::ui_tests::pilot_cabinet`) checks its lengths against values worked out by hand. Open are the dialogs and the
-   picking of points and paths in the view, which need T14.8's pick service.
-   ADR-0182, ADR-0191 to ADR-0193, ADR-0194 to ADR-0197, ADR-0198 to ADR-0213 are taken, and Phase 14
+2. **Free ADR numbers.** ADR-0182, ADR-0191 to ADR-0193, ADR-0194 to ADR-0197, ADR-0198 to ADR-0213 are taken, and Phase 14
    reserves ADR-0214 to ADR-0321 per portion, so the next free ADR outside it is ADR-0322.
 3. **Phase 12** ([`plan/phase-12.md`](plan/phase-12.md)): the rule-based project generator and production guidance
    (BLD) are planned as T12.1–T12.20. By the owner's decision (2026-12-02) the seat and rights server, the cloud

@@ -1848,6 +1848,49 @@ mod tests {
     }
 
     #[test]
+    fn the_terminal_device_position_sorts_and_filters_terminals() {
+        // NEWS-011: the position is a sorting property, a filter criterion and, as a
+        // property of the row's terminal, placeholder text.
+        let (mut s, ids) = strip();
+        let changes = ids
+            .iter()
+            .zip(["10", "9", "2"])
+            .map(|(id, p)| Change::set(*id, crate::terminal::POSITION_KEY, Value::Text(p.into())))
+            .collect();
+        s.commit("positions", changes).unwrap();
+        let settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let fmt =
+            crate::value::DisplayFormat::from_settings(&settings, crate::value::Lang::new("en"));
+        let ctx = crate::derived::Context::new(&s.doc, &settings, fmt.clone());
+        let form = crate::form::Form::new("f", TERMINAL_DIAGRAM);
+        let format = crate::block_format::BlockFormat::of_property(crate::terminal::POSITION_KEY);
+        let shown = |settings: &crate::report::ReportSettings| -> Vec<String> {
+            let c = Completion::default();
+            let items = records(&s.doc, &c, TERMINAL_DIAGRAM, &form).unwrap();
+            crate::report::apply_settings(items, settings, &fmt)
+                .iter()
+                .map(|i| format.evaluate(&ctx, i.record.objects["terminal"][0]))
+                .collect()
+        };
+        let mut chosen = crate::report::ReportSettings {
+            sorting: vec![crate::terminal::POSITION_KEY.into()],
+            ..Default::default()
+        };
+        assert_eq!(shown(&chosen), ["2", "9", "10"]);
+        chosen.filter = Some(crate::filter::Filter {
+            rows: vec![crate::filter::Row::Criterion(
+                crate::filter::Criterion::new(
+                    crate::terminal::POSITION_KEY,
+                    crate::filter::Operator::Equal,
+                    "9",
+                ),
+            )],
+        });
+        assert_eq!(shown(&chosen), ["9"]);
+    }
+
+    #[test]
     fn devices_share_pages_only_when_combined() {
         // RPT-020: combined, strips X1 (3 terminals) and X2 (1) share a page of five rows;
         // not combined, each starts a page of its own.

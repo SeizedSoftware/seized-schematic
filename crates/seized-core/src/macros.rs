@@ -471,6 +471,8 @@ const PAGE_DTS_KEY: &str = "macro.page_dts";
 /// The page properties naming the macro a page came from (MAC-015).
 pub const PAGE_MACRO_NAME_KEY: &str = "macro_name";
 pub const PAGE_MACRO_SOURCE_KEY: &str = "macro_source_project";
+/// Who inserted the page from its macro (MAC-015).
+pub const PAGE_MACRO_INSERTED_BY_KEY: &str = "macro_inserted_by";
 
 /// The objects storing copied pages as a page macro's variant (MAC-013, ADR-0086): each page
 /// with everything on it, the page marked with its place, the DTs noted for it and the

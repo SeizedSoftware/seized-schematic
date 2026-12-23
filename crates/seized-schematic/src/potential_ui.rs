@@ -268,10 +268,7 @@ impl AppState {
                 .map_or(CrossSectionUnit::AsInProject, CrossSectionUnit::from_code),
             color: o.text(cd::COLOR_KEY).to_string(),
             variant: seized_core::component::SymbolRef::of(o).map_or(VariantName::A, |r| r.variant),
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             line: crate::definition_point_ui::LineFormat::of(o),
             tab: Tab::Potential,
             error: None,
@@ -528,7 +525,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
         }
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Potential => potential_tab(ui, i, d, &names),
         Tab::Display => {
             let lang = state.lang.clone();
@@ -548,7 +545,7 @@ pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Poin
             }
         }
         Tab::Graphic => crate::definition_point_ui::graphic_tab(state, ui, i, &mut d.line),
-    }
+    });
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }

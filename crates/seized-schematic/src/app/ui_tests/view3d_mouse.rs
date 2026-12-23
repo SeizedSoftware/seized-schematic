@@ -19,16 +19,16 @@ pub(super) fn command(h: &mut Checked, menu: &str, label: &str) {
         .unwrap()
         .click();
     h.run_steps(4);
-    // With its shortcut in the name when it has one.
+    // With its shortcut in the name when it has one; other names can start the same.
     let with_key = format!("{label} ");
-    h.get_all_by(|n| {
-        n.role() == Role::Button
-            && n.label()
-                .is_some_and(|l| l == label || l.starts_with(&with_key))
-    })
-    .last()
-    .unwrap()
-    .click();
+    let buttons = |fits: &dyn Fn(&str) -> bool| {
+        h.query_all_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| fits(&l)))
+            .last()
+            .map(|n| n.click())
+    };
+    buttons(&|l| l == label)
+        .or_else(|| buttons(&|l| l.starts_with(&with_key)))
+        .unwrap_or_else(|| panic!("no command {label}"));
     h.run_steps(4);
 }
 
@@ -73,7 +73,7 @@ fn button(h: &mut Checked, at: egui::Pos2, pressed: bool, modifiers: egui::Modif
     h.step();
 }
 
-fn point(h: &mut Checked, p: Vec3) -> egui::Pos2 {
+pub(super) fn point(h: &mut Checked, p: Vec3) -> egui::Pos2 {
     let at = h.state().state.view3d.on_screen(p);
     h.input_mut().events.push(egui::Event::PointerMoved(at));
     h.run_steps(2);
@@ -110,7 +110,7 @@ fn on(h: &Checked, surface: ObjectId, (x, y): (f64, f64)) -> Vec3 {
     seized_core::logic3d::world(doc, doc.get(surface).unwrap()).apply(v3(x, y, 0.0))
 }
 
-fn doc(h: &Checked) -> &seized_core::object::Document {
+pub(super) fn doc(h: &Checked) -> &seized_core::object::Document {
     &h.state().state.session().unwrap().doc
 }
 
@@ -144,7 +144,7 @@ fn place_of(h: &Checked, id: ObjectId) -> (f64, f64) {
 
 /// A project with a layout space holding a mounting panel of 600 × 800 mm lying on the
 /// ground, seen from above; the panel's surface.
-fn with_panel(dir: &std::path::Path) -> (Checked, ObjectId) {
+pub(super) fn with_panel(dir: &std::path::Path) -> (Checked, ObjectId) {
     let mut h = harness(dir);
     let s = &mut h.state_mut().state;
     s.create_project(dir, "P").unwrap();

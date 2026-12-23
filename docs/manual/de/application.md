@@ -12,7 +12,7 @@ Das Programmfenster hat ein Menüband mit den Befehlen, Fenster, die Sie rund um
 * Die Pfeile links oben gehen durch Ansichten und Seiten zurück und vor, daneben stehen Rückgängig und Wiederholen.
 * **Datei** öffnet die Projekt- und Programmbefehle als ganze Seite. Escape kehrt zum Projekt zurück.
 * Der grafische Editor zeigt offene Seiten als Registerkarten. Die Fenster darum herum listen und bearbeiten die Daten des Projekts.
-* Die Statusleiste unter dem Editor zeigt den laufenden Befehl und was er erwartet, die Position des Cursors, das Raster und die Fangarten. Ein Klick auf einen Eintrag schaltet ihn um.
+* Die Statusleiste unter dem Editor zeigt den laufenden Befehl und was er erwartet, die Position des Cursors, das Raster und die Fangarten. Ein Klick auf einen Eintrag schaltet ihn um. Ein # dort heißt, dass das Projekt veraltete Verbindungen hat, *, dass die offene Seite oder der offene Bauraum welche hat, und ~, dass die Verlegung in einem Bauraum veraltet ist. Ein + heißt, dass **Erweitertes Protokoll** eingeschaltet ist: Es zeichnet jeden Befehl auf, um einen Fehler zu finden; ein Klick beendet es.
 * Die Zeile am unteren Fensterrand meldet, was der letzte Befehl getan hat.
 
 Jede Änderung wird sofort gespeichert. Es gibt keinen Befehl zum Speichern, und Rückgängig wirkt auch noch, nachdem Sie das Projekt geschlossen und wieder geöffnet haben.
@@ -48,6 +48,7 @@ Es zeigt die Eigenschaften der Auswahl und bearbeitet sie an Ort und Stelle. Sin
 * **Alle** zeigt jede Eigenschaft, **Gefüllte** die mit einem Wert, **Schema** die der gewählten Konfiguration.
 * **Suchen** schränkt die Liste über den Namen ein.
 * Werte in Grau pflegt das Programm; sie lassen sich nicht bearbeiten.
+* Ein Klick mit der rechten Maustaste auf den Namen einer Eigenschaft bietet **Eigenschaften kopieren** und **Eigenschaften / Werte einfügen** an: Damit übernehmen Sie Eigenschaften von einem Objekt in ein anderes, in jeder Eigenschaftentabelle.
 
 **Konfigurieren…** öffnet die Konfigurationen: benannte Listen von Eigenschaften, für Sie selbst oder für das Projekt. Die ausgelieferte lässt sich nicht ändern, kopieren Sie sie zuerst. {cmd:tools.property_arrangements} verwaltet, wo Symbole ihre Eigenschaften auf der Seite zeigen.
 
@@ -89,7 +90,9 @@ Die aktuelle Belegung steht unter {table:shortcuts}.
 1. Wählen Sie {cmd:settings.open}.
 2. Geben Sie unter **Suchen** einen Teil des Namens ein, oder öffnen Sie eine Seite im Baum.
 3. Ändern Sie den Wert. Er gilt sofort.
-4. **Standardwerte wiederherstellen** setzt die Seite zurück. **Seite exportieren** und **Alles exportieren** schreiben Einstellungen in eine Datei, die **Importieren** anderswo einliest.
+4. **Standardwerte wiederherstellen** setzt die Seite zurück.
+
+Um Einstellungen auf einen anderen Rechner mitzunehmen, klicken Sie mit der rechten Maustaste auf eine Seite oder eine Gruppe im Baum und wählen **Exportieren…**. **Importieren…** liest sie dort ein. **Weitere Einstellungsbereiche** nimmt dazu, was keine Seite hat, etwa Tastenkürzel, das Menüband oder Favoriten. **Zieldatei erweitern** ergänzt eine vorhandene Datei, und **Alles exportieren** nimmt jede Seite.
 
 Einstellungen haben vier Ebenen: Firma, Arbeitsplatz, Benutzer und Projekt. Was die Startdatei setzt, lässt sich nur lesen. Alle Einstellungen stehen unter {table:settings}.
 

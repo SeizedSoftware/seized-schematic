@@ -111,6 +111,8 @@ pub enum Tab {
     ConnectedStructures,
     /// A topology function's connection point pattern (CAB-060).
     Pattern,
+    /// A 3D placement's connection points (P3D-035).
+    Points3d,
     /// A wire harness or cable unit definition's name (CAB-075).
     Harness,
 }
@@ -185,6 +187,8 @@ pub struct ComponentDialog {
     pub path_type: String,
     /// A topology function's connection point pattern (CAB-060); none for others.
     pub pattern: Option<PatternEdit>,
+    /// A 3D placement's connection points (P3D-035); none for others.
+    pub points3d: Option<crate::connection_points3d_ui::PointsTab>,
     /// The configure-properties window, open.
     pub configure: Option<ConfigureDialog>,
     /// The Display tab (DEV-053); none without a symbol.
@@ -288,11 +292,9 @@ impl AppState {
                 local: seized_core::topology::local_pattern(o).is_some(),
                 rows: seized_core::topology::pattern(&s.doc, o, &self.completion()),
             }),
+            points3d: self.points_tab(o),
             configure: None,
-            display: seized_core::component::arrangements(&s.doc, o).map(|a| {
-                let named = seized_core::project_arrangements::for_symbol(&s.doc, &a.symbol);
-                crate::arrangement_ui::Display::new(a, named)
-            }),
+            display: self.component_display(o),
             layer: o
                 .get(seized_core::layers::LAYER_KEY)
                 .and_then(Value::as_int),
@@ -638,6 +640,9 @@ impl AppState {
                 usize::from(seized_core::plc::CPU_NAMES),
             ));
         }
+        if let Some(t) = &d.points3d {
+            changes.extend(self.point_table_changes(o, t)?);
+        }
         // CAB-060: a topology function's local pattern, stored or removed.
         if let Some(p) = &d.pattern {
             use seized_core::topology as tp;
@@ -867,8 +872,11 @@ impl AppState {
             .map(|(b, v)| (*b, v.as_str()))
             .collect();
         // ADR-0065: the Parts tab's rows, the project's copies and the first part's data.
+        let mut system = Vec::new();
         if let Some(tab) = &d.parts {
-            changes.extend(self.parts_changes(d.id, tab)?);
+            let edit = self.parts_changes(d.id, tab)?;
+            changes.extend(edit.user);
+            system = edit.system;
         }
         let p = self.project.as_ref().ok_or("no project is open")?;
         changes.extend(seized_core::identifier_db::register(
@@ -907,7 +915,7 @@ impl AppState {
                 &label,
                 seized_core::command::Edit {
                     user: changes,
-                    system: Vec::new(),
+                    system,
                 },
                 |doc| {
                     let mut derived = seized_core::adoption::refresh(doc, &before, &completion);
@@ -1015,53 +1023,55 @@ fn pattern_tab(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut ComponentD
     };
     let local = p.local;
     let mut remove = None;
-    egui::ScrollArea::both().show(ui, |ui| {
-        egui::Grid::new("component_pattern")
-            .striped(true)
-            .num_columns(10)
-            .show(ui, |ui| {
-                for h in [
-                    "Status",
-                    "Connection point designation",
-                    "Plug designation",
-                    "Level",
-                    "Internal / external index",
-                    "X",
-                    "Y",
-                    "Z",
-                    "Additional length",
-                    "",
-                ] {
-                    ui.strong(i.tr(h));
-                }
-                ui.end_row();
-                for (k, (row, status)) in p.rows.iter_mut().enumerate() {
-                    ui.label(i.tr(match status {
-                        Status::Unchanged => "As the part",
-                        Status::PartOnly => "On the part only",
-                        Status::FunctionOnly => "On the function only",
-                    }));
-                    ui.add_enabled_ui(local, |ui| {
-                        ui.text_edit_singleline(&mut row.designation);
-                    });
-                    ui.add_enabled_ui(local, |ui| {
-                        ui.text_edit_singleline(&mut row.plug);
-                    });
-                    ui.add_enabled(local, egui::DragValue::new(&mut row.level));
-                    ui.add_enabled(local, egui::DragValue::new(&mut row.index));
-                    for v in [&mut row.x, &mut row.y, &mut row.z, &mut row.extra] {
-                        ui.add_enabled(local, egui::DragValue::new(v).speed(1.0));
-                    }
-                    if ui
-                        .add_enabled(local, egui::Button::new(i.tr("Remove")))
-                        .clicked()
-                    {
-                        remove = Some(k);
+    egui::ScrollArea::both()
+        .vscroll(crate::multi_user_ui::scrolls(ui))
+        .show(ui, |ui| {
+            egui::Grid::new("component_pattern")
+                .striped(true)
+                .num_columns(10)
+                .show(ui, |ui| {
+                    for h in [
+                        "Status",
+                        "Connection point designation",
+                        "Plug designation",
+                        "Level",
+                        "Internal / external index",
+                        "X",
+                        "Y",
+                        "Z",
+                        "Additional length",
+                        "",
+                    ] {
+                        ui.strong(i.tr(h));
                     }
                     ui.end_row();
-                }
-            });
-    });
+                    for (k, (row, status)) in p.rows.iter_mut().enumerate() {
+                        ui.label(i.tr(match status {
+                            Status::Unchanged => "As the part",
+                            Status::PartOnly => "On the part only",
+                            Status::FunctionOnly => "On the function only",
+                        }));
+                        ui.add_enabled_ui(local, |ui| {
+                            ui.text_edit_singleline(&mut row.designation);
+                        });
+                        ui.add_enabled_ui(local, |ui| {
+                            ui.text_edit_singleline(&mut row.plug);
+                        });
+                        ui.add_enabled(local, egui::DragValue::new(&mut row.level));
+                        ui.add_enabled(local, egui::DragValue::new(&mut row.index));
+                        for v in [&mut row.x, &mut row.y, &mut row.z, &mut row.extra] {
+                            ui.add_enabled(local, egui::DragValue::new(v).speed(1.0));
+                        }
+                        if ui
+                            .add_enabled(local, egui::Button::new(i.tr("Remove")))
+                            .clicked()
+                        {
+                            remove = Some(k);
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
     if let Some(k) = remove {
         p.rows.remove(k);
     }
@@ -1944,6 +1954,23 @@ fn designation_sets(state: &AppState, id: ObjectId, sets: &[Vec<String>]) -> Vec
     seized_core::adoption::chain_sets(sets, &used, mine.len())
 }
 
+/// What object `id` of a subproject refers to in the original project (PRJ-079), as a row
+/// of a properties grid; no row for any other object.
+pub fn external_reference_row(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId) {
+    let text = state
+        .session()
+        .and_then(|s| s.doc.get(id))
+        .map(|o| o.text(seized_core::xref::EXTERNAL_KEY))
+        .unwrap_or_default();
+    if !text.is_empty() {
+        ui.label(i.tr("External cross-reference"));
+        ui.label(text).on_hover_text(i.tr(
+            "In the project this one is a subproject of; @ stands for a reference of this project",
+        ));
+        ui.end_row();
+    }
+}
+
 /// A field of one line per connection point, with a menu of the definition's recommended
 /// sets (FUN-006).
 fn per_point_field(
@@ -2092,6 +2119,9 @@ pub fn dialog_ui(
         if d.pattern.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Pattern, i.tr("Connection point pattern"));
         }
+        if d.points3d.is_some() {
+            ui.selectable_value(&mut d.tab, Tab::Points3d, i.tr("Connection point pattern"));
+        }
         ui.selectable_value(&mut d.tab, Tab::SymbolData, i.tr("Symbol / function data"));
         if d.display.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Display, i.tr("Display"));
@@ -2099,7 +2129,7 @@ pub fn dialog_ui(
         ui.selectable_value(&mut d.tab, Tab::Format, i.tr("Format"));
     });
     ui.separator();
-    match d.tab {
+    crate::multi_user_ui::fields(ui, i, |ui| match d.tab {
         Tab::Terminal => crate::terminal_ui::terminal_tab(ui, i, d),
         Tab::Strip => crate::terminal_ui::strip_tab(ui, i, d),
         Tab::Pin => crate::plug_ui::pin_tab(ui, i, d),
@@ -2114,6 +2144,11 @@ pub fn dialog_ui(
         Tab::ConnectedStructures => connected_structures_tab(state, ui, i, d),
         Tab::Harness => harness_tab(state, ui, i, d),
         Tab::Pattern => pattern_tab(state, ui, i, d),
+        Tab::Points3d => {
+            if let Some(t) = d.points3d.as_mut() {
+                crate::connection_points3d_ui::tab_ui(state, ui, i, d.id, t);
+            }
+        }
         Tab::Device => device_tab(state, ui, i, d),
         Tab::Parts => {
             if let Some(mut tab) = d.parts.take() {
@@ -2203,6 +2238,7 @@ pub fn dialog_ui(
                     )
                     .labelled_by(l.id);
                     ui.end_row();
+                    external_reference_row(state, ui, i, d.id);
                     let l = ui.label(i.tr("Cross-reference display"));
                     egui::ComboBox::from_id_salt("xref_display")
                         .selected_text(i.tr(d.xref_display.label()))
@@ -2419,7 +2455,11 @@ pub fn dialog_ui(
                             });
                             d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
                                 choosing: true,
-                                min_points,
+                                offer: crate::function_definitions_ui::Offer {
+                                    min_points,
+                                    point_type: def.and_then(seized_core::plc::point_type),
+                                    ..Default::default()
+                                },
                                 keep_logic: d.keep_logic,
                                 selected: seized_core::function_definitions::library()
                                     .definitions
@@ -2478,7 +2518,7 @@ pub fn dialog_ui(
                 d.logic_open = Some(Vec::new());
             }
         }
-    }
+    });
     if let Some(e) = &d.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }

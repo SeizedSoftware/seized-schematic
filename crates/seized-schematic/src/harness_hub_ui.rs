@@ -73,17 +73,9 @@ impl AppState {
             return hx::File::read(&text);
         }
         let (source, settings) = self.open_source_project(path)?;
-        let structure = seized_core::page::PageStructure::from_settings(&settings)?;
-        let c = seized_core::device_tag::Completion::new(structure.syntax.clone(), &settings);
         let fmt = seized_core::value::DisplayFormat::from_settings(&settings, self.lang.clone());
-        Ok(hx::export(
-            &source.session.doc,
-            &[],
-            true,
-            &source.name(),
-            &c,
-            &fmt,
-        ))
+        let ctx = seized_core::derived::Context::new(&source.session.doc, &settings, fmt);
+        Ok(hx::export(&ctx, &[], true, &source.name()))
     }
 
     /// Schematic project `path` opened read-only (ADR-0157), with its settings over the

@@ -372,6 +372,54 @@ pub struct Entry {
     /// Its location; empty while unplaced.
     pub location: String,
     pub kind: Kind,
+    /// Its function lies in the project this one is a subproject of (PRJ-079).
+    pub external: bool,
+}
+
+/// How an entry's side is written in an external cross-reference (PRJ-079).
+const SIDES: [(Kind, &str); 2] = [(Kind::Open, "NO"), (Kind::Closed, "NC")];
+
+impl Entry {
+    /// The entry as a line of a main function's external cross-reference (PRJ-079): the
+    /// contact's side, its connection point designations and its location.
+    pub fn to_external(&self, prefix: &str) -> String {
+        let side = SIDES
+            .iter()
+            .find(|(k, _)| *k == self.kind)
+            .map_or("", |(_, s)| *s);
+        let d: Vec<&str> = self
+            .designations
+            .iter()
+            .map(|d| d.trim())
+            .filter(|d| !d.is_empty())
+            .collect();
+        format!("{side} {} {prefix}{}", d.join("/"), self.location)
+    }
+
+    /// Reads what [`Self::to_external`] writes; any other line, typed by hand, is a location.
+    fn from_external(line: &str) -> Entry {
+        let entry = |kind, designations: &str, location: &str| Entry {
+            id: ObjectId(uuid::Uuid::nil()),
+            designations: designations
+                .split('/')
+                .filter(|d| !d.is_empty())
+                .map(String::from)
+                .collect(),
+            location: location.trim().to_string(),
+            kind,
+            external: true,
+        };
+        SIDES
+            .iter()
+            .find_map(|(kind, side)| {
+                let (d, at) = line
+                    .strip_prefix(side)?
+                    .strip_prefix(' ')?
+                    .split_once(' ')?;
+                Some(entry(*kind, d, at))
+            })
+            .unwrap_or_else(|| entry(Kind::Open, "", line))
+    }
 }
 
 fn kind_of(o: &Object) -> Kind {
@@ -400,15 +448,24 @@ pub fn entries(
         .filter(|o| Function(o).representation() == Representation::MultiLine)
         .collect();
     crate::xref::sort_for_list(doc, st, &mut functions);
-    functions
-        .into_iter()
-        .map(|o| Entry {
-            id: o.id,
-            designations: crate::xref::designations(o),
-            location: crate::xref::location(doc, o, main.parent, st, &x.format),
-            kind: kind_of(o),
-        })
-        .collect()
+    let mut own = functions.into_iter().map(|o| Entry {
+        id: o.id,
+        designations: crate::xref::designations(o),
+        location: crate::xref::location(doc, o, main.parent, st, &x.format),
+        kind: kind_of(o),
+        external: false,
+    });
+    // PRJ-079: a subproject's contacts left in the original project, in their places.
+    let mut out: Vec<Entry> = Vec::new();
+    for line in main.text(crate::xref::EXTERNAL_KEY).lines() {
+        match line.trim() {
+            "" => {}
+            crate::xref::OWN_MARK => out.extend(own.next()),
+            line => out.push(Entry::from_external(line)),
+        }
+    }
+    out.extend(own);
+    out
 }
 
 /// A text of a laid-out contact image.
@@ -492,7 +549,7 @@ pub fn layout(
         if o.hide_left && !d.is_empty() {
             d.remove(0);
         }
-        let designations = if o.symbols {
+        let designations = if o.symbols && !e.external {
             String::new()
         } else {
             d.join(" ")
@@ -551,7 +608,7 @@ pub fn layout(
         for e in list {
             y -= row;
             let text = text_of(e);
-            if o.symbols {
+            if o.symbols && !e.external {
                 let sx = if closed { x + 4.0 } else { x - 4.0 };
                 out.symbols.push((e.id, pt(sx, y + row / 2.0)));
             }
@@ -751,11 +808,31 @@ mod tests {
             designations: designations.iter().map(|d| d.to_string()).collect(),
             location: location.into(),
             kind,
+            external: false,
         }
     }
 
     fn texts(l: &Layout) -> Vec<&str> {
         l.texts.iter().map(|t| t.text.as_str()).collect()
+    }
+
+    #[test]
+    fn an_external_entry_reads_what_it_writes() {
+        // PRJ-079: contact image references keep the contact's side and designations.
+        let e = Entry {
+            id: ObjectId(uuid::Uuid::nil()),
+            designations: vec!["11".into(), "12".into()],
+            location: "=B1/2.3".into(),
+            kind: Kind::Closed,
+            external: true,
+        };
+        let line = e.to_external("");
+        assert_eq!(line, "NC 11/12 =B1/2.3");
+        assert_eq!(Entry::from_external(&line), e);
+        // One typed by hand is a location.
+        let typed = Entry::from_external("other project /4.1");
+        assert_eq!(typed.location, "other project /4.1");
+        assert!(typed.designations.is_empty());
     }
 
     #[test]

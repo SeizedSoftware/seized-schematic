@@ -9,7 +9,7 @@ use seized_core::harness_functions::{Move, Sheet, unassigned};
 use seized_core::harness_pins as pn;
 use seized_core::object::ObjectId;
 
-use crate::function_definitions_ui::{Answer, DefinitionsDialog, dialog_ui};
+use crate::function_definitions_ui::{Answer, DefinitionsDialog, Offer, dialog_ui};
 use crate::harness_library_ui::{Ask, LibraryWindow};
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -297,7 +297,10 @@ fn select(ui: &egui::Ui, selected: &mut Vec<ObjectId>, id: ObjectId) {
 fn choose() -> DefinitionsDialog {
     DefinitionsDialog {
         choosing: true,
-        exact_only: true,
+        offer: Offer {
+            exact_only: true,
+            ..Offer::default()
+        },
         ..DefinitionsDialog::default()
     }
 }

@@ -108,6 +108,7 @@ impl AppState {
             &c,
             &self.page_structure,
         );
+        let changes = self.within_section(changes);
         let n = changes
             .iter()
             .filter(|ch| {
@@ -285,6 +286,7 @@ fn settings_ui(
     let names: Vec<String> = d.schemes.keys().cloned().collect();
     if let Some(ask) = crate::numbering_ui::scheme_toolbar(
         ui,
+        state,
         i,
         "terminal_numbering_schemes",
         &names,

@@ -139,6 +139,8 @@ Select the pages and choose {cmd:page.delete}. The program asks first. Undo brin
 |---|---|
 | **Output languages** | one PDF with all languages, or one after the other |
 | **Archiving format PDF/A-1b** | for long-term archives |
+| **Read-only** | can be read and printed, not changed; not together with PDF/A |
+| **Optimise for quick web display** | a browser shows the first page while the rest still loads |
 | **One file per page, named after the page** | separate files instead of one |
 | **Bookmarks** | by [structure identifier](glossary.md#structure-identifier) or by page type |
 | **Copy externally linked documents to the output directory** | links still work at the receiver's |
@@ -175,14 +177,14 @@ Select the pages and choose {cmd:page.delete}. The program asks first. Undo brin
 ### Review with comments
 
 1. {cmd:insert.comment_text}, {cmd:insert.comment_rectangle} and {cmd:insert.comment_polygon} put a comment on the page. Enter the text in the dialog.
-2. {cmd:tools.comments_navigator} lists all comments with author, date and status. Double-click one to go to it.
+2. {cmd:tools.comments_navigator} lists all comments with author, date and status. Double-click one to go to it. The **Filter** above the list limits it, for example to open comments.
 3. Answer in the comment's properties. The tab **History** shows every change.
 
 For a review by somebody without the program:
 
 1. Export the project as a PDF and send it.
 2. The reviewer adds comments in a PDF program.
-3. {cmd:tools.comments_import} reads the file. Each comment appears at its place on the page.
+3. {cmd:tools.comments_import} reads the file. Each comment appears at its place on the page. A PDF from another program does not say which project pages it shows: the dialog then asks you to assign them.
 
 ## Reference
 

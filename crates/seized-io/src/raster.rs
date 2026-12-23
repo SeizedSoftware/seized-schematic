@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use seized_geom::{Point, pt};
+use seized_geom::{Point, Rect, pt};
 use skrifa::MetadataProvider;
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
@@ -64,8 +64,10 @@ impl Format {
 /// How a page is rendered (PAGE-042).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Options {
-    /// Width in pixels; the height follows the page's aspect ratio.
+    /// Width in pixels; the height follows the aspect ratio of the page or its `area`.
     pub width: u32,
+    /// The part of the page drawn (page mm); none draws all of it.
+    pub area: Option<Rect>,
     pub format: Format,
     /// One of the format's compressions.
     pub compression: String,
@@ -108,6 +110,11 @@ impl<'r, R: Resources> Renderer<'r, R> {
 
     fn render(&mut self, page: &Page<'_>, o: &Options) -> Result<Pixmap, String> {
         let (w_mm, h_mm) = page.frame.size_mm;
+        let area = o.area.unwrap_or(Rect {
+            min: pt(0.0, 0.0),
+            max: pt(w_mm, h_mm),
+        });
+        let (w_mm, h_mm) = (area.max.x - area.min.x, area.max.y - area.min.y);
         let width = o.width.max(1);
         let height = ((f64::from(width) * h_mm / w_mm).round() as u32).max(1);
         let mut pixmap = Pixmap::new(width, height).ok_or("the image is too large")?;
@@ -118,7 +125,14 @@ impl<'r, R: Resources> Renderer<'r, R> {
             let mut s = RasterSurface {
                 pixmap: &mut pixmap,
                 // Page mm, y up, onto pixels, y down from the top.
-                base: Affine([k, 0.0, 0.0, -k, 0.0, f64::from(height)]),
+                base: Affine([
+                    k,
+                    0.0,
+                    0.0,
+                    -k,
+                    -k * area.min.x,
+                    f64::from(height) + k * area.min.y,
+                ]),
                 px_per_mm: k,
                 colors: o.colors,
                 builtin: &self.builtin,
@@ -539,6 +553,7 @@ mod tests {
 
     fn options(format: Format) -> Options {
         Options {
+            area: None,
             width: 1000,
             format,
             compression: "default".into(),
