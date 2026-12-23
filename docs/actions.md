@@ -5925,7 +5925,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.delete`
 
-Delete: Delete the selected 3D items with all mounted on them, and auxiliary lines
+Delete: Delete the selected 3D items with all mounted on them, auxiliary lines and mounting aids
 
 Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
 

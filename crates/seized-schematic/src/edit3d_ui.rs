@@ -124,43 +124,45 @@ impl AppState {
         Ok(out)
     }
 
-    /// Move (P3D-022): items `ids` and auxiliary lines `lines` picked up at `base` and put
+    /// Move (P3D-022): items `ids` and aids `aids` picked up at `base` and put
     /// down at `target`.
     pub fn move_3d(
         &mut self,
         ids: &[ObjectId],
-        lines: &[ObjectId],
+        aids: &[ObjectId],
         base: Vec3,
         target: ar::Target,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut c = ar::move_items(doc, ids, base, target)?;
-        c.extend(e3::move_lines(doc, lines, target.from(doc, base)?));
+        let by = e3::shift(target.from(doc, base)?);
+        c.extend(e3::carry_aids(doc, aids, &by)?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Move", c)
     }
 
-    /// Duplicate (P3D-022): `total` of items `ids` and lines `lines` in all, the first copy as a move from
+    /// Duplicate (P3D-022): `total` of items `ids` and aids `aids` in all, the first copy as a move from
     /// `base` to `target` puts it, each next one as much farther.
     pub fn duplicate_3d(
         &mut self,
         ids: &[ObjectId],
-        lines: &[ObjectId],
+        aids: &[ObjectId],
         base: Vec3,
         target: ar::Target,
         total: u32,
     ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut c = ar::copy_items(doc, ids, base, target, total)?;
-        c.extend(e3::copy_lines(doc, lines, target.from(doc, base)?, total));
+        c.extend(e3::copy_aids(doc, aids, target.from(doc, base)?, total)?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Duplicate", c)
     }
 
-    /// Rotate around axis (P3D-025): items `ids` about the axis from `a` to `b`.
+    /// Rotate around axis (P3D-025): items `ids` and aids `aids` about the axis from `a` to `b`.
     pub fn rotate_3d(
         &mut self,
         ids: &[ObjectId],
+        aids: &[ObjectId],
         a: Vec3,
         b: Vec3,
         degrees: f64,
@@ -170,6 +172,11 @@ impl AppState {
         for id in ar::roots(doc, ids) {
             c.extend(e3::rotate(doc, id, a, b, degrees)?);
         }
+        c.extend(e3::carry_aids(
+            doc,
+            aids,
+            &e3::axis_rotation(a, b, degrees)?,
+        )?);
         self.refuse_collisions(&c)?;
         self.commit_3d("Rotate around axis", c)
     }

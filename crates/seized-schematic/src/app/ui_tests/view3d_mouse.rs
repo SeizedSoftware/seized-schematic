@@ -1047,7 +1047,7 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     // A line is selected with a click, moved, duplicated and deleted like an item.
     h.state_mut().state.view3d.show_aids = false;
     click_on(&mut h, panel, (200.0, 700.0));
-    assert_eq!(h.state().state.selected_lines_3d().len(), 1);
+    assert_eq!(h.state().state.selected_aids_3d().len(), 1);
     command(&mut h, "Edit", "Move");
     click_on(&mut h, panel, (200.0, 700.0));
     click_on(&mut h, panel, (300.0, 700.0));
@@ -1109,4 +1109,64 @@ fn the_sides_of_a_mounting_surface_are_dragged_picked_and_typed() {
     click_on(&mut h, panel, (200.0, 30.0));
     assert_eq!(field(&h), (-100.0, 30.0, width, height - 30.0));
     assert_eq!(size(&h), (width - 100.0, height - 50.0));
+}
+
+#[test]
+fn mounting_aids_are_selected_moved_turned_and_deleted_while_they_show() {
+    // P3D-033: aids are edited as graphical elements, points, lines and grids duplicated.
+    use seized_core::logic3d::{self as lg, Kind};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let aids = |h: &Checked, kind: Kind| -> Vec<(ObjectId, Vec3, Vec3)> {
+        let of_class = doc(h).of_class(lg::CLASS);
+        of_class
+            .filter(|o| lg::kind(o) == Some(kind))
+            .map(|o| (o.id, lg::world(doc(h), o)))
+            .map(|(id, w)| (id, w.translation, w.apply_direction(v3(1.0, 0.0, 0.0))))
+            .collect()
+    };
+    command(&mut h, "Mounting aids", "Mounting point");
+    click_on(&mut h, panel, (200.0, 200.0));
+    h.state_mut().state.cancel_tool3d();
+    let [(id, start, x)] = aids(&h, Kind::MountingPoint)[..] else {
+        panic!()
+    };
+    // Hidden, it is not in the way of the panel behind it.
+    click_on(&mut h, panel, (200.0, 200.0));
+    assert!(!h.state().state.selection3d.contains(&id));
+    h.state_mut().state.view3d.show_aids = true;
+    click_on(&mut h, panel, (200.0, 200.0));
+    assert_eq!(h.state().state.selection3d, [id]);
+
+    let v = |h: &Checked, at| h.state().state.view3d.on_screen(on(h, panel, at));
+    let (a, b) = (v(&h, (200.0, 200.0)), v(&h, (300.0, 400.0)));
+    drag(&mut h, a, b, egui::Modifiers::NONE);
+    let (_, moved, _) = aids(&h, Kind::MountingPoint)[0];
+    let expected = on(&h, panel, (300.0, 400.0)) - on(&h, panel, (200.0, 200.0));
+    assert!((moved - start - expected).length() < 6.0, "{moved:?}");
+    h.state_mut().state.rotate_quarter_3d().unwrap();
+    let (_, spot, turned) = aids(&h, Kind::MountingPoint)[0];
+    assert!((spot - moved).length() < 1e-6 && turned.dot(x).abs() < 1e-6);
+
+    h.state_mut().state.edit3d_ui.total = 3;
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (300.0, 400.0));
+    click_on(&mut h, panel, (350.0, 400.0));
+    assert_eq!(aids(&h, Kind::MountingPoint).len(), 3);
+    point(&mut h, start);
+    h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    let left = aids(&h, Kind::MountingPoint);
+    assert!(left.len() == 2 && left.iter().all(|p| p.0 != id));
+
+    // A base point is one of its kind.
+    command(&mut h, "Mounting aids", "Base point");
+    h.state_mut().state.logic_ui.base_point_name = "B".into();
+    click_on(&mut h, panel, (450.0, 600.0));
+    h.state_mut().state.cancel_tool3d();
+    click_on(&mut h, panel, (450.0, 600.0));
+    command(&mut h, "Edit", "Duplicate");
+    click_on(&mut h, panel, (450.0, 600.0));
+    click_on(&mut h, panel, (450.0, 500.0));
+    assert_eq!(aids(&h, Kind::BasePoint).len(), 1);
 }
