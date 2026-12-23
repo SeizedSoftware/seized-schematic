@@ -35,7 +35,7 @@ pub struct PartsTab {
     pub selected: usize,
     pub category: Category,
     /// The part chooser, open (FUN-049).
-    pub chooser: Option<PartsEditor>,
+    pub chooser: Option<Box<PartsEditor>>,
     /// What the first part gives the function, with how each conflict is resolved
     /// (FUN-043, FUN-050).
     pub transfers: Vec<(Transfer, Resolution)>,
@@ -433,12 +433,10 @@ fn rows_ui(
         let modify = state.settings.bool("user.parts.modify_during_selection");
         match state.parts_database() {
             Ok(_) => {
-                tab.chooser = Some(PartsEditor {
+                tab.chooser = Some(Box::new(PartsEditor {
                     read_only: !modify,
-                    choosing: true,
-                    prop_tree: true,
-                    ..Default::default()
-                })
+                    ..PartsEditor::chooser()
+                }))
             }
             Err(e) => tab.error = Some(e),
         }
@@ -626,41 +624,27 @@ fn chooser(
     function: ObjectId,
     tab: &mut PartsTab,
 ) {
-    let Some(mut ed) = tab.chooser.take() else {
+    let Some(ed) = &tab.chooser else {
         return;
     };
-    let mut keep = true;
-    let mut chosen = None;
-    let title = format!("{} - {}", i.tr("Part selection"), state.parts_title(&ed));
-    egui::Window::new(title)
-        .id(egui::Id::unique("part_selection"))
-        .default_size([520.0, 520.0])
-        .show(ctx, |ui| {
-            crate::parts_editor::toolbar(state, ui, i, &mut ed);
-            ui.separator();
-            crate::parts_editor::navigation(state, ui, i, &mut ed);
-            ui.separator();
-            match crate::parts_editor::chooser_ok_cancel(ui, i, &mut ed) {
-                Some(true) => {
-                    chosen = Some(state.parts_chosen(&ed));
-                    keep = false;
-                }
-                Some(false) => keep = false,
-                None => {}
-            }
-        });
+    let title = format!("{} - {}", i.tr("Part selection"), state.parts_title(ed));
+    let chosen = crate::parts_editor::chooser_window(
+        state,
+        ctx,
+        i,
+        &title,
+        "part_selection",
+        &mut tab.chooser,
+    );
     if let Some(ids) = chosen {
         state.choose_parts(function, tab, &ids);
     }
     // UI-040: the graphical preview shows the parts selected in the chooser.
-    state.part_preview = if keep {
-        state.parts_edited(&ed)
-    } else {
-        Vec::new()
-    };
-    if keep {
-        tab.chooser = Some(ed);
-    }
+    state.part_preview = tab
+        .chooser
+        .as_deref()
+        .map(|ed| state.parts_edited(ed))
+        .unwrap_or_default();
 }
 
 #[cfg(test)]

@@ -188,12 +188,7 @@ impl AppState {
         self.parts_database()?;
         Ok(NewDevice {
             structure,
-            chooser: PartsEditor {
-                read_only: true,
-                choosing: true,
-                prop_tree: true,
-                ..Default::default()
-            },
+            chooser: PartsEditor::chooser(),
             error: None,
         })
     }
