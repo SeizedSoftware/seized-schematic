@@ -54,6 +54,8 @@ pub enum FileKind {
     ManagementDatabase,
     /// A parts exchange file: archive, XML or CSV (PART-036, ADR-0072).
     PartsExchange,
+    /// Files of an ECLASS dictionary release, XML or CSV (PART-039).
+    EclassDictionary,
     /// A text log (MD-044: the messages of a form check).
     Log,
     /// The configuration of Generate PLC schematic (TOML, PLC-053).
@@ -131,6 +133,7 @@ impl FileKind {
             FileKind::Symbol => ("Seized Schematic symbol", &["toml"]),
             FileKind::Scheme => ("Scheme", &["toml"]),
             FileKind::PartsExchange => ("Parts exchange", &["spa", "xml", "csv"]),
+            FileKind::EclassDictionary => ("ECLASS dictionary", &["xml", "csv"]),
             FileKind::Log => ("Log", &["txt", "log"]),
             FileKind::PlcGeneration => ("PLC generation configuration", &["toml"]),
             FileKind::DeviceList => ("Device list", &["xml", "csv", "txt"]),

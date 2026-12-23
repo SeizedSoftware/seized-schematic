@@ -107,7 +107,7 @@ impl AppState {
             // The database lies beside the folders.
             copy_folder(from, to, false).map_err(|e| at(template, e))?;
         }
-        ProjectDb::open_outdated(&db)
+        ProjectDb::open_as_is(&db)
             .and_then(|d| d.copy_to(&copied_db))
             .map_err(|e| at(template, e))?;
         migrate(&copied_db)?;

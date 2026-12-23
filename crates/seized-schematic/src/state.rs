@@ -615,6 +615,10 @@ pub struct AppState {
     pub rights: seized_core::rights::Effective,
     /// The rights database read at start (PART-041).
     pub rights_db: Option<seized_core::rights::Database>,
+    /// The name the user is signed in with (PART-040), empty while nobody is.
+    pub signed_in: String,
+    /// The window being drawn may change nothing (PART-043, [`AppState::in_window`]).
+    pub window_locked: bool,
     pub rights_dialog: Option<crate::rights_ui::RightsDialog>,
     /// The net definition point dialog (CON-047).
     pub net_point: Option<crate::net_ui::NetPointDialog>,
@@ -701,6 +705,8 @@ pub struct AppState {
     /// The nailboard wizard and the open nailboard (ADR-0158).
     pub harness_new_nailboard: Option<crate::harness_nailboard_ui::NewNailboard>,
     pub harness_nailboard: Option<ObjectId>,
+    /// The display configurations being edited (HDOC-011).
+    pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The report wizard and the open report (ADR-0159).
     pub harness_new_report: Option<crate::harness_report_ui::NewReport>,
     pub harness_report: Option<crate::harness_report_ui::ReportWindow>,
@@ -865,8 +871,8 @@ pub struct AppState {
     pub point_column_schemes: SchemeSet,
     /// The central parts database, once opened (PART-002, ADR-0064).
     pub parts: Option<seized_store::parts_store::PartsDb>,
-    /// The open parts database is of an older format, opened for viewing (NEWS-001).
-    pub parts_outdated: bool,
+    /// The open parts database's format; only the current one is edited (NEWS-001).
+    pub parts_format: seized_store::parts_store::Format,
     /// The parts editor waits for the answer to the upgrade question (NEWS-001).
     pub parts_upgrade_prompt: bool,
     /// The check after an abnormal end of the parts editor (NEWS-002).
@@ -884,6 +890,7 @@ pub struct AppState {
     pub logic_ui: crate::logic3d_ui::LogicUi,
     /// The 3D mounting layout navigator's inputs (P3D-006).
     pub place_ui: crate::devices3d_ui::PlaceUi,
+    pub mounting_nav: crate::mounting_nav::MountingNav,
     /// The mouse commands of the 3D view (ADR-0236).
     pub tools3d: crate::tools3d_ui::Tools3d,
     /// The report of the last Generate routing path network, open (RTE-019).
@@ -913,6 +920,8 @@ pub struct AppState {
     pub drawn3d: std::collections::HashMap<String, std::sync::Arc<seized_geom::drawn::Drawn>>,
     /// The SQL Server password of this session (ADR-0105: never stored).
     pub sql_password: String,
+    /// The SQL Server connection string of this session, which may hold a password too.
+    pub sql_connection_string: String,
     /// The same of the project management database's server (PRJ-016).
     pub management_password: String,
     /// The projects read from that server last.
@@ -1290,8 +1299,10 @@ impl AppState {
             stored_assignments: None,
             rights: Default::default(),
             rights_db: None,
+            signed_in: String::new(),
+            window_locked: false,
             rights_dialog: None,
-            parts_outdated: false,
+            parts_format: Default::default(),
             parts_upgrade_prompt: false,
             parts_check: None,
             view3d: Default::default(),
@@ -1300,6 +1311,7 @@ impl AppState {
             selection3d: Vec::new(),
             logic_ui: Default::default(),
             place_ui: Default::default(),
+            mounting_nav: Default::default(),
             tools3d: Default::default(),
             network_report: None,
             wiring_ui: Default::default(),
@@ -1362,6 +1374,7 @@ impl AppState {
             harness_hub_window: None,
             harness_new_nailboard: None,
             harness_nailboard: None,
+            harness_display: None,
             harness_new_report: None,
             harness_report: None,
             harness_translation: None,
@@ -1452,6 +1465,7 @@ impl AppState {
             point_column_schemes: crate::connection_points3d_ui::COLUMN_TABLE.default_schemes(),
             parts: None,
             sql_password: String::new(),
+            sql_connection_string: String::new(),
             management_password: String::new(),
             management_shown: std::cell::RefCell::default(),
             property_editors: Vec::new(),
@@ -2123,7 +2137,10 @@ impl AppState {
     /// change to what completes DTs (device structures, inheritance) re-derives every DT
     /// (ADR-0023, ADR-0024).
     pub fn set_setting(&mut self, path: &str, value: Value) -> Result<(), String> {
-        if let Some(why) = self.setting_locked(path) {
+        if let Some(why) = self
+            .setting_locked(path)
+            .or_else(|| self.rights_location_locked(path))
+        {
             return Err(why);
         }
         let before = self.project.is_some().then(|| self.completion());
@@ -2212,6 +2229,7 @@ impl AppState {
         backup: Option<&Path>,
     ) -> Result<String, String> {
         let allow_project = self.can_edit();
+        let location = self.rights_location();
         let layout = |s: &Settings| {
             (
                 s.text("user.workspace.last"),
@@ -2222,6 +2240,7 @@ impl AppState {
         let (n, rejected) =
             settings_store::import_into(&mut self.settings, path, allow_project, only, backup)
                 .map_err(|e| e.to_string())?;
+        self.keep_rights_location(location)?;
         // Else the panels as they stand now would replace the imported arrangement on exit.
         if layout(&self.settings) != before {
             self.load_last_layout();
@@ -2277,7 +2296,9 @@ impl AppState {
 
     /// Resets a setting or group to defaults and saves (UI-043).
     pub fn reset_settings(&mut self, prefix: &str) -> Result<(), String> {
+        let location = self.rights_location();
         self.settings.reset(prefix);
+        self.keep_rights_location(location)?;
         // HPRJ-030: resetting the user's settings deletes their bookmarks.
         if crate::harness_bookmarks_ui::BOOKMARKS_PATH.starts_with(prefix) {
             self.harness_bookmarks = None;
@@ -2309,6 +2330,7 @@ impl AppState {
     pub fn can_edit(&self) -> bool {
         // ADR-0117: editing needs the right to edit project data.
         self.rights.allows(seized_core::rights::EDIT_PROJECT)
+            && !self.window_locked
             && self.project.as_ref().is_some_and(|p| {
                 !p.is_read_only() && !seized_core::revision::is_protected(&p.session.doc)
             })

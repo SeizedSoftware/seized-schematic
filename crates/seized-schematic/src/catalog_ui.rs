@@ -40,7 +40,7 @@ impl AppState {
             client.catalog_package(id, &f)?;
             files.push(f);
         }
-        self.import_parts(&files, behaviour, scheme, "", false)
+        self.import_parts(&files, None, behaviour, scheme, "", false)
     }
 
     /// Where downloaded catalog macros are kept: they are placed from there.

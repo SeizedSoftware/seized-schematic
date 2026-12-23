@@ -64,32 +64,23 @@ pub fn editor(
                         out = Some(all);
                     }
                 } else {
-                    // Typed text is kept until the field is left: the value itself changes
-                    // only then.
-                    let mem = egui::Id::unique(("free_value", salt, k));
-                    let typed: Option<String> = ui.data(|d| d.get_temp(mem));
-                    let mut v = typed.unwrap_or_else(|| p.value.clone());
-                    let mut set = None;
+                    let mut v = p.value.clone();
+                    let mut set = false;
                     ui.horizontal(|ui| {
-                        let r = ui
-                            .add(text_field(&mut v, 180.0))
-                            .accessible_name(p.name.as_str());
-                        if r.changed() {
-                            ui.data_mut(|d| d.insert_temp(mem, v.clone()));
-                        }
-                        if r.lost_focus() {
-                            ui.data_mut(|d| d.remove::<String>(mem));
-                            set = (v != p.value).then(|| v.clone());
-                        }
+                        set = crate::widgets::kept(ui, (salt, k), &mut v, |ui, t| {
+                            ui.add(text_field(t, 180.0))
+                                .accessible_name(p.name.as_str())
+                        });
                         if let Some(x) = match p.kind {
                             FreeType::Color => color_choice(ui, i, &p.value),
                             FreeType::Date => calendar(ui, i, &p.value),
                             _ => None,
                         } {
-                            set = Some(x);
+                            v = x;
+                            set = true;
                         }
                     });
-                    if let Some(v) = set {
+                    if set {
                         let mut all = free.to_vec();
                         all[k].value = v;
                         out = Some(all);

@@ -83,14 +83,7 @@ pub fn stored_bounds(doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
 
 /// The mounting clearances of item `o`'s part (P3D-038): left, right, above, below, front.
 pub fn clearances(doc: &Document, o: &Object) -> Option<[f64; 5]> {
-    let r = crate::part_reference::references(doc, o.id)
-        .into_iter()
-        .next()?;
-    let p = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )?;
+    let p = p3::part_of(doc, o)?;
     let c = CLEARANCE_KEYS.map(|k| dec(p, k));
     c.iter().any(|x| *x > 0.0).then_some(c)
 }
@@ -554,6 +547,7 @@ mod tests {
                 function: fid,
                 size: (45.0, 90.0, 70.0),
                 body: None,
+                pattern: None,
             }],
             (0.0, DistanceReference::Edges),
             &mut store(),

@@ -14,6 +14,7 @@ use seized_geom::{Point, Shape, Transform};
 
 use crate::command::Change;
 use crate::harness_board as hb;
+use crate::harness_display as hdi;
 use crate::harness_doc as hd;
 use crate::harness_nailboard as nb;
 use crate::object::{Document, Object, ObjectId};
@@ -204,7 +205,13 @@ pub fn place_part_symbol(
     at: Point,
     cp: Option<ObjectId>,
 ) -> Result<Vec<Change>, String> {
-    let shapes = crate::harness_window2d::symbol_shapes(doc, part, Point::new(0.0, 0.0), 0.0);
+    let shapes = crate::harness_window2d::symbol_shapes(
+        doc,
+        part,
+        crate::harness_window2d::Use::Nailboard,
+        Point::new(0.0, 0.0),
+        0.0,
+    );
     let lo = shapes
         .iter()
         .map(Shape::bounds)
@@ -368,12 +375,13 @@ pub fn fan_shapes(f: &Object, at: Point) -> Vec<Shape> {
 /// `positions`: their old lines go, new ones come, each tagged with its fan point.
 pub fn draw_fans(
     doc: &Document,
-    board: ObjectId,
+    board: &Object,
     page: ObjectId,
     positions: &BTreeMap<ObjectId, Point>,
 ) -> Vec<Change> {
+    let set = hdi::active(doc, board);
     let mut out = Vec::new();
-    for f in fans(doc, board) {
+    for f in fans(doc, board.id) {
         let key = f.id.0.to_string();
         out.extend(
             crate::graphics::elements(doc, page)
@@ -386,10 +394,7 @@ pub fn draw_fans(
         };
         for s in fan_shapes(f, *at) {
             let (_, c) = crate::graphics::new_element(page, s);
-            if let Change::Insert(mut o) = c {
-                o.props.insert_raw(nb::OF_KEY, 0, Value::Text(key.clone()));
-                out.push(Change::Insert(o));
-            }
+            out.push(hdi::tagged(c, f.id, "fan", &set, []));
         }
     }
     out

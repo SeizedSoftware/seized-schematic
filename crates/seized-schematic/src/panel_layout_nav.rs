@@ -15,7 +15,7 @@ use seized_geom::Point;
 
 use crate::filter_ui::NavList;
 use crate::i18n::I18n;
-use crate::nav_commands::{Common, ListMode};
+use crate::nav_commands::{Click, Common, ListMode};
 use crate::panel_layout_ui::{Ask, Extension, Pending, ToPlace};
 use crate::state::AppState;
 
@@ -54,6 +54,9 @@ pub struct PanelLayoutNav {
     pub new_device: Option<NewDevice>,
     /// GED-086: the Extension and distance dialog of the next placement.
     pub extension: Option<Extension>,
+    /// GED-074: the parts waiting for the answer whether a mounting panel without a macro
+    /// takes its part's dimensions, along a rail or not.
+    pub panel_dimensions: Option<(Vec<Pending>, bool)>,
     /// GED-073: the placements whose deletion waits for the warning's answer.
     pub confirm_delete: Option<Vec<ObjectId>>,
     /// GED-084: the placements whose main elements wait for the warning's answer.
@@ -212,7 +215,7 @@ impl AppState {
     }
 
     /// New device (GED-077): part `d` placed with the next click, its definition by its
-    /// classification; its properties open afterwards through the navigator.
+    /// classification; its properties then open.
     pub fn place_new_device(&mut self, d: &NewDevice) -> Result<(), String> {
         if !self.on_panel_layout() {
             return Err("Open a panel layout page with a mounting panel first".into());
@@ -435,7 +438,13 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, ids: &[ObjectId], ask: &m
     item(ui, true, "Settings…", Do::Settings);
     if !functions.is_empty() {
         ui.separator();
-        if let Some(c) = crate::nav_commands::menu(ui, i, &functions, true, None) {
+        if let Some(c) = crate::nav_commands::menu(
+            ui,
+            i,
+            &functions,
+            crate::nav_commands::Rows::Functions,
+            None,
+        ) {
             *ask = Some(Do::Common(c));
         }
     }
@@ -505,6 +514,7 @@ const SETTINGS_PAGE: &str = "User/Graphical editing/2D panel layout";
 /// without the navigator.
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     extension_window(state, ctx);
+    panel_dimensions_window(state, ctx);
     let i = state.i18n.clone();
     if state.panel_layout_nav.settings {
         let mut open = true;
@@ -542,7 +552,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
 }
 
 /// Yes and No; the answer once one is clicked.
-fn yes_no(ui: &mut egui::Ui, i: &I18n) -> Option<bool> {
+pub(crate) fn yes_no(ui: &mut egui::Ui, i: &I18n) -> Option<bool> {
     ui.horizontal(|ui| {
         let yes = ui.button(i.tr("Yes")).clicked();
         let no = ui.button(i.tr("No")).clicked();
@@ -590,6 +600,30 @@ fn extension_window(state: &mut AppState, ctx: &egui::Context) {
     state.panel_layout_nav.extension = Some(e);
     if ok && let Err(m) = state.confirm_extension() {
         state.status = m;
+    }
+}
+
+/// The offer to size a mounting panel without a macro by its part (GED-074).
+fn panel_dimensions_window(state: &mut AppState, ctx: &egui::Context) {
+    if state.panel_layout_nav.panel_dimensions.is_none() {
+        return;
+    }
+    let i = state.i18n.clone();
+    let mut answer = None;
+    egui::Window::new(i.tr("Mounting panel"))
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(i.tr(
+                "The mounting panel has no macro for the panel layout. Use the dimensions of the part?",
+            ));
+            answer = yes_no(ui, &i);
+        });
+    if let Some(yes) = answer {
+        let waiting = state.panel_layout_nav.panel_dimensions.take();
+        if let Some((queue, rail)) = waiting.filter(|_| yes) {
+            state.hang_parts(queue, rail);
+        }
     }
 }
 
@@ -671,31 +705,6 @@ fn questions(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
         });
     }
 }
-
-/// Selects row `id` as `keys` ask: alone, added or taken away with Ctrl, up to it with Shift
-/// in the order `order` of the rows.
-fn select(nav: &mut PanelLayoutNav, id: ObjectId, keys: egui::Modifiers, order: &[ObjectId]) {
-    let at = |x: ObjectId| order.iter().position(|o| *o == x);
-    let from = nav.anchor.filter(|_| keys.shift).and_then(at);
-    if let (Some(a), Some(b)) = (from, at(id)) {
-        nav.selected = order[a.min(b)..=a.max(b)].to_vec();
-        return;
-    }
-    nav.anchor = Some(id);
-    if keys.command {
-        match nav.selected.iter().position(|x| *x == id) {
-            Some(k) => {
-                nav.selected.remove(k);
-            }
-            None => nav.selected.push(id),
-        }
-    } else {
-        nav.selected = vec![id];
-    }
-}
-
-/// A click on a row, with the keys held.
-type Click = Option<(ObjectId, egui::Modifiers)>;
 
 /// One row, part or placement: selecting, going to it, its menu.
 fn row(
@@ -869,7 +878,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         panel_tree::ids(&tree)
     };
     if let Some((id, keys)) = click {
-        select(&mut state.panel_layout_nav, id, keys, &order);
+        let nav = &mut state.panel_layout_nav;
+        crate::nav_commands::select(&mut nav.selected, &mut nav.anchor, id, keys, &order);
     }
     if let Some(a) = ask {
         run(state, a, order);

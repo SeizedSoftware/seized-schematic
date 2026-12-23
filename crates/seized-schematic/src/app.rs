@@ -780,7 +780,7 @@ impl SeizedSchematicApp {
             Dialog::BackupMasterData(_) => "Back up master data",
             Dialog::RestoreMasterData(_) => "Restore master data",
             Dialog::SymbolSelect(_) => "Symbol selection",
-            Dialog::Component(_) => "Properties (components)",
+            Dialog::Component(d) => d.subject.title(),
             Dialog::SyncTexts(_) => "Synchronize function texts",
             Dialog::PropertyArrangements(_) => "Property arrangements",
             Dialog::Text(d) => match d.target {
@@ -2841,6 +2841,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
+        crate::harness_display_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);
@@ -2938,6 +2939,7 @@ mod ui_tests {
     mod manual;
     mod panel_layout;
     mod pilot_cabinet;
+    mod placement_properties;
     mod plc;
     mod projects;
     mod property_model;

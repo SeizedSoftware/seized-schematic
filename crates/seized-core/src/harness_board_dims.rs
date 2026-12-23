@@ -10,13 +10,14 @@
 //! A spider diagram shows the wires on a special component, one leg each, with the pin
 //! name and the wire name as the leg's text unless the user typed another.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use seized_geom::{Dim, DimKind, Point, Shape};
 
 use crate::command::Change;
-use crate::harness_board_segments::Adjust;
+use crate::harness_display::{self as hdi, DisplaySet};
 use crate::harness_doc as hd;
+use crate::harness_drawing::shown_length;
 use crate::harness_nailboard::{self as nb, Layout};
 use crate::harness_paths::{self as hpa, End};
 use crate::object::{Document, Object, ObjectId};
@@ -39,62 +40,21 @@ pub const SPIDER_LEG_KEY: &str = "harness_spider.leg_length";
 pub const SPIDER_TEXTS_KEY: &str = "harness_spider.texts";
 pub const LEG_LENGTH: f64 = 30.0;
 
-/// The node of control point `cp` in `l`.
-fn node(l: &Layout, cp: ObjectId) -> Option<usize> {
-    l.points.iter().find(|(_, c)| *c == cp).map(|(n, _)| *n)
-}
-
-/// The shortest true length between nodes `a` and `b` through `l`'s segments; none when
-/// they lie in different parts.
-pub fn shortest(l: &Layout, a: usize, b: usize) -> Option<f64> {
-    let mut dist: BTreeMap<usize, f64> = BTreeMap::from([(a, 0.0)]);
-    let mut done: BTreeSet<usize> = BTreeSet::new();
-    loop {
-        let (&n, &d) = dist
-            .iter()
-            .filter(|(n, _)| !done.contains(*n))
-            .min_by(|x, y| x.1.total_cmp(y.1))?;
-        if n == b {
-            return Some(d);
-        }
-        done.insert(n);
-        for s in &l.segments {
-            let next = if s.a == n {
-                s.b
-            } else if s.b == n {
-                s.a
-            } else {
-                continue;
-            };
-            let nd = d + s.length;
-            if dist.get(&next).is_none_or(|x| nd < *x) {
-                dist.insert(next, nd);
-            }
-        }
-    }
-}
-
-fn pt(p: [f64; 2]) -> Point {
-    Point::new(p[0], p[1])
-}
-
-fn mm(v: f64) -> String {
-    format!("{}", (v * 10.0).round() / 10.0)
-}
-
 /// The dimension's geometry and value between control points `a` and `b` in `l`.
 fn measured(l: &Layout, a: ObjectId, b: ObjectId, offset: f64) -> Result<(Dim, f64), String> {
-    let (Some(na), Some(nb_)) = (node(l, a), node(l, b)) else {
+    let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
         return Err("The control points are not on this board".into());
     };
-    let len = shortest(l, na, nb_).ok_or("The control points lie in different parts")?;
-    let (pa, pb) = (l.nodes[na], l.nodes[nb_]);
+    let (len, _) = l
+        .way(na, nb_)
+        .ok_or("The control points lie in different parts")?;
+    let (pa, pb) = (l.point(na), l.point(nb_));
     Ok((
         Dim {
             kind: DimKind::Aligned,
             chain: Default::default(),
-            points: vec![pt(pa), pt(pb)],
-            angle: (pb[1] - pa[1]).atan2(pb[0] - pa[0]).to_degrees(),
+            points: vec![pa, pb],
+            angle: (pb.y - pa.y).atan2(pb.x - pa.x).to_degrees(),
             offset,
             radius: 0.0,
             value_at: None,
@@ -119,9 +79,10 @@ pub fn dimension(
         return Err("Pick two different control points".into());
     }
     let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
-    let l = nb::flatten(doc, &nb::sources(board), &Adjust::of(board));
+    let l = nb::layout(doc, board);
+    let set = hdi::active(doc, board);
     if inner {
-        let (Some(na), Some(nb_)) = (node(&l, a), node(&l, b)) else {
+        let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
             return Err("The control points are not on this board".into());
         };
         if !l
@@ -138,13 +99,20 @@ pub fn dimension(
     let Change::Insert(mut o) = c else {
         unreachable!()
     };
+    // HDOC-012: the set's look is that of inner, outer and plain dimensions.
+    for (k, v) in hdi::style(&set, "dimension", &o.class) {
+        o.props.insert_raw(k, 0, v);
+    }
     for (k, v) in [
         (DIM_A_KEY, Value::Text(a.to_string())),
         (DIM_B_KEY, Value::Text(b.to_string())),
         (DIM_INNER_KEY, Value::Bool(inner)),
         (DIM_OFFSET_KEY, Value::Dec(offset)),
         (crate::dimension::AUTOMATIC_KEY, Value::Bool(false)),
-        (crate::dimension::MANUAL_KEY, Value::Text(mm(len))),
+        (
+            crate::dimension::MANUAL_KEY,
+            Value::Text(shown_length(&set, len)),
+        ),
         (crate::dimension::IN_LINE_KEY, Value::Bool(inner)),
     ] {
         o.props.insert_raw(k, 0, v);
@@ -155,7 +123,12 @@ pub fn dimension(
 /// The changes refreshing the board dimensions of `page` from layout `l` (HDOC-050): their
 /// points where the control points are now, their values measured again. One whose points
 /// left the board stays as it was.
-pub fn refresh_dimensions(doc: &Document, page: ObjectId, l: &Layout) -> Vec<Change> {
+pub fn refresh_dimensions(
+    doc: &Document,
+    page: ObjectId,
+    l: &Layout,
+    set: &DisplaySet,
+) -> Vec<Change> {
     let mut out = Vec::new();
     for e in crate::graphics::elements(doc, page) {
         let (Some(a), Some(b)) = (
@@ -172,7 +145,7 @@ pub fn refresh_dimensions(doc: &Document, page: ObjectId, l: &Layout) -> Vec<Cha
         out.push(Change::set(
             e.id,
             crate::dimension::MANUAL_KEY,
-            Value::Text(mm(len)),
+            Value::Text(shown_length(set, len)),
         ));
     }
     out
@@ -282,34 +255,23 @@ pub fn legs(doc: &Document, s: &Object) -> Vec<(ObjectId, Point, String)> {
 
 /// The changes drawing the spider diagrams of `board` on `page` afresh: their old lines and
 /// texts go, each leg a line from the centre with its text at the end.
-pub fn draw_spiders(
-    doc: &Document,
-    board: ObjectId,
-    page: ObjectId,
-    remove_old: bool,
-) -> Vec<Change> {
+pub fn draw_spiders(doc: &Document, board: &Object, page: ObjectId) -> Vec<Change> {
+    let set = hdi::active(doc, board);
     let mut out = Vec::new();
-    for s in doc.children(board).filter(|o| o.class == SPIDER_CLASS) {
+    for s in spiders(doc, board.id) {
         let key = s.id.0.to_string();
-        if remove_old {
-            out.extend(
-                crate::graphics::elements(doc, page)
-                    .into_iter()
-                    .filter(|e| e.text(nb::OF_KEY) == key)
-                    .map(|e| Change::Remove(e.id)),
-            );
-        }
+        out.extend(
+            crate::graphics::elements(doc, page)
+                .into_iter()
+                .filter(|e| e.text(nb::OF_KEY) == key)
+                .map(|e| Change::Remove(e.id)),
+        );
         let v = |k: &str| s.get(k).and_then(Value::as_dec).unwrap_or(0.0);
         let at = Point::new(v(SPIDER_AT_KEYS[0]), v(SPIDER_AT_KEYS[1]));
-        let mut tag = |c: Change| {
-            if let Change::Insert(mut o) = c {
-                o.props.insert_raw(nb::OF_KEY, 0, Value::Text(key.clone()));
-                out.push(Change::Insert(o));
-            }
-        };
+        let mut add = |c: Change| out.push(hdi::tagged(c, s.id, "spider", &set, []));
         for (_, end, text) in legs(doc, s) {
-            tag(crate::graphics::new_element(page, Shape::Line { a: at, b: end }).1);
-            tag(crate::text::new_text(
+            add(crate::graphics::new_element(page, Shape::Line { a: at, b: end }).1);
+            add(crate::text::new_text(
                 page,
                 end,
                 [(

@@ -103,12 +103,20 @@ pub struct Arrangements {
     pub symbol: SymbolRef,
 }
 
-/// The property arrangement component `o` shows: its own when made for its variant, else
-/// the named one it chooses (the project's, else the symbol's) or its variant's default,
-/// else the placeholders.
+/// The property arrangement `o` shows: its own when made for its variant, else the named
+/// one it chooses (the project's, else the symbol's) or its variant's default, else the
+/// placeholders. Placeholder objects (ADR-0103), part placements and mounting panels
+/// (ADR-0256) have no symbol but a fixed subject.
 pub fn arrangements(doc: &Document, o: &Object) -> Option<Arrangements> {
     use crate::arrangement::Arrangement;
     use crate::project_arrangements as pa;
+    if crate::placeholder::is(o) {
+        return Some(crate::placeholder::arrangements(doc, o));
+    }
+    if let Some(subject) = crate::panel_layout::arrangement_subject(o) {
+        let default = crate::panel_layout::default_arrangement(o);
+        return Some(resolve(doc, o, subject, default, Vec::new()));
+    }
     let r = SymbolRef::of(o)?;
     let s = symbol(doc, &r.library, r.number)?;
     let variant = variant_name(&s, &r)?;
@@ -197,14 +205,13 @@ pub fn choice_changes(
 /// The changes moving placed property `index` of component `o` by `d` (DEV-040): the moved
 /// text makes the arrangement the component's own.
 pub fn move_placed(doc: &Document, o: &Object, index: usize, d: Point) -> Vec<Change> {
-    // ADR-0103: a placeholder object's texts move as a component's do.
-    let shown = if crate::placeholder::is(o) {
-        Some(crate::placeholder::arrangements(doc, o))
-    } else {
-        arrangements(doc, o)
-    };
-    let Some(mut a) = shown.map(|a| a.shown) else {
+    let Some(mut a) = arrangements(doc, o).map(|a| a.shown) else {
         return Vec::new();
+    };
+    // ADR-0256: the texts of a turned part are arranged in its own directions.
+    let d = match crate::panel_layout::text_frame(o) {
+        Some((angle, _)) => seized_geom::Transform::rotate(-angle, Point::ORIGIN).apply(d),
+        None => d,
     };
     let Some(p) = a.properties.get_mut(index) else {
         return Vec::new();

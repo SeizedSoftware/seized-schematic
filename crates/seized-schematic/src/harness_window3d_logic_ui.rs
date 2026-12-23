@@ -223,8 +223,9 @@ pub fn properties(
             // HLIB-054: the named mounting points it attaches to, one per line.
             ui.label(i.tr("Mounting points"));
             let mut text = mounting.join("\n");
-            let r = ui.add(crate::widgets::multiline(&mut text).desired_rows(3));
-            if r.lost_focus() {
+            if crate::widgets::kept(ui, (id, "mounting"), &mut text, |ui, t| {
+                ui.add(crate::widgets::multiline(t).desired_rows(3))
+            }) {
                 *mounting = text
                     .lines()
                     .map(str::trim)

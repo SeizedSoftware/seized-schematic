@@ -135,6 +135,7 @@ pub fn import(path: &Path) -> Result<Database, String> {
             Ok(Database {
                 mode,
                 principals,
+                windows: false,
                 groups: l.groups,
             })
         }

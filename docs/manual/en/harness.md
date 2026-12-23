@@ -75,6 +75,19 @@ In the routing window choose what wires may use, for example bundles and cable d
 
 {cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends.
 
+<a id="harness-display"></a>
+<!-- help: #harness_display_configurations -->
+### Set how drawings look
+
+{cmd:harness.display_configurations} holds the display configurations of the project. One configuration says how every kind of object looks in nailboards and in cable drawings.
+
+1. Choose a configuration, or type a name and click **Add** or **Clone**.
+2. Choose **Nailboard** or **Cable drawing**, then the kind of object on the left. Its colours, sizes and other settings are on the right.
+3. **Decorations** adds a text, a value or a symbol beside each object of a kind. A formula can say when it is shown.
+4. **Item numbers** gives each type of part its own numbers, with text before and after them.
+
+A drawing changes when you choose the configuration in its nailboard window and click **Apply**. **Avoid display configuration** lets the selected objects keep their own look.
+
 <a id="harness-reports"></a>
 <!-- help: #harness_report_wizard; #harness_report; #harness_bom_ids; #harness_translation_editor -->
 ### Create reports

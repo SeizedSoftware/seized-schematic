@@ -338,6 +338,42 @@ pub fn text_field(text: &mut dyn egui::TextBuffer, width: f32) -> egui::TextEdit
         .min_size(egui::vec2(width, 0.0))
 }
 
+/// A text field that hands its text over when it is left: `field` shows it, and what is
+/// typed is kept under `key` meanwhile. A field on a plain copy of the stored text, made
+/// anew for each frame, loses every key pressed. True once `text` holds a new value.
+pub fn kept(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    text: &mut String,
+    field: impl FnOnce(&mut egui::Ui, &mut String) -> egui::Response,
+) -> bool {
+    let id = ui.make_persistent_id(("kept_text", key));
+    let mut typed: String = ui.data(|d| d.get_temp(id)).unwrap_or_else(|| text.clone());
+    let r = field(ui, &mut typed);
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(id, typed));
+        return false;
+    }
+    ui.data_mut(|d| d.remove::<String>(id));
+    if r.lost_focus() && typed != *text {
+        *text = typed;
+        return true;
+    }
+    false
+}
+
+/// [`kept`] with a plain one-line field named by `label`.
+pub fn kept_line(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    label: &egui::Response,
+    text: &mut String,
+) -> bool {
+    kept(ui, key, text, |ui, t| {
+        ui.text_edit_singleline(t).labelled_by(label.id)
+    })
+}
+
 /// A text field of several lines; every one in the application is made here. Enter
 /// confirms the dialog a field is in (`ok_cancel`), so the line break is Ctrl+Enter in all
 /// of them (GED-041): with the toolkit's default, Enter both broke the line and closed
@@ -796,6 +832,45 @@ mod tests {
     use egui_kittest::kittest::Queryable;
     use seized_core::scheme::DEFAULT_SCHEME;
     use std::collections::BTreeMap;
+
+    /// What is typed into a field on a stored text lasts until the field is left, and is
+    /// handed over once. The field below it, on a plain copy, shows why.
+    #[test]
+    fn a_kept_field_holds_what_is_typed_until_it_is_left() {
+        let mut h = Harness::new_ui_state(
+            |ui, (stored, plain, times): &mut (String, String, usize)| {
+                let l = ui.label("Kept");
+                if kept_line(ui, "name", &l, stored) {
+                    *times += 1;
+                }
+                let l = ui.label("Copy");
+                let mut copy = plain.clone();
+                let r = ui.text_edit_singleline(&mut copy).labelled_by(l.id);
+                if r.lost_focus() && copy != *plain {
+                    *plain = copy;
+                }
+            },
+            ("Board".to_string(), "Board".to_string(), 0),
+        );
+        for n in 0..2 {
+            h.get_all_by_role(egui::accesskit::Role::TextInput)
+                .nth(n)
+                .unwrap()
+                .click();
+            h.run();
+            h.key_press(egui::Key::End);
+            for c in [" ", "1", "2"] {
+                h.event(egui::Event::Text(c.into()));
+                h.run();
+            }
+            h.key_press(egui::Key::Enter);
+            h.run();
+            h.run();
+        }
+        let (stored, plain, times) = h.state();
+        assert_eq!((stored.as_str(), *times), ("Board 12", 1));
+        assert_eq!(plain, "Board", "a plain copy loses each key");
+    }
 
     /// Every text field of several lines is made by `multiline`, which gives all of them
     /// the same line break (Ctrl+Enter); one made directly would break the line on Enter

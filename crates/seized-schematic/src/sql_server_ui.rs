@@ -17,6 +17,9 @@ pub struct SqlServerDialog {
     pub server: Server,
     /// The name a new parts database's root takes.
     pub name: String,
+    /// The server's databases, once asked for (PART-003).
+    pub databases: Vec<String>,
+    /// What the last command reported.
     pub message: Option<Result<String, String>>,
 }
 
@@ -57,13 +60,22 @@ impl AppState {
 
     /// The parts database's server as the settings and the session's password give it.
     pub fn sql_server(&self) -> Server {
-        self.server_of("user.parts", &self.sql_password)
+        Server {
+            connection_string: self.sql_connection_string.clone(),
+            ..self.server_of("user.parts", &self.sql_password)
+        }
+    }
+
+    /// Whether the parts lie on a server and its connection has to be completed first.
+    pub(crate) fn parts_server_incomplete(&self) -> bool {
+        self.settings.text(SOURCE_SETTING) == SOURCE_SERVER && !self.sql_server().is_complete()
     }
 
     pub fn sql_server_dialog(&self) -> SqlServerDialog {
         SqlServerDialog {
             server: self.sql_server(),
             name: "Parts".into(),
+            databases: Vec::new(),
             message: None,
         }
     }
@@ -75,6 +87,7 @@ impl AppState {
         self.set_setting(SOURCE_SETTING, Value::Text(SOURCE_SERVER.into()))?;
         self.store_server("user.parts", server)?;
         self.sql_password = server.password.clone();
+        self.sql_connection_string = server.connection_string.clone();
         self.parts = None;
         Ok(())
     }
@@ -170,17 +183,51 @@ impl AppState {
     }
 }
 
-/// Where a database lies and how to log in.
-pub fn connection_fields(ui: &mut egui::Ui, i: &I18n, server: &mut Server) {
+/// Where a database lies and how to log in, with `databases` as last read from the server
+/// (PART-003). Returns what asking the server for them reported, if anything.
+pub fn connection_fields(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    server: &mut Server,
+    databases: &mut Vec<String>,
+) -> Option<Result<String, String>> {
+    let mut message = None;
     egui::Grid::new("sql_server").num_columns(2).show(ui, |ui| {
         let l = ui.label(i.tr("Server"));
         ui.text_edit_singleline(&mut server.server)
             .labelled_by(l.id)
-            .on_hover_text(i.tr("host, host,port or host\\instance,port"));
+            .on_hover_text(i.tr("host, host,port, host\\instance or host\\instance,port"));
         ui.end_row();
         let l = ui.label(i.tr("Database"));
-        ui.text_edit_singleline(&mut server.catalog)
-            .labelled_by(l.id);
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut server.catalog)
+                .labelled_by(l.id);
+            ui.menu_button(i.tr("Choose…"), |ui| {
+                if ui
+                    .button(i.tr("List the server's databases"))
+                    .on_hover_text(i.tr("Needs the server and the login"))
+                    .clicked()
+                {
+                    match server.databases() {
+                        Ok(names) => {
+                            if names.is_empty() {
+                                message = Some(Ok(i
+                                    .tr("The server has no database for this login")
+                                    .to_string()));
+                            }
+                            *databases = names;
+                        }
+                        Err(e) => message = Some(Err(e)),
+                    }
+                }
+                for name in databases.iter() {
+                    if ui.button(name).clicked() {
+                        server.catalog.clone_from(name);
+                        ui.close();
+                    }
+                }
+            });
+        });
         ui.end_row();
         ui.label(i.tr("Login"));
         ui.horizontal(|ui| {
@@ -206,6 +253,21 @@ pub fn connection_fields(ui: &mut egui::Ui, i: &I18n, server: &mut Server) {
         .on_hover_text(i.tr("Kept for this session only, never stored"));
         ui.end_row();
     });
+    message
+}
+
+/// Tests the connection to `server`: that it works, the driver and the server's version.
+pub fn test_connection(i: &I18n, server: &Server) -> Result<String, String> {
+    server.test().map(|t| {
+        format!(
+            "{}\n{}: {}\n{}: {}",
+            i.tr("The connection works"),
+            i.tr("Driver"),
+            t.driver,
+            i.tr("SQL Server version"),
+            t.server
+        )
+    })
 }
 
 /// The SQL Server dialog; true when it closes.
@@ -215,18 +277,16 @@ pub fn dialog_ui(
     i: &I18n,
     d: &mut SqlServerDialog,
 ) -> bool {
-    connection_fields(ui, i, &mut d.server);
+    if let Some(m) = connection_fields(ui, i, &mut d.server, &mut d.databases) {
+        d.message = Some(m);
+    }
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Name of a new parts database"));
         ui.text_edit_singleline(&mut d.name).labelled_by(l.id);
     });
     ui.horizontal(|ui| {
         if ui.button(i.tr("Test connection")).clicked() {
-            d.message = Some(
-                d.server
-                    .test()
-                    .map(|()| i.tr("The connection works").to_string()),
-            );
+            d.message = Some(test_connection(i, &d.server));
         }
         for (label, kind) in [
             ("Create parts database", Kind::Parts),
@@ -282,7 +342,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         Param::optional("DataBaseFileName", "The parts database file (type 0)", ""),
         Param::optional(
             "SqlServer",
-            "The server: host, host,port or host\\instance,port",
+            "The server: host, host,port, host\\instance or host\\instance,port",
             "",
         ),
         Param::optional("SqlCatalog", "The database", ""),
@@ -340,6 +400,31 @@ mod tests {
     use seized_core::action::Channel;
 
     #[test]
+    fn a_server_login_is_asked_for_its_password_after_a_restart() {
+        // PART-003, ADR-0105: the password is never stored, so opening the parts editor in a
+        // new session shows the connection with everything but it.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.use_sql_server_parts(&Server {
+            server: "db01".into(),
+            catalog: "Parts".into(),
+            login: Login::Server,
+            user: "parts".into(),
+            password: "secret".into(),
+            connection_string: String::new(),
+        })
+        .unwrap();
+        assert!(!s.parts_server_incomplete());
+        s.sql_password.clear();
+        s.open_parts_editor().unwrap();
+        let Some(crate::state::Dialog::SqlServer(d)) = &s.dialog else {
+            panic!("the connection is asked for");
+        };
+        assert_eq!(d.server.user, "parts");
+        assert!(s.parts_editor.is_none());
+    }
+
+    #[test]
     fn the_parts_data_source_switches_by_action() {
         // AUTO-053 SetPartsDataSource: a file, a server (its password the session's only), a
         // cloud container refused.
@@ -375,6 +460,19 @@ mod tests {
             s.run_action(Some(Channel::CommandLine), "SetPartsDataSource", &mut c)
                 .is_err()
         );
+        // Alone, it is kept for the session and used.
+        let mut c = ActionContext::from([
+            ("DataSourceType", "1"),
+            ("SqlLogin", "1"),
+            ("SqlFullName", "server=tcp:db01;database=Parts"),
+        ]);
+        s.run_action(Some(Channel::CommandLine), "SetPartsDataSource", &mut c)
+            .unwrap();
+        assert_eq!(
+            s.sql_server().connection_string,
+            "server=tcp:db01;database=Parts"
+        );
+        assert!(!s.parts_server_incomplete());
         // Back to the file.
         let mut c = ActionContext::from([
             ("DataSourceType", "0"),
