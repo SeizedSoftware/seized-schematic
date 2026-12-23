@@ -46,10 +46,10 @@ The list stays until the next search. {cmd:edit.insert_into_results} adds the se
 **Scheme** chooses the columns. **Configure…** makes a [scheme](glossary.md#scheme) of your own; the delivered one cannot be changed. **Distribute the DT over columns** gives identifier, counter and structure a column each.
 
 <a id="block-edit"></a>
-<!-- help: Properties -->
+<!-- help: Properties; Object selection -->
 ### Change a property of several objects
 
-Select the objects and open **Properties**. Values that differ show as `<<...>>`. What you type over them applies to all; what you leave stays as it is. If the selection holds different kinds of objects, choose the kind first.
+Select the objects and choose {cmd:edit.properties}. Values that differ show as `<<...>>`. What you type over them applies to all; what you leave stays as it is. If the selection holds different kinds of objects, choose the kind first. Bus ports and PLC connection points count as two kinds: **Object selection** asks which of them you want to edit.
 
 <a id="global"></a>
 ### Change a device from anywhere

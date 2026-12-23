@@ -18,9 +18,10 @@ use crate::command::Change;
 use crate::identifier::{Block, DEVICE_BLOCKS};
 use crate::object::{Document, Object, ObjectId};
 use crate::page::{PageRef, PageStructure};
-use crate::symbol::VariantName;
+use crate::symbol::{Symbol, VariantName};
 use crate::value::Value;
 use seized_geom::{Point, Shape};
+use std::rc::Rc;
 
 pub const CLASS: &str = "interruption_point";
 /// The sort code (CON-017): 100 sorts by page, row and column; lower first; 0 marks a source.
@@ -363,12 +364,39 @@ pub fn referenced<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
 /// How a new interruption point is placed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
+    /// Its symbol, an interruption point symbol of the special library or the project's.
+    pub library: String,
+    pub number: u32,
     pub variant: VariantName,
     /// Its full DT's blocks (its name).
     pub name: Vec<(Block, String)>,
     pub description: String,
     pub sort_code: i64,
     pub star_source: bool,
+}
+
+impl Placement {
+    /// A point `name` in `variant` of the special library's symbol, in its page order.
+    pub fn new(variant: VariantName, name: Vec<(Block, String)>) -> Self {
+        Placement {
+            library: crate::connection_symbol::LIBRARY.into(),
+            number: crate::connection_symbol::INTERRUPTION_POINT,
+            variant,
+            name,
+            description: String::new(),
+            sort_code: DEFAULT_SORT,
+            star_source: false,
+        }
+    }
+}
+
+/// Interruption point symbol `number` of `library`: the project's copy, or the delivered one
+/// for the special library.
+pub fn symbol(doc: &Document, library: &str, number: u32) -> Option<Rc<Symbol>> {
+    if library == crate::connection_symbol::LIBRARY {
+        return crate::connection_symbol::symbol(doc, number);
+    }
+    crate::component::symbol(doc, library, number)
 }
 
 /// The connection symbols an interruption point drawn over replaces (CON-007): an angle or a
@@ -394,7 +422,11 @@ pub fn place(
     p: &Placement,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     use crate::connection_symbol as cs;
-    let mut changes = cs::ensure_symbol(doc, cs::INTERRUPTION_POINT)?;
+    let mut changes = if p.library == cs::LIBRARY {
+        cs::ensure_symbol(doc, p.number)?
+    } else {
+        Vec::new()
+    };
     if let Some(old) = cs::at_point(doc, page, at) {
         if !replaces(old) {
             return Err("Only an angle or a T-node is replaced by an interruption point".into());
@@ -406,12 +438,12 @@ pub fn place(
     o.props.insert_raw(
         crate::component::LIBRARY_KEY,
         0,
-        Value::Text(cs::LIBRARY.into()),
+        Value::Text(p.library.clone()),
     );
     o.props.insert_raw(
         crate::component::NUMBER_KEY,
         0,
-        Value::Int(i64::from(cs::INTERRUPTION_POINT)),
+        Value::Int(i64::from(p.number)),
     );
     o.props.insert_raw(
         crate::component::VARIANT_KEY,
@@ -568,13 +600,7 @@ mod tests {
             &s.doc,
             page,
             at,
-            &Placement {
-                variant,
-                name: vec![(Block::Device, name.into())],
-                description: String::new(),
-                sort_code: DEFAULT_SORT,
-                star_source: false,
-            },
+            &Placement::new(variant, vec![(Block::Device, name.into())]),
         )
         .unwrap();
         s.commit("ip", c).unwrap();
@@ -642,8 +668,8 @@ mod tests {
     #[test]
     fn a_macro_project_joins_no_pages() {
         // MAC-002: in a macro project connections are made within pages only: paired
-        // interruption points on two pages join nothing; back in a schematic project they
-        // do again.
+        // interruption points on two pages join nothing, each is the target of the
+        // connection reaching it; back in a schematic project they join again.
         let (mut s, p) = pages(2);
         let (_, below) = coil(&mut s, p[0], pt(40.0, 150.0), Direction::Down);
         ip(
@@ -662,11 +688,22 @@ mod tests {
             "L1",
         );
         assert_eq!(connection::connections(&s.doc).count(), 1);
-        for (macro_project, want) in [(true, 0), (false, 1)] {
+        for (macro_project, want) in [(true, 2), (false, 0)] {
             s.connections.macro_project = macro_project;
             let c = connection::regenerate(&s.doc, &s.connections);
             s.commit_system("type", c).unwrap();
-            assert_eq!(connection::connections(&s.doc).count(), want);
+            let at_points = connection::connections(&s.doc)
+                .filter(|c| {
+                    c.target()
+                        .and_then(|e| s.doc.get(e.function))
+                        .is_some_and(is)
+                })
+                .count();
+            assert_eq!(at_points, want);
+            assert_eq!(
+                connection::connections(&s.doc).count(),
+                if macro_project { 2 } else { 1 }
+            );
         }
     }
 

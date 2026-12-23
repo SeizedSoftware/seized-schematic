@@ -859,6 +859,37 @@ impl AppState {
 }
 
 impl AppState {
+    /// The part InsertDevice names (AUTO-052): the project part at `PropertyIndex`, in the
+    /// order the bill of materials lists them, else `PartNr` and `PartVariant`.
+    fn insert_device_action(&mut self, c: &ActionContext) -> Result<(), ActionError> {
+        const LAST: usize = 50;
+        let index = match c.get("PropertyIndex").map(str::trim) {
+            None | Some("") => 0,
+            Some(n) => n
+                .parse::<usize>()
+                .ok()
+                .filter(|n| *n <= LAST)
+                .ok_or_else(|| invalid("PropertyIndex is a number from 0 to 50"))?,
+        };
+        let number = c.get("PartNr").unwrap_or("").to_string();
+        if index == 0 && number.is_empty() {
+            return Err(invalid("PartNr or PropertyIndex is needed"));
+        }
+        self.resolve_project(c.get("ProjectId"), OpenMode::Default)
+            .map_err(failed)?;
+        let (number, variant) = if index == 0 {
+            (number, c.get("PartVariant").unwrap_or("").to_string())
+        } else {
+            self.bom_entries()
+                .into_iter()
+                .filter(|e| e.project_part)
+                .nth(index - 1)
+                .map(|e| (e.number, e.variant))
+                .ok_or_else(|| failed(format!("The project has no project part {index}")))?
+        };
+        self.insert_device(&number, &variant).map_err(failed)
+    }
+
     /// InsertSymbol (AUTO-052): placing starts with the symbol named; one that is not
     /// found opens the symbol selection instead.
     fn insert_symbol_action(&mut self, c: &ActionContext) -> Result<(), ActionError> {
@@ -1186,8 +1217,22 @@ impl AppState {
 
 pub fn register(r: &mut ActionRegistry<AppState>) {
     const INSERT_DEVICE: &[Param] = &[
-        Param::required("PartNr", "The part number"),
+        Param::optional(
+            "PartNr",
+            "The part number; needed without PropertyIndex",
+            "",
+        ),
         Param::optional("PartVariant", "The part variant", ""),
+        Param::optional(
+            "ProjectId",
+            "The project to insert into, as edit finds it; empty: the current one",
+            "",
+        ),
+        Param::optional(
+            "PropertyIndex",
+            "1 to 50: the project part at this place of the bill of materials; 0: none, PartNr counts",
+            "0",
+        ),
     ];
     r.register(
         ActionDef::new(
@@ -1197,15 +1242,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         )
         .params(INSERT_DEVICE)
         .channels(crate::actions::NOT_ON_RIBBON),
-        |s: &mut AppState, c| {
-            let number = c
-                .get("PartNr")
-                .filter(|n| !n.is_empty())
-                .ok_or_else(|| invalid("PartNr is needed"))?
-                .to_string();
-            let variant = c.get("PartVariant").unwrap_or("").to_string();
-            s.insert_device(&number, &variant).map_err(failed)
-        },
+        |s: &mut AppState, c| s.insert_device_action(c),
     );
     const INSERT_SYMBOL: &[Param] = &[
         Param::required("SymbolLibName", "The symbol library"),
@@ -2666,5 +2703,30 @@ mod tests {
             s.run_action(Some(Channel::CommandLine), "SetProjectLanguage", &mut c)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn insert_device_takes_a_part_number_or_a_project_part() {
+        // AUTO-052: PropertyIndex counts the project parts of ProjectId's project.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = crate::device_insert_ui::tests::contactor(tmp.path());
+        let run = |s: &mut AppState, args: &[(&str, &str)]| {
+            let mut c: ActionContext = args
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            s.run_action(Some(Channel::CommandLine), "InsertDevice", &mut c)
+        };
+        assert!(run(&mut s, &[]).is_err(), "neither part nor index");
+        assert!(run(&mut s, &[("PropertyIndex", "51")]).is_err());
+        assert!(
+            run(&mut s, &[("PropertyIndex", "1")]).is_err(),
+            "no project part"
+        );
+        assert!(s.inserting_device.is_none());
+        s.bom_add_project_part("K", "", 1).unwrap();
+        let name = s.project.as_ref().unwrap().name().to_string();
+        run(&mut s, &[("ProjectId", &name), ("PropertyIndex", "1")]).unwrap();
+        assert_eq!(s.inserting_device, Some(("K".into(), String::new())));
     }
 }

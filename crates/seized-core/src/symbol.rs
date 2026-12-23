@@ -440,6 +440,15 @@ impl std::fmt::Display for SymbolError {
 impl std::error::Error for SymbolError {}
 
 impl Symbol {
+    /// The letters its name begins with: the identifier a new device takes from it.
+    pub fn letters(&self) -> &str {
+        let end = self
+            .name
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(self.name.len());
+        &self.name[..end]
+    }
+
     /// Number of connection points.
     pub fn point_count(&self) -> usize {
         self.point_descriptions.len()

@@ -382,13 +382,11 @@ impl Drawing<'_> {
             commit(session, changes)?;
         }
         for Link(name, x, y, side, star) in &self.circuit.links {
-            let p = crate::interruption::Placement {
-                variant: facing(&special, cs::INTERRUPTION_POINT, side).map_err(named)?,
-                name: vec![(Block::Device, self.renamed(name))],
-                description: String::new(),
-                sort_code: crate::interruption::DEFAULT_SORT,
-                star_source: *star,
-            };
+            let mut p = crate::interruption::Placement::new(
+                facing(&special, cs::INTERRUPTION_POINT, side).map_err(named)?,
+                vec![(Block::Device, self.renamed(name))],
+            );
+            p.star_source = *star;
             let (_, changes) = crate::interruption::place(&session.doc, page, self.at(*x, *y), &p)
                 .map_err(named)?;
             commit(session, changes)?;

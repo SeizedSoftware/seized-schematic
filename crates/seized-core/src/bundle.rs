@@ -585,13 +585,7 @@ mod tests {
                 &s.doc,
                 page,
                 at,
-                &crate::interruption::Placement {
-                    variant,
-                    name: vec![(Block::Device, "L1".into())],
-                    description: String::new(),
-                    sort_code: crate::interruption::DEFAULT_SORT,
-                    star_source: false,
-                },
+                &crate::interruption::Placement::new(variant, vec![(Block::Device, "L1".into())]),
             )
             .unwrap();
             s.commit("ip", ch).unwrap();

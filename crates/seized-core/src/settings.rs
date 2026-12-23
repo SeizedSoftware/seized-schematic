@@ -64,6 +64,8 @@ pub enum SettingType {
     ProjectGroup,
     /// A connection definition point symbol of the project, as `library:number` (CAB-019).
     DefinitionPointSymbol,
+    /// The name of one of the project's interruption point symbol schemes (CON-038).
+    InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
     Form(&'static str),
 }
@@ -237,6 +239,7 @@ impl SettingDef {
                 | SettingType::Path
                 | SettingType::Font
                 | SettingType::DefinitionPointSymbol
+                | SettingType::InterruptionScheme
                 | SettingType::Form(_)
                 | SettingType::PlotFrame
                 | SettingType::ProjectGroups,
@@ -1223,49 +1226,13 @@ impl SettingsRegistry {
                 "Cutting and pasting schematic parts ends their cut connections in numbered interruption points (CON-037)",
             ),
             def(
-                crate::smart_connect::MIN_DIGITS_SETTING,
+                crate::smart_connect::SCHEMES_SETTING,
                 Layer::Project,
-                "Smart connect",
-                Int { min: 0, max: 9 },
-                Value::Int(0),
-                "Minimum number of digits",
-                "The digits of interruption point names smart connect makes; 0 is variable (CON-038)",
-            ),
-            def(
-                crate::smart_connect::FILLER_SETTING,
-                Layer::Project,
-                "Smart connect",
+                "",
                 Text,
-                t("0"),
-                "Filler character",
-                "What pads a name to the minimum number of digits (CON-038)",
-            ),
-            def(
-                crate::smart_connect::ALPHANUMERIC_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Bool,
-                Value::Bool(false),
-                "Alphanumeric counter",
-                "Names count over the character set like spreadsheet columns instead of digits (CON-038)",
-            ),
-            def(
-                crate::smart_connect::CHARACTERS_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Text,
-                t("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-                "Counter character set",
-                "The characters the alphanumeric counter counts over (CON-038)",
-            ),
-            def(
-                crate::smart_connect::DISTANCE_SETTING,
-                Layer::Project,
-                "Smart connect",
-                Dec,
-                Value::Dec(4.0),
-                "Distance from the connection point",
-                "How far from the connection point smart connect places an interruption point, mm (CON-038)",
+                t(""),
+                "Interruption point symbol schemes",
+                "The symbols, property arrangements and distances of the interruption points smart connect makes, by name (CON-038)",
             ),
             def(
                 crate::groups::GROUPING_SETTING,
@@ -5183,6 +5150,75 @@ impl SettingsRegistry {
             ),
         ] {
             r.declare(d);
+        }
+        // CON-038, ADR-0253: smart connect's settings, per trade.
+        for (trade, page, scheme) in [
+            (
+                crate::check::Trade::ElectricalEngineering,
+                "Smart connect/Electrical engineering",
+                crate::smart_connect::ONE_POINT_SCHEME,
+            ),
+            (
+                crate::check::Trade::FluidPower,
+                "Smart connect/Fluid power",
+                crate::smart_connect::ONE_POINT_SCHEME,
+            ),
+            (
+                crate::check::Trade::ProcessEngineering,
+                "Smart connect/Process engineering",
+                crate::smart_connect::TWO_POINT_SCHEME,
+            ),
+        ] {
+            let k = crate::smart_connect::keys(trade);
+            for d in [
+                def(
+                    k.scheme,
+                    Layer::Project,
+                    page,
+                    InterruptionScheme,
+                    t(scheme),
+                    "Interruption point symbol scheme",
+                    "The symbols, property arrangements and distances of the interruption points smart connect makes on pages of this trade (CON-038)",
+                ),
+                def(
+                    k.min_digits,
+                    Layer::Project,
+                    page,
+                    Int { min: 0, max: 9 },
+                    Value::Int(0),
+                    "Minimum number of digits",
+                    "The digits of the interruption point names smart connect and \"Find new DT\" make; 0 is variable (CON-038)",
+                ),
+                def(
+                    k.filler,
+                    Layer::Project,
+                    page,
+                    Text,
+                    t("0"),
+                    "Filler character",
+                    "What pads a name to the minimum number of digits (CON-038)",
+                ),
+                def(
+                    k.alphanumeric,
+                    Layer::Project,
+                    page,
+                    Bool,
+                    Value::Bool(false),
+                    "Alphanumeric counter",
+                    "Names count over the character set like spreadsheet columns instead of digits (CON-038)",
+                ),
+                def(
+                    k.characters,
+                    Layer::Project,
+                    page,
+                    Text,
+                    t("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+                    "Counter character set",
+                    "The characters the alphanumeric counter counts over (CON-038)",
+                ),
+            ] {
+                r.declare(d);
+            }
         }
         // ECC-047, ADR-0200: the feature modules, switched for the whole installation.
         for f in &crate::features::FEATURES {

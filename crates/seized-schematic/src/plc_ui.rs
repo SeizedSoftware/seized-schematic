@@ -284,6 +284,8 @@ pub fn bus_port_fields(state: &AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Co
             ui.end_row();
             text(ui, i, d, p::BUS_ID_2_KEY, "Second bus ID");
             ui.end_row();
+            text(ui, i, d, p::SUBNET_KEY, "Subnet mask");
+            ui.end_row();
             plug(state, ui, i, d);
             let l = ui.label(i.tr("Bus system"));
             let code: i64 = get(d, p::BUS_SYSTEM_KEY).parse().unwrap_or(0);
