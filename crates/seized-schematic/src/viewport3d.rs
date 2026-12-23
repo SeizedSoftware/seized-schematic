@@ -575,7 +575,7 @@ impl Viewport3d {
         let c = rect.center();
         let at = (f64::from(p.x - c.x) * ppp, f64::from(p.y - c.y) * ppp);
         let held = ui.input(|i| i.modifiers);
-        let (origin, dir) = self.camera.ray(at, self.depth());
+        let (origin, dir) = self.camera.ray(at, self.scene.depth(&self.camera));
         Click {
             origin,
             dir,
