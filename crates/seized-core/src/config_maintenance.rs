@@ -724,7 +724,7 @@ mod tests {
         assert_eq!(doc.get(ac).unwrap().text(cc::SUPER_KEY), "Lib.Motors.Drive");
         assert_eq!(doc.get(line).unwrap().text(cc::PERMITTED_KEY), "Drive");
         assert_eq!(doc.get(m1).unwrap().text(cc::OF_KEY), "Lib.Motors.AcMotor");
-        assert_eq!(cm::imports(doc.get(p).unwrap()), ["Lib"]);
+        assert_eq!(cm::imports(doc.get(p).unwrap()), ["Lib", "Base"]);
         assert_eq!(cc::value(&doc, m1, "Rpm").unwrap(), Datum::Int(7));
     }
 

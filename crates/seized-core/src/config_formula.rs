@@ -3895,7 +3895,11 @@ mod tests {
         assert!(on("=partQuery('nope', '', 'weight')").starts_with("error:"));
         assert_eq!(on("=getAllLibraryNames()"), "[L]");
         assert_eq!(on("=getAllProjectNames()"), "[Plant]");
-        assert_eq!(on("=getImportedLibraryNames('Plant')"), "[L]");
+        // The system libraries L needs come along (ECM-004).
+        assert_eq!(
+            on("=getImportedLibraryNames('Plant')"),
+            "[L, Base, Schematic]"
+        );
         assert_eq!(
             on("=getAllMechatronicTopLevelComponents(List{'L'})"),
             "[L.Station]"

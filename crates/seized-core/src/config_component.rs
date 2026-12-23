@@ -757,6 +757,87 @@ pub fn remove_installed(doc: &Document, id: ObjectId) -> Result<Vec<Change>, Str
     Ok(out)
 }
 
+/// The installed component of class `c`'s superclasses that `inst` stands in place of: a
+/// subclass that sets values of an inherited one installs it again under its name (ECM-008).
+pub fn overridden<'d>(doc: &'d Document, inst: &Object) -> Option<&'d Object> {
+    let c = doc.get(inst.parent?)?;
+    ancestors(doc, c)
+        .into_iter()
+        .skip(1)
+        .find_map(|a| named_child(doc, a.id, INSTALLED_CLASS, cm::name(inst)))
+}
+
+/// The values instances of class `c` get for installed component `inst` (ECT-017, ECM-008):
+/// its own, then those of the ones it stands in place of up the superclasses; each with
+/// whether it is `inst`'s own. Values of parameters its class does not have are left out.
+pub fn effective_values(doc: &Document, c: &Object, inst: &Object) -> Vec<(String, bool, String)> {
+    let known: Vec<&str> = class_named(doc, inst.text(OF_KEY))
+        .map(|ic| parameters(doc, ic).into_iter().map(cm::name).collect())
+        .unwrap_or_default();
+    let mut out: Vec<(String, bool, String)> = Vec::new();
+    for a in ancestors(doc, c) {
+        let Some(i) = named_child(doc, a.id, INSTALLED_CLASS, cm::name(inst)) else {
+            continue;
+        };
+        for (n, t) in installed_values(doc, i.id) {
+            if known.contains(&n.as_str()) && !out.iter().any(|(x, ..)| *x == n) {
+                out.push((n, i.id == inst.id, t));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The changes putting class `of` in place of installed component `id`'s (ECM-008): its name,
+/// disabler and place stay, and the values of parameters the new class has as well.
+pub fn replace_installed(doc: &Document, id: ObjectId, of: &str) -> Result<Vec<Change>, String> {
+    let i = doc
+        .get(id)
+        .filter(|o| o.class == INSTALLED_CLASS)
+        .ok_or("No such installed component")?;
+    let class = i.parent.ok_or("No such installed component")?;
+    // The rules of a new one; the name is free once this one is out of the way.
+    let mut without = doc.clone();
+    crate::command::apply_raw(&mut without, remove_installed(doc, id)?);
+    add_installed(&without, class, cm::name(i), of)?;
+    let c = class_named(doc, of).ok_or_else(|| format!("There is no class {of}"))?;
+    let kept: Vec<(&str, String)> = parameters(doc, c)
+        .into_iter()
+        .map(|p| (cm::name(p), param_type(doc, p)))
+        .collect();
+    let mut out = vec![Change::set(id, OF_KEY, Value::Text(of.into()))];
+    for v in doc.children(id).filter(|o| o.class == VALUE_CLASS) {
+        let text = v.text(FORMULA_KEY);
+        let fits = kept.iter().any(|(n, ty)| {
+            *n == cm::name(v)
+                && (crate::config_formula::is_formula(text) || parse_literal(doc, ty, text).is_ok())
+        });
+        if !fits {
+            out.push(Change::Remove(v.id));
+        }
+    }
+    Ok(out)
+}
+
+/// What is wrong with `name` for an object of `class` under `parent` (ECM-008): the name rule,
+/// or another object there that has it; `own` is the object being named.
+pub fn name_problem(
+    doc: &Document,
+    parent: ObjectId,
+    class: &str,
+    name: &str,
+    own: Option<ObjectId>,
+) -> Option<String> {
+    let name = name.trim();
+    if let Err(e) = cm::check_name(name) {
+        return Some(e);
+    }
+    doc.children(parent)
+        .any(|o| o.class == class && cm::name(o) == name && own != Some(o.id))
+        .then(|| format!("There is a {name} here already"))
+}
+
 /// The values set on installed component `id` (ECT-017): parameter and text.
 pub fn installed_values(doc: &Document, id: ObjectId) -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = doc
@@ -833,10 +914,9 @@ fn instance_tree(
         if let Some(ic) = class_named(doc, inst.text(OF_KEY)) {
             let child = instance_tree(doc, id, ic, cm::name(inst), out);
             // ECT-017: the installed component's values go with its instance.
-            for v in doc.children(inst.id).filter(|o| o.class == VALUE_CLASS) {
-                let mut o = new_named(VALUE_CLASS, child, cm::name(v));
-                o.props
-                    .insert_raw(FORMULA_KEY, 0, Value::Text(v.text(FORMULA_KEY).into()));
+            for (n, _, text) in effective_values(doc, c, inst) {
+                let mut o = new_named(VALUE_CLASS, child, &n);
+                o.props.insert_raw(FORMULA_KEY, 0, Value::Text(text));
                 out.push(Change::Insert(o));
             }
             let disabler = inst.text(DISABLER_KEY);
@@ -1215,6 +1295,79 @@ pub fn value(doc: &Document, instance: ObjectId, name: &str) -> Result<Datum, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_installed_component_is_replaced_and_its_inherited_values_set_anew() {
+        // ECM-008. L.Box installs motor M (Power 5, Speed 7).
+        let mut doc = Document::new();
+        doc.insert(cm::new_model());
+        let (lib, cs) =
+            cm::add_assembly(&doc, cm::AssemblyKind::Library, "L", &["Base".into()]).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        let class = |doc: &mut Document, n: &str, sup: &str, ps: &[&str]| {
+            let (id, c) = add_class(doc, lib, n, sup, &[]).unwrap();
+            crate::command::apply_raw(doc, vec![c]);
+            for p in ps {
+                let (_, c) = add_parameter(doc, id, p, "Integer", "", "1").unwrap();
+                crate::command::apply_raw(doc, vec![c]);
+            }
+            id
+        };
+        class(&mut doc, "Motor", MECHATRONIC, &["Power", "Speed"]);
+        class(&mut doc, "Pump", MECHATRONIC, &["Power"]);
+        let outer = class(&mut doc, "Box", MECHATRONIC, &[]);
+        let levels = set_levels(outer, &["Motor".into(), "Pump".into()], true);
+        crate::command::apply_raw(&mut doc, levels);
+        let (m, c) = add_installed(&doc, outer, "M", "L.Motor").unwrap();
+        crate::command::apply_raw(&mut doc, vec![c]);
+        for (n, v) in [("Power", "5"), ("Speed", "7")] {
+            let c = set_installed_value(&doc, m, n, v).unwrap();
+            crate::command::apply_raw(&mut doc, vec![c]);
+        }
+        let sub = class(&mut doc, "Big", "L.Box", &[]);
+        let made = |doc: &Document, of: &str| {
+            let mut out = Vec::new();
+            instance_tree(doc, lib, class_named(doc, of).unwrap(), "X", &mut out);
+            let mut v: Vec<(String, String)> = out
+                .iter()
+                .filter_map(|c| match c {
+                    Change::Insert(o) if o.class == VALUE_CLASS => {
+                        Some((cm::name(o).to_string(), o.text(FORMULA_KEY).to_string()))
+                    }
+                    _ => None,
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        // The subclass sets one value; the other stays the superclass's, also once that
+        // changes.
+        let (own, c) = add_installed(&doc, sub, "M", "L.Motor").unwrap();
+        crate::command::apply_raw(&mut doc, vec![c]);
+        let c = set_installed_value(&doc, own, "Power", "9").unwrap();
+        crate::command::apply_raw(&mut doc, vec![c]);
+        let c = set_installed_value(&doc, m, "Speed", "8").unwrap();
+        crate::command::apply_raw(&mut doc, vec![c]);
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(
+            made(&doc, "L.Big"),
+            [pair("Power", "9"), pair("Speed", "8")]
+        );
+        assert_eq!(
+            made(&doc, "L.Box"),
+            [pair("Power", "5"), pair("Speed", "8")]
+        );
+        assert_eq!(overridden(&doc, doc.get(own).unwrap()).unwrap().id, m);
+        assert!(overridden(&doc, doc.get(m).unwrap()).is_none());
+        // Another class in its place: what it has as well stays.
+        let cs = replace_installed(&doc, m, "L.Pump").unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(made(&doc, "L.Box"), [pair("Power", "5")]);
+        assert!(replace_installed(&doc, m, "L.None").is_err());
+        assert!(name_problem(&doc, outer, INSTALLED_CLASS, "M", None).is_some());
+        assert!(name_problem(&doc, outer, INSTALLED_CLASS, "M", Some(m)).is_none());
+        assert!(name_problem(&doc, outer, INSTALLED_CLASS, "1M", Some(m)).is_some());
+    }
     use crate::command::apply_raw;
     use crate::config_model::AssemblyKind;
 
