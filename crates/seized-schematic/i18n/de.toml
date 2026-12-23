@@ -9180,3 +9180,4 @@
 "Adapt connection point pattern" = "Anschlussbild anpassen"
 "A local pattern without the points that contradict the device in the schematic, and with those only the device has" = "Ein lokales Anschlussbild ohne die Anschlüsse, die dem Betriebsmittel im Schaltplan widersprechen, und mit denen, die nur das Betriebsmittel hat"
 "Take over" = "Übernehmen"
+"This document has no editor" = "Dieses Dokument hat keinen Editor"
