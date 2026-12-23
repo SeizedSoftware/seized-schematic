@@ -346,10 +346,10 @@ columns = [
   ["Superior segment", 50, "superior_segment", "designation"],
   ["Part number", 55, "part:1", "part.part_number"],
   ["PLC address", 35, "plc_addresses:1", "plc_address_address"],
-  ["Planning", 25, "planning_object", "expenditure_planning"],
-  ["Construction", 25, "planning_object", "expenditure_construction"],
-  ["Software", 25, "planning_object", "expenditure_software"],
-  ["Costs", 25, "planning_object", "calculation_value"],
+  ["Planning", 25, "planning_object", "expenditure_planning", "sum"],
+  ["Construction", 25, "planning_object", "expenditure_construction", "sum"],
+  ["Software", 25, "planning_object", "expenditure_software", "sum"],
+  ["Costs", 25, "planning_object", "calculation_value", "sum"],
 ]
 
 [[form]]
@@ -362,7 +362,7 @@ columns = [
   ["Target", 60, "target_segment", "designation"],
   ["Pipe class", 40, "pipe_class", "segment_template.name"],
   ["Substance", 40, "substance", "segment_template.name"],
-  ["Length", 40, "planning_object", "cable_length"],
+  ["Length", 40, "planning_object", "cable_length", "sum"],
 ]
 
 [[form]]

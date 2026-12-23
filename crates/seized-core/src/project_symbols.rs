@@ -181,7 +181,9 @@ pub fn counterpart(doc: &Document, library: &str, number: u32) -> Option<(String
     libraries(doc)
         .into_iter()
         .filter(|l| l.name != library && is_single_line(doc, &l.name) != single)
-        .find(|l| find(doc, &l.name, number).is_some_and(|s| s.function == own.function))
+        .filter(|l| find(doc, &l.name, number).is_some_and(|s| s.function == own.function))
+        // Of the same standard, where there is one: the delivered names begin with it.
+        .min_by_key(|l| l.name.split('_').next() != library.split('_').next())
         .map(|l| (l.name, number))
 }
 

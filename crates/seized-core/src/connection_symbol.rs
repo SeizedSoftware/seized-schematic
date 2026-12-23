@@ -83,6 +83,9 @@ pub const PIPING_INTERRUPTION: u32 = 25;
 /// The junctions of pipings (PRE-050): the piping runs straight through, or round a corner.
 pub const PIPING_JUNCTION: u32 = 26;
 pub const PIPING_JUNCTION_ANGULAR: u32 = 27;
+/// The markers of what is relevant to safety, GMP and quality (PRE-007), in the order of
+/// [`crate::pct::MARKERS`]: graphics for the assignments of forms (MD-041), not for placing.
+pub const RELEVANCE_MARKERS: [u32; 3] = [28, 29, 30];
 /// The connection point of a piping junction its branch starts at (PRE-050).
 pub const PIPING_BRANCH_POINT: usize = 3;
 
@@ -1117,6 +1120,22 @@ pub fn library() -> SymbolLibrary {
     }
     add(crate::symbol_starter::topology::partial_path(true, 1));
     add(crate::symbol_starter::topology::partial_path(false, 1));
+    let names = [
+        ("Safety", "Relevant to safety"),
+        ("GMP", "Relevant to GMP"),
+        ("Quality", "Relevant to quality"),
+    ];
+    for (kind, (number, names)) in RELEVANCE_MARKERS.into_iter().zip(names).enumerate() {
+        let (name, description) = names;
+        const SIDE: f64 = 4.0;
+        let corner = Point::new(-SIDE / 2.0, SIDE / 2.0);
+        let shape = crate::pct::marker_shape(kind, corner, SIDE);
+        let mut s = marked(number, name, Kind::DirectionArrow, vec![shape], false);
+        s.description = description.into();
+        s.connection = None;
+        s.prevent_placement = true;
+        add(s);
+    }
     lib
 }
 
@@ -1650,7 +1669,8 @@ mod tests {
             .symbols
             .values()
             // CAB-047: beside them the two symbols of partial routing paths, functions.
-            .filter(|s| s.topology.is_none())
+            // PRE-007: and the markers, graphics for forms only.
+            .filter(|s| s.topology.is_none() && !s.prevent_placement)
             .map(|s| s.connection.as_ref().unwrap().kind)
             .collect();
         assert_eq!(

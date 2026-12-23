@@ -90,6 +90,17 @@ pub fn type_name(t: (Implementation, Site)) -> String {
 /// The symbol library a placement of a loop is drawn from; none: the delivered one.
 pub const LIBRARY_KEY: &str = "pct_symbol_library";
 
+/// The layer the texts of placement `o` of a loop, or of a loop `function`, stand on when it
+/// is drawn from the half-size library (NEWS-026); none: the placement's own.
+pub fn text_layer(o: &Object, function: bool) -> Option<i64> {
+    let half = library_of(o) == crate::symbol_starter::PCT_HALF_NAME;
+    half.then_some(if function {
+        crate::layers::PCT_FUNCTION_HALF_TEXTS
+    } else {
+        crate::layers::PCT_LOOP_HALF_TEXTS
+    })
+}
+
 /// The library placement `o` takes its symbols from.
 pub fn library_of(o: &Object) -> &str {
     match o.text(LIBRARY_KEY) {
@@ -224,10 +235,37 @@ pub fn instrument_shapes(
 /// The flags of a loop or consumer shown by a marker at its placements (PRE-007).
 pub const MARKERS: [&str; 3] = ["relevant_to_safety", "gmp_relevant", "quality_relevant"];
 
+/// The marker of flag `kind` of [`MARKERS`], `side` mm wide, its upper left corner at `at`.
+pub fn marker_shape(kind: usize, at: seized_geom::Point, side: f64) -> seized_geom::Shape {
+    use seized_geom::{Point, Shape};
+    let (x, top) = (at.x, at.y);
+    match kind {
+        0 => Shape::Polyline {
+            points: vec![
+                Point::new(x, top),
+                Point::new(x + side, top),
+                Point::new(x + side / 2.0, top - side),
+            ],
+            closed: true,
+            bulges: Vec::new(),
+        },
+        1 => Shape::Rectangle {
+            corner: Point::new(x, top - side),
+            width: side,
+            height: side,
+            angle: 0.0,
+        },
+        _ => Shape::Circle {
+            center: Point::new(x + side / 2.0, top - side / 2.0),
+            radius: side / 2.0,
+        },
+    }
+}
+
 /// The markers of segment `o` drawn beside its placement `r` (PRE-007, after EN 62424), one
 /// below the other: a triangle on its tip for safety, a square for GMP, a circle for quality.
 pub fn marker_shapes(o: &Object, r: &seized_geom::Rect) -> Vec<seized_geom::Shape> {
-    use seized_geom::{Point, Shape};
+    use seized_geom::Point;
     let set = MARKERS
         .iter()
         .enumerate()
@@ -237,27 +275,7 @@ pub fn marker_shapes(o: &Object, r: &seized_geom::Rect) -> Vec<seized_geom::Shap
         .map(|(row, (kind, _))| {
             let x = r.max.x + side / 2.0;
             let top = r.max.y - row as f64 * side * 1.4;
-            match kind {
-                0 => Shape::Polyline {
-                    points: vec![
-                        Point::new(x, top),
-                        Point::new(x + side, top),
-                        Point::new(x + side / 2.0, top - side),
-                    ],
-                    closed: true,
-                    bulges: Vec::new(),
-                },
-                1 => Shape::Rectangle {
-                    corner: Point::new(x, top - side),
-                    width: side,
-                    height: side,
-                    angle: 0.0,
-                },
-                _ => Shape::Circle {
-                    center: Point::new(x + side / 2.0, top - side / 2.0),
-                    radius: side / 2.0,
-                },
-            }
+            marker_shape(kind, Point::new(x, top), side)
         })
         .collect()
 }

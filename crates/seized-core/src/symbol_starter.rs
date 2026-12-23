@@ -1180,23 +1180,31 @@ pub const SINGLE_LINE_NAME: &str = "IEC_single_line";
 /// with one input and one output point (motors one input only). A three-pole device shows
 /// its pole count as three slashes across its lead.
 pub fn single_line_library() -> SymbolLibrary {
+    single_line(Standard::Iec)
+}
+
+fn single_line_name(std: Standard) -> String {
+    format!("{}_single_line", std.prefix())
+}
+
+/// The single-line library of `std` (NEWS-026), the counterpart of its starter library.
+pub fn single_line(std: Standard) -> SymbolLibrary {
     let ml = library();
     let mut lib = SymbolLibrary::new(
-        SINGLE_LINE_NAME,
-        "Starter single-line library: own drawings after IEC 60617, variants A–H",
+        &single_line_name(std),
+        &format!("Starter single-line library. {}, variants A–H", std.basis()),
     );
     lib.info.single_line = true;
+    let nfpa = std == Standard::Nfpa;
     let three = || -> Vec<Shape> {
+        // Beside the pole's bars or arc, whose middle is no line.
+        let y = if nfpa { 2.2 } else { 0.0 };
         [-0.6, -1.2, -1.8]
             .into_iter()
-            .map(|y| l(-1.0, y - 0.5, 1.0, y + 0.5))
+            .map(|t| l(-1.0, t + y - 0.5, 1.0, t + y + 0.5))
             .collect()
     };
-    let breaker = || {
-        let mut v = no_blade(0.0);
-        v.extend(breaker_cross(0.0));
-        v
-    };
+    let breaker = || electrical::breaker_pole(std, 0.0);
     let motor = |labels: Vec<Label>| {
         Drawing::new(
             vec![circle(0.0, -8.0, 4.0), l(0.0, 0.0, 0.0, -4.0)],
@@ -1206,10 +1214,7 @@ pub fn single_line_library() -> SymbolLibrary {
         .texts_at(-6.0, 6.0)
     };
     let drawings: Vec<(u32, Drawing)> = vec![
-        (
-            14,
-            Drawing::two(vec![l(0.0, 0.0, 0.0, -8.0), rect(-1.0, -6.5, 2.0, 5.0)]),
-        ),
+        (14, Drawing::two(electrical::fuse_pole(std, 0.0))),
         (15, Drawing::two(breaker())),
         (16, Drawing::two([breaker(), three()].concat())),
         (
@@ -1274,7 +1279,7 @@ pub fn single_line_library() -> SymbolLibrary {
             36,
             Drawing::two(
                 [
-                    no_blade(0.0),
+                    glyphs::contact(std, glyphs::Rest::Open, 0.0),
                     three(),
                     vec![l(-5.0, -4.25, -1.0, -4.25), l(-5.0, -3.0, -5.0, -5.4)],
                 ]
@@ -1285,13 +1290,12 @@ pub fn single_line_library() -> SymbolLibrary {
     ];
     for (number, d) in drawings {
         let m = &ml.symbols[&number];
-        let function = m
-            .function
-            .as_deref()
-            .and_then(|f| f.strip_prefix(EE))
-            .expect("the starter symbols are electrical");
-        lib.insert(symbol(number, &m.name, &m.description, function, d))
+        let key = m.function.as_deref().expect("a starter symbol's function");
+        lib.insert(built(number, &m.name, &m.description, key, d, std))
             .expect("single-line starter symbols are valid");
+    }
+    if nfpa {
+        laid_down(&mut lib);
     }
     lib
 }
@@ -1567,16 +1571,18 @@ mod tests {
     fn single_line_symbols_are_counterparts_of_the_starter_ones() {
         // FLU-001, FLU-002 (ADR-0107): each single-line symbol has the number and function
         // definition of a starter symbol, at most two points, on the grid.
-        let ml = library();
-        let sl = single_line_library();
-        assert!(sl.info.single_line && !ml.info.single_line);
-        assert!(sl.symbols.len() >= 10);
-        for s in sl.symbols.values() {
-            assert_eq!(s.function, ml.symbols[&s.number].function, "{}", s.number);
-            assert!((1..=2).contains(&s.point_count()), "{}", s.number);
-            assert_eq!(s.variants.len(), 8);
-            for p in &s.variants[&VariantName::A].points {
-                assert_eq!((p.at.x % 4.0, p.at.y % 4.0), (0.0, 0.0), "{}", s.number);
+        for std in Standard::ALL {
+            let ml = starter(std);
+            let sl = single_line(std);
+            assert!(sl.info.single_line && !ml.info.single_line);
+            assert!(sl.symbols.len() >= 10);
+            for s in sl.symbols.values() {
+                assert_eq!(s.function, ml.symbols[&s.number].function, "{}", s.number);
+                assert!((1..=2).contains(&s.point_count()), "{}", s.number);
+                assert_eq!(s.variants.len(), 8);
+                for p in &s.variants[&VariantName::A].points {
+                    assert_eq!((p.at.x % 4.0, p.at.y % 4.0), (0.0, 0.0), "{}", s.number);
+                }
             }
         }
     }

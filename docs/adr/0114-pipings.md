@@ -88,6 +88,10 @@ What exists:
   one of that library with the loop's type (implementation and site). So changing the type anywhere, in the symbol
   data tab or in a report's editing table, changes the drawing, and no placement can contradict its loop. A symbol
   says which type it draws in one field of the symbol, a cell of the four by five matrix.
+* **Half-size symbols have two layers of their own** for their texts, one for loops and one for loop functions, with
+  smaller letters (NEWS-026). The layer follows the placement's library; nothing is stored.
+* **The markers of the three relevance flags are symbols of the Special library too**, locked against placing: forms
+  assign them to property values (MD-041).
 * **Additional representation types are directed pairs in one table** in place of one setting per type: a row says
   that a function of the first type refers to its counterpart of the second. Without a row there is no reference.
 

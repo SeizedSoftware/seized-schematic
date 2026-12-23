@@ -391,6 +391,10 @@ fn delivered() -> impl Iterator<Item = Delivered> {
         let draw: Box<dyn Fn() -> SymbolLibrary> = Box::new(move || super::starter(std));
         (super::starter_name(std), draw)
     });
+    let single = Standard::ALL.into_iter().map(|std| {
+        let draw: Box<dyn Fn() -> SymbolLibrary> = Box::new(move || super::single_line(std));
+        (super::single_line_name(std), draw)
+    });
     let fields = Standard::ALL.into_iter().flat_map(|std| {
         Field::ALL.into_iter().map(move |field| {
             let draw: Box<dyn Fn() -> SymbolLibrary> =
@@ -419,7 +423,11 @@ fn delivered() -> impl Iterator<Item = Delivered> {
         let draw: Box<dyn Fn() -> SymbolLibrary> = Box::new(move || topology::library(scale));
         (topology::name(scale), draw)
     });
-    starters.chain(fields).chain(others).chain(scales)
+    starters
+        .chain(single)
+        .chain(fields)
+        .chain(others)
+        .chain(scales)
 }
 
 /// The names of the delivered libraries (ADR-0232), the starters first.
@@ -487,6 +495,8 @@ mod tests {
                 }
                 let def = definitions().get(s.function.as_deref().unwrap()).unwrap();
                 match def.point_count() {
+                    // FLU-001: one line for all poles.
+                    _ if lib.info.single_line => assert!(s.point_count() <= 2, "{at}"),
                     Some(n) => assert_eq!(n, s.point_count(), "{at}"),
                     None => assert!(s.point_count() > 0, "{at}"),
                 }

@@ -663,6 +663,22 @@ fn a_loop_is_placed_with_a_symbol_and_its_type_follows_the_symbol_data() {
         seized_core::segment_graphics::placements_of(doc, id).len(),
         2
     );
+    // NEWS-026: drawn from the half-size library its texts are on a layer of their own.
+    let first = seized_core::segment_graphics::placements_of(doc, id)[0].id;
+    let half = seized_core::symbol_starter::PCT_HALF_NAME;
+    let c = Change::set(first, pct::LIBRARY_KEY, Value::Text(half.into()));
+    s.segment_system_step("half", vec![c]).unwrap();
+    let items = s.page_content(page).unwrap().items.clone();
+    let layer_of_texts = |of: ObjectId| -> Vec<i64> {
+        items
+            .iter()
+            .filter(|it| it.id == of && it.text.is_some())
+            .map(|it| it.layer)
+            .collect()
+    };
+    let texts = layer_of_texts(first);
+    let own = seized_core::layers::PCT_LOOP_HALF_TEXTS;
+    assert!(!texts.is_empty() && texts.iter().all(|l| *l == own));
 }
 
 #[test]

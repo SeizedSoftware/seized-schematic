@@ -1359,7 +1359,16 @@ fn expand_segment_placements(
             continue;
         };
         let b = it.shape.bounds();
-        let layer = layers.of_element(p);
+        let seg = sg::segment_of(p).and_then(|s| doc.get(s));
+        // NEWS-026: half-size loop symbols have layers of their own for their texts.
+        let layer = seg
+            .and_then(|s| match seized_core::pct::is_loop(doc, s) {
+                true => Some(false),
+                false => seized_core::pct::is_loop_function(doc, s).then_some(true),
+            })
+            .and_then(|function| seized_core::pct::text_layer(p, function))
+            .and_then(|id| layers.get(id))
+            .unwrap_or_else(|| layers.of_element(p));
         let template = it.clone();
         let text = |lines: Vec<String>, at: Point, alignment| Item {
             shape: Shape::Point { at },
@@ -1378,6 +1387,7 @@ fn expand_segment_placements(
                 align_box: None,
             }),
             placed: None,
+            layer: layer.id,
             ..template.clone()
         };
         use seized_core::text::Alignment;
@@ -1385,7 +1395,6 @@ fn expand_segment_placements(
             .into_iter()
             .map(|(_, t)| t)
             .collect();
-        let seg = sg::segment_of(p).and_then(|s| doc.get(s));
         // PRE-036: the segment's properties the placement shows, by its arrangement.
         let arranged = |it: &Item| {
             let mut texts = Vec::new();
