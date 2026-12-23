@@ -10,6 +10,7 @@ use seized_core::design_space::{Assignment, Defined, ImportScheme};
 use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_core::value::Value;
+use seized_core::view3d_settings as vs;
 use seized_geom::drawn::{Drawn, Placed};
 use seized_geom::model3d::{Model, Rigid};
 use seized_geom::pick3d::{Body, Picker};
@@ -289,6 +290,9 @@ impl AppState {
             // By its id too: a picked item is never one the scene showed before.
             .map(|(id, h, t, sel)| crate::viewport3d::item_key(&format!("{id} {h}"), t, *sel))
             .collect();
+        let collision = self.settings.text(vs::COLLISION_COLOR_SETTING).to_string();
+        key.push((collision.clone(), [0; 7], Highlight::None));
+        let collision = crate::viewport3d::parse_color(&collision);
         // The mounting aids (P3D-033), keyed by their own frames and sizes.
         let mut aids = if self.view3d.show_aids {
             crate::logic3d_ui::aid_meshes(&s.doc, space)
@@ -393,7 +397,7 @@ impl AppState {
                 bodies.push(Body::new(*id, model, *t));
             }
             let mut color = match highlight {
-                Highlight::Colliding => crate::collision3d_ui::COLLISION_COLOR,
+                Highlight::Colliding => collision,
                 Highlight::Selected => SELECTED_COLOR,
                 Highlight::None => ITEM_COLOR,
                 Highlight::Fill(state) => crate::routing_aids_ui::fill_color(*state),
