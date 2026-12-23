@@ -2755,6 +2755,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::keys_ui::show(&mut self.state, &ctx);
         self.customize_window(&ctx);
         self.system_messages(&ctx);
+        crate::routing3d_ui::report_window(&mut self.state, &ctx);
         crate::workspace_ui::show(&mut self.state, &ctx, &mut self.workspace_name);
         crate::identifier_ui::show(&mut self.state, &ctx);
         // ADR-0095: other users' changes taken over every few seconds, and a conflict an
@@ -2928,6 +2929,7 @@ mod ui_tests {
     mod pilot_cabinet;
     mod projects;
     mod property_model;
+    mod routing3d;
     mod sequence;
     mod view3d_mouse;
 

@@ -85,6 +85,8 @@ pub enum DisplayPart {
 pub enum Tab {
     #[default]
     Function,
+    /// A 3D item's placement (P3D-045).
+    Placement3d,
     SymbolData,
     Display,
     Format,
@@ -114,6 +116,8 @@ pub enum Tab {
     ConnectedStructures,
     /// A topology function's connection point pattern (CAB-060).
     Pattern,
+    /// A 3D placement's connection points (P3D-035).
+    Points3d,
     /// A wire harness or cable unit definition's name (CAB-075).
     Harness,
 }
@@ -192,6 +196,8 @@ pub struct ComponentDialog {
     pub path_type: String,
     /// A topology function's connection point pattern (CAB-060); none for others.
     pub pattern: Option<PatternEdit>,
+    /// A 3D placement's connection points (P3D-035); none for others.
+    pub points3d: Option<crate::connection_points3d_ui::PointsTab>,
     /// The configure-properties window, open.
     pub configure: Option<ConfigureDialog>,
     /// The Display tab (DEV-053); none without a symbol.
@@ -258,7 +264,11 @@ impl AppState {
         };
         self.dialog = Some(crate::state::Dialog::Component(Box::new(ComponentDialog {
             id,
-            tab: Tab::Function,
+            tab: if seized_core::placement3d::is_item(o) {
+                Tab::Placement3d
+            } else {
+                Tab::Function
+            },
             displayed,
             designations,
             descriptions,
@@ -298,6 +308,7 @@ impl AppState {
                 local: seized_core::topology::local_pattern(o).is_some(),
                 rows: seized_core::topology::pattern(&s.doc, o, &self.completion()),
             }),
+            points3d: self.points_tab(o),
             configure: None,
             display: self.component_display(o),
             layer: o
@@ -645,6 +656,9 @@ impl AppState {
                 &names,
                 usize::from(seized_core::plc::CPU_NAMES),
             ));
+        }
+        if let Some(t) = &d.points3d {
+            changes.extend(self.point_table_changes(o, t)?);
         }
         // CAB-060: a topology function's local pattern, stored or removed.
         if let Some(p) = &d.pattern {
@@ -1368,6 +1382,14 @@ impl AppState {
             filled.sort();
             keys.extend(filled);
         }
+        // P3D-045: what the placement tab shows is held here whatever the configuration.
+        if seized_core::placement3d::is_item(o) {
+            for k in crate::devices3d_ui::PLACEMENT_TAB_KEYS {
+                if o.get(k).is_some() && !keys.iter().any(|x| x == k) {
+                    keys.push(k.to_string());
+                }
+            }
+        }
         keys.into_iter()
             .map(|k| {
                 let text = cell_text(o.get(&k), &self.lang);
@@ -2053,6 +2075,109 @@ fn per_point_field(
     ui.end_row();
 }
 
+/// The displayed and the full device tag (DEV-042).
+fn dt_rows(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut ComponentDialog,
+    ctx: &seized_core::device_tag::Context,
+    blocks_now: &[(Block, String)],
+) {
+    let l = ui.label(i.tr("Displayed DT"));
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(&mut d.displayed).labelled_by(l.id);
+        // FUN-003: use an existing device or function.
+        if let Some(pick) = existing_menu(state, ui, i, d.id) {
+            adopt(state, d, ctx, pick);
+        }
+        // DEV-042: the next free counter for these letters here.
+        if ui
+            .button(i.tr("Find new DT"))
+            .on_hover_text("Ctrl+N")
+            .clicked()
+            && let Some(dt) = new_dt(state, d, ctx, None)
+        {
+            d.displayed = dt;
+        }
+        // FLU-021: the circuits and items of ISO 1219-2 tags.
+        if state.iso_1219_tagged(d.id)
+            && ui
+                .button(i.tr("Select DT…"))
+                .on_hover_text(
+                    i.tr("The circuits and items in use, and the next free number of either"),
+                )
+                .clicked()
+        {
+            d.fluid_dt = Some(crate::fluid_ui::DtSelection::default());
+        }
+        // NUM-032, DEV-043: the identifier's subclasses.
+        crate::subclass_ui::dt_menu(state, ui, i, d, ctx);
+    });
+    ui.end_row();
+    ui.label(i.tr("Full DT"));
+    let syntax = &state.page_structure.syntax;
+    let dt = DtSettings::from_settings(&state.settings);
+    let typed = device_tag::from_displayed(&d.displayed, ctx, syntax, &dt)
+        .unwrap_or_else(|_| blocks_now.to_vec());
+    ui.horizontal(|ui| {
+        ui.weak(device_tag::full(&typed, syntax));
+        if ui
+            .button("…")
+            .on_hover_text(i.tr("Edit the full device tag"))
+            .clicked()
+        {
+            d.full_dt = Some(FullDt {
+                iso_1219: state.iso_1219_tagged(d.id),
+                ..FullDt::new(&typed, syntax)
+            });
+        }
+    });
+    ui.end_row();
+}
+
+/// The function definition, with its selection (FUN-010).
+fn definition_row(
+    state: &AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    d: &mut ComponentDialog,
+    symbol: Option<&SymbolRef>,
+) {
+    let def = seized_core::function_definitions::library().get(&d.definition);
+    let l = ui.label(i.tr("Function definition"));
+    ui.horizontal(|ui| {
+        ui.label(def.map_or("?", |d| d.name()));
+        if ui
+            .button("…")
+            .labelled_by(l.id)
+            .on_hover_text(i.tr("Choose the function definition"))
+            .clicked()
+        {
+            // FUN-010: no definition with fewer points than the symbol.
+            let min_points = symbol.and_then(|r| {
+                let doc = &state.session()?.doc;
+                seized_core::component::symbol(doc, &r.library, r.number).map(|s| s.point_count())
+            });
+            d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
+                choosing: true,
+                offer: crate::function_definitions_ui::Offer {
+                    min_points,
+                    point_type: def.and_then(seized_core::plc::point_type),
+                    ..Default::default()
+                },
+                keep_logic: d.keep_logic,
+                selected: seized_core::function_definitions::library()
+                    .definitions
+                    .iter()
+                    .position(|x| x.key == d.definition),
+                ..Default::default()
+            });
+        }
+    });
+    ui.end_row();
+}
+
 /// Show the dialog; true when it closes.
 pub fn dialog_ui(
     state: &mut AppState,
@@ -2061,13 +2186,14 @@ pub fn dialog_ui(
     d: &mut ComponentDialog,
 ) -> bool {
     // What the frame shows of the function, read once; the document is not held.
-    let Some((symbol, ctx, blocks_now, defaults)) = state.session().and_then(|s| {
+    let Some((symbol, ctx, blocks_now, defaults, placement)) = state.session().and_then(|s| {
         let o = s.doc.get(d.id)?;
         Some((
             SymbolRef::of(o),
             seized_core::boxes::context(&s.doc, o, &state.completion()),
             device_tag::blocks_of(o),
             Function(o).default_logic(),
+            seized_core::placement3d::is_item(o),
         ))
     }) else {
         return true;
@@ -2080,6 +2206,9 @@ pub fn dialog_ui(
         def.map_or("Function", |d| d.path[2].as_str()).to_string()
     };
     ui.horizontal(|ui| {
+        if placement {
+            ui.selectable_value(&mut d.tab, Tab::Placement3d, i.tr("Part placement (3D)"));
+        }
         ui.selectable_value(&mut d.tab, Tab::Function, i.tr(&category));
         // DEV-050: in global mode an auxiliary function's device has a tab of its own.
         if d.global && !d.main {
@@ -2167,6 +2296,9 @@ pub fn dialog_ui(
         if d.pattern.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Pattern, i.tr("Connection point pattern"));
         }
+        if d.points3d.is_some() {
+            ui.selectable_value(&mut d.tab, Tab::Points3d, i.tr("Connection point pattern"));
+        }
         ui.selectable_value(&mut d.tab, Tab::SymbolData, i.tr("Symbol / function data"));
         if d.display.is_some() {
             ui.selectable_value(&mut d.tab, Tab::Display, i.tr("Display"));
@@ -2189,6 +2321,11 @@ pub fn dialog_ui(
         Tab::ConnectedStructures => connected_structures_tab(state, ui, i, d),
         Tab::Harness => harness_tab(state, ui, i, d),
         Tab::Pattern => pattern_tab(state, ui, i, d),
+        Tab::Points3d => {
+            if let Some(t) = d.points3d.as_mut() {
+                crate::connection_points3d_ui::tab_ui(state, ui, i, d.id, t);
+            }
+        }
         Tab::Device => device_tab(state, ui, i, d),
         Tab::Parts => {
             if let Some(mut tab) = d.parts.take() {
@@ -2205,60 +2342,20 @@ pub fn dialog_ui(
             let targets = state.point_targets(d.id);
             crate::terminal_ui::connections_tab(ui, i, d, &defaults, &targets);
         }
+        Tab::Placement3d => {
+            egui::Grid::new("placement3d")
+                .num_columns(2)
+                .show(ui, |ui| {
+                    dt_rows(state, ui, i, d, &ctx, &blocks_now);
+                    definition_row(state, ui, i, d, symbol.as_ref());
+                });
+            crate::devices3d_ui::placement_tab(state, ui, i, d);
+        }
         Tab::Function => {
             egui::Grid::new("component_function")
                 .num_columns(2)
                 .show(ui, |ui| {
-                    let l = ui.label(i.tr("Displayed DT"));
-                    ui.horizontal(|ui| {
-                        ui.text_edit_singleline(&mut d.displayed).labelled_by(l.id);
-                        // FUN-003: use an existing device or function.
-                        if let Some(pick) = existing_menu(state, ui, i, d.id) {
-                            adopt(state, d, &ctx, pick);
-                        }
-                        // DEV-042: the next free counter for these letters here.
-                        if ui
-                            .button(i.tr("Find new DT"))
-                            .on_hover_text("Ctrl+N")
-                            .clicked()
-                            && let Some(dt) = new_dt(state, d, &ctx, None)
-                        {
-                            d.displayed = dt;
-                        }
-                        // FLU-021: the circuits and items of ISO 1219-2 tags.
-                        if state.iso_1219_tagged(d.id)
-                            && ui
-                                .button(i.tr("Select DT…"))
-                                .on_hover_text(i.tr(
-                                    "The circuits and items in use, and the next free number of either",
-                                ))
-                                .clicked()
-                        {
-                            d.fluid_dt = Some(crate::fluid_ui::DtSelection::default());
-                        }
-                        // NUM-032, DEV-043: the identifier's subclasses.
-                        crate::subclass_ui::dt_menu(state, ui, i, d, &ctx);
-                    });
-                    ui.end_row();
-                    ui.label(i.tr("Full DT"));
-                    let syntax = &state.page_structure.syntax;
-                    let dt = DtSettings::from_settings(&state.settings);
-                    let typed = device_tag::from_displayed(&d.displayed, &ctx, syntax, &dt)
-                        .unwrap_or_else(|_| blocks_now.clone());
-                    ui.horizontal(|ui| {
-                        ui.weak(device_tag::full(&typed, syntax));
-                        if ui
-                            .button("…")
-                            .on_hover_text(i.tr("Edit the full device tag"))
-                            .clicked()
-                        {
-                            d.full_dt = Some(FullDt {
-                                iso_1219: state.iso_1219_tagged(d.id),
-                                ..FullDt::new(&typed, syntax)
-                            });
-                        }
-                    });
-                    ui.end_row();
+                    dt_rows(state, ui, i, d, &ctx, &blocks_now);
                     // NUM-030: the project's sets, else the definition's.
                     let online = state.completion().online;
                     let (des, desc) = def.map_or((&[][..], &[][..]), |d| {
@@ -2496,38 +2593,7 @@ pub fn dialog_ui(
                         }
                     });
                     ui.end_row();
-                    let l = ui.label(i.tr("Function definition"));
-                    ui.horizontal(|ui| {
-                        ui.label(def.map_or("?", |d| d.name()));
-                        if ui
-                            .button("…")
-                            .labelled_by(l.id)
-                            .on_hover_text(i.tr("Choose the function definition"))
-                            .clicked()
-                        {
-                            // FUN-010: no definition with fewer points than the symbol.
-                            let min_points = symbol.as_ref().and_then(|r| {
-                                let doc = &state.session()?.doc;
-                                seized_core::component::symbol(doc, &r.library, r.number)
-                                    .map(|s| s.point_count())
-                            });
-                            d.choosing = Some(crate::function_definitions_ui::DefinitionsDialog {
-                                choosing: true,
-                                offer: crate::function_definitions_ui::Offer {
-                                    min_points,
-                                    point_type: def.and_then(seized_core::plc::point_type),
-                                    ..Default::default()
-                                },
-                                keep_logic: d.keep_logic,
-                                selected: seized_core::function_definitions::library()
-                                    .definitions
-                                    .iter()
-                                    .position(|x| x.key == d.definition),
-                                ..Default::default()
-                            });
-                        }
-                    });
-                    ui.end_row();
+                    definition_row(state, ui, i, d, symbol.as_ref());
                     ui.label(i.tr("Number of connection points"));
                     ui.label(d.logic.len().to_string());
                     ui.end_row();

@@ -478,6 +478,18 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             }
                             r
                         }
+                        SettingType::Color => {
+                            let mut rgb = seized_core::config_prefs::parse_colour(
+                                current.as_text().unwrap_or_default(),
+                            )
+                            .unwrap_or_default();
+                            let field = ui.color_edit_button_srgb(&mut rgb);
+                            if field.changed() {
+                                let [r, g, b] = rgb;
+                                new_value = Some(Value::Text(format!("#{r:02x}{g:02x}{b:02x}")));
+                            }
+                            field
+                        }
                         // EDT-012: a form of the type, or none; the project keeps a copy.
                         SettingType::Form(form_type) => {
                             let cur = current.as_text().unwrap_or_default().to_string();

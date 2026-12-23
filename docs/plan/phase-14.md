@@ -145,7 +145,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.6 | User manual and context help | UI-004 UI-005 | – | 1 |
 | [x] T14.7 | Symbols, forms, macros and sample projects | PRJ-004 | – | 1 |
 | [ ] T14.8 | Working in the 3D view with the mouse | 8 gap rows | – | 2 |
-| [ ] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
+| [x] T14.9 | Correct wire lengths | 1 gap row | D2 | 2 |
 | [ ] T14.10 | Wiring tools and wire fabrication | 8 gap rows | T14.8, T14.9 | 3 |
 | [x] T14.11 | 3D rendering, STEP import and 3D exchange | 3 gap rows | – | 1 |
 | [ ] T14.12 | Model views, 3D macros and enclosures | 6 gap rows | T14.8 | 3 |
@@ -677,7 +677,6 @@ T14.7: PRJ-004
 T14.8: DEV-040~ DEV-053~ EDT-011~ EDT-018~ EDT-021~ FDEF-084..087~ FUN-015~ GED-003~ GED-013~ GED-018~ GED-050~
   NEWS-017~ P3D-002..004~ P3D-006..008~ P3D-010~ P3D-012..018~ P3D-020~ P3D-022~ P3D-023~ P3D-027..033~
   P3D-036~ P3D-038..042~ P3D-045~ PART-022~ PART-023~ PART-031~ PDAT-018~
-T14.9: P3D-035~ PART-028~ RTE-012~ RTE-013~ RTE-019~
 T14.10: API-052~ CON-014~ CON-025~ CON-026~ CON-030~ CON-039~ FLU-034~ FLU-044~ MFG-046~ RTE-004..007~ RTE-009..011~
   RTE-014..018~ RTE-020..024~ RTE-026..039~
 T14.11: MFG-019~ MFG-039~ MFG-040~ P3D-026~ P3D-048~

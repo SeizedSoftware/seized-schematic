@@ -40,6 +40,22 @@ pub const IMPORT_DETAIL_SETTING: &str = "project.import3d.detail";
 pub const IMPORT_SEPARATE_SETTING: &str = "project.import3d.separate_items";
 pub const IMPORT_CORRECT_NORMALS_SETTING: &str = "project.import3d.correct_normals";
 
+/// Whether an item is immovably attached to its superior item (P3D-045): moved, it takes that
+/// one along.
+pub const ATTACHED_KEY: &str = "immovably_attached3d";
+
+/// Whether item `o` is immovably attached to its superior item: as set, else the body and the
+/// door of an enclosure are.
+pub fn attached(o: &Object) -> bool {
+    match o.get(ATTACHED_KEY) {
+        Some(Value::Bool(b)) => *b,
+        _ => {
+            let d = o.text(function::DEFINITION_KEY);
+            d == crate::mechanics3d::BODY_DEFINITION || d == crate::mechanics3d::DOOR_DEFINITION
+        }
+    }
+}
+
 /// Whether `o` is a 3D item.
 pub fn is_item(o: &Object) -> bool {
     o.class == function::CLASS
@@ -74,6 +90,20 @@ pub fn placement(o: &Object) -> Rigid {
     Rigid {
         translation: v3(x, y, z),
         rotation,
+    }
+}
+
+/// Puts item or logic element `o`, not stored yet, at `t` relative to its parent.
+pub fn put(o: &mut Object, t: &Rigid) {
+    for c in set_placement(o.id, t) {
+        if let Change::SetProp {
+            key,
+            value: Some(v),
+            ..
+        } = c
+        {
+            o.props.insert_raw(&key, 0, v);
+        }
     }
 }
 
@@ -168,16 +198,7 @@ pub fn new_item(parent: ObjectId, name: &str, hash: &str, t: &Rigid, definition:
         .insert_raw(function::DEFINITION_KEY, 0, Value::Text(definition.into()));
     o.props.insert_raw(NAME_KEY, 0, Value::Text(name.into()));
     o.props.insert_raw(MODEL_KEY, 0, Value::Text(hash.into()));
-    for c in set_placement(o.id, t) {
-        if let Change::SetProp {
-            key,
-            value: Some(v),
-            ..
-        } = c
-        {
-            o.props.insert_raw(&key, 0, v);
-        }
-    }
+    put(&mut o, t);
     o
 }
 

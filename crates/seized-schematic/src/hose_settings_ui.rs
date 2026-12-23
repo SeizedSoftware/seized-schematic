@@ -483,7 +483,7 @@ fn assignments_tab(ui: &mut egui::Ui, i: &I18n, sc: &mut Scheme) {
                     .iter()
                     .find(|(n, _)| *n == r.group)
                     .map_or_else(|| r.group.to_string(), |(_, t)| t.clone());
-                crate::widgets::choice(ui, &format!("hose_range_{k}_{j}"), &shown, |ui| {
+                crate::widgets::choice(ui, format!("hose_range_{k}_{j}"), &shown, |ui| {
                     for (n, t) in &groups {
                         ui.selectable_value(&mut r.group, *n, t);
                     }

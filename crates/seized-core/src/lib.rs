@@ -306,6 +306,7 @@ pub mod plc_views;
 pub mod plot_frame;
 pub mod plug;
 pub mod point_logic;
+pub mod point_pattern3d;
 pub mod potential;
 pub mod prod_admin;
 pub mod prod_check;

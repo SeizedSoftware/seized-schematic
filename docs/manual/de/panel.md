@@ -67,7 +67,7 @@ Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:in
 1. Öffnen Sie {cmd:data.layout_spaces_navigator} und legen Sie einen Bauraum an.
 2. Wählen Sie in der 3D-Ansicht **Platzieren**, dann **Gehäuse** oder **Freie Montageplatte**. Stellen Sie die Größe in der Zeile über der Ansicht ein und klicken Sie auf den Standort.
 3. Wählen Sie **Platzieren**, dann **Tragschiene** oder **Kabelkanal**. Klicken Sie auf der Montageplatte den Anfangs- und den Endpunkt an. Der Befehl macht mit dem nächsten Teil weiter, bis Sie Esc drücken.
-4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen.
+4. {cmd:data.mounting_layout_3d_navigator} listet die Betriebsmittel auf. Haken Sie einige an, klicken Sie auf **Geräte platzieren** und dann in der Ansicht auf eine Schiene oder Platte. Sie stehen im eingestellten **Abstand** nebeneinander. Sie können sie auch auf die Fläche ziehen. **Neues Gerät…** legt ein Betriebsmittel aus einem Artikel der Artikeldatenbank an und platziert es mit dem nächsten Klick.
 
 Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidieren würden, und das Programm lehnt eine solche Lage ab.
 
@@ -99,6 +99,7 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 |---|---|
 | {cmd:view3d.move} | Verschiebt die Auswahl von einem Basispunkt zu einem Ziel. Ein Teil, das auf einer anderen Fläche abgesetzt wird, gehört von da an zu ihr |
 | {cmd:view3d.duplicate} | Kopiert auf die gleiche Weise. **Gesamt** gibt an, wie viele es insgesamt sind |
+| {cmd:view3d.group} | Wählt mehrere Teile von da an gemeinsam aus. Ein Bezugspunkt, den Sie unter **Montagehilfen** an einem von ihnen festlegen, wird der Bezugspunkt der Gruppe: **Verschieben** und **Vervielfältigen** halten die Gruppe dann dort und fragen nur noch nach dem Ziel |
 | {cmd:view3d.rotate_90} | Dreht die Auswahl auf ihrer Fläche um einen rechten Winkel |
 | {cmd:view3d.rotate} | Dreht um einen beliebigen **Winkel** um eine Kante. Das näher angeklickte Ende bestimmt die Richtung |
 | {cmd:view3d.change_length} | Verschiebt das nähere Ende einer Schiene oder eines Kanals. Eine eingegebene Zahl ist die Längenänderung |
@@ -110,23 +111,42 @@ Die Vorschau zeigt, wohin ein Klick platziert. Sie wird rot, wo Teile kollidiere
 | {cmd:view3d.measure} | Misst zwischen zwei Punkten |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
 
+Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
+
+Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
+
 <a id="models-3d"></a>
 ### 3D-Modelle verwenden
 
 * {cmd:layout_space.import_step} liest eine STEP-Datei in ein Makroprojekt. Vereinen Sie ihre Teile, legen Sie über der Ansicht unter **Montagehilfen** ihre Montageflächen, Bezugspunkte und Basispunkte fest und speichern Sie sie als 3D-Makro. Nennen Sie das [Makro](glossary.md#macro) am Artikel. **Detaillierungsgrad** bestimmt, wie fein Rundungen gezeichnet werden. **Einzelne Elemente** macht jedes Objekt der Datei zu einem eigenen Objekt.
 * {cmd:layout_space.import_design_space} liest ein Gehäuse aus einem mechanischen CAD-System in einen neuen Bauraum. **Importieren** liest die Datei und listet dann ihre Objekte auf: Geben Sie jedem seine **Funktionsdefinition**, und schließen Sie mit **Importieren** ab. Die Zuordnungen lassen sich als **Schema** aufheben.
 * Eine große Datei braucht eine Weile. **Abbrechen** oder das Schließen des Dialogs beendet den Import und lässt das Projekt, wie es war.
-* Ein Artikel ohne Modell erscheint als Quader in seiner Größe.
+* Ein Gerät, dessen Artikel ein 3D-Makro als **Grafisches Makro** nennt, wird so platziert, wie das Makro es zeichnet. Ein Artikel ohne ein solches erscheint als Quader in seiner Größe.
 
 <a id="route-wires"></a>
 ### Die Drähte in 3D verlegen
 
-1. Platzieren Sie Kanäle, und Verlegewege dort, wo Drähte außerhalb von Kanälen laufen.
+1. Platzieren Sie Kanäle. Wo Drähte außerhalb von Kanälen laufen, zeichnen Sie Wege mit {cmd:view3d.routing_path}: Jeder Klick setzt den letzten Weg fort, bis Sie Esc drücken, und die Enden von Kanälen und Wegen fangen den Klick.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
 4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
 
-Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand.
+Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
+
+{cmd:view3d.routing_path_properties} gibt einem Weg eine eigene Länge, etwa für den Spielraum an einer Tür.
+
+<a id="connection-points"></a>
+### Festlegen, wo Drähte ein Gerät verlassen
+
+Die Anschlüsse kommen vom Artikel. So ändern Sie sie an einem platzierten Gerät:
+
+1. Wählen Sie über der Ansicht {cmd:view3d.connection_point} im Menü **Verlegung**.
+2. Klicken Sie die Fläche an, aus der die Drähte kommen, dann die Stelle des Anschlusses. **Bezeichnung** benennt ihn. Bleibt sie leer, erhält er die nächste freie.
+3. {cmd:view3d.connection_point_direction} richtet einen Anschluss oder alle Anschlüsse eines Geräts nach einer angeklickten Fläche aus.
+
+Die Eigenschaften des Geräts listen die Anschlüsse unter **Anschlussbild** auf. **Status** vergleicht jeden mit dem Artikel. **Lokales Anschlussbild** sagt, dass das Gerät eigene Anschlüsse hat. Nehmen Sie den Haken weg, um zu denen des Artikels zurückzukehren. **Anschlussbild anpassen** fügt die Anschlüsse hinzu, die das Gerät im Schaltplan hat.
+
+**Anschlussbild generieren** im Kontextmenü des Objekts im Navigator schreibt die Anschlüsse als neues Anschlussbild in die Artikeldatenbank. Benennen Sie es dort um und ordnen Sie es Artikeln zu.
 
 <a id="model-views"></a>
 ### Zeichnungen aus dem 3D-Aufbau machen
@@ -169,6 +189,7 @@ Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
 | Befehl | Zeigt |
 |---|---|
 | {cmd:view.mounting_aids} | Montageflächen, Punkte und Griffpunkte |
-| {cmd:view.connection_points_3d} | Anschlüsse mit ihrer Richtung |
+| {cmd:view.connection_points_3d} | Anschlüsse mit ihren Bezeichnungen, an durchscheinenden Geräten |
+| {cmd:view.connection_directions_3d} | die Richtung, in der Drähte jeden Anschluss verlassen |
 | {cmd:view.routing_network_3d} | die Wege, die Drähte nehmen können |
 | {cmd:view.drilling_view_3d} | Bohrungen und Ausbrüche |
