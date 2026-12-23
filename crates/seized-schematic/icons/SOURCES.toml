@@ -557,3 +557,6 @@
 "FormatText" = { kind = "tabler-derived", from = "typography + badge paint" }
 "FormatComponentTexts" = { kind = "own", from = "device + text lines + badge paint" }
 "UpdatesOpen" = { kind = "own", from = "circling arrow + arrow down" }
+"insert.window_legends" = { kind = "own", from = "mounting panel + list" }
+"edit.legend_items" = { kind = "own", from = "list + pencil" }
+"edit.update_main_elements" = { kind = "own", from = "device + arrow back" }

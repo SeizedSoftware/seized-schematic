@@ -130,6 +130,25 @@ pub fn copy_element(o: &Object, page: ObjectId, shape: Shape) -> (ObjectId, Chan
     (c.id, Change::Insert(c))
 }
 
+/// Points copy `o` at the copies (`copies`, by the original's id) of the elements it refers
+/// to: a property text at the function whose property it shows (GED-089), a GRAFCET element
+/// at the ones it follows (GED-088).
+pub fn follow_copies(o: &mut Object, copies: &std::collections::HashMap<ObjectId, ObjectId>) {
+    let owner = o
+        .get(crate::text::SPECIAL_OWNER_KEY)
+        .and_then(Value::as_text)
+        .and_then(ObjectId::parse)
+        .and_then(|id| copies.get(&id));
+    if let Some(id) = owner {
+        o.props.insert_raw(
+            crate::text::SPECIAL_OWNER_KEY,
+            0,
+            Value::Text(id.to_string()),
+        );
+    }
+    crate::grafcet::follow_copies(o, copies);
+}
+
 /// Copies of `elements` on `page`, each with the geometry and properties `f` gives it (or
 /// left out on `None`): each copied element's id with its copy's, in order, and the changes
 /// that insert them. A
@@ -194,6 +213,9 @@ pub fn copy_elements<'a>(
                 c.props.remove(crate::groups::GROUP_KEY, 0);
             }
         }
+    }
+    for c in copies.iter_mut().chain(&mut groups) {
+        follow_copies(c, &map);
     }
     let source: std::collections::HashMap<ObjectId, ObjectId> =
         map.iter().map(|(old, new)| (*new, *old)).collect();
