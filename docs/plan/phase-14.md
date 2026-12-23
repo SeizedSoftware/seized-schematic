@@ -36,7 +36,7 @@ counts them. Seized Draft and the repository split (ADR-0033) stay parked; they 
 * New projects get about 50 IEC symbols and a few forms; no macros, parts or sample projects are delivered.
 * No `TODO`, `FIXME`, `todo!()` or `unimplemented!()` in the code. Ignored tests: four performance measurements, the
   loopback test of the MCP server, and the plugin template test, which CI runs separately.
-* CI is green on Linux, Windows and macOS. Pull requests run Linux only.
+* CI is green on Linux, Windows and macOS. Draft pull requests run Linux only (ADR-0312).
 
 **Not verified:** the Acceptance lines of the delivered requirements were not re-tested one by one, and the program
 was not run for this plan. The live page could not be opened from the build environment; its template and data file in
@@ -129,7 +129,8 @@ and security review (T14.33), validation with other programs (T14.34), and the h
    when the ledger and this plan disagree, and when a portion is ticked while it has open rows.
 7. Done means: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
    `cargo test --workspace` and the plan checks pass; the change was looked at in the running application when it shows on
-   screen; and a manual `ci.yml` run is green on Windows and macOS before the last pull request of the portion.
+   screen; and Windows and macOS are green too on the last pull request of the portion: they run once it is no
+   draft any more, and a job without a machine is asked for again by itself.
 8. Do not regenerate the README's numbers: T14.1 does it once, then the coordinator at milestones, because every portion
    would conflict there. Tick your row when all of its work is merged.
 
