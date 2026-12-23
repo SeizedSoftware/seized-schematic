@@ -419,18 +419,14 @@ pub fn free_route(
             .props
             .insert_raw(CONNECTION_KEY, 0, Value::Text(id.to_string()));
         changes.push(Change::Insert(shape.clone()));
-        for ch in &changes {
-            crate::compress::apply_to(&mut scratch, ch);
-        }
+        crate::compress::apply_all(&mut scratch, &changes);
         out.extend(changes);
         let Some(r) = route_along(&scratch, &k, &shape, o, c) else {
             continue;
         };
         summary.routed += 1;
         let ch = crate::route3d::write(&scratch, root, &r, "");
-        for x in &ch {
-            crate::compress::apply_to(&mut scratch, x);
-        }
+        crate::compress::apply_all(&mut scratch, &ch);
         out.extend(ch);
     }
     (out, summary)

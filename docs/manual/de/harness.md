@@ -26,9 +26,9 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 <a id="harness-definitions"></a>
 ### Kabelbäume im Schaltplan festlegen
 
-{cmd:data.harness_navigator} listet die Kabelbäume und Kabeleinheiten des Schaltplanprojekts auf. **Neu** legt eine Definition an. Tragen Sie in den Eigenschaften von Steckern, Drähten und Kabeln den Namen ihres Kabelbaums ein.
+{cmd:data.harness_navigator} listet die Kabelbäume und Kabeleinheiten des Schaltplanprojekts auf. **Neu** legt eine Definition an. **Platzieren** in ihrem Kontextmenü zeichnet sie als Kasten um ihre Betriebsmittel auf einer Seite. Tragen Sie in den Eigenschaften von Steckern, Drähten und Kabeln den Namen ihres Kabelbaums ein.
 
-**Exportieren…** schreibt die Daten eines Kabelbaums für ein Kabelbaumprogramm. **Importieren…** liest Änderungen zurück und zeigt sie vorher zur Bestätigung.
+**Exportieren…** schreibt die Daten eines Kabelbaums für ein Kabelbaumprogramm. **Importieren…** liest Änderungen zurück und zeigt sie vorher zur Bestätigung, mit einer Spalte je Eigenschaft. **Nur relevante Spalten** blendet Spalten ohne Änderung aus. Ein Export nimmt die markierten Kabelbäume, oder mit **Auf gesamtes Projekt anwenden** alles.
 
 <a id="new-harness"></a>
 ### Ein Kabelbaumprojekt anlegen

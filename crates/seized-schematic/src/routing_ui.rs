@@ -11,14 +11,25 @@ use seized_core::topology as tp;
 use crate::i18n::I18n;
 use crate::state::{AppState, Dialog};
 
-/// Change route (CAB-056): the routed connections passing path `from`, those chosen moved
-/// to path `to`.
+/// Change route (CAB-056): the project's routed connections, those on the path the change
+/// started at chosen, moved to path `to` or, without one, back to the shortest track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RerouteDialog {
-    pub from: ObjectId,
-    /// Each multi-line connection passing it, its label and whether it changes route.
+    /// The path the route is taken off; none when an unrouted line was dragged.
+    pub from: Option<ObjectId>,
+    /// Each multi-line connection routed or not, its label and whether it changes route.
     pub rows: Vec<(ObjectId, String, bool)>,
     pub to: Option<ObjectId>,
+    /// Dropped away from any path: the specifications are cleared.
+    pub clear: bool,
+}
+
+/// What a drag on a topology page moves (CAB-056): the route through a path, taken at its
+/// middle snap point, or an unrouted line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RouteHandle {
+    Path(ObjectId),
+    Unrouted(ObjectId),
 }
 
 impl AppState {
@@ -47,14 +58,46 @@ impl AppState {
         let (changes, summary) =
             rt::route(&p.session.doc, root, only, &options, &self.completion());
         self.routing_step("Route", changes)?;
-        self.status = format!(
+        let mut status = format!(
             "{} {}, {} {}",
             summary.routed,
             self.i18n.tr("routed"),
             summary.unrouted,
             self.i18n.tr("without a track")
         );
+        for (problem, about) in &summary.messages {
+            status.push_str(&format!("; {}: {about}", self.i18n.tr(problem.text())));
+        }
+        self.status = status;
         Ok(summary)
+    }
+
+    /// Route from a selection (CAB-046): of pages, functions, routing paths, cables or
+    /// connections, wherever it was made.
+    pub fn route_selection(&mut self, selection: &[ObjectId]) -> Result<Summary, String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let ids = rt::connections_in(doc, selection, &self.completion());
+        if ids.is_empty() {
+            return Err("The selection has no connections to route".into());
+        }
+        self.route(Some(&ids))
+    }
+
+    /// The Route command (CAB-046): what is selected in the editor, else the pages selected
+    /// in the page navigator, else the project.
+    fn route_command(&mut self) -> Result<Summary, String> {
+        let selection: Vec<ObjectId> = if !self.element_selection.ids.is_empty() {
+            self.element_selection.ids.iter().copied().collect()
+        } else if !self.extra_selection.is_empty() {
+            self.extra_selection
+                .iter()
+                .copied()
+                .chain(self.selected_page)
+                .collect()
+        } else {
+            return self.route(None);
+        };
+        self.route_selection(&selection)
     }
 
     /// UpdateSegmentsFilling (AUTO-042): every manual path's fill capacity.
@@ -77,39 +120,137 @@ impl AppState {
         (paths.len() == 1).then(|| paths[0])
     }
 
-    /// Opens Change route for the selected path (CAB-056): its connections preselected.
-    pub fn open_reroute(&mut self) -> Result<(), String> {
-        let from = self.selected_path().ok_or("Select one routing path")?;
+    /// Opens Change route (CAB-056) listing every routed connection, those `on` holds
+    /// chosen.
+    pub(crate) fn reroute_dialog(
+        &mut self,
+        from: Option<ObjectId>,
+        on: &[ObjectId],
+    ) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let c = self.completion();
-        let rows = rt::through_path(doc, from)
-            .into_iter()
+        let rows = doc
+            .of_class(rt::CLASS)
+            .filter(|r| rt::is_topology(r))
             .filter_map(|r| {
-                let k: ObjectId = r.text(rt::ROUTED_KEY).parse().ok().map(ObjectId)?;
+                let k = rt::routed_connection(r)?;
                 let o = doc.get(k)?;
-                let label = format!(
-                    "{} {}",
+                // The ends name a connection that has neither cable nor designation yet.
+                let end = |e| crate::definition_point_ui::end_label(self, e);
+                let k_ref = seized_core::connection::ConnectionRef(o);
+                let label = [
                     seized_core::device_tag::shown(doc, o, &c),
-                    o.text(seized_core::connection_data::COLOR_KEY)
-                );
-                Some((k, label.trim().to_string(), true))
+                    o.text(seized_core::connection_data::COLOR_KEY).to_string(),
+                    format!("{} – {}", end(k_ref.source()), end(k_ref.target())),
+                ]
+                .join(" ");
+                Some((k, label.trim().to_string(), on.contains(&k)))
             })
             .collect();
         self.dialog = Some(Dialog::Reroute(RerouteDialog {
             from,
             rows,
             to: None,
+            clear: false,
         }));
         Ok(())
     }
 
+    /// Opens Change route for the selected path (CAB-056): its connections preselected.
+    pub fn open_reroute(&mut self) -> Result<(), String> {
+        let from = self.selected_path().ok_or("Select one routing path")?;
+        let on = self.connections_through(from);
+        self.reroute_dialog(Some(from), &on)
+    }
+
+    fn connections_through(&self, path: ObjectId) -> Vec<ObjectId> {
+        self.session().map_or_else(Vec::new, |s| {
+            rt::through_path(&s.doc, path)
+                .into_iter()
+                .filter_map(rt::routed_connection)
+                .collect()
+        })
+    }
+
+    /// What pressing at `p` on `page` takes hold of to change a route (CAB-056).
+    pub fn route_handle(
+        &self,
+        page: ObjectId,
+        p: seized_geom::Point,
+        tol: f64,
+    ) -> Option<RouteHandle> {
+        if !self.can_edit()
+            || !self.settings.bool(rt::SHOW_SETTING)
+            || !crate::topology_ui::is_topology_page(self, page)
+        {
+            return None;
+        }
+        let doc = &self.session()?.doc;
+        let middle = doc.children(page).find(|o| {
+            tp::is_path(o)
+                && tp::middle(o).is_some_and(|m| m.distance(p) <= tol)
+                && !rt::through_path(doc, o.id).is_empty()
+        });
+        if let Some(o) = middle {
+            return Some(RouteHandle::Path(o.id));
+        }
+        rt::page_courses(doc, page)
+            .into_iter()
+            .filter(|c| !c.routed)
+            .find(|c| {
+                let line = seized_geom::Shape::Polyline {
+                    points: c.points.clone(),
+                    closed: false,
+                    bulges: Vec::new(),
+                };
+                line.hit(p, tol, false)
+            })
+            .and_then(|c| c.routing_connection)
+            .and_then(|id| rt::routed_connection(doc.get(id)?))
+            .map(RouteHandle::Unrouted)
+    }
+
+    /// A drag of `handle` dropped at `p` (CAB-056): Change route onto the path there, or
+    /// clearing the specification when there is none.
+    pub fn drop_route(
+        &mut self,
+        page: ObjectId,
+        handle: RouteHandle,
+        p: seized_geom::Point,
+        tol: f64,
+    ) -> Result<(), String> {
+        let to = self
+            .session()
+            .and_then(|s| tp::path_at(&s.doc, page, p, tol));
+        let (from, on) = match handle {
+            RouteHandle::Path(id) => (Some(id), self.connections_through(id)),
+            RouteHandle::Unrouted(k) => (None, vec![k]),
+        };
+        if from.is_some() && to == from {
+            return Ok(());
+        }
+        self.reroute_dialog(from, &on)?;
+        if let Some(Dialog::Reroute(d)) = self.dialog.as_mut() {
+            d.to = to;
+            d.clear = to.is_none();
+        }
+        Ok(())
+    }
+
     /// Change route's OK (CAB-056): the chosen connections take path `d.to` by
-    /// specification and are routed again.
+    /// specification, or lose theirs, and are routed again.
     pub fn apply_reroute(&mut self, d: &RerouteDialog) -> Result<(), String> {
-        let to = d.to.ok_or("Choose the path the connections move to")?;
         let ids: Vec<ObjectId> = d.rows.iter().filter(|r| r.2).map(|r| r.0).collect();
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = rt::reroute_through(doc, &ids, to);
+        let changes = if d.clear {
+            rt::clear_specifications(doc, &ids)
+        } else {
+            rt::reroute_through(
+                doc,
+                &ids,
+                d.to.ok_or("Choose the path the connections move to")?,
+            )
+        };
         self.routing_step("Change route", changes)?;
         self.route(Some(&ids)).map(|_| ())
     }
@@ -152,20 +293,27 @@ impl AppState {
 /// The Change route dialog; true when it closes.
 pub fn dialog_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut RerouteDialog) -> bool {
     let choices = state.path_choices();
-    ui.label(i.tr("Connections through the path"));
-    for (_, label, on) in &mut d.rows {
-        ui.checkbox(on, format!("{}: {label}", i.tr("Change route")));
-    }
+    ui.label(i.tr("Routing connections that change route"));
+    egui::ScrollArea::vertical()
+        .max_height(260.0)
+        .show(ui, |ui| {
+            for (_, label, on) in &mut d.rows {
+                ui.checkbox(on, label.as_str());
+            }
+        });
+    ui.checkbox(&mut d.clear, i.tr("Clear the routing track specification"));
     let shown =
         d.to.and_then(|t| choices.iter().find(|(id, _)| *id == t))
             .map_or(String::new(), |(_, n)| n.clone());
-    egui::ComboBox::from_label(i.tr("New path"))
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            for (id, name) in choices.iter().filter(|(id, _)| *id != d.from) {
-                ui.selectable_value(&mut d.to, Some(*id), name);
-            }
-        });
+    ui.add_enabled_ui(!d.clear, |ui| {
+        egui::ComboBox::from_label(i.tr("New path"))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (id, name) in choices.iter().filter(|(id, _)| Some(*id) != d.from) {
+                    ui.selectable_value(&mut d.to, Some(*id), name);
+                }
+            });
+    });
     let mut done = false;
     ui.horizontal(|ui| {
         if ui.button(i.tr("OK")).clicked() {
@@ -186,9 +334,9 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         ActionDef::new(
             "topology.route",
             "Route",
-            "Route the project's connections through the topology network",
+            "Route the selected connections, or the project's, through the topology network",
         ),
-        |s: &mut AppState, _| s.route(None).map(|_| ()).map_err(ActionError::Failed),
+        |s: &mut AppState, _| s.route_command().map(|_| ()).map_err(ActionError::Failed),
     );
     r.enabled_when("topology.route", AppState::can_edit);
     r.register(
@@ -377,7 +525,10 @@ mod tests {
             vec![Point::new(0.0, 0.0), Point::new(50.0, 50.0)],
             vec![Point::new(50.0, 50.0), Point::new(100.0, 0.0)],
         ] {
-            s.start_tool(crate::tools::Tool::RoutingPath { points: Vec::new() });
+            s.start_tool(crate::tools::Tool::RoutingPath {
+                points: Vec::new(),
+                existing: None,
+            });
             for p in points {
                 s.pick_with(topo, p, 1.0, false).unwrap();
             }

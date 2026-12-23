@@ -109,13 +109,15 @@ pub fn parsed(o: &Object) -> Option<Rc<Symbol>> {
 }
 
 /// The first symbol of the project's libraries, by library and number, showing exactly
-/// `definition`, with its library's name; symbols locked against new placement left out.
+/// `definition`, with its library's name; topology symbols and those locked against new
+/// placement left out.
 pub fn showing(doc: &Document, definition: &str) -> Option<(String, Rc<Symbol>)> {
     libraries(doc).into_iter().find_map(|lib| {
         doc.children(lib.id)
             .filter(|o| o.class == SYMBOL_CLASS)
             .filter_map(parsed)
-            .filter(|s| !s.prevent_placement && s.function.as_deref() == Some(definition))
+            .filter(|s| !s.prevent_placement && s.topology.is_none())
+            .filter(|s| s.function.as_deref() == Some(definition))
             .min_by_key(|s| s.number)
             .map(|s| (lib.name, s))
     })
@@ -133,6 +135,15 @@ pub fn for_definition(doc: &Document, definition: &str) -> Option<(String, Rc<Sy
             .filter(|d| d.key.rsplit_once('/').is_some_and(|(g, _)| g == group))
             .find_map(|d| showing(doc, &d.key))
     })
+}
+
+/// The topology symbols of library object `lib` (CAB-043, ADR-0265).
+pub fn topology_symbols(doc: &Document, lib: ObjectId) -> Vec<Rc<Symbol>> {
+    doc.children(lib)
+        .filter(|o| o.class == SYMBOL_CLASS)
+        .filter_map(parsed)
+        .filter(|s| s.topology.is_some())
+        .collect()
 }
 
 /// The project's connection definition point symbols (CAB-019: chosen for cables and

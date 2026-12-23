@@ -66,6 +66,12 @@ pub fn membership(o: &Object) -> Option<(Kind, String)> {
     })
 }
 
+/// Whether the wire harness navigator lists `o` (CAB-075): a definition or a component.
+pub fn is_listed(o: &Object) -> bool {
+    (o.class == function::CLASS || o.class == crate::connection::CLASS)
+        && (definition_kind(o).is_some() || membership(o).is_some())
+}
+
 /// A wire harness or cable unit (CAB-070): its definitions and its components.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Harness {
@@ -162,29 +168,67 @@ pub fn new_definition(
     Ok((id, ch))
 }
 
-/// The changes placing definition `id` on `page` at `at` (CAB-071): a small rectangle the
-/// scene draws with its DT, as device boxes are (ADR-0106).
-pub fn place(
-    doc: &Document,
-    id: ObjectId,
-    page: ObjectId,
-    at: seized_geom::Point,
-) -> Result<Vec<Change>, String> {
-    let o = doc.get(id).ok_or("the definition no longer exists")?;
-    definition_kind(o).ok_or("Not a wire harness or cable unit definition")?;
-    let shape = seized_geom::Shape::Rectangle {
-        corner: at,
-        width: 30.0,
-        height: 8.0,
-        angle: 0.0,
-    };
-    Ok(vec![
-        Change::SetParent {
-            id,
-            parent: Some(page),
-        },
-        Change::set(id, crate::graphics::GEOMETRY_KEY, Value::Shape(shape)),
-    ])
+/// What a harness or cable unit is shown with below its definitions (CAB-075).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contents {
+    /// The definitions' first parts, the assembly parts.
+    pub assembly: Vec<ObjectId>,
+    /// The components by the category of their function definition; a connection's is
+    /// "Connections".
+    pub categories: std::collections::BTreeMap<String, Vec<ObjectId>>,
+    /// The definitions' further parts: components without a function.
+    pub others: Vec<ObjectId>,
+}
+
+/// The category a component is listed under (CAB-075).
+pub fn category(o: &Object) -> String {
+    if o.class == crate::connection::CLASS {
+        return "Connections".into();
+    }
+    Function(o)
+        .definition()
+        .map(|d| d.path[2].clone())
+        .unwrap_or_default()
+}
+
+/// The contents of harness `h` as the navigator's tree shows them (CAB-075).
+pub fn contents(doc: &Document, h: &Harness) -> Contents {
+    let mut out = Contents::default();
+    for def in &h.definitions {
+        let mut parts = crate::part_reference::references(doc, *def)
+            .into_iter()
+            .map(|r| r.id);
+        out.assembly.extend(parts.next());
+        out.others.extend(parts);
+    }
+    for o in h.components.iter().filter_map(|id| doc.get(*id)) {
+        out.categories.entry(category(o)).or_default().push(o.id);
+    }
+    out
+}
+
+/// The parts of component `id` shown on levels of their own (CAB-075): those allocated to
+/// the source or target of a connection, and accessories.
+pub fn accessories(doc: &Document, id: ObjectId) -> Vec<(&'static str, ObjectId)> {
+    use crate::part_reference as pr;
+    use crate::wiring3d::{ALLOCATION_KEY, Allocation};
+    pr::references(doc, id)
+        .into_iter()
+        .filter_map(|r| {
+            let allocation = r
+                .get(ALLOCATION_KEY)
+                .and_then(Value::as_int)
+                .map_or(Allocation::Part, Allocation::from_code);
+            let accessory = || {
+                pr::stored(doc, r.text(pr::NUMBER_KEY), r.text(pr::VARIANT_KEY))
+                    .is_some_and(crate::part_structure::is_accessory)
+            };
+            match allocation {
+                Allocation::Part => accessory().then_some(("Accessory", r.id)),
+                end => Some((end.name(), r.id)),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -223,7 +267,18 @@ mod tests {
         let c = Completion::default();
         let (def, ch) = new_definition(&s.doc, Kind::Harness, "H-Door", "WH1", &c).unwrap();
         s.commit("def", ch).unwrap();
-        let ch = place(&s.doc, def, page, seized_geom::Point::new(20.0, 20.0)).unwrap();
+        let ch = crate::boxes::place_existing(
+            &s.doc,
+            def,
+            page,
+            seized_geom::Shape::Rectangle {
+                corner: seized_geom::Point::new(20.0, 20.0),
+                width: 40.0,
+                height: 20.0,
+                angle: 0.0,
+            },
+        )
+        .unwrap();
         s.commit("place", ch).unwrap();
         assert!(Function(s.doc.get(def).unwrap()).is_placed(&s.doc));
         assert!(!crate::cable::is_cable(s.doc.get(def).unwrap()));

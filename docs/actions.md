@@ -3860,6 +3860,18 @@ Net definition point: Place a net definition point on a connection line: the net
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `insert.partial_routing_path_down`
+
+Partial routing path downwards: Continue the network on another level: place the path down on a routing point
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `insert.partial_routing_path_up`
+
+Partial routing path upwards: Continue the network on another level: place the path up on a routing point
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `insert.phase_busbar`
 
 Phase busbar: Draw a phase busbar across connections: they become phase busbar connections, left out of wiring
@@ -5515,7 +5527,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `topology.route`
 
-Route: Route the project's connections through the topology network
+Route: Route the selected connections, or the project's, through the topology network
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -5670,6 +5682,12 @@ Channels: menus, command line, scripts.
 ## `view.navigator`
 
 Page navigator: Show or hide the page navigator
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `view.net_tracking`
+
+Net tracking: Click a connection line: its net is highlighted on every page
 
 Channels: menus, command line, scripts, ribbon customization.
 

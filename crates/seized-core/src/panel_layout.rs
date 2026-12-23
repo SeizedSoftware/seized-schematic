@@ -733,9 +733,7 @@ pub fn place_multiple(
         });
         match placed {
             Ok((body, id, changes)) => {
-                for ch in &changes {
-                    crate::compress::apply_to(&mut scratch, ch);
-                }
+                crate::compress::apply_all(&mut scratch, &changes);
                 out.extend(changes);
                 ids.push(id);
                 previous = Some(body);
