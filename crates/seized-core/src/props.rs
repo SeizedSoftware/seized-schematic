@@ -3985,6 +3985,13 @@ impl PropertyRegistry {
             PropertyDef::new(crate::macros::PAGE_MACRO_NAME_KEY, "Page macro", Text)
                 .read_only()
                 .category("Macro"),
+            PropertyDef::new(
+                crate::macros::PAGE_MACRO_INSERTED_BY_KEY,
+                "Macro inserted by",
+                Text,
+            )
+            .read_only()
+            .category("Macro"),
             storage_def(),
             source_def(),
             PropertyDef::new("creator", "Creator", Text).category("Lifecycle"),
@@ -4939,6 +4946,11 @@ impl PropertyRegistry {
                     PropertyDef::new(
                         ph::REMOVE_AFTER_GENERATION_KEY,
                         "Remove placeholder object after generation",
+                        Bool,
+                    ),
+                    PropertyDef::new(
+                        ph::IN_PRE_PLANNING_KEY,
+                        "Consider placeholder object in the pre-planning",
                         Bool,
                     ),
                     PropertyDef::new(ph::DATA_KEY, "Assignments and value sets", Text).internal(),

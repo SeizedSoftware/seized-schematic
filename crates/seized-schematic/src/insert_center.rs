@@ -134,6 +134,18 @@ pub struct InsertCenter {
     pub focus_find: bool,
     /// The information table's sort, which the tiles follow (DEV-004).
     pub sort: crate::table::Sort,
+    /// The part chosen in the Devices folder.
+    pub device: Option<(String, String)>,
+    /// What inserting it shows (NEWS-007).
+    device_preview: Option<HeldPreview>,
+}
+
+/// The preview of a part and the revision of the project it was read at.
+#[derive(Debug, Clone, PartialEq)]
+struct HeldPreview {
+    part: (String, String),
+    revision: u64,
+    preview: Option<crate::device_insert_ui::DevicePreview>,
 }
 
 /// The scheme group of the insert center (DEV-016).
@@ -840,7 +852,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
             let tagged = all.get(name).map(|t| t.symbols.clone()).unwrap_or_default();
             devices_folder(state, ui, &i, Some(&tagged));
         }
-        Some(Folder::Devices) => devices_folder(state, ui, &i, None),
+        // The list takes the whole height; devices have no tiles.
+        Some(Folder::Devices) => {
+            devices_folder(state, ui, &i, None);
+            return;
+        }
         Some(Folder::Favorites) => {
             // DEV-015: favorites go to and come from other workstations as XML.
             ui.horizontal(|ui| {
@@ -919,7 +935,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     }
     let table_height = (ui.available_height() * 0.35).clamp(80.0, 260.0);
     ui.allocate_ui(
-        egui::vec2(ui.available_width(), ui.available_height() - table_height),
+        // Below a list longer than the panel nothing is left.
+        egui::vec2(
+            ui.available_width(),
+            (ui.available_height() - table_height).max(0.0),
+        ),
         |ui| {
             tile_grid(state, ui, &tiles);
         },
@@ -1272,8 +1292,6 @@ fn tile_grid(state: &mut AppState, ui: &mut egui::Ui, tiles: &[Tile]) {
         });
 }
 
-/// One tile: the drawing, the name, the favorite star and the variant badge (DEV-002); a
-/// variant tile (`shown`) names its variant.
 /// What the tiles of a frame mark: favorites and tagged symbols, read once (they are
 /// settings text, not worth parsing per tile).
 struct Marks {
@@ -1281,6 +1299,8 @@ struct Marks {
     tags: seized_core::tags::Tags,
 }
 
+/// One tile: the drawing, the name, the favorite star and the variant badge (DEV-002); a
+/// variant tile (`shown`) names its variant.
 fn tile_ui(
     state: &mut AppState,
     ui: &mut egui::Ui,
@@ -1403,9 +1423,9 @@ fn tile_ui(
     }
 }
 
-/// The Devices folder (FUN-027): the parts of the parts database with function templates,
-/// accessories left out, the parts pre-filter and Find applied; double-click inserts the
-/// part's device. With `only`, the devices of these keys, as a tag's or the Favorites folder
+/// The Devices folder (FUN-027): the parts of the parts database with function templates, or
+/// with a schematic macro when macros are considered, accessories left out, the parts
+/// pre-filter and Find applied; double-click inserts the part's device. With `only`, the devices of these keys, as a tag's or the Favorites folder
 /// shows them beside its symbols (DEV-006, DEV-007).
 fn devices_folder(
     state: &mut AppState,
@@ -1437,6 +1457,9 @@ fn devices_folder(
             .and_then(|s| seized_core::filter::Filter::from_values(&s.values).ok())
     };
     let needle = state.insert_center.find.trim().to_lowercase();
+    let consider = state
+        .settings
+        .bool(crate::device_insert_ui::CONSIDER_MACRO_SETTING);
     let Some(db) = state.parts.as_ref() else {
         return;
     };
@@ -1445,7 +1468,10 @@ fn devices_folder(
         .filter(|p| !seized_core::part_structure::is_accessory(p))
         // PART-026: supplemental parts are never inserted on their own.
         .filter(|p| !seized_core::parts::is_supplemental(p))
-        .filter(|p| !seized_core::function_template::templates(doc, p.id).is_empty())
+        .filter(|p| {
+            !seized_core::function_template::templates(doc, p.id).is_empty()
+                || (consider && state.macro_of_part(p).is_some_and(|(f, _)| f.is_file()))
+        })
         .filter(|p| prefilter.as_ref().is_none_or(|f| f.matches(p, &fmt)))
         .filter(|p| {
             only.is_none_or(|keys| {
@@ -1479,8 +1505,19 @@ fn devices_folder(
     let mut chosen = None;
     let mut favorite = None;
     let mut tag = None;
+    // The preview keeps its height, chosen or not: a list moving at the first click would put
+    // another device under the second click of a double-click. Beside a folder's symbols the
+    // list has half the height and no preview.
+    let height = ui.available_height();
+    let list_height = if only.is_none() {
+        height - (height * 0.35).clamp(0.0, 220.0)
+    } else {
+        height * 0.5
+    };
     egui::ScrollArea::vertical()
         .id_salt("insert_center_devices")
+        .auto_shrink(only.is_some())
+        .max_height(list_height.max(0.0))
         .show(ui, |ui| {
             for (n, v, t) in &devices {
                 let label = if v.is_empty() {
@@ -1489,6 +1526,7 @@ fn devices_folder(
                     format!("{n} ({v})  {t}")
                 };
                 let key = seized_core::tags::part_key(n, v);
+                let device = Some((n.clone(), v.clone()));
                 let r = ui
                     .horizontal(|ui| {
                         let is_favorite = favorites.contains(&key);
@@ -1506,13 +1544,16 @@ fn devices_folder(
                         {
                             tag = Some((key.clone(), label.clone()));
                         }
-                        ui.selectable_label(false, label)
+                        ui.selectable_label(state.insert_center.device == device, label)
                             .interact(egui::Sense::drag())
                             .on_hover_text(i.tr("Double-click inserts the device"))
                     })
                     .inner;
                 // UI-022: dragged onto a page, the device is inserted there.
                 crate::device_insert_ui::drag_part(ui, &r, n, v);
+                if r.clicked() {
+                    state.insert_center.device = device;
+                }
                 if r.double_clicked() {
                     chosen = Some((n.clone(), v.clone()));
                 }
@@ -1527,11 +1568,43 @@ fn devices_folder(
         let d = state.assign_tags_to(key, label);
         state.dialog = Some(crate::state::Dialog::AssignTags(d));
     }
+    if only.is_none() {
+        ui.separator();
+        device_preview(state, ui, i);
+    }
     if let Some((n, v)) = chosen
         && let Err(e) = state.insert_device(&n, &v)
     {
         state.status = e;
     }
+}
+
+/// What inserting the chosen part puts on the cursor (NEWS-007), below the list; read again
+/// when the project changed, since the next device gets another DT.
+fn device_preview(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let Some(part) = state.insert_center.device.clone() else {
+        ui.weak(i.tr("Click a device to see what will be inserted"));
+        return;
+    };
+    let revision = state.session().map_or(0, |s| s.doc.revision());
+    let held = state
+        .insert_center
+        .device_preview
+        .take()
+        .filter(|h| h.part == part && h.revision == revision)
+        .unwrap_or_else(|| HeldPreview {
+            preview: state.device_preview(&part.0, &part.1),
+            part,
+            revision,
+        });
+    if let Some(p) = &held.preview {
+        egui::ScrollArea::vertical()
+            .id_salt("insert_center_device_preview")
+            .show(ui, |ui| {
+                crate::device_insert_ui::device_preview_ui(state, ui, i, p);
+            });
+    }
+    state.insert_center.device_preview = Some(held);
 }
 
 #[cfg(test)]
@@ -1561,8 +1634,8 @@ mod tests {
         assert!(!iec.is_empty());
         assert_eq!(
             special.len(),
-            17,
-            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption point (CON-016), the bundle connection points (FLU-007), the net definition point (CON-047) and the piping definition point (PRE-046)"
+            18,
+            "the connection symbols (CON-002), the definition points (CON-011, CON-049), the interruption points (CON-016, CON-038), the bundle connection points (FLU-007), the net definition point (CON-047) and the piping definition point (PRE-046)"
         );
         let single = s.insert_center_tiles(Some(&Folder::Library(
             seized_core::symbol_starter::SINGLE_LINE_NAME.into(),
@@ -1867,5 +1940,42 @@ mod tests {
             names_only
         );
         assert!(s.use_center_scheme("Missing").is_err());
+    }
+
+    #[test]
+    fn every_folder_shows_in_a_low_panel() {
+        // A long list of devices or tags left less than nothing for the tiles below it.
+        let (_tmp, mut s) = with_page();
+        let mut tags = s.tags();
+        for n in 0..40 {
+            let name = format!("t{n}");
+            tags.create(&name, 0, "").unwrap();
+            tags.assign(
+                &name,
+                &seized_core::tags::symbol_key("IEC_Symbol", 1),
+                0,
+                "",
+            )
+            .unwrap();
+        }
+        s.store_tags(&tags).unwrap();
+        let mut folders: Vec<Option<Folder>> = vec![None];
+        folders.extend(Folder::HOME.into_iter().map(Some));
+        folders.push(Some(Folder::Tag("t1".into())));
+        for f in folders {
+            s.insert_center.path = f.into_iter().collect();
+            let ctx = egui::Context::default();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 200.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| show(&mut s, ui));
+                out.textures_delta.clear();
+            }
+        }
     }
 }

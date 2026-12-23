@@ -91,6 +91,7 @@ pub const INTERFACE_KEY: &str = "bus_interface_name";
 pub const MAIN_PORT_KEY: &str = "bus_interface_main_bus_port";
 pub const PHYSICAL_NETWORK_KEY: &str = "physical_network_name";
 pub const BUS_ID_KEY: &str = "physical_network_bus_id_item_number";
+pub const SUBNET_KEY: &str = "subnet_mask";
 pub const BUS_ID_2_KEY: &str = "physical_network_bus_id_item_number_2";
 pub const IGNORE_BUS_ID_KEY: &str = "ignore_missing_bus_id";
 pub const LOGICAL_NETWORK_KEY: &str = "logical_network_name";
@@ -282,6 +283,25 @@ pub fn is_point(o: &Object) -> bool {
 /// (PLC-007).
 pub fn is_bus_port_definition(d: &crate::function_definitions::Definition) -> bool {
     d.report == ReportRole::PlcPoint && d.path[3].to_lowercase().contains("network / bus cable")
+}
+
+/// Which PLC connection points a definition is for: bus ports and normal points are object
+/// types of their own (NEWS-015).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointType {
+    BusPort,
+    Point,
+}
+
+/// The type of point functions of definition `d` are; none for other functions.
+pub fn point_type(d: &crate::function_definitions::Definition) -> Option<PointType> {
+    (d.report == ReportRole::PlcPoint).then(|| {
+        if is_bus_port_definition(d) {
+            PointType::BusPort
+        } else {
+            PointType::Point
+        }
+    })
 }
 
 /// What PLC function `o` is; none for other functions. A point's kind comes from the type
@@ -610,13 +630,14 @@ const SHARED: [&str; 4] = [
 ];
 
 /// The data a bus port shares with its other representations (PLC-013): the bus data.
-pub(crate) const SHARED_BUS: [&str; 11] = [
+pub(crate) const SHARED_BUS: [&str; 12] = [
     BUS_SYSTEM_KEY,
     OTHER_BUS_SYSTEM_KEY,
     MAIN_PORT_KEY,
     PHYSICAL_NETWORK_KEY,
     BUS_ID_KEY,
     BUS_ID_2_KEY,
+    SUBNET_KEY,
     IGNORE_BUS_ID_KEY,
     LOGICAL_NETWORK_KEY,
     MASTER_KEY,

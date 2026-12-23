@@ -690,7 +690,19 @@ pub fn resolve_layers(
             out.insert(k, v.clone());
         }
     }
+    // A value keeps the unit of the layer that gives it: given without one, it takes none
+    // from the layers below.
+    const UNITS: [(&str, &str); 3] = [
+        (CROSS_SECTION_KEY, CROSS_SECTION_UNIT_KEY),
+        (ALTERNATIVE_KEY, ALTERNATIVE_UNIT_KEY),
+        (LENGTH_KEY, LENGTH_UNIT_KEY),
+    ];
     for layer in layers {
+        for (value, unit) in UNITS {
+            if layer.get(value).is_some_and(|v| !is_empty(v)) {
+                out.remove(unit);
+            }
+        }
         for key in definition_point_keys().filter(|k| !only_from_definition_points(k)) {
             if let Some(v) = layer.get(key).filter(|v| !is_empty(v)) {
                 out.insert(key, v.clone());
@@ -727,13 +739,7 @@ pub fn resolve_layers(
             out.insert(key, v);
         }
     }
-    // A value given with its unit at one layer keeps that layer's unit: a definition
-    // point's cross-section without a unit takes none from the defaults.
-    for (value, unit) in [
-        (CROSS_SECTION_KEY, CROSS_SECTION_UNIT_KEY),
-        (ALTERNATIVE_KEY, ALTERNATIVE_UNIT_KEY),
-        (LENGTH_KEY, LENGTH_UNIT_KEY),
-    ] {
+    for (value, unit) in UNITS {
         let from_point = points.iter().find(|o| {
             o.get(value)
                 .is_some_and(|v| !is_empty(v) && passes(valid_data(o), value))
@@ -868,6 +874,35 @@ mod tests {
 
     fn text(s: &str) -> Value {
         Value::Text(s.into())
+    }
+
+    #[test]
+    fn a_layers_value_keeps_its_own_unit() {
+        // CON-028: AWG from the project, a potential's 0.75 without a unit is not AWG; a
+        // signal that gives only a unit leaves the value to the layers below.
+        let d = Defaults {
+            values: vec![
+                (CROSS_SECTION_KEY, text("18")),
+                (CROSS_SECTION_UNIT_KEY, Value::Int(2)),
+                (LENGTH_KEY, Value::Dec(20.0)),
+                (LENGTH_UNIT_KEY, Value::Int(3)),
+            ],
+        };
+        let mut potential = Object::new(crate::potential::CLASS);
+        potential
+            .props
+            .insert_raw(CROSS_SECTION_KEY, 0, text("0.75"));
+        let got = resolve_layers(&d, &[&potential], &[], false);
+        assert_eq!(got.get(CROSS_SECTION_KEY), Some(&text("0.75")));
+        assert_eq!(got.get(CROSS_SECTION_UNIT_KEY), None);
+        assert_eq!(got.get(LENGTH_UNIT_KEY), Some(&Value::Int(3)));
+        let mut signal = Object::new(crate::potential::CLASS);
+        signal
+            .props
+            .insert_raw(CROSS_SECTION_UNIT_KEY, 0, Value::Int(1));
+        let got = resolve_layers(&d, &[&potential, &signal], &[], false);
+        assert_eq!(got.get(CROSS_SECTION_KEY), Some(&text("0.75")));
+        assert_eq!(got.get(CROSS_SECTION_UNIT_KEY), Some(&Value::Int(1)));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use seized_core::object::ObjectId;
 use seized_core::part_properties::{self as pp, FreeProperty};
+use seized_core::scheme::{SameName, SchemeOrigin};
 use seized_core::user_properties::{self as up, FieldType, UserProperty};
 use seized_core::value::Value;
 
@@ -109,7 +110,7 @@ impl AppState {
         if set.get(name).is_some() {
             set.save(name, values).map_err(|e| e.to_string())?;
         } else {
-            set.create(name, "", seized_core::scheme::SchemeOrigin::User, values)
+            set.create(name, "", SchemeOrigin::User, values)
                 .map_err(|e| e.to_string())?;
         }
         self.save_user_schemes(&self.part_property_schemes)
@@ -126,7 +127,7 @@ impl AppState {
     /// delivered ones are everywhere already.
     pub fn export_part_property_schemes(&self) -> Result<Option<usize>, String> {
         let set = &self.part_property_schemes;
-        let own = set.of_origin(seized_core::scheme::SchemeOrigin::User);
+        let own = set.of_origin(SchemeOrigin::User);
         let names: Vec<&str> = own.iter().map(|s| s.name.as_str()).collect();
         let text = set.export(&names).map_err(|e| e.to_string())?;
         let Some(path) = self.picker.save_file(
@@ -151,9 +152,14 @@ impl AppState {
         };
         let text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let same = if replace {
+            SameName::Overwrite
+        } else {
+            SameName::Refuse
+        };
         let names = self
             .part_property_schemes
-            .import(&text, seized_core::scheme::SchemeOrigin::User, replace)
+            .import(&text, SchemeOrigin::User, same)
             .map_err(|e| e.to_string())?;
         self.save_user_schemes(&self.part_property_schemes)?;
         Ok(Some(names.len()))

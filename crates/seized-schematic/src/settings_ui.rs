@@ -306,6 +306,18 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         }
         ui.separator();
     }
+    // CON-038: the schemes smart connect's settings choose from.
+    if page.starts_with("Project/") && page.contains("Smart connect") {
+        if ui
+            .button(i.tr("Interruption point symbol schemes…"))
+            .clicked()
+        {
+            state.dialog = Some(crate::state::Dialog::InterruptionSchemes(Box::new(
+                state.interruption_schemes_dialog(),
+            )));
+        }
+        ui.separator();
+    }
     // UI-046: the project's settings carry the colour of its group.
     if page.starts_with("Project/")
         && let Some(c) = state.project_color()
@@ -474,6 +486,16 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                                 }
                                 new_value = Some(Value::Text(sel));
                             }
+                            r
+                        }
+                        SettingType::InterruptionScheme => {
+                            let (r, chosen) = crate::smart_connect_ui::scheme_combo(
+                                state,
+                                ui,
+                                d.path,
+                                current.as_text().unwrap_or_default(),
+                            );
+                            new_value = chosen.map(Value::Text);
                             r
                         }
                         // CAB-019: one of the project's definition point symbols.
