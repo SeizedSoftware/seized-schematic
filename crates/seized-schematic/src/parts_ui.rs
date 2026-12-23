@@ -6,7 +6,7 @@ use eframe::egui;
 use seized_core::format::Choice;
 use seized_core::parts::{UNIT_SYSTEM_KEY, UnitSystem};
 use seized_core::value::Value;
-use seized_store::parts_store::{EXTENSION, PartsDb};
+use seized_store::parts_store::{EXTENSION, Format, PartsDb};
 
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -64,10 +64,16 @@ impl AppState {
             // ADR-0105: the database may lie on an SQL Server.
             if self.settings.text(SOURCE_SETTING) == SOURCE_SERVER {
                 let server = self.sql_server();
-                if server.catalog.trim().is_empty() {
-                    return Err("Choose the parts database on the SQL Server first".into());
+                if !server.is_complete() {
+                    // ADR-0105: neither a password nor a connection string outlives the
+                    // session.
+                    return Err(
+                        "Enter the parts database's connection (SQL Server database…)".into(),
+                    );
                 }
-                self.parts = Some(seized_store::sql_server::open_parts(&server)?);
+                let (db, format) = seized_store::sql_server::open_parts(&server)?;
+                self.parts = Some(db);
+                self.parts_format = format;
                 self.install_parts_rules();
                 return Ok(self.parts.as_mut().expect("opened above"));
             }
@@ -76,20 +82,75 @@ impl AppState {
                 return Err("Choose a parts database first (Parts database…)".into());
             }
             let path = std::path::Path::new(&path);
-            // NEWS-001: an older database is viewed as it is until its upgrade is confirmed;
-            // parts are selected from it meanwhile.
-            let outdated = PartsDb::needs_upgrade(path).map_err(|e| e.to_string())?;
+            // NEWS-001: a database of another format is viewed as it is, an older one until its
+            // upgrade is confirmed; parts are selected from it meanwhile.
+            let format = PartsDb::format_of(path).map_err(|e| e.to_string())?;
             // CLD-065: a library collection's parts are not edited here.
-            let db = if outdated {
-                PartsDb::open_for_viewing(path)
-            } else {
+            let db = if format == Format::Current {
                 PartsDb::open(path, self.parts_from_library())
+            } else {
+                PartsDb::open_for_viewing(path)
             };
             self.parts = Some(db.map_err(|e| e.to_string())?);
-            self.parts_outdated = outdated;
+            self.parts_format = format;
             self.install_parts_rules();
         }
         Ok(self.parts.as_mut().expect("opened above"))
+    }
+
+    /// Upgrades the parts database to this format (NEWS-001) and closes it, so the next use
+    /// opens the upgraded one. Returns the back-up of the old one: beside a file, in the
+    /// projects folder for a database on a server.
+    pub(crate) fn upgrade_parts_database(&mut self) -> Result<std::path::PathBuf, String> {
+        let backup = if self.settings.text(SOURCE_SETTING) == SOURCE_SERVER {
+            let server = self.sql_server();
+            let name = self
+                .parts
+                .as_ref()
+                .map(PartsDb::name)
+                .unwrap_or_default()
+                .replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
+            let backup = (1..)
+                .map(|n| {
+                    self.projects_dir
+                        .join(format!("{name}_backup{n}.{EXTENSION}"))
+                })
+                .find(|p| !p.exists())
+                .expect("a free name");
+            seized_store::sql_server::upgrade_parts(&server, &backup)?;
+            backup
+        } else {
+            let path = self.settings.text(DATABASE_SETTING).to_string();
+            // The upgrade needs the file to itself.
+            self.parts = None;
+            PartsDb::upgrade(std::path::Path::new(&path)).map_err(|e| e.to_string())?
+        };
+        self.parts = None;
+        Ok(backup)
+    }
+
+    /// Gives the properties of the parts session the lists the user and the company added to
+    /// (PART-029, NEWS-025).
+    pub(crate) fn apply_part_lists(&mut self) {
+        let own = self
+            .settings
+            .text(seized_core::part_data::CATEGORIES_SETTING)
+            .to_string();
+        let types = self.processing_types();
+        let lang = self.lang.clone();
+        if let Some(p) = self.parts.as_mut() {
+            p.session
+                .adapt_registry(|r| seized_core::part_lists::define_own(r, &own, &types, &lang));
+        }
+    }
+
+    /// The company's own termination processing types (NEWS-025).
+    pub fn processing_types(&self) -> Vec<seized_core::part_lists::ProcessingType> {
+        seized_core::part_lists::processing_types(
+            &self
+                .settings
+                .text(seized_core::part_lists::PROCESSING_SETTING),
+        )
     }
 
     /// Gives the parts session its rules: the stamps, and AutoCorrect and translation of
@@ -98,6 +159,8 @@ impl AppState {
         if self.parts.is_none() {
             return;
         }
+        self.mark_parts();
+        self.apply_part_lists();
         let translate = self
             .settings
             .bool(seized_core::part_translation::ON_INPUT_SETTING);
@@ -402,9 +465,11 @@ pub fn check_window(state: &mut AppState, ctx: &eframe::egui::Context) {
                 }
                 for d in found {
                     ui.label(match d {
-                        Damage::Empty(_) => i.tr("Entry without part number").to_string(),
-                        Damage::Duplicate(_, label) => {
-                            format!("{}: {label}", i.tr("Duplicate entry"))
+                        Damage::Empty(_, r) => {
+                            format!("{}: {}", i.tr("Entry without number or name"), i.tr(r.name()))
+                        }
+                        Damage::Duplicate(_, r, label) => {
+                            format!("{}: {} {label}", i.tr("Duplicate entry"), i.tr(r.name()))
                         }
                     });
                 }
@@ -519,7 +584,7 @@ mod tests {
         drop(conn);
         let mut s = test_state(tmp.path());
         s.open_parts_database(&path).unwrap();
-        assert!(s.parts_outdated);
+        assert_eq!(s.parts_format, Format::Older);
         // Selection reads it.
         assert!(
             seized_core::parts::find(&s.parts_database().unwrap().session.doc, "A", "").is_some()
@@ -539,7 +604,7 @@ mod tests {
         s.parts_editor = None;
         s.open_parts_editor().unwrap();
         s.answer_parts_upgrade(true).unwrap();
-        assert!(!s.parts_outdated);
+        assert_eq!(s.parts_format, Format::Current);
         assert!(!s.parts_editor.as_ref().unwrap().read_only);
         assert!(tmp.path().join("Old.spdb.v1.bak").is_file());
     }

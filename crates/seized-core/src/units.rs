@@ -363,7 +363,65 @@ impl UnitGroup {
     }
 }
 
+/// The unit a UN/ECE common code stands for (`MMT` is mm), as electronic catalogs write
+/// units; none for a text that is no such code.
+pub fn from_common_code(code: &str) -> Option<&'static str> {
+    const CODES: [(&str, &str); 45] = [
+        ("MMT", "mm"),
+        ("CMT", "cm"),
+        ("DMT", "dm"),
+        ("MTR", "m"),
+        ("INH", "in"),
+        ("FOT", "ft"),
+        ("4H", "µm"),
+        ("MMK", "mm²"),
+        ("CMK", "cm²"),
+        ("MTK", "m²"),
+        ("LTR", "l"),
+        ("MLT", "ml"),
+        ("MTQ", "m³"),
+        ("KGM", "kg"),
+        ("GRM", "g"),
+        ("MGM", "mg"),
+        ("LBR", "lb"),
+        ("WTT", "W"),
+        ("KWT", "kW"),
+        ("C31", "mW"),
+        ("D46", "VA"),
+        ("VLT", "V"),
+        ("2Z", "mV"),
+        ("KVT", "kV"),
+        ("AMP", "A"),
+        ("4K", "mA"),
+        ("B22", "kA"),
+        ("OHM", "Ω"),
+        ("B49", "kΩ"),
+        ("FAR", "F"),
+        ("4O", "µF"),
+        ("HTZ", "Hz"),
+        ("KHZ", "kHz"),
+        ("MHZ", "MHz"),
+        ("SEC", "s"),
+        ("C26", "ms"),
+        ("MIN", "min"),
+        ("HUR", "h"),
+        ("CEL", "°C"),
+        ("KEL", "K"),
+        ("BAR", "bar"),
+        ("PAL", "Pa"),
+        ("NU", "Nm"),
+        ("P1", "%"),
+        ("C62", ""),
+    ];
+    CODES.iter().find(|(c, _)| *c == code).map(|(_, u)| *u)
+}
+
 impl Unit {
+    /// The unit lengths are stored in.
+    pub fn millimetre() -> Option<&'static Unit> {
+        UnitGroup::Length.unit("mm")
+    }
+
     pub fn to_base(&self, v: f64) -> f64 {
         if self.reciprocal {
             self.factor / v
