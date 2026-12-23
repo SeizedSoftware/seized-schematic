@@ -659,6 +659,11 @@ async fn add_folder(
         if n.name.trim().is_empty() {
             return Err(ApiError(StatusCode::BAD_REQUEST, "A name is needed".into()));
         }
+        if let Some(parent) = &n.parent
+            && !storage::folder_exists(c, &who.organization, parent)?
+        {
+            return Err(storage::not_found("No such folder"));
+        }
         // CLD-035: names unique among siblings.
         let taken: i64 = c
             .query_row(

@@ -234,7 +234,8 @@ fn op_text(op: Op) -> &'static str {
     }
 }
 
-fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<bool, ApiError> {
+/// Whether `org` has the folder `folder`.
+pub(crate) fn folder_exists(c: &Connection, org: &str, folder: &str) -> Result<bool, ApiError> {
     c.query_row(
         "SELECT COUNT(*) FROM folders WHERE id = ?1 AND organization = ?2",
         params![folder, org],

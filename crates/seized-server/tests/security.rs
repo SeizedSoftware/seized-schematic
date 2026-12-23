@@ -4,26 +4,30 @@
 use std::sync::Arc;
 
 use seized_cloud::Client;
-use seized_core::cloud::{NewAccount, Transport};
+use seized_core::cloud::{NewAccount, NewFolder, Transport};
 use seized_core::cloud_access::Role;
 use seized_server::InProcess;
 
 struct Server {
     _tmp: tempfile::TempDir,
     transport: Arc<dyn Transport>,
-    /// The administrator of an organization on the server.
+    /// The administrators of two organizations on the server.
     acme: Client,
+    other: Client,
 }
 
 fn server() -> Server {
     let tmp = tempfile::tempdir().unwrap();
-    let acme = seized_server::init(tmp.path(), "Acme", "a@example.com", "Ada")
-        .unwrap()
-        .secret;
+    let [acme, other] = ["Acme", "Other"].map(|org| {
+        seized_server::init(tmp.path(), org, "a@example.com", "Ada")
+            .unwrap()
+            .secret
+    });
     let transport: Arc<dyn Transport> = Arc::new(InProcess::new(tmp.path()).unwrap());
     Server {
         _tmp: tmp,
         acme: Client::with(transport.clone(), &acme),
+        other: Client::with(transport.clone(), &other),
         transport,
     }
 }
@@ -69,4 +73,22 @@ fn a_token_creates_none_that_outlives_it() {
     // A token without end still creates any.
     assert_eq!(s.acme.new_token(None).unwrap().expires, None);
     assert_eq!(s.acme.token_for(&member, None).unwrap().expires, None);
+}
+
+#[test]
+fn a_folder_goes_only_below_one_of_its_own_organization() {
+    let s = server();
+    let folder = |c: &Client, parent: Option<&str>, name: &str| {
+        c.add_folder(&NewFolder {
+            parent: parent.map(Into::into),
+            name: name.into(),
+        })
+    };
+    let theirs = folder(&s.other, None, "Plant").unwrap();
+    let e = folder(&s.acme, Some(&theirs.id), "Mine").unwrap_err();
+    assert!(e.contains("No such folder"), "{e}");
+    // A folder that does not exist answers the same, so theirs does not show.
+    assert_eq!(folder(&s.acme, Some("nowhere"), "Mine").unwrap_err(), e);
+    assert!(s.acme.folders().unwrap().is_empty());
+    s.other.delete_folder(&theirs.id).unwrap();
 }
