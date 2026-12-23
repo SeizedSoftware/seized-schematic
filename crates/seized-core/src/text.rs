@@ -795,6 +795,11 @@ pub fn content_of(o: &Object, lang: &Lang) -> String {
     }
 }
 
+/// Content the same in every language.
+pub fn neutral(text: impl Into<String>) -> Value {
+    Value::MlText(MlText::single(Lang::new("en"), text))
+}
+
 /// `ml` in `lang`, else in any language it has (a language-neutral text has one entry).
 pub fn in_language(ml: &MlText, lang: &Lang) -> String {
     ml.get_exact(lang)

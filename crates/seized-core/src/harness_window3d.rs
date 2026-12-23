@@ -283,6 +283,14 @@ pub fn meshes(doc: &Document, part: ObjectId, color: [f32; 4]) -> Vec<(ObjectId,
     meshes_with_hidden(doc, part, color, false)
 }
 
+/// How far `meshes` reach from the origin, mm.
+pub fn extent(meshes: &[seized_geom::view3d::Mesh]) -> f64 {
+    meshes
+        .iter()
+        .filter_map(seized_geom::view3d::Mesh::bounds)
+        .fold(0.0, |a, (lo, hi)| a.max(lo.length()).max(hi.length()))
+}
+
 /// [`meshes`], with the objects hidden in the window too when `all` (HPRT-045: symbol
 /// derivation that shows everything).
 pub fn meshes_with_hidden(

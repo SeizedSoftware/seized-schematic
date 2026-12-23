@@ -259,6 +259,7 @@ pub static SCHEMA: LazyLock<Vec<Def>> = LazyLock::new(|| {
         .line()
         .set("drawing", "Show drawing", on(true))
         .set("symbol", "Show symbol", on(true))
+        .set("pins", "Show 2D pins", on(true))
         .set("diagram", "Place special component diagrams", on(false))
         .set("diagram_color", "Diagram color", color(0))
         .set("leg_length", "Leg length", number(30.0))
@@ -270,7 +271,8 @@ pub static SCHEMA: LazyLock<Vec<Def>> = LazyLock::new(|| {
         );
     b.kind("connectable_symbol", "Connectable object symbols", Both)
         .place()
-        .line();
+        .line()
+        .set("pins", "Show 2D pins", on(true));
     b.kind("connectable", "Connectable object drawings", CableDrawing)
         .choice("wires", "Show wires", &WIRES)
         .set("name", "Show name", on(true));

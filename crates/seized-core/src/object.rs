@@ -27,6 +27,51 @@ impl ObjectId {
     }
 }
 
+/// The length of an id as text.
+const ID_LEN: usize = 36;
+
+/// Points every reference in the texts of `o` at the copies (`copies`, by the original's
+/// id): an id alone, in a list or in JSON. Ids are unique, so nothing else can match.
+pub fn follow_copies(o: &mut Object, copies: &std::collections::HashMap<ObjectId, ObjectId>) {
+    let followed = |t: &str| {
+        let mut out = String::new();
+        let (mut done, mut at) = (0, 0);
+        while let Some(id) = t.get(at..).filter(|rest| rest.len() >= ID_LEN) {
+            // A cut inside a character, or no id here: one byte on.
+            let new = id
+                .get(..ID_LEN)
+                .filter(|x| x.as_bytes()[8] == b'-')
+                .and_then(ObjectId::parse)
+                .and_then(|id| copies.get(&id));
+            match new {
+                Some(new) => {
+                    out.push_str(&t[done..at]);
+                    out.push_str(&new.to_string());
+                    at += ID_LEN;
+                    done = at;
+                }
+                None => {
+                    at = (at + 1..=t.len())
+                        .find(|k| t.is_char_boundary(*k))
+                        .unwrap_or(t.len())
+                }
+            }
+        }
+        (done > 0).then(|| out + &t[done..])
+    };
+    let changed: Vec<(String, u16, String)> = o
+        .props
+        .iter()
+        .filter_map(|(k, slot, v)| match v {
+            Value::Text(t) => followed(t).map(|t| (k.to_string(), slot, t)),
+            _ => None,
+        })
+        .collect();
+    for (k, slot, t) in changed {
+        o.props.insert_raw(&k, slot, Value::Text(t));
+    }
+}
+
 impl Default for ObjectId {
     fn default() -> Self {
         Self::new()
@@ -446,8 +491,8 @@ impl Document {
 
     /// Copies of object `root` and everything beneath it, each with a new id, the copies'
     /// parent links pointing at the copies and the root's copy under `parent`; the root's
-    /// copy first, parents before children. Group memberships (ADR-0011) inside the subtree
-    /// follow to the copied groups, and what else refers to a copied element.
+    /// copy first, parents before children. What refers to an object of the subtree (a group
+    /// member to its group, ADR-0011) refers to its copy in the copies.
     pub fn copy_subtree(&self, root: ObjectId, parent: Option<ObjectId>) -> Vec<Object> {
         let order = self.subtree(root);
         let map: std::collections::HashMap<ObjectId, ObjectId> =
@@ -463,12 +508,8 @@ impl Document {
                 } else {
                     c.parent.map(|p| *map.get(&p).unwrap_or(&p))
                 };
-                let group = crate::groups::group_of(src).and_then(|g| map.get(&g));
-                if let Some(g) = group {
-                    c.props
-                        .insert_raw(crate::groups::GROUP_KEY, 0, Value::Text(g.to_string()));
-                }
                 crate::graphics::follow_copies(&mut c, &map);
+                follow_copies(&mut c, &map);
                 c
             })
             .collect()

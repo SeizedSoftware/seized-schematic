@@ -273,6 +273,18 @@ pub fn defaults_of(doc: &Document, window: ObjectId) -> Vec<Use> {
         .collect()
 }
 
+/// The transform placing part `part`'s window for `u` as a symbol, and the window.
+pub fn placed_window(
+    doc: &Document,
+    part: ObjectId,
+    u: Use,
+    at: Point,
+    direction: f64,
+) -> Option<(&Object, Transform)> {
+    let (w, turn) = default_window(doc, part, u)?;
+    Some((w, placing(w, at, direction + turn)))
+}
+
 /// The transform placing window `w`'s drawing with its connecting point at `at`, turned so
 /// the point's direction runs along `direction` (degrees).
 fn placing(w: &Object, at: Point, direction: f64) -> Transform {
@@ -289,10 +301,9 @@ pub fn symbol_shapes(
     at: Point,
     direction: f64,
 ) -> Vec<Shape> {
-    let Some((w, turn)) = default_window(doc, part, u) else {
+    let Some((w, t)) = placed_window(doc, part, u, at, direction) else {
         return Vec::new();
     };
-    let t = placing(w, at, direction + turn);
     graphics::elements(doc, w.id)
         .into_iter()
         .filter(|o| o.class != crate::props::class::TEXT)
@@ -301,55 +312,142 @@ pub fn symbol_shapes(
         .collect()
 }
 
-/// Window `window`'s drawing placed on page `page` (HPRT-038, HPRJ-086: a drawing header or
-/// any symbol), its connecting point at `at` along `direction`: its shapes as elements and
-/// its texts, those with a formula showing its value in `env` (the placed text keeps the
-/// formula, so it stays a replaceable value; texts without one are fixed titles).
-pub fn place(
+/// Part `part`'s window for `u` placed as a symbol like [`symbol_shapes`]: its elements
+/// for page `page`, in drawing order, with the look they were given in the library, texts
+/// and formula-driven properties showing their values in `env` (HDOC-017, HPRT-039). A text
+/// with a formula keeps it.
+pub fn symbol(
     doc: &Document,
-    window: ObjectId,
+    part: ObjectId,
+    u: Use,
     page: ObjectId,
     at: Point,
     direction: f64,
     env: &crate::formula::Env,
-) -> Result<Vec<Change>, String> {
-    let w = doc
-        .get(window)
-        .filter(|o| o.class == WINDOW_CLASS)
-        .ok_or("No such 2D window")?;
-    let t = placing(w, at, direction);
-    let mut out = Vec::new();
-    for o in graphics::elements(doc, window) {
-        let Some(shape) = graphics::shape_of(o) else {
-            continue;
+) -> Vec<Object> {
+    placed_window(doc, part, u, at, direction)
+        .map_or_else(Vec::new, |(w, t)| drawing(doc, w, page, &t, env))
+}
+
+/// What an element of a window has there only: it is placed without them.
+const LIBRARY_ONLY: [&str; 7] = [
+    groups::GROUP_KEY,
+    graphics::STACK_KEY,
+    ANCHORS_KEY,
+    ELEMENT_NAME_KEY,
+    SELECTABLE_KEY,
+    HIGHLIGHTABLE_KEY,
+    crate::harness_symbol::STYLE_FORMULAS_KEY,
+];
+
+fn drawing(
+    doc: &Document,
+    w: &Object,
+    page: ObjectId,
+    t: &Transform,
+    env: &crate::formula::Env,
+) -> Vec<Object> {
+    let layers = crate::layers::Layers::of(doc);
+    let turned = |o: &mut Object, t: &Transform| {
+        let Some(s) = graphics::shape_of(o).map(|s| s.transform(t)) else {
+            return;
         };
+        for (k, v) in crate::text::transform_props(o, layers.of_element(o), t) {
+            o.props.insert_raw(k, 0, v);
+        }
+        o.props
+            .insert_raw(graphics::GEOMETRY_KEY, 0, Value::Shape(s));
+    };
+    let mut out = Vec::new();
+    for o in graphics::elements(doc, w.id) {
+        if graphics::shape_of(o).is_none() {
+            continue;
+        }
         let mut copy = o.clone();
         copy.id = ObjectId::new();
         copy.parent = Some(page);
-        // Groups stay in the library window; the placed drawing is loose elements.
-        copy.props.remove(crate::groups::GROUP_KEY, 0);
-        copy.props
-            .insert_raw(graphics::GEOMETRY_KEY, 0, Value::Shape(shape.transform(&t)));
         if let Some(f) = crate::formula::Formula::of(o) {
-            let shown = crate::formula::show(
-                &f,
-                &crate::formula::Env {
-                    object: Some(o),
-                    ..*env
-                },
-            );
-            copy.props.insert_raw(
-                crate::text::CONTENT_KEY,
-                0,
-                Value::MlText(crate::value::MlText::single(
-                    crate::value::Lang::new("en"),
-                    shown,
-                )),
-            );
+            let shown = crate::text::neutral(crate::formula::show(&f, env));
+            copy.props.insert_raw(crate::text::CONTENT_KEY, 0, shown);
         }
-        out.push(Change::Insert(copy));
+        for k in LIBRARY_ONLY {
+            copy.props.remove(k, 0);
+        }
+        let driven = crate::harness_symbol::formulas(o);
+        for mut copy in crate::harness_symbol::driven_look(copy, &driven, env) {
+            turned(&mut copy, t);
+            // A text that came upside down is turned over in its place.
+            let look = crate::text::TextLook::of(&copy, layers.of_element(o), &env.format.lang)
+                .filter(|l| copy.class == crate::props::class::TEXT && upside_down(l.angle));
+            if let Some(c) = look.map(|l| l.corners()) {
+                turned(&mut copy, &Transform::rotate(180.0, c[0].mid(c[2])));
+            }
+            out.push(copy);
+        }
+    }
+    out
+}
+
+fn upside_down(angle: f64) -> bool {
+    let a = angle.rem_euclid(360.0);
+    a > 90.0 + 1e-6 && a < 270.0 - 1e-6
+}
+
+/// What a placed text last took from its formula: it follows the formula's value until the
+/// text is replaced by hand (HPRT-038).
+pub const SHOWN_KEY: &str = "harness_w2d.shown";
+
+/// Part `part`'s 2D drawing placed on page `page` (HPRT-038, HDOC-029, HPRJ-086: a drawing
+/// header, a border or any symbol), its lower left corner at `at`: its shapes as elements and
+/// its texts, those with a formula showing its value in `env` (the placed text keeps the
+/// formula, so it stays a replaceable value; texts without one are fixed titles).
+pub fn place(
+    doc: &Document,
+    part: ObjectId,
+    page: ObjectId,
+    at: Point,
+    env: &crate::formula::Env,
+) -> Result<Vec<Object>, String> {
+    let (w, turn) = default_window(doc, part, Use::Nailboard).ok_or("The part has no 2D symbol")?;
+    let t = Transform::rotate(turn, Point::ORIGIN);
+    let corner = drawing(doc, w, page, &t, env)
+        .iter()
+        .filter_map(|o| graphics::shape_of(o).map(Shape::bounds))
+        .reduce(seized_geom::Rect::union)
+        .ok_or("The part's 2D window is empty")?
+        .min;
+    let mut out = drawing(
+        doc,
+        w,
+        page,
+        &t.then(Transform::translate(at - corner)),
+        env,
+    );
+    for o in &mut out {
+        if crate::formula::Formula::of(o).is_some()
+            && let Some(v) = o.get(crate::text::CONTENT_KEY).cloned()
+        {
+            o.props.insert_raw(SHOWN_KEY, 0, v);
+        }
     }
     Ok(out)
+}
+
+/// The placed texts of page `page` brought to what their formulas give now, those replaced
+/// by hand left alone.
+pub fn refresh_texts(doc: &Document, page: ObjectId, env: &crate::formula::Env) -> Vec<Change> {
+    let mut out = Vec::new();
+    for o in graphics::elements(doc, page) {
+        let (Some(f), Some(last)) = (crate::formula::Formula::of(o), o.get(SHOWN_KEY)) else {
+            continue;
+        };
+        let now = crate::text::neutral(crate::formula::show(&f, env));
+        if o.get(crate::text::CONTENT_KEY) == Some(last) && now != *last {
+            out.push(Change::set(o.id, crate::text::CONTENT_KEY, now.clone()));
+            out.push(Change::set(o.id, SHOWN_KEY, now));
+        }
+    }
+    out
 }
 
 /// The background (HLIB-059): size in mm and whether it is shown.

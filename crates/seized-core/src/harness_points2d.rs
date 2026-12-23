@@ -13,7 +13,7 @@
 //! there. Item types whose 2D window is required (HPRT-001) always have one.
 
 use seized_geom::view3d::Vec3;
-use seized_geom::{Point, pt};
+use seized_geom::{Point, Shape, pt};
 
 use crate::command::Change;
 use crate::harness_library::{self as hl, ItemType};
@@ -50,7 +50,18 @@ pub const COLOR_KEY: &str = "harness_w2d_point.color";
 /// real distance (HPRT-043).
 pub const CUSTOM_LENGTH_KEY: &str = "harness_w2d_point.custom_length";
 
-/// A 2D pin's size where its 3D pin gives none, mm.
+/// Whether a 2D pin is drawn with its symbol: it is unless this is no (HPRT-041).
+pub const VISIBLE_KEY: &str = "harness_w2d_point.visible";
+
+/// The library's 2D environment settings, on its root (HPRT-041): the shape new single pins
+/// get, and the size (mm) and colour of those made for grouped pins and special components.
+pub const PIN_SHAPE_SETTING: &str = "parts_db.harness_2d_pin_shape";
+pub const PIN_SIZE_SETTING: &str = "parts_db.harness_2d_pin_size";
+pub const PIN_COLOR_SETTING: &str = "parts_db.harness_2d_pin_color";
+/// The pin shapes.
+pub const SHAPES: [(&str, &str); 2] = [("round", "Round"), ("square", "Square")];
+
+/// A 2D pin's size where neither its 3D pin nor the settings give one, mm.
 const PIN_SIZE: f64 = 0.5;
 
 /// A point the 3D window calls for.
@@ -127,6 +138,14 @@ fn wanted(doc: &Document, part: &Object) -> Vec<Wanted> {
     }
     if hl::item_type(part).is_some_and(has_2d_pins) {
         let t = hl::item_type(part).expect("checked");
+        let settings = doc
+            .of_class(crate::parts::DATABASE_CLASS)
+            .find(|o| o.parent.is_none());
+        let setting = |k: &str| settings.and_then(|o| o.get(k));
+        let length = |v: Option<&Value>| {
+            v.and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()))
+                .filter(|r| *r > 0.0)
+        };
         for p in pn::top_pins(doc, part.id) {
             let (square, name) = match pn::kind(p) {
                 pn::PinKind::Connection => continue,
@@ -134,11 +153,23 @@ fn wanted(doc: &Document, part: &Object) -> Vec<Wanted> {
                 _ => (true, p.text(pn::DESIGNATION_KEY).to_string()),
             };
             let at = w3::pin_position(p);
-            let size = p
-                .get(pn::RADIUS_KEY)
-                .and_then(|v| v.as_quantity().map(|q| q.base).or_else(|| v.as_dec()))
-                .filter(|r| *r > 0.0)
+            let of_settings = square || t.is_special_component();
+            let own = length(p.get(pn::RADIUS_KEY));
+            let size = Some(PIN_SIZE_SETTING)
+                .filter(|_| of_settings)
+                .and_then(|k| length(setting(k)))
+                .or(own)
                 .unwrap_or(PIN_SIZE);
+            let color = Some(PIN_COLOR_SETTING)
+                .filter(|_| of_settings)
+                .and_then(|k| setting(k)?.as_text())
+                .filter(|c| !c.is_empty())
+                .unwrap_or(p.text(pn::COLOR_KEY));
+            let shape = match setting(PIN_SHAPE_SETTING).and_then(Value::as_text) {
+                _ if square => "square",
+                Some("square") => "square",
+                _ => "round",
+            };
             out.push(Wanted {
                 source: p.id,
                 end: 0,
@@ -148,12 +179,9 @@ fn wanted(doc: &Document, part: &Object) -> Vec<Wanted> {
                 rotation: 0.0,
                 every_window: true,
                 look: vec![
-                    (
-                        SHAPE_KEY,
-                        Value::Text(if square { "square" } else { "round" }.into()),
-                    ),
+                    (SHAPE_KEY, Value::Text(shape.into())),
                     (SIZE_KEY, Value::Dec(size)),
-                    (COLOR_KEY, Value::Text(p.text(pn::COLOR_KEY).to_string())),
+                    (COLOR_KEY, Value::Text(color.to_string())),
                 ],
             });
         }
@@ -182,6 +210,54 @@ pub fn in_window(doc: &Document, window: ObjectId) -> Vec<&Object> {
 
 fn derived(o: &Object) -> bool {
     o.text(KIND_KEY) != DIMENSION
+}
+
+/// A 2D pin's outline at `at`: its circle, or its square.
+pub fn pin_shape(o: &Object, at: Point) -> Shape {
+    let size = o.get(SIZE_KEY).and_then(Value::as_dec).unwrap_or(PIN_SIZE);
+    if o.text(SHAPE_KEY) == "square" {
+        Shape::rect(at - pt(size, size), at + pt(size, size))
+    } else {
+        Shape::Circle {
+            center: at,
+            radius: size,
+        }
+    }
+}
+
+/// The 2D pins of a symbol placed by `placed` ([`w2::placed_window`]) that are drawn with
+/// it (HPRT-041): the 3D pin, the point itself and where it comes.
+pub fn placed_pins<'a>(
+    doc: &'a Document,
+    (window, t): &(&Object, seized_geom::Transform),
+) -> Vec<(ObjectId, &'a Object, Point)> {
+    in_window(doc, window.id)
+        .into_iter()
+        .filter(|o| o.text(KIND_KEY) == PIN)
+        .filter(|o| o.get(VISIBLE_KEY).and_then(Value::as_bool) != Some(false))
+        .filter_map(|o| Some((source(o).0?, o, t.apply(placement(o).0))))
+        .collect()
+}
+
+/// The custom dimension points of a symbol placed by `placed`, where they come (HPRT-043):
+/// those of leading parts are for nailboards, those of items with pins for cable drawings.
+pub fn placed_dimension_points<'a>(
+    doc: &'a Document,
+    (window, t): &(&Object, seized_geom::Transform),
+    cable_drawing: bool,
+) -> Vec<(&'a Object, Point)> {
+    let of = window.parent.and_then(|p| doc.get(p));
+    if of
+        .and_then(hl::item_type)
+        .is_none_or(|x| x.is_leading() == cable_drawing)
+    {
+        return Vec::new();
+    }
+    in_window(doc, window.id)
+        .into_iter()
+        .filter(|o| o.text(KIND_KEY) == DIMENSION)
+        .map(|o| (o, t.apply(placement(o).0)))
+        .collect()
 }
 
 /// The 3D object a point comes from, and which end.
@@ -728,13 +804,11 @@ mod tests {
             project: None,
             format: &fmt,
         };
-        let cs = w2::place(doc, w, page_id, pt(100.0, 100.0), 0.0, &env).unwrap();
+        let cs = w2::place(doc, header, page_id, pt(100.0, 100.0), &env).unwrap();
         let mut placed = Document::new();
         placed.insert(page);
-        for c in cs {
-            if let Change::Insert(o) = c {
-                placed.insert(o);
-            }
+        for o in cs {
+            placed.insert(o);
         }
         let texts: Vec<String> = placed
             .children(page_id)
@@ -748,7 +822,7 @@ mod tests {
         assert_eq!(texts.len(), 2);
         assert!(texts.contains(&"Title".to_string()));
         assert!(texts.contains(&"Drawing Main harness".to_string()));
-        // The frame moved with the connecting point (at the window origin).
+        // The frame's lower left corner came to the point.
         let frame = placed
             .children(page_id)
             .find(|o| o.class != crate::props::class::TEXT)
