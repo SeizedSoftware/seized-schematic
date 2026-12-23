@@ -92,6 +92,7 @@ impl AppState {
                 let full = schema::completion(choice);
                 full[1..].to_string()
             }
+            Some(Assist::Attributes(_)) => format!("{choice}=\"\""),
             Some(Assist::Values(_)) => choice.to_string(),
             _ => return,
         };
@@ -100,6 +101,8 @@ impl AppState {
         // The cursor goes inside the element: between its tags, or after the value.
         let inside = match &s.assist {
             Some(Assist::Tags(_)) => choice.len() + 1,
+            // Between the attribute's quotes.
+            Some(Assist::Attributes(_)) => insert.len() - 1,
             _ => insert.len(),
         };
         s.cursor = at + inside;
@@ -335,6 +338,7 @@ fn source(
     if let Some(a) = &s.assist {
         let (heading, items) = match a {
             Assist::Tags(t) => (i.tr("Elements allowed here").to_string(), t.clone()),
+            Assist::Attributes(a) => (i.tr("Attributes allowed here").to_string(), a.clone()),
             Assist::Values(v) => (i.tr("Values").to_string(), v.clone()),
             Assist::Nothing => (String::new(), Vec::new()),
         };
