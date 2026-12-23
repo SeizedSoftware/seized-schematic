@@ -11,6 +11,7 @@ use seized_core::page::PageRef;
 use seized_core::report::{self, Output};
 use seized_core::report_template;
 use seized_core::value::Value;
+use seized_geom::Point;
 
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -217,10 +218,7 @@ impl AppState {
         let Some(n) = reports.first() else {
             return Ok(());
         };
-        let form = match n.form.as_deref().filter(|f| !f.is_empty()) {
-            Some(name) => self.report_form(name)?,
-            None => self.form_for(&n.report_type, None)?,
-        };
+        let form = self.form_to_place(n)?;
         // The area its rows fill, below and beside the origin.
         let mut outline = form.graphics.shapes.clone();
         outline.push(seized_geom::Shape::Rectangle {
@@ -229,16 +227,26 @@ impl AppState {
             height: -form.row_height * f64::from(form.rows),
             angle: 0.0,
         });
+        // A form is drawn as on its page, so its content is far from the page's corner.
+        let to_cursor = seized_geom::Transform::translate(Point::ORIGIN - form.top_left());
+        let outline = outline.iter().map(|s| s.transform(&to_cursor)).collect();
         self.start_tool(crate::tools::Tool::PlaceReport { reports, outline });
         Ok(())
     }
 
-    /// Generates the first of the `reports` on the cursor with its form's origin at `at` on `page`; the next
-    /// one then hangs there, or the command ends (RPT-017).
+    fn form_to_place(&mut self, n: &NewReport) -> Result<Form, String> {
+        match n.form.as_deref().filter(|f| !f.is_empty()) {
+            Some(name) => self.report_form(name),
+            None => self.form_for(&n.report_type, None),
+        }
+    }
+
+    /// Generates the first of the `reports` on the cursor with its form's top left at `at`
+    /// on `page`; the next one then hangs there, or the command ends (RPT-017).
     pub(crate) fn place_report(
         &mut self,
         page: ObjectId,
-        at: seized_geom::Point,
+        at: Point,
         mut reports: Vec<NewReport>,
     ) -> Result<(), String> {
         self.tools.cancel();
@@ -247,7 +255,8 @@ impl AppState {
         }
         let mut n = reports.remove(0);
         let current = n.embedded.is_some_and(|(_, _, c)| c);
-        n.embedded = Some((page, at, current));
+        let to = Point::ORIGIN + (at - self.form_to_place(&n)?.top_left());
+        n.embedded = Some((page, to, current));
         self.generate_report(&n)?;
         self.start_placing_reports(reports)
     }
@@ -1500,7 +1509,7 @@ fn new_report(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Reports
             && let Some(page) = page
         {
             let mut n = n.clone();
-            n.embedded = Some((page, seized_geom::Point::ORIGIN, d.current_page));
+            n.embedded = Some((page, Point::ORIGIN, d.current_page));
             match state.start_placing_reports(vec![n]) {
                 Ok(()) => {
                     d.placing = true;
@@ -2055,7 +2064,7 @@ mod tests {
             let k = s
                 .place_symbol(
                     page,
-                    seized_geom::Point::new(x, 200.0),
+                    Point::new(x, 200.0),
                     "IEC_Symbol",
                     1,
                     seized_core::symbol::VariantName::A,
@@ -2102,7 +2111,7 @@ mod tests {
         f.rows = 1;
         // The part number at (20, 250).
         f.placeholders.push(form::PlaceholderText {
-            at: seized_geom::Point::new(20.0, 250.0),
+            at: Point::new(20.0, 250.0),
             element: "part".into(),
             format: crate::form_editor::property_format(seized_core::parts::NUMBER_KEY, 0),
             ..crate::form_editor::default_placeholder(report::PARTS_LIST)
@@ -2141,7 +2150,7 @@ mod tests {
         let mut f = Form::new("Summary", report::SUMMARIZED_PARTS_LIST);
         f.rows = 1;
         f.placeholders.push(form::PlaceholderText {
-            at: seized_geom::Point::new(20.0, 250.0),
+            at: Point::new(20.0, 250.0),
             element: "part".into(),
             format: crate::form_editor::property_format(seized_core::parts::NUMBER_KEY, 0),
             ..crate::form_editor::default_placeholder(report::SUMMARIZED_PARTS_LIST)
@@ -2256,7 +2265,7 @@ mod tests {
                 form: None,
                 settings,
                 template: None,
-                embedded: Some((page, seized_geom::Point::new(30.0, 40.0), false)),
+                embedded: Some((page, Point::new(30.0, 40.0), false)),
                 source_project: String::new(),
             })
             .unwrap();
@@ -2274,7 +2283,7 @@ mod tests {
         ids.push(k);
         s.element_selection.page = Some(page);
         s.element_selection.ids = ids.into_iter().collect();
-        s.duplicate_elements(page, seized_geom::Point::new(0.0, -100.0), 2)
+        s.duplicate_elements(page, Point::new(0.0, -100.0), 2)
             .unwrap();
         let d = doc(&s);
         let copy = report::report_blocks(&d)
@@ -2319,8 +2328,7 @@ mod tests {
             .collect();
         s.insert_macro(&tmp.path().join("macros").join("WithReport.sschwm"), 'A')
             .unwrap();
-        s.pick_point(page, seized_geom::Point::new(300.0, 100.0), false)
-            .unwrap();
+        s.pick_point(page, Point::new(300.0, 100.0), false).unwrap();
         let d = doc(&s);
         let new: Vec<&seized_core::object::Object> = report::report_blocks(&d)
             .into_iter()
@@ -2365,12 +2373,11 @@ mod tests {
             form: None,
             settings: Default::default(),
             template: None,
-            embedded: Some((page, seized_geom::Point::new(0.0, 0.0), false)),
+            embedded: Some((page, Point::new(0.0, 0.0), false)),
             source_project: String::new(),
         };
         s.start_placing_reports(vec![new.clone()]).unwrap();
-        s.pick_point(page, seized_geom::Point::new(30.0, 40.0), false)
-            .unwrap();
+        s.pick_point(page, Point::new(30.0, 40.0), false).unwrap();
         assert!(
             matches!(s.tools.active, crate::tools::Tool::Idle),
             "placed once"
@@ -2402,10 +2409,7 @@ mod tests {
                 })
                 .collect()
         };
-        assert!(
-            texts.contains(&seized_geom::Point::new(50.0, 290.0)),
-            "{texts:?}"
-        );
+        assert!(texts.contains(&Point::new(50.0, 290.0)), "{texts:?}");
         // Updated with the reports: made anew where it is.
         s.update_report(block).unwrap();
         assert_eq!(objects(&s).len(), made.len());
@@ -2443,7 +2447,7 @@ mod tests {
         assert_eq!(left, 0, "its objects are gone");
         // The current page option: the page without devices reports none.
         let n = NewReport {
-            embedded: Some((other, seized_geom::Point::new(0.0, 0.0), true)),
+            embedded: Some((other, Point::new(0.0, 0.0), true)),
             source_project: String::new(),
             ..new.clone()
         };
@@ -2455,7 +2459,7 @@ mod tests {
             .count();
         let all = s
             .generate_report(&NewReport {
-                embedded: Some((other, seized_geom::Point::new(0.0, 0.0), false)),
+                embedded: Some((other, Point::new(0.0, 0.0), false)),
                 source_project: String::new(),
                 ..new
             })
@@ -2845,7 +2849,7 @@ mod tests {
         let k = s
             .place_symbol(
                 page,
-                seized_geom::Point::new(100.0, 200.0),
+                Point::new(100.0, 200.0),
                 "IEC_Symbol",
                 1,
                 seized_core::symbol::VariantName::A,

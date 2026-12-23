@@ -31,6 +31,7 @@ pub struct NewDevice {
 /// on a panel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preview {
+    pub row: ObjectId,
     pub number: String,
     pub variant: String,
     pub graphic: Option<Variant>,
@@ -313,7 +314,7 @@ impl AppState {
             .collect()
     }
 
-    /// The preview of the part marked last (GED-073), read again only for another part.
+    /// The preview of the part marked last (GED-073), read again only for another row.
     fn update_panel_preview(&mut self) {
         let part = self.panel_layout_nav.selected.last().and_then(|id| {
             let doc = &self.session()?.doc;
@@ -325,13 +326,16 @@ impl AppState {
                 *refs.first()?
             };
             let text = |k| r.text(k).to_string();
-            Some((text(pr::NUMBER_KEY), text(pr::VARIANT_KEY)))
+            Some((*id, text(pr::NUMBER_KEY), text(pr::VARIANT_KEY)))
         });
         let shown = self.panel_layout_nav.preview.as_ref();
-        if shown.map(|p| (&p.number, &p.variant)) == part.as_ref().map(|(n, v)| (n, v)) {
+        if shown.map(|p| (&p.row, &p.number, &p.variant))
+            == part.as_ref().map(|(r, n, v)| (r, n, v))
+        {
             return;
         }
-        self.panel_layout_nav.preview = part.map(|(number, variant)| Preview {
+        self.panel_layout_nav.preview = part.map(|(row, number, variant)| Preview {
+            row,
             graphic: self.part_graphic(&number, &variant),
             number,
             variant,
@@ -728,9 +732,9 @@ fn node_label(state: &AppState, i: &I18n, n: &Node) -> String {
         Level::AllParts => i.tr("All parts").to_string(),
         Level::Panel(id) => doc
             .and_then(|d| Some((d, d.get(*id)?)))
-            .map_or_else(String::new, |(d, o)| {
-                seized_core::device_tag::shown(d, o, &state.completion())
-            }),
+            .map(|(d, o)| seized_core::device_tag::shown(d, o, &state.completion()))
+            .filter(|dt| !dt.is_empty())
+            .unwrap_or_else(|| i.tr("Mounting panel").to_string()),
         Level::Incorrect => i.tr("Incorrectly placed").to_string(),
         Level::Rail(k) => format!("{} {k}", i.tr("Mounting rail")),
         Level::Structure(s) | Level::Macro(s) => s.clone(),

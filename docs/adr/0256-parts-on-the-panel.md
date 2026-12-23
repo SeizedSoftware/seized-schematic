@@ -56,7 +56,8 @@ references, which identify them better than function, number and variant did. Fi
 function's, not the part's master data (GED-072).
 
 **Window legends** hang on the cursor one after the other, as the outline of their form, through the tool that places any
-embedded report. The program no longer chooses the place.
+embedded report. The program no longer chooses the place. The top left of the form's graphics hangs on the cursor, not
+the corner of the page the form was drawn on: that corner lies far from the legend.
 
 **Legend items.** One dialog edits the items of a panel and of a layout space (P3D-043). It replaces "Renumber legend
 items", which could only number from 10 in steps of 10. In a layout space there is no common left or top, so it offers

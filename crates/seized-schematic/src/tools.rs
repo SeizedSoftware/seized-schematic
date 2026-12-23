@@ -84,7 +84,7 @@ pub enum Tool {
     /// Base point shift: the picked point becomes the origin of relative coordinates (GED-017).
     BasePoint,
     /// Embedded reports (RPT-017), one after the other: the picked point becomes the first
-    /// one's form's origin on the page. `outline` is what that form looks like.
+    /// one's form's top left on the page. `outline` is what that form looks like about it.
     PlaceReport {
         reports: Vec<crate::reports_ui::NewReport>,
         outline: Vec<Shape>,
@@ -1106,7 +1106,8 @@ impl Tool {
             | Tool::PlaceFunctional { .. }
             | Tool::PlaceGrafcet(_)
             | Tool::PlaceSign { .. }
-            | Tool::PlacePart { .. } => moved(Transform::translate(cursor)),
+            | Tool::PlacePart { .. }
+            | Tool::PlaceReport { .. } => moved(Transform::translate(cursor)),
             Tool::PlaceSymbol { first, .. } => {
                 let mut v: Vec<Shape> = moved(Transform::translate(cursor));
                 if let Some(a) = first {

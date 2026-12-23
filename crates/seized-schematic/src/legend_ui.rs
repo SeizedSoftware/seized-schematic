@@ -76,9 +76,16 @@ impl AppState {
             seized_core::graphics::shape_of(o).map_or(0.0, |s| s.bounds().min.x)
         };
         panels.sort_by(|a, b| left(a).total_cmp(&left(b)));
-        let legends: Vec<NewReport> = panels
+        let tags: Vec<String> = panels
             .into_iter()
             .map(|o| Function(o).device_tag(&syntax))
+            .collect();
+        // A legend finds its panel by the tag.
+        if tags.iter().any(String::is_empty) {
+            return Err("Give each mounting panel of the page a device tag first".into());
+        }
+        let legends: Vec<NewReport> = tags
+            .into_iter()
             .filter(|dt| !existing.iter().any(|s| *s == [dt.clone()]))
             .map(|dt| NewReport {
                 report_type: rp::ENCLOSURE_LEGEND.into(),
@@ -283,67 +290,75 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let mut table = crate::nav_list::ListOut::default();
     egui::Window::new(i.tr("Edit legend item"))
         .collapsible(false)
+        .default_size([460.0, 500.0])
         .show(ctx, |ui| {
-            table = rows_ui(state, ui, &i, &mut e);
-            ui.horizontal(|ui| {
-                for (label, m) in [
-                    ("To the top", Move::Top),
-                    ("Up", Move::Up),
-                    ("Down", Move::Down),
-                    ("To the bottom", Move::Bottom),
-                ] {
-                    if ui
-                        .add_enabled(e.selected.is_some(), egui::Button::new(i.tr(label)))
-                        .clicked()
-                    {
-                        moved = Some(m);
-                    }
-                }
-                if ui.button(i.tr("Number…")).clicked() && e.numbering.is_none() {
-                    e.numbering = Some(Numbering::default());
-                }
-            });
-            if let Some(n) = e.numbering.as_mut() {
-                ui.separator();
-                egui::Grid::new("legend_numbering")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        let l = ui.label(i.tr("Start value"));
-                        ui.add(egui::DragValue::new(&mut n.start)).labelled_by(l.id);
-                        ui.end_row();
-                        let l = ui.label(i.tr("Increment"));
-                        ui.add(egui::DragValue::new(&mut n.increment).range(1..=1000))
-                            .labelled_by(l.id);
-                        ui.end_row();
-                        let l = ui.label(i.tr("Numbering direction"));
-                        egui::ComboBox::from_id_salt("legend_direction")
-                            .selected_text(i.tr(seized_core::format::Choice::name(n.direction)))
-                            .show_ui(ui, |ui| {
-                                for d in NumberingDirection::offered(e.space) {
-                                    ui.selectable_value(
-                                        &mut n.direction,
-                                        *d,
-                                        i.tr(seized_core::format::Choice::name(*d)),
-                                    );
-                                }
-                            })
-                            .response
-                            .labelled_by(l.id);
-                        ui.end_row();
+            // The table takes all height there is, so what is below it comes first.
+            egui::Panel::bottom("legend_edit")
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (label, m) in [
+                            ("To the top", Move::Top),
+                            ("Up", Move::Up),
+                            ("Down", Move::Down),
+                            ("To the bottom", Move::Bottom),
+                        ] {
+                            if ui
+                                .add_enabled(e.selected.is_some(), egui::Button::new(i.tr(label)))
+                                .clicked()
+                            {
+                                moved = Some(m);
+                            }
+                        }
+                        if ui.button(i.tr("Number…")).clicked() && e.numbering.is_none() {
+                            e.numbering = Some(Numbering::default());
+                        }
                     });
-                ui.checkbox(
-                    &mut n.same_for_identical,
-                    i.tr("Same number for identical devices"),
-                );
-                if ui.button(i.tr("Number")).clicked() {
-                    number = Some(*n);
-                }
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                ok = ui.button(i.tr("OK")).clicked();
-                cancel = ui.button(i.tr("Cancel")).clicked();
-            });
+                    if let Some(n) = e.numbering.as_mut() {
+                        ui.separator();
+                        egui::Grid::new("legend_numbering")
+                            .num_columns(2)
+                            .show(ui, |ui| {
+                                let l = ui.label(i.tr("Start value"));
+                                ui.add(egui::DragValue::new(&mut n.start)).labelled_by(l.id);
+                                ui.end_row();
+                                let l = ui.label(i.tr("Increment"));
+                                ui.add(egui::DragValue::new(&mut n.increment).range(1..=1000))
+                                    .labelled_by(l.id);
+                                ui.end_row();
+                                let l = ui.label(i.tr("Numbering direction"));
+                                egui::ComboBox::from_id_salt("legend_direction")
+                                    .selected_text(
+                                        i.tr(seized_core::format::Choice::name(n.direction)),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for d in NumberingDirection::offered(e.space) {
+                                            ui.selectable_value(
+                                                &mut n.direction,
+                                                *d,
+                                                i.tr(seized_core::format::Choice::name(*d)),
+                                            );
+                                        }
+                                    })
+                                    .response
+                                    .labelled_by(l.id);
+                                ui.end_row();
+                            });
+                        ui.checkbox(
+                            &mut n.same_for_identical,
+                            i.tr("Same number for identical devices"),
+                        );
+                        if ui.button(i.tr("Number")).clicked() {
+                            number = Some(*n);
+                        }
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ok = ui.button(i.tr("OK")).clicked();
+                        cancel = ui.button(i.tr("Cancel")).clicked();
+                    });
+                });
+            table = rows_ui(state, ui, &i, &mut e);
         });
     table.apply(state, &LIST, |s| &mut s.panel_layout_nav.legend_view);
     if cancel {
@@ -447,6 +462,9 @@ mod tests {
         s.create_project(tmp.path(), "P").unwrap();
         let mut f = Form::new("Legend", rp::ENCLOSURE_LEGEND);
         f.rows = 10;
+        // Somewhere on the form's page, as in the delivered forms.
+        f.graphics.shapes.push(rect(20.0, 80.0));
+        f.origin = Point::new(20.0, 200.0);
         f.placeholders.push(form::PlaceholderText {
             at: Point::new(0.0, 0.0),
             element: "part_placement".into(),
@@ -533,8 +551,14 @@ mod tests {
             crate::tools::Tool::PlaceReport { reports, outline }
                 if reports.len() == 1 && !outline.is_empty()
         ));
-        s.pick_with(page, Point::new(210.0, 200.0), 1.0, false)
-            .unwrap();
+        // Its form hangs on the cursor, where the legend then stands.
+        let at = Point::new(210.0, 200.0);
+        let subject = s.tool_subject(page);
+        let top_left = |r: seized_geom::Rect| (r.min.x, r.max.y);
+        let bounds = |v: Vec<Shape>| v.iter().map(Shape::bounds).reduce(seized_geom::Rect::union);
+        let hung = bounds(s.tools.active.preview(at, &subject)).unwrap();
+        assert_eq!(top_left(hung), (210.0, 200.0));
+        s.pick_with(page, at, 1.0, false).unwrap();
         assert_eq!(
             s.tools.active,
             crate::tools::Tool::Idle,
@@ -551,6 +575,13 @@ mod tests {
             ["-MP1"]
         );
         assert_eq!(report::embedded_page(blocks[0]), Some(page));
+        let drawn = report::embedded_objects(doc, blocks[0].id);
+        let shapes = drawn
+            .into_iter()
+            .filter_map(seized_core::graphics::shape_of)
+            .cloned()
+            .collect();
+        assert_eq!(top_left(bounds(shapes).unwrap()), (210.0, 200.0));
         assert!(s.start_window_legends().is_err(), "MP1 has one");
         // Edit legend item: number horizontally, then OK.
         s.element_selection.ids = [panels[0]].into_iter().collect();
