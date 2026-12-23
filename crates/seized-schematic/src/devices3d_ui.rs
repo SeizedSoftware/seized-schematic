@@ -39,11 +39,29 @@ impl Default for PlaceUi {
     }
 }
 
-/// Device `function` as it is placed: by its body of `bodies`, else a cuboid.
+/// The drilling patterns chosen for parts with one for each way of mounting them (P3D-018), by
+/// those they have.
+pub(crate) type ChosenPatterns = HashMap<Vec<String>, String>;
+
+/// The drilling patterns device `function` can be mounted with, when its part has several.
+pub(crate) fn pattern_choice(doc: &Document, function: ObjectId) -> Option<Vec<String>> {
+    let rows = seized_core::drilling::patterns_of(doc, doc.get(function)?);
+    let mut names: Vec<String> = Vec::new();
+    for (name, _) in rows {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    (names.len() > 1).then_some(names)
+}
+
+/// Device `function` as it is placed: by its body of `bodies`, else a cuboid; with the
+/// drilling pattern of `patterns`, else its part's first one. An empty one stands for all.
 pub(crate) fn to_place(
     doc: &Document,
     function: ObjectId,
     bodies: &HashMap<ObjectId, DeviceBody>,
+    patterns: &ChosenPatterns,
     fallback: (f64, f64, f64),
 ) -> ToPlace {
     let body = bodies.get(&function);
@@ -54,6 +72,9 @@ pub(crate) fn to_place(
             .or_else(|| d3::part_dimensions(doc, function))
             .unwrap_or(fallback),
         body: body.map(|b| b.body.clone()),
+        pattern: pattern_choice(doc, function)
+            .map(|c| patterns.get(&c).unwrap_or(&c[0]).clone())
+            .filter(|p| !p.is_empty()),
     }
 }
 
@@ -97,13 +118,14 @@ impl AppState {
         for b in bodies.values() {
             self.store_body(b)?;
         }
+        let patterns = self.tools3d.patterns.clone();
         self.place_built("Place devices", |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
             let devices: Vec<ToPlace> = functions
                 .iter()
-                .map(|f| to_place(doc, *f, &bodies, fallback))
+                .map(|f| to_place(doc, *f, &bodies, &patterns, fallback))
                 .collect();
             let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
             let frames = seized_core::arrange3d::row(&sizes, at, a);
@@ -349,5 +371,59 @@ mod tests {
         assert_eq!(s.view3d.scene.models.len(), drawn);
         s.delete_items_3d(&[panel]).unwrap();
         assert!(p3::items_in(&s.session().unwrap().doc, space).is_empty());
+    }
+
+    #[test]
+    fn a_placed_device_has_its_part_and_the_drilling_pattern_chosen() {
+        // P3D-018: a part with a drilling pattern for each way of mounting it; the first one
+        // unless another is chosen. The placement takes the part from its device.
+        use seized_core::{drilling as dr, function_template as ft, parts};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+        let db = s.parts.as_mut().unwrap();
+        let (part, c) = parts::new_part(&db.session.doc, db.root, "K", "").unwrap();
+        db.session.commit("p", vec![c]).unwrap();
+        let definition = seized_core::panel_layout::PLACEMENT;
+        let (_, c) = ft::add(&db.session.doc, part, definition).unwrap();
+        db.session.commit("t", vec![c]).unwrap();
+        for name in ["Screws", "Rail"] {
+            let (pattern, c) = dr::new_pattern(&db.session.doc, db.root);
+            db.session.commit("n", vec![c]).unwrap();
+            let named = Change::set(pattern, dr::NAME_KEY, Value::Text(name.into()));
+            let text = Value::Text(name.into());
+            let (_, c) = dr::REFS.add(&db.session.doc, part, &[(dr::REF_NAME_KEY, text)]);
+            db.session.commit("r", vec![named, c]).unwrap();
+        }
+        let devices: Vec<ObjectId> = (0..3)
+            .map(|_| s.generate_device("K", "", &[], false).unwrap()[0])
+            .collect();
+        let both = pattern_choice(&s.session().unwrap().doc, devices[0]).unwrap();
+        assert_eq!(both, ["Screws", "Rail"]);
+        let on = surfaces(&s.session().unwrap().doc, space)[0].0;
+        for (k, chosen, stored) in [
+            (0, None, "Screws"),
+            (1, Some("Rail"), "Rail"),
+            (2, Some(""), ""),
+        ] {
+            if let Some(p) = chosen {
+                s.tools3d.patterns.insert(both.clone(), p.into());
+            }
+            let at = (100.0 * k as f64, 100.0);
+            let size = (45.0, 90.0, 70.0);
+            let ids = s
+                .place_devices_3d(on, &[devices[k]], at, &Default::default(), size)
+                .unwrap();
+            let doc = &s.session().unwrap().doc;
+            let item = doc.get(ids[0]).unwrap();
+            assert_eq!(item.text(dr::USED_PATTERN_KEY), stored);
+            let part = p3::part_of(doc, item).unwrap();
+            assert_eq!(part.text(parts::NUMBER_KEY), "K");
+            let used = dr::patterns_of(doc, item);
+            assert_eq!(used.len(), if stored.is_empty() { 2 } else { 1 });
+        }
     }
 }

@@ -265,6 +265,8 @@ pub struct Tools3d {
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
     bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
+    /// The drilling patterns chosen above the view (P3D-018).
+    pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
     measured: Option<(Vec3, Vec3)>,
 }
@@ -1070,7 +1072,13 @@ impl AppState {
             .take(n)
             .map(|f| {
                 let fallback = self.place_ui.dimensions;
-                crate::devices3d_ui::to_place(doc, *f, &self.tools3d.bodies, fallback)
+                crate::devices3d_ui::to_place(
+                    doc,
+                    *f,
+                    &self.tools3d.bodies,
+                    &self.tools3d.patterns,
+                    fallback,
+                )
             })
             .collect()
     }
@@ -2240,6 +2248,42 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
         .labelled_by(l.id);
 }
 
+/// Which drilling pattern the devices the next click places use, for each part among them
+/// that has one for each way of mounting it (P3D-018).
+fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let mut choices: Vec<Vec<String>> = Vec::new();
+    if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
+        for d in state.next_devices(&s.doc, r) {
+            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.function);
+            if let Some(c) = c.filter(|c| !choices.contains(c)) {
+                choices.push(c);
+            }
+        }
+    }
+    for c in choices {
+        let chosen = state.tools3d.patterns.get(&c).unwrap_or(&c[0]).clone();
+        let shown = |p: &str| {
+            if p.is_empty() {
+                i.tr("Those of the part").to_string()
+            } else {
+                p.to_string()
+            }
+        };
+        let l = ui.label(i.tr("Used drilling pattern"));
+        egui::ComboBox::from_id_salt(("drilling_pattern", &c))
+            .selected_text(shown(&chosen))
+            .show_ui(ui, |ui| {
+                for p in c.iter().map(String::as_str).chain([""]) {
+                    if ui.selectable_label(chosen == p, shown(p)).clicked() {
+                        state.tools3d.patterns.insert(c.clone(), p.to_string());
+                    }
+                }
+            })
+            .response
+            .labelled_by(l.id);
+    }
+}
+
 /// The options of `command`.
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
@@ -2276,6 +2320,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
                 ui.add(egui::DragValue::new(v));
             }
+            pattern_options(state, ui, i);
         }
         Command::Length(kind) => {
             let m = &mut state.logic_ui.mechanics;

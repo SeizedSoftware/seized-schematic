@@ -92,6 +92,8 @@ pub struct ToPlace {
     pub function: ObjectId,
     pub size: (f64, f64, f64),
     pub body: Option<std::sync::Arc<Body>>,
+    /// The one of its part's drilling patterns it uses; without, all of them.
+    pub pattern: Option<String>,
 }
 
 /// What a part's 3D macro draws (P3D-018): the elements of its variant (see
@@ -222,6 +224,10 @@ pub fn place_devices_at(
             }
             for (key, text) in [(p3::NAME_KEY, name), (function::DEFINITION_KEY, definition)] {
                 o.props.insert_raw(key, 0, Value::Text(text.into()));
+            }
+            if let Some(p) = &d.pattern {
+                let key = crate::drilling::USED_PATTERN_KEY;
+                o.props.insert_raw(key, 0, Value::Text(p.clone()));
             }
             // Its device tag is the device's, not one the macro was saved with.
             for b in DEVICE_BLOCKS {
@@ -871,6 +877,7 @@ mod tests {
                 function: *f,
                 size: (45.0, 90.0, 70.0),
                 body: None,
+                pattern: None,
             })
             .collect();
         let (ids, c) = place_devices(
@@ -978,6 +985,7 @@ mod tests {
                 function: f,
                 size: (18.0, 30.0, 60.0),
                 body: None,
+                pattern: None,
             }],
             (0.0, m3::DistanceReference::Edges),
             &mut st,
@@ -1086,6 +1094,7 @@ mod tests {
             function: k1,
             size: (45.0, 90.0, 70.0),
             body: None,
+            pattern: None,
         };
         let at = [Rigid::default()];
         let surface = s.doc.get(front).unwrap();
