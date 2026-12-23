@@ -1865,7 +1865,7 @@ pub(crate) mod tests {
 
     /// Machine M in project "Line": pages PageA, PageB, PageC (Titles PA, PB, PC; sockets
     /// A, B, C) and fragments F1 on A, F2 on B; PageC and F2 off unless `Extra`.
-    fn three_pages(s: &mut AppState, dir: &Path) -> (ObjectId, ObjectId) {
+    pub(crate) fn three_pages(s: &mut AppState, dir: &Path) -> (ObjectId, ObjectId) {
         let (page_macro, window_macro) = macros(s, dir);
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))

@@ -24,9 +24,9 @@ its server handlers are `Send`, which our state is not.
 * **Streamable HTTP without a runtime.** `POST /mcp` takes a message and answers `application/json` (the protocol lets a
   server answer a POST with plain JSON instead of an event stream); `GET /mcp` with a session opens that
   session's stream of notifications (server-sent events, added by ADR-0206), `DELETE /mcp` ends the session. `initialize` opens a session whose id comes back in
-  `Mcp-Session-Id` and must accompany every later request. The listener is non-blocking and polled on the application
-  thread between frames, as the browser renderer is (ADR-0187): requests run in arrival order and never interleave
-  with the user's edits (MCP-002 needs nothing more). The headless runner polls the same listener in a loop.
+  `Mcp-Session-Id` and must accompany every later request. Threads of the shared listener read the requests, and the
+  application thread takes them one by one, in a minimized window too (ADR-0223): requests run in arrival order and
+  never interleave with the user's edits (MCP-002 needs nothing more). The headless runner takes them in a loop.
 * **Bearer tokens per client.** Every HTTP request carries `Authorization: Bearer <token>`; tokens are named in the
   setting `user.mcp.tokens` (one `name token` per line), created and revoked on the settings page. A request without a
   valid token gets 401 and nothing runs; the session is named after its token. The server binds `127.0.0.1` unless the
