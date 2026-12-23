@@ -91,6 +91,10 @@ impl AppState {
         if points.is_empty() {
             return Err("The item has no connection points".into());
         }
+        self.in_parts_management(|s| s.store_point_pattern(&points))
+    }
+
+    fn store_point_pattern(&mut self, points: &[Object]) -> Result<(), String> {
         self.open_parts_editor()?;
         let Some(editor) = self.parts_editor.as_ref() else {
             return Err("Answer the question about the parts database first".into());
@@ -103,7 +107,7 @@ impl AppState {
             .tr("Generate connection point pattern")
             .to_string();
         let db = self.parts_database()?;
-        let (id, changes) = pp::generate_pattern(&db.session.doc, db.root, &points);
+        let (id, changes) = pp::generate_pattern(&db.session.doc, db.root, points);
         db.session
             .commit(&label, changes)
             .map_err(|e| e.to_string())?;

@@ -61,6 +61,10 @@ What the code offers:
 * **Several projects run one after another with the project scope.** Each project is made current with
   `resolve_project`, the steps run with `entire` set, and the project is closed again if the run opened it.
   Projects already open stay open.
+* **Project import (NEWS-022).** The entry *Import project* and the shipped scheme *Project import* bring projects of an
+  older version to the current one. The step runs before the project is opened, because an older one does not open. Each
+  project is first backed up into its directory as `<name>.schema<n>.sschbak`, an archive of the unchanged old database
+  that this version can restore and import again.
 
 ## Consequences
 

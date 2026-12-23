@@ -44,6 +44,8 @@ The dialog lists all reports with their pages. **Update** and **Delete** work on
 
 In the **Reports** dialog, **Output to pages…** sets the form for each report type, the page names and whether pages are sorted into the structure of the devices. The form is copied into the project. **Report settings…** has the options that apply to all reports.
 
+**Generate report project…** writes the reports of the templates into a project of their own. **Overwrite a report project…** does so into an existing one, after you confirm it: everything in that project is replaced.
+
 <a id="check"></a>
 <!-- help: Run check; panel:Messages; #message_filter -->
 ### Check a project

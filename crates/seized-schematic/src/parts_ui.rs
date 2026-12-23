@@ -9,6 +9,7 @@ use seized_core::value::Value;
 use seized_store::parts_store::{EXTENSION, Format, PartsDb};
 
 use crate::i18n::I18n;
+use crate::parts_use::Source;
 use crate::state::AppState;
 
 /// The user setting naming the central parts database file (PART-002).
@@ -53,6 +54,8 @@ pub struct SourceDialog {
     /// "Other": the parts settings of the open database.
     pub unit_system: i64,
     pub currencies: [String; 2],
+    /// Part selection's own parts database, as typed or chosen (PART-003).
+    pub selection: String,
     pub error: Option<String>,
 }
 
@@ -61,39 +64,30 @@ impl AppState {
     /// open (PART-002: most parts commands need it).
     pub fn parts_database(&mut self) -> Result<&mut PartsDb, String> {
         if self.parts.is_none() {
-            // ADR-0105: the database may lie on an SQL Server.
-            if self.settings.text(SOURCE_SETTING) == SOURCE_SERVER {
-                let server = self.sql_server();
-                if !server.is_complete() {
-                    // ADR-0105: neither a password nor a connection string outlives the
-                    // session.
-                    return Err(
-                        "Enter the parts database's connection (SQL Server database…)".into(),
-                    );
+            let path = match self.parts_source()? {
+                // ADR-0105: the database may lie on an SQL Server.
+                Source::Server(server) => {
+                    let (db, format) = seized_store::sql_server::open_parts(&server)?;
+                    self.parts = Some(db);
+                    self.parts_format = format;
+                    self.install_open_parts_rules();
+                    return Ok(self.parts.as_mut().expect("opened above"));
                 }
-                let (db, format) = seized_store::sql_server::open_parts(&server)?;
-                self.parts = Some(db);
-                self.parts_format = format;
-                self.install_parts_rules();
-                return Ok(self.parts.as_mut().expect("opened above"));
-            }
-            let path = self.settings.text(DATABASE_SETTING).to_string();
-            if path.trim().is_empty() {
-                return Err("Choose a parts database first (Parts database…)".into());
-            }
-            let path = std::path::Path::new(&path);
+                Source::File(path) => path,
+            };
             // NEWS-001: a database of another format is viewed as it is, an older one until its
             // upgrade is confirmed; parts are selected from it meanwhile.
-            let format = PartsDb::format_of(path).map_err(|e| e.to_string())?;
+            let format = PartsDb::format_of(&path).map_err(|e| e.to_string())?;
             // CLD-065: a library collection's parts are not edited here.
+            let read_only = self.library_parts_in_use();
             let db = if format == Format::Current {
-                PartsDb::open(path, self.parts_from_library())
+                PartsDb::open(&path, read_only)
             } else {
-                PartsDb::open_for_viewing(path)
+                PartsDb::open_for_viewing(&path)
             };
             self.parts = Some(db.map_err(|e| e.to_string())?);
             self.parts_format = format;
-            self.install_parts_rules();
+            self.install_open_parts_rules();
         }
         Ok(self.parts.as_mut().expect("opened above"))
     }
@@ -153,9 +147,14 @@ impl AppState {
         )
     }
 
+    /// Gives the open parts databases their rules, after a setting of theirs changed.
+    pub fn install_parts_rules(&mut self) {
+        self.for_each_parts(Self::install_open_parts_rules);
+    }
+
     /// Gives the parts session its rules: the stamps, and AutoCorrect and translation of
     /// typed part texts when they are on and a dictionary is chosen (TRN-011, TRN-022).
-    pub fn install_parts_rules(&mut self) {
+    fn install_open_parts_rules(&mut self) {
         if self.parts.is_none() {
             return;
         }
@@ -198,8 +197,8 @@ impl AppState {
         // (NEWS-001).
         drop(PartsDb::open_for_viewing(path).map_err(|e| e.to_string())?);
         self.set_setting(DATABASE_SETTING, Value::Text(path.display().to_string()))?;
-        self.parts = None;
-        let name = self.parts_database()?.name();
+        self.close_managed_parts();
+        let name = self.in_parts_management(|s| s.parts_database().map(|p| p.name()))?;
         self.status = format!("{}: {name}", self.i18n.tr("Parts database"));
         Ok(())
     }
@@ -233,6 +232,10 @@ impl AppState {
             path,
             unit_system,
             currencies,
+            selection: self
+                .settings
+                .text(crate::parts_use::SELECTION_DATABASE_SETTING)
+                .to_string(),
             error: None,
         }
     }
@@ -307,6 +310,10 @@ pub fn source_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Sour
         *d = state.parts_source_dialog();
     }
     ui.separator();
+    if let Some(r) = selection_ui(state, ui, i, &mut d.selection) {
+        d.error = r.err();
+    }
+    ui.separator();
     // "Other": the parts settings of the database.
     ui.strong(i.tr("Parts settings"));
     egui::Grid::new("parts_settings")
@@ -360,6 +367,63 @@ pub fn source_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Sour
     }
 }
 
+/// The database part selection finds its parts in (PART-003): that of parts management, or
+/// one of its own. Returns how a change went.
+fn selection_ui(
+    state: &mut AppState,
+    ui: &mut egui::Ui,
+    i: &I18n,
+    file: &mut String,
+) -> Option<Result<(), String>> {
+    let mut done = None;
+    ui.strong(i.tr("Part selection"));
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Parts are selected from"));
+        ui.label(state.selection_parts_label());
+    });
+    ui.horizontal(|ui| {
+        let l = ui.label(i.tr("Own file"));
+        ui.add(egui::TextEdit::singleline(file).desired_width(240.0))
+            .labelled_by(l.id);
+        if ui.button(i.tr("Browse…")).clicked()
+            && let Some(p) = state
+                .picker
+                .open_file(&state.projects_dir, crate::picker::FileKind::PartsDatabase)
+        {
+            *file = p.display().to_string();
+            done = Some(state.select_from_parts_file(&p));
+        }
+        if ui
+            .add_enabled(!file.trim().is_empty(), egui::Button::new(i.tr("Use")))
+            .on_hover_text(i.tr("Select parts from this file; parts management keeps its own"))
+            .clicked()
+        {
+            done = Some(state.select_from_parts_file(std::path::Path::new(file.trim())));
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(
+                state.own_selection_parts(),
+                egui::Button::new(i.tr("Use the database of parts management")),
+            )
+            .clicked()
+        {
+            done = Some(state.select_from_managed_parts());
+        }
+        if ui
+            .button(i.tr("Own SQL Server database…"))
+            .on_hover_text(i.tr("The connection of part selection; parts management keeps its own"))
+            .clicked()
+        {
+            state.dialog = Some(crate::state::Dialog::SqlServer(
+                state.selection_server_dialog(),
+            ));
+        }
+    });
+    done
+}
+
 /// The check of a parts database after an abnormal end (NEWS-002).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PartsCheck {
@@ -407,7 +471,10 @@ impl AppState {
     pub fn answer_parts_check(&mut self, check: bool) -> Result<(), String> {
         self.parts_check = None;
         if check {
-            let found = seized_core::parts::integrity(&self.parts_database()?.session.doc);
+            let found = self.in_parts_management(|s| {
+                s.parts_database()
+                    .map(|p| seized_core::parts::integrity(&p.session.doc))
+            })?;
             self.parts_check = Some(PartsCheck::Found(found));
         }
         Ok(())
@@ -415,17 +482,15 @@ impl AppState {
 
     /// Repair (NEWS-002): the empty and duplicate entries found go.
     pub fn repair_parts(&mut self, found: &[seized_core::parts::Damage]) -> Result<usize, String> {
-        let db = self.parts_database()?;
-        db.session
-            .commit("Repair parts database", seized_core::parts::repair(found))
-            .map_err(|e| e.to_string())?;
-        self.parts_check = None;
-        self.status = format!(
-            "{} {}",
-            found.len(),
-            self.i18n.tr("damaged entries removed")
-        );
-        Ok(found.len())
+        self.in_parts_management(|s| {
+            let db = s.parts_database()?;
+            db.session
+                .commit("Repair parts database", seized_core::parts::repair(found))
+                .map_err(|e| e.to_string())?;
+            s.parts_check = None;
+            s.status = format!("{} {}", found.len(), s.i18n.tr("damaged entries removed"));
+            Ok(found.len())
+        })
     }
 }
 
