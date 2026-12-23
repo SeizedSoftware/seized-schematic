@@ -11,6 +11,7 @@ use seized_core::command::Change;
 use seized_core::connection;
 use seized_core::connection_data::{self as cd, CrossSectionUnit};
 use seized_core::format::Choice;
+use seized_core::net;
 use seized_core::object::{Object, ObjectId};
 use seized_core::point_logic::Potential;
 use seized_core::potential as pt;
@@ -53,13 +54,40 @@ pub const SPLICER_DIALOG_SETTING: &str = "user.insert.dialog_splicers";
 /// User setting (CON-009): offer a changed connection designation to the potential's others.
 pub const CARRY_SETTING: &str = "user.connection_symbols.carry_designations";
 
-/// What tracking highlights (CON-050): a potential or a signal, by name.
+/// The kinds of tracking (CON-050), each with a highlight colour of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tracked {
+    Potential,
+    Signal,
+    Net,
+}
+
+impl Tracked {
+    fn color_setting(self) -> &'static str {
+        match self {
+            Tracked::Potential => pt::POTENTIAL_TRACKING_COLOR_SETTING,
+            Tracked::Signal => pt::SIGNAL_TRACKING_COLOR_SETTING,
+            Tracked::Net => net::TRACKING_COLOR_SETTING,
+        }
+    }
+}
+
+/// How the lines of what is highlighted are found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Marked {
+    /// Those of the connections with [`Highlight::name`] in this property: a potential or
+    /// signal name, or a piping's definition point (PRE-047).
+    By(&'static str),
+    /// Those of the nets on each page that hold one of these points.
+    Net(std::collections::BTreeSet<connection::End>),
+}
+
+/// What tracking highlights (CON-050).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Highlight {
-    pub signal: bool,
-    /// The connection property that marks what is highlighted, and its value: the potential
-    /// or signal name, or a piping's definition point (PRE-047).
-    pub key: &'static str,
+    pub tracked: Tracked,
+    pub marked: Marked,
+    /// The potential's, signal's or net's name; a net may have none.
     pub name: String,
 }
 
@@ -335,84 +363,111 @@ impl AppState {
         self.commit_on_page(page, label, changes)
     }
 
-    /// Starts potential (or signal) tracking (CON-050): the next click picks a connection.
-    pub fn start_tracking(&mut self, signal: bool) {
+    /// Starts tracking (CON-050): the next click picks a connection line.
+    pub fn start_tracking(&mut self, tracked: Tracked) {
         self.highlight = None;
-        self.start_tool(Tool::TrackPotential { signal });
+        self.start_tool(Tool::Track(tracked));
     }
 
-    /// A click while tracking: the connection under the click, its potential or signal
+    /// A click while tracking: the potential, signal or net of the line under the click,
     /// highlighted on every page.
     pub(crate) fn track_at(
         &mut self,
         page: ObjectId,
         at: Point,
         tol: f64,
-        signal: bool,
+        tracked: Tracked,
     ) -> Result<(), String> {
         let s = self.session().ok_or("no project is open")?;
-        let pages = [page].into_iter().collect();
-        let hit = connection::derive(&s.doc, &pages, &s.connections)
-            .into_iter()
-            .find(|w| {
-                w.lines.iter().any(|(a, b)| {
-                    seized_core::connection_symbol::nearest_on_segment(*a, *b, at).distance(at)
-                        <= tol
-                })
+        let hits = |lines: &[connection::Segment]| {
+            lines.iter().any(|(a, b)| {
+                seized_core::connection_symbol::nearest_on_segment(*a, *b, at).distance(at) <= tol
             })
-            .ok_or("Click a connection line")?;
-        let key = (hit.source.min(hit.target), hit.source.max(hit.target));
-        let c = connection::connections(&s.doc)
-            .find(|c| c.key() == Some(key))
-            .ok_or("Update the connections first")?;
-        let name = c.0.text(if signal { pt::SIGNAL_KEY } else { pt::NAME_KEY });
+        };
+        let key = match tracked {
+            Tracked::Potential => pt::NAME_KEY,
+            Tracked::Signal => pt::SIGNAL_KEY,
+            Tracked::Net => {
+                let hit = connection::graphical_nets(&s.doc, page)
+                    .into_iter()
+                    .find(|n| hits(&n.lines))
+                    .and_then(|n| n.ends.first().or(n.open.first()).copied())
+                    .ok_or("Click a connection line")?;
+                let mut nets = net::ProjectNets::with_lines(&s.doc);
+                let root = nets.root(hit);
+                let name = nets
+                    .seeds
+                    .clone()
+                    .into_iter()
+                    .filter(|(_, e)| nets.root(*e) == root)
+                    .filter_map(|(id, _)| Some(s.doc.get(id)?.text(net::NAME_KEY).to_string()))
+                    .find(|n| !n.is_empty())
+                    .unwrap_or_default();
+                let mut ends = nets.net(hit);
+                ends.insert(hit);
+                self.highlight = Some(Highlight {
+                    tracked,
+                    marked: Marked::Net(ends),
+                    name,
+                });
+                return Ok(());
+            }
+        };
+        let (c, _) = connection::page_courses(&s.doc, page)
+            .into_iter()
+            .find(|(_, lines)| hits(lines))
+            .ok_or("Click a connection line; if there is one, update the connections first")?;
+        let name = c.text(key);
         if name.is_empty() {
             return Err(
                 "The connection has no potential yet: update the connections of the project".into(),
             );
         }
         self.highlight = Some(Highlight {
-            signal,
-            key: if signal { pt::SIGNAL_KEY } else { pt::NAME_KEY },
+            tracked,
+            marked: Marked::By(key),
             name: name.to_string(),
         });
         Ok(())
     }
 
-    /// The lines of `page` belonging to the highlighted potential or signal, and the colour
-    /// the user settings give that kind on `bg` (CON-050).
+    /// The lines of `page` belonging to what is highlighted, and the colour the user
+    /// settings give that kind on `bg` (CON-050).
     pub(crate) fn tracking_preview(
         &self,
         page: ObjectId,
         bg: seized_core::color::Background,
     ) -> (Vec<Shape>, egui::Color32) {
-        let setting = |signal: bool| {
-            if signal {
-                pt::SIGNAL_TRACKING_COLOR_SETTING
-            } else {
-                pt::POTENTIAL_TRACKING_COLOR_SETTING
-            }
-        };
-        let color = |signal: bool| {
-            let index = u8::try_from(self.settings.int(setting(signal))).unwrap_or(1);
+        let color = |t: Tracked| {
+            let index = u8::try_from(self.settings.int(t.color_setting())).unwrap_or(1);
             crate::color_ui::color32(index, bg)
         };
         let (Some(h), Some(s)) = (&self.highlight, self.session()) else {
-            return (Vec::new(), color(false));
+            return (Vec::new(), color(Tracked::Potential));
         };
         if !matches!(
             self.tools.active,
-            Tool::TrackPotential { .. } | Tool::EditPipingRoute { .. }
+            Tool::Track(_) | Tool::EditPipingRoute { .. }
         ) {
-            return (Vec::new(), color(h.signal));
+            return (Vec::new(), color(h.tracked));
         }
-        let lines = connection::page_courses(&s.doc, page)
+        let lines: Vec<connection::Segment> = match &h.marked {
+            Marked::By(key) => connection::page_courses(&s.doc, page)
+                .into_iter()
+                .filter(|(c, _)| c.text(key) == h.name)
+                .flat_map(|(_, lines)| lines)
+                .collect(),
+            Marked::Net(ends) => connection::graphical_nets(&s.doc, page)
+                .into_iter()
+                .filter(|n| n.ends.iter().chain(&n.open).any(|e| ends.contains(e)))
+                .flat_map(|n| n.lines)
+                .collect(),
+        };
+        let shapes = lines
             .into_iter()
-            .filter(|(c, _)| c.text(h.key) == h.name)
-            .flat_map(|(_, lines)| lines)
             .map(|(a, b)| Shape::Line { a, b })
             .collect();
-        (lines, color(h.signal))
+        (shapes, color(h.tracked))
     }
 
     /// Whether the properties follow the insertion of component `id` (GED-051): always, but
@@ -427,34 +482,43 @@ impl AppState {
     }
 
     /// After a designation set at `connections` by hand (CON-009): with the user setting on,
-    /// offer it to the other connections of their potential (or signal).
+    /// offer it to the other connections of their net, signal or potential. Those the
+    /// numbering scheme's filter leaves out are not offered.
     pub(crate) fn offer_carry_over(&mut self, connections: &[ObjectId], designation: &str) {
         if designation.is_empty() || !self.settings.bool(CARRY_SETTING) {
             return;
         }
         let Some(s) = self.session() else { return };
-        let mut names: Vec<(bool, String)> = Vec::new();
-        for id in connections {
-            if let Some(o) = s.doc.get(*id) {
-                for (signal, key) in [(true, pt::SIGNAL_KEY), (false, pt::NAME_KEY)] {
-                    let n = o.text(key);
-                    if !n.is_empty() && !names.iter().any(|(_, m)| m == n) {
-                        names.push((signal, n.to_string()));
-                    }
-                }
-            }
-        }
-        // The signal first: it is the narrower group.
-        let Some((signal, name)) = names.into_iter().next() else {
+        // The narrowest group first; a net by its definition point, whether named or not.
+        let group = connections
+            .iter()
+            .filter_map(|id| s.doc.get(*id))
+            .flat_map(|o| {
+                [
+                    (net::NDP_KEY, net::NAME_KEY),
+                    (pt::SIGNAL_KEY, pt::SIGNAL_KEY),
+                    (pt::NAME_KEY, pt::NAME_KEY),
+                ]
+                .map(|(key, name)| (key, o.text(key), o.text(name)))
+            })
+            .find(|(_, value, _)| !value.is_empty());
+        let Some((key, value, name)) = group else {
             return;
         };
-        let key = if signal { pt::SIGNAL_KEY } else { pt::NAME_KEY };
+        let filter = seized_core::connection_numbering::scheme(&self.settings, None)
+            .1
+            .filter;
         let others: Vec<ObjectId> = connection::connections(&s.doc)
-            .filter(|c| c.0.text(key) == name && !connections.contains(&c.0.id))
-            .filter(|c| c.0.text(cd::DESIGNATION_KEY) != designation)
+            .filter(|c| c.0.text(key) == value && !connections.contains(&c.0.id))
+            .filter(|c| c.0.text(cd::DESIGNATION_KEY) != designation && filter.passes(c.0))
             .map(|c| c.0.id)
             .collect();
         if !others.is_empty() {
+            let name = if name.is_empty() {
+                self.i18n.tr("Net without name").to_string()
+            } else {
+                name.to_string()
+            };
             self.dialog = Some(Dialog::CarryDesignation {
                 designation: designation.to_string(),
                 name,

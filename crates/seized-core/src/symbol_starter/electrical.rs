@@ -39,6 +39,17 @@ pub(super) fn draw(def: &Definition, std: Standard) -> Option<(&'static str, Dra
             }
             ("X", Drawing::new(v, Vec::new()).texts_at(-6.0, 6.0))
         }
+        // CAB-071: definitions placed as symbols, a bundle of wires tied together.
+        "Wire harness" | "Cable unit" => {
+            let mut v = vec![rect(-5.0, -2.0, 10.0, 4.0)];
+            v.extend([1.0, 0.0, -1.0].map(|y| l(-4.0, y, 4.0, y)));
+            if def.path[2] == "Cable unit" {
+                v.push(circle(0.0, 0.0, 1.6));
+            } else {
+                v.extend([-1.5, 1.5].map(|x| l(x, -1.4, x, 1.4)));
+            }
+            ("W", Drawing::new(v, Vec::new()).texts_at(-6.0, 6.0))
+        }
         "Terminal accessories" => (
             "X",
             Drawing::new(

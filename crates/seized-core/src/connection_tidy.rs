@@ -19,10 +19,10 @@ fn by_net(doc: &Document, options: &Options) -> Vec<Vec<Wanted>> {
         .of_class(crate::props::class::PAGE)
         .map(|p| p.id)
         .collect();
-    let mut nets = net::nets(doc);
+    let mut nets = net::ProjectNets::of(doc);
     let mut out: Vec<(connection::End, Vec<Wanted>)> = Vec::new();
     for w in connection::derive(doc, &pages, options) {
-        let root = nets.find(w.source);
+        let root = nets.root(w.source);
         match out.iter_mut().find(|(r, _)| *r == root) {
             Some((_, wires)) => wires.push(w),
             None => out.push((root, vec![w])),
@@ -160,12 +160,12 @@ fn clear<'a>(o: &'a Object, keys: &'a [&'static str]) -> impl Iterator<Item = Ch
 }
 
 /// The net definition points of each net, the order of the connections they lie on.
-fn net_points_by_net<'a>(doc: &'a Document, options: &Options) -> Vec<Vec<&'a Object>> {
-    let mut nets = net::nets(doc);
-    let mut out: Vec<(connection::End, Vec<&'a Object>)> = Vec::new();
-    for (id, seed) in net::seeds(doc, options) {
+fn net_points_by_net(doc: &Document) -> Vec<Vec<&Object>> {
+    let mut nets = net::ProjectNets::of(doc);
+    let mut out: Vec<(connection::End, Vec<&Object>)> = Vec::new();
+    for (id, seed) in nets.seeds.clone() {
         let Some(o) = doc.get(id) else { continue };
-        let root = nets.find(seed);
+        let root = nets.root(seed);
         match out.iter_mut().find(|(r, _)| *r == root) {
             Some((_, points)) => points.push(o),
             None => out.push((root, vec![o])),
@@ -177,10 +177,10 @@ fn net_points_by_net<'a>(doc: &'a Document, options: &Options) -> Vec<Vec<&'a Ob
 /// UniteNetPoints: the first net definition point of each net takes the daisy chains of the
 /// net's others, and the data it has none of itself; the others are deleted. Returns the
 /// changes and how many points they delete.
-pub fn unite_net_points(doc: &Document, options: &Options) -> (Vec<Change>, usize) {
+pub fn unite_net_points(doc: &Document) -> (Vec<Change>, usize) {
     let mut changes = Vec::new();
     let mut gone = 0;
-    for points in net_points_by_net(doc, options) {
+    for points in net_points_by_net(doc) {
         let [keep, others @ ..] = &points[..] else {
             continue;
         };
@@ -189,7 +189,17 @@ pub fn unite_net_points(doc: &Document, options: &Options) -> (Vec<Change>, usiz
         }
         let mut chains = net::chains(keep);
         let mut data: BTreeMap<&str, Value> = BTreeMap::new();
+        let mut own = net::own_data(keep);
+        let mut order = net::target_order(keep);
         for o in others {
+            for d in net::own_data(o) {
+                if !own.iter().any(|x| x.ids == d.ids) {
+                    own.push(d);
+                }
+            }
+            for (id, t) in net::target_order(o) {
+                order.entry(id).or_insert(t);
+            }
             for c in net::chains(o) {
                 if !chains.contains(&c) {
                     chains.push(c);
@@ -209,6 +219,8 @@ pub fn unite_net_points(doc: &Document, options: &Options) -> (Vec<Change>, usiz
         }
         if chains != net::chains(keep) {
             changes.push(net::set_chains(keep.id, &chains));
+            changes.push(net::set_own_data(keep.id, &own));
+            changes.push(net::set_target_order(keep.id, &order));
         }
         changes.extend(data.into_iter().map(|(k, v)| Change::set(keep.id, k, v)));
     }
@@ -226,20 +238,20 @@ pub fn remove_superfluous_net_points(
     let mut changes: Vec<Change> = Vec::new();
     let mut gone = 0;
     let mut loaded = false;
-    let mut nets = net::nets(doc);
-    for (id, seed) in net::seeds(doc, options) {
+    let mut nets = net::ProjectNets::of(doc);
+    for (id, seed) in nets.seeds.clone() {
         let Some(point) = doc.get(id) else { continue };
         if !net::chains(point).is_empty() || !point.text(net::NAME_KEY).is_empty() {
             continue;
         }
-        let root = nets.find(seed);
+        let root = nets.root(seed);
         let data: Vec<(&str, &Value)> = given(point)
             .filter(|(k, _)| !cd::only_from_definition_points(k))
             .collect();
         if !data.is_empty() {
             for c in connection::connections(doc)
                 .filter(|c| c.administration() == connection::Administration::Placed)
-                .filter(|c| c.source().is_some_and(|s| nets.find(s) == root))
+                .filter(|c| c.source().is_some_and(|s| nets.root(s) == root))
             {
                 let (at, symbol, new) = definition_point::for_connection(doc, c, options)?;
                 if !symbol.is_empty() && !loaded {
@@ -295,7 +307,7 @@ mod tests {
     }
 
     fn net_point(s: &mut Session, page: ObjectId, at: Point, data: &[(&str, Value)]) -> ObjectId {
-        let (id, c) = net::place_on_line(&s.doc, page, at, 1.0, data)
+        let (id, c) = net::place_on_line(&s.doc, page, at, 1.0, None, data)
             .unwrap()
             .unwrap();
         s.commit("ndp", c).unwrap();
@@ -373,8 +385,7 @@ mod tests {
                 .count()
         };
         assert_eq!(made(&s), 2);
-        let options = s.connections.clone();
-        let (c, n) = unite_net_points(&s.doc, &options);
+        let (c, n) = unite_net_points(&s.doc);
         assert_eq!(n, 1);
         s.commit("unite", c).unwrap();
         run(&mut s);
@@ -383,7 +394,7 @@ mod tests {
         assert_eq!(points[0].text(net::NAME_KEY), "N1");
         assert_eq!(net::chains(points[0]).len(), 2);
         assert_eq!(made(&s), 2, "every net-based connection of the net");
-        assert_eq!(unite_net_points(&s.doc, &options), (vec![], 0));
+        assert_eq!(unite_net_points(&s.doc), (vec![], 0));
     }
 
     #[test]

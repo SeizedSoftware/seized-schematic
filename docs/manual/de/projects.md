@@ -142,7 +142,7 @@ Die Projekte selbst bleiben in ihren Ordnern. Alle müssen diese Ordner unter de
 3. {cmd:data.revision_complete_pages}: Geben Sie für die ausgewählten Seiten **Revisionsindex**, **Beschreibung** und **Änderungsgrund** ein. **Auswertungen vor dem Abschließen aktualisieren** bringt zuerst die Auswertungen auf den Stand.
 4. {cmd:data.revision_complete_project} schließt die übrigen Seiten ab und schützt das Projekt vor Änderungen. {cmd:data.revision_remove_protection} macht es wieder bearbeitbar.
 
-{cmd:data.revision_edit} listet die Revisionen mit ihren Seiten auf, führt sie zusammen und löscht die letzte. {cmd:data.revision_deleted_pages} zeigt, was inzwischen gelöscht wurde. {cmd:data.revision_delete_markers} entfernt die Markierungen von ausgewählten Seiten oder dem Projekt.
+{cmd:data.revision_edit} listet die Revisionen mit ihren Seiten auf, führt sie zusammen und löscht die letzte. {cmd:data.revision_deleted_pages} zeigt, was inzwischen gelöscht wurde. {cmd:data.revision_delete_markers} entfernt die Markierungen von ausgewählten Seiten oder dem Projekt. Im Topologie- und im Kabelbaum-Navigator ändert **Revisionsmarkierung bearbeiten…** die Markierung der ausgewählten Einträge.
 
 Wie genau Änderungen verfolgt werden, legen die Projekteinstellungen fest:
 

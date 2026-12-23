@@ -142,6 +142,7 @@ Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 2. {cmd:routing3d.generate} verbindet sie zu einem Netz.
 3. {cmd:routing3d.route} führt jede Verbindung vom Anfang zum Ende und berechnet ihre Länge. Ein Draht tritt gegenüber seinem Anschlusspunkt in den Kanal ein.
 4. {cmd:routing3d.wiring_manager} listet die Verbindungen mit Länge und Status auf. Er sagt, warum eine Verbindung nicht verlegt werden konnte. **Export** schreibt die Daten für Ablängautomaten.
+5. **Bündeln…** im Kontextmenü des Verbindungsnavigators fasst die Drähte der ausgewählten Verbindungen zusammen, nach den Schemas, die Sie dort wählen.
 
 Die Längen folgen den Wegen und den Anschlüssen der Artikel. Hat ein Artikel kein Anschlussbild, endet der Draht an seinem Rand. Eine Tilde (~) in der Statusleiste sagt, dass ein Kanal oder Weg geändert wurde, seit das Netz generiert wurde.
 

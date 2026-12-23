@@ -22,6 +22,9 @@ pub const COUNT_KEY: &str = "part_ref.count";
 pub const SOURCE_KEY: &str = "part_ref.data_source";
 /// The row, from 1.
 pub const POSITION_KEY: &str = "part_ref.position";
+/// The "subset / length" the reference stands for, and its unit (CAB-050).
+pub const SUBSET_KEY: &str = "part_ref.subset_length_value";
+pub const SUBSET_UNIT_KEY: &str = "part_ref.unit_for_subset_length";
 /// At most this many parts per main function (FUN-034).
 pub const MAX_ROWS: usize = 50;
 

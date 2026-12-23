@@ -109,6 +109,8 @@ pub struct CanvasView {
     pub window_from: Option<Pos2>,
     /// Where a drag of the selected elements started (mm, GED-024).
     pub move_from: Option<Pos2>,
+    /// The routing connections a drag on a topology page takes along (CAB-056).
+    pub route_from: Option<crate::routing_ui::RouteHandle>,
     /// The selected component's property text the drag moves alone (DEV-040).
     pub move_placed: Option<seized_io::scene::PlacedRef>,
     /// The object snap target near the mouse, while a command runs (GED-011). Kept in
@@ -143,6 +145,7 @@ impl Default for CanvasView {
             key_cursor: None,
             window_from: None,
             move_from: None,
+            route_from: None,
             move_placed: None,
             snap_target: None,
             has_keys: false,

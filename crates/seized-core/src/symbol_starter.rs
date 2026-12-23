@@ -10,6 +10,7 @@ mod electrical;
 mod fluid;
 mod glyphs;
 mod process;
+pub mod topology;
 
 use crate::symbol::{
     Direction, Label, POINT_DESIGNATION, PlacedPoint, Placeholder, Symbol, SymbolLibrary, Variant,
@@ -355,6 +356,7 @@ fn from_variant(number: u32, name: &str, description: &str, function: &str, a: V
         default_arrangements: Default::default(),
         block_formats: Vec::new(),
         connection: None,
+        topology: None,
         variants: [(A, a)].into_iter().collect(),
     };
     for (target, angle, flip) in [

@@ -283,9 +283,7 @@ pub fn apply(
     }
     let mut out = hx::apply(doc, rows, c, options, lang)?;
     let mut scratch = doc.clone();
-    for ch in &out {
-        crate::compress::apply_to(&mut scratch, ch);
-    }
+    crate::compress::apply_all(&mut scratch, &out);
     let wanted: Vec<(String, (String, String))> = rows
         .iter()
         .filter(|r| matches!(r.action, Action::Import | Action::Change))
@@ -300,9 +298,7 @@ pub fn apply(
     let central = central.ok_or("no parts database is open")?;
     let parts: Vec<(String, String)> = wanted.iter().map(|(_, p)| p.clone()).collect();
     let stored = pr::store_parts(&scratch, central, &parts)?;
-    for ch in &stored {
-        crate::compress::apply_to(&mut scratch, ch);
-    }
+    crate::compress::apply_all(&mut scratch, &stored);
     out.extend(stored);
     for (dt, (number, variant)) in wanted {
         let Some(f) = scratch
@@ -316,9 +312,7 @@ pub fn apply(
             continue;
         }
         let sets = pr::set_rows(&scratch, f, &[pr::Row::new(&number, &variant)])?;
-        for ch in &sets {
-            crate::compress::apply_to(&mut scratch, ch);
-        }
+        crate::compress::apply_all(&mut scratch, &sets);
         out.extend(sets);
     }
     Ok(out)
