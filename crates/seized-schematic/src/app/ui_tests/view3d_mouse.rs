@@ -704,3 +704,35 @@ fn a_new_device_is_chosen_from_the_parts_and_placed_with_a_click() {
     click_on(&mut h, panel, (200.0, 300.0));
     assert_eq!(count(&h), before + 1, "{}", h.state().state.status);
 }
+
+#[test]
+fn a_locked_area_shows_where_nothing_may_be_placed() {
+    // P3D-020.
+    use crate::viewport3d::Mark3d;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    command(&mut h, "Place", "Locked area");
+    click_on(&mut h, panel, (100.0, 100.0));
+    click_on(&mut h, panel, (300.0, 250.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let filled = |h: &Checked| {
+        let marks = &h.state().state.view3d.overlay;
+        marks
+            .iter()
+            .filter(|m| matches!(m, Mark3d::Fill { .. }))
+            .count()
+    };
+    assert_eq!(filled(&h), 0, "{}", h.state().state.status);
+    // While something is placed on the surface, and on the activated surface.
+    command(&mut h, "Place", "Mounting rail");
+    let p = on(&h, panel, (400.0, 600.0));
+    point(&mut h, p);
+    assert_eq!(filled(&h), 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert_eq!(filled(&h), 0);
+    h.state_mut().state.activate_surface(panel);
+    h.run_steps(3);
+    assert_eq!(filled(&h), 1);
+}

@@ -1623,6 +1623,73 @@ impl AppState {
             .collect()
     }
 
+    /// What keeps items and cut-outs away: the locked areas (P3D-020, P3D-021) of the surface
+    /// worked on, of all surfaces while the mounting aids show, and the mounting clearances
+    /// (P3D-038) of the selected items while they count.
+    fn keep_out_marks(&self) -> Vec<Mark3d> {
+        let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) else {
+            return Vec::new();
+        };
+        let doc = &s.doc;
+        let mut surfaces: Vec<ObjectId> = if self.view3d.show_aids {
+            crate::devices3d_ui::surfaces(doc, space)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        } else {
+            let r = self.tools3d.running.as_ref();
+            let under = r.and_then(|r| r.under.as_ref()).and_then(|p| p.surface);
+            self.view3d
+                .active_surface
+                .into_iter()
+                .chain(under.map(|s| s.0))
+                .collect()
+        };
+        surfaces.dedup();
+        let mut out = Vec::new();
+        for surface in surfaces.into_iter().filter_map(|id| doc.get(id)) {
+            let w = lg::world(doc, surface);
+            for area in doc.children(surface.id) {
+                if area.class != c3::LOCKED_CLASS {
+                    continue;
+                }
+                let Some([x, y, width, height]) = c3::rect(area) else {
+                    continue;
+                };
+                let color = if seized_core::drilling::restricts_cutouts(area) {
+                    SNAP_COLOR
+                } else {
+                    REFUSED_COLOR
+                };
+                let mut points = [
+                    (x, y),
+                    (x + width, y),
+                    (x + width, y + height),
+                    (x, y + height),
+                ]
+                .map(|(x, y)| w.apply(v3(x, y, 0.0)))
+                .to_vec();
+                out.push(Mark3d::Fill {
+                    points: points.clone(),
+                    color: color.gamma_multiply(0.2),
+                });
+                points.push(points[0]);
+                out.push(line(points, color, 1.5));
+            }
+        }
+        if self.view3d.clearances {
+            for o in self.selection3d.iter().filter_map(|id| doc.get(*id)) {
+                if c3::clearances(doc, o).is_some()
+                    && let Some(b) = self.item_bounds(doc, o)
+                {
+                    let (lo, hi) = c3::with_clearance(doc, o, b);
+                    out.extend(box_marks(&p3::world(doc, o), lo, hi, REFUSED_COLOR));
+                }
+            }
+        }
+        out
+    }
+
     /// The auxiliary lines, the last measurement and the grid of an activated surface: always
     /// drawn.
     fn standing_lines(&self) -> Vec<Mark3d> {
@@ -1631,6 +1698,7 @@ impl AppState {
             .active_surface
             .map(|s| self.grid_lines(s))
             .unwrap_or_default();
+        out.extend(self.keep_out_marks());
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);

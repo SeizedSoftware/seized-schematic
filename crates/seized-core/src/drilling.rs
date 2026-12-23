@@ -373,14 +373,9 @@ pub fn restricted_area(surface: &Object, x: f64, y: f64, w: f64, h: f64) -> Resu
     Ok(o)
 }
 
-/// The rectangle of locked area `o` on its surface: position and size.
-pub(crate) fn rect(o: &Object) -> Option<[f64; 4]> {
-    let v: Vec<f64> = o
-        .text(crate::collision3d::LOCKED_KEY)
-        .split(',')
-        .filter_map(|p| p.trim().parse().ok())
-        .collect();
-    <[f64; 4]>::try_from(v).ok()
+/// Whether locked area `o` keeps cut-outs out only; items may stand in it (P3D-021).
+pub fn restricts_cutouts(o: &Object) -> bool {
+    flag(o, RESTRICTED_KEY)
 }
 
 /// The restricted cut-out areas acting on `surface`, in its coordinates: its own and those
@@ -403,8 +398,8 @@ fn restricted_rects(doc: &Document, surface: ObjectId) -> Vec<[f64; 4]> {
         let from = p3::placement(other);
         for a in doc
             .children(other.id)
-            .filter(|o| o.class == crate::collision3d::LOCKED_CLASS && flag(o, RESTRICTED_KEY))
-            .filter_map(rect)
+            .filter(|o| o.class == crate::collision3d::LOCKED_CLASS && restricts_cutouts(o))
+            .filter_map(crate::collision3d::rect)
         {
             let [x, y, w, h] = a;
             // The rectangle's corners in this surface's plane.
@@ -723,6 +718,11 @@ mod tests {
         // The left half of the device restricted.
         let area = restricted_area(&sf(&s), 100.0, 100.0, 150.0, 200.0).unwrap();
         s.commit("area", vec![Change::Insert(area)]).unwrap();
+        // Items may still stand there.
+        let on_it = ((110.0, 110.0), (20.0, 20.0));
+        assert!(!crate::collision3d::in_locked_area(
+            &s.doc, surface, on_it.0, on_it.1
+        ));
         let holes = surface_holes(&s.doc, &sf(&s));
         assert_eq!(holes.len(), 2, "{holes:?}");
         // Cut-outs: not into the area; elsewhere a rounded rectangle 40 × 20, radius 3, under

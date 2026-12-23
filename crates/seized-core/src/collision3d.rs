@@ -360,7 +360,8 @@ pub fn locked_area(surface: &Object, x: f64, y: f64, w: f64, h: f64) -> Result<O
     Ok(o)
 }
 
-fn rect(o: &Object) -> Option<[f64; 4]> {
+/// The rectangle of locked area `o` on its surface: position and size.
+pub fn rect(o: &Object) -> Option<[f64; 4]> {
     let v: Vec<f64> = o
         .text(LOCKED_KEY)
         .split(',')
@@ -378,7 +379,7 @@ pub fn in_locked_area(
     (w, h): (f64, f64),
 ) -> bool {
     doc.children(surface)
-        .filter(|o| o.class == LOCKED_CLASS)
+        .filter(|o| o.class == LOCKED_CLASS && !crate::drilling::restricts_cutouts(o))
         .filter_map(rect)
         .any(|[lx, ly, lw, lh]| {
             x < lx + lw - TOUCH && lx < x + w - TOUCH && y < ly + lh - TOUCH && ly < y + h - TOUCH
