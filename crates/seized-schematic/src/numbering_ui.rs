@@ -1190,14 +1190,24 @@ impl AppState {
             .collect())
     }
 
+    /// FLU-020: whether the project tags fluid devices after ISO 1219-2, whose items the
+    /// numbering then counts.
+    fn iso_fluid_tags(&self) -> bool {
+        self.settings
+            .bool(seized_core::fluid_tag::MEDIA_CODE_SETTING)
+    }
+
     /// The rows for the dialog's range, keeping those already edited.
     pub(crate) fn numbering_rows(&self, d: &mut DeviceNumberingDialog) -> Result<(), String> {
         let devices = self.numbering_devices(d)?;
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let ids = off::identifiers(doc, &devices);
-        let mut rows = off::rows(&self.settings, &ids);
+        let mut rows = off::rows(&self.settings, doc, &devices, self.iso_fluid_tags());
         for r in &mut rows {
-            if let Some(old) = d.rows.iter().find(|x| x.identifier == r.identifier) {
+            if let Some(old) = d
+                .rows
+                .iter()
+                .find(|x| (x.fluid, &x.identifier) == (r.fluid, &r.identifier))
+            {
                 *r = old.clone();
             }
             if !d.formats.contains_key(&r.format) {
@@ -1220,28 +1230,40 @@ impl AppState {
         let devices = self.numbering_devices(&d)?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         // Offline numbering goes by identifier: the letters say which group a device is of.
+        let iso_fluid = self.iso_fluid_tags();
         let mut group_of = BTreeMap::new();
         for x in &devices {
             let Some(o) = doc.get(x.main) else { continue };
             let group = n::group_of(DeviceCategory::of_function(o));
-            for id in off::identifiers(doc, std::slice::from_ref(x)) {
-                group_of.entry(id).or_insert(group);
+            for r in off::rows(&self.settings, doc, std::slice::from_ref(x), iso_fluid) {
+                group_of.entry((r.fluid, r.identifier)).or_insert(group);
             }
         }
         for row in &mut d.rows {
-            let key = group_of.get(&row.identifier).copied().unwrap_or("general");
+            let key = group_of
+                .get(&(row.fluid, row.identifier.clone()))
+                .copied()
+                .unwrap_or("general");
             let group = online.group(key);
             let label = n::GROUPS
                 .iter()
                 .find(|(k, _)| *k == key)
                 .map_or(key, |(_, label)| *label);
             let name = format!("{label} (online)");
+            let new = if row.fluid {
+                // Items after ISO 1219-2 are counted, not formatted (FLU-020).
+                off::Row::fluid(&row.identifier)
+            } else {
+                off::Row {
+                    // Offline numbering takes the start value from its row.
+                    start: group.format.counter().map_or(1, |c| c.start),
+                    ..off::Row::new(&row.identifier)
+                }
+            };
             *row = off::Row {
                 format: name.clone(),
                 enabled: group.enabled,
-                // Offline numbering takes the start value from its row.
-                start: group.format.counter().map_or(1, |c| c.start),
-                ..off::Row::new(&row.identifier)
+                ..new
             };
             d.formats.insert(
                 name,
@@ -1268,9 +1290,7 @@ impl AppState {
             &d.rows,
             &d.formats,
             &self.page_structure,
-            // FLU-020: fluid devices after ISO 1219-2 number their items.
-            self.settings
-                .bool(seized_core::fluid_tag::MEDIA_CODE_SETTING),
+            self.iso_fluid_tags(),
         ))
     }
 
@@ -1302,7 +1322,7 @@ impl AppState {
             self.set_setting(off::ROWS_SETTING, Value::Text(rows))?;
         }
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = off::changes(doc, proposals);
+        let changes = off::changes(doc, proposals, &self.completion().inheritance);
         let pages = off::pages(doc, proposals);
         let n = proposals.iter().filter(|p| p.new != p.old).count();
         if n > 0 {
@@ -1322,6 +1342,18 @@ impl AppState {
 
 fn valid_format(f: &Format) -> Result<(), String> {
     f.check()
+}
+
+/// The cells every row has: numbered, only marked devices, start value and increment.
+fn row_values(ui: &mut egui::Ui, i: &I18n, r: &mut off::Row, label: &egui::Response) {
+    ui.checkbox(&mut r.enabled, "").labelled_by(label.id);
+    ui.checkbox(&mut r.only_marked, "")
+        .labelled_by(label.id)
+        .on_hover_text(i.tr("Only the devices flagged \"?\""));
+    ui.add(egui::DragValue::new(&mut r.start).range(0..=999_999))
+        .labelled_by(label.id);
+    ui.add(egui::DragValue::new(&mut r.increment).range(1..=999_999))
+        .labelled_by(label.id);
 }
 
 /// The offline numbering dialog; true when it closes.
@@ -1373,6 +1405,9 @@ pub fn device_numbering_ui(
                     }
                     ui.end_row();
                     for (k, r) in d.rows.iter_mut().enumerate() {
+                        if r.fluid {
+                            continue;
+                        }
                         let l = ui.label(&r.identifier);
                         egui::ComboBox::from_id_salt(("numbering_format", k))
                             .selected_text(&r.format)
@@ -1383,14 +1418,7 @@ pub fn device_numbering_ui(
                             })
                             .response
                             .labelled_by(l.id);
-                        ui.checkbox(&mut r.enabled, "").labelled_by(l.id);
-                        ui.checkbox(&mut r.only_marked, "")
-                            .labelled_by(l.id)
-                            .on_hover_text(i.tr("Only the devices flagged \"?\""));
-                        ui.add(egui::DragValue::new(&mut r.start).range(0..=999_999))
-                            .labelled_by(l.id);
-                        ui.add(egui::DragValue::new(&mut r.increment).range(1..=999_999))
-                            .labelled_by(l.id);
+                        row_values(ui, i, r, &l);
                         ui.checkbox(&mut r.group, "")
                             .labelled_by(l.id)
                             .on_hover_text(
@@ -1399,6 +1427,32 @@ pub fn device_numbering_ui(
                         ui.end_row();
                     }
                 });
+            // FLU-020: fluid devices after ISO 1219-2 number their items, circuit by circuit.
+            if d.rows.iter().any(|r| r.fluid) {
+                ui.separator();
+                ui.strong(i.tr("Fluid power"));
+                egui::Grid::new("numbering_fluid_rows")
+                    .num_columns(5)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in [
+                            "Media code",
+                            "Number",
+                            "Only marked",
+                            "Start value",
+                            "Increment",
+                        ] {
+                            ui.strong(i.tr(h));
+                        }
+                        ui.end_row();
+                        for r in d.rows.iter_mut().filter(|r| r.fluid) {
+                            let l = ui.label(&r.identifier);
+                            row_values(ui, i, r, &l);
+                            ui.end_row();
+                        }
+                    });
+                ui.weak(i.tr("Start value and increment number the items of each circuit"));
+            }
             if d.rows.is_empty() {
                 ui.weak(i.tr("No devices to number in the range"));
             }

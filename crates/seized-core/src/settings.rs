@@ -4526,6 +4526,33 @@ impl SettingsRegistry {
                 "Cables and shields in a device box take the box's DT (PRJ-033)",
             ),
             def(
+                crate::boxes::NEST_FLUID,
+                Layer::Project,
+                "Inheritance",
+                Bool,
+                Value::Bool(true),
+                "Nesting: fluid devices in device boxes",
+                "General fluid devices in a fluid device box take the box's DT (PRJ-033)",
+            ),
+            def(
+                crate::boxes::NEST_ACROSS_TRADES,
+                Layer::Project,
+                "Inheritance",
+                Bool,
+                Value::Bool(false),
+                "Nesting: trade-spanning",
+                "Electrical devices in a fluid device box take its DT, and fluid devices that of an electrical one; needs the same device structure for both (PRJ-033)",
+            ),
+            def(
+                crate::boxes::NO_FLUID_ADOPTION,
+                Layer::Project,
+                "Inheritance",
+                Bool,
+                Value::Bool(false),
+                "Disable DT adoption for fluid devices",
+                "Fluid functions, fluid PLC functions too, take no DT from the functions and boxes around them: each is entered (PRJ-033, FLU-026)",
+            ),
+            def(
                 crate::boxes::INTERRUPTION_POINTS,
                 Layer::Project,
                 "Inheritance",
@@ -4847,6 +4874,69 @@ impl SettingsRegistry {
                 t(""),
                 "Count number: valid special characters",
                 "Special characters counters may hold besides the character set",
+            ),
+            def(
+                "project.dt_check.fluid.enabled",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Bool,
+                Value::Bool(false),
+                "Check fluid device tags",
+                "Check the device identifiers and counters of fluid devices; always done with the media code as identifier (ISO 1219-2)",
+            ),
+            def(
+                "project.dt_check.fluid.charset",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Choice(crate::device_tag::Charset::KEYS),
+                t("upper"),
+                "Device tag: character set",
+                "The characters of the device identifiers of fluid devices",
+            ),
+            def(
+                "project.dt_check.fluid.special",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Text,
+                t(""),
+                "Device tag: valid special characters",
+                "Special characters the device identifiers of fluid devices may hold besides the character set",
+            ),
+            def(
+                "project.dt_check.fluid.text_chars",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Text,
+                t(""),
+                "Device tag: special text characters",
+                "Further characters the device identifiers of fluid devices may hold, such as umlauts",
+            ),
+            def(
+                "project.dt_check.fluid.prefix",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Choice(crate::device_tag::PrefixRule::KEYS),
+                t("permitted"),
+                "Prefix digits",
+                "Whether the device identifiers of fluid devices may, must not or must start with digits; prohibited with the media code as identifier (ISO 1219-2)",
+            ),
+            def(
+                "project.dt_check.fluid.counter.charset",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Choice(crate::device_tag::Charset::KEYS),
+                t("digits"),
+                "Count number: character set",
+                "The characters of the counters of fluid devices",
+            ),
+            def(
+                "project.dt_check.fluid.counter.special",
+                Layer::Project,
+                "Devices/Syntax check/Fluid power",
+                Text,
+                t(""),
+                "Count number: valid special characters",
+                "Special characters the counters of fluid devices may hold besides the character set",
             ),
             def(
                 "user.structure.new_identifiers",
@@ -7198,60 +7288,6 @@ impl SettingsRegistry {
                 "Fluid devices are tagged after ISO 1219-2: media code, circuit number and item number, such as P0.1 (FLU-017)",
             ),
             def(
-                "project.connections.defaults.hydraulics.definition",
-                Layer::Project,
-                "Connections/Properties/Hydraulics",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("pipe"),
-                "Function definition",
-                "What Hydraulics connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
-                "project.connections.defaults.pneumatics.definition",
-                Layer::Project,
-                "Connections/Properties/Pneumatics",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("tube"),
-                "Function definition",
-                "What Pneumatics connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
-                "project.connections.defaults.cooling.definition",
-                Layer::Project,
-                "Connections/Properties/Cooling",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("tube"),
-                "Function definition",
-                "What Cooling connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
-                "project.connections.defaults.lubrication.definition",
-                Layer::Project,
-                "Connections/Properties/Lubrication",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("tube"),
-                "Function definition",
-                "What Lubrication connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
-                "project.connections.defaults.cooling_lubricant.definition",
-                Layer::Project,
-                "Connections/Properties/Cooling lubricant",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("tube"),
-                "Function definition",
-                "What Cooling lubricant connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
-                "project.connections.defaults.gas_engineering.definition",
-                Layer::Project,
-                "Connections/Properties/Gas engineering",
-                Choice(&crate::fluid_line::DEFINITIONS),
-                t("tube"),
-                "Function definition",
-                "What Gas engineering connections are without a definition point giving one: tube or pipe (FLU-029)",
-            ),
-            def(
                 crate::fluid_tag::NUMBER_CIRCUIT_SETTING,
                 Layer::Project,
                 "Devices/Fluid power",
@@ -7767,6 +7803,138 @@ impl SettingsRegistry {
                 })
         );
         for d in defaults {
+            self.declare(d);
+        }
+        // FLU-029, CON-042: a fluid trade's and process engineering's own defaults.
+        macro_rules! of_trade {
+            ($key:literal, $page:literal) => {
+                [
+                    def(
+                        concat!("project.connections.defaults.", $key, ".cross_section"),
+                        Layer::Project,
+                        $page,
+                        Text,
+                        t(""),
+                        "Cross-section / diameter",
+                        "The diameter the trade's connections get without a definition point giving one (FLU-029)",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".cross_section_unit"),
+                        Layer::Project,
+                        $page,
+                        Choice(CROSS_UNITS),
+                        t("mm"),
+                        "Cross-section / diameter: unit",
+                        "Its unit; \"as in project\" takes the project's",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".alternative"),
+                        Layer::Project,
+                        $page,
+                        Text,
+                        t(""),
+                        "Alternative cross-section / diameter",
+                        "Kept apart from parts, for parallel units such as inch beside mm",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".alternative_unit"),
+                        Layer::Project,
+                        $page,
+                        Choice(CROSS_UNITS),
+                        t("inch"),
+                        "Alternative cross-section / diameter: unit",
+                        "The alternative's unit",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".length"),
+                        Layer::Project,
+                        $page,
+                        Dec,
+                        Value::Dec(0.0),
+                        "Length",
+                        "The length the trade's connections get; 0 for none",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".length_unit"),
+                        Layer::Project,
+                        $page,
+                        Choice(LENGTH_UNITS),
+                        t("As in project"),
+                        "Length: unit",
+                        "Its unit; \"as in project\" takes the project's",
+                    ),
+                    def(
+                        concat!("project.connections.defaults.", $key, ".type_designation"),
+                        Layer::Project,
+                        $page,
+                        Text,
+                        t(""),
+                        "Type designation",
+                        "The connection type designation; a selected part overrides it",
+                    ),
+                ]
+            };
+        }
+        for (path, page, default) in [
+            (
+                "project.connections.defaults.hydraulics.definition",
+                "Connections/Properties/Hydraulics",
+                "pipe",
+            ),
+            (
+                "project.connections.defaults.pneumatics.definition",
+                "Connections/Properties/Pneumatics",
+                "tube",
+            ),
+            (
+                "project.connections.defaults.cooling.definition",
+                "Connections/Properties/Cooling",
+                "tube",
+            ),
+            (
+                "project.connections.defaults.lubrication.definition",
+                "Connections/Properties/Lubrication",
+                "tube",
+            ),
+            (
+                "project.connections.defaults.cooling_lubricant.definition",
+                "Connections/Properties/Cooling lubricant",
+                "tube",
+            ),
+            (
+                "project.connections.defaults.gas_engineering.definition",
+                "Connections/Properties/Gas engineering",
+                "tube",
+            ),
+        ] {
+            self.declare(def(
+                path,
+                Layer::Project,
+                page,
+                Choice(&crate::fluid_line::DEFINITIONS),
+                t(default),
+                "Function definition",
+                "What the trade's connections are without a definition point giving one: tube, pipe or hose (FLU-029)",
+            ));
+        }
+        for d in [
+            of_trade!("hydraulics", "Connections/Properties/Hydraulics"),
+            of_trade!("pneumatics", "Connections/Properties/Pneumatics"),
+            of_trade!("cooling", "Connections/Properties/Cooling"),
+            of_trade!("lubrication", "Connections/Properties/Lubrication"),
+            of_trade!(
+                "cooling_lubricant",
+                "Connections/Properties/Cooling lubricant"
+            ),
+            of_trade!("gas_engineering", "Connections/Properties/Gas engineering"),
+            of_trade!(
+                "process_engineering",
+                "Connections/Properties/Process engineering"
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        {
             self.declare(d);
         }
         for d in [
@@ -8511,6 +8679,14 @@ impl Settings {
         use crate::connection_symbol as cs;
         if path == cs::PROMPT_SETTING && self.text(cs::DRAW_JUNCTIONS_SETTING) == cs::DRAW_EITHER {
             return Some(Value::Bool(true));
+        }
+        // FLU-018: with the media code as identifier, fluid DTs are checked and take no prefix.
+        if self.bool(crate::fluid_tag::MEDIA_CODE_SETTING) {
+            match path {
+                "project.dt_check.fluid.enabled" => return Some(Value::Bool(true)),
+                "project.dt_check.fluid.prefix" => return Some(Value::Text("forbidden".into())),
+                _ => {}
+            }
         }
         // UI-051: more detail of 3D models only at Very high performance.
         (path == crate::view3d_settings::DETAIL_SETTING

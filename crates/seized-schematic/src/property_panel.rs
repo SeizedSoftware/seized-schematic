@@ -1079,6 +1079,18 @@ pub fn property_grid(
                     // EDT-057: a free input with a list offers its values beside the field.
                     let list = match &def.editor {
                         Editor::Suggest(values) => Some(values.clone()),
+                        // FLU-016: the subtrades in use for the first element's trade.
+                        _ if def.key == seized_core::trade::SUBTRADE_KEY => state
+                            .grid_session(src)
+                            .and_then(|s| Some((&s.doc, s.doc.get(*objs.first()?)?)))
+                            .map(|(doc, o)| {
+                                seized_core::trade::subtrades(
+                                    doc,
+                                    seized_core::trade::of(o),
+                                    &state.lang,
+                                )
+                            })
+                            .filter(|v| !v.is_empty()),
                         _ => None,
                     };
                     // API-032: an add-in's editor opens from a button beside the value; the

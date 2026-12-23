@@ -797,6 +797,7 @@ impl SeizedSchematicApp {
             Dialog::NewConnection(_) => "New connection",
             Dialog::PlaceDevice(_) => "Place device",
             Dialog::InterruptionPoint(_) => "Interruption point",
+            Dialog::BundlePoint(_) => "Bundle connection point",
             Dialog::PotentialPoint(_) => "Potential definition point",
             Dialog::BlockEdit(_) => "Properties",
             Dialog::ObjectSelection(_) => "Object selection",
@@ -1734,6 +1735,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::InterruptionPoint(d) => {
                     keep = !crate::interruption_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::BundlePoint(d) => {
+                    keep = !crate::bundle_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::PotentialPoint(d) => {
                     keep = !crate::potential_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -2793,7 +2797,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::interconnect_ui::window(&mut self.state, &ctx);
         crate::trade_ui::window(&mut self.state, &ctx);
         crate::hose_ui::window(&mut self.state, &ctx);
-        crate::hose_ui::settings_window(&mut self.state, &ctx);
+        crate::hose_settings_ui::window(&mut self.state, &ctx);
         crate::topology_nav::contents_window(&mut self.state, &ctx);
         crate::topology_nav::extra_windows(&mut self.state, &ctx);
         crate::harness_nav::windows(&mut self.state, &ctx);
@@ -2836,6 +2840,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
         crate::harness_nailboard_ui::sources_panel(&mut self.state, &ctx);
         crate::harness_board_ui::window(&mut self.state, &ctx);
+        crate::harness_display_ui::window(&mut self.state, &ctx);
         crate::harness_report_ui::wizard(&mut self.state, &ctx);
         crate::harness_report_ui::window(&mut self.state, &ctx);
         crate::harness_translation_ui::window(&mut self.state, &ctx);

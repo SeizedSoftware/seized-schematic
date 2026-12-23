@@ -126,6 +126,19 @@ impl SchemeSet {
         self.schemes.get(name)
     }
 
+    /// Adds a scheme the program brings along, read-only like the shipped `Default`.
+    pub fn ship(&mut self, name: &str, description: &str, values: BTreeMap<String, Value>) {
+        self.schemes.insert(
+            name.to_string(),
+            Scheme {
+                name: name.into(),
+                description: description.into(),
+                origin: SchemeOrigin::Shipped,
+                values,
+            },
+        );
+    }
+
     /// Value `index` of setting `path` (relative to the group) in scheme `name` (API-027);
     /// indexed values are stored as settings store them, `path[n]`.
     pub fn value(&self, name: &str, path: &str, index: usize) -> Option<&Value> {

@@ -175,6 +175,10 @@ pub fn section(
         .id_salt("harness_node_settings")
         .show(ui, |ui| {
             if *n == Node::Project {
+                // HDOC-011: the display configurations are opened from here.
+                if ui.button(i.tr("Display configurations…")).clicked() {
+                    asks.push(Box::new(|s: &mut AppState| s.open_display_configurations()));
+                }
                 ui.horizontal(|ui| {
                     ui.label(i.tr("Round lengths up to (mm)"));
                     ui.text_edit_singleline(&mut d.rounding);

@@ -24,6 +24,9 @@ pub const BUSBAR_SYSTEM_DEFINITION: &str =
 const BUSBAR_DEFINITION: &str = "mechanics/current_distribution/busbar/rail/busbar";
 const SUPPORT_DEFINITION: &str = "mechanics/current_distribution/busbar/support/support";
 
+const FRAME_PROFILE_DEFINITION: &str =
+    "mechanics/enclosure_system/enclosure/frame_profile/frame_profile";
+
 const PART_DEPTH_KEY: &str = "part.depth";
 /// A busbar system's geometry, kept on it so its supports can be changed later (P3D-017):
 /// poles, length, spacing, profile width and thickness, support height.
@@ -49,14 +52,7 @@ fn number(o: &Object, key: &str) -> Option<f64> {
 /// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
 /// asks for them.
 pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    let r = crate::part_reference::references(doc, f)
-        .into_iter()
-        .next()?;
-    let part = crate::part_reference::stored(
-        doc,
-        r.text(crate::part_reference::NUMBER_KEY),
-        r.text(crate::part_reference::VARIANT_KEY),
-    )?;
+    let part = p3::part_of(doc, doc.get(f)?)?;
     let dims = (
         number(part, crate::part_data::WIDTH_KEY)?,
         number(part, crate::part_data::HEIGHT_KEY)?,
@@ -96,6 +92,8 @@ pub struct ToPlace {
     pub function: ObjectId,
     pub size: (f64, f64, f64),
     pub body: Option<std::sync::Arc<Body>>,
+    /// The one of its part's drilling patterns it uses; without, all of them.
+    pub pattern: Option<String>,
 }
 
 /// What a part's 3D macro draws (P3D-018): the elements of its variant (see
@@ -227,6 +225,10 @@ pub fn place_devices_at(
             for (key, text) in [(p3::NAME_KEY, name), (function::DEFINITION_KEY, definition)] {
                 o.props.insert_raw(key, 0, Value::Text(text.into()));
             }
+            if let Some(p) = &d.pattern {
+                let key = crate::drilling::USED_PATTERN_KEY;
+                o.props.insert_raw(key, 0, Value::Text(p.clone()));
+            }
             // Its device tag is the device's, not one the macro was saved with.
             for b in DEVICE_BLOCKS {
                 o.props.remove(b.key(), 0);
@@ -284,7 +286,7 @@ pub fn shown_label(
     }
     if on("part_number") {
         parts.extend(
-            crate::part_reference::references(doc, o.id)
+            crate::part_reference::references(doc, p3::part_holder(doc, o).id)
                 .iter()
                 .map(|r| r.text(crate::part_reference::NUMBER_KEY).to_string()),
         );
@@ -605,6 +607,197 @@ pub fn delete_function(
         .collect()
 }
 
+// --- The layout space navigator's entries (P3D-003) --------------------------------------
+
+/// What an entry of the layout space navigator is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// An enclosure or its body.
+    Enclosure,
+    FrameProfile,
+    WallPanel,
+    Door,
+    MountingPanel,
+    /// Mounting, C and user-defined rails and wiring combs.
+    Rail,
+    WireDuct,
+    PartPlacement,
+    /// Where nothing may be placed, and where no holes may be made (P3D-020, P3D-021).
+    LockedArea,
+    LockedForCutouts,
+    Cutout,
+    Logic(Kind),
+}
+
+impl Entry {
+    pub fn of(o: &Object) -> Entry {
+        use m3::LengthKind;
+        if let Some(k) = lg::kind(o) {
+            return Entry::Logic(k);
+        }
+        if o.class == crate::drilling::CUTOUT_CLASS {
+            return Entry::Cutout;
+        }
+        if o.class == crate::collision3d::LOCKED_CLASS {
+            return if crate::drilling::restricts_cutouts(o) {
+                Entry::LockedForCutouts
+            } else {
+                Entry::LockedArea
+            };
+        }
+        let length = o.text(m3::LENGTH_KIND_KEY);
+        if let Some(k) = LengthKind::ALL.into_iter().find(|k| k.key() == length) {
+            return match k {
+                LengthKind::WireDuct => Entry::WireDuct,
+                LengthKind::MountingRail
+                | LengthKind::CRail
+                | LengthKind::UserRail
+                | LengthKind::WiringComb => Entry::Rail,
+            };
+        }
+        match o.text(function::DEFINITION_KEY) {
+            m3::ENCLOSURE_DEFINITION | m3::BODY_DEFINITION => Entry::Enclosure,
+            FRAME_PROFILE_DEFINITION => Entry::FrameProfile,
+            m3::WALL_PANEL_DEFINITION => Entry::WallPanel,
+            m3::DOOR_DEFINITION => Entry::Door,
+            m3::MOUNTING_PANEL_DEFINITION => Entry::MountingPanel,
+            _ => Entry::PartPlacement,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Entry::Enclosure => "Enclosure",
+            Entry::FrameProfile => "Frame profile",
+            Entry::WallPanel => "Wall panel",
+            Entry::Door => "Door",
+            Entry::MountingPanel => "Mounting panel",
+            Entry::Rail => "Rail",
+            Entry::WireDuct => "Wire duct",
+            Entry::PartPlacement => "Part placement",
+            Entry::LockedArea => "Locked area",
+            Entry::LockedForCutouts => "Locked area for cut-outs",
+            Entry::Cutout => "Cut-out",
+            Entry::Logic(k) => k.label(),
+        }
+    }
+}
+
+/// The locked areas and cut-outs of mounting surface `surface`, as the navigator lists them:
+/// what they are with their size and place on the surface.
+pub fn on_surface(doc: &Document, surface: ObjectId) -> Vec<(&Object, Entry, String)> {
+    let mut out: Vec<(&Object, Entry, String)> = doc
+        .children(surface)
+        .filter_map(|o| {
+            let (size, x, y) = if let Some([x, y, w, h]) = crate::collision3d::rect(o) {
+                (format!("{w} × {h}"), x, y)
+            } else {
+                let (c, _) = crate::drilling::cutout_of(o)?;
+                // Two at most: a rectangle's third one is the radius of its corners.
+                let sizes: Vec<String> = c
+                    .dimensions
+                    .iter()
+                    .take(c.kind.dimensions().len().min(2))
+                    .map(f64::to_string)
+                    .collect();
+                let size = sizes.join(" × ");
+                (size, c.at.0, c.at.1)
+            };
+            Some((o, Entry::of(o), format!("{size} mm (X {x}, Y {y})")))
+        })
+        .collect();
+    out.sort_by_key(|(o, _, _)| o.id);
+    out
+}
+
+// --- The 3D mounting layout navigator (P3D-006) ------------------------------------------
+
+/// A device of the 3D mounting layout navigator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mounted {
+    /// The function that stands for it: its main function, else another one of the project;
+    /// its first 3D item when it has nothing else.
+    pub id: ObjectId,
+    /// The full device tag; empty for a part without one.
+    pub tag: String,
+    /// What it is called below its structure: `-K1`, for a part without a tag its item and
+    /// part number.
+    pub name: String,
+    /// All its functions, 3D items included.
+    pub functions: Vec<ObjectId>,
+    /// Its 3D items.
+    pub items: Vec<ObjectId>,
+    /// Whether one of its functions stands on a page of the schematic.
+    pub in_schematic: bool,
+}
+
+impl Mounted {
+    /// Whether Place puts it into a layout space: it is in none yet.
+    pub fn to_place(&self) -> bool {
+        self.items.is_empty()
+    }
+}
+
+/// The devices of one structure, `=A1+K1`; an empty name for devices without structure
+/// identifiers, `None` for parts without a device tag.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MountedGroup {
+    pub name: Option<String>,
+    pub devices: Vec<Mounted>,
+}
+
+/// The device tree `tree` as the 3D mounting layout navigator lists it: every device with a
+/// tag, and what has a part but no tag.
+pub fn mounted(doc: &Document, tree: &[crate::device_tree::StructureRow]) -> Vec<MountedGroup> {
+    let device = |d: &crate::device_tree::DeviceRow| {
+        let part = d.functions.iter().find_map(|f| {
+            crate::part_reference::references(doc, f.id)
+                .into_iter()
+                .next()
+        });
+        if d.tag.is_empty() && part.is_none() {
+            return None;
+        }
+        let objects: Vec<&Object> = d.functions.iter().filter_map(|f| doc.get(f.id)).collect();
+        let (items, others): (Vec<&Object>, Vec<&Object>) =
+            objects.iter().partition(|o| p3::is_item(o));
+        // An item mounted on another one of the device goes with that one.
+        let own: std::collections::HashSet<ObjectId> = items.iter().map(|o| o.id).collect();
+        let first = others.first().or(items.first())?;
+        let name = if d.tag.is_empty() {
+            let number = part.map_or("", |r| r.text(crate::part_reference::NUMBER_KEY));
+            if p3::is_item(first) {
+                format!("{} {number}", label(doc, first))
+            } else {
+                format!("{} {number}", d.functions[0].label)
+            }
+        } else {
+            d.name.clone()
+        };
+        Some(Mounted {
+            id: first.id,
+            tag: d.tag.clone(),
+            name,
+            functions: objects.iter().map(|o| o.id).collect(),
+            items: items
+                .iter()
+                .filter(|o| o.parent.is_none_or(|p| !own.contains(&p)))
+                .map(|o| o.id)
+                .collect(),
+            in_schematic: others
+                .iter()
+                .any(|o| Function(o).is_placed(doc) && !crate::panel_layout::is_placement(o)),
+        })
+    };
+    tree.iter()
+        .map(|s| MountedGroup {
+            name: s.name.clone(),
+            devices: s.devices.iter().filter_map(device).collect(),
+        })
+        .filter(|g| !g.devices.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,6 +877,7 @@ mod tests {
                 function: *f,
                 size: (45.0, 90.0, 70.0),
                 body: None,
+                pattern: None,
             })
             .collect();
         let (ids, c) = place_devices(
@@ -791,6 +985,7 @@ mod tests {
                 function: f,
                 size: (18.0, 30.0, 60.0),
                 body: None,
+                pattern: None,
             }],
             (0.0, m3::DistanceReference::Edges),
             &mut st,
@@ -820,6 +1015,117 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn entries_are_told_apart_and_locked_areas_and_cutouts_listed_on_their_surface() {
+        // P3D-003: the kinds the navigator's icons show.
+        use crate::drilling as dr;
+        for key in [FRAME_PROFILE_DEFINITION, m3::WALL_PANEL_DEFINITION] {
+            assert!(crate::function_definitions::library().get(key).is_some());
+        }
+        let (mut s, _, space) = project();
+        let mut hashes = store();
+        let (item, front) = panel(&mut s, space, &mut hashes);
+        assert_eq!(Entry::of(s.doc.get(item).unwrap()), Entry::MountingPanel);
+        let surface = s.doc.get(front).unwrap();
+        assert_eq!(Entry::of(surface), Entry::Logic(Kind::MountingSurface));
+        let area = crate::collision3d::locked_area(surface, 10.0, 20.0, 100.0, 50.0).unwrap();
+        let mut holes = crate::collision3d::locked_area(surface, 0.0, 0.0, 5.0, 5.0).unwrap();
+        holes
+            .props
+            .insert_raw(dr::RESTRICTED_KEY, 0, Value::Bool(true));
+        let hole = dr::insert(
+            &s.doc,
+            surface,
+            &dr::Cutout {
+                at: (30.0, 200.0),
+                dimensions: [22.5, 0.0, 0.0],
+                kind: dr::DrillType::Drill,
+                subtype: crate::format::Choice::ALL[0],
+                angle: 0.0,
+                outline: String::new(),
+                always: false,
+            },
+        )
+        .unwrap();
+        s.commit(
+            "areas",
+            [area, holes, hole]
+                .map(Change::Insert)
+                .into_iter()
+                .collect(),
+        )
+        .unwrap();
+        let mut listed: Vec<(Entry, String)> = on_surface(&s.doc, front)
+            .into_iter()
+            .map(|(_, e, text)| (e, text))
+            .collect();
+        listed.sort_by(|a, b| a.1.cmp(&b.1));
+        assert_eq!(
+            listed,
+            [
+                (Entry::LockedArea, "100 × 50 mm (X 10, Y 20)".to_string()),
+                (Entry::Cutout, "22.5 mm (X 30, Y 200)".to_string()),
+                (Entry::LockedForCutouts, "5 × 5 mm (X 0, Y 0)".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn devices_are_listed_with_their_placements_and_parts_without_a_tag() {
+        // P3D-006: placed or not, only in the layout space, a part without a device tag.
+        let (mut s, root, space) = project();
+        let mut hashes = store();
+        let (_, front) = panel(&mut s, space, &mut hashes);
+        let def = crate::panel_layout::PLACEMENT;
+        let k1 = function(&mut s, root, "K1", def);
+        let k2 = function(&mut s, root, "K2", def);
+        let part = function(&mut s, root, "", def);
+        let bare = function(&mut s, root, "", def);
+        let c = crate::part_reference::set_rows(
+            &s.doc,
+            part,
+            &[crate::part_reference::Row::new("ABC", "")],
+        )
+        .unwrap();
+        s.commit("part", c).unwrap();
+        let to = ToPlace {
+            function: k1,
+            size: (45.0, 90.0, 70.0),
+            body: None,
+            pattern: None,
+        };
+        let at = [Rigid::default()];
+        let surface = s.doc.get(front).unwrap();
+        let (items, c) = place_devices_at(&s.doc, surface, &[to], &at, &mut hashes).unwrap();
+        s.commit("place", c).unwrap();
+        let listed = |s: &Session| {
+            let ctx = crate::derived::Context::new(
+                &s.doc,
+                &crate::settings::Settings::default(),
+                crate::value::DisplayFormat::new(
+                    crate::value::Lang::new("en"),
+                    crate::value::Lang::new("en"),
+                ),
+            );
+            mounted(&s.doc, &crate::device_tree::tree(&ctx, None))
+        };
+        let groups = listed(&s);
+        let all: Vec<&Mounted> = groups.iter().flat_map(|g| &g.devices).collect();
+        let of = |id: ObjectId| all.iter().find(|d| d.functions.contains(&id));
+        assert_eq!(of(k1).unwrap().items, items);
+        assert_eq!(of(k1).unwrap().id, k1);
+        assert!(!of(k1).unwrap().in_schematic);
+        assert!(of(k2).unwrap().to_place());
+        assert!(of(part).unwrap().name.ends_with(" ABC"));
+        assert!(of(bare).is_none(), "neither a tag nor a part");
+        assert_eq!(groups.last().unwrap().name, None);
+        // Without its function of the project the placement stands for the device.
+        s.commit("gone", vec![Change::Remove(k1)]).unwrap();
+        let groups = listed(&s);
+        let left = groups.iter().flat_map(|g| &g.devices);
+        assert!(left.into_iter().any(|d| d.id == items[0]));
     }
 
     #[test]

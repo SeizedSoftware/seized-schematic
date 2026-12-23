@@ -75,25 +75,23 @@ fn unit<C: seized_core::format::Choice>(
 /// The Type field's part selection (CAB-030): the chosen part becomes the cable's main
 /// cable part, overwriting type and number of connections without asking.
 pub fn type_chooser(state: &mut AppState, ctx: &egui::Context, i: &I18n, d: &mut ComponentDialog) {
-    let part =
-        crate::parts_editor::choose_part(state, ctx, i, "cable_type_chooser", &mut d.type_chooser);
-    if let Some((n, v)) = part {
-        let dt = state
-            .session()
-            .and_then(|s| cb::cable_of(&s.doc, d.id, &state.completion()).map(|x| x.dt));
-        if let Some(dt) = dt {
-            match state.set_cable_part(&dt, &n, &v) {
-                Ok(()) => {
-                    // The tab shows what the part wrote; Apply keeps it.
-                    if let Some(o) = state.session().and_then(|s| s.doc.get(d.id)) {
-                        for key in [cb::TYPE_KEY, cb::CONNECTIONS_KEY] {
-                            set(d, key, o.text(key).to_string());
-                        }
-                    }
-                }
-                Err(e) => d.error = Some(e),
-            }
-        }
+    let Some((n, v)) =
+        crate::parts_editor::choose_part(state, ctx, i, "cable_type_chooser", &mut d.type_chooser)
+    else {
+        return;
+    };
+    let dt = state
+        .session()
+        .and_then(|s| cb::cable_of(&s.doc, d.id, &state.completion()).map(|x| x.dt));
+    let Some(dt) = dt else {
+        return;
+    };
+    let before = state.session().and_then(|s| s.doc.get(d.id)).cloned();
+    match (state.set_cable_part(&dt, &n, &v), before) {
+        // The tab shows what the part wrote; Apply keeps it.
+        (Ok(()), Some(before)) => crate::component_ui::take_over(state, d, &before),
+        (Ok(()), None) => {}
+        (Err(e), _) => d.error = Some(e),
     }
 }
 

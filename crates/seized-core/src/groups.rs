@@ -30,6 +30,18 @@ pub fn is_device_group(o: &Object) -> bool {
     o.class == class::GROUP && matches!(o.get(DEVICE_GROUP_KEY), Some(Value::Bool(true)))
 }
 
+/// Whether pair cross-reference function `o` may head its device in a device group (FUN-021):
+/// it is its main function, or none is, as with a solenoid just placed on a fluid schematic
+/// (FLU-025).
+fn heads_pair(doc: &Document, o: &Object) -> bool {
+    use crate::function::Function;
+    let blocks = crate::device_tag::blocks_of(o);
+    Function(o).is_main()
+        || !doc.of_class(crate::function::CLASS).any(|x| {
+            x.id != o.id && Function(x).is_main() && crate::device_tag::blocks_of(x) == blocks
+        })
+}
+
 /// Why elements `ids` cannot be a device group (FUN-021): exactly one main function in
 /// multi-line or P&I representation and exactly one in pair cross-reference representation;
 /// besides them only graphical components and graphic elements.
@@ -45,7 +57,7 @@ pub fn check_device_group(doc: &Document, ids: &[ObjectId]) -> Result<(), String
         match f.representation() {
             R::Graphical => {}
             R::MultiLine | R::PAndI if f.is_main() => schematic += 1,
-            R::PairCrossReference if f.is_main() => pair += 1,
+            R::PairCrossReference if heads_pair(doc, o) => pair += 1,
             r => {
                 return Err(format!(
                     "A device group takes only main functions and graphical components: {} is a{} {} function",
@@ -70,11 +82,25 @@ pub fn check_device_group(doc: &Document, ids: &[ObjectId]) -> Result<(), String
 }
 
 /// A new device group on `page` of `units` (FUN-021); check the elements first.
-pub fn device_group(page: ObjectId, units: &[ObjectId]) -> (ObjectId, Vec<Change>) {
+pub fn device_group(doc: &Document, page: ObjectId, units: &[ObjectId]) -> (ObjectId, Vec<Change>) {
+    use crate::function::{CLASS, Function, MAIN_KEY, Representation};
     let (id, mut changes) = group(page, units, None);
     if let Some(Change::Insert(g)) = changes.first_mut() {
         g.props.insert_raw(DEVICE_GROUP_KEY, 0, Value::Bool(true));
     }
+    // The solenoid becomes the main function the group takes it for.
+    changes.extend(
+        units
+            .iter()
+            .flat_map(|u| members(doc, *u))
+            .filter_map(|m| doc.get(m))
+            .filter(|o| {
+                o.class == CLASS
+                    && Function(o).representation() == Representation::PairCrossReference
+                    && !Function(o).is_main()
+            })
+            .map(|o| Change::set(o.id, MAIN_KEY, Value::Bool(true))),
+    );
     (id, changes)
 }
 

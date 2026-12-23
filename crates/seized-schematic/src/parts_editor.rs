@@ -3538,11 +3538,7 @@ fn translation_dialog(
         .to_string();
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Source language"));
-        if ui
-            .text_edit_singleline(&mut source)
-            .labelled_by(l.id)
-            .lost_focus()
-        {
+        if crate::widgets::kept_line(ui, part_translation::SOURCE_SETTING, &l, &mut source) {
             store = Some((part_translation::SOURCE_SETTING, source.trim().to_string()));
         }
         ui.weak(i.tr("empty: the dialog language"));
@@ -3552,11 +3548,10 @@ fn translation_dialog(
         .text(part_translation::PROPERTIES_SETTING)
         .to_string();
     let l = ui.label(i.tr("Translated part properties"));
-    if ui
-        .add(crate::widgets::multiline(&mut props))
-        .labelled_by(l.id)
-        .lost_focus()
-    {
+    let key = part_translation::PROPERTIES_SETTING;
+    if crate::widgets::kept(ui, key, &mut props, |ui, t| {
+        ui.add(crate::widgets::multiline(t)).labelled_by(l.id)
+    }) {
         store = Some((part_translation::PROPERTIES_SETTING, props));
     }
     if let Some((key, v)) = store {

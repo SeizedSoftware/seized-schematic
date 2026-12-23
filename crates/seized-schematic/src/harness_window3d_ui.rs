@@ -290,7 +290,9 @@ fn aux_fields(
         | Aux::ClipPoint { .. } => {}
         Aux::Annotation { text } => {
             ui.label(i.tr("Text"));
-            done |= ui.text_edit_singleline(text).lost_focus();
+            done |= crate::widgets::kept(ui, (id, "annotation"), text, |ui, t| {
+                ui.text_edit_singleline(t)
+            });
             ui.end_row();
         }
     }
@@ -445,10 +447,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         for (k, (name, v)) in p.params().into_iter().enumerate() {
                             ui.label(i.tr(name));
                             let mut t = format!("{v}");
-                            let r = ui.add(egui::TextEdit::singleline(&mut t).desired_width(60.0));
-                            if r.lost_focus()
-                                && t != format!("{v}")
-                                && let Some(x) = num(&t)
+                            if crate::widgets::kept(ui, (o.id, k), &mut t, |ui, t| {
+                                ui.add(egui::TextEdit::singleline(t).desired_width(60.0))
+                            }) && let Some(x) = num(&t)
                             {
                                 let id = o.id;
                                 ask = Some(Box::new(move |s: &mut AppState| {

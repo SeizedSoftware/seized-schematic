@@ -67,8 +67,9 @@ impl AppState {
     pub fn update_hose_lengths(&mut self) -> Result<(), String> {
         let (_, scheme) = seized_core::hose::scheme(&self.settings);
         let c = self.completion();
+        let central = self.parts.as_ref().map(|p| &p.session.doc);
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = seized_core::hose::routed_lengths(doc, &scheme, &c)?;
+        let changes = seized_core::hose::routed_lengths(doc, central, &scheme, &c)?;
         if changes.is_empty() {
             return Ok(());
         }

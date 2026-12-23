@@ -698,6 +698,12 @@ pub(crate) mod tests {
         assert!(nb::is_cable_drawing(o));
         assert_eq!(nb::sources(o).len(), 1);
         assert!(!nb::outdated(doc, o));
+        // Open in the project structure shows its page, as it does a nailboard's.
+        s.harness_nailboard = None;
+        use seized_core::harness_project::{Command, Node};
+        s.run_harness_command(&Node::Document(cd), Command::Open)
+            .unwrap();
+        assert_eq!(s.harness_nailboard, Some(cd));
     }
 
     #[test]

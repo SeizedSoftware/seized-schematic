@@ -305,7 +305,13 @@ fn menu(
     } else {
         under
     };
-    let common = crate::nav_commands::menu(ui, i, &these, false, Some(&state.options_nav.mode));
+    let common = crate::nav_commands::menu(
+        ui,
+        i,
+        &these,
+        crate::nav_commands::Rows::Other,
+        Some(&state.options_nav.mode),
+    );
     item(ui, true, "Properties", Ask::Properties(r.id, false));
     item(
         ui,

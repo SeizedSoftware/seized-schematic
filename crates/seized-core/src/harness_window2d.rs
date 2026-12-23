@@ -280,11 +280,16 @@ fn placing(w: &Object, at: Point, direction: f64) -> Transform {
     Transform::translate(at - cp).then(Transform::rotate(direction - rot, at))
 }
 
-/// The shapes of part `part`'s nailboard window placed as a nailboard symbol (HPRT-042,
-/// HPRT-044): its connecting point at `at`, turned so the point's direction runs along
+/// The shapes of part `part`'s window for `u` placed as a symbol (HPRT-042, HPRT-044): its connecting point at `at`, turned so the point's direction runs along
 /// `direction` (degrees: the direction the wire comes in).
-pub fn symbol_shapes(doc: &Document, part: ObjectId, at: Point, direction: f64) -> Vec<Shape> {
-    let Some((w, turn)) = default_window(doc, part, Use::Nailboard) else {
+pub fn symbol_shapes(
+    doc: &Document,
+    part: ObjectId,
+    u: Use,
+    at: Point,
+    direction: f64,
+) -> Vec<Shape> {
+    let Some((w, turn)) = default_window(doc, part, u) else {
         return Vec::new();
     };
     let t = placing(w, at, direction + turn);
@@ -761,7 +766,9 @@ mod tests {
         // A 10 × 2 bar to the right of the connecting point at the origin.
         let (_, c) = graphics::new_element(w, Shape::rect(pt(0.0, -1.0), pt(10.0, 1.0)));
         apply_raw(&mut doc, vec![c]);
-        let bounds = |doc: &Document| symbol_shapes(doc, part, pt(100.0, 100.0), 0.0)[0].bounds();
+        let bounds = |doc: &Document| {
+            symbol_shapes(doc, part, Use::Nailboard, pt(100.0, 100.0), 0.0)[0].bounds()
+        };
         let b = bounds(&doc);
         assert!((b.width() - 10.0).abs() < 1e-9 && (b.min.x - 100.0).abs() < 1e-9);
         doc.get_mut(w)

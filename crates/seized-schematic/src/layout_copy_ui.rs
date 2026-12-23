@@ -22,15 +22,16 @@ pub struct LayoutClipboard {
 }
 
 /// The navigator's inputs for pasting and saved views.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LayoutCopyUi {
     /// The target name; with `automatic` the next number is used instead.
     pub target: String,
     pub automatic: bool,
     pub overwrite: bool,
     pub number: bool,
-    /// The navigator's items as a sorted list rather than the tree (P3D-003).
-    pub list: bool,
+    /// The navigator's items as a sorted list rather than the tree (P3D-003), with its
+    /// preselection (P3D-004).
+    pub mode: crate::nav_commands::ListMode,
 }
 
 impl Default for LayoutCopyUi {
@@ -40,7 +41,7 @@ impl Default for LayoutCopyUi {
             automatic: true,
             overwrite: false,
             number: true,
-            list: false,
+            mode: Default::default(),
         }
     }
 }
