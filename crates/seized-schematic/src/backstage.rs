@@ -249,6 +249,20 @@ impl AppState {
         }
     }
 
+    /// Refuses deleting project `doc` when it is a reference project to keep and the user has
+    /// no right to delete those (PDAT-041).
+    pub(crate) fn check_reference_delete(
+        &self,
+        doc: &seized_core::object::Document,
+    ) -> Result<(), String> {
+        if seized_core::revision::is_kept_reference(doc)
+            && !self.may(seized_core::rights::DELETE_REFERENCE_PROJECTS)
+        {
+            return Err("You have no right to delete reference projects".into());
+        }
+        Ok(())
+    }
+
     /// Closes the active project and moves it to the system trash (PRJ-014 Delete).
     pub fn delete_active_project(&mut self) -> Result<(), String> {
         let path = self
@@ -257,11 +271,8 @@ impl AppState {
             .map(|p| p.path.clone())
             .ok_or("no project is open")?;
         // ADR-0117: a reference project goes only with the right to delete one (PDAT-041).
-        let reference = self
-            .session()
-            .is_some_and(|s| seized_core::revision::is_reference_project(&s.doc));
-        if reference && !self.may(seized_core::rights::DELETE_REFERENCE_PROJECTS) {
-            return Err("You have no right to delete reference projects".into());
+        if let Some(s) = self.session() {
+            self.check_reference_delete(&s.doc)?;
         }
         self.close_project();
         seized_store::project_file::delete(&path, self.env.as_ref()).map_err(|e| e.to_string())?;

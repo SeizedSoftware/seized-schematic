@@ -84,6 +84,8 @@ pub const PLACEHOLDERS: i64 = 110;
 /// each layer shows, hides and prints its own.
 pub const COMMENTS: i64 = 111;
 pub const PDF_COMMENTS: i64 = 112;
+/// The markers of deleted objects (PDAT-049).
+pub const DELETION_MARKERS: i64 = 113;
 /// Dimensions (GED-061).
 pub const DIMENSIONS: i64 = 101;
 /// Symbol graphics of components.
@@ -170,7 +172,7 @@ const fn std_layer(id: i64, description: &'static str) -> Standard {
     }
 }
 
-const STANDARD: [Standard; 39] = [
+const STANDARD: [Standard; 40] = [
     std_layer(GRAPHICS, "Graphic.General"),
     std_layer(DIMENSIONS, "Graphic.Dimensions"),
     Standard {
@@ -187,6 +189,7 @@ const STANDARD: [Standard; 39] = [
     std_layer(PLACEHOLDERS, "Graphic.Placeholder objects"),
     std_layer(COMMENTS, "Graphic.Comments"),
     std_layer(PDF_COMMENTS, "Graphic.Comments from PDF"),
+    std_layer(DELETION_MARKERS, "Graphic.Deleted objects"),
     std_layer(SYMBOL_GRAPHIC, "Symbol graphic.General"),
     std_layer(CONNECTIONS, "Symbol graphic.Connections"),
     std_layer(
@@ -679,6 +682,7 @@ fn default_layer(o: &Object) -> i64 {
         None if o.class == crate::potential::CLASS => DEFINITION_POINTS,
         None if crate::macro_box::is(o) => crate::macro_box::usage(o).layer(),
         None if crate::placeholder::is(o) => PLACEHOLDERS,
+        None if o.class == crate::revision::DELETION_CLASS => DELETION_MARKERS,
         None if crate::comment::is(o) => {
             if matches!(o.get(crate::comment::FROM_PDF_KEY), Some(Value::Bool(true))) {
                 PDF_COMMENTS

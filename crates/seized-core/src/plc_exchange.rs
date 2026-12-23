@@ -1011,28 +1011,30 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<Issue> {
 }
 
 /// The cleanup copying each logical network master's physical network name to the network's
-/// slaves (PLC-040), on request.
-pub fn copy_network_names(doc: &Document) -> Vec<Change> {
+/// slaves (PLC-040, PRJ-046), on request. A network is told by its logical name and
+/// configuration project.
+pub fn copy_network_names(doc: &Document, c: &Completion) -> Vec<Change> {
+    let network = |o: &Object| {
+        (
+            o.text(plc::LOGICAL_NETWORK_KEY).to_string(),
+            plc::configuration_project(doc, o, c).to_string(),
+        )
+    };
     let ports: Vec<&Object> = doc
         .of_class(function::CLASS)
         .filter(|o| plc::kind(o).is_some_and(Kind::is_bus_port))
         .collect();
-    let masters: BTreeMap<&str, &str> = ports
+    let masters: BTreeMap<(String, String), &str> = ports
         .iter()
         .filter(|o| matches!(o.get(plc::MASTER_KEY), Some(Value::Bool(true))))
         .filter(|o| !o.text(plc::LOGICAL_NETWORK_KEY).is_empty())
-        .map(|o| {
-            (
-                o.text(plc::LOGICAL_NETWORK_KEY),
-                o.text(plc::PHYSICAL_NETWORK_KEY),
-            )
-        })
+        .map(|o| (network(o), o.text(plc::PHYSICAL_NETWORK_KEY)))
         .filter(|(_, p)| !p.is_empty())
         .collect();
     ports
         .iter()
         .filter_map(|o| {
-            let name = masters.get(o.text(plc::LOGICAL_NETWORK_KEY))?;
+            let name = masters.get(&network(o))?;
             (o.text(plc::PHYSICAL_NETWORK_KEY) != *name).then(|| {
                 Change::set(
                     o.id,
@@ -1297,7 +1299,7 @@ mod tests {
         let s = port(&mut p, "A1", "PN2", false);
         let ns = numbers(&p);
         assert!(ns.contains(&n::PLC_EXPORT_LOGICAL_SPLIT), "{ns:?}");
-        let fix = copy_network_names(&p.s.doc);
+        let fix = copy_network_names(&p.s.doc, &c());
         assert_eq!(fix.len(), 1);
         p.s.commit_system("fix", fix).unwrap();
         assert_eq!(p.o(s).text(plc::PHYSICAL_NETWORK_KEY), "PN1");

@@ -1,5 +1,5 @@
-//! SQL Server databases for parts and dictionaries (ADR-0105; spec PART-001, PART-002,
-//! PART-003, TRN-001): the connection settings, the connection test, creating an empty
+//! SQL Server databases for parts, dictionaries and project management (ADR-0105, ADR-0260;
+//! spec PART-001, PART-002, PART-003, TRN-001, PRJ-016): the connection settings, the connection test, creating an empty
 //! database of either kind, and a parts database session over the server.
 
 use std::time::Duration;
@@ -69,6 +69,27 @@ impl std::fmt::Debug for Server {
 pub enum Kind {
     Parts,
     Dictionary,
+    /// The lists of project management (PRJ-016, ADR-0260).
+    Management,
+}
+
+impl Kind {
+    /// What the database's `meta` table calls it.
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Parts => "parts",
+            Kind::Dictionary => "dictionary",
+            Kind::Management => "management",
+        }
+    }
+
+    fn schema(self) -> &'static str {
+        match self {
+            Kind::Parts => PARTS_SCHEMA,
+            Kind::Dictionary => DICTIONARY_SCHEMA,
+            Kind::Management => MANAGEMENT_SCHEMA,
+        }
+    }
 }
 
 /// The schema of a parts database (the file format's tables, ADR-0003).
@@ -101,6 +122,22 @@ CREATE TABLE text (
 );
 CREATE TABLE do_not_translate (word NVARCHAR(450) PRIMARY KEY);
 CREATE TABLE autocorrect (word NVARCHAR(450) PRIMARY KEY, replacement NVARCHAR(MAX) NOT NULL);
+";
+
+/// The schema of a project management database. A server compares texts without case by
+/// default, but `Plant` and `plant` are two directories on most file servers; 850 characters
+/// are the longest key an index takes.
+const MANAGEMENT_SCHEMA: &str = "
+CREATE TABLE meta ([key] NVARCHAR(200) PRIMARY KEY, value NVARCHAR(MAX) NOT NULL);
+CREATE TABLE directories (
+    path NVARCHAR(850) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY NONCLUSTERED,
+    below BIT NOT NULL
+);
+CREATE TABLE projects (
+    path NVARCHAR(850) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY NONCLUSTERED,
+    directory NVARCHAR(850) COLLATE Latin1_General_100_BIN2 NOT NULL,
+    properties NVARCHAR(MAX) NOT NULL
+);
 ";
 
 impl Server {
@@ -235,25 +272,17 @@ impl Server {
                 .map_err(sql)?;
             drop(master);
             let mut client = self.connect(&catalog).await?;
-            let schema = match kind {
-                Kind::Parts => PARTS_SCHEMA,
-                Kind::Dictionary => DICTIONARY_SCHEMA,
-            };
             client
-                .simple_query(schema)
+                .simple_query(kind.schema())
                 .await
                 .map_err(sql)?
                 .into_results()
                 .await
                 .map_err(sql)?;
-            let kind_name = match kind {
-                Kind::Parts => "parts",
-                Kind::Dictionary => "dictionary",
-            };
             client
                 .execute(
                     "INSERT INTO meta([key], value) VALUES ('kind', @P1), ('schema_version', @P2)",
-                    &[&kind_name, &crate::SCHEMA_VERSION.to_string()],
+                    &[&kind.name(), &crate::SCHEMA_VERSION.to_string()],
                 )
                 .await
                 .map_err(sql)?;
@@ -427,28 +456,28 @@ async fn write_changes(
     client: &mut Client<Compat<TcpStream>>,
     changes: &[Change],
 ) -> Result<(), String> {
-    client
-        .simple_query("BEGIN TRANSACTION")
-        .await
-        .map_err(sql)?
-        .into_results()
-        .await
-        .map_err(sql)?;
-    let result = async {
+    transaction(client, async |client| {
         for c in changes {
             write_change(client, c).await?;
         }
-        Ok::<(), String>(())
-    }
-    .await;
+        Ok(())
+    })
+    .await
+}
+
+/// Runs `f` in a transaction of `client`: all it does, or nothing.
+async fn transaction(
+    client: &mut Client<Compat<TcpStream>>,
+    f: impl AsyncFnOnce(&mut Client<Compat<TcpStream>>) -> Result<(), String>,
+) -> Result<(), String> {
+    let run = async |client: &mut Client<Compat<TcpStream>>, statement: &str| {
+        let results = client.simple_query(statement).await.map_err(sql)?;
+        results.into_results().await.map_err(sql)
+    };
+    run(client, "BEGIN TRANSACTION").await?;
+    let result = f(client).await;
     let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
-    client
-        .simple_query(end)
-        .await
-        .map_err(sql)?
-        .into_results()
-        .await
-        .map_err(sql)?;
+    run(client, end).await?;
     result
 }
 
@@ -613,6 +642,139 @@ impl ChangeSink for ServerDb {
         })
         .map_err(SinkError::Storage)
     }
+}
+
+/// The lists of project management on a server (PRJ-016).
+pub(crate) struct ServerLists(pub(crate) Server);
+
+impl ServerLists {
+    /// The rows of `query`, once the database is known to be a project management one.
+    async fn rows(&self, query: &str) -> Result<Vec<tiberius::Row>, String> {
+        let mut client = self.open().await?;
+        client
+            .simple_query(query)
+            .await
+            .map_err(sql)?
+            .into_first_result()
+            .await
+            .map_err(sql)
+    }
+
+    async fn open(&self) -> Result<Client<Compat<TcpStream>>, String> {
+        let catalog = self.0.catalog.trim();
+        let mut client = self.0.connect(catalog).await?;
+        let kind = client
+            .simple_query(
+                "IF OBJECT_ID('meta') IS NULL SELECT '' ELSE SELECT value FROM meta WHERE [key] = 'kind'",
+            )
+            .await
+            .map_err(sql)?
+            .into_row()
+            .await
+            .map_err(sql)?;
+        let kind = kind.as_ref().and_then(|r| r.get::<&str, _>(0));
+        if kind != Some(Kind::Management.name()) {
+            return Err(format!("{catalog} is not a project management database"));
+        }
+        Ok(client)
+    }
+}
+
+impl crate::management::Lists for ServerLists {
+    fn directories(&self) -> crate::Result<Vec<crate::management::Directory>> {
+        run(async {
+            let rows = self
+                .rows("SELECT path, below FROM directories ORDER BY path")
+                .await?;
+            Ok(rows
+                .iter()
+                .filter_map(|r| {
+                    Some(crate::management::Directory {
+                        path: r.get::<&str, _>(0)?.into(),
+                        below: r.get(1)?,
+                    })
+                })
+                .collect())
+        })
+        .map_err(crate::StoreError::Failed)
+    }
+
+    fn projects(&self) -> crate::Result<Vec<[String; 3]>> {
+        run(async {
+            let rows = self
+                .rows("SELECT path, directory, properties FROM projects ORDER BY path")
+                .await?;
+            let text = |r: &tiberius::Row, n: usize| r.get::<&str, _>(n).map(str::to_string);
+            Ok(rows
+                .iter()
+                .filter_map(|r| Some([text(r, 0)?, text(r, 1)?, text(r, 2)?]))
+                .collect())
+        })
+        .map_err(crate::StoreError::Failed)
+    }
+
+    fn apply(&mut self, edits: &[crate::management::Edit]) -> crate::Result<()> {
+        run(async {
+            let mut client = self.open().await?;
+            transaction(&mut client, async |client| {
+                for e in edits {
+                    write_edit(client, e).await?;
+                }
+                Ok(())
+            })
+            .await
+        })
+        .map_err(crate::StoreError::Failed)
+    }
+}
+
+/// One change of the project management lists.
+async fn write_edit(
+    client: &mut Client<Compat<TcpStream>>,
+    e: &crate::management::Edit,
+) -> Result<(), String> {
+    use crate::management::Edit;
+    // Two users may put the same entry at the same time: the lock is kept to the end of
+    // the transaction, so that the second finds the first one's.
+    let result = match e {
+        Edit::PutDirectory { path, below } => {
+            client
+                .execute(
+                    "UPDATE directories WITH (UPDLOCK, SERIALIZABLE) SET below = @P2 WHERE path = @P1;
+                     IF @@ROWCOUNT = 0 INSERT INTO directories(path, below) VALUES (@P1, @P2)",
+                    &[path, below],
+                )
+                .await
+        }
+        Edit::RemoveDirectory(path) => {
+            client
+                .execute(
+                    "DELETE FROM projects WHERE directory = @P1; DELETE FROM directories WHERE path = @P1",
+                    &[path],
+                )
+                .await
+        }
+        Edit::PutProject {
+            path,
+            directory,
+            properties,
+        } => {
+            client
+                .execute(
+                    "UPDATE projects WITH (UPDLOCK, SERIALIZABLE) SET directory = @P2, properties = @P3 WHERE path = @P1;
+                     IF @@ROWCOUNT = 0 INSERT INTO projects(path, directory, properties) VALUES (@P1, @P2, @P3)",
+                    &[path, directory, properties],
+                )
+                .await
+        }
+        Edit::RemoveProject(path) => {
+            client
+                .execute("DELETE FROM projects WHERE path = @P1", &[path])
+                .await
+        }
+        Edit::ClearProjects => client.execute("DELETE FROM projects", &[]).await,
+    };
+    result.map(drop).map_err(sql)
 }
 
 /// A parts database session over `server` (ADR-0105), as `PartsDb::open` gives one over a

@@ -1627,7 +1627,7 @@ pub(crate) fn toolbar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, ed: &mu
                     crate::external_edit_ui::PartsImportDialog {
                         files: Vec::new(),
                         by_name: false,
-                        mode: crate::external_edit_ui::ImportMode::UpdateOnly,
+                        mode: seized_core::external_edit::ImportMode::UpdateOnly,
                         error: None,
                     },
                 ));

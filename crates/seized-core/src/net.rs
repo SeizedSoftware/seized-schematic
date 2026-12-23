@@ -459,7 +459,7 @@ pub(crate) mod tests {
         s.commit_system("update", changes).unwrap();
     }
 
-    fn top_line_middle(s: &Session, page: ObjectId) -> Point {
+    pub(crate) fn top_line_middle(s: &Session, page: ObjectId) -> Point {
         let (a, b) = connection::page_lines(&s.doc, page)
             .into_iter()
             .max_by(|x, y| x.0.y.max(x.1.y).total_cmp(&y.0.y.max(y.1.y)))

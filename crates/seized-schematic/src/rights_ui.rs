@@ -236,6 +236,16 @@ impl AppState {
         self.rights_db = Some(db);
     }
 
+    /// The name working sections know the user by (PRJ-076): who signed in (PART-040), before
+    /// that the operating system's user name.
+    pub fn sign_in_name(&self) -> String {
+        if self.rights_db.is_some() {
+            self.signed_in.clone()
+        } else {
+            self.env.user()
+        }
+    }
+
     /// The startup check of the rights database (PART-041): fatal when it is missing.
     pub fn rights_check(&mut self) -> Option<crate::session::Check> {
         let e = self.start_rights().err()?;

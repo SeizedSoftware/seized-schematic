@@ -18,10 +18,6 @@ pub const DATABASE_SETTING: &str = "user.parts.database";
 pub const SOURCE_SETTING: &str = "user.parts.source";
 pub const SOURCE_FILE: &str = "file";
 pub const SOURCE_SERVER: &str = "server";
-pub const SQL_SERVER_SETTING: &str = "user.parts.sql_server";
-pub const SQL_CATALOG_SETTING: &str = "user.parts.sql_catalog";
-pub const SQL_LOGIN_SETTING: &str = "user.parts.sql_login";
-pub const SQL_USER_SETTING: &str = "user.parts.sql_user";
 
 /// The user's parts options (PART-002), user settings.
 pub const OPTIONS: [(&str, &str); 5] = [

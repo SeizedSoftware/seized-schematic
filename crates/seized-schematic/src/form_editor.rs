@@ -1120,6 +1120,12 @@ pub fn properties_dialog_ui(
                 );
                 ui.end_row();
             }
+            // PDAT-056: the revision overview only.
+            if f.form_type == seized_core::report::REVISION_OVERVIEW {
+                ui.label("");
+                ui.checkbox(&mut f.deleted_pages, i.tr("Output deleted pages"));
+                ui.end_row();
+            }
             // MD-033: the steps of connection diagrams.
             if form::CONNECTION_DIAGRAM_TYPES.contains(&f.form_type.as_str()) {
                 let cd = &mut f.connection_diagram;
