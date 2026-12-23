@@ -44,7 +44,7 @@ impl AppState {
 
     pub fn store_tags(&mut self, t: &Tags) -> Result<(), String> {
         self.set_setting(tags::SETTING, seized_core::value::Value::Text(t.to_toml()))?;
-        self.mark_parts();
+        self.for_each_parts(Self::mark_parts);
         Ok(())
     }
 
@@ -68,7 +68,7 @@ impl AppState {
             FAVORITE_PARTS_SETTING,
             seized_core::value::Value::Text(text),
         )?;
-        self.mark_parts();
+        self.for_each_parts(Self::mark_parts);
         Ok(())
     }
 
