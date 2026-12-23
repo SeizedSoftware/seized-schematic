@@ -227,6 +227,7 @@ mod mcp_live;
 mod mcp_prompts;
 mod mcp_read;
 mod mcp_review;
+mod mcp_tools;
 mod mcp_view;
 mod mechanics3d_ui;
 mod messages_ui;

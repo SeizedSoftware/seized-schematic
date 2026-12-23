@@ -472,7 +472,7 @@ impl AppState {
         let offered = self
             .actions
             .get(&call.action)
-            .is_some_and(crate::mcp::offered_to_agents);
+            .is_some_and(crate::mcp_tools::offered_to_agents);
         if !offered {
             return refused(
                 "unknown_action",
