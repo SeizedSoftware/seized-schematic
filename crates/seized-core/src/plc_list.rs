@@ -114,6 +114,7 @@ pub fn rows(
 ) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::new();
     let mut by_identity: BTreeMap<[String; 4], usize> = BTreeMap::new();
+    let tracking = crate::plc_symbolic::Tracking::new(doc, c, symbolic);
     for o in doc.of_class(function::CLASS) {
         if !plc::is_active_io(o) || !Function(o).is_logical() {
             continue;
@@ -139,7 +140,7 @@ pub fn rows(
             cpu: plc::cpu(doc, o, c).unwrap_or_default(),
             address: address.to_string(),
             data_type: o.text(plc::DATA_TYPE_KEY).to_string(),
-            symbolic: crate::plc_symbolic::automatic(doc, o, c, symbolic),
+            symbolic: tracking.automatic(o),
             group: o.text(GROUP_KEY).to_string(),
             function_text: crate::path_text::automatic(doc, o, &Default::default())
                 .map(crate::path_text::single_line)
@@ -470,26 +471,10 @@ pub fn address_space(doc: &Document, c: &Completion, cpu: &str) -> Vec<(u64, Str
             continue;
         }
         let dt = crate::device_tag::shown(doc, o, c);
-        let bits = |k: &str| o.text(k).trim().parse::<u64>().unwrap_or(0);
-        let start = |k: &str| o.text(k).trim().parse::<u64>().ok();
-        let (li, lq) = (bits(plc::LENGTH_INPUTS_KEY), bits(plc::LENGTH_OUTPUTS_KEY));
-        if li > 0
-            && let Some(s) = start(plc::START_ADDRESS_KEY)
-        {
-            for b in s..s + li.div_ceil(8) {
-                inputs.insert(b, dt.clone());
-            }
-        }
-        if lq > 0 {
-            let s = if li > 0 {
-                start(plc::START_ADDRESS_2_KEY).or(start(plc::START_ADDRESS_KEY))
-            } else {
-                start(plc::START_ADDRESS_KEY)
-            };
-            if let Some(s) = s {
-                for b in s..s + lq.div_ceil(8) {
-                    outputs.insert(b, dt.clone());
-                }
+        for r in plc::address_ranges(o) {
+            let side = if r.input { &mut inputs } else { &mut outputs };
+            for b in r.start..r.end {
+                side.insert(b, dt.clone());
             }
         }
     }
