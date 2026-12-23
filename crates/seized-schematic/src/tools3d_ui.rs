@@ -56,6 +56,9 @@ pub enum Command {
     MountingGrid,
     AdjustX,
     AdjustY,
+    /// The sides of a mounting surface, or of the field it is machined to.
+    SurfaceSize,
+    FieldSize,
     Exchange,
     Activate,
     /// Routing (T14.9, ADR-0239).
@@ -150,6 +153,11 @@ impl Command {
                 (Surface, "Pick a mounting surface"),
                 (Edge, "Pick an edge along the axis"),
             ],
+            Command::SurfaceSize | Command::FieldSize => &[
+                (Surface, "Pick a mounting surface"),
+                (Surface, "Drag a side, or pick it"),
+                (Surface, "Pick its new place, or type a change"),
+            ],
             Command::Exchange => &[
                 (Surface, "Pick a mounting surface"),
                 (Surface, "Pick the mounting surface to exchange it with"),
@@ -190,6 +198,8 @@ impl Command {
                 | Command::Surface
                 | Command::Point(_)
                 | Command::MountingLine
+                | Command::SurfaceSize
+                | Command::FieldSize
                 | Command::RoutingPath
                 | Command::DefinePoint
                 | Command::PointDirection
@@ -201,7 +211,13 @@ impl Command {
         matches!(
             self,
             Command::Length(_) | Command::LockedArea | Command::RestrictedArea
-        )
+        ) || self.moves_sides()
+    }
+
+    /// Whether it moves the sides of a rectangle on the surface picked first, one after
+    /// another.
+    fn moves_sides(self) -> bool {
+        matches!(self, Command::SurfaceSize | Command::FieldSize)
     }
 
     /// Whether it works on the selected items.
@@ -546,6 +562,20 @@ const COMMANDS: &[Entry] = &[
         Command::AdjustY,
     ),
     (
+        "view3d.surface_size",
+        "Change size of mounting surface",
+        "Move the sides of a mounting surface",
+        None,
+        Command::SurfaceSize,
+    ),
+    (
+        "view3d.field_size",
+        "Field size",
+        "Move the sides of the area of a mounting surface that is machined",
+        None,
+        Command::FieldSize,
+    ),
+    (
         "view3d.exchange_surfaces",
         "Exchange mounting surface",
         "Exchange what stands on two mounting surfaces",
@@ -660,6 +690,8 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.mounting_surface",
             "view3d.adjust_x_axis",
             "view3d.adjust_y_axis",
+            "view3d.surface_size",
+            "view3d.field_size",
             "view3d.placement_area",
             "view3d.handle",
             "view3d.mounting_point",
@@ -976,6 +1008,10 @@ impl AppState {
             return;
         };
         r.picks.push(p);
+        if r.command.moves_sides() {
+            // A side dragged is put down, the command goes on.
+            r.held = Held::Not;
+        }
         self.tools3d.typed.clear();
         if r.picks.len() < r.command.steps().len() {
             self.tools3d.running = Some(r);
@@ -992,7 +1028,8 @@ impl AppState {
                 if (r.command.repeats() || more) && r.held == Held::Not {
                     // RTE-013: a path goes on where the last one ended.
                     let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
-                    r.picks.clear();
+                    // The next side is one of the same surface.
+                    r.picks.truncate(usize::from(r.command.moves_sides()));
                     r.picks.extend(last);
                     self.tools3d.running = Some(r);
                 }
@@ -1046,6 +1083,19 @@ impl AppState {
             self.cancel_tool3d();
             return Ok(());
         }
+        if r.command.moves_sides() {
+            let (Entry::Number(by), Some((surface, side))) = (entry, self.held_side(&r)) else {
+                return Err("Pick a side, then type by how much it moves out".into());
+            };
+            let field = r.command == Command::FieldSize;
+            let limits = self.surface_limits(surface, field).ok_or("Pick a side")?;
+            self.limit_surface(surface, limits.grown(side, by), field)?;
+            if let Some(r) = &mut self.tools3d.running {
+                r.picks.truncate(1);
+            }
+            self.tools3d.typed.clear();
+            return Ok(());
+        }
         // The axes the values count in: the surface's, else the layout space's.
         let surface = match want {
             Want::Surface | Want::Drop => first
@@ -1086,6 +1136,53 @@ impl AppState {
             ..Pick::at(at)
         });
         Ok(())
+    }
+
+    /// The surface and the side of it that the running command `r` moves.
+    fn held_side(&self, r: &Running) -> Option<(ObjectId, lg::Side)> {
+        let (surface, at) = r.picks.get(1)?.surface?;
+        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
+        Some((surface, limits.nearest(at)))
+    }
+
+    /// The rectangle with the side the running command `r` moves at `to`.
+    fn side_moved(&self, r: &Running, to: &Pick) -> Option<lg::Limits> {
+        let (surface, side) = self.held_side(r)?;
+        let limits = self.surface_limits(surface, r.command == Command::FieldSize)?;
+        Some(limits.moved(side, to.surface?.1))
+    }
+
+    /// The four lines around the surface whose sides are moved, and the one under the mouse.
+    fn side_marks(&self, doc: &Document, r: &Running, p: Option<&Pick>) -> Vec<Mark3d> {
+        let Some(surface) = r.picks.first().and_then(|p| doc.get(p.surface?.0)) else {
+            return Vec::new();
+        };
+        let w = lg::world(doc, surface);
+        let now = self.surface_limits(surface.id, r.command == Command::FieldSize);
+        let moved = p.and_then(|p| self.side_moved(r, p));
+        let Some(limits) = moved.or(now) else {
+            return Vec::new();
+        };
+        let c = limits.corners().map(|(x, y)| w.apply(v3(x, y, 0.0)));
+        let side = match self.held_side(r) {
+            Some((_, side)) => Some(side),
+            None => p.and_then(|p| Some(limits.nearest(p.surface?.1))),
+        };
+        [
+            (lg::Side::Bottom, 0, 1),
+            (lg::Side::Right, 1, 2),
+            (lg::Side::Top, 2, 3),
+            (lg::Side::Left, 3, 0),
+        ]
+        .map(|(s, a, b)| {
+            let (color, width) = if side == Some(s) {
+                (SNAP_COLOR, 4.0)
+            } else {
+                (PREVIEW_COLOR, 2.0)
+            };
+            line(vec![c[a], c[b]], color, width)
+        })
+        .into()
     }
 
     /// Whether `p` lies nearer the start of length-variable item `id` than its end.
@@ -1323,6 +1420,11 @@ impl AppState {
                     (a, b) = (Vec3::default(), x);
                 }
                 self.adjust_surface_axis(surface, a, b)?;
+            }
+            Command::SurfaceSize | Command::FieldSize => {
+                let (surface, _) = on(&first)?;
+                let to = self.side_moved(r, &last).ok_or("Pick a side")?;
+                self.limit_surface(surface, to, r.command == Command::FieldSize)?;
             }
             Command::Exchange => {
                 let ((a, _), (b, _)) = (on(&first)?, on(&last)?);
@@ -1814,6 +1916,14 @@ impl AppState {
         {
             self.cancel_tool3d();
         }
+        // P3D-027: the space bar confirms the size.
+        let sized = self.tools3d.running.as_ref();
+        if sized.is_some_and(|r| r.command.moves_sides())
+            && !typing
+            && ui.input(|i| i.key_pressed(egui::Key::Space))
+        {
+            self.cancel_tool3d();
+        }
         let clicked = self.view3d.clicked.take();
         let dragged = self.view3d.dragged;
         let mut marks = self.standing_lines();
@@ -1829,6 +1939,15 @@ impl AppState {
             self.drag_selection(&d);
         }
         if let Some(mut r) = self.tools3d.running.take() {
+            // Pressing on a side and dragging it picks it.
+            if r.command.moves_sides()
+                && r.picks.len() == 1
+                && let Some(d) = dragged.filter(|d| !d.done)
+                && let Some(p) = self.under_mouse(&r, &d.from)
+            {
+                r.picks.push(p);
+                r.held = Held::Dragged;
+            }
             // A command started by dragging follows the drag, others the mouse.
             let at = if r.held == Held::Dragged {
                 dragged.map(|d| d.to)
@@ -1843,6 +1962,9 @@ impl AppState {
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            if let Some(s) = self.session().filter(|_| r.command.moves_sides()) {
+                marks.extend(self.side_marks(&s.doc, &r, r.under.as_ref()));
+            }
             let under = r.under;
             if let Some((surface, _)) = under.and_then(|p| p.surface)
                 && self.view3d.active_surface != Some(surface)
@@ -2406,20 +2528,29 @@ fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.add(egui::Label::new(text).truncate());
 }
 
+/// How wide the field for a typed value is.
+const VALUE_WIDTH: f32 = 130.0;
+
 fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
     if ui.button(i.tr("Cancel")).clicked() {
         state.cancel_tool3d();
         return;
     }
     if let Some((_, prompt)) = r.command.steps().get(r.picks.len()) {
-        ui.label(egui::RichText::new(i.tr(prompt)).strong());
+        // Cut off, whole under the mouse, where the view is narrow: a line wider than the view
+        // would widen it in the middle of a command, and the scene would not fit it any more.
+        let room = (ui.available_width() - VALUE_WIDTH - 60.0).max(80.0);
+        ui.scope(|ui| {
+            ui.set_max_width(room);
+            ui.add(egui::Label::new(egui::RichText::new(i.tr(prompt)).strong()).truncate());
+        });
     }
     // The value of the step: optional, the mouse picks as well.
     let l = ui.label(i.tr("Value"));
     let field = ui
         .add(
             egui::TextEdit::singleline(&mut state.tools3d.typed)
-                .desired_width(130.0)
+                .desired_width(VALUE_WIDTH)
                 .hint_text(i.tr("X Y, or angle<length")),
         )
         .labelled_by(l.id);

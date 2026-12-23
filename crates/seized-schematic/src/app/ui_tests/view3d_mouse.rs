@@ -1048,3 +1048,45 @@ fn a_parallel_line_is_drawn_and_items_turn_about_lines_and_mounting_points() {
     assert_eq!(lines(&h).len(), count - 1);
     assert!(doc(&h).get(id).is_some(), "nothing else");
 }
+
+#[test]
+fn the_sides_of_a_mounting_surface_are_dragged_picked_and_typed() {
+    // P3D-027: Change size and Field size.
+    use seized_core::{arrange3d as ar, machining};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let size = |h: &Checked| ar::size_of(doc(h).get(panel).unwrap());
+    let field = |h: &Checked| machining::field_rect(doc(h), doc(h).get(panel).unwrap()).unwrap();
+    let (width, height) = size(&h);
+    let corner = on(&h, panel, (0.0, 0.0));
+    command(&mut h, "Mounting aids", "Change size of mounting surface");
+    click_on(&mut h, panel, (300.0, 400.0));
+    // The left side dragged inwards: the origin goes with it.
+    let from = on(&h, panel, (0.0, 400.0));
+    let to = on(&h, panel, (100.0, 400.0));
+    let v = |h: &Checked, p| h.state().state.view3d.on_screen(p);
+    let (from, to) = (v(&h, from), v(&h, to));
+    drag(&mut h, from, to, egui::Modifiers::NONE);
+    assert_eq!(size(&h), (width - 100.0, height));
+    let moved = on(&h, panel, (0.0, 0.0)) - corner;
+    assert!((moved.length() - 100.0).abs() < 1e-6, "{moved:?}");
+    // The top one picked and typed, on the same surface.
+    let wide = h.state().state.view3d.size_px.0;
+    click_on(&mut h, panel, (200.0, height));
+    h.run_steps(2);
+    let now = h.state().state.view3d.size_px.0;
+    assert_eq!(now, wide, "the prompt does not widen the view");
+    h.state_mut().state.tool3d_type("-50").unwrap();
+    assert_eq!(size(&h), (width - 100.0, height - 50.0));
+    // What is machined stays as it was, until it is changed itself.
+    assert_eq!(field(&h), (-100.0, 0.0, width, height));
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    assert!(h.state().state.tools3d.running.is_none());
+    command(&mut h, "Mounting aids", "Field size");
+    click_on(&mut h, panel, (200.0, 400.0));
+    click_on(&mut h, panel, (200.0, 0.0));
+    click_on(&mut h, panel, (200.0, 30.0));
+    assert_eq!(field(&h), (-100.0, 30.0, width, height - 30.0));
+    assert_eq!(size(&h), (width - 100.0, height - 50.0));
+}

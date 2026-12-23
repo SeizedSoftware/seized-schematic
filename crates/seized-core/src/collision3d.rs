@@ -363,6 +363,13 @@ pub fn rect(o: &Object) -> Option<[f64; 4]> {
     <[f64; 4]>::try_from(v).ok()
 }
 
+/// Locked area `o` moved on its surface; nothing for other objects.
+pub fn shift_area(o: &Object, dx: f64, dy: f64) -> Option<Change> {
+    let [x, y, w, h] = rect(o)?;
+    let text = format!("{},{},{w},{h}", x + dx, y + dy);
+    Some(Change::set(o.id, LOCKED_KEY, Value::Text(text)))
+}
+
 /// Whether a rectangle at `(x, y)` of `w` × `h` on `surface` overlaps one of its locked
 /// areas (P3D-020: such a placement is refused).
 pub fn in_locked_area(

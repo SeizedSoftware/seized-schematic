@@ -5935,6 +5935,12 @@ Exchange mounting surface: Exchange what stands on two mounting surfaces
 
 Channels: menus, command line, scripts.
 
+## `view3d.field_size`
+
+Field size: Move the sides of the area of a mounting surface that is machined
+
+Channels: menus, command line, scripts.
+
 ## `view3d.fit`
 
 Fit: Make the selected rails and ducts end at a point
@@ -6232,6 +6238,12 @@ Channels: menus, command line, scripts.
 ## `view3d.space_vertical`
 
 Space evenly upwards: Make the gaps between the selected items equal from bottom to top
+
+Channels: menus, command line, scripts.
+
+## `view3d.surface_size`
+
+Change size of mounting surface: Move the sides of a mounting surface
 
 Channels: menus, command line, scripts.
 
