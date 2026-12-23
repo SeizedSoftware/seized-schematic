@@ -84,7 +84,8 @@ fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Option<T> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn server_file(dir: &Path, port: u16) -> PathBuf {
+/// The file in `dir` the server on `port` is announced in.
+pub fn server_file(dir: &Path, port: u16) -> PathBuf {
     dir.join(format!("{port}.json"))
 }
 

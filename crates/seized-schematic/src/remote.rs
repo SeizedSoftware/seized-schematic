@@ -204,7 +204,7 @@ impl RemoteServer {
                 port,
                 pid: std::process::id(),
                 url: format!("http://{}{}", SocketAddr::new(near, port), place.base),
-                token: crate::mcp::random_token(),
+                token: crate::mcp_tokens::random_token(),
             };
             if let Some(dir) = &dir {
                 registry::announce(dir, &announced)
@@ -334,6 +334,9 @@ impl AppState {
             // First the old one goes: the new one may want its port.
             self.remote = None;
             self.remote_place = place.clone();
+            if let Err(e) = self.hash_plain_tokens() {
+                self.report_error(format!("Remote access: {e}"));
+            }
             let started = place.transpose().and_then(|p| {
                 p.map(|p| RemoteServer::start(&p, self.wake.clone(), self.remote_dir.clone()))
                     .transpose()
@@ -372,7 +375,7 @@ impl AppState {
             && self
                 .remote
                 .as_ref()
-                .is_some_and(|r| crate::mcp::same_token(&r.announced.token, token));
+                .is_some_and(|r| crate::mcp_tokens::same_token(&r.announced.token, token));
         let (client, profile) = if own {
             let profile = self.settings.text(LOCAL_PROFILE_SETTING);
             (

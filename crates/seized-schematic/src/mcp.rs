@@ -7,7 +7,7 @@
 //! every call is written to the audit log (T13.2, ADR-0197).
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -15,6 +15,7 @@ use seized_core::action::Effect;
 use serde_json::{Value as J, json};
 
 use crate::listener::{Incoming, Listener};
+use crate::mcp_tokens::{random_token, same_token};
 use crate::mcp_tools::take_dry_run;
 use crate::state::AppState;
 use crate::web_config::{Request, Response, write_response};
@@ -34,6 +35,28 @@ pub const CONFIRM_DELETE_SETTING: &str = "user.mcp.confirm_delete_over";
 /// The audit log's file, beside the project (ADR-0197).
 pub const AUDIT_FILE: &str = "agent-audit.jsonl";
 
+/// What the audit log says of a call, in the order of its CSV export.
+const AUDIT_COLUMNS: [&str; 9] = [
+    "at",
+    "session",
+    "client",
+    "tool",
+    "arguments",
+    "outcome",
+    "message",
+    "ms",
+    "undo_step",
+];
+
+/// A call's entry in the audit log until it is written.
+#[derive(Debug, Clone)]
+struct Logged {
+    file: PathBuf,
+    started: std::time::Instant,
+    /// The project's undo step the call made, if it changed anything (MCP-010).
+    step: Option<u64>,
+}
+
 /// Who sends a message: the client's name, its profile, and whether a user can be asked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caller {
@@ -50,6 +73,8 @@ enum Waiting {
     Ask(Held),
     /// It started a batch (ADR-0196).
     Batch,
+    /// It waits for the batch that is running (ADR-0298).
+    Later(Later),
     /// It opened session `0`'s stream of notifications (MCP-009).
     Stream(String),
 }
@@ -61,6 +86,13 @@ pub struct Held {
     pub message: J,
     /// What the window asks.
     pub question: String,
+}
+
+/// A call that came while a batch was running and runs when it has ended (ADR-0298).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Later {
+    pub caller: Caller,
+    pub message: J,
 }
 
 /// A held call and the connection its answer goes to.
@@ -77,9 +109,9 @@ pub enum Reply {
     Nothing,
     Ask(Held),
     Running,
+    Later(Later),
 }
 
-/// A batch running one call per frame (ADR-0196).
 /// Where the histories an agent's call may change stood before it (ADR-0196): the open
 /// project's, with its path so a call that switches projects leaves the new one alone, and the
 /// open configurator model's.
@@ -89,6 +121,7 @@ pub struct Marks {
     model: Option<u64>,
 }
 
+/// A batch running one call per frame (ADR-0196).
 pub struct Running {
     pub caller: Caller,
     /// The request's id, which its answer and a cancellation name.
@@ -98,7 +131,7 @@ pub struct Running {
     /// The histories' marks before its first call.
     marks: Marks,
     results: Vec<J>,
-    started: std::time::Instant,
+    log: Logged,
     arguments: J,
     stream: Option<std::net::TcpStream>,
     /// The answer once it ended, for the tests' way in.
@@ -121,9 +154,6 @@ impl Running {
 /// The session of a stdio client answered in-process (MCP-009: its subscriptions).
 pub const STDIO_SESSION: &str = "stdio";
 
-/// The file a running server announces itself in, for the stdio bridge.
-pub const DISCOVERY_FILE: &str = "mcp.json";
-
 /// One connected agent (MCP-001): named after its token.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpSession {
@@ -131,6 +161,19 @@ pub struct McpSession {
     pub profile: Effect,
     /// The name and version the client gave on initialisation.
     pub client_info: String,
+    /// What it did last (MCP-002).
+    pub last: Option<LastCall>,
+    /// The user's window goes along to the pages it works on.
+    pub follow: bool,
+}
+
+/// What an agent did last and where: its focus, as the user is shown it (MCP-002).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastCall {
+    pub tool: String,
+    pub at: std::time::Instant,
+    pub page: Option<seized_core::object::ObjectId>,
+    pub objects: Vec<seized_core::object::ObjectId>,
 }
 
 /// The running server: its listener, its sessions and the stdio bridge's token.
@@ -140,45 +183,34 @@ pub struct McpServer {
     pub sessions: BTreeMap<String, McpSession>,
     /// Calls waiting for the user, oldest first.
     pub pending: Vec<Pending>,
-    bridge_token: String,
-    discovery: PathBuf,
+    /// Calls waiting for the running batch, oldest first.
+    queued: std::collections::VecDeque<(Later, Option<std::net::TcpStream>)>,
+    /// What the server announces for the stdio bridge, and in which folder.
+    announced: seized_remote::Server,
+    announcements: Option<PathBuf>,
     /// The sessions' open streams of notifications (MCP-009: `GET /mcp`).
     streams: BTreeMap<String, std::net::TcpStream>,
 }
 
-impl Drop for McpServer {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.discovery);
+impl McpServer {
+    /// Ends session `id`: its stream closes, and its calls that wait are dropped.
+    pub(crate) fn end_session(&mut self, id: &str) {
+        self.sessions.remove(id);
+        self.streams.remove(id);
+        self.pending.retain(|p| p.held.caller.session != id);
+        self.queued.retain(|(l, _)| l.caller.session != id);
     }
 }
 
-pub(crate) fn random_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
+impl Drop for McpServer {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.announcements {
+            seized_remote::registry::withdraw(dir, &self.announced);
+        }
+    }
 }
 
-/// Whether two tokens are the same, in a time that does not tell how much of them is.
-pub(crate) fn same_token(a: &str, b: &str) -> bool {
-    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
-}
-
-/// The tokens of setting text `text`: `name token [profile]` per line, edit by default.
-fn tokens(text: &str) -> Vec<(String, String, Effect)> {
-    text.lines()
-        .filter_map(|l| {
-            let mut w = l.split_whitespace();
-            let name = w.next()?.to_string();
-            let token = w.next()?.to_string();
-            let profile = w.next().and_then(Effect::of).unwrap_or(Effect::Edit);
-            Some((name, token, profile))
-        })
-        .collect()
-}
-
-fn error(id: &J, code: i64, message: &str) -> J {
+pub(crate) fn error(id: &J, code: i64, message: &str) -> J {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
@@ -187,49 +219,16 @@ fn result(id: &J, r: J) -> J {
 }
 
 impl AppState {
-    /// Adds a token for client `name` to the settings (MCP-001); the token.
-    pub fn new_mcp_token(&mut self, name: &str) -> Result<String, String> {
-        let name = name.trim();
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            return Err("A token's name is one word".into());
-        }
-        // The names of clients that come without a token of the list.
-        if matches!(name, "stdio" | crate::remote::LOCAL_CLIENT) {
-            return Err(format!("{name} is the program's own name for a client"));
-        }
-        let mut list = tokens(&self.settings.text(TOKENS_SETTING));
-        if list.iter().any(|(n, _, _)| n == name) {
-            return Err(format!("There is a token named {name} already"));
-        }
-        let token = random_token();
-        list.push((name.to_string(), token.clone(), Effect::Edit));
-        let text: String = list
-            .iter()
-            .map(|(n, t, p)| format!("{n} {t} {}\n", p.key()))
-            .collect();
-        self.set_setting(TOKENS_SETTING, seized_core::value::Value::Text(text))?;
-        Ok(token)
-    }
-
     /// The client a bearer token belongs to, with its profile.
     fn mcp_client(&self, token: &str) -> Option<(String, Effect)> {
         if self
             .mcp
             .as_ref()
-            .is_some_and(|m| same_token(&m.bridge_token, token))
+            .is_some_and(|m| same_token(&m.announced.token, token))
         {
             return Some(("stdio".into(), self.stdio_profile()));
         }
         self.token_client(token)
-    }
-
-    /// The client a token of the settings belongs to, with its profile: agents and programs
-    /// under remote control alike (ADR-0223).
-    pub(crate) fn token_client(&self, token: &str) -> Option<(String, Effect)> {
-        tokens(&self.settings.text(TOKENS_SETTING))
-            .into_iter()
-            .find(|(_, t, _)| same_token(t, token))
-            .map(|(n, _, p)| (n, p))
     }
 
     /// The profile of stdio sessions.
@@ -248,6 +247,7 @@ impl AppState {
         }
         // ADR-0196: the running batch's next call, once a frame.
         self.step_mcp();
+        self.run_queued();
         // MCP-009: what subscribers are owed goes down their streams.
         self.deliver_notifications();
         if self.mcp.is_none()
@@ -270,34 +270,72 @@ impl AppState {
                 return;
             };
             match request {
-                Ok(req) => match self.mcp_http(&req) {
-                    Ok(r) => {
-                        let _ = write_response(&mut stream, &r);
-                    }
-                    // ADR-0197: the connection waits for the user's answer.
-                    Err(Waiting::Ask(held)) => self.hold(held, Some(stream)),
-                    // ADR-0196: or for the batch's end.
-                    Err(Waiting::Batch) => {
-                        if let Some(r) = self.mcp_running.as_mut() {
-                            r.stream = Some(stream);
-                        }
-                    }
-                    // MCP-009: an event stream stays open for the session's notifications.
-                    Err(Waiting::Stream(session)) => {
-                        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
-                        let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-                        if stream.write_all(head.as_bytes()).is_ok()
-                            && let Some(m) = self.mcp.as_mut()
-                        {
-                            m.streams.insert(session, stream);
-                        }
-                    }
-                },
+                Ok(req) => {
+                    let r = self.mcp_http(&req);
+                    self.settle(r, Some(stream));
+                }
                 Err(e) => {
                     let _ = write_response(&mut stream, &json_response(400, &json!({"error": e})));
                 }
             }
         }
+    }
+
+    /// Answers a request on `stream`, or keeps the connection for what it waits for.
+    fn settle(
+        &mut self,
+        outcome: Result<Response, Waiting>,
+        stream: Option<std::net::TcpStream>,
+    ) -> Option<Response> {
+        match outcome {
+            Ok(r) => {
+                if let Some(mut s) = stream {
+                    let _ = write_response(&mut s, &r);
+                }
+                return Some(r);
+            }
+            // ADR-0197: the connection waits for the user's answer.
+            Err(Waiting::Ask(held)) => self.hold(held, stream),
+            // ADR-0196: or for the batch's end.
+            Err(Waiting::Batch) => {
+                if let Some(r) = self.mcp_running.as_mut() {
+                    r.stream = stream;
+                }
+            }
+            // ADR-0298: or for its turn after another's batch.
+            Err(Waiting::Later(later)) => {
+                if let Some(m) = self.mcp.as_mut() {
+                    m.queued.push_back((later, stream));
+                }
+            }
+            // MCP-009: an event stream stays open for the session's notifications.
+            Err(Waiting::Stream(session)) => {
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
+                if let Some(mut s) = stream {
+                    let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
+                    if s.write_all(head.as_bytes()).is_ok()
+                        && let Some(m) = self.mcp.as_mut()
+                    {
+                        m.streams.insert(session, s);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Runs the calls that waited for a batch, in the order they came, until one of them
+    /// starts a batch itself (ADR-0298).
+    pub(crate) fn run_queued(&mut self) -> Vec<Response> {
+        let mut answered = Vec::new();
+        while self.mcp_running.is_none()
+            && let Some((later, stream)) = self.mcp.as_mut().and_then(|m| m.queued.pop_front())
+        {
+            let reply = self.mcp_message(&later.caller, &later.message);
+            let r = response(reply, &later.caller.session);
+            answered.extend(self.settle(r, stream));
+        }
+        answered
     }
 
     /// Publishes the subscribers' notifications and writes them down the open streams as
@@ -348,6 +386,7 @@ impl AppState {
     }
 
     fn start_mcp(&mut self) -> Result<(), String> {
+        self.hash_plain_tokens()?;
         let interface = self.settings.text(INTERFACE_SETTING);
         let interface = if interface.trim().is_empty() {
             "127.0.0.1".to_string()
@@ -359,21 +398,32 @@ impl AppState {
         let listener =
             Listener::bind(&addr, self.wake.clone()).map_err(|e| format!("{addr}: {e}"))?;
         let port = listener.address.port();
-        let bridge_token = random_token();
-        let discovery = self.config.root.join(DISCOVERY_FILE);
-        // Whoever reads the token may do what the user lets agents do.
-        seized_remote::registry::write_private(
-            &discovery,
-            &json!({"port": port, "token": bridge_token, "pid": std::process::id()}).to_string(),
-        )
-        .map_err(|e| format!("{}: {e}", discovery.display()))?;
+        let announced = seized_remote::Server {
+            variant: seized_core::APP_NAME.into(),
+            version: seized_core::APP_VERSION.into(),
+            port,
+            pid: std::process::id(),
+            url: format!("http://127.0.0.1:{port}/mcp"),
+            token: random_token(),
+        };
+        // Whoever reads the token may do what the user lets agents do: in the user's own data
+        // folder, not in the configuration, which several users can share (ADR-0298).
+        let announcements = self
+            .remote_dir
+            .as_deref()
+            .map(crate::mcp_stdio::announcements);
+        if let Some(dir) = &announcements {
+            seized_remote::registry::announce(dir, &announced)
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
         self.mcp = Some(McpServer {
             listener,
             address: format!("http://{interface}:{port}/mcp"),
             sessions: BTreeMap::new(),
             pending: Vec::new(),
-            bridge_token,
-            discovery,
+            queued: Default::default(),
+            announced,
+            announcements,
             streams: BTreeMap::new(),
         });
         Ok(())
@@ -385,30 +435,14 @@ impl AppState {
     /// The tests' way in: the listener keeps the held call's connection instead.
     #[cfg(test)]
     pub fn handle_mcp_http(&mut self, req: &Request) -> Response {
-        match self.mcp_http(req) {
-            Ok(r) => r,
-            Err(Waiting::Batch) => Response {
-                status: 0,
-                content_type: String::new(),
-                headers: Vec::new(),
-                body: Vec::new(),
-            },
-            Err(Waiting::Ask(held)) => {
-                self.hold(held, None);
-                Response {
-                    status: 0,
-                    content_type: String::new(),
-                    headers: Vec::new(),
-                    body: Vec::new(),
-                }
-            }
-            Err(Waiting::Stream(_)) => Response {
-                status: 0,
-                content_type: "text/event-stream".into(),
-                headers: Vec::new(),
-                body: Vec::new(),
-            },
-        }
+        let stream = matches!(req.method.as_str(), "GET");
+        let r = self.mcp_http(req);
+        self.settle(r, None).unwrap_or(Response {
+            status: 0,
+            content_type: if stream { "text/event-stream" } else { "" }.into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        })
     }
 
     fn mcp_http(&mut self, req: &Request) -> Result<Response, Waiting> {
@@ -428,8 +462,7 @@ impl AppState {
         match req.method.as_str() {
             "DELETE" => {
                 if let (Some(s), Some(m)) = (&session, self.mcp.as_mut()) {
-                    m.sessions.remove(s);
-                    m.streams.remove(s);
+                    m.end_session(s);
                     self.mcp_subscribers.remove(s);
                 }
                 Ok(json_response(200, &json!({})))
@@ -475,6 +508,8 @@ impl AppState {
                                 client: client.clone(),
                                 profile,
                                 client_info: info,
+                                last: None,
+                                follow: false,
                             },
                         );
                     }
@@ -500,19 +535,8 @@ impl AppState {
                     profile,
                     can_ask: true,
                 };
-                let mut r = match self.mcp_message(&caller, &msg) {
-                    Reply::Answer(answer) => json_response(200, &answer),
-                    Reply::Nothing => Response {
-                        status: 202,
-                        content_type: "application/json".into(),
-                        headers: Vec::new(),
-                        body: Vec::new(),
-                    },
-                    Reply::Ask(held) => return Err(Waiting::Ask(held)),
-                    Reply::Running => return Err(Waiting::Batch),
-                };
-                r.headers.push(("Mcp-Session-Id".into(), id));
-                Ok(r)
+                let reply = self.mcp_message(&caller, &msg);
+                response(reply, &id)
             }
             _ => Ok(json_response(
                 405,
@@ -563,12 +587,15 @@ impl AppState {
             return Reply::Answer(error(&id, -32600, "A request names its method"));
         };
         let params = msg.get("params").cloned().unwrap_or(J::Null);
+        if method == "initialize" {
+            self.mcp_session_begins(&caller.session);
+        }
         Reply::Answer(match method {
             "initialize" => result(
                 &id,
                 json!({
                     "protocolVersion": PROTOCOL,
-                    "capabilities": {"tools": {"listChanged": false}, "resources": {"subscribe": true, "listChanged": false}, "prompts": {"listChanged": false}},
+                    "capabilities": {"tools": {"listChanged": true}, "resources": {"subscribe": true, "listChanged": false}, "prompts": {"listChanged": false}},
                     "serverInfo": {"name": "seized-schematic", "version": seized_core::APP_VERSION},
                     "instructions": "Seized Schematic: the project the user has open. Read it with project.tree or the resource seized://project/tree."
                 }),
@@ -706,6 +733,13 @@ impl AppState {
         };
         // ADR-0196: nothing runs beside a batch, so nothing falls into its step.
         if self.mcp_running.is_some() {
+            // ADR-0298: a connection can wait for its end.
+            if caller.can_ask {
+                return Reply::Later(Later {
+                    caller: caller.clone(),
+                    message: msg.clone(),
+                });
+            }
             return Reply::Answer(error(
                 id,
                 -32000,
@@ -719,28 +753,15 @@ impl AppState {
             return Reply::Answer(error(id, -32602, &format!("There is no tool {name}")));
         };
         let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
-        let started = std::time::Instant::now();
-        let refuse = |kind: &str, text: String, extra: J| {
-            let mut structured = json!({"error": kind, "message": text});
-            if let (Some(o), J::Object(e)) = (structured.as_object_mut(), extra) {
-                o.extend(e);
-            }
-            result(
-                id,
-                json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": structured,
-                    "isError": true
-                }),
-            )
-        };
+        let mut log = self.audit_entry();
+        let refuse = |kind: &str, text: String, extra: J| refusal(id, kind, &text, &extra);
         if effect > caller.profile {
             let text = format!(
                 "{name} needs the {} profile; this session has {}",
                 effect.key(),
                 caller.profile.key()
             );
-            self.audit(caller, name, &args, "permission", &text, started);
+            self.audit(caller, name, &args, ("permission", &text), log);
             return Reply::Answer(refuse(
                 "permission",
                 text,
@@ -752,7 +773,7 @@ impl AppState {
             .tool_schema(name)
             .map_or(Ok(()), |schema| crate::mcp_edit::validate(&schema, &args))
         {
-            self.audit(caller, name, &args, "invalid", &e, started);
+            self.audit(caller, name, &args, ("invalid", &e), log);
             return Reply::Answer(refuse("invalid_arguments", e, json!({})));
         }
         // ADR-0207: a full check with a progress token runs class by class over frames.
@@ -768,23 +789,16 @@ impl AppState {
                 Ok(_) => ("dry_run", String::new()),
                 Err(e) => ("error", e.clone()),
             };
-            self.audit(caller, name, &args, outcome, &text, started);
+            self.audit(caller, name, &args, (outcome, &text), log);
             return Reply::Answer(match r {
-                Ok(v) => result(
-                    id,
-                    json!({
-                        "content": [{"type": "text", "text": v.to_string()}],
-                        "structuredContent": v,
-                        "isError": false
-                    }),
-                ),
+                Ok(v) => result(id, success(v)),
                 Err(e) => refuse("failed", e, json!({})),
             });
         }
         if !confirmed && let Some(question) = self.needs_confirmation(caller, name, &args) {
             if !caller.can_ask {
                 let text = format!("{question}: nobody can confirm it here");
-                self.audit(caller, name, &args, "refused", &text, started);
+                self.audit(caller, name, &args, ("refused", &text), log);
                 return Reply::Answer(refuse("refused", text, json!({})));
             }
             return Reply::Ask(Held {
@@ -798,14 +812,18 @@ impl AppState {
         let marks = self.agent_marks_now();
         let r = self.run_tool_named(caller, name, &args);
         match &r {
-            Ok(_) => self.commit_agent_step(&marks, &format!("Agent {}: {name}", caller.client)),
+            Ok(_) => {
+                log.step =
+                    self.commit_agent_step(&marks, &format!("Agent {}: {name}", caller.client));
+                self.note_focus(caller, name, &args, log.step);
+            }
             Err(_) => self.roll_back_agent(&marks),
         }
         let (outcome, text) = match &r {
             Ok(_) => ("ok", String::new()),
             Err(e) => ("error", e.clone()),
         };
-        self.audit(caller, name, &args, outcome, &text, started);
+        self.audit(caller, name, &args, (outcome, &text), log);
         Reply::Answer(match r {
             Ok(v) => result(id, success(v)),
             Err(e) => refuse("failed", e, json!({})),
@@ -877,26 +895,16 @@ impl AppState {
     /// [`AppState::step_mcp`], or, as a dry run, all at once and rolled back.
     fn start_batch(&mut self, caller: &Caller, id: &J, params: &J) -> Reply {
         let mut args = params.get("arguments").cloned().unwrap_or(json!({}));
-        let started = std::time::Instant::now();
+        let log = self.audit_entry();
         let refuse = |kind: &str, text: String, operation: Option<(usize, &str)>| {
-            let mut structured = json!({"error": kind, "message": text});
-            if let Some((k, tool)) = operation {
-                structured["operation"] = json!(k);
-                structured["tool"] = json!(tool);
-            }
-            result(
-                id,
-                json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": structured,
-                    "isError": true
-                }),
-            )
+            let extra =
+                operation.map_or(J::Null, |(k, tool)| json!({"operation": k, "tool": tool}));
+            refusal(id, kind, &text, &extra)
         };
         if let Some(schema) = self.tool_schema("batch")
             && let Err(e) = crate::mcp_edit::validate(&schema, &args)
         {
-            self.audit(caller, "batch", &args, "invalid", &e, started);
+            self.audit(caller, "batch", &args, ("invalid", &e), log);
             return Reply::Answer(refuse("invalid_arguments", e, None));
         }
         let dry_run = take_dry_run(&mut args);
@@ -944,7 +952,7 @@ impl AppState {
             });
             if let Err((kind, e)) = checked {
                 let text = format!("Operation {k} ({name}): {e}");
-                self.audit(caller, "batch", &args, kind, &text, started);
+                self.audit(caller, "batch", &args, (kind, &text), log);
                 return Reply::Answer(refuse(kind, text, Some((k, name))));
             }
             calls.push((name.to_string(), a));
@@ -968,16 +976,9 @@ impl AppState {
                 Ok(_) => ("dry_run", String::new()),
                 Err(e) => ("error", e.clone()),
             };
-            self.audit(caller, "batch", &args, outcome, &text, started);
+            self.audit(caller, "batch", &args, (outcome, &text), log);
             return Reply::Answer(match r {
-                Ok(v) => result(
-                    id,
-                    json!({
-                        "content": [{"type": "text", "text": v.to_string()}],
-                        "structuredContent": v,
-                        "isError": false
-                    }),
-                ),
+                Ok(v) => result(id, success(v)),
                 Err(e) => refuse("failed", e, failed.as_ref().map(|(k, n)| (*k, n.as_str()))),
             });
         }
@@ -989,7 +990,7 @@ impl AppState {
             next: 0,
             marks,
             results: Vec::new(),
-            started,
+            log,
             arguments: args,
             stream: None,
             answered: None,
@@ -1037,7 +1038,7 @@ impl AppState {
             next: 0,
             marks,
             results: Vec::new(),
-            started: std::time::Instant::now(),
+            log: self.audit_entry(),
             arguments: args,
             stream: None,
             answered: None,
@@ -1101,23 +1102,14 @@ impl AppState {
         let label = format!("Agent {}: {}", r.caller.client, r.tool);
         let (answer, audit) = match outcome {
             Ok(()) if r.next == r.calls.len() => {
-                self.commit_agent_step(&r.marks, &label);
+                r.log.step = self.commit_agent_step(&r.marks, &label);
+                self.note_focus(&r.caller, &r.tool, &r.arguments, r.log.step);
                 let v = if r.merge {
                     merged_checks(&r.results)
                 } else {
                     json!({"results": r.results, "calls": r.calls.len()})
                 };
-                (
-                    result(
-                        &r.id,
-                        json!({
-                            "content": [{"type": "text", "text": v.to_string()}],
-                            "structuredContent": v,
-                            "isError": false
-                        }),
-                    ),
-                    ("ok", String::new()),
-                )
+                (result(&r.id, success(v)), ("ok", String::new()))
             }
             other => {
                 let text = other.err().unwrap_or_else(|| "cancelled".into());
@@ -1127,36 +1119,20 @@ impl AppState {
                 } else {
                     "failed"
                 };
-                (
-                    result(
-                        &r.id,
-                        json!({
-                            "content": [{"type": "text", "text": text}],
-                            "structuredContent": if kind == "failed" {
-                                json!({
-                                    "error": kind,
-                                    "message": text,
-                                    "done": r.next,
-                                    "operation": r.next + 1,
-                                    "tool": r.calls.get(r.next).map(|c| c.0.as_str())
-                                })
-                            } else {
-                                json!({"error": kind, "message": text, "done": r.next})
-                            },
-                            "isError": true
-                        }),
-                    ),
-                    (kind, text),
-                )
+                let mut extra = json!({"done": r.next});
+                if kind == "failed" {
+                    extra["operation"] = json!(r.next + 1);
+                    extra["tool"] = json!(r.calls.get(r.next).map(|c| c.0.as_str()));
+                }
+                (refusal(&r.id, kind, &text, &extra), (kind, text))
             }
         };
         self.audit(
             &r.caller,
             &r.tool,
             &r.arguments,
-            audit.0,
-            &audit.1,
-            r.started,
+            (audit.0, &audit.1),
+            r.log.clone(),
         );
         let resp = json_response(200, &answer);
         if let Some(mut s) = r.stream.take() {
@@ -1201,8 +1177,8 @@ impl AppState {
     }
 
     /// Makes what an agent's call did since `marks` one step named `label` in each history
-    /// it changed (ADR-0196), and highlights what it changed in the project.
-    fn commit_agent_step(&mut self, marks: &Marks, label: &str) {
+    /// it changed (ADR-0196), and highlights what it changed in the project; the project's step.
+    fn commit_agent_step(&mut self, marks: &Marks, label: &str) -> Option<u64> {
         for (s, m) in self.marked_sessions(marks) {
             s.history.squash_since(m, label);
         }
@@ -1211,24 +1187,21 @@ impl AppState {
             .as_ref()
             .zip(self.project.as_ref())
             .is_some_and(|((path, _), p)| &p.path == path);
-        if same && let Some((_, m)) = &marks.project {
-            self.mark_agent_changes(Some(*m));
+        let (_, mark) = marks.project.as_ref().filter(|_| same)?;
+        let s = self.session()?;
+        if s.history.mark() <= *mark {
+            return None;
         }
+        // Drawn highlighted for a while (MCP-002).
+        let step = s.history.top_seq();
+        self.agent_marks = Some((s.history.last_changed(), std::time::Instant::now()));
+        Some(step)
     }
 
     /// Takes back what an agent's call did since `marks`, leaving nothing to redo.
     fn roll_back_agent(&mut self, marks: &Marks) {
         for (s, m) in self.marked_sessions(marks) {
             let _ = s.roll_back_since(m);
-        }
-    }
-
-    /// Marks the objects of the step agents just committed, drawn highlighted for a while
-    /// (MCP-002).
-    fn mark_agent_changes(&mut self, mark: Option<u64>) {
-        let Some(s) = self.session() else { return };
-        if mark.is_some_and(|m| s.history.mark() > m) {
-            self.agent_marks = Some((s.history.last_changed(), std::time::Instant::now()));
         }
     }
 
@@ -1240,45 +1213,37 @@ impl AppState {
             return None;
         }
         let Pending { held, stream } = m.pending.remove(0);
+        let reply = self.answer_held(&held, allow);
+        let r = response(reply, &held.caller.session);
+        self.settle(r, stream)
+    }
+
+    /// What held call `held` gets once somebody has answered: it runs, or it is refused.
+    pub(crate) fn answer_held(&mut self, held: &Held, allow: bool) -> Reply {
         let id = held.message.get("id").cloned().unwrap_or(J::Null);
         let params = held.message.get("params").cloned().unwrap_or(J::Null);
-        let answer = if allow {
-            match self.call_tool(&held.caller, &id, &held.message, &params, true) {
-                Reply::Answer(a) => a,
-                _ => error(&id, -32603, "The call did not answer"),
-            }
-        } else {
-            let name = params.get("name").and_then(J::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let text = format!("{}: refused by the user", held.question);
-            self.audit(
-                &held.caller,
-                name,
-                &args,
-                "refused",
-                &text,
-                std::time::Instant::now(),
-            );
-            result(
-                &id,
-                json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": {"error": "refused", "message": text},
-                    "isError": true
-                }),
-            )
-        };
-        let r = json_response(200, &answer);
-        if let Some(mut s) = stream {
-            let _ = write_response(&mut s, &r);
+        if allow {
+            return self.call_tool(&held.caller, &id, &held.message, &params, true);
         }
-        Some(r)
+        let name = params.get("name").and_then(J::as_str).unwrap_or("");
+        let args = params.get("arguments").cloned().unwrap_or(json!({}));
+        let text = format!("{}: refused by the user", held.question);
+        let entry = self.audit_entry();
+        self.audit(&held.caller, name, &args, ("refused", &text), entry);
+        Reply::Answer(refusal(&id, "refused", &text, &J::Null))
     }
 
     /// Stops every agent (MCP-010): the sessions end, every held call is refused.
     pub fn stop_mcp_agents(&mut self) {
         while self.mcp.as_ref().is_some_and(|m| !m.pending.is_empty()) {
             self.answer_mcp(false);
+        }
+        // What waits for its turn is dropped, what runs is cancelled.
+        let queued = self.mcp.as_mut().map(|m| std::mem::take(&mut m.queued));
+        for (later, stream) in queued.unwrap_or_default() {
+            let id = later.message.get("id").cloned().unwrap_or(J::Null);
+            let answer = refusal(&id, "cancelled", "All agents were stopped", &J::Null);
+            self.settle(Ok(json_response(200, &answer)), stream);
         }
         self.end_batch(Err("cancelled: all agents were stopped".into()));
         if let Some(m) = self.mcp.as_mut() {
@@ -1297,32 +1262,42 @@ impl AppState {
             .join(AUDIT_FILE)
     }
 
+    /// The start of a call's entry in the audit log: it goes to the project the call began
+    /// in, also when the call opens another.
+    fn audit_entry(&self) -> Logged {
+        Logged {
+            file: self.audit_file(),
+            started: std::time::Instant::now(),
+            step: None,
+        }
+    }
+
     fn audit(
         &mut self,
         caller: &Caller,
         tool: &str,
         args: &J,
-        outcome: &str,
-        message: &str,
-        started: std::time::Instant,
+        (outcome, message): (&str, &str),
+        log: Logged,
     ) {
         let line = json!({
             "at": seized_core::support::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            "session": caller.session,
             "client": caller.client,
             "tool": tool,
             "arguments": args,
             "outcome": outcome,
             "message": message,
-            "ms": started.elapsed().as_millis() as u64
+            "ms": log.started.elapsed().as_millis() as u64,
+            "undo_step": log.step,
         });
-        let file = self.audit_file();
         let written = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&file)
+            .open(&log.file)
             .and_then(|mut f| writeln!(f, "{line}"));
         if let Err(e) = written {
-            self.report_error(format!("Agent audit log {}: {e}", file.display()));
+            self.report_error(format!("Agent audit log {}: {e}", log.file.display()));
         }
     }
 
@@ -1341,24 +1316,14 @@ impl AppState {
         let field = |v: &J| {
             let t = match v {
                 J::String(s) => s.clone(),
+                J::Null => String::new(),
                 other => other.to_string(),
             };
             format!("\"{}\"", t.replace('"', "\"\""))
         };
-        let mut out = String::from("at,client,tool,arguments,outcome,message,ms\n");
+        let mut out = AUDIT_COLUMNS.join(",") + "\n";
         for e in &entries {
-            let row: Vec<String> = [
-                "at",
-                "client",
-                "tool",
-                "arguments",
-                "outcome",
-                "message",
-                "ms",
-            ]
-            .iter()
-            .map(|k| field(&e[*k]))
-            .collect();
+            let row: Vec<String> = AUDIT_COLUMNS.iter().map(|k| field(&e[*k])).collect();
             out.push_str(&row.join(","));
             out.push('\n');
         }
@@ -1403,6 +1368,22 @@ impl AppState {
 
 const TREE_URI: &str = "seized://project/tree";
 const TOOLS_URI: &str = "seized://tools";
+
+/// The tool error `kind` in answer to request `id`, with what else its structured content says.
+fn refusal(id: &J, kind: &str, text: &str, extra: &J) -> J {
+    let mut structured = json!({"error": kind, "message": text});
+    if let (Some(o), J::Object(e)) = (structured.as_object_mut(), extra) {
+        o.extend(e.clone());
+    }
+    result(
+        id,
+        json!({
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": true
+        }),
+    )
+}
 
 /// A tool's successful result: its value as structured content and text, and an image it
 /// rendered as image content (ADR-0198).
@@ -1450,6 +1431,24 @@ fn merged_checks(parts: &[J]) -> J {
     })
 }
 
+/// The HTTP response reply `reply` is in session `session`, or what it waits for.
+fn response(reply: Reply, session: &str) -> Result<Response, Waiting> {
+    let mut r = match reply {
+        Reply::Answer(answer) => json_response(200, &answer),
+        Reply::Nothing => Response {
+            status: 202,
+            content_type: "application/json".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+        Reply::Ask(held) => return Err(Waiting::Ask(held)),
+        Reply::Running => return Err(Waiting::Batch),
+        Reply::Later(later) => return Err(Waiting::Later(later)),
+    };
+    r.headers.push(("Mcp-Session-Id".into(), session.into()));
+    Ok(r)
+}
+
 fn json_response(status: u16, body: &J) -> Response {
     Response {
         status,
@@ -1457,115 +1456,6 @@ fn json_response(status: u16, body: &J) -> Response {
         headers: Vec::new(),
         body: body.to_string().into_bytes(),
     }
-}
-
-/// Answers the stdio transport in-process (a headless instance): one message per line of
-/// `input`, one answer per line on `output`, until the input ends.
-pub fn serve_stdio(
-    state: &mut AppState,
-    input: impl BufRead,
-    mut output: impl Write,
-) -> std::io::Result<()> {
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        // ADR-0197: a headless instance has nobody to ask.
-        let caller = Caller {
-            client: "stdio".into(),
-            session: STDIO_SESSION.into(),
-            profile: state.stdio_profile(),
-            can_ask: false,
-        };
-        let answer = match serde_json::from_str::<J>(&line) {
-            Ok(msg) => match state.mcp_message(&caller, &msg) {
-                Reply::Answer(a) => Some(a),
-                // Without frames a batch runs to its end at once.
-                Reply::Running => {
-                    // ADR-0207: the steps' progress goes out as they run, the answer after.
-                    while state.step_mcp() {
-                        for n in state.take_notifications(STDIO_SESSION) {
-                            writeln!(output, "{n}")?;
-                        }
-                        output.flush()?;
-                    }
-                    state
-                        .mcp_finished
-                        .as_ref()
-                        .and_then(|r| r.answered.as_ref())
-                        .and_then(|r| serde_json::from_slice(&r.body).ok())
-                }
-                _ => None,
-            },
-            Err(e) => Some(error(&J::Null, -32700, &e.to_string())),
-        };
-        if let Some(a) = answer {
-            writeln!(output, "{a}")?;
-        }
-        // MCP-009: what the subscriptions are owed, after the answer.
-        state.publish_mcp_changes();
-        for n in state.take_notifications(STDIO_SESSION) {
-            writeln!(output, "{n}")?;
-        }
-        output.flush()?;
-    }
-    Ok(())
-}
-
-/// What `--mcp` asks for (MCP-013): whether to run headless even when an instance of this
-/// user runs (`--headless`, for pipelines), and the project to open.
-pub fn stdio_args(args: &[String]) -> (bool, Option<&str>) {
-    let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
-    let headless = rest.contains(&"--headless");
-    let project = rest.into_iter().find(|a| *a != "--headless");
-    (headless, project)
-}
-
-/// The running instance's server announced in configuration folder `config`: its port and
-/// the bridge's token.
-pub fn discovered(config: &std::path::Path) -> Option<(u16, String)> {
-    let text = std::fs::read_to_string(config.join(DISCOVERY_FILE)).ok()?;
-    let v: J = serde_json::from_str(&text).ok()?;
-    let port = u16::try_from(v.get("port")?.as_u64()?).ok()?;
-    Some((port, v.get("token")?.as_str()?.to_string()))
-}
-
-/// Posts message `body` to the server on 127.0.0.1:`port`; the status, the session header and
-/// the answer.
-fn post(
-    port: u16,
-    token: &str,
-    session: Option<&str>,
-    body: &str,
-) -> std::io::Result<(u16, Option<String>, String)> {
-    use std::io::Read;
-    let mut s = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    let mut head = format!(
-        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    if let Some(id) = session {
-        head.push_str(&format!("Mcp-Session-Id: {id}\r\n"));
-    }
-    head.push_str("Connection: close\r\n\r\n");
-    s.write_all(head.as_bytes())?;
-    s.write_all(body.as_bytes())?;
-    let mut raw = String::new();
-    s.read_to_string(&mut raw)?;
-    let (head, answer) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
-    let status = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|c| c.parse().ok())
-        .unwrap_or(0);
-    let session = head.lines().find_map(|l| {
-        let (k, v) = l.split_once(':')?;
-        k.trim()
-            .eq_ignore_ascii_case("mcp-session-id")
-            .then(|| v.trim().to_string())
-    });
-    Ok((status, session, answer.to_string()))
 }
 
 pub(crate) fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
@@ -1598,34 +1488,6 @@ pub(crate) fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                 .map_err(ActionError::Failed)
         },
     );
-}
-
-/// The stdio bridge (ADR-0194): each line of `input` posted to the running instance on
-/// `port`, each answer written as a line.
-pub fn bridge(
-    port: u16,
-    token: &str,
-    input: impl BufRead,
-    mut output: impl Write,
-) -> std::io::Result<()> {
-    let mut session: Option<String> = None;
-    for line in input.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let (status, id, answer) = post(port, token, session.as_deref(), &line)?;
-        if id.is_some() {
-            session = id;
-        }
-        // A notification is accepted without an answer; everything else, errors included,
-        // goes back to the client.
-        if status != 202 && !(status == 200 && answer.is_empty()) {
-            writeln!(output, "{answer}")?;
-            output.flush()?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

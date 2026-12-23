@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::actions::tests::test_state;
+use crate::mcp_stdio::{announcements, bridge, discovered, serve_stdio, stdio_args};
 use crate::mcp_tools::{action_tool, offered_to_agents};
 use seized_core::value::Value;
 
@@ -116,11 +117,15 @@ fn a_client_with_a_token_initialises_lists_tools_and_reads_the_project_tree() {
     ));
     assert_eq!(lost.status, 400);
     // Switched off, the server goes and its announcement with it.
-    let (port, _) = discovered(&s.config.root).expect("announced for the stdio bridge");
+    let port = discovered(&announcements(s.remote_dir.as_deref().unwrap()))
+        .map(|i| i.port)
+        .expect("announced for the stdio bridge");
     assert!(s.mcp_status().unwrap().contains(&port.to_string()));
     s.settings.set(ENABLED_SETTING, Value::Bool(false)).unwrap();
     s.poll_mcp();
-    assert!(s.mcp.is_none() && discovered(&s.config.root).is_none());
+    assert!(
+        s.mcp.is_none() && discovered(&announcements(s.remote_dir.as_deref().unwrap())).is_none()
+    );
 }
 
 #[test]
@@ -173,18 +178,15 @@ fn the_stdio_transport_answers_line_by_line() {
     assert!(String::from_utf8(out).unwrap().contains("-32700"));
 }
 
-/// The real listener and the stdio bridge over loopback sockets, which the self-hosted CI
-/// runner refuses: the nightly run has it on hosted runners (ADR-0312), and by hand it is
-/// `cargo test -p seized-schematic -- --ignored loopback`.
+/// The real listener and the stdio bridge over loopback sockets.
 #[test]
-#[ignore = "needs loopback sockets"]
 fn loopback_http_and_the_stdio_bridge() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = test_state(tmp.path());
     plant(&mut s, tmp.path());
     s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
     s.poll_mcp();
-    let (port, token) = discovered(&s.config.root).unwrap();
+    let instance = discovered(&announcements(s.remote_dir.as_deref().unwrap())).unwrap();
     let input = [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "bridge", "version": "1"}}}),
         json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -196,7 +198,7 @@ fn loopback_http_and_the_stdio_bridge() {
     .join("\n");
     let client = std::thread::spawn(move || {
         let mut out = Vec::new();
-        bridge(port, &token, input.as_bytes(), &mut out).unwrap();
+        bridge(&instance, std::io::Cursor::new(input), &mut out).unwrap();
         String::from_utf8(out).unwrap()
     });
     while !client.is_finished() {
@@ -212,20 +214,21 @@ fn loopback_http_and_the_stdio_bridge() {
     assert_eq!(lines[1]["result"]["structuredContent"]["project"], "Plant");
     assert!(s.mcp_status().unwrap().ends_with("· stdio"));
     // MCP-009: a session's event stream carries the notification of a change.
-    let (port, token) = discovered(&s.config.root).unwrap();
+    let instance = discovered(&announcements(s.remote_dir.as_deref().unwrap())).unwrap();
     let page = s.page_index().unwrap().order()[0];
     let (ready_tx, ready) = std::sync::mpsc::channel();
     let client = std::thread::spawn(move || {
         use std::io::{BufRead, BufReader, Write};
         let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "sse", "version": "1"}}});
-        let (_, id, _) = post(port, &token, None, &init.to_string()).unwrap();
+        let (_, id, _) = instance.post(None, &init.to_string()).unwrap();
         let id = id.unwrap();
         let sub = json!({"jsonrpc": "2.0", "id": 2, "method": "resources/subscribe", "params": {"uri": format!("seized://page/{}", page.0)}});
-        post(port, &token, Some(&id), &sub.to_string()).unwrap();
-        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        instance.post(Some(&id), &sub.to_string()).unwrap();
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", instance.port)).unwrap();
         write!(
             stream,
-            "GET /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nMcp-Session-Id: {id}\r\nAccept: text/event-stream\r\n\r\n"
+            "GET /mcp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nMcp-Session-Id: {id}\r\nAccept: text/event-stream\r\n\r\n",
+            instance.token
         )
         .unwrap();
         stream
@@ -396,7 +399,14 @@ fn profiles_refuse_confirmations_hold_and_the_audit_log_records() {
     let csv = tmp.path().join("audit.csv");
     assert_eq!(s.export_audit(&csv), Ok(3));
     let text = std::fs::read_to_string(&csv).unwrap();
-    assert!(text.starts_with("at,client,tool,arguments,outcome,message,ms\n"));
+    assert!(text.starts_with("at,session,client,tool,arguments,outcome,message,ms,undo_step\n"));
+    let deleted = s.audit_entries().pop().unwrap();
+    assert_eq!(deleted["session"], writer.as_str());
+    assert_eq!(
+        deleted["undo_step"],
+        s.session().unwrap().history.top_seq(),
+        "the log leads to the step in the undo list"
+    );
     assert_eq!(text.lines().count(), 4);
 }
 
@@ -468,29 +478,34 @@ fn a_batch_lands_live_as_one_undo_step_named_after_the_agent() {
     );
     let started = s.handle_mcp_http(&request(Some("W"), Some(&writer), batch));
     assert_eq!(started.status, 0, "running");
-    // Another call meanwhile is told to wait.
-    let busy = body(&s.handle_mcp_http(&request(
-        Some("W"),
-        Some(&writer),
+    // Calls of other agents meanwhile wait for its end; reading goes on.
+    let reader = session(&mut s, "R");
+    let waits = s.handle_mcp_http(&request(
+        Some("R"),
+        Some(&reader),
         tool("project.tree", json!({})),
-    )));
-    assert_eq!(busy["error"]["code"], -32000);
+    ));
+    assert_eq!(waits.status, 0, "not answered yet");
+    let ping = json!({"jsonrpc": "2.0", "id": 8, "method": "ping"});
+    assert_eq!(
+        s.handle_mcp_http(&request(Some("R"), Some(&reader), ping))
+            .status,
+        200
+    );
+    assert!(s.run_queued().is_empty(), "not while the batch runs");
     for k in 1..=3 {
         assert!(s.step_mcp());
         assert_eq!(texts_on(&s, page), k, "frame {k} shows the element at once");
     }
     assert!(!s.step_mcp(), "ended");
-    let answer: J = serde_json::from_slice(
-        &s.mcp_finished
-            .as_ref()
-            .unwrap()
-            .answered
-            .as_ref()
-            .unwrap()
-            .body,
-    )
-    .unwrap();
+    let answer = finished(&s);
     assert_eq!(answer["result"]["structuredContent"]["calls"], 3);
+    let turn = s.run_queued();
+    assert_eq!(turn.len(), 1);
+    assert_eq!(
+        body(&turn[0])["result"]["structuredContent"]["project"],
+        "Plant"
+    );
     let labels: Vec<String> = s
         .session()
         .unwrap()
@@ -719,7 +734,14 @@ fn an_added_action_is_a_tool_at_once_and_runs_with_its_context() {
         "/// @action AgentEcho\nfn act(context) { #{ result: \"echo \" + context.text } }\n",
     )
     .unwrap();
+    s.take_notifications(&writer);
+    s.publish_mcp_changes();
+    assert!(s.take_notifications(&writer).is_empty());
     s.load_script(&script, false).unwrap();
+    s.publish_mcp_changes();
+    let told = s.take_notifications(&writer);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["method"], "notifications/tools/list_changed");
     assert!(
         list(&mut s).contains(&"AgentEcho".to_string()),
         "the same session sees it"
@@ -2263,5 +2285,145 @@ fn tokens_are_named_and_unique() {
     assert!(s.new_mcp_token("a").is_err());
     assert!(s.new_mcp_token("two words").is_err());
     s.new_mcp_token("b").unwrap();
-    assert_eq!(tokens(&s.settings.text(TOKENS_SETTING)).len(), 2);
+    assert_eq!(s.settings.text(TOKENS_SETTING).lines().count(), 2);
+}
+
+#[test]
+fn a_deletion_is_told_to_those_who_watch_that_page_only() {
+    // MCP-009: a deleted object no longer says where it was, but the server remembers.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let (page, texts) = two_clients(&mut s, tmp.path(), 2);
+    let other = s
+        .create_page("2", seized_core::PageType::SchematicMultiLine, "", "", "")
+        .unwrap();
+    let watcher = session(&mut s, "R");
+    let uri = |p: seized_core::object::ObjectId| format!("seized://page/{}", p.0);
+    s.subscribe(&watcher, &uri(page)).unwrap();
+    s.subscribe(&watcher, &uri(other)).unwrap();
+    s.take_notifications(&watcher);
+    for t in texts {
+        let del = seized_core::command::Change::Remove(t);
+        s.project
+            .as_mut()
+            .unwrap()
+            .session
+            .commit("user", vec![del])
+            .unwrap();
+        s.publish_mcp_changes();
+        let told = s.take_notifications(&watcher);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0]["params"]["uri"], uri(page));
+    }
+}
+
+/// An input whose lines are sent while the bridge reads them.
+struct Typed(std::sync::mpsc::Receiver<String>, Vec<u8>);
+
+impl std::io::Read for Typed {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.1.is_empty() {
+            match self.0.recv() {
+                Ok(l) => self.1 = format!("{l}\n").into_bytes(),
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = buf.len().min(self.1.len());
+        buf[..n].copy_from_slice(&self.1[..n]);
+        self.1.drain(..n);
+        Ok(n)
+    }
+}
+
+/// An output whose lines a test reads as they come.
+struct Heard(std::sync::mpsc::Sender<J>, Vec<u8>);
+
+impl Write for Heard {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.1.extend_from_slice(buf);
+        while let Some(end) = self.1.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.1.drain(..=end).collect();
+            let _ = self.0.send(serde_json::from_slice(&line).unwrap());
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_bridge_passes_on_notifications_and_cancellations() {
+    // MCP-009 and MCP-012 through `--mcp` attached to the running instance (ADR-0298).
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    plant(&mut s, tmp.path());
+    let page = s.page_index().unwrap().order()[0];
+    s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
+    s.poll_mcp();
+    let instance = discovered(&announcements(s.remote_dir.as_deref().unwrap())).unwrap();
+    let (type_, typed) = std::sync::mpsc::channel();
+    let (hear, heard) = std::sync::mpsc::channel();
+    let client = std::thread::spawn(move || {
+        let input = std::io::BufReader::new(Typed(typed, Vec::new()));
+        bridge(&instance, input, Heard(hear, Vec::new())).unwrap();
+    });
+    // Runs frames until the client hears something.
+    let next = |s: &mut AppState| {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            s.poll_mcp();
+            if let Ok(m) = heard.try_recv() {
+                return m;
+            }
+            assert!(std::time::Instant::now() < until, "nothing came");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    let say = |m: J| type_.send(m.to_string()).unwrap();
+    say(
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "bridge", "version": "1"}}}),
+    );
+    assert_eq!(next(&mut s)["id"], 1);
+    let uri = format!("seized://page/{}", page.0);
+    say(
+        json!({"jsonrpc": "2.0", "id": 2, "method": "resources/subscribe", "params": {"uri": uri}}),
+    );
+    assert_eq!(next(&mut s)["id"], 2);
+    let (_, c) = seized_core::text::new_text(page, seized_geom::pt(5.0, 5.0), []);
+    s.project
+        .as_mut()
+        .unwrap()
+        .session
+        .commit("user", vec![c])
+        .unwrap();
+    let told = next(&mut s);
+    assert_eq!(told["method"], "notifications/resources/updated");
+    assert_eq!(told["params"]["uri"], uri);
+    // A cancellation overtakes the request it is about: the progress of its first steps says
+    // that it runs, and it never reaches its end.
+    say(
+        json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "batch",
+        "arguments": {"calls": vec![json!({"name": "project.tree"}); 5000]}, "_meta": {"progressToken": "p"}}}),
+    );
+    assert_eq!(next(&mut s)["method"], "notifications/progress");
+    say(json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}}));
+    let answer = loop {
+        let m = next(&mut s);
+        if m["id"] == 3 {
+            break m;
+        }
+    };
+    assert_eq!(answer["result"]["structuredContent"]["error"], "cancelled");
+    drop(type_);
+    while !client.is_finished() {
+        s.poll_mcp();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    client.join().unwrap();
+    s.poll_mcp();
+    assert!(
+        s.mcp.as_ref().unwrap().sessions.is_empty(),
+        "the bridge ends its session"
+    );
 }

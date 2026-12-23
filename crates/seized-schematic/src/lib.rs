@@ -227,6 +227,9 @@ mod mcp_live;
 mod mcp_prompts;
 mod mcp_read;
 mod mcp_review;
+mod mcp_sessions;
+mod mcp_stdio;
+mod mcp_tokens;
 mod mcp_tools;
 mod mcp_view;
 mod mechanics3d_ui;
@@ -438,15 +441,14 @@ pub fn run() {
     // [project]` is always the headless instance, for pipelines.
     if args.first().map(String::as_str) == Some("--mcp") {
         let startup = cmd.startup.clone();
-        let config = state::config_dirs(&startup).root;
-        let stdin = std::io::stdin().lock();
+        let stdin = std::io::BufReader::new(std::io::stdin());
         let stdout = std::io::stdout().lock();
-        let (headless, project) = mcp::stdio_args(&args);
-        let result = match mcp::discovered(&config)
+        let (headless, project) = mcp_stdio::stdio_args(&args);
+        let running = seized_remote::registry::dir()
             .filter(|_| !headless)
-            .filter(|(port, _)| std::net::TcpStream::connect(("127.0.0.1", *port)).is_ok())
-        {
-            Some((port, token)) => mcp::bridge(port, &token, stdin, stdout),
+            .and_then(|d| mcp_stdio::discovered(&mcp_stdio::announcements(&d)));
+        let result = match running {
+            Some(instance) => mcp_stdio::bridge(&instance, stdin, stdout),
             None => {
                 let mut s = state::AppState::new(cmdline::environment(&cmd), &startup);
                 if let Some(project) = project
@@ -458,7 +460,7 @@ pub fn run() {
                     eprintln!("{APP_NAME}: {project}: {e}");
                     exit(2);
                 }
-                mcp::serve_stdio(&mut s, stdin, stdout)
+                mcp_stdio::serve_stdio(&mut s, stdin, stdout)
             }
         };
         if let Err(e) = result {

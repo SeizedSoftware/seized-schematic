@@ -9,7 +9,8 @@
 use serde_json::{Value as J, json};
 
 use crate::actions::tests::{Checked, test_state};
-use crate::mcp::{ENABLED_SETTING, PROTOCOL, STDIO_SESSION, TOKENS_SETTING, serve_stdio};
+use crate::mcp::{ENABLED_SETTING, PROTOCOL, STDIO_SESSION, TOKENS_SETTING};
+use crate::mcp_stdio::serve_stdio;
 use crate::state::AppState;
 use crate::web_config::Request;
 
@@ -487,8 +488,8 @@ fn suite(t: &mut dyn Transport) {
         assert_eq!(a["result"]["isError"], false, "{who}: {a}");
     }
 
-    // Elicitation: the user at the window is asked (the call is held); headless, nobody can
-    // be, and the call is refused. The server never sends elicitation requests (ADR-0197).
+    // Elicitation: the user at the window is asked (the call is held); without a window the
+    // client asks its own user (ADR-0298).
     s.settings
         .set(
             crate::mcp::CONFIRM_DELETE_SETTING,
@@ -512,16 +513,31 @@ fn suite(t: &mut dyn Transport) {
         );
         let a: J = serde_json::from_slice(&s.answer_mcp(true).unwrap().body).unwrap();
         assert_eq!(a["result"]["isError"], false);
+        assert!(
+            out.iter().all(|m| m["method"] != "elicitation/create"),
+            "{who}: the window asks"
+        );
     } else {
+        let asked = notifications(&out, "elicitation/create");
+        assert_eq!(asked[0]["id"], "ask-18", "{who}: {out:?}");
+        assert_eq!(
+            asked[0]["params"]["requestedSchema"]["required"],
+            json!(["allow"])
+        );
+        // Without an answer it is refused.
         assert_eq!(
             answer(&out, 18)["result"]["structuredContent"]["error"],
             "refused"
         );
+        let accept = json!({"jsonrpc": "2.0", "id": "ask-19",
+            "result": {"action": "accept", "content": {"allow": true}}});
+        let again = call(19, "objects.delete", json!({"ids": [doomed["id"]]}));
+        let ping = req(20, "ping", json!({}));
+        let out = t.send_text(s, &format!("{again}\n{ping}\n{accept}"));
+        assert_eq!(answer(&out, 19)["result"]["isError"], false, "{who}");
+        // What the client sent before it answered is not lost.
+        assert_eq!(answer(&out, 20)["result"], json!({}), "{who}");
     }
-    assert!(
-        out.iter().all(|m| m["method"] != "elicitation/create"),
-        "{who}: no elicitation"
-    );
 }
 
 #[test]
