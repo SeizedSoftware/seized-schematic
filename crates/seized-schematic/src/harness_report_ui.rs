@@ -476,6 +476,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .open(&mut open)
         .default_width(900.0)
         .show(ctx, |ui| {
+            // HLIB-073: the plug-ins that target reports.
+            if let Some(item) = crate::plugins::items_menu(ui, &i, &state.plugin_menu("report")) {
+                ask = Some(Box::new(move |s: &mut AppState| {
+                    s.run_extension(&item.action);
+                    Ok(())
+                }));
+            }
             egui::ScrollArea::both().max_height(420.0).show(ui, |ui| {
                 egui::Grid::new("harness_report_table")
                     .striped(true)

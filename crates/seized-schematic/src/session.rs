@@ -327,8 +327,10 @@ pub fn report(checks: &[Check]) -> String {
 /// log), without the main window.
 pub fn open_with_system(path: &Path) -> Result<(), String> {
     let mut cmd = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
+        // Not through `cmd /C start`: it would run what follows an `&` in a web address or a
+        // file name.
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
         c
     } else if cfg!(target_os = "macos") {
         std::process::Command::new("open")

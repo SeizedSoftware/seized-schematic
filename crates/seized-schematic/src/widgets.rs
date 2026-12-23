@@ -304,6 +304,14 @@ pub fn text_menu_with(
     multi_line_window(resp, text, i);
 }
 
+/// A one-line text field `width` wide, in a table cell too: a table gives a new cell the
+/// least width there is, and a field that only wishes for more stays that narrow.
+pub fn text_field(text: &mut dyn egui::TextBuffer, width: f32) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .desired_width(width)
+        .min_size(egui::vec2(width, 0.0))
+}
+
 /// A text field of several lines; every one in the application is made here. Enter
 /// confirms the dialog a field is in (`ok_cancel`), so the line break is Ctrl+Enter in all
 /// of them (GED-041): with the toolkit's default, Enter both broke the line and closed

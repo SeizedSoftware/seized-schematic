@@ -81,7 +81,36 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 2. **Neues Teil…** legt ein Teil einer Art an, zum Beispiel einen Stecker mit seinen Kontakten. **Externe Daten importieren…** liest Teile aus Tabellen und Austauschdateien.
 3. Das 2D-Fenster eines Teils enthält seine Zeichnung für Nagelbretter. Das 3D-Fenster enthält sein Modell, seine Kontakte und die Punkte, an denen Drähte austreten.
 
+Das Fenster zeigt links die Kategorien, in der Mitte die Teile der gewählten Kategorie und rechts ihre Daten. Klicken Sie mit der rechten Maustaste auf eine Kategorie, um sie umzubenennen, zu exportieren oder zu löschen. Die Tasten + und - klappen die gewählte Kategorie auf und zu, * und / alle. Ein Doppelklick auf ein Teil öffnet es in einem eigenen Register.
+
+Ein neues Teil ist ein Entwurf, bis Sie es speichern. **Speichern** zeigt, welche Teile Fehler haben; ein Teil mit einem Fehler wird nicht gespeichert. Beim Schließen des Registers eines Entwurfs werden Sie dasselbe gefragt.
+
+**Bibliothek exportieren…** und **Bibliothek importieren…** bringen Teile in eine andere Bibliothek. Ist ein Teil dort schon vorhanden, wählen Sie, ob es überschrieben, zusätzlich angelegt oder übersprungen wird. **Stapelaktionen…** ändern alle Teile auf einmal, **Statistik** zählt sie, und die **AWG-Tabelle** nennt die Drahtgrößen in Millimetern.
+
 Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorher entsteht eine Sicherung.
+
+<a id="harness-library-search"></a>
+### Teile in der Bibliothek finden
+
+Wählen Sie über der Liste eine gespeicherte Abfrage, sie startet sofort. Die **Schnellsuche** sucht in Teilenummern, Bezeichnungen, Beschreibungen, Familien und freien Eigenschaften. **Stoppen** zeigt wieder alles.
+
+Unter **Abfrage** stellen Sie eine eigene zusammen: Klicken Sie auf **Bedingung hinzufügen** und wählen Sie Eigenschaft, Vergleich und Wert. **Aktualisieren/speichern** behält die Abfrage unter ihrem Namen. Auch das Suchfeld oben im Programm findet Bibliotheksteile und platzierte Objekte.
+
+<a id="harness-part-links"></a>
+### Zubehör und andere verknüpfte Teile wählen
+
+Öffnen Sie das Teil und gehen Sie zu **Zusatzinformationen**. **Hinzufügen…** unter **Zubehör** oder **Alternative Teile** öffnet den Komponentennavigator. Er zeigt nur passende Teile; mit Strg wählen Sie mehrere. Ein Zubehör hat eine Anzahl oder eine Länge und kann grafisch platziert werden. Die Taste Entf entfernt die gewählte Zeile.
+
+Derselbe Navigator wählt die Crimpapplikatoren einer Aderendhülse und die Stecker eines Kabels.
+
+<a id="harness-functions"></a>
+### Stifte Funktionsdefinitionen zuordnen
+
+Ein Teil mit Stiften hat das Register **Funktionsdefinitionen**. Seine Zahl sagt, wie viele Stifte noch eine brauchen; bis dahin wird das Teil nicht gespeichert.
+
+1. **Standard-Funktionsdefinitionen zuordnen** legt passende Definitionen für alle Stifte an.
+2. Ziehen Sie einen Stift auf eine andere Definition oder zu **Nicht zugeordnete Stifte**, um ihn herauszunehmen.
+3. **Stifte aus der Funktionsdefinition erzeugen** legt die Stifte an, die einer Definition noch fehlen.
 
 ## Referenz
 

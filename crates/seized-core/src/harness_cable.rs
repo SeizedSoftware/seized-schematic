@@ -186,17 +186,7 @@ pub fn add_node(
         Some(doc.get(parent).and_then(node_kind).ok_or("No such node")?)
     };
     if !may_nest(under, kind) {
-        return Err(match under {
-            None => format!(
-                "A {} cannot be at the cable's root",
-                kind.label().to_lowercase()
-            ),
-            Some(p) => format!(
-                "A {} cannot be inside a {}",
-                kind.label().to_lowercase(),
-                p.label().to_lowercase()
-            ),
-        });
+        return Err(refusal(under, kind));
     }
     let mut o = Object::new(NODE_CLASS);
     o.parent = Some(parent);
@@ -214,6 +204,68 @@ pub fn add_node(
             .insert_raw(NODE_INSULATION_KEY, 0, Value::Bool(true));
     }
     Ok((o.id, Change::Insert(o)))
+}
+
+/// The changes moving node `id` by `delta` places among its siblings (HPRT-021); none at
+/// the end of the list.
+pub fn move_node(doc: &Document, id: ObjectId, delta: isize) -> Vec<Change> {
+    let Some(parent) = doc.get(id).and_then(|o| o.parent) else {
+        return Vec::new();
+    };
+    let mut order: Vec<ObjectId> = children(doc, parent).iter().map(|o| o.id).collect();
+    let Some(at) = order.iter().position(|x| *x == id) else {
+        return Vec::new();
+    };
+    let to = at.saturating_add_signed(delta).min(order.len() - 1);
+    if to == at {
+        return Vec::new();
+    }
+    let node = order.remove(at);
+    order.insert(to, node);
+    // Every place is written: nodes removed before left gaps and doubles in the numbers.
+    order
+        .into_iter()
+        .enumerate()
+        .map(|(k, x)| Change::set(x, NODE_ORDER_KEY, Value::Int(k as i64)))
+        .collect()
+}
+
+/// The changes putting node `id` with its content at the end of `parent`, a node or the
+/// cable itself (HPRT-021): refused against the nesting rules, or into its own content.
+pub fn nest_node(doc: &Document, id: ObjectId, parent: ObjectId) -> Result<Vec<Change>, String> {
+    let o = doc.get(id).ok_or("No such node")?;
+    let kind = node_kind(o).ok_or("No such node")?;
+    let to = doc.get(parent).ok_or("No such node")?;
+    let mut up = Some(parent);
+    while let Some(x) = up {
+        if x == id {
+            return Err("A node cannot go into its own content".into());
+        }
+        up = doc.get(x).and_then(|o| o.parent);
+    }
+    if !may_nest(node_kind(to), kind) {
+        return Err(refusal(node_kind(to), kind));
+    }
+    let last = children(doc, parent)
+        .iter()
+        .filter_map(|o| o.get(NODE_ORDER_KEY).and_then(Value::as_int))
+        .max();
+    Ok(vec![
+        Change::SetParent {
+            id,
+            parent: Some(parent),
+        },
+        Change::set(id, NODE_ORDER_KEY, Value::Int(last.map_or(0, |n| n + 1))),
+    ])
+}
+
+/// Why a `kind` node may not sit under `parent`.
+fn refusal(parent: Option<Node>, kind: Node) -> String {
+    let name = kind.label().to_lowercase();
+    match parent {
+        None => format!("A {name} cannot be at the cable's root"),
+        Some(p) => format!("A {name} cannot be inside a {}", p.label().to_lowercase()),
+    }
 }
 
 fn dec(o: &Object, k: &str) -> Option<f64> {
@@ -360,6 +412,16 @@ pub fn add_applicator(doc: &Document, t: &Object, number: &str) -> Result<Change
     ))
 }
 
+/// The change taking applicator `number` off terminal `t`'s list (HPRT-034).
+pub fn remove_applicator(t: &Object, number: &str) -> Change {
+    let left: Vec<&str> = t
+        .text(APPLICATORS_KEY)
+        .lines()
+        .filter(|l| l.trim() != number.trim())
+        .collect();
+    Change::set(t.id, APPLICATORS_KEY, Value::Text(left.join("\n")))
+}
+
 /// The change moving applicator `number` of terminal `t` up (`-1`) or down (`1`) in priority.
 pub fn move_applicator(t: &Object, number: &str, delta: isize) -> Option<Change> {
     let mut lines: Vec<String> = t.text(APPLICATORS_KEY).lines().map(String::from).collect();
@@ -433,6 +495,18 @@ mod tests {
         assert!(add_node(&s.doc, cable, tw, Node::Insulator, "x").is_err());
         let wire = wires(&s.doc, cable)[0].id;
         assert!(add_node(&s.doc, cable, wire, Node::Wire, "x").is_err());
+        // The nodes are put in order and into each other, by the same nesting rules.
+        let c = move_node(&s.doc, wire, 1);
+        s.commit_system("order", c).unwrap();
+        assert_eq!(wires(&s.doc, cable)[1].id, wire);
+        assert!(move_node(&s.doc, wire, 1).is_empty());
+        assert!(nest_node(&s.doc, wire, cable).is_err());
+        assert!(nest_node(&s.doc, ins, sh).is_err(), "into its own content");
+        let c = nest_node(&s.doc, wire, ins).unwrap();
+        s.commit_system("out of the pair", c).unwrap();
+        assert_eq!(children(&s.doc, ins).len(), 2);
+        let c = nest_node(&s.doc, wire, tw).unwrap();
+        s.commit_system("back", c).unwrap();
         s.commit_system("wall", vec![Change::set(ins, NODE_THICKNESS_KEY, len(0.5))])
             .unwrap();
         // Two 2 mm wires make a 4 mm pair; the shield adds nothing, the jacket two walls.
