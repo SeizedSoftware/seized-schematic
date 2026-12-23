@@ -13,8 +13,10 @@ use seized_core::harness_library::{self as hl, ItemType};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 
+use crate::harness_chooser_ui::{Chooser, Purpose};
 use crate::harness_library_ui::{Ask, LibraryWindow};
 use crate::state::AppState;
+use crate::widgets::text_field;
 
 impl AppState {
     /// Adds a node of `kind` under `parent` of cable `cable` (HPRT-021).
@@ -30,23 +32,27 @@ impl AppState {
         Ok(id)
     }
 
-    /// Auto compute (HPRT-021).
-    /// The object cable `cable` carries at end `side` (HPRT-022): a part number (`number`
-    /// or `number/variant`), or none when empty.
+    /// Moves a node among its siblings (HPRT-021).
+    pub fn move_cable_node(&mut self, id: ObjectId, delta: isize) -> Result<(), String> {
+        let c = hc::move_node(self.library_doc()?, id, delta);
+        self.library_commit("Cable content", c)
+    }
+
+    /// Puts a node into another one, or at the cable's root (HPRT-021).
+    pub fn nest_cable_node(&mut self, id: ObjectId, parent: ObjectId) -> Result<(), String> {
+        let c = hc::nest_node(self.library_doc()?, id, parent)?;
+        self.library_commit("Cable content", c)
+    }
+
+    /// The object cable `cable` carries at end `side` (HPRT-022): a part's number and
+    /// variant, or none.
     pub fn set_cable_end(
         &mut self,
         cable: ObjectId,
         side: seized_core::harness_paths::EndSide,
-        text: &str,
+        object: Option<(&str, &str)>,
     ) -> Result<(), String> {
-        let t = text.trim();
-        let object = (!t.is_empty()).then(|| t.split_once('/').unwrap_or((t, "")));
-        let cs = seized_core::harness_cable_map::set_end(
-            self.library_doc()?,
-            cable,
-            side,
-            object.map(|(n, v)| (n.trim(), v.trim())),
-        )?;
+        let cs = seized_core::harness_cable_map::set_end(self.library_doc()?, cable, side, object)?;
         self.library_commit("Carried object", cs)
     }
 
@@ -68,6 +74,7 @@ impl AppState {
         self.library_commit("Wire to pin", cs)
     }
 
+    /// Auto compute (HPRT-021).
     pub fn auto_cable_diameter(&mut self, cable: ObjectId) -> Result<(), String> {
         let c = hc::set_auto_diameter(self.library_doc()?, cable)?;
         self.library_commit("Outside diameter", vec![c])
@@ -101,6 +108,18 @@ impl AppState {
         let doc = self.library_doc()?;
         let t = doc.get(terminal).ok_or("No such wire terminal")?;
         let c = hc::add_applicator(doc, t, number)?;
+        self.library_commit("Crimp applicator", vec![c])
+    }
+
+    /// Takes applicator `number` off the terminal's list (HPRT-034).
+    pub fn remove_terminal_applicator(
+        &mut self,
+        terminal: ObjectId,
+        number: &str,
+    ) -> Result<(), String> {
+        let doc = self.library_doc()?;
+        let t = doc.get(terminal).ok_or("No such wire terminal")?;
+        let c = hc::remove_applicator(t, number);
         self.library_commit("Crimp applicator", vec![c])
     }
 
@@ -138,10 +157,8 @@ fn field(
         .ctx()
         .data_mut(|d| d.get_temp::<String>(mem_id))
         .unwrap_or_else(|| shown.clone());
-    let r = ui.add_enabled(
-        enabled,
-        egui::TextEdit::singleline(&mut t).desired_width(90.0),
-    );
+    let r = ui.add_enabled(enabled, text_field(&mut t, 90.0));
+    let r = crate::harness_library_ui::unit_tip(state, r, key).accessible_name(i.tr(label));
     if r.changed() {
         ui.ctx().data_mut(|d| d.insert_temp(mem_id, t.clone()));
     }
@@ -168,7 +185,11 @@ fn check(
     let Some(o) = doc.get(id) else { return };
     let mut v = o.get(key).and_then(Value::as_bool).unwrap_or(default);
     ui.label(i.tr(label));
-    if ui.checkbox(&mut v, "").changed() {
+    if ui
+        .checkbox(&mut v, "")
+        .accessible_name(i.tr(label))
+        .changed()
+    {
         let t = v.to_string();
         *ask = Some(Box::new(move |s: &mut AppState| {
             s.set_library_text(id, key, &t)
@@ -190,7 +211,7 @@ fn node_ui(
     let Some(o) = doc.get(id) else { return };
     let Some(kind) = hc::node_kind(o) else { return };
     let title = format!("{} {}", i.tr(kind.label()), o.text(hc::NODE_NAME_KEY));
-    egui::CollapsingHeader::new(title)
+    let header = egui::CollapsingHeader::new(title)
         .id_salt(("cable_node", id))
         .default_open(true)
         .show(ui, |ui| {
@@ -244,11 +265,33 @@ fn node_ui(
             for c in hc::children(doc, id) {
                 node_ui(state, ui, i, cable, c.id, ask);
             }
-            if ui.small_button(i.tr("Remove")).clicked() {
-                *ask = Some(Box::new(move |s: &mut AppState| s.remove_harness_child(id)));
-            }
+            ui.horizontal(|ui| {
+                for (label, d) in [("Up", -1), ("Down", 1)] {
+                    if ui.small_button(i.tr(label)).clicked() {
+                        *ask = Some(Box::new(move |s: &mut AppState| s.move_cable_node(id, d)));
+                    }
+                }
+                if ui.small_button(i.tr("Remove")).clicked() {
+                    *ask = Some(Box::new(move |s: &mut AppState| s.remove_harness_child(id)));
+                }
+            });
         });
+    // A node dragged onto another's title goes into it.
+    let title = header
+        .header_response
+        .interact(egui::Sense::click_and_drag());
+    title.dnd_set_drag_payload(DraggedNode(id));
+    if let Some(n) = title.dnd_release_payload::<DraggedNode>()
+        && n.0 != id
+    {
+        let n = n.0;
+        *ask = Some(Box::new(move |s: &mut AppState| s.nest_cable_node(n, id)));
+    }
 }
+
+/// A cable node being dragged.
+#[derive(Debug, Clone, Copy)]
+struct DraggedNode(ObjectId);
 
 /// Add buttons for the kinds that may nest under `parent_kind` (HPRT-021).
 fn add_buttons(
@@ -278,6 +321,7 @@ fn mapping_ui(
     state: &AppState,
     ui: &mut egui::Ui,
     i: &crate::i18n::I18n,
+    w: &mut LibraryWindow,
     part: ObjectId,
     ask: &mut Option<Ask>,
 ) {
@@ -299,21 +343,19 @@ fn mapping_ui(
                 format!("{n}/{v}")
             }
         });
-        let mem = egui::Id::unique(("cable_end", part, side.index()));
-        let mut t = ui
-            .ctx()
-            .data_mut(|d| d.get_temp::<String>(mem))
-            .unwrap_or_else(|| shown.clone());
         ui.horizontal(|ui| {
             ui.label(i.tr(if side == EndSide::A { "End A" } else { "End B" }));
-            if ui.text_edit_singleline(&mut t).changed() {
-                ui.ctx().data_mut(|d| d.insert_temp(mem, t.clone()));
+            ui.label(if shown.is_empty() {
+                i.tr("none")
+            } else {
+                shown.as_str()
+            });
+            if ui.button(i.tr("Choose…")).clicked() {
+                w.chooser = Some(Chooser::new(Purpose::CableEnd(part, side)));
             }
-            if ui.button(i.tr("Set")).clicked() {
-                ui.ctx().data_mut(|d| d.remove::<String>(mem));
-                let t = t.clone();
+            if obj.is_some() && ui.button(i.tr("Remove")).clicked() {
                 *ask = Some(Box::new(move |s: &mut AppState| {
-                    s.set_cable_end(part, side, &t)
+                    s.set_cable_end(part, side, None)
                 }));
             }
         });
@@ -351,9 +393,9 @@ fn mapping_ui(
                 }
             }
             ui.end_row();
-            for w in hc::wires(doc, part) {
-                let node = w.id;
-                ui.label(w.text(hc::NODE_NAME_KEY));
+            for wire in hc::wires(doc, part) {
+                let node = wire.id;
+                ui.label(wire.text(hc::NODE_NAME_KEY));
                 for (side, obj) in &ends {
                     if obj.is_none() {
                         continue;
@@ -380,7 +422,9 @@ fn mapping_ui(
                                     }));
                                 }
                             }
-                        });
+                        })
+                        .response
+                        .accessible_name(i.tr("Pin designation"));
                 }
                 ui.end_row();
             }
@@ -466,7 +510,7 @@ pub fn sections(
                             );
                         });
                     }
-                    mapping_ui(state, ui, i, part, ask);
+                    mapping_ui(state, ui, i, w, part, ask);
                 });
         }
         Some(ItemType::WireTerminal) => {
@@ -475,95 +519,29 @@ pub fn sections(
                 .show(ui, |ui| {
                     let od = hc::diameter_applies(o);
                     egui::Grid::new(("terminal_props", part)).show(ui, |ui| {
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::SECTION_MIN_KEY, "Cross-section from"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::SECTION_MAX_KEY, "Cross-section to"),
-                            true,
-                            ask,
-                        );
-                        check(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::INSULATION_CRIMP_KEY, "Insulation crimp required"),
-                            true,
-                            ask,
-                        );
-                        // HPRT-034: without insulation crimp the outside diameter does not count.
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, "part.outside_diameter_min", "Outside diameter from"),
-                            od,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, "part.outside_diameter_max", "Outside diameter to"),
-                            od,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, "part.harness_extra_length", "Fixed extra length"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, "part.harness_stripping_length", "Stripping length"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::BASE_MATERIAL_KEY, "Base material"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, "part.harness_coating", "Coating"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::PULL_OFF_KEY, "Pull-off force"),
-                            true,
-                            ask,
-                        );
-                        check(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::PROTECTION_KEY, "With protection"),
-                            false,
-                            ask,
-                        );
+                        for (key, label) in [
+                            (hc::SECTION_MIN_KEY, "Cross-section from"),
+                            (hc::SECTION_MAX_KEY, "Cross-section to"),
+                        ] {
+                            field(state, ui, i, (part, key, label), true, ask);
+                        }
+                        let crimp = (part, hc::INSULATION_CRIMP_KEY, "Insulation crimp required");
+                        check(state, ui, i, crimp, true, ask);
+                        // HPRT-034: without insulation crimp the outside diameter does not
+                        // count.
+                        for (key, label, on) in [
+                            ("part.outside_diameter_min", "Outside diameter from", od),
+                            ("part.outside_diameter_max", "Outside diameter to", od),
+                            ("part.harness_extra_length", "Fixed extra length", true),
+                            ("part.harness_stripping_length", "Stripping length", true),
+                            (hc::BASE_MATERIAL_KEY, "Base material", true),
+                            ("part.harness_coating", "Coating", true),
+                            (hc::PULL_OFF_KEY, "Pull-off force", true),
+                        ] {
+                            field(state, ui, i, (part, key, label), on, ask);
+                        }
+                        let protection = (part, hc::PROTECTION_KEY, "With protection");
+                        check(state, ui, i, protection, false, ask);
                     });
                     for p in hc::terminal_problems(o) {
                         ui.colored_label(ui.visuals().warn_fg_color, i.tr(&p));
@@ -572,7 +550,29 @@ pub fn sections(
                     for a in hc::applicators(doc, o) {
                         let n = seized_core::parts::Part(a).number().to_string();
                         ui.horizontal(|ui| {
-                            ui.label(&n);
+                            let row = ui.selectable_label(
+                                w.extras.applicator.as_deref() == Some(n.as_str()),
+                                &n,
+                            );
+                            if row.clicked() || row.secondary_clicked() {
+                                w.extras.applicator = Some(n.clone());
+                            }
+                            // HPRT-034: removed by the Delete key or the context menu.
+                            let mut remove = w.extras.applicator.as_deref() == Some(n.as_str())
+                                && !ui.ctx().egui_wants_keyboard_input()
+                                && ui.input(|k| k.key_pressed(egui::Key::Delete));
+                            row.context_menu(|ui| {
+                                if ui.button(i.tr("Delete")).clicked() {
+                                    remove = true;
+                                    ui.close();
+                                }
+                            });
+                            if remove {
+                                let n = n.clone();
+                                *ask = Some(Box::new(move |s: &mut AppState| {
+                                    s.remove_terminal_applicator(part, &n)
+                                }));
+                            }
                             for (label, d) in [("Up", -1), ("Down", 1)] {
                                 if ui.small_button(i.tr(label)).clicked() {
                                     let n = n.clone();
@@ -583,19 +583,9 @@ pub fn sections(
                             }
                         });
                     }
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut w.extras.link_number)
-                                .hint_text(i.tr("Part number"))
-                                .desired_width(110.0),
-                        );
-                        if ui.button(i.tr("Add")).clicked() {
-                            let n = w.extras.link_number.clone();
-                            *ask = Some(Box::new(move |s: &mut AppState| {
-                                s.add_terminal_applicator(part, &n)
-                            }));
-                        }
-                    });
+                    if ui.button(i.tr("Add…")).clicked() {
+                        w.chooser = Some(Chooser::new(Purpose::Applicator(part)));
+                    }
                 });
         }
         Some(ItemType::CrimpApplicator) => {
@@ -603,30 +593,13 @@ pub fn sections(
                 .default_open(true)
                 .show(ui, |ui| {
                     egui::Grid::new(("applicator_props", part)).show(ui, |ui| {
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::APPLICATOR_ID_KEY, "Applicator ID"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::TOOL_OPTIONS_KEY, "Tool options"),
-                            true,
-                            ask,
-                        );
-                        field(
-                            state,
-                            ui,
-                            i,
-                            (part, hc::CRIMP_FORCE_KEY, "Crimp force"),
-                            true,
-                            ask,
-                        );
+                        for (key, label) in [
+                            (hc::APPLICATOR_ID_KEY, "Applicator ID"),
+                            (hc::TOOL_OPTIONS_KEY, "Tool options"),
+                            (hc::CRIMP_FORCE_KEY, "Crimp force"),
+                        ] {
+                            field(state, ui, i, (part, key, label), true, ask);
+                        }
                     });
                 });
         }
@@ -725,9 +698,12 @@ mod tests {
             wires.push(s.add_cable_node(cable, ins, Node::Wire, n).unwrap());
         }
         // HPRT-022: C-1 at both ends, a on pin 1 and b on pin 2.
-        assert!(s.set_cable_end(cable, EndSide::A, "NOPE").is_err());
+        assert!(
+            s.set_cable_end(cable, EndSide::A, Some(("NOPE", "")))
+                .is_err()
+        );
         for side in [EndSide::A, EndSide::B] {
-            s.set_cable_end(cable, side, "C-1").unwrap();
+            s.set_cable_end(cable, side, Some(("C-1", ""))).unwrap();
             for (w, pin) in wires.iter().zip(["1", "2"]) {
                 s.set_cable_pin(cable, *w, side, Some(pin.into())).unwrap();
             }

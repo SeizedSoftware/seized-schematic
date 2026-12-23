@@ -126,6 +126,30 @@ pub fn stored_hidden(o: &Object) -> Vec<ObjectId> {
     parse_ids(o.text(HIDDEN_ITEMS_KEY))
 }
 
+/// The items view `o` of a layout space shows: without what it hides and what is mounted on
+/// that. A view that leaves the visibility alone shows what is shown now.
+pub fn shown_items<'a>(doc: &'a Document, o: &Object) -> Vec<&'a Object> {
+    let Some(space) = o.parent else {
+        return Vec::new();
+    };
+    let off = if uses_visibility(o) {
+        stored_hidden(o)
+    } else {
+        hidden_items(doc, space)
+    };
+    let mut hidden: std::collections::HashSet<ObjectId> = off.into_iter().collect();
+    // An item comes after the one it is mounted on.
+    let mut out = Vec::new();
+    for item in p3::items_in(doc, space) {
+        if hidden.contains(&item.id) || item.parent.is_some_and(|p| hidden.contains(&p)) {
+            hidden.insert(item.id);
+        } else if crate::mechanics3d::visible(item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 /// A camera as stored: target x, y, z, azimuth, elevation, roll and scale.
 pub fn camera_text(cam: &Camera) -> String {
     let t = cam.target;
@@ -350,6 +374,11 @@ mod tests {
             .unwrap();
         s.commit("show", crate::devices3d::show_selection(&s.doc, items[0]))
             .unwrap();
+        let shown = |s: &Session| -> Vec<ObjectId> {
+            let v = s.doc.get(v).unwrap();
+            shown_items(&s.doc, v).iter().map(|o| o.id).collect()
+        };
+        assert_eq!(shown(&s), items[1..], "its picture, before it is applied");
         let c = visibility_changes(&s.doc, s.doc.get(v).unwrap());
         s.commit("apply", c).unwrap();
         let hidden: Vec<bool> = items

@@ -384,6 +384,18 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         .id(egui::Id::unique("harness_board_window"))
         .default_width(320.0)
         .show(ctx, |ui| {
+            // HLIB-073: the plug-ins that target this kind of document.
+            let module = if nb::is_cable_drawing(o) {
+                "cable_drawing"
+            } else {
+                "nailboard"
+            };
+            if let Some(item) = crate::plugins::items_menu(ui, &i, &state.plugin_menu(module)) {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.run_extension(&item.action);
+                    Ok(())
+                }));
+            }
             // HDOC-002: General info; name and dates read-only.
             egui::CollapsingHeader::new(i.tr("General info"))
                 .id_salt("harness_board_info")

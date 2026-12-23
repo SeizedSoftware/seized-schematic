@@ -2264,7 +2264,22 @@ impl AppState {
         })
     }
 
-    /// Formats a length in millimetres with the user's display unit and decimals (UI-050).
+    /// The unit a number typed without one gets, by the unit settings: lengths and weights
+    /// have one, the other quantities their base unit (HPRT-005).
+    pub fn default_unit(
+        &self,
+        g: seized_core::units::UnitGroup,
+    ) -> &'static seized_core::units::Unit {
+        use seized_core::units::UnitGroup;
+        match g {
+            UnitGroup::Length => self.length_unit(),
+            UnitGroup::Mass => g
+                .unit(&self.settings.text("user.display.weight_unit"))
+                .unwrap_or(g.base()),
+            _ => g.base(),
+        }
+    }
+
     /// The unit lengths are shown and typed in (mm or inch, user setting).
     pub fn length_unit(&self) -> &'static seized_core::units::Unit {
         use seized_core::units::UnitGroup;
@@ -2273,6 +2288,7 @@ impl AppState {
             .unwrap_or(UnitGroup::Length.base())
     }
 
+    /// Formats a length in millimetres with the user's display unit and decimals (UI-050).
     pub fn fmt_length(&self, mm: f64) -> String {
         let unit = self.length_unit();
         let decimals = self.settings.int("user.display.decimals").clamp(0, 8) as usize;
