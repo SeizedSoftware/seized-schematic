@@ -30,6 +30,8 @@ pub const STYLE_KEY: &str = "model_view_style";
 pub const SCALE_MODE_KEY: &str = "model_view_scale_mode";
 /// The n of 1:n.
 pub const SCALE_KEY: &str = "model_view_scale";
+/// The n of 1:n it was last drawn at, whatever the scale mode chose.
+pub const DRAWN_SCALE_KEY: &str = "model_view_drawn_scale";
 /// Quarter turns counter-clockwise, 0…3.
 pub const ROTATION_KEY: &str = "model_view_rotation";
 /// Texts are not rotated with the view (P3D-050).
@@ -988,6 +990,29 @@ pub fn scale_for(s: &Settings, size: (f64, f64), frame: (f64, f64)) -> f64 {
     }
 }
 
+/// The note on view `id` that it is drawn at 1:`n`.
+pub(crate) fn drawn_at(id: ObjectId, n: f64) -> Change {
+    Change::set(id, DRAWN_SCALE_KEY, Value::Dec(n))
+}
+
+/// The scale (n of 1:n) of the view on `page` that holds all of `points`, so that what is
+/// measured there shows true lengths (GED-065); of views inside each other the smallest.
+pub fn scale_at(doc: &Document, page: ObjectId, points: &[Point]) -> Option<f64> {
+    let area = |r: &Rect| (r.max.x - r.min.x) * (r.max.y - r.min.y);
+    let inside = |r: &Rect| {
+        points
+            .iter()
+            .all(|p| r.min.x <= p.x && p.x <= r.max.x && r.min.y <= p.y && p.y <= r.max.y)
+    };
+    let (view, _) = views(doc)
+        .into_iter()
+        .filter(|v| v.parent == Some(page))
+        .filter_map(|v| Some((v, frame(v)?)))
+        .filter(|(_, r)| inside(r))
+        .min_by(|(_, a), (_, b)| area(a).total_cmp(&area(b)))?;
+    view.get(DRAWN_SCALE_KEY).and_then(Value::as_dec)
+}
+
 /// Update (P3D-052): the changes replacing view `id`'s generated elements with new ones from
 /// its layout space as it is now. Refused for frozen views.
 pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Change>, String> {
@@ -1074,6 +1099,7 @@ pub fn update(doc: &Document, id: ObjectId, ctx: &Context<'_>) -> Result<Vec<Cha
     let fw = frame.max.x - frame.min.x;
     let fh = frame.max.y - frame.min.y;
     let n = scale_for(&s, (hi.0 - lo.0, hi.1 - lo.1), (fw, fh));
+    changes.push(drawn_at(id, n));
     let projected = pj::project(&refs, &basis, PAPER_CELL * n);
     let centre = ((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
     let (ox, oy) = offset(o);

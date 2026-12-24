@@ -49,7 +49,7 @@ edit.multi_level_terminals edit.number_pins edit.number_terminals edit.open_hype
 edit.optimize_distributed edit.paste edit.piping_route edit.placeholder_assign_set edit.plug
 edit.properties edit.properties_global edit.protection edit.rotate edit.save_macro edit.scale
 edit.select_area edit.show_results edit.stretch edit.terminal_strip file.export_3d
-file.export_design_space file.export_production_planning harness.cable_drawing_create
+file.export_3d_pdf file.export_design_space file.export_production_planning harness.cable_drawing_create
 harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
 harness.hub harness.library_window harness.nailboard_create harness.part_navigator
 harness.place_cable harness.place_cable_duct harness.place_cable_tray harness.project_structure

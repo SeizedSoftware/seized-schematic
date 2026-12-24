@@ -734,6 +734,7 @@ impl PropertyRegistry {
                 ),
                 (mv::FROZEN_KEY, "Frozen", ValueType::Bool),
                 (mv::OFFSET_KEY, "Content offset", ValueType::Text),
+                (mv::DRAWN_SCALE_KEY, "Drawn at scale 1:", ValueType::Dec),
                 (mv::SIGNATURE_KEY, "Generated from", ValueType::Text),
                 (mv::LABELING_KEY, "Item labeling", ValueType::Text),
                 (mv::SELECTION_KEY, "Selection scheme", ValueType::Text),
@@ -774,6 +775,7 @@ impl PropertyRegistry {
                     key,
                     mv::SIGNATURE_KEY
                         | mv::OFFSET_KEY
+                        | mv::DRAWN_SCALE_KEY
                         | mv::SPACE_KEY
                         | mv::ITEMS_KEY
                         | mv::HIDDEN_KEY

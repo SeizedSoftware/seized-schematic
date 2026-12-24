@@ -879,6 +879,57 @@ pub(crate) mod tests {
     use seized_core::view_template as vt;
 
     #[test]
+    fn a_dimension_in_a_view_shows_the_true_length() {
+        // GED-065: 60 mm on paper in a view at 1:10, once from the middle of two points.
+        use seized_geom::{DimKind, Shape};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let page = s
+            .create_page("1", PageType::PanelLayout, "", "", "")
+            .unwrap();
+        s.open_page(page);
+        let mut settings = Settings::new(space);
+        settings.scale_mode = mv::ScaleMode::Manual;
+        settings.scale = 10.0;
+        let frame = Rect {
+            min: pt(100.0, 100.0),
+            max: pt(200.0, 250.0),
+        };
+        s.insert_model_view(page, frame, &settings).unwrap();
+        let mut measure = |picks: [(f64, f64, bool); 4]| {
+            let tool =
+                crate::dimension_ui::DimTool::new(DimKind::Aligned, seized_geom::Chain::Single);
+            s.tools.active = crate::tools::Tool::Dimension(tool);
+            for (x, y, middle) in picks {
+                s.dimension_pick(page, pt(x, y), 1.0, middle).unwrap();
+            }
+            let content = s.page_content(page).unwrap();
+            let labels = content.items.iter().filter_map(|it| match &it.shape {
+                Shape::Dimension(d) => Some((d.points[0], it.dim.as_ref()?.0.labels[0].0.clone())),
+                _ => None,
+            });
+            labels.last().unwrap()
+        };
+        let from_middle = measure([
+            (120.0, 120.0, true),
+            (120.0, 140.0, true),
+            (180.0, 130.0, false),
+            (150.0, 150.0, false),
+        ]);
+        assert_eq!(from_middle, (pt(120.0, 130.0), "600".to_string()));
+        let outside = measure([
+            (20.0, 60.0, false),
+            (80.0, 60.0, false),
+            (50.0, 70.0, false),
+            (50.0, 70.0, false),
+        ]);
+        assert_eq!(outside.1, "60", "beside the view paper counts");
+    }
+
+    #[test]
     fn insert_model_view_with_style_3_gives_a_simplified_hidden_line_front_view() {
         // AUTO-045 AC; P3D-052 AC through the application.
         let tmp = tempfile::tempdir().unwrap();

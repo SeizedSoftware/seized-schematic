@@ -3411,6 +3411,12 @@ Channels: menus, command line, scripts.
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `file.export_3d_pdf`
+
+3D models as PDF…: Export layout spaces as PDF, with the pages that show them if wanted
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `file.export_design_space`
 
 Design space…: Export layout spaces as one STEP file per part with an XML placement list

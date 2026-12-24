@@ -464,6 +464,7 @@ impl AppState {
             created,
             jump_zoom_mm: None,
             tree: Vec::new(),
+            models: Vec::new(),
         };
         let pages: Vec<_> = sheets
             .iter()
