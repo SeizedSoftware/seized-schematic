@@ -180,6 +180,7 @@ Project settings are refused by `set_setting`, as for scripts. Use the `SetProje
   "menu": [{ "label": "Say hello", "action": "TemplateHello" }],
   "events": ["startup", "page_opened", "acme_approved"],
   "verifications": [{ "label": "Acme rules", "action": "AcmeCheck" }],
+  "tasks": [{ "label": "Acme harness rules", "action": "AcmeHarness" }],
   "interactions": [{ "id": "AcmeLine", "label": "Acme line", "description": "…",
                      "points": ["Pick the first end", "Pick the other end"], "action": "AcmePlaceLine" }],
   "ribbon": [{ "group": "Acme", "label": "Line", "action": "AcmeLine", "large": true,
@@ -192,7 +193,7 @@ Project settings are refused by `set_setting`, as for scripts. Use the `SetProje
 * Actions are offered on the command line, to scripts and to ribbon customization. They take priority over the
   built-in actions of the same name until the plugin is unloaded.
 * `autoload: false` loads the plugin for this session only.
-* `events`, `verifications`, `interactions`, `ribbon` and `xml_processors` are described under
+* `events`, `verifications`, `tasks`, `interactions`, `ribbon` and `xml_processors` are described under
   *What a plugin contributes*.
 * `methods` registers native configurator methods (see *Native configurator methods*).
 * One file may hold several plugins: `seized_manifest` then returns a JSON list of manifests instead of one. They are
@@ -203,7 +204,7 @@ Project settings are refused by `set_setting`, as for scripts. Use the `SetProje
 
 ## What a plugin contributes (API-002)
 
-Every contribution names an action. Those of verifications, interactions and XML processors must be the plugin's
+Every contribution names an action. Those of verifications, task checks, interactions and XML processors must be the plugin's
 own; a manifest that names another is refused.
 
 **Verifications** (`verifications`) run with every offline check run (Tools > Project data > Check project).
@@ -215,6 +216,12 @@ own; a manifest that names another is refused.
 * The messages are message 018101 of the check run, "`label`: `text`". The check scheme sets its category and can
   switch it off, in which case the action does not run.
 * A verification that fails goes to the system messages. The rest of the check run is not affected.
+
+**Task checks** (`tasks`) run when the tasks of a harness workspace or workdesk are processed (HWS-037).
+
+* The action gets `document`, the id of that document, and returns `messages` as a verification does.
+* Each message is a task of the document, "`label`: `text`", about its `object` or without one about the document. It
+  is there until the next processing. The program does not resolve it.
 
 **Interactions** (`interactions`) are commands of the graphical editor.
 
@@ -275,7 +282,7 @@ keep loading. A release that changes the ABI raises the version and lists the ch
 |---|---|---|
 | 1 | Phase 6 | First version |
 | 2 | Phase 14 | The manifest keys `verifications`, `interactions`, `ribbon` and `xml_processors`; events besides `startup` and `shutdown`. The functions are those of version 1 |
-| 3 | Phase 14 | `large` and `items` of a ribbon command |
+| 3 | Phase 14 | `large` and `items` of a ribbon command, the manifest key `tasks` |
 
 ## Add-ons (API-005, UI-054)
 

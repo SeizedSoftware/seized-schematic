@@ -393,6 +393,7 @@ window.SEIZED_DE = {
   "The project cannot be drawn: {}": "Das Projekt kann nicht gezeichnet werden: {}",
   "The project cannot be lowered: {}": "Das Projekt kann nicht in das ältere Format gebracht werden: {}",
   "The project cannot be unpacked: {}": "Das Projekt kann nicht entpackt werden: {}",
+  "The project is too large for the viewer": "Das Projekt ist zu groß für den Betrachter",
   "The property has other values by now": "Die Eigenschaft hat inzwischen andere Werte",
   "The roles that came with the template are taken back.": "Die Rollen, die mit der Vorlage kamen, werden zurückgenommen.",
   "The row is gone": "Die Zeile gibt es nicht mehr",

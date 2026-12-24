@@ -38,6 +38,10 @@ pub const PART_AID_KEY: &str = "harness_imported_part.aid";
 /// (HDOC-067): its name and the hash it is stored under.
 pub const ORIGINAL_NAME_KEY: &str = "harness_placement.original_name";
 pub const ORIGINAL_KEY: &str = "harness_placement.original";
+/// Where that file was read from and the hash of what it held, so that a changed one is
+/// found (HWS-040).
+pub const SOURCE_PATH_KEY: &str = "harness_placement.model_path";
+pub const SOURCE_HASH_KEY: &str = "harness_placement.model_hash";
 /// Transparency in [0, 1], on the model or one of its parts (which then overrides it).
 pub const TRANSPARENCY_KEY: &str = "harness.transparency";
 /// Allow cutting (on unless cleared) and the uniform scale of an imported model.
@@ -123,22 +127,62 @@ pub fn placement_bodies(
         let window = crate::harness_part_logic::window_frame(project, o);
         let bodies = crate::harness_window_exchange::solid_bodies(project, part.id, color);
         if !bodies.is_empty() {
-            return bodies
+            let bodies = bodies
                 .into_iter()
                 .map(|b| Body {
                     id: o.id,
                     ..b.placed(&window)
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            return enlarged(project, o, bodies);
+        }
+        if let Some(mesh) = crate::harness_prototypes::body(project, part, color) {
+            let one = Body {
+                id: o.id,
+                look: o.id,
+                frame: at,
+                mesh: at.mesh(&mesh),
+            };
+            return enlarged(project, o, vec![one]);
         }
     }
     let h = DEFAULT_SIZE / 2.0;
-    vec![Body {
+    let one = Body {
         id: o.id,
         look: o.id,
         frame: at,
         mesh: at.mesh(&Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), color)),
-    }]
+    };
+    enlarged(project, o, vec![one])
+}
+
+/// How much thicker than its bundle a special component is drawn at least.
+const STANDS_OUT: f64 = 1.25;
+
+/// `bodies` of placement `o`, larger where the path it sits on would hide it (HWS-008).
+fn enlarged(project: &Document, o: &Object, mut bodies: Vec<Body>) -> Vec<Body> {
+    let Some(path) = crate::harness_path_parts::path_under(project, o) else {
+        return bodies;
+    };
+    let ends = bodies.iter().filter_map(|b| b.mesh.bounds());
+    let Some((lo, hi)) = seized_geom::drawn::around(ends.flat_map(|(lo, hi)| [lo, hi])) else {
+        return bodies;
+    };
+    // Its middle extent is what stands out of a path along the longest one.
+    let mut size = [hi.x - lo.x, hi.y - lo.y, hi.z - lo.z];
+    size.sort_by(f64::total_cmp);
+    let by = drawn_diameter(project, path) * STANDS_OUT / size[1].max(1e-6);
+    if by <= 1.0 {
+        return bodies;
+    }
+    let [x, y, z] = hd::position(o);
+    let about = v3(x, y, z);
+    for b in &mut bodies {
+        for p in &mut b.mesh.positions {
+            *p = about + (*p - about) * by;
+        }
+    }
+    bodies
 }
 
 /// The box around what placement `o` draws, for picking and snapping.

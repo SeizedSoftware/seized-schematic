@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use eframe::egui;
+use seized_core::command::Change;
 use seized_core::export3d::StepVersion;
 use seized_core::harness_doc_exchange as hx;
 use seized_core::harness_exchange_prefs as xp;
@@ -52,6 +53,20 @@ impl AppState {
         }
     }
 
+    /// Where a model file is read from and the hash of what it holds now (HWS-040); none when
+    /// it cannot be read.
+    fn model_source(path: &std::path::Path) -> Option<(String, String)> {
+        let path = std::path::absolute(path).ok()?;
+        let bytes = std::fs::read(&path).ok()?;
+        let hash = seized_store::models::hash_of(&bytes);
+        Some((path.to_string_lossy().into_owned(), hash))
+    }
+
+    /// The hash of what the file at `path` holds now, for the tasks list.
+    pub(crate) fn model_file_hash(path: &str) -> Option<String> {
+        AppState::model_source(std::path::Path::new(path)).map(|s| s.1)
+    }
+
     /// The file at `path` where imported models keep theirs (HDOC-067): its name and bytes.
     fn original_file(&self, path: &std::path::Path) -> Result<Option<(String, Vec<u8>)>, String> {
         if !self.settings.bool(xp::KEEP_ORIGINAL_SETTING) {
@@ -90,6 +105,11 @@ impl AppState {
         let (id, mut cs) = hwx::import(part, &node)?;
         if let Some((name, bytes)) = self.original_file(path)? {
             cs.extend(hwx::keep_original(id, &name, &bytes));
+        }
+        if let Some((from, hash)) = AppState::model_source(path) {
+            for (key, v) in [(hwx::SOURCE_PATH_KEY, from), (hwx::SOURCE_HASH_KEY, hash)] {
+                cs.push(Change::set(id, key, Value::Text(v)));
+            }
         }
         self.library_commit("Import 3D model", cs)?;
         if let Some(w) = &mut self.harness_w3d {
@@ -308,6 +328,52 @@ impl AppState {
         document: ObjectId,
         path: &std::path::Path,
     ) -> Result<ObjectId, String> {
+        let (id, cs, missing) = self.read_harness_model(document, path)?;
+        self.harness_project_commit("Import 3D model", cs)?;
+        self.selection3d = vec![id];
+        self.report_not_read(&missing);
+        Ok(id)
+    }
+
+    /// Reads imported model `id` again from the file it came from (HWS-040): its parts are
+    /// replaced, it stays where and as it is.
+    pub fn update_harness_model(&mut self, id: ObjectId) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        let doc = self.project_doc()?;
+        let o = doc.get(id).ok_or("The model no longer exists")?;
+        let path = PathBuf::from(o.text(hx::SOURCE_PATH_KEY));
+        let mut changes: Vec<Change> = doc.children(id).map(|c| Change::Remove(c.id)).collect();
+        let (_, new, missing) = self.read_harness_model(document, &path)?;
+        for c in new {
+            let Change::Insert(mut o) = c else { continue };
+            if o.class == hx::IMPORTED_PART_CLASS {
+                o.parent = Some(id);
+                changes.push(Change::Insert(o));
+                continue;
+            }
+            for key in [
+                hx::ORIGINAL_NAME_KEY,
+                hx::ORIGINAL_KEY,
+                hx::SOURCE_PATH_KEY,
+                hx::SOURCE_HASH_KEY,
+            ] {
+                if let Some(v) = o.get(key) {
+                    changes.push(Change::set(id, key, v.clone()));
+                }
+            }
+        }
+        self.harness_project_commit_system("Update 3D model", changes)?;
+        self.report_not_read(&missing);
+        Ok(())
+    }
+
+    /// Model file `path` as an imported model of `document` at the origin, its meshes stored:
+    /// its placement, the changes with that first, and what was not read.
+    fn read_harness_model(
+        &self,
+        document: ObjectId,
+        path: &std::path::Path,
+    ) -> Result<(ObjectId, Vec<Change>, Vec<String>), String> {
         let (node, missing) = mesh_formats::read(path, &self.read_options())?;
         let project_file = self.project_file()?;
         let hashes = hx::part_models(&node)
@@ -315,19 +381,20 @@ impl AppState {
             .map(|m| seized_store::models::store(&project_file, m))
             .collect::<Result<Vec<_>, _>>()?;
         let (id, mut cs) = hx::imported_model(document, &node, &hashes, [0.0; 3])?;
+        let mut about = Vec::new();
         if let Some((name, bytes)) = self.original_file(path)? {
             let hash = seized_store::models::store_original(&project_file, &bytes)?;
-            for (key, v) in [(hx::ORIGINAL_NAME_KEY, name), (hx::ORIGINAL_KEY, hash)] {
-                // The model itself comes first; nobody writes these afterwards.
-                if let Some(seized_core::command::Change::Insert(o)) = cs.first_mut() {
-                    o.props.insert_raw(key, 0, Value::Text(v));
-                }
+            about.extend([(hx::ORIGINAL_NAME_KEY, name), (hx::ORIGINAL_KEY, hash)]);
+        }
+        if let Some((from, hash)) = AppState::model_source(path) {
+            about.extend([(hx::SOURCE_PATH_KEY, from), (hx::SOURCE_HASH_KEY, hash)]);
+        }
+        if let Some(Change::Insert(o)) = cs.first_mut() {
+            for (key, v) in about {
+                o.props.insert_raw(key, 0, Value::Text(v));
             }
         }
-        self.harness_project_commit("Import 3D model", cs)?;
-        self.selection3d = vec![id];
-        self.report_not_read(&missing);
-        Ok(id)
+        Ok((id, cs, missing))
     }
 
     /// Says what of an imported file is missing: the first kinds, each once.
@@ -352,7 +419,7 @@ impl AppState {
     pub fn set_harness_transparency(&mut self, id: ObjectId, t: f64) -> Result<(), String> {
         self.harness_project_commit(
             "Transparency",
-            vec![seized_core::command::Change::set(
+            vec![Change::set(
                 id,
                 hx::TRANSPARENCY_KEY,
                 Value::Dec(t.clamp(0.0, 1.0)),
@@ -455,10 +522,7 @@ pub fn document_exchange(
     };
     let set = |key: &'static str, v: Value| -> Ask {
         Box::new(move |s: &mut AppState| {
-            s.harness_project_commit(
-                "3D model",
-                vec![seized_core::command::Change::set(id, key, v)],
-            )
+            s.harness_project_commit("3D model", vec![Change::set(id, key, v)])
         })
     };
     let off = hx::not_exported(&state.settings.text(hx::NOT_EXPORTED_SETTING));
@@ -616,8 +680,7 @@ mod tests {
         // The workspace exports its model again; turned non-exportable it has nothing.
         let out = tmp.path().join("ws.stl");
         s.export_harness_document(ws, &out).unwrap();
-        let off =
-            |id| seized_core::command::Change::set(id, hx::EXPORTABLE_KEY, Value::Bool(false));
+        let off = |id| Change::set(id, hx::EXPORTABLE_KEY, Value::Bool(false));
         s.project
             .as_mut()
             .unwrap()

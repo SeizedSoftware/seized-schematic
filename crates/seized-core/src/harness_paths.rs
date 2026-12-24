@@ -68,6 +68,9 @@ pub enum EndSide {
     B,
 }
 
+/// Both ends.
+pub const ENDS: [EndSide; 2] = [EndSide::A, EndSide::B];
+
 impl EndSide {
     /// The end's place in the end key pairs.
     pub fn index(self) -> usize {

@@ -133,6 +133,11 @@ impl Manifest {
             .iter()
             .map(|v| ("verification", &v.label, &v.action))
             .chain(
+                self.tasks
+                    .iter()
+                    .map(|t| ("task check", &t.label, &t.action)),
+            )
+            .chain(
                 self.interactions
                     .iter()
                     .map(|i| ("interaction", &i.id, &i.action)),
@@ -231,6 +236,51 @@ impl AppState {
             .map_err(|e| e.to_string())
     }
 
+    /// What the plugins' task checks find in harness document `document` (HWS-037): the object
+    /// and the text, which begins with the check's label.
+    pub(crate) fn plugin_tasks(&mut self, document: ObjectId) -> Vec<(Option<ObjectId>, String)> {
+        let scope = |c: &mut ActionContext| c.set("document", document.to_string());
+        self.plugin_findings(|m| &m.tasks, scope)
+            .into_iter()
+            .map(|(label, object, text)| (object, format!("{label}: {text}")))
+            .collect()
+    }
+
+    /// Runs the checks `of` every plugin with the parameters `scope` sets, and returns the
+    /// label, object and text of all they find. One that fails goes to the system messages.
+    fn plugin_findings(
+        &mut self,
+        of: fn(&Manifest) -> &Vec<VerificationDecl>,
+        scope: impl Fn(&mut ActionContext),
+    ) -> Vec<(String, Option<ObjectId>, String)> {
+        let mut out = Vec::new();
+        for plugin in self.plugins.clone() {
+            // A check the plugin itself started does not call it again.
+            let Ok(checks) = plugin.try_borrow_mut().map(|p| of(&p.manifest).clone()) else {
+                continue;
+            };
+            for v in checks {
+                let mut c = ActionContext::new();
+                scope(&mut c);
+                let found = self
+                    .run_plugin_action(&plugin, &v.action, &mut c)
+                    .and_then(|()| messages_of(&c));
+                match found {
+                    Ok(found) => out.extend(
+                        found
+                            .into_iter()
+                            .map(|(object, text)| (v.label.clone(), object, text)),
+                    ),
+                    Err(e) => {
+                        let e = format!("{}: {e}", v.label);
+                        self.log_message(modules::PLUGINS, 8, Severity::Warning, &e, None);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// What the plugins' verifications find in `pages` and `objects` (none: everything),
     /// for a check run with the scheme `values`. A verification that fails goes to the
     /// system messages; the others and the program's own checks still run.
@@ -254,42 +304,25 @@ impl AppState {
                 .collect::<Vec<_>>()
                 .join(";")
         };
-        let mut out = Vec::new();
-        for plugin in self.plugins.clone() {
-            // A check run the plugin itself started does not call it again.
-            let Ok(verifications) = plugin
-                .try_borrow_mut()
-                .map(|p| p.manifest.verifications.clone())
-            else {
-                continue;
-            };
-            for v in verifications {
-                let mut c = ActionContext::new();
-                if let Some(pages) = pages {
-                    c.set("pages", ids(pages));
-                }
-                if let Some(objects) = objects {
-                    c.set("objects", ids(objects));
-                }
-                let found = self
-                    .run_plugin_action(&plugin, &v.action, &mut c)
-                    .and_then(|()| messages_of(&c));
-                match found {
-                    Ok(found) => out.extend(found.into_iter().map(|(object, text)| {
-                        Issue::new(
-                            object.unwrap_or(root),
-                            check::numbers::PLUGIN,
-                            [v.label.clone(), text],
-                        )
-                    })),
-                    Err(e) => {
-                        let e = format!("{}: {e}", v.label);
-                        self.log_message(modules::PLUGINS, 8, Severity::Warning, &e, None);
-                    }
-                }
+        let scope = |c: &mut ActionContext| {
+            if let Some(pages) = pages {
+                c.set("pages", ids(pages));
             }
-        }
-        Ok(out)
+            if let Some(objects) = objects {
+                c.set("objects", ids(objects));
+            }
+        };
+        let found = self.plugin_findings(|m| &m.verifications, scope);
+        Ok(found
+            .into_iter()
+            .map(|(label, object, text)| {
+                Issue::new(
+                    object.unwrap_or(root),
+                    check::numbers::PLUGIN,
+                    [label, text],
+                )
+            })
+            .collect())
     }
 
     /// `xml` after the plugins that process `file`, in the order they were loaded. One that
@@ -487,7 +520,7 @@ mod tests {
     use crate::actions::tests::test_state;
     use crate::plugins::tests::answering_plugin;
 
-    const MANIFEST: &str = r#"{"name":"Acme","actions":[{"id":"AcmeCheck"},{"id":"AcmePlaces"},{"id":"AcmeXml"}],"verifications":[{"label":"Acme rules","action":"AcmeCheck"}],"interactions":[{"id":"AcmeLine","label":"Acme line","points":["Pick the first end","Pick the other end"],"action":"AcmePlaces"}],"menu":[{"label":"Check","action":"AcmeCheck"}],"ribbon":[{"label":"Line","action":"AcmeLine"},{"group":"Other","label":"XML","action":"AcmeXml"}],"xml_processors":[{"file":"parts.export","action":"AcmeXml"}]}"#;
+    const MANIFEST: &str = r#"{"name":"Acme","actions":[{"id":"AcmeCheck"},{"id":"AcmePlaces"},{"id":"AcmeXml"}],"verifications":[{"label":"Acme rules","action":"AcmeCheck"}],"tasks":[{"label":"Acme harness","action":"AcmeCheck"}],"interactions":[{"id":"AcmeLine","label":"Acme line","points":["Pick the first end","Pick the other end"],"action":"AcmePlaces"}],"menu":[{"label":"Check","action":"AcmeCheck"}],"ribbon":[{"label":"Line","action":"AcmeLine"},{"group":"Other","label":"XML","action":"AcmeXml"}],"xml_processors":[{"file":"parts.export","action":"AcmeXml"}]}"#;
 
     fn state(dir: &std::path::Path, messages: &str) -> crate::actions::tests::Checked {
         let mut s = test_state(dir);
@@ -533,6 +566,12 @@ mod tests {
             Value::Text("1,0".into()),
         )]);
         assert!(s.plugin_verifications(&off, None, None).unwrap().is_empty());
+        // HWS-037: the same finding as a task of a harness document.
+        let document = ObjectId::new();
+        assert_eq!(
+            s.plugin_tasks(document),
+            [(None, "Acme harness: No approval".to_string())]
+        );
         // Without the plugin its messages go with the next run.
         s.unload_plugin("Acme", false).unwrap();
         s.run_check(seized_core::scheme::DEFAULT_SCHEME, true)

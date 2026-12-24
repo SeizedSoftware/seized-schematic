@@ -12,6 +12,7 @@ Ein [Makro](glossary.md#macro) ist ein Stück eines Projekts, das Sie wieder ver
 | Fenstermakro | einen Bereich einer Seite mit Symbolen, Grafik und Daten |
 | Symbolmakro | ein einzelnes Symbol oder eine kleine Gruppe, eingefügt wie ein Symbol |
 | Seitenmakro | eine oder mehrere ganze Seiten |
+| [3D-Makro](panel.md#macros-3d) | Elemente eines Bauraums mit ihren 3D-Modellen |
 
 Eine Makrodatei kann mehrere Varianten enthalten, A bis P, zum Beispiel für einen, zwei oder drei Motoren. Sie kann auch mehrere Darstellungsarten enthalten, etwa allpolig und Übersicht.
 
@@ -97,6 +98,6 @@ Objekte einer ausgeschalteten Option fehlen auf den Seiten, in Auswertungen und 
 ### Woher Makros kommen
 
 * Der Makroordner in den Einstellungen enthält Ihre Makros. {cmd:master.update_macro_collection} liest ihn für das Einfügezentrum neu ein.
-* {cmd:macros.from_dxf} macht Makros aus Zeichnungen.
+* {cmd:macros.from_dxf} macht Makros aus Zeichnungen, {cmd:macros.from_step} macht [3D-Makros](panel.md#macros-3d) aus STEP-Dateien.
 * Der [Artikelkatalog](parts.md#catalog) bietet Makros zu Artikeln von Herstellern an.
 * Ein Artikel nennt sein Makro. Es wird dann eingefügt, wenn Sie das Betriebsmittel des Artikels platzieren.

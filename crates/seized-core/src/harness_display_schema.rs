@@ -327,7 +327,7 @@ pub static SCHEMA: LazyLock<Vec<Def>> = LazyLock::new(|| {
         .line()
         .choice("position", "Position", &SIDES)
         .set("diameter", "Loop diameter", number(10.0));
-    b.kind("coating", "Coatings", CableDrawing)
+    b.kind("coating", "Coatings", Both)
         .place()
         .line()
         // 0: the 3D document's.
@@ -399,6 +399,6 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(keys(false).contains(&"fan_point.span") && !keys(true).contains(&"fan_point.span"));
-        assert!(keys(true).contains(&"coating.width") && !keys(false).contains(&"coating.width"));
+        assert!(keys(true).contains(&"shrink.outer") && !keys(false).contains(&"shrink.outer"));
     }
 }

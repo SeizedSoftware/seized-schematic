@@ -73,6 +73,9 @@ pub struct Manifest {
     /// What it adds to check runs, the editor, the ribbon and XML files (ADR-0220).
     #[serde(default)]
     pub verifications: Vec<crate::plugin_contributions::VerificationDecl>,
+    /// Checks of a harness document whose findings are listed as tasks (HWS-037).
+    #[serde(default)]
+    pub tasks: Vec<crate::plugin_contributions::VerificationDecl>,
     #[serde(default)]
     pub interactions: Vec<crate::plugin_contributions::InteractionDecl>,
     #[serde(default)]

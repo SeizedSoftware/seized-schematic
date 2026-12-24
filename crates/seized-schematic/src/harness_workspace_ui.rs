@@ -323,21 +323,8 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_complex_ui::section(state, ui, &i, &mut asks);
             crate::harness_terminal_strips_ui::section(state, ui, &i, &mut asks);
             crate::harness_panel_layout_ui::section(state, ui, &i, &mut asks);
-            crate::harness_replace_ui::section(state, ui, &i, &mut asks);
             crate::harness_prototypes_ui::section(state, ui, &i, &mut asks);
-            crate::harness_tasks_ui::section(state, ui, &i, &mut asks);
             crate::harness_doc_import_ui::section(state, ui, &i, &mut asks);
-            // HWS-008: a special component on a path comes off it.
-            if let Some(id) = state.selection3d.first().copied().filter(|id| {
-                doc.get(*id)
-                    .and_then(seized_core::harness_path_parts::on_point)
-                    .is_some()
-            }) && ui.button(i.tr("Remove from path")).clicked()
-            {
-                asks.push(Box::new(move |s: &mut AppState| {
-                    s.remove_harness_special(id)
-                }));
-            }
             // HWS-011: the document's bill of materials.
             egui::CollapsingHeader::new(i.tr("Bill of materials"))
                 .id_salt(("harness_bom_lines", document))

@@ -384,6 +384,23 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_project_takes_the_place_of_none_outside_its_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path().join("projects");
+        fs::create_dir(&projects).unwrap();
+        let outside = project(tmp.path(), "A");
+        let backup = tmp.path().join("a.sschbak");
+        back_up(&outside, &backup, &BackupOptions::default(), &env("anna")).unwrap();
+        for overwrite in [false, true] {
+            assert!(matches!(
+                restore(&backup, &projects, "../A", overwrite, &env("x")),
+                Err(ProjectError::InvalidName(_))
+            ));
+            assert!(outside.exists());
+        }
+    }
+
+    #[test]
     fn two_projects_back_up_with_descriptions_and_restore() {
         // PRJ-047 acceptance: two projects backed up together give two files, each with its
         // description; restoring checks for existing projects.

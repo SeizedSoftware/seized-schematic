@@ -386,7 +386,34 @@ impl PropertyRegistry {
             PropertyDef::new(ls::DESCRIPTION_KEY, "Description", ValueType::Text)
                 .category("Layout space"),
         );
+        // P3D-044: the 3D macro a layout space of a macro project is.
+        {
+            use crate::macro3d::space as sp;
+            for (key, label) in [
+                (sp::NAME_KEY, "Name"),
+                (sp::VARIANT_KEY, "Variant"),
+                (sp::DESCRIPTION_KEY, "Description"),
+                (sp::VERSION_KEY, "Version"),
+                (sp::SOURCE_REFERENCE_KEY, "Source / reference"),
+            ] {
+                let p = PropertyDef::new(key, label, ValueType::Text).category("3D macro");
+                self.define(ls::CLASS, p);
+            }
+            let source =
+                PropertyDef::new(sp::SOURCE_PROJECT_KEY, "Source project", ValueType::Text)
+                    .category("3D macro")
+                    .read_only();
+            self.define(ls::CLASS, source);
+            for (key, label) in [
+                (sp::HANDLE_KEY, "Handle"),
+                (sp::DEFINITION_KEY, "Macro definition"),
+            ] {
+                let p = PropertyDef::new(key, label, ValueType::Text).internal();
+                self.define(ls::CLASS, p);
+            }
+        }
         // 3D items (ADR-0120): the model and transform are internal, the name shown.
+        use crate::assembly3d as a3;
         use crate::placement3d as p3;
         self.define(
             crate::function::CLASS,
@@ -399,6 +426,19 @@ impl PropertyRegistry {
         self.define(
             crate::function::CLASS,
             PropertyDef::new(p3::CORNER_KEY, "Corner of the device", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(a3::NODE_KEY, "Assembly", ValueType::Bool).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
+            PropertyDef::new(
+                a3::POSITIONS_KEY,
+                "Positions of the assembly",
+                ValueType::Text,
+            )
+            .internal(),
         );
         for key in p3::PLACEMENT_KEYS {
             self.define(
@@ -1523,6 +1563,9 @@ impl PropertyRegistry {
                     .read_only(),
                 PropertyDef::new(hx::ORIGINAL_KEY, "Original file's content", ValueType::Text)
                     .internal(),
+                PropertyDef::new(hx::SOURCE_PATH_KEY, "Read from", ValueType::Text).read_only(),
+                PropertyDef::new(hx::SOURCE_HASH_KEY, "Hash of the file", ValueType::Text)
+                    .internal(),
             ] {
                 self.define(hd::PLACEMENT_CLASS, d);
             }
@@ -2094,6 +2137,11 @@ impl PropertyRegistry {
             (
                 crate::harness_window_exchange::ORIGINAL_KEY,
                 "Original file's content",
+            ),
+            (crate::harness_window_exchange::SOURCE_PATH_KEY, "Read from"),
+            (
+                crate::harness_window_exchange::SOURCE_HASH_KEY,
+                "Hash of the file",
             ),
             (w3::NAME_KEY, "Name"),
             (w3::COLOR_KEY, "Color"),
@@ -2793,6 +2841,7 @@ impl PropertyRegistry {
             for (k, n) in [
                 (tk::TYPE_KEY, "Task type"),
                 (tk::OBJECT_KEY, "Object"),
+                (tk::OTHER_KEY, "Second object"),
                 (tk::ARGS_KEY, "Arguments"),
                 (tk::TEXT_KEY, "Text"),
             ] {
@@ -2839,6 +2888,10 @@ impl PropertyRegistry {
                 crate::parts::CLASS,
                 PropertyDef::new(rp::MIN_ORDER_KEY, "Minimum order quantity", ValueType::Int)
                     .category("Harness"),
+            );
+            self.define(
+                crate::parts::CLASS,
+                PropertyDef::new(rp::SHAPE_KEY, "Prototype shape", ValueType::Text).internal(),
             );
         }
         // T10.51: terminal strips (HWS-035).
@@ -2960,10 +3013,15 @@ impl PropertyRegistry {
                     PropertyDef::new(k, n, ValueType::Text).category("General"),
                 );
             }
-            self.define(
-                cu::CLASS,
-                PropertyDef::new(cu::CONTENT_KEY, "Content", ValueType::Text).internal(),
-            );
+            for (k, n) in [
+                (cu::CONTENT_KEY, "Content"),
+                (crate::harness_project::FREE_KEY, "Free properties"),
+            ] {
+                self.define(
+                    cu::CLASS,
+                    PropertyDef::new(k, n, ValueType::Text).internal(),
+                );
+            }
         }
         // T10.49: cable trays and their junctions (HWS-026).
         {
@@ -3145,6 +3203,15 @@ impl PropertyRegistry {
             self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(pp::ON_POINT_KEY, "On control point", ValueType::Text).internal(),
+            );
+            self.define(
+                hd::PLACEMENT_CLASS,
+                PropertyDef::new(
+                    crate::harness_attached::ONE_TERMINAL_KEY,
+                    "Use one wire terminal for multiple wires",
+                    ValueType::Bool,
+                )
+                .internal(),
             );
             self.define(
                 hd::PLACEMENT_CLASS,

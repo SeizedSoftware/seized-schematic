@@ -5,6 +5,7 @@
 //! coating in the panel.
 
 use eframe::egui;
+use seized_core::harness_attached as at;
 use seized_core::harness_cable_place as cp;
 use seized_core::harness_connections::{self as hc, Connections, WireEnd};
 use seized_core::harness_doc as hd;
@@ -23,15 +24,6 @@ pub struct Editor {
     pub message: Option<String>,
     /// The parts whose turn comes when this one's is over.
     pub after: Vec<ObjectId>,
-}
-
-/// Reconnect in progress (HPRJ-073): the wire, the end it leaves, and the part clicked to
-/// take it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Reconnect {
-    pub wire: ObjectId,
-    pub from: End,
-    pub host: Option<ObjectId>,
 }
 
 impl AppState {
@@ -70,66 +62,23 @@ impl AppState {
         Ok(id)
     }
 
-    /// Reconnect (HPRJ-073): the end of `wire` on `from` to `to`.
-    pub fn reconnect_harness_wire(
-        &mut self,
-        wire: ObjectId,
-        from: End,
-        to: End,
-    ) -> Result<(), String> {
-        let cs = hc::reconnect(self.project_doc()?, wire, from, to)?;
-        self.harness_project_commit("Reconnect", cs)
-    }
-
-    /// Takes the 3D view's click during Reconnect: the placement under it is the part the
-    /// wire end goes to. `true` when taken.
-    pub fn take_harness_reconnect_click(&mut self) -> bool {
-        if self.open_harness_document_id().is_none() || self.harness_reconnect.is_none() {
-            return false;
-        }
-        let Some(c) = self.view3d.clicked.take() else {
-            return false;
-        };
-        let hits = self.harness_objects_under(&c);
-        let hit = self.project_doc().ok().and_then(|doc| {
-            let part = |id: &ObjectId| doc.get(*id).is_some_and(|o| o.class == hd::PLACEMENT_CLASS);
-            hits.into_iter().find(part)
-        });
-        if let Some(r) = &mut self.harness_reconnect {
-            r.host = hit;
-        }
-        true
-    }
-
-    /// The pins of placement `host` a wire end may go to (HPRJ-073): its part's pins and,
-    /// with one, its grouped pin; by name.
-    pub fn harness_host_pins(&self, host: ObjectId) -> Vec<(ObjectId, String)> {
-        let Ok(doc) = self.project_doc() else {
-            return Vec::new();
-        };
-        let Some(h) = doc.get(host) else {
-            return Vec::new();
-        };
-        let Some(part) =
-            seized_core::part_reference::stored(doc, h.text(hd::PART_KEY), h.text(hd::VARIANT_KEY))
+    /// Whether the wires on a pin of placement `host` share one terminal: as it says for its
+    /// first pin.
+    fn harness_one_terminal(&self, host: ObjectId) -> bool {
+        let (Ok(doc), Some(document)) = (self.project_doc(), self.open_harness_document_id())
         else {
-            return Vec::new();
+            return false;
         };
-        let t = hd::item_type(h).unwrap_or(seized_core::harness_library::ItemType::Connector);
-        let pn = seized_core::harness_pins::pins(doc, part.id)
-            .into_iter()
-            .map(|p| {
-                (
-                    p.id,
-                    seized_core::harness_navigator::placed_pin_name(t, h, p),
-                )
-            });
-        let group = seized_core::harness_pins::container(doc, part.id);
-        group
-            .map(|g| (g.id, "-".to_string()))
-            .into_iter()
-            .chain(pn)
-            .collect()
+        let pins = self.harness_connections(host).map(|c| c.pins);
+        let first = pins.ok().and_then(|p| p.first().map(|p| p.pin));
+        first.is_some_and(|p| at::one_terminal(doc, document, host, p))
+    }
+
+    /// Use one wire terminal for multiple wires (HPRJ-073).
+    fn set_harness_one_terminal(&mut self, host: ObjectId, on: bool) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        let cs = at::share_terminals(self.project_doc()?, document, host, on)?;
+        self.harness_project_commit("Wire terminals", cs)
     }
 
     /// Attach (HWS-003): cable `cable`'s end `side` with all its content onto grouped or
@@ -321,6 +270,14 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 }
             }
             ui.separator();
+            // HPRJ-073: the pins' terminals.
+            let mut one = state.harness_one_terminal(host);
+            let label = i.tr("Use one wire terminal for multiple wires");
+            if ui.checkbox(&mut one, label).changed() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.set_harness_one_terminal(host, one)
+                }));
+            }
             ui.strong(i.tr("Pins"));
             egui::Grid::new("harness_connections_pins")
                 .striped(true)
@@ -542,68 +499,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     shield_end(state, ui, i, o, side, asks);
                 }
             }
-            // Reconnect: the end to free, then a pin in the 3D view.
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Reconnect"));
-                for side in [EndSide::A, EndSide::B] {
-                    let e = hpa::end(o, side);
-                    let label = match side {
-                        EndSide::A => i.tr("Start"),
-                        EndSide::B => i.tr("End"),
-                    };
-                    let on = state
-                        .harness_reconnect
-                        .as_ref()
-                        .is_some_and(|r| r.wire == id && r.from == e);
-                    if ui
-                        .selectable_label(on, label)
-                        .on_hover_text(i.tr("Then click the new pin's part and choose the pin"))
-                        .clicked()
-                    {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.harness_reconnect = Some(Reconnect {
-                                wire: id,
-                                from: e,
-                                host: None,
-                            });
-                            Ok(())
-                        }));
-                    }
-                }
-            });
-            // The clicked part's pins: one takes the end.
-            if let Some(r) = state.harness_reconnect.as_ref().filter(|r| r.wire == id) {
-                match r.host {
-                    None => {
-                        ui.label(i.tr("Click the part the end goes to"));
-                    }
-                    Some(host) => {
-                        ui.horizontal_wrapped(|ui| {
-                            for (pin, name) in state.harness_host_pins(host) {
-                                if ui.button(name).clicked() {
-                                    let from = r.from;
-                                    asks.push(Box::new(move |s: &mut AppState| {
-                                        s.harness_reconnect = None;
-                                        s.reconnect_harness_wire(
-                                            id,
-                                            from,
-                                            End::Pin {
-                                                placement: host,
-                                                pin,
-                                            },
-                                        )
-                                    }));
-                                }
-                            }
-                        });
-                    }
-                }
-                if ui.button(i.tr("Cancel")).clicked() {
-                    asks.push(Box::new(|s: &mut AppState| {
-                        s.harness_reconnect = None;
-                        Ok(())
-                    }));
-                }
+            if ui.button(i.tr("Reconnect")).clicked() {
+                asks.push(Box::new(|s: &mut AppState| s.start_harness_reconnect()));
             }
             // HPRJ-085: each end's coating; a shield has none.
             for side in [EndSide::A, EndSide::B].into_iter().filter(|_| !shield) {
@@ -709,14 +606,9 @@ pub(crate) mod tests {
         let c = s.harness_connections(x1).unwrap();
         assert!(c.unconnected.is_empty() && c.pins[0].wires.len() == 1);
         // HPRJ-073 AC: Reconnect the end from pin 1: a click on X1, then pin 2.
-        s.harness_reconnect = Some(Reconnect {
-            wire: w,
-            from: End::Pin {
-                placement: x1,
-                pin: p1,
-            },
-            host: None,
-        });
+        s.selection3d = vec![w];
+        s.start_harness_reconnect().unwrap();
+        s.harness_reconnect_to(at_group).unwrap();
         s.view3d.clicked = Some(crate::viewport3d::Click {
             origin: seized_geom::view3d::v3(0.0, 0.0, 100.0),
             dir: seized_geom::view3d::v3(0.0, 0.0, -1.0),
@@ -727,18 +619,13 @@ pub(crate) mod tests {
         });
         assert!(s.take_harness_reconnect_click());
         assert_eq!(s.harness_reconnect.as_ref().unwrap().host, Some(x1));
-        s.reconnect_harness_wire(
-            w,
-            End::Pin {
-                placement: x1,
-                pin: p1,
-            },
-            End::Pin {
-                placement: x1,
-                pin: p2,
-            },
-        )
+        s.harness_reconnect_to(End::Pin {
+            placement: x1,
+            pin: p2,
+        })
         .unwrap();
+        // It waits for the next wire.
+        assert_eq!(s.harness_reconnect, Some(Default::default()));
         let c = s.harness_connections(x1).unwrap();
         assert!(c.pins[0].wires.is_empty());
         assert_eq!(c.pins[1].wires[0].opposite, "X2:1");

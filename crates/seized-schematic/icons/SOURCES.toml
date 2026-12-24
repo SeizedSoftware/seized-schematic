@@ -57,9 +57,24 @@
 "data.cloud_delete_local" = { kind = "own", from = "a cloud with a cross" }
 "parts.cloud_sync" = { kind = "own", from = "a cloud with two turning arrows" }
 "parts.cloud_upload" = { kind = "own", from = "a cloud with an arrow up" }
+"harness.add_to_cable_unit" = { kind = "own", from = "a frame around two lines and a plus" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
 "harness.place_loop" = { kind = "own", from = "a line with a loop in it" }
+"harness.prototype_cable" = { kind = "own", from = "a cable with its cores in a dashed square" }
+"harness.prototype_capacitor" = { kind = "own", from = "a capacitor in a dashed square" }
+"harness.prototype_connectable" = { kind = "own", from = "a connector in a dashed square" }
+"harness.prototype_fuse" = { kind = "own", from = "a fuse in a dashed square" }
+"harness.prototype_light" = { kind = "own", from = "a lamp in a dashed square" }
+"harness.prototype_resistor" = { kind = "own", from = "a resistor in a dashed square" }
+"harness.prototype_ribbon_cable" = { kind = "own", from = "a ribbon cable in a dashed square" }
+"harness.prototype_splice" = { kind = "own", from = "a splice in a dashed square" }
+"harness.prototype_wire" = { kind = "own", from = "a wire in a dashed square" }
+"harness.reconnect" = { kind = "own", from = "a wire end moving from one pin to the next" }
+"harness.remove_special" = { kind = "own", from = "a component lifted off a line" }
+"harness.replace" = { kind = "own", from = "two boxes changing places" }
+"harness.resolve_all_tasks" = { kind = "own", from = "two ticks" }
+"harness.resolve_selected_tasks" = { kind = "own", from = "a ticked box" }
 "harness.split" = { kind = "own", from = "a line cut in two" }
 "parts.library_update" = { kind = "own", from = "library books with a refresh arc" }
 "parts.library_delete_local" = { kind = "own", from = "library books with a cross" }
@@ -86,6 +101,9 @@
 "harness.place_cable_duct" = { kind = "own", from = "a slotted duct seen from the side" }
 "harness.hub" = { kind = "own", from = "two boxes joined by an arrow" }
 "harness.project_from_schematic" = { kind = "own", from = "a schematic sheet, a wire and a plus" }
+"harness.task_processing" = { kind = "own", from = "a list and a run arrow" }
+"harness.tasks" = { kind = "own", from = "rows with ticks" }
+"harness.update_parts" = { kind = "own", from = "library books with a refresh arc" }
 "harness.wire_harness_create" = { kind = "own", from = "a branching harness with a plus" }
 "harness.wire_harness_propagate" = { kind = "own", from = "a node spreading along two branches" }
 "harness.cable_drawing_create" = { kind = "own", from = "a board with two straight cables and their connectors" }
@@ -498,6 +516,8 @@
 "ui/in-layout-space" = { kind = "own", from = "cube" }
 "ui/only-in-layout-space" = { kind = "own", from = "dashed cube + exclamation mark" }
 "ui/layout-space" = { kind = "own", from = "open room corner" }
+"ui/assembly" = { kind = "own", from = "two parts in a frame" }
+"ui/placeholder" = { kind = "tabler", from = "anchor" }
 "ui/enclosure" = { kind = "own", from = "cabinet on feet" }
 "ui/frame-profile" = { kind = "own", from = "profile section" }
 "ui/wall-panel" = { kind = "own", from = "standing plate" }
@@ -638,6 +658,7 @@
 "edit.macro_box_save" = { kind = "own", from = "structure-box + device-floppy" }
 "edit.update_all_macros" = { kind = "own", from = "macro + badge sync + plus" }
 "settings.macro_update" = { kind = "own", from = "macro + settings" }
+"macros.from_step" = { kind = "tabler-derived", from = "box + own dashed window badge" }
 "macros.from_dxf" = { kind = "tabler-derived", from = "file-vector + own dashed window badge" }
 "macros.generate" = { kind = "own", from = "structure-box + arrow" }
 "macros.prepare" = { kind = "own", from = "structure-box + handle" }

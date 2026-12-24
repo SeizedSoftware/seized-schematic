@@ -243,6 +243,7 @@ pub fn replace_placement(
         out.push(Change::set(id, hd::TYPE_KEY, Value::Text(t.key().into())));
     }
     out.extend(repoint(doc, id, &map));
+    out.extend(crate::harness_leading::follow_part(doc, o, doc, part)?);
     Ok(out)
 }
 
@@ -440,12 +441,16 @@ pub fn update(
                 continue;
             }
             // The pins the old copy had, read where they still are.
-            match pin_map(&work, &next, new_part.id, &used_pins(&work, &[u.id])) {
-                Ok(map) => follow.extend(repoint(&next, u.id, &map)),
-                Err(m) => problems.extend(
-                    m.into_iter()
-                        .map(|x| format!("{}: {x}", u.text(hd::NAME_KEY))),
-                ),
+            let pins = pin_map(&work, &next, new_part.id, &used_pins(&work, &[u.id]));
+            let ways = crate::harness_leading::follow_part(&work, u, &next, new_part);
+            for r in [pins.map(|map| repoint(&next, u.id, &map)), ways] {
+                match r {
+                    Ok(c) => follow.extend(c),
+                    Err(m) => problems.extend(
+                        m.into_iter()
+                            .map(|x| format!("{}: {x}", u.text(hd::NAME_KEY))),
+                    ),
+                }
             }
         }
         if problems.is_empty() {

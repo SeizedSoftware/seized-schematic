@@ -391,8 +391,14 @@ fn queue_mails(
             )
             .optional()
             .map_err(internal)?;
-        // A member who left gets no mail.
-        let Some(email) = email else { continue };
+        // A member who left gets no mail, nor one who may no longer see the project.
+        let role = crate::accounts::role_in(c, &m.to, Product::Viewer)?.map(|r| r.access());
+        let (Some(email), Some(role)) = (email, role) else {
+            continue;
+        };
+        if !has_project(c, &p.item, &p.owner, &m.to, role)? {
+            continue;
+        }
         c.execute(
             "INSERT INTO mail_outbox (organization, recipient, subject, created)
              VALUES (?1, ?2, ?3, ?4)",

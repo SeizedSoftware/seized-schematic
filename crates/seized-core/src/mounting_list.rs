@@ -27,8 +27,10 @@ fn label(doc: &Document, o: &Object) -> String {
     crate::devices3d::label(doc, o)
 }
 
-/// The placements and copper bundles (MFG-031) with mounting lists, by label.
-pub fn headers(doc: &Document) -> Vec<&Object> {
+/// The placements and copper bundles (MFG-031) with mounting lists, by label. Those of the
+/// same label are told apart by their layout space, else by a number, so that each has a list
+/// and an entry in the manual selection of its own.
+pub fn headers(doc: &Document) -> Vec<(String, &Object)> {
     let v: Vec<&Object> = doc
         .of_class(crate::function::CLASS)
         .filter(|o| p3::is_item(o) && flagged(o))
@@ -38,8 +40,23 @@ pub fn headers(doc: &Document) -> Vec<&Object> {
     keyed.sort_by(|a, b| {
         crate::page::NaturalKey::new(&a.0).cmp(&crate::page::NaturalKey::new(&b.0))
     });
-    let v: Vec<&Object> = keyed.into_iter().map(|(_, o)| o).collect();
-    v
+    let twice = |v: &[(String, &Object)], name: &str| v.iter().filter(|x| x.0 == name).count() > 1;
+    let labels = keyed.clone();
+    for (name, o) in &mut keyed {
+        if twice(&labels, name)
+            && let Some(space) = p3::layout_space_of(doc, o).and_then(|s| doc.get(s))
+        {
+            *name = format!("{name} ({})", crate::layout_space::label(space));
+        }
+    }
+    let spaced = keyed.clone();
+    for (k, (name, _)) in keyed.iter_mut().enumerate() {
+        if twice(&spaced, name) {
+            let n = spaced[..=k].iter().filter(|x| x.0 == *name).count();
+            *name = format!("{name} #{n}");
+        }
+    }
+    keyed
 }
 
 fn legend(o: &Object) -> i64 {
@@ -76,8 +93,7 @@ pub fn rows<'a>(doc: &'a Document, header: &Object) -> Vec<&'a Object> {
 /// header and page break, so each flagged placement gets a list of its own.
 pub fn records<'a>(doc: &'a Document, _c: &Completion) -> Vec<Item<'a>> {
     let mut out = Vec::new();
-    for header in headers(doc) {
-        let name = label(doc, header);
+    for (name, header) in headers(doc) {
         let (header_refs, header_parts) =
             crate::report::parts_of(doc, p3::part_holder(doc, header));
         for (k, o) in rows(doc, header).into_iter().enumerate() {
@@ -216,6 +232,93 @@ mod tests {
             .unwrap();
         assert_eq!(first.record.objects["part_placement"][0].id, rails[1]);
         assert_eq!(first.record.page_break, panel_label);
+    }
+
+    #[test]
+    fn panels_of_one_name_have_lists_of_their_own_without_supplemental_parts() {
+        // P3D-046: each earmarked placement is an entry of the manual selection; the record
+        // type of the parts filters the rows, not that of the header's part.
+        use crate::filter::{Criterion, Filter, Operator, Row};
+        use crate::format::Choice;
+        use crate::report::{ReportSettings, apply_settings};
+        let root = Object::new(class::PROJECT);
+        let root_id = root.id;
+        let mut s = Session::new(Document::new(), PropertyRegistry::standard());
+        s.commit_system("p", vec![Change::Insert(root)]).unwrap();
+        let mut store = |_m: &seized_geom::model3d::Model| Ok("0".repeat(64));
+        for space in ["1", "2", "2"] {
+            let known = crate::layout_space::layout_spaces(&s.doc)
+                .into_iter()
+                .find(|o| o.text(crate::layout_space::NAME_KEY) == space)
+                .map(|o| o.id);
+            let space = known.unwrap_or_else(|| {
+                let (id, c) = crate::layout_space::create(&s.doc, root_id, space, "").unwrap();
+                s.commit("ls", vec![c]).unwrap();
+                id
+            });
+            let at = Rigid::IDENTITY;
+            let size = (600.0, 800.0, 3.0);
+            let (panel, mut c) =
+                m3::mounting_panel(&s.doc, &[], space, &at, size, &mut store).unwrap();
+            c.push(Change::set(panel, OUTPUT_KEY, Value::Bool(true)));
+            c.push(Change::set(
+                panel,
+                p3::NAME_KEY,
+                Value::Text("Panel".into()),
+            ));
+            let sign = crate::mechanics3d::GROUPING_KEY;
+            c.push(Change::set(panel, sign, Value::Text("MP1".into())));
+            s.commit("panel", c).unwrap();
+        }
+        let names: Vec<String> = headers(&s.doc).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names.len(), 3);
+        let mut own = names.clone();
+        own.dedup();
+        assert_eq!(own, names);
+        assert!(
+            names[0].ends_with("(1)") && names[1].ends_with("(2) #1"),
+            "{names:?}"
+        );
+
+        let mut part = Object::new(crate::parts::CLASS);
+        use crate::parts::RecordType;
+        let kind = |k: RecordType| Value::Int(k.code());
+        part.props.insert_raw(
+            crate::parts::RECORD_TYPE_KEY,
+            0,
+            kind(RecordType::Supplemental),
+        );
+        let mut header = part.clone();
+        header.props.insert_raw(
+            crate::parts::RECORD_TYPE_KEY,
+            0,
+            kind(RecordType::Component),
+        );
+        let bare = Object::new(crate::function::CLASS);
+        let registry = crate::settings::SettingsRegistry::standard();
+        let own = crate::settings::Settings::new(registry);
+        let fmt = crate::value::DisplayFormat::from_settings(&own, crate::value::Lang::new("en"));
+        let rows = |filter: &str| {
+            let items = [Some(&part), None].map(|p| {
+                let mut r = Record::with("record", &bare);
+                r.objects.insert("part".into(), p.into_iter().collect());
+                r.objects.insert("part_header_object".into(), vec![&header]);
+                crate::report::plain(r)
+            });
+            let settings = ReportSettings {
+                filter: Some(Filter {
+                    rows: vec![Row::Criterion(Criterion::new(
+                        crate::parts::RECORD_TYPE_KEY,
+                        Operator::Equal,
+                        filter,
+                    ))],
+                }),
+                ..ReportSettings::default()
+            };
+            apply_settings(items.into(), &settings, &fmt).len()
+        };
+        assert_eq!(rows(&RecordType::Supplemental.code().to_string()), 1);
+        assert_eq!(rows(&RecordType::Component.code().to_string()), 0);
     }
 
     #[test]

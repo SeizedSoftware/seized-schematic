@@ -17,7 +17,7 @@ use seized_core::viewer::{Form, Hit, Tier, Version, ViewerProject};
 use serde::Deserialize;
 
 use crate::storage::{
-    Incoming, bad, blob, checked, collect, not_found, receive, send_blob, sharing,
+    Incoming, bad, blob, checked, collect, not_found, receive_up_to, send_blob, sharing,
 };
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
@@ -142,6 +142,9 @@ pub(crate) fn may_publish(c: &Connection, who: &Caller, item: &str) -> Result<It
     Ok(it)
 }
 
+/// The largest form taken, in bytes: publishing and searching read it whole.
+const MAX_FORM: u64 = 256 << 20;
+
 /// `PUT /viewer/items/{item}/versions`: a new version of the viewer project of data-management
 /// project `item`, the project made by its first version (CLD-074), drawn by the desktop.
 pub(crate) async fn publish(
@@ -155,7 +158,7 @@ pub(crate) async fn publish(
         may_publish(c, &who, &i).map(drop)
     })
     .await?;
-    let (incoming, sha, _) = receive(&s, &h, body).await?;
+    let (incoming, sha, _) = receive_up_to(&s, &h, body, MAX_FORM).await?;
     add_version(s, h, item, incoming, sha)
         .await
         .map(|p| (StatusCode::CREATED, axum::Json(p)))
@@ -172,6 +175,10 @@ pub(crate) async fn add_version(
 ) -> Result<ViewerProject, ApiError> {
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
+        // What the program drew is as large as the project makes it.
+        if std::fs::metadata(&path).map_err(internal)?.len() > MAX_FORM {
+            return Err(bad("The project is too large for the viewer"));
+        }
         let text = std::fs::read_to_string(&path).map_err(internal)?;
         serde_json::from_str::<Form>(&text)
             .map(drop)

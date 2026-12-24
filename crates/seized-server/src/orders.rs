@@ -78,6 +78,11 @@ fn save(c: &Connection, o: &Order) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// The bytes an order of `data` takes in the database.
+fn size(data: &OrderData) -> Result<u64, ApiError> {
+    Ok(json(data)?.len() as u64)
+}
+
 fn insert(
     c: &Connection,
     who: &Caller,
@@ -348,8 +353,9 @@ pub(crate) async fn create(
 ) -> Result<(StatusCode, axum::Json<Order>), ApiError> {
     with(s.clone(), h.clone(), |_, who| may_manage(&who)).await?;
     let data = data_of(&s, &h, n.source).await?;
-    with(s, h, move |c, who| {
+    with(s.clone(), h, move |c, who| {
         may_manage(&who)?;
+        crate::storage::room(c, &s, &who.organization, size(&data)?)?;
         let o = insert(c, &who, &n.name, &n.workplaces, &data)?;
         Ok((StatusCode::CREATED, axum::Json(o)))
     })
@@ -365,8 +371,10 @@ pub(crate) async fn series(
     with(s.clone(), h.clone(), |_, who| may_manage(&who)).await?;
     let names = po::series_names(&n.base, n.count, &n.names).map_err(bad)?;
     let data = data_of(&s, &h, n.source).await?;
-    with(s, h, move |c, who| {
+    with(s.clone(), h, move |c, who| {
         may_manage(&who)?;
+        let all = size(&data)?.saturating_mul(names.len() as u64);
+        crate::storage::room(c, &s, &who.organization, all)?;
         let t = now();
         let mut out = Vec::new();
         for (k, name) in names.iter().enumerate() {
@@ -519,17 +527,17 @@ pub(crate) async fn update(
     })
     .await?;
     let data = data_of(&s, &h, u.source).await?;
-    let dir = s.dir.clone();
-    with(s, h, move |c, who| {
+    with(s.clone(), h, move |c, who| {
         may_manage(&who)?;
         let mut o = load(c, &who, &id)?;
         let sum = o.update(&data).map_err(conflict)?;
         if u.preview {
             return Ok(axum::Json(sum));
         }
+        crate::storage::room(c, &s, &who.organization, size(&data)?)?;
         o.edited = now();
         save(c, &o)?;
-        drop_models(c, &dir, &who)?;
+        drop_models(c, &s.dir, &who)?;
         Ok(axum::Json(sum))
     })
     .await

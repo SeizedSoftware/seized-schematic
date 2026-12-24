@@ -365,10 +365,13 @@ impl AppState {
             }
             return Ok(true);
         }
-        if self.harness_add_point.take().is_some()
-            || self.harness_reconnect.take().is_some()
-            || self.end_harness_clicks()
-        {
+        // HWS-052: the settings of a prototype are accepted, as with Continue.
+        if self.harness_prototype_asks() {
+            // What stands in the way is shown beside them.
+            let _ = self.continue_harness_prototype();
+            return Ok(true);
+        }
+        if self.harness_add_point.take().is_some() || self.end_harness_clicks() {
             return Ok(true);
         }
         if let Some(r) = &self.harness_route_clicks {
@@ -498,6 +501,7 @@ impl AppState {
         self.end_harness_clicks();
         self.harness_drawing = None;
         self.harness_route_clicks = None;
+        self.harness_prototype = None;
     }
 
     /// Ends the commands that wait for clicks one after the other. `true` when one did.
@@ -505,6 +509,8 @@ impl AppState {
         self.harness_reshape.take().is_some()
             | self.harness_attaching.take().is_some()
             | self.harness_points.take().is_some()
+            | self.harness_reconnect.take().is_some()
+            | self.end_harness_prototype()
     }
 
     /// Esc lets go of the point, then the handles; Delete takes the chosen control point,

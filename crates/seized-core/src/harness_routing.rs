@@ -164,9 +164,14 @@ pub(crate) fn set_routed(id: ObjectId, segs: &[Segment]) -> Change {
     Change::set(id, ROUTED_KEY, Value::Text(segments_text(segs)))
 }
 
-/// The routes of the paths running through organizer `o`, and what protections cover of it, once `f` has put each of its
-/// segments, given by index and whether it is run backwards, into the new ones.
-fn rerouted(doc: &Document, o: &Object, f: &dyn Fn(usize, bool) -> Vec<usize>) -> Vec<Change> {
+/// The routes of the paths running through organizer `o`, and what protections cover of it,
+/// once `f` has put each of its segments, given by index and whether it is run backwards, into
+/// the new ones.
+pub(crate) fn rerouted(
+    doc: &Document,
+    o: &Object,
+    f: &dyn Fn(usize, bool) -> Vec<usize>,
+) -> Vec<Change> {
     let points = hpa::points(doc, o);
     let Some(document) = o.parent else {
         return Vec::new();

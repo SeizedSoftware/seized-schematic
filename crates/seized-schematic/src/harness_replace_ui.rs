@@ -1,15 +1,13 @@
-//! Replacing and updating parts in the app (T10.52; spec HPRJ-063, HPRJ-064): the document
-//! panel's Replace and update section. Replace puts the part chosen in the part navigator
-//! in the place of the selected objects of one kind, refused with what the new part lacks
-//! (the data mismatch). Update parts from library lists the parts the library holds newer,
-//! takes the ticked ones with Start and lists the replaced ones and, struck through in the
-//! error colour with their reasons, the ones not replaced.
+//! Replacing and updating parts in the app (T10.52, T14.23; spec HPRJ-063, HPRJ-064). Replace
+//! puts the part chosen in the part navigator in the place of the selected objects of one
+//! kind; what the new part lacks is listed in a window. Update parts from library lists the
+//! parts the library holds newer, takes the ticked ones with Update and lists the replaced ones
+//! and, struck through in the error colour with their reasons, the ones not replaced.
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_replace::{self as rp, Updated};
 
-use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
 impl AppState {
@@ -36,13 +34,18 @@ impl AppState {
         let mut work = doc.clone();
         let mut changes = Vec::new();
         for id in &ids {
-            let cs = rp::replace(&work, document, *id, &part).map_err(|m| {
-                let name = work
-                    .get(*id)
-                    .map_or("", |o| o.text(hd::NAME_KEY))
-                    .to_string();
-                format!("Data mismatch for {name}: {n} needs {}", m.join(", "))
-            })?;
+            let cs = match rp::replace(&work, document, *id, &part) {
+                Ok(cs) => cs,
+                Err(needs) => {
+                    let of = work
+                        .get(*id)
+                        .map_or("", |o| o.text(hd::NAME_KEY))
+                        .to_string();
+                    let e = format!("Data mismatch for {of}: {n} needs {}", needs.join(", "));
+                    self.harness_mismatch = Some(DataMismatch { of, part: n, needs });
+                    return Err(e);
+                }
+            };
             seized_core::command::apply_raw(&mut work, cs.clone());
             changes.extend(cs);
         }
@@ -64,44 +67,66 @@ impl AppState {
     }
 }
 
-/// The section's state: parts left unticked and the last update's outcome.
-#[derive(Debug, Clone, Default)]
-struct Panel {
-    unticked: Vec<(String, String)>,
-    result: Vec<Updated>,
+/// What the part to replace with lacks (HPRJ-063), for its window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataMismatch {
+    of: String,
+    part: String,
+    needs: rp::Mismatch,
 }
 
-/// The document panel's Replace and update section.
-pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks: &mut Vec<Ask>) {
-    let Ok(doc) = state.project_doc() else { return };
-    let salt = egui::Id::unique("harness_replace_panel");
-    let mut p: Panel = ui.data_mut(|x| x.get_temp(salt)).unwrap_or_default();
-    egui::CollapsingHeader::new(i.tr("Replace and update"))
-        .id_salt("harness_replace_section")
-        .show(ui, |ui| {
-            if ui
-                .add_enabled(
-                    !state.selection3d.is_empty(),
-                    egui::Button::new(i.tr("Replace")),
-                )
-                .on_hover_text(i.tr("The part chosen in the part navigator"))
-                .clicked()
-            {
-                asks.push(Box::new(|s: &mut AppState| s.replace_harness_selection()));
+/// Replace: data mismatch, which only informs.
+pub fn mismatch_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(m) = &state.harness_mismatch else {
+        return;
+    };
+    let i = &state.i18n;
+    let (mut open, mut close) = (true, false);
+    egui::Window::new(i.tr("Replace: data mismatch"))
+        .id(egui::Id::unique("harness_mismatch"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(format!("{} {}", i.tr("Not replaced:"), m.of));
+            ui.label(format!("{} {}", i.tr("What is missing in part"), m.part));
+            for n in &m.needs {
+                ui.label(format!("• {n}"));
             }
-            ui.separator();
-            ui.label(i.tr("Update parts from library"));
-            let Ok(library) = state.library_doc() else {
-                ui.label(i.tr("Open the harness library first"));
-                return;
-            };
-            let outdated = rp::outdated(doc, library);
+            close = ui.button(i.tr("OK")).clicked();
+        });
+    if !open || close {
+        state.harness_mismatch = None;
+    }
+}
+
+/// Update parts from library: the parts left unticked and the last update's outcome.
+#[derive(Debug, Clone, Default)]
+pub struct Updating {
+    unticked: Vec<(String, String)>,
+    result: Vec<Updated>,
+    message: Option<String>,
+}
+
+/// The window of Update parts from library (HPRJ-064).
+pub fn update_window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut p) = state.harness_updating.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let (outdated, closed) = match (state.project_doc(), state.library_doc()) {
+        (Ok(doc), Ok(library)) => (rp::outdated(doc, library), None),
+        (Err(e), _) | (_, Err(e)) => (Vec::new(), Some(e)),
+    };
+    let (mut open, mut start) = (true, false);
+    egui::Window::new(i.tr("Update parts from library"))
+        .id(egui::Id::unique("harness_update_parts"))
+        .open(&mut open)
+        .resizable(false)
+        .show(ctx, |ui| {
             for key in &outdated {
                 let mut on = !p.unticked.contains(key);
-                if ui
-                    .checkbox(&mut on, format!("{} {}", key.0, key.1))
-                    .changed()
-                {
+                let label = format!("{} {}", key.0, key.1);
+                if ui.checkbox(&mut on, label).changed() {
                     if on {
                         p.unticked.retain(|k| k != key);
                     } else {
@@ -109,30 +134,10 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }
                 }
             }
-            if outdated.is_empty() {
+            if let Some(m) = closed.as_ref().or(p.message.as_ref()) {
+                ui.colored_label(ui.visuals().warn_fg_color, m);
+            } else if outdated.is_empty() {
                 ui.label(i.tr("Every part is up to date"));
-            }
-            let wanted: Vec<(String, String)> = outdated
-                .iter()
-                .filter(|k| !p.unticked.contains(k))
-                .cloned()
-                .collect();
-            if ui
-                .add_enabled(!wanted.is_empty(), egui::Button::new(i.tr("Start")))
-                .clicked()
-            {
-                // The outcome comes back through the panel's memory.
-                let id = egui::Id::unique("harness_update_result");
-                let ctx = ui.ctx().clone();
-                asks.push(Box::new(move |s: &mut AppState| {
-                    let r = s.update_harness_parts(&wanted)?;
-                    ctx.data_mut(|x| x.insert_temp(id, r));
-                    Ok(())
-                }));
-            }
-            let id = egui::Id::unique("harness_update_result");
-            if let Some(r) = ui.data_mut(|x| x.remove_temp::<Vec<Updated>>(id)) {
-                p.result = r;
             }
             for u in &p.result {
                 let text = egui::RichText::new(format!("{} {}", u.number, u.variant));
@@ -143,8 +148,49 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                         .on_hover_text(u.problems.join("\n"));
                 }
             }
+            let any = outdated.iter().any(|k| !p.unticked.contains(k));
+            start = ui
+                .add_enabled(any, egui::Button::new(i.tr("Update")))
+                .clicked();
         });
-    ui.data_mut(|x| x.insert_temp(salt, p));
+    if start {
+        p.message = None;
+        let wanted: Vec<_> = outdated
+            .into_iter()
+            .filter(|k| !p.unticked.contains(k))
+            .collect();
+        match state.update_harness_parts(&wanted) {
+            Ok(r) => p.result = r,
+            Err(e) => p.message = Some(e),
+        }
+    }
+    state.harness_updating = open.then_some(p);
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::{ActionDef, ActionError, KeyScope};
+    r.register(
+        ActionDef::new(
+            "harness.replace",
+            "Replace",
+            "Put the part chosen in the part navigator in the place of the selected objects",
+        )
+        .scope(KeyScope::View3d),
+        |s: &mut AppState, _| s.replace_harness_selection().map_err(ActionError::Failed),
+    );
+    r.register(
+        ActionDef::new(
+            "harness.update_parts",
+            "Update parts from library",
+            "Take the parts that are newer in the library into the project, with what uses them",
+        )
+        .scope(KeyScope::View3d),
+        |s: &mut AppState, _| {
+            s.required_harness_document().map_err(ActionError::Failed)?;
+            s.harness_updating = Some(Updating::default());
+            Ok(())
+        },
+    );
 }
 
 #[cfg(test)]

@@ -375,26 +375,29 @@ fn hex(bytes: &[u8]) -> String {
 /// The largest upload the caller may make now: a free organization has what is left of its
 /// storage, since anybody can make one on an open server.
 async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
-    let (most, whole, dir) = (s.max_upload, s.free_storage, s.dir.clone());
+    let state = s.clone();
     with(s.clone(), headers.clone(), move |c, who| {
-        if crate::accounts::organizations::kind(c, &who.organization)? == OrganizationKind::Company
-        {
-            return Ok(most);
-        }
-        let used = stored_bytes(c, &dir, &who.organization)?;
-        let left = whole.saturating_sub(used);
-        if left == 0 {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "The organization's storage is full".into(),
-            ));
-        }
-        Ok(most.min(left))
+        Ok(state.max_upload.min(room(c, &state, &who.organization, 1)?))
     })
     .await
 }
 
-/// The bytes of all files organization `org` keeps here.
+/// What organization `org` may still store, at least `needed` bytes; without end for a company.
+pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Result<u64, ApiError> {
+    if crate::accounts::organizations::kind(c, org)? == OrganizationKind::Company {
+        return Ok(u64::MAX);
+    }
+    let left = s.free_storage.saturating_sub(stored_bytes(c, &s.dir, org)?);
+    if left < needed {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The organization's storage is full".into(),
+        ));
+    }
+    Ok(left)
+}
+
+/// The bytes of all files and orders organization `org` keeps here.
 fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
     let files: Vec<Option<String>> = c
         .prepare(
@@ -416,21 +419,40 @@ fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> 
                 .collect::<Result<_, _>>()
         })
         .map_err(internal)?;
-    Ok(files
+    let orders: i64 = c
+        .query_row(
+            "SELECT coalesce(SUM(length(CAST(body AS BLOB))), 0) FROM orders WHERE organization = ?1",
+            params![org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let files: u64 = files
         .iter()
         .flatten()
         .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
         .map(|m| m.len())
-        .sum())
+        .sum();
+    Ok(files + orders.unsigned_abs())
 }
 
-/// Streams `body` into a new temporary file, hashing it; refused with 413 past `limit`.
+/// Streams `body` into a new temporary file, hashing it; refused with 413 past what the caller
+/// may upload.
 pub(crate) async fn receive(
     s: &AppState,
     headers: &HeaderMap,
-    mut body: Body,
+    body: Body,
 ) -> Result<(Incoming, String, u64), ApiError> {
-    let limit = allowance(s, headers).await?;
+    receive_up_to(s, headers, body, u64::MAX).await
+}
+
+/// [`receive`] for a file of at most `most` bytes.
+pub(crate) async fn receive_up_to(
+    s: &AppState,
+    headers: &HeaderMap,
+    mut body: Body,
+    most: u64,
+) -> Result<(Incoming, String, u64), ApiError> {
+    let limit = allowance(s, headers).await?.min(most);
     let too_large = || {
         ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,

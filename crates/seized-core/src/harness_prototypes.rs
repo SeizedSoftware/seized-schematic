@@ -7,12 +7,14 @@
 //! general property set on one prototype goes to every prototype of its type. A prototype
 //! is replaced by a library part with Replace (`harness_replace`).
 
+use seized_geom::view3d::{Mesh, v3};
+
 use crate::command::Change;
 use crate::harness_cable::{self as hc, Node};
 use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_part as hp;
-use crate::harness_paths::{self as hpa, Draft, End, EndField, EndSide, PathKind};
+use crate::harness_paths::{self as hpa, Draft, End, PathKind};
 use crate::harness_pins as pn;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts;
@@ -37,6 +39,8 @@ pub const SHARED_KEYS: [&str; 7] = [
 ];
 /// The most wires or pins added at once (HWS-053).
 pub const MAX_ADDED: usize = 100;
+/// The sides a cylinder is drawn with.
+const SIDES: usize = 24;
 
 /// Whether part `o` is a rapid prototype.
 pub fn is_prototype(o: &Object) -> bool {
@@ -107,6 +111,73 @@ pub fn next_number(doc: &Document, t: ItemType) -> String {
         .expect("a free number")
 }
 
+/// The shape a connectable prototype is drawn as (HWS-052).
+pub const SHAPE_KEY: &str = "part.harness_prototype_shape";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum Shape {
+    /// Only its grouped pin.
+    Pin,
+    #[default]
+    Cuboid,
+    Cylinder,
+}
+
+impl Shape {
+    pub const ALL: [Shape; 3] = [Shape::Pin, Shape::Cuboid, Shape::Cylinder];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Shape::Pin => "pin",
+            Shape::Cuboid => "cuboid",
+            Shape::Cylinder => "cylinder",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Shape::Pin => "Only grouped pin",
+            Shape::Cuboid => "Cuboid",
+            Shape::Cylinder => "Cylinder",
+        }
+    }
+}
+
+/// Prototype `part` as a body around the origin in `color`: its shape and size, along X; none
+/// for what is no prototype with a shape.
+pub fn body(doc: &Document, part: &Object, color: [f32; 4]) -> Option<Mesh> {
+    let shape = Shape::ALL
+        .into_iter()
+        .find(|s| s.key() == part.text(SHAPE_KEY))?;
+    let h = part.get(crate::part_data::WIDTH_KEY)?.as_dec()? / 2.0;
+    let along = |h: f64| [v3(-h, 0.0, 0.0), v3(h, 0.0, 0.0)];
+    Some(match shape {
+        Shape::Cuboid => Mesh::cuboid(v3(-h, -h, -h), v3(h, h, h), color),
+        Shape::Cylinder => Mesh::tube(&along(h), h, SIDES, color),
+        Shape::Pin => {
+            let group = pn::container(doc, part.id)?;
+            let r = group.get(pn::RADIUS_KEY)?.as_dec()?;
+            Mesh::tube(&along(r / 2.0), r, SIDES, color)
+        }
+    })
+}
+
+/// The colour prototype `part` was given.
+pub fn color(part: &Object) -> Option<[f32; 4]> {
+    let color = || crate::connection_data::rgba(part.text(hs_color()));
+    is_prototype(part).then(color)?
+}
+
+/// A document of its own holding the part `spec` describes, numbered as the next of its type in
+/// `project`: from it the part is placed as one from a library is.
+pub fn source(project: &Document, spec: &Spec) -> Result<(Document, String), String> {
+    let mut doc = Document::new();
+    doc.insert(Object::new(crate::props::class::PROJECT));
+    let (number, cs) = make_as(&doc, spec, next_number(project, spec.item_type()))?;
+    crate::command::apply_raw(&mut doc, cs);
+    Ok((doc, number))
+}
+
 /// What a prototype is made of (HWS-052's placement settings).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Spec {
@@ -135,6 +206,7 @@ pub enum Spec {
     /// A connectable object with one (ribbon) grouped pin of `pins` pins.
     Connectable {
         ribbon: bool,
+        shape: Shape,
         size: f64,
         color: String,
         pins: usize,
@@ -196,8 +268,11 @@ fn at_least_one(n: usize, what: &str) -> Result<(), String> {
 /// Make the prototype part `spec` describes (HWS-052) in `doc`'s parts copy. Returns its
 /// number.
 pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String> {
+    make_as(doc, spec, next_number(doc, spec.item_type()))
+}
+
+fn make_as(doc: &Document, spec: &Spec, number: String) -> Result<(String, Vec<Change>), String> {
     let t = spec.item_type();
-    let number = next_number(doc, t);
     let (pid, mut out) = new_part(doc, &number, t)?;
     let set = |out: &mut Vec<Change>, k: &str, v: Value| {
         if let Some(Change::Insert(p)) = out
@@ -213,14 +288,10 @@ pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String
             outside_diameter,
             color,
         } => {
+            set(&mut out, pn::CROSS_SECTION_KEY, Value::Dec(*cross_section));
             set(
                 &mut out,
-                crate::harness_cable::NODE_SECTION_KEY,
-                Value::Dec(*cross_section),
-            );
-            set(
-                &mut out,
-                hc::NODE_DIAMETER_KEY,
+                pn::OUTSIDE_DIAMETER_KEY,
                 Value::Dec(*outside_diameter),
             );
             set(&mut out, hs_color(), Value::Text(color.clone()));
@@ -277,6 +348,7 @@ pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String
         }
         Spec::Connectable {
             ribbon,
+            shape,
             size,
             color,
             pins,
@@ -284,6 +356,7 @@ pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String
             prefix,
         } => {
             at_least_one(*pins, "pin")?;
+            set(&mut out, SHAPE_KEY, Value::Text(shape.key().into()));
             set(&mut out, crate::part_data::WIDTH_KEY, Value::Dec(*size));
             set(&mut out, hs_color(), Value::Text(color.clone()));
             let mut group = Object::new(pn::PIN_CLASS);
@@ -316,6 +389,11 @@ pub fn make(doc: &Document, spec: &Spec) -> Result<(String, Vec<Change>), String
                 return Err(format!("{} is no special component", kind.label()));
             }
             at_least_one(*pins, "pin")?;
+            set(
+                &mut out,
+                SHAPE_KEY,
+                Value::Text(Shape::Cylinder.key().into()),
+            );
             set(&mut out, crate::part_data::WIDTH_KEY, Value::Dec(*size));
             set(&mut out, hs_color(), Value::Text(color.clone()));
             for k in 1..=*pins {
@@ -348,21 +426,11 @@ pub fn place(
         Spec::Cable { .. } | Spec::RibbonCable { .. } => crate::harness_cable_place::place(
             &work, document, &number, "", start, points, end, false,
         )?,
-        Spec::Wire {
-            outside_diameter, ..
-        } => {
+        Spec::Wire { .. } => {
             let mut d = Draft::new(PathKind::Wire, Default::default());
             d.start = Some(start);
             d.points = points.to_vec();
-            let (id, mut cs) = hpa::finish(&work, document, &d, end, Some((&number, "")))?;
-            for side in [EndSide::A, EndSide::B] {
-                cs.push(Change::set(
-                    id,
-                    EndField::OutsideDiameter.key(side),
-                    Value::Dec(*outside_diameter),
-                ));
-            }
-            (id, cs)
+            hpa::finish(&work, document, &d, end, Some((&number, "")))?
         }
         Spec::Connectable { .. } | Spec::Special { .. } => {
             let at = hpa::end_position(&work, start).ok_or("Choose where the prototype goes")?;
@@ -455,6 +523,90 @@ pub fn add_pins(doc: &Document, placement: ObjectId, n: usize) -> Result<Vec<Cha
         .collect())
 }
 
+/// The properties prototype part `part` is edited by besides the general ones (HWS-053), each
+/// with the object holding it: the part, a cable's insulation, or the pin chosen as `pin`.
+pub fn own_properties(
+    doc: &Document,
+    part: &Object,
+    pin: Option<ObjectId>,
+) -> Vec<(ObjectId, &'static str)> {
+    let of = |keys: &[&'static str]| keys.iter().map(|k| (part.id, *k)).collect::<Vec<_>>();
+    let mut out = match hl::item_type(part) {
+        Some(ItemType::Wire) => of(&[
+            pn::CROSS_SECTION_KEY,
+            pn::OUTSIDE_DIAMETER_KEY,
+            hs_color(),
+            pn::BENDING_FACTOR_KEY,
+            pn::ELECTRICAL_CLASS_KEY,
+        ]),
+        Some(ItemType::Cable) => {
+            let mut out = of(&[hc::BENDING_FACTOR_KEY, hc::ELECTRICAL_CLASS_KEY]);
+            let jacket = hc::children(doc, part.id)
+                .into_iter()
+                .find(|n| hc::node_kind(n) == Some(Node::Insulator));
+            if let Some(j) = jacket {
+                out.insert(0, (j.id, hc::NODE_COLOR_KEY));
+                out.insert(0, (j.id, hc::NODE_DIAMETER_KEY));
+            }
+            out
+        }
+        Some(ItemType::RibbonCable) => of(&[
+            crate::part_data::WIDTH_KEY,
+            crate::part_data::HEIGHT_KEY,
+            hs_color(),
+            hc::ELECTRICAL_CLASS_KEY,
+        ]),
+        Some(t) => {
+            let mut out = of(crate::harness_special::fields(t));
+            if !t.is_special_component() {
+                out.extend(of(&[crate::part_data::WIDTH_KEY, hs_color()]));
+            }
+            out.extend(of(&pn::REQUIRED_KEYS.map(|k| k.0)));
+            out
+        }
+        None => Vec::new(),
+    };
+    if let Some(p) = pin {
+        let settings = pn::SETTINGS.map(|s| s.1);
+        let keys = [pn::DESIGNATION_KEY, pn::COLOR_KEY]
+            .into_iter()
+            .chain(settings);
+        out.extend(keys.map(|k| (p, k)));
+    }
+    out
+}
+
+/// The types a prototype connectable object is given once it is placed (HWS-052).
+pub const CONNECTABLE_TYPES: [ItemType; 3] = [
+    ItemType::Connector,
+    ItemType::ConnectableObject,
+    ItemType::Terminal,
+];
+
+/// Connectable prototype part `number` made one of [`CONNECTABLE_TYPES`], and what is placed
+/// of it.
+pub fn set_type(doc: &Document, number: &str, t: ItemType) -> Result<Vec<Change>, String> {
+    let part = prototype_part(doc, number)?;
+    let is = |t: &ItemType| CONNECTABLE_TYPES.contains(t);
+    if !hl::item_type(part).is_some_and(|t| is(&t)) || !is(&t) {
+        return Err("Only a connectable object's type is chosen".into());
+    }
+    let (generic, group, sub) = t.default_classification();
+    let text = |id, k, v: &str| Change::set(id, k, Value::Text(v.into()));
+    let mut out = vec![
+        text(part.id, hl::TYPE_KEY, t.key()),
+        text(part.id, parts::GENERIC_GROUP_KEY, generic),
+        text(part.id, parts::GROUP_KEY, group),
+        text(part.id, parts::SUBGROUP_KEY, sub),
+    ];
+    out.extend(
+        doc.of_class(hd::PLACEMENT_CLASS)
+            .filter(|o| o.text(hd::PART_KEY) == number)
+            .map(|o| text(o.id, hd::TYPE_KEY, t.key())),
+    );
+    Ok(out)
+}
+
 /// Whether document `document` shares prototypes' general properties (HPRJ-096).
 pub fn sharing(doc: &Document, document: ObjectId) -> bool {
     doc.get(document)
@@ -517,6 +669,7 @@ mod tests {
     fn connector(pins: usize) -> Spec {
         Spec::Connectable {
             ribbon: false,
+            shape: Shape::Cuboid,
             size: 20.0,
             color: "#000000".into(),
             pins,

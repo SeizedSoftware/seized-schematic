@@ -963,6 +963,7 @@ impl SeizedSchematicApp {
             Dialog::RenameDevice(_) => "Rename device",
             Dialog::StructureBox(_) => "Structure box",
             Dialog::MacroBox(_) => "Macro box",
+            Dialog::LayoutSpace(_) => "Layout space",
             Dialog::ConfirmSubordinateUpdate { .. } => "Update macro",
             Dialog::RenameIdentifier { .. } => "Rename structure identifier",
             Dialog::GenerateMacros(_) => "Generate macros automatically",
@@ -1324,6 +1325,9 @@ impl SeizedSchematicApp {
                 }
                 Dialog::StructureBox(d) => {
                     keep = !crate::boxes_ui::dialog_ui(&mut self.state, ui, &i, d);
+                }
+                Dialog::LayoutSpace(d) => {
+                    keep = !crate::layout_space_props_ui::dialog_ui(&mut self.state, ui, &i, d);
                 }
                 Dialog::MacroBox(d) => {
                     keep = !crate::macro_box_ui::dialog_ui(&mut self.state, ui, &i, d);
@@ -2404,13 +2408,23 @@ pub(crate) fn structure_editor(
     {
         *v = value;
     }
-    let mut pick = None;
     ui.label(RichText::new(i.tr("Full page name")).strong());
+    structure_grid(ui, i, structure, syntax)
+}
+
+/// The rows of [`structure_editor`]; returns the block whose picker was asked for.
+pub(crate) fn structure_grid(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    structure: &mut [(Block, String)],
+    syntax: &Syntax,
+) -> Option<Block> {
+    let mut pick = None;
     egui::Grid::new("structure").num_columns(3).show(ui, |ui| {
         for (block, value) in structure.iter_mut() {
             let sign = syntax.sign(*block);
             let l = ui.label(format!("{} ({sign})", i.tr(block.label())));
-            ui.add(egui::TextEdit::singleline(value).desired_width(200.0))
+            ui.add(egui::TextEdit::singleline(value).min_size(egui::vec2(200.0, 0.0)))
                 .labelled_by(l.id);
             if ui
                 .small_button("…")
@@ -3132,6 +3146,11 @@ impl SeizedSchematicApp {
         crate::harness_attached_ui::window(&mut self.state, &ctx);
         crate::harness_attach_ui::window(&mut self.state, &ctx);
         crate::harness_points_ui::window(&mut self.state, &ctx);
+        crate::harness_replace_ui::mismatch_window(&mut self.state, &ctx);
+        crate::harness_replace_ui::update_window(&mut self.state, &ctx);
+        crate::harness_cable_units_ui::window(&mut self.state, &ctx);
+        crate::harness_prototypes_ui::window(&mut self.state, &ctx);
+        crate::harness_reconnect_ui::window(&mut self.state, &ctx);
         crate::harness_hub_ui::window(&mut self.state, &ctx);
         crate::harness_group_ui::keys(&mut self.state, &ctx);
         crate::harness_nailboard_ui::wizard(&mut self.state, &ctx);
@@ -3145,6 +3164,8 @@ impl SeizedSchematicApp {
         crate::config_workbench_ui::prune_editors(&mut self.state);
         crate::export3d_ui::window(&mut self.state, &ctx);
         crate::import3d_ui::window(&mut self.state, &ctx);
+        crate::step_macro_ui::window(&mut self.state, &ctx);
+        crate::interpret3d_ui::window(&mut self.state, &ctx);
         crate::filter_ui::picker(&mut self.state, &ctx);
         crate::find_ui::results_window(&mut self.state, &ctx);
         crate::table_edit_ui::window(&mut self.state, &ctx);
@@ -3256,6 +3277,7 @@ mod ui_tests {
     mod import3d;
     mod large_project;
     mod list_import;
+    mod macros3d;
     mod manual;
     mod manufacturing;
     mod model_views;

@@ -42,6 +42,8 @@ pub enum NewMacro {
     WindowOnNewPage,
     /// A macro box drawn on the open page.
     WindowOnCurrentPage,
+    /// A 3D macro in a new layout space (P3D-044).
+    LayoutSpace,
 }
 
 /// The list's columns (MAC-011).
@@ -187,6 +189,13 @@ impl AppState {
 
     /// Go to (graphic): the page of the selected macro opens with its box selected.
     pub fn go_to_macro(&mut self, source: ObjectId) {
+        let object = self.session().and_then(|s| s.doc.get(source));
+        if object.is_some_and(|o| o.class == seized_core::layout_space::CLASS) {
+            if let Err(e) = self.open_layout_space(source) {
+                self.status = e;
+            }
+            return;
+        }
         let Some((page, is_box)) = self.session().and_then(|s| {
             let o = s.doc.get(source)?;
             if mb::is(o) {
@@ -239,6 +248,21 @@ impl AppState {
                         )],
                     )
                     .map_err(|e| e.to_string())
+            }
+            NewMacro::LayoutSpace => {
+                let space = self.new_layout_space()?;
+                if !dir.is_empty() {
+                    let own = self.session().and_then(|s| s.doc.get(space));
+                    let own = own.map_or("", |o| seized_core::macro3d::space::name(o));
+                    let name = mb::in_directory(own, dir);
+                    let key = seized_core::macro3d::space::NAME_KEY;
+                    let name = seized_core::value::Value::Text(name);
+                    let change = seized_core::command::Change::set(space, key, name);
+                    self.commit_3d("3D macro", vec![change])?;
+                }
+                self.open_layout_space(space)?;
+                self.layout_space_properties(space);
+                Ok(())
             }
             NewMacro::WindowOnNewPage | NewMacro::WindowOnCurrentPage => {
                 if what == NewMacro::WindowOnNewPage {
@@ -374,6 +398,7 @@ fn context_menu(
                     "Window macro on current page",
                     NewMacro::WindowOnCurrentPage,
                 ),
+                ("3D macro (new layout space)", NewMacro::LayoutSpace),
             ] {
                 if ui.button(i.tr(label)).clicked() {
                     *ask = Some(Ask::New(what, dir.to_string()));
@@ -392,10 +417,9 @@ fn context_menu(
             ui.close();
         }
     };
-    let is_box = state
-        .session()
-        .and_then(|s| s.doc.get(first))
-        .is_some_and(mb::is);
+    let object = state.session().and_then(|s| s.doc.get(first));
+    let is_box = object.is_some_and(mb::is);
+    let is_space = object.is_some_and(|o| o.class == seized_core::layout_space::CLASS);
     item(
         ui,
         macro_project,
@@ -434,7 +458,7 @@ fn context_menu(
         crate::nav_commands::Rows::Other,
         Some(&state.macro_nav.mode),
     );
-    item(ui, is_box, "Properties", Ask::Properties(first));
+    item(ui, is_box || is_space, "Properties", Ask::Properties(first));
     ui.separator();
     item(ui, state.can_edit() && is_box, "Delete", Ask::Delete);
     if let Some(c) = common {
@@ -483,7 +507,12 @@ fn run(state: &mut AppState, a: Ask) {
             Ok(())
         }
         Ask::Properties(b) => {
-            state.open_macro_box(b);
+            let object = state.session().and_then(|s| s.doc.get(b));
+            if object.is_some_and(mb::is) {
+                state.open_macro_box(b);
+            } else {
+                state.layout_space_properties(b);
+            }
             Ok(())
         }
         Ask::Delete => state.delete_selected_macro_boxes(),
@@ -567,7 +596,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let entries = state.project_macros();
     if entries.is_empty() {
         ui.weak(if state.is_macro_project() {
-            i.tr("No macro boxes or page macros yet.")
+            i.tr("No macro boxes, page macros or layout spaces with items yet.")
         } else {
             i.tr("No inserted macros with their boxes.")
         });

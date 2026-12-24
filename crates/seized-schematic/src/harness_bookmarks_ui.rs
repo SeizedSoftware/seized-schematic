@@ -40,6 +40,11 @@ impl AppState {
                 .map(|b| &b.session.doc)
                 .ok_or_else(|| "The bookmarks are not open".into()),
             Source::Project => self.project_doc(),
+            Source::Prototype => self
+                .harness_prototype
+                .as_ref()
+                .map(|p| &p.source.0)
+                .ok_or_else(|| "No prototype is in hand".into()),
         }
     }
 

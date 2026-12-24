@@ -5,6 +5,7 @@
 use seized_geom::design::Aux;
 use seized_geom::view3d::Vec3;
 
+use crate::command::Change;
 use crate::harness_doc as hd;
 use crate::harness_library::ItemType;
 use crate::harness_part_logic as lg;
@@ -27,6 +28,35 @@ pub fn kind(o: &Object) -> Option<&'static str> {
     }
 }
 
+/// A way through leading part `part` in its own coordinates.
+struct Way {
+    name: String,
+    /// A clip point: a way from the point to itself.
+    clip: bool,
+    line: Vec<Vec3>,
+}
+
+/// The ways through leading part `part`: its leading paths, then its clip points.
+fn own_ways(doc: &Document, part: &Object) -> Vec<Way> {
+    let mut out: Vec<Way> = w3::objects(doc, part.id)
+        .into_iter()
+        .filter_map(|x| {
+            let own = w3::world(doc, x);
+            let (clip, line) = match w3::aux(x)? {
+                Aux::LeadingPath { points, .. } if points.len() > 1 => {
+                    (false, points.into_iter().map(|p| own.apply(p)).collect())
+                }
+                Aux::ClipPoint { .. } => (true, vec![own.t; 2]),
+                _ => return None,
+            };
+            let name = x.text(w3::NAME_KEY).to_string();
+            Some(Way { name, clip, line })
+        })
+        .collect();
+    out.sort_by_key(|w| w.clip);
+    out
+}
+
 /// The ways through placed leading part `o` in document coordinates: its leading paths, then
 /// its clip points, each as a way from the point to itself.
 pub fn ways(doc: &Document, o: &Object) -> Vec<Vec<Vec3>> {
@@ -39,20 +69,60 @@ pub fn ways(doc: &Document, o: &Object) -> Vec<Vec<Vec3>> {
         return Vec::new();
     };
     let at = lg::window_frame(doc, o);
-    let (mut paths, mut clips) = (Vec::new(), Vec::new());
-    for x in w3::objects(doc, part.id) {
-        let own = w3::world(doc, x);
-        match w3::aux(x) {
-            Some(Aux::LeadingPath { points, .. }) if points.len() > 1 => {
-                let line = points.into_iter().map(|p| at.apply(own.apply(p)));
-                paths.push(line.collect());
-            }
-            Some(Aux::ClipPoint { .. }) => clips.push(vec![at.apply(own.t); 2]),
-            _ => {}
-        }
+    own_ways(doc, part)
+        .into_iter()
+        .map(|w| w.line.into_iter().map(|p| at.apply(p)).collect())
+        .collect()
+}
+
+/// The routes through placed leading part `o` of `doc` when its part becomes `new` of
+/// `new_doc` (HPRJ-063): each way a path takes goes on through the new part's way of that
+/// name. The ways the new part lacks are listed.
+pub fn follow_part(
+    doc: &Document,
+    o: &Object,
+    new_doc: &Document,
+    new: &Object,
+) -> Result<Vec<Change>, Vec<String>> {
+    let stored = crate::part_reference::stored;
+    let Some(old) =
+        kind(o).and_then(|_| stored(doc, o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY)))
+    else {
+        return Ok(Vec::new());
+    };
+    let (was, will) = (own_ways(doc, old), own_ways(new_doc, new));
+    let to = |k: usize| {
+        let w = was.get(k)?;
+        will.iter()
+            .position(|n| n.clip == w.clip && n.name == w.name)
+    };
+    let mut used: Vec<usize> = o
+        .parent
+        .into_iter()
+        .flat_map(|d| doc.children(d))
+        .flat_map(crate::harness_routing::routed)
+        .filter(|s| s.organizer == o.id)
+        .map(|s| s.index)
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    let missing: Vec<String> = used
+        .iter()
+        .filter(|k| to(**k).is_none())
+        .filter_map(|k| was.get(*k))
+        .map(|w| {
+            format!(
+                "{} {}",
+                if w.clip { "clip point" } else { "leading path" },
+                w.name
+            )
+        })
+        .collect();
+    if !missing.is_empty() {
+        return Err(missing);
     }
-    paths.append(&mut clips);
-    paths
+    let through = |k, _| vec![to(k).unwrap_or(k)];
+    Ok(crate::harness_routing::rerouted(doc, o, &through))
 }
 
 #[cfg(test)]
@@ -255,5 +325,67 @@ pub(crate) mod tests {
         let cs = hr::auto_route(&doc, d, w, &keep).unwrap();
         apply_raw(&mut doc, cs);
         assert_eq!(hc::leads(&doc, doc.get(w).unwrap())[0].len(), 2);
+    }
+
+    #[test]
+    fn a_clip_with_a_path_through_it_is_replaced_by_one_of_that_clip_point() {
+        // HPRJ-063.
+        let (mut doc, d) = fixture();
+        let clip = placed(&mut doc, d, "CLIP", ItemType::Clip, [0.0; 3]);
+        let part = crate::part_reference::stored(&doc, "CLIP", "").unwrap();
+        let store = part.parent.unwrap();
+        let mut new = |number: &str, points: &[&str]| {
+            let mut p = Object::new(crate::parts::CLASS);
+            p.parent = Some(store);
+            let id = p.id;
+            for (k, v) in [
+                (crate::parts::NUMBER_KEY, number),
+                (crate::harness_library::TYPE_KEY, ItemType::Clip.key()),
+            ] {
+                p.props.insert_raw(k, 0, Value::Text(v.into()));
+            }
+            doc.insert(p);
+            for n in points {
+                let a = Aux::ClipPoint {
+                    radius: 5.0,
+                    max_bundle: 0.0,
+                    min_bundle: 0.0,
+                };
+                let (_, cs) = w3::add_aux(&doc, id, &a, &Placement::default(), n).unwrap();
+                apply_raw(&mut doc, cs);
+            }
+            id
+        };
+        let (other, two) = (new("OTHER", &["CP9"]), new("TWO", &["CP9", "X1"]));
+        let (w, c) = {
+            let mut draft = Draft::new(PathKind::Bundle, Interpolation::default());
+            draft.start = Some(End::Free([-50.0, 0.0, 0.0]));
+            hpa::finish(&doc, d, &draft, End::Free([50.0, 0.0, 0.0]), None).unwrap()
+        };
+        apply_raw(&mut doc, c);
+        let replaced = |doc: &Document, by: ObjectId| {
+            crate::harness_replace::replace_placement(doc, clip, doc.get(by).unwrap())
+        };
+        // Nothing runs through it: any clip will do.
+        assert!(replaced(&doc, other).is_ok());
+        let through = Segment {
+            organizer: clip,
+            index: 0,
+        };
+        apply_raw(&mut doc, vec![hr::set_routed(w, &[through])]);
+        assert_eq!(
+            replaced(&doc, other),
+            Err(vec!["clip point X1".to_string()])
+        );
+        let cs = replaced(&doc, two).unwrap();
+        apply_raw(&mut doc, cs);
+        let now = hr::routed(doc.get(w).unwrap());
+        assert_eq!(
+            now,
+            [Segment {
+                index: 1,
+                ..through
+            }]
+        );
     }
 }

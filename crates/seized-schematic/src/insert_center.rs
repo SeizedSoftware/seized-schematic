@@ -361,7 +361,8 @@ impl AppState {
     /// Whether the insert center can insert: a project page is open in the graphical
     /// editor, and the symbol editor is not in use (DEV-001).
     pub fn insert_center_available(&self) -> bool {
-        self.has_project() && !self.open_pages().is_empty() && !self.editing_symbols()
+        let somewhere = !self.open_pages().is_empty() || self.mouse_space().is_some();
+        self.has_project() && somewhere && !self.editing_symbols()
     }
 
     /// The insert center scheme in use (DEV-016).
@@ -909,15 +910,13 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         }
         Some(Folder::Macros) => {
             use seized_core::macros::Kind;
-            folder_list(
-                state,
-                ui,
-                &i,
-                &[
-                    Folder::MacroKind(Kind::Window),
-                    Folder::MacroKind(Kind::Symbol),
-                ],
-            );
+            // P3D-044: 3D macros while a layout space is open.
+            let mut kinds = vec![Kind::Window, Kind::Symbol];
+            if state.mouse_space().is_some() {
+                kinds.push(Kind::Layout3d);
+            }
+            let folders: Vec<Folder> = kinds.into_iter().map(Folder::MacroKind).collect();
+            folder_list(state, ui, &i, &folders);
             if ui.small_button(i.tr("Update macro collection")).clicked() {
                 state.update_macro_collection();
             }

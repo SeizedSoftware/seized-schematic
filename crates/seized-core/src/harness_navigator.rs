@@ -242,6 +242,8 @@ pub enum At {
     },
     /// A mounting point of another placement.
     MountingPoint { target: ObjectId, index: usize },
+    /// A point of a path, which a special component parts or sits on (HWS-008).
+    Path { path: ObjectId, point: [f64; 3] },
 }
 
 /// How a part being placed is held (HPRJ-062): turned, and by which of its points.
@@ -275,7 +277,7 @@ pub fn place(
 /// with that part.
 pub fn pose(doc: &Document, at: At, hold: &Hold) -> Result<Placement, String> {
     let (point, on) = match at {
-        At::Free(p) => (v3(p[0], p[1], p[2]), None),
+        At::Free(p) | At::Path { point: p, .. } => (v3(p[0], p[1], p[2]), None),
         At::Surface {
             point: p,
             normal: n,
@@ -316,7 +318,8 @@ pub fn place_held(
     hold: &Hold,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let t = hl::item_type(part).ok_or("The harness library does not support this part")?;
-    if !PLACEABLE.contains(&t) {
+    // HWS-008: a special component also stands alone until it goes onto a path.
+    if !PLACEABLE.contains(&t) && !t.is_special_component() {
         return Err(format!("{} parts are not placed this way", t.label()));
     }
     let pose = pose(doc, at, hold)?;
@@ -338,7 +341,7 @@ pub fn place_held(
     }
     out.extend(counter);
     let master = match at {
-        At::Free(_) => None,
+        At::Free(_) | At::Path { .. } => None,
         At::Surface { on, offset, .. } => Some((on, offset)),
         At::MountingPoint { target, .. } => Some((target, 0.0)),
     };
@@ -353,9 +356,26 @@ pub fn place_held(
             At::MountingPoint { index, .. } => {
                 k.props.insert_raw(POINT_KEY, 0, Value::Int(index as i64));
             }
-            At::Free(_) => {}
+            At::Free(_) | At::Path { .. } => {}
         }
         out.push(Change::Insert(k));
+    }
+    if let At::Path {
+        path,
+        point: [x, y, z],
+    } = at
+    {
+        use crate::harness_merge::{Spot, merge};
+        let mut work = doc.clone();
+        crate::command::apply_raw(&mut work, out.clone());
+        let at = v3(x, y, z);
+        let onto = Spot::Path { path, at };
+        out.extend(merge(
+            &work,
+            document,
+            Spot::Part { part: id, at: None },
+            onto,
+        )?);
     }
     Ok((id, out))
 }
