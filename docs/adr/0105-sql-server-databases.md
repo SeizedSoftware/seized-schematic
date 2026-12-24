@@ -54,5 +54,5 @@ What exists:
 * TLS uses rustls with the aws-lc-rs provider, which compiles C code. Builds for Windows need its toolchain
   (CMake, NASM).
 * A team can share a parts database on its SQL Server with the same behaviour as a file one.
-* No test reaches a real server here. The tests cover connection strings, the statements and the failure of an
-  unreachable server. A wrong-password test needs a server and is left to manual verification.
+* The tests cover connection strings and the failure of an unreachable server always, and the database itself and a wrong
+  login every week on a real server (ADR-0313).

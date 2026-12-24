@@ -31,8 +31,9 @@ share stays hidden that way, and nothing noticed when a file that was once good 
 
 * **Size means millimetres of the enclosure**, in the unit and direction the format prescribes. Validators do not see
   a cabinet that is a thousand times too large.
-* **`validate.yml` runs both every Monday**, and on a pull request that changes the checks. It also runs the
-  PostgreSQL data source against a real server. A failure opens an issue.
+* **`validate.yml` runs both every Monday**, and on a pull request that changes the checks. It also runs
+  the data sources on PostgreSQL and SQL Server 2022, and the parts database, the dictionary and project management on
+  SQL Server. The owner accepted Microsoft's licence terms for that container on 2026-12-24. A failure opens an issue.
 * The versions of the programs are pinned, as far as pip, npm and a container give them.
 
 ## What the first run found
@@ -47,9 +48,7 @@ share stays hidden that way, and nothing noticed when a file that was once good 
 
 ## Not checked
 
-* **SQL Server, weekly:** the tests of the parts database, the dictionary, project management and the configurator's
-  data source passed against SQL Server 2022 on 2026-12-24, once. They run where `SEIZED_TEST_SQL_SERVER` names a server.
-  Its container asks for the acceptance of Microsoft's licence terms, which is the owner's to give for the workflow.
+* **SQL Server's named instances and the operating system's login:** its Linux container has neither.
 * **OpenID Connect:** nothing in the program signs in with it yet; T14.30 builds it and adds the check.
 * **DWG:** needs the ODA converter (ADR-0017), whose terms have to be accepted too.
 * No CAD system, building model program or machine has opened a file; T14.35 is about those with a counterpart.
