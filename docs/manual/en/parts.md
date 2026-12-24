@@ -154,3 +154,5 @@ The portal needs a connection to a catalog server, set in the settings.
 | Power dissipation | the [thermal calculation](panel.md#thermal) |
 
 In a macro project, {cmd:insert.drilling_pattern_frame} marks holes in a drawing. {cmd:edit.generate_drilling_patterns} writes them into the parts database.
+
+The window of a frame has a tab **Data** with its name and origin, and a tab **Display** for the texts beside it. **Move origin** lets you click the point the holes are measured from.

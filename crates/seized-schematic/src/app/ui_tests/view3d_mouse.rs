@@ -1186,13 +1186,6 @@ fn a_locked_area_is_drawn_with_an_offset_and_changes_its_size() {
     near(&h, [110.0, 100.0, 290.0, 200.0]);
     h.key_press(egui::Key::Space);
     h.run_steps(2);
-    // Typed in its properties.
-    let (id, _) = area(&h);
-    h.state_mut().state.layout_space_properties(id);
-    h.run_steps(3);
-    option(&mut h, "Width", 120.0);
-    assert!(h.state().state.tools3d.area_size.is_none());
-    near(&h, [110.0, 100.0, 120.0, 200.0]);
 }
 
 #[test]

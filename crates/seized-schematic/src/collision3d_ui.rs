@@ -23,66 +23,6 @@ const SOURCE_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 225, 120);
 const SOURCE_ITEMS_COLOR: egui::Color32 = egui::Color32::from_rgb(50, 170, 70);
 const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
 
-/// The size of a locked or restricted area as it is typed (P3D-020).
-#[derive(Debug, Clone, PartialEq)]
-pub struct AreaSize {
-    id: ObjectId,
-    limits: lg::Limits,
-    error: Option<String>,
-}
-
-/// The dialog with the size of a locked area, in the user's unit. It grows and shrinks from
-/// its left bottom corner.
-pub fn area_window(state: &mut AppState, ctx: &egui::Context) {
-    let Some(mut d) = state.tools3d.area_size.take() else {
-        return;
-    };
-    let i = state.i18n.clone();
-    let unit = state.length_unit();
-    let edit = state.can_edit();
-    let (mut answer, mut further) = (None, false);
-    egui::Window::new(i.tr("Size of the locked area"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let (min, max) = (d.limits.min, &mut d.limits.max);
-                for (label, from, to) in
-                    [("Width", min.0, &mut max.0), ("Height", min.1, &mut max.1)]
-                {
-                    let l = ui.label(i.tr(label));
-                    let mut shown = unit.from_base(*to - from);
-                    let field = egui::DragValue::new(&mut shown)
-                        .range(unit.from_base(0.1)..=f64::INFINITY)
-                        .suffix(format!(" {}", unit.symbol));
-                    if ui.add_enabled(edit, field).labelled_by(l.id).changed() {
-                        *to = from + unit.to_base(shown);
-                    }
-                }
-            });
-            if ui.button(i.tr("Further properties…")).clicked() {
-                further = true;
-            }
-            crate::backstage::show_error(ui, &d.error);
-            answer = crate::app::ok_cancel(ui, &i, "OK");
-        });
-    if further {
-        state.block_properties(d.id);
-        return;
-    }
-    match answer {
-        Some(true) if edit => {
-            if let Err(e) = state.resize_area_3d(d.id, d.limits) {
-                d.error = Some(e);
-                state.tools3d.area_size = Some(d);
-            }
-        }
-        Some(_) => {}
-        None => state.tools3d.area_size = Some(d),
-    }
-}
-
 impl AppState {
     /// The local bounds of item `o` (ADR-0123): its loaded model's, else its stored
     /// dimensions'.
@@ -132,33 +72,6 @@ impl AppState {
         let id = o.id;
         self.commit_3d("Locked area", vec![Change::Insert(o)])?;
         Ok(id)
-    }
-
-    /// Change size (P3D-020): locked or restricted area `id` reaches over `to`.
-    pub(crate) fn resize_area_3d(
-        &mut self,
-        id: ObjectId,
-        to: seized_core::logic3d::Limits,
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let o = doc.get(id).ok_or("the locked area no longer exists")?;
-        let change = c3::resize_area(o, to)?;
-        self.commit_3d("Change size of locked area", vec![change])
-    }
-
-    /// Opens the size of locked area `id`; false for other objects.
-    pub(crate) fn open_area_size(&mut self, id: ObjectId) -> bool {
-        let limits = self
-            .session()
-            .and_then(|s| s.doc.get(id))
-            .filter(|o| o.class == c3::LOCKED_CLASS)
-            .and_then(c3::area_limits);
-        self.tools3d.area_size = limits.map(|limits| AreaSize {
-            id,
-            limits,
-            error: None,
-        });
-        limits.is_some()
     }
 
     /// Update part placement (P3D-041) of the devices, rails, ducts and panels with parts

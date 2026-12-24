@@ -18,6 +18,7 @@ use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
+use crate::copper_commands3d_ui::{self as cc, Copper, CopperTools};
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
@@ -63,7 +64,7 @@ pub enum Command {
     /// The sides of a mounting surface, or of the field it is machined to.
     SurfaceSize,
     FieldSize,
-    /// Those of a locked area.
+    /// The sides of a locked area (P3D-020, P3D-021).
     AreaSize,
     Exchange,
     Activate,
@@ -74,6 +75,8 @@ pub enum Command {
     PointDirection,
     /// Route control, routing aids and pipe bending (T14.10, ADR-0243).
     Wiring(Wiring),
+    /// Bent copper busbars (T14.13, ADR-0252).
+    Copper(Copper),
     /// Assign a segment to an item (PRE-021); started in the pre-planning navigator.
     AssignSegment,
 }
@@ -86,6 +89,9 @@ impl Command {
     fn has_options(self) -> bool {
         if let Command::Wiring(w) = self {
             return w.has_options();
+        }
+        if let Command::Copper(c) = self {
+            return c.has_options();
         }
         matches!(
             self,
@@ -132,6 +138,7 @@ impl Command {
         use Want::*;
         match self {
             Command::Wiring(w) => w.steps(),
+            Command::Copper(c) => c.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
             Command::Length(_) => &[
                 (Surface, "Pick the start point"),
@@ -227,6 +234,7 @@ impl Command {
                 | Command::LockedArea
                 | Command::RestrictedArea
                 | Command::Cutout
+                | Command::CutoutPattern
                 | Command::InsertMacro
                 | Command::AuxiliaryLine
                 | Command::ParallelLine
@@ -240,6 +248,7 @@ impl Command {
                 | Command::RoutingPath
                 | Command::DefinePoint
                 | Command::PointDirection
+                | Command::Copper(_)
         )
     }
 
@@ -346,8 +355,6 @@ pub struct Tools3d {
     /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
     pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
     pub asking: Option<crate::devices3d_ui::AskDimensions>,
-    /// The size of a locked area, being typed (P3D-020).
-    pub area_size: Option<crate::collision3d_ui::AreaSize>,
     /// Where the connections of the devices in hand end on those placed already, by device
     /// (P3D-006), and whether they are not to be shown.
     ends: std::collections::HashMap<ObjectId, Vec<Vec3>>,
@@ -385,6 +392,8 @@ pub struct Tools3d {
     measure_hidden: bool,
     /// Of the commands for routes and routing aids (ADR-0243).
     pub wiring: WiringTools,
+    /// Of the commands for copper busbars (ADR-0252).
+    pub copper: CopperTools,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -515,7 +524,7 @@ const COMMANDS: &[Entry] = &[
     (
         "view3d.area_size",
         "Change size of locked area",
-        "Move the sides of a locked area or of a restricted cut-out area",
+        "Move the sides of a locked area or a restricted cut-out area",
         None,
         Command::AreaSize,
     ),
@@ -855,6 +864,41 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::Wiring(Wiring::ManualNet),
     ),
+    (
+        "view3d.copper_length",
+        "Change busbar length",
+        "Pick an end of a bent busbar and where it goes, or type how much longer it gets",
+        None,
+        Command::Copper(Copper::Length),
+    ),
+    (
+        "view3d.copper_angle",
+        "Change busbar angle",
+        "Turn the legs of a bent busbar about one of its bends",
+        None,
+        Command::Copper(Copper::Angle),
+    ),
+    (
+        "view3d.copper_positions",
+        "Change busbar bending positions",
+        "Move a bend or a leg of a busbar along its arrows; both ends stay where they are",
+        None,
+        Command::Copper(Copper::Positions),
+    ),
+    (
+        "view3d.copper_new_position",
+        "New busbar bending position",
+        "Bend a busbar at the place picked: over a wide side flat, over a narrow side edgewise",
+        None,
+        Command::Copper(Copper::NewPosition),
+    ),
+    (
+        "view3d.copper_cut_outs",
+        "Update multiple cut-outs",
+        "Work out again which cut-outs busbars take over, and give those of a busbar to others",
+        None,
+        Command::Copper(Copper::CutOuts),
+    ),
 ];
 
 /// The commands on the selected items.
@@ -1003,6 +1047,18 @@ const MENUS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "Copper",
+        &[
+            "insert.copper_busbar",
+            "view3d.copper_length",
+            "view3d.copper_angle",
+            "view3d.copper_positions",
+            "view3d.copper_new_position",
+            "view3d.copper_cut_outs",
+            "edit.copper_rail",
+        ],
+    ),
+    (
         "Tools",
         &[
             "view3d.measure",
@@ -1011,6 +1067,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.activate_surface",
             "view3d.only_mounting_panels",
             "view3d.only_doors",
+            "view3d.only_copper",
             "view3d.show_all",
         ],
     ),
@@ -1178,6 +1235,9 @@ impl AppState {
         if let Command::Wiring(w) = command {
             self.wiring_started(w);
         }
+        if let Command::Copper(c) = command {
+            self.copper_started(c)?;
+        }
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
             r.aids = aids;
@@ -1319,6 +1379,7 @@ impl AppState {
         }
         let mut p = match want {
             Want::Wiring(target) => self.wiring_pick(r, target, c)?,
+            Want::Copper(target) => self.copper_pick(r, target, c)?,
             _ => self.pick_3d(want, c, &self.limits_3d(r))?,
         };
         if let Command::Wiring(w) = r.command {
@@ -1331,10 +1392,6 @@ impl AppState {
                 surface: None,
                 ..p
             };
-        }
-        if r.command == Command::AreaSize && r.picks.is_empty() {
-            let (surface, at) = p.surface?;
-            p.aid = Some(c3::area_at(doc, surface, at)?);
         }
         if let Some((s, _)) = p.surface.filter(|_| r.command == Command::Exchange) {
             // On a device: the spot of the surface below it.
@@ -1437,6 +1494,12 @@ impl AppState {
         }
         r.picks.push(p);
         self.tools3d.previewed = None;
+        if r.command == Command::AreaSize && self.sides_of(&r).is_none() {
+            self.status = self.i18n.tr("There is no locked area here").to_string();
+            r.picks.clear();
+            self.tools3d.running = Some(r);
+            return;
+        }
         if r.command.moves_sides() {
             // A side dragged is put down, the command goes on.
             r.held = Held::Not;
@@ -1462,7 +1525,10 @@ impl AppState {
                     // RTE-013: a path goes on where the last one ended.
                     let last = r.picks.pop().filter(|_| r.command == Command::RoutingPath);
                     // The next side is one of the same surface.
-                    r.picks.truncate(usize::from(r.command.moves_sides()));
+                    r.picks.truncate(match r.command {
+                        Command::Copper(c) => c.keeps(),
+                        c => usize::from(c.moves_sides()),
+                    });
                     r.picks.extend(last);
                     self.connections_in_hand(&r.devices);
                     self.tools3d.running = Some(r);
@@ -1484,7 +1550,7 @@ impl AppState {
     pub(crate) fn tool3d_type(&mut self, text: &str) -> Result<(), String> {
         use crate::coord_input::{Entry, parse_entry};
         let r = self.tools3d.running.clone().ok_or("No command runs")?;
-        if self.wiring_type(&r, text)? {
+        if self.wiring_type(&r, text)? || self.copper_type(&r, text)? {
             return Ok(());
         }
         let (want, _) = self.step_3d(&r).ok_or("No command runs")?;
@@ -1524,8 +1590,8 @@ impl AppState {
             let (Entry::Number(by), Some(side)) = (entry, self.held_side(&r)) else {
                 return Err("Pick a side, then type by how much it moves out".into());
             };
-            let limits = self.sides_of(&r).ok_or("Pick a side")?;
-            self.set_sides(&r, limits.grown(side, by))?;
+            let (id, limits) = self.sides_of(&r).ok_or("Pick a side")?;
+            self.set_sides(r.command, id, limits.grown(side, by))?;
             if let Some(r) = &mut self.tools3d.running {
                 r.picks.truncate(1);
             }
@@ -1573,46 +1639,47 @@ impl AppState {
         Ok(())
     }
 
-    /// The rectangle whose sides the running command `r` moves, as it is now.
-    fn sides_of(&self, r: &Running) -> Option<lg::Limits> {
-        let first = r.picks.first()?;
-        if r.command == Command::AreaSize {
-            return c3::area_limits(self.session()?.doc.get(first.aid?)?);
+    /// What the running command `r` moves the sides of, a surface or a locked area on it, and
+    /// where they are.
+    fn sides_of(&self, r: &Running) -> Option<(ObjectId, lg::Limits)> {
+        let (surface, at) = r.picks.first()?.surface?;
+        match r.command {
+            Command::AreaSize => self.area_at(surface, at),
+            c => Some((
+                surface,
+                self.surface_limits(surface, c == Command::FieldSize)?,
+            )),
         }
-        self.surface_limits(first.surface?.0, r.command == Command::FieldSize)
     }
 
-    /// Stores `to` as that rectangle.
-    fn set_sides(&mut self, r: &Running, to: lg::Limits) -> Result<(), String> {
-        let first = r.picks.first().ok_or("Pick a mounting surface")?;
-        if r.command == Command::AreaSize {
-            return self.resize_area_3d(first.aid.ok_or("Pick a locked area")?, to);
+    /// The sides of `id`, which `command` moves, are now at `to`.
+    fn set_sides(&mut self, command: Command, id: ObjectId, to: lg::Limits) -> Result<(), String> {
+        match command {
+            Command::AreaSize => self.resize_area_3d(id, to),
+            c => self.limit_surface(id, to, c == Command::FieldSize),
         }
-        let (surface, _) = first.surface.ok_or("Pick a mounting surface")?;
-        self.limit_surface(surface, to, r.command == Command::FieldSize)
     }
 
-    /// The side of it that `r` moves.
+    /// The side that the running command `r` moves.
     fn held_side(&self, r: &Running) -> Option<lg::Side> {
         let (_, at) = r.picks.get(1)?.surface?;
-        Some(self.sides_of(r)?.nearest(at))
+        Some(self.sides_of(r)?.1.nearest(at))
     }
 
     /// The rectangle with the side the running command `r` moves at `to`.
     fn side_moved(&self, r: &Running, to: &Pick) -> Option<lg::Limits> {
         let side = self.held_side(r)?;
-        Some(self.sides_of(r)?.moved(side, to.surface?.1))
+        Some(self.sides_of(r)?.1.moved(side, to.surface?.1))
     }
 
-    /// The four lines around the surface whose sides are moved, and the one under the mouse.
+    /// The four lines around what the sides are moved of, and the one under the mouse.
     fn side_marks(&self, doc: &Document, r: &Running, p: Option<&Pick>) -> Vec<Mark3d> {
         let Some(surface) = r.picks.first().and_then(|p| doc.get(p.surface?.0)) else {
             return Vec::new();
         };
         let w = lg::world(doc, surface);
-        let now = self.sides_of(r);
         let moved = p.and_then(|p| self.side_moved(r, p));
-        let Some(limits) = moved.or(now) else {
+        let Some(limits) = moved.or(self.sides_of(r).map(|s| s.1)) else {
             return Vec::new();
         };
         let c = limits.corners().map(|(x, y)| w.apply(v3(x, y, 0.0)));
@@ -1852,6 +1919,7 @@ impl AppState {
         let item_of = |p: &Pick| p.item.ok_or("Pick a point of an item");
         match r.command {
             Command::Wiring(w) => self.finish_wiring(w, r)?,
+            Command::Copper(c) => self.finish_copper(c, r)?,
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -1906,13 +1974,9 @@ impl AppState {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
                 self.restricted_area_3d(surface, a, b)?;
             }
-            Command::Cutout => {
+            Command::Cutout | Command::CutoutPattern => {
                 let (surface, at) = on(&last)?;
-                self.cutout_3d(surface, at)?;
-            }
-            Command::CutoutPattern => {
-                let (surface, at) = on(&last)?;
-                self.cutouts_from_pattern(surface, at)?;
+                self.place_cutouts(surface, at, r.command == Command::CutoutPattern)?;
             }
             Command::InsertMacro => {
                 let (surface, at) = on(&last)?;
@@ -2017,8 +2081,9 @@ impl AppState {
                 self.adjust_surface_axis(surface, a, b)?;
             }
             Command::SurfaceSize | Command::FieldSize | Command::AreaSize => {
+                let (id, _) = self.sides_of(r).ok_or("Pick a side")?;
                 let to = self.side_moved(r, &last).ok_or("Pick a side")?;
-                self.set_sides(r, to)?;
+                self.set_sides(r.command, id, to)?;
             }
             Command::Exchange => {
                 let ((a, _), (b, _)) = (on(&first)?, on(&last)?);
@@ -2133,11 +2198,7 @@ impl AppState {
                 let x = v3((b.0 - a.0) / length, (b.1 - a.1) / length, 0.0);
                 let t =
                     Rigid::from_frame(v3(a.0, a.1, 0.0), x, v3(-x.y, x.x, 0.0), v3(0.0, 0.0, 1.0));
-                let low = match m.length_handle {
-                    LengthHandle::Center => -width / 2.0,
-                    LengthHandle::Top => -width,
-                    LengthHandle::Bottom => 0.0,
-                };
+                let low = m.low_edge(kind);
                 let boxes = [(
                     w.then_inner(&t),
                     v3(0.0, low, 0.0),
@@ -2201,6 +2262,16 @@ impl AppState {
                     at: p.at,
                     text: format!("{:.1} × {:.1} mm", (b.0 - a.0).abs(), (b.1 - a.1).abs()),
                 });
+            }
+            (Command::Cutout | Command::CutoutPattern, _, Some(w)) => {
+                let at = p.surface.map_or((0.0, 0.0), |s| s.1);
+                let from_pattern = r.command == Command::CutoutPattern;
+                for c in self.cutouts_at(at, from_pattern).unwrap_or_default() {
+                    for l in self.cutout_symbol(&c) {
+                        let on = |p: &seized_geom::Point| w.apply(v3(p.x, p.y, 0.0));
+                        out.push(line(l.iter().map(on).collect(), PREVIEW_COLOR, 2.0));
+                    }
+                }
             }
             (Command::Move | Command::Copy, _, _) if first.is_some() => {
                 out.extend(self.moved_marks(doc, r, p));
@@ -2517,6 +2588,9 @@ impl AppState {
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
         let in_hand = match self.tools3d.running.as_ref().map(|r| r.command) {
             Some(Command::Devices) => Some(&mut self.tools3d.arrangement.angle),
+            Some(Command::Cutout | Command::CutoutPattern) => {
+                Some(&mut self.cutout_ui.arrangement.angle)
+            }
             Some(Command::Point(_)) => Some(&mut self.tools3d.point_angle),
             _ => None,
         };
@@ -2560,8 +2634,10 @@ impl AppState {
         let box_closed = self.input_box_3d(ui, resp);
         let typing = ui.ctx().egui_wants_keyboard_input();
         self.refresh_wiring();
+        self.refresh_copper();
         if !typing && resp.hovered() {
             self.wiring_keys(ui);
+            self.copper_keys(ui);
             self.exchange_keys(ui);
         }
         if self.tools3d.running.is_some()
@@ -2627,6 +2703,7 @@ impl AppState {
             marks.extend(self.axis_marks(&r));
             let hinted = r.under.filter(|_| at.is_some() || listed.is_some());
             marks.extend(self.wiring_marks(Some(&r), hinted.as_ref()));
+            marks.extend(self.copper_marks(&r, hinted.as_ref()));
             if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
                 let points = self.points_named(&s.doc, &names).into_iter();
                 marks.extend(points.map(|p| Mark3d::Point {
@@ -2696,10 +2773,13 @@ impl AppState {
                     self.select_3d_click(&c);
                 }
             }
-            if resp.double_clicked()
-                && let Some(id) = self.selection3d.first()
-            {
-                self.layout_space_properties(*id);
+            if resp.double_clicked() {
+                let under = self.view3d.hover.and_then(|c| self.cutout_under(&c.ray()));
+                if let Some(cutout) = under {
+                    self.open_area_properties(cutout);
+                } else if let Some(id) = self.selection3d.first() {
+                    self.layout_space_properties(*id);
+                }
             }
             if let Some(c) = self.view3d.hover.filter(|_| dragged.is_none()) {
                 marks.extend(self.hover_marks(&c));
@@ -2919,6 +2999,8 @@ impl AppState {
             });
             out.extend(named);
         }
+        let labels = self.view3d.labels.iter().cloned();
+        out.extend(labels.map(|(at, text)| Mark3d::Text { at, text }));
         if let Some((a, b)) = self.tools3d.measured {
             out.extend(self.measure_marks(&a, &b));
         }
@@ -3335,6 +3417,42 @@ fn number(ui: &mut egui::Ui, i: &I18n, label: &str, v: &mut f64, unit: &str) {
         .labelled_by(l.id);
 }
 
+/// The extrusion outline a user-defined rail or wiring comb is drawn from (MD-054, MD-057).
+fn outline_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, kind: LengthKind) {
+    let chosen = state.logic_ui.mechanics.outline_of(kind);
+    let box_shaped = i.tr("None (box)").to_string();
+    let shown = chosen.map_or_else(|| box_shaped.clone(), |(n, _)| n.clone());
+    let mut picked = None;
+    egui::ComboBox::from_label(i.tr("Outline"))
+        .selected_text(shown.clone())
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(chosen.is_none(), &box_shaped).clicked() {
+                picked = Some(None);
+            }
+            // Read only while the list is open.
+            for f in state.outline_files() {
+                let extension = f.extension().and_then(|e| e.to_str());
+                let name = f.file_stem().map(|n| n.to_string_lossy().into_owned());
+                if extension != Some(seized_core::outline::Kind::Extrusion.extension()) {
+                    continue;
+                }
+                let name = name.unwrap_or_default();
+                if ui.selectable_label(shown == name, &name).clicked() {
+                    picked = Some(Some((name, f)));
+                }
+            }
+        });
+    let outline = match picked {
+        None => return,
+        Some(None) => Ok(None),
+        Some(Some((name, f))) => seized_store::outline_file::load(&f).map(|o| Some((name, o))),
+    };
+    let set = outline.and_then(|o| state.logic_ui.mechanics.set_outline(kind, o));
+    if let Err(e) = set {
+        state.status = e;
+    }
+}
+
 /// Whether a panel or enclosure is hung below the item it is put on (P3D-013).
 fn hierarchy_option(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     ui.checkbox(
@@ -3405,6 +3523,38 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     }
 }
 
+/// How several placed together follow each other (P3D-013): the placing mode, those of
+/// `without` left out, and the distance.
+pub(crate) fn row_fields(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    a: &mut ar::Arrangement,
+    without: &[PlacingMode],
+) {
+    egui::ComboBox::from_label(i.tr("Placing mode"))
+        .selected_text(i.tr(a.mode.label()))
+        .show_ui(ui, |ui| {
+            for m in PlacingMode::ALL
+                .into_iter()
+                .filter(|m| !without.contains(m))
+            {
+                ui.selectable_value(&mut a.mode, m, i.tr(m.label()));
+            }
+        });
+    number(ui, i, "Distance", &mut a.distance, " mm");
+    let mut centres = a.reference == DistanceReference::Centers;
+    if ui
+        .checkbox(&mut centres, i.tr("Centre to centre"))
+        .changed()
+    {
+        a.reference = if centres {
+            DistanceReference::Centers
+        } else {
+            DistanceReference::Edges
+        };
+    }
+}
+
 /// The options of `command`.
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
@@ -3445,13 +3595,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             ui.add_enabled_ui(!graphical, |ui| {
                 ui.checkbox(&mut a.clearances, i.tr("With regard to mounting clearance"));
             });
-            egui::ComboBox::from_label(i.tr("Placing mode"))
-                .selected_text(i.tr(a.mode.label()))
-                .show_ui(ui, |ui| {
-                    for m in PlacingMode::ALL {
-                        ui.selectable_value(&mut a.mode, m, i.tr(m.label()));
-                    }
-                });
+            row_fields(ui, i, a, &[]);
             let in_hand = state
                 .tools3d
                 .running
@@ -3469,18 +3613,6 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 let hint = "So many are placed with one click. The rest stays in hand and goes on with the row.";
                 field.on_hover_text(i.tr(hint));
             }
-            number(ui, i, "Distance", &mut a.distance, " mm");
-            let mut centres = a.reference == DistanceReference::Centers;
-            if ui
-                .checkbox(&mut centres, i.tr("Centre to centre"))
-                .changed()
-            {
-                a.reference = if centres {
-                    DistanceReference::Centers
-                } else {
-                    DistanceReference::Edges
-                };
-            }
             number(ui, i, "Angle", &mut a.angle, "°");
             ui.label(i.tr("Offset"));
             for v in [&mut a.offset.0, &mut a.offset.1, &mut a.offset.2] {
@@ -3493,14 +3625,15 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             grid_options(state, ui, i);
         }
         Command::Length(kind) => {
-            if kind == LengthKind::WiringComb {
-                crate::mechanics3d_ui::comb_options(state, ui, i);
+            if crate::mechanics3d_ui::MechanicsUi::takes_outline(kind) {
+                outline_option(state, ui, i, kind);
             }
             let m = &mut state.logic_ui.mechanics;
             let mut p = m.profile_of(kind);
+            let drawn = m.outline_of(kind).is_some();
             ui.label(i.tr("Profile"));
             for v in [&mut p.0, &mut p.1] {
-                ui.add(egui::DragValue::new(v).range(1.0..=500.0));
+                ui.add_enabled(!drawn, egui::DragValue::new(v).range(1.0..=500.0));
             }
             m.set_profile(kind, p);
             egui::ComboBox::from_label(i.tr("Handle"))
@@ -3549,11 +3682,8 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
             ui.label(format!("{}°", u32::from(m.steps) * 90));
         }
-        Command::Cutout => crate::drilling3d_ui::cutout_fields(ui, &mut state.cutout_ui, i),
-        Command::CutoutPattern => {
-            let l = ui.label(i.tr("Drilling pattern"));
-            ui.add(egui::TextEdit::singleline(&mut state.cutout_ui.pattern).desired_width(100.0))
-                .labelled_by(l.id);
+        Command::Cutout | Command::CutoutPattern => {
+            crate::drilling3d_ui::options_ui(state, ui, i, command == Command::CutoutPattern);
         }
         Command::Move | Command::Copy => {
             if command == Command::Copy {
@@ -3621,6 +3751,7 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                 offset_fields(state, ui, i);
             }
         }
+        Command::Copper(c) => cc::options_ui(state, ui, i, c),
         Command::DefinePoint => {
             let next = state.next_designation_3d();
             let l = ui.label(i.tr("Designation"));
@@ -3674,7 +3805,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
     for (id, label, description, key, command) in COMMANDS.iter().copied() {
         let mut def = def(id, label, description, key);
         // They wait for clicks in the view; ADR-0298 lists the older ones.
-        def.ui_only = matches!(command, Command::Wiring(_));
+        def.ui_only = matches!(command, Command::Wiring(_) | Command::Copper(_));
         r.register(def, move |s: &mut AppState, _| {
             s.start_tool3d(command).map_err(crate::actions::fail)
         });
@@ -3852,6 +3983,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             Only::Doors,
             "Show only the doors with what is mounted on them",
         ),
+        (
+            "view3d.only_copper",
+            Only::Copper,
+            "Show only the copper busbars with what is mounted on them",
+        ),
     ] {
         r.register(
             def(id, only.label(), description, None),
@@ -3911,6 +4047,8 @@ impl AppState {
             let h = &mut self.logic_ui.mechanics.length_handle;
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];
+        } else if let c @ (Command::Cutout | Command::CutoutPattern) = r.command {
+            self.cutout_ui.next_handle(c == Command::CutoutPattern);
         } else {
             // The handle of the 3D macro comes after the last of the nine.
             let own = self.handle_in_hand().is_some();

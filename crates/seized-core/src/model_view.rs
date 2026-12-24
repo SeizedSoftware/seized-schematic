@@ -50,12 +50,19 @@ pub const MOVED_KEY: &str = "model_view_moved_labels";
 /// Automatic dimensioning (P3D-056): rails and busbars get an incremental dimension each.
 pub const AUTO_DIMENSION_KEY: &str = "model_view_automatic_dimensioning";
 /// The gap between an item and its automatic dimension line (paper mm).
-const DIMENSION_GAP: f64 = 8.0;
+pub(crate) const DIMENSION_GAP: f64 = 8.0;
 /// Suppress generation of enclosure legend (P3D-055).
 pub const SUPPRESS_LEGEND_KEY: &str = "model_view_suppress_legend";
 /// A 2D drilling view (MFG-017, ADR-0126): the view draws its basic items' machining fields
 /// instead of projecting the layout space.
 pub const DRILLING_KEY: &str = "model_view_drilling_view";
+/// Display item silhouettes (MFG-017): a drilling view draws the mounted items with their
+/// edges, else as rectangles.
+pub const SILHOUETTES_KEY: &str = "model_view_display_item_silhouettes";
+/// Edge width (MFG-017): the width of a drilling view's contours in mm; 0 the layer's.
+pub const EDGE_WIDTH_KEY: &str = "model_view_edge_width";
+/// The form of the view's legend (MFG-017); empty: the one of the report's output settings.
+pub const LEGEND_FORM_KEY: &str = "model_view_legend_form";
 /// A copper unfold (MFG-030, ADR-0141): what it shows (`pattern,lines,extents,notes`); absent
 /// on other views.
 pub const UNFOLD_KEY: &str = "model_view_copper_unfold";
@@ -110,7 +117,7 @@ pub fn move_contents(id: ObjectId, (dx, dy): (f64, f64)) -> Change {
 }
 
 /// The depth buffer's cell on paper (ADR-0124).
-const PAPER_CELL: f64 = 0.1;
+pub(crate) const PAPER_CELL: f64 = 0.1;
 
 /// The styles (P3D-050).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +227,9 @@ pub struct Settings {
     pub suppress_legend: bool,
     pub auto_dimension: bool,
     pub drilling: bool,
+    pub silhouettes: bool,
+    pub edge_width: f64,
+    pub legend_form: String,
     /// A copper unfold view and what it shows.
     pub unfold: Option<crate::copper_unfold::Show>,
 }
@@ -244,6 +254,9 @@ impl Settings {
             suppress_legend: false,
             auto_dimension: false,
             drilling: false,
+            silhouettes: true,
+            edge_width: 0.0,
+            legend_form: String::new(),
             unfold: None,
         }
     }
@@ -282,6 +295,9 @@ impl Settings {
         p.insert_raw(SUPPRESS_LEGEND_KEY, 0, Value::Bool(self.suppress_legend));
         p.insert_raw(AUTO_DIMENSION_KEY, 0, Value::Bool(self.auto_dimension));
         p.insert_raw(DRILLING_KEY, 0, Value::Bool(self.drilling));
+        p.insert_raw(SILHOUETTES_KEY, 0, Value::Bool(self.silhouettes));
+        p.insert_raw(EDGE_WIDTH_KEY, 0, Value::Coord(self.edge_width));
+        p.insert_raw(LEGEND_FORM_KEY, 0, Value::Text(self.legend_form.clone()));
         if let Some(show) = self.unfold {
             p.insert_raw(UNFOLD_KEY, 0, Value::Text(show.to_text()));
         }
@@ -332,6 +348,12 @@ impl Settings {
             suppress_legend: flag(SUPPRESS_LEGEND_KEY),
             auto_dimension: flag(AUTO_DIMENSION_KEY),
             drilling: flag(DRILLING_KEY),
+            silhouettes: !matches!(o.get(SILHOUETTES_KEY), Some(Value::Bool(false))),
+            edge_width: match o.get(EDGE_WIDTH_KEY) {
+                Some(Value::Coord(d)) => *d,
+                _ => 0.0,
+            },
+            legend_form: o.text(LEGEND_FORM_KEY).to_string(),
             unfold: o
                 .get(UNFOLD_KEY)
                 .and_then(Value::as_text)
@@ -414,6 +436,12 @@ fn offset(o: &Object) -> (f64, f64) {
     }
 }
 
+/// The form chosen for the legend of view `o` (MFG-017), if any.
+pub fn legend_form(o: &Object) -> Option<String> {
+    let form = o.text(LEGEND_FORM_KEY).trim();
+    (!form.is_empty()).then(|| form.to_string())
+}
+
 /// The elements generated for view `id`.
 pub fn generated(doc: &Document, id: ObjectId) -> Vec<&Object> {
     let key = id.to_string();
@@ -427,6 +455,14 @@ pub fn generated(doc: &Document, id: ObjectId) -> Vec<&Object> {
 
 /// A model's source: the loaded model of an item, if any.
 pub type Models<'a> = dyn Fn(&Object) -> Option<Arc<Model>> + 'a;
+
+/// What a view reads from outside the project's objects.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    pub models: &'a Models<'a>,
+    /// A user outline by name, for drilling views (MFG-017).
+    pub outline: &'a dyn Fn(&str) -> Option<crate::outline::Outline>,
+}
 
 /// The items view `s` draws: its basic items with everything mounted below them, or every
 /// item of its layout space; hidden ones left out (P3D-004).
@@ -550,7 +586,7 @@ pub fn reset_labels(
 
 /// An item's model in its own coordinates: the loaded one, else the cuboid of its stored
 /// dimensions.
-fn model_of(doc: &Document, o: &Object, models: &Models<'_>) -> Option<Arc<Model>> {
+pub(crate) fn model_of(doc: &Document, o: &Object, models: &Models<'_>) -> Option<Arc<Model>> {
     models(o).or_else(|| {
         crate::collision3d::stored_bounds(doc, o).map(|(lo, hi)| Arc::new(Model::cuboid(lo, hi)))
     })
@@ -628,15 +664,54 @@ fn basis(doc: &Document, s: &Settings) -> Basis {
 
 /// The text a label shows for item `o`: its navigator label for the device tag, else the
 /// property's displayed value.
-fn label_text(doc: &Document, o: &Object, key: &str, fmt: &DisplayFormat) -> String {
+pub(crate) fn label_text(doc: &Document, o: &Object, key: &str, fmt: &DisplayFormat) -> String {
     if key == crate::identifier::Block::Device.key() || key == p3::NAME_KEY {
         return crate::devices3d::label(doc, o);
     }
     o.get(key).map(|v| v.display(fmt)).unwrap_or_default()
 }
 
+/// The texts labelling `item` at `at` on `page`, one below the other, turned by `angle`.
+pub(crate) fn label(
+    doc: &Document,
+    item: &Object,
+    keys: &[String],
+    (page, at, angle): (ObjectId, Point, f64),
+    fmt: &DisplayFormat,
+    lang: &Lang,
+) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut previous: Option<ObjectId> = None;
+    for key in keys {
+        let text = label_text(doc, item, key, fmt);
+        if text.is_empty() {
+            continue;
+        }
+        let mut props: Vec<(&'static str, Value)> = vec![
+            (
+                crate::text::CONTENT_KEY,
+                Value::MlText(MlText::single(lang.clone(), &text)),
+            ),
+            (crate::text::ANGLE_KEY, Value::Dec(angle)),
+        ];
+        if let Some(p) = previous {
+            props.push((crate::text::DOCKED_TO_KEY, Value::Text(p.to_string())));
+            props.push((crate::text::DOCK_X_KEY, Value::Dec(0.0)));
+            props.push((crate::text::DOCK_Y_KEY, Value::Dec(0.0)));
+        }
+        let (tid, mut c) = crate::text::new_text(page, at, props);
+        if let Change::Insert(o) = &mut c {
+            o.props
+                .insert_raw(ITEM_KEY, 0, Value::Text(item.id.to_string()));
+        }
+        out.push(c);
+        previous = Some(tid);
+    }
+    out
+}
+
 /// The signature of what view `o` would be generated from (ADR-0124).
-pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayFormat) -> String {
+pub fn signature(doc: &Document, o: &Object, from: Sources<'_>, fmt: &DisplayFormat) -> String {
     use std::hash::{Hash, Hasher};
     let Some(s) = Settings::of(o) else {
         return String::new();
@@ -646,11 +721,11 @@ pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayF
     format!("{:?}", frame(o)).hash(&mut h);
     o.text(OFFSET_KEY).hash(&mut h);
     if s.drilling {
-        crate::drilling_view::signature_text(doc, &s).hash(&mut h);
+        crate::drilling_view::signature_text(doc, &s, from).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
     if s.unfold.is_some() {
-        crate::copper_unfold::signature_text(doc, &s).hash(&mut h);
+        crate::copper_unfold::signature_text(doc, &s, from, fmt).hash(&mut h);
         return format!("{:016x}", h.finish());
     }
     for item in drawn(doc, &s) {
@@ -658,7 +733,7 @@ pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayF
         item.text(p3::MODEL_KEY).hash(&mut h);
         format!("{:?}", p3::world(doc, item)).hash(&mut h);
         format!("{:?}", crate::collision3d::stored_bounds(doc, item)).hash(&mut h);
-        models(item).is_some().hash(&mut h);
+        (from.models)(item).is_some().hash(&mut h);
         for k in &s.labels {
             label_text(doc, item, k, fmt).hash(&mut h);
         }
@@ -672,8 +747,8 @@ pub fn signature(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayF
 }
 
 /// Whether view `o` no longer shows its layout space as it is (P3D-052).
-pub fn outdated(doc: &Document, o: &Object, models: &Models<'_>, fmt: &DisplayFormat) -> bool {
-    o.text(SIGNATURE_KEY) != signature(doc, o, models, fmt)
+pub fn outdated(doc: &Document, o: &Object, from: Sources<'_>, fmt: &DisplayFormat) -> bool {
+    o.text(SIGNATURE_KEY) != signature(doc, o, from, fmt)
 }
 
 /// The scale (n of 1:n) view `s` takes for content of `size` in `frame` (P3D-050).
@@ -695,7 +770,7 @@ pub fn scale_for(s: &Settings, size: (f64, f64), frame: (f64, f64)) -> f64 {
 pub fn update(
     doc: &Document,
     id: ObjectId,
-    models: &Models<'_>,
+    from: Sources<'_>,
     fmt: &DisplayFormat,
     lang: &Lang,
     look: &Look,
@@ -727,12 +802,13 @@ pub fn update(
             frame,
             offset(o),
             look,
-            lang,
+            from,
+            (fmt, lang),
         ));
         changes.push(Change::set(
             id,
             SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
+            Value::Text(signature(doc, o, from, fmt)),
         ));
         return Ok(changes);
     }
@@ -745,16 +821,17 @@ pub fn update(
             frame,
             offset(o),
             look,
+            from,
         ));
         changes.push(Change::set(
             id,
             SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
+            Value::Text(signature(doc, o, from, fmt)),
         ));
         return Ok(changes);
     }
     let items = drawn(doc, &s);
-    let inst = instances(doc, &s, &items, models);
+    let inst = instances(doc, &s, &items, from.models);
     let basis = basis(doc, &s);
     let refs: Vec<Instance<'_>> = inst
         .iter()
@@ -780,7 +857,7 @@ pub fn update(
         changes.push(Change::set(
             id,
             SIGNATURE_KEY,
-            Value::Text(signature(doc, o, models, fmt)),
+            Value::Text(signature(doc, o, from, fmt)),
         ));
         return Ok(changes);
     };
@@ -898,31 +975,8 @@ pub fn update(
                 .map(|(_, d)| *d)
                 .unwrap_or((0.0, 0.0));
             let at = pt(at.x + dx, at.y + dy);
-            let mut previous: Option<ObjectId> = None;
-            for key in &keys {
-                let text = label_text(doc, item, key, fmt);
-                if text.is_empty() {
-                    continue;
-                }
-                let mut props: Vec<(&'static str, Value)> = vec![
-                    (
-                        crate::text::CONTENT_KEY,
-                        Value::MlText(MlText::single(lang.clone(), &text)),
-                    ),
-                    (crate::text::ANGLE_KEY, Value::Dec(angle)),
-                ];
-                if let Some(p) = previous {
-                    props.push((crate::text::DOCKED_TO_KEY, Value::Text(p.to_string())));
-                    props.push((crate::text::DOCK_X_KEY, Value::Dec(0.0)));
-                    props.push((crate::text::DOCK_Y_KEY, Value::Dec(0.0)));
-                }
-                let (tid, mut c) = crate::text::new_text(page, at, props);
-                if let Change::Insert(o) = &mut c {
-                    o.props
-                        .insert_raw(ITEM_KEY, 0, Value::Text(item.id.to_string()));
-                }
+            for c in label(doc, item, &keys, (page, at, angle), fmt, lang) {
                 changes.push(tag(c));
-                previous = Some(tid);
             }
         }
     }
@@ -957,32 +1011,42 @@ pub fn update(
             } else {
                 (vec![pt(x0, y0), pt(x0, y1)], 90.0, DIMENSION_GAP)
             };
-            let mut d = Object::new(crate::props::class::DIMENSION);
-            d.parent = Some(page);
-            d.props.insert_raw(
-                crate::graphics::GEOMETRY_KEY,
-                0,
-                Value::Shape(Shape::Dimension(seized_geom::Dim {
-                    kind: seized_geom::DimKind::Linear,
-                    chain: seized_geom::Chain::Incremental,
-                    points: dim_points,
-                    angle,
-                    offset,
-                    radius: 0.0,
-                    value_at: None,
-                })),
-            );
-            d.props
-                .insert_raw(crate::dimension::VALUE_FACTOR_KEY, 0, Value::Dec(n));
+            let d = dimension(page, dim_points, angle, offset, n);
             changes.push(tag(Change::Insert(d)));
         }
     }
     changes.push(Change::set(
         id,
         SIGNATURE_KEY,
-        Value::Text(signature(doc, o, models, fmt)),
+        Value::Text(signature(doc, o, from, fmt)),
     ));
     Ok(changes)
+}
+
+/// An incremental dimension on `page` through `points` of a drawing at 1:`n` (P3D-056).
+pub(crate) fn dimension(
+    page: ObjectId,
+    points: Vec<Point>,
+    angle: f64,
+    offset: f64,
+    n: f64,
+) -> Object {
+    let mut d = Object::new(crate::props::class::DIMENSION);
+    d.parent = Some(page);
+    let shape = Shape::Dimension(seized_geom::Dim {
+        kind: seized_geom::DimKind::Linear,
+        chain: seized_geom::Chain::Incremental,
+        points,
+        angle,
+        offset,
+        radius: 0.0,
+        value_at: None,
+    });
+    d.props
+        .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(shape));
+    d.props
+        .insert_raw(crate::dimension::VALUE_FACTOR_KEY, 0, Value::Dec(n));
+    d
 }
 
 /// The view page templates (P3D-054): a project setting of named templates.
@@ -1154,8 +1218,11 @@ mod tests {
         DisplayFormat::from_settings(&s, Lang::new("en"))
     }
 
-    fn none(_: &Object) -> Option<Arc<Model>> {
-        None
+    fn none() -> Sources<'static> {
+        Sources {
+            models: &|_| None,
+            outline: &|_| None,
+        }
     }
 
     /// A project with a page and a layout space holding a 600 × 800 panel.
@@ -1211,18 +1278,18 @@ mod tests {
         let (view, c) = new(&s.doc, page, frame(), &set_);
         s.commit("view", vec![c]).unwrap();
         assert_eq!(s.doc.get(view).unwrap().text(NAME_KEY), "1");
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), none(), &fmt()));
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
         )
         .unwrap();
         s.commit("update", c).unwrap();
-        assert!(!outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(!outdated(&s.doc, s.doc.get(view).unwrap(), none(), &fmt()));
         // 600 × 800 in a 200 × 200 frame: 1:5 (1:4 is no standard scale), 120 × 160 mm.
         let ls = lines(&s, view);
         let xs = ls.iter().flat_map(|(a, b)| [a.x, b.x]);
@@ -1249,11 +1316,11 @@ mod tests {
         )
         .unwrap();
         s.commit("rail", c).unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), none(), &fmt()));
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1266,11 +1333,11 @@ mod tests {
             crate::devices3d::delete_with_subordinates(&s.doc, rail),
         )
         .unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), none(), &fmt()));
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1282,11 +1349,11 @@ mod tests {
         let before = lines(&s, view);
         s.commit("move", vec![move_contents(view, (10.0, -5.0))])
             .unwrap();
-        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(view).unwrap(), none(), &fmt()));
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1300,7 +1367,7 @@ mod tests {
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1318,7 +1385,7 @@ mod tests {
             update(
                 &s.doc,
                 view,
-                &none,
+                none(),
                 &fmt(),
                 &Lang::new("en"),
                 &Look::default()
@@ -1338,7 +1405,7 @@ mod tests {
         let draw = |s: &mut Session, view| {
             let lang = Lang::new("en");
             let look = Look::default();
-            let c = update(&s.doc, view, &none, &fmt(), &lang, &look).unwrap();
+            let c = update(&s.doc, view, none(), &fmt(), &lang, &look).unwrap();
             s.commit("update", c).unwrap();
             lines(s, view).len()
         };
@@ -1356,7 +1423,7 @@ mod tests {
             line(v3(300.0, 300.0, 0.0), v3(300.0, 300.0, 50.0)),
         ];
         s.commit("lines", c).unwrap();
-        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), none(), &fmt()));
         assert_eq!(draw(&mut s, whole), all + 2);
         assert_eq!(draw(&mut s, of_panel), one + 1);
         let xs: Vec<f64> = lines(&s, whole)
@@ -1385,7 +1452,7 @@ mod tests {
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1420,7 +1487,7 @@ mod tests {
         let c = update(
             &s.doc,
             view,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1442,7 +1509,7 @@ mod tests {
         let c = update(
             &s.doc,
             w2,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1457,7 +1524,7 @@ mod tests {
         let c = update(
             &s.doc,
             w2,
-            &none,
+            none(),
             &fmt(),
             &Lang::new("en"),
             &Look::default(),
@@ -1496,7 +1563,7 @@ mod tests {
             let ch = update(
                 &s.doc,
                 view,
-                &none,
+                none(),
                 &fmt(),
                 &Lang::new("en"),
                 &Look::default(),
@@ -1563,7 +1630,7 @@ mod tests {
             let c = update(
                 &s.doc,
                 view,
-                &none,
+                none(),
                 &fmt(),
                 &Lang::new("en"),
                 &Look::default(),
@@ -1665,7 +1732,7 @@ mod tests {
             let c = update(
                 &s.doc,
                 view,
-                &none,
+                none(),
                 &fmt(),
                 &Lang::new("en"),
                 &Look::default(),

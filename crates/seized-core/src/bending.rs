@@ -6,9 +6,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::command::Change;
-use crate::copper::{self as cu, Rail};
-use crate::drilling::{self as dr, Cutout};
-use crate::logic3d::{self as lg, Kind};
+use crate::copper as cu;
+use crate::copper_rail::{Rail, Side, Style};
+use crate::drilling as dr;
+use crate::machining::Feature;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
@@ -59,6 +60,38 @@ impl Table {
         }
         self.angles.push(a);
         self.cells.push(vec![0.0; self.radii.len()]);
+        Ok(())
+    }
+
+    /// Changes the radius of column `k`, or deletes the column (MFG-028).
+    pub fn change_radius(&mut self, k: usize, to: Option<f64>) -> Result<(), String> {
+        let Some(r) = to else {
+            self.radii.remove(k);
+            for row in &mut self.cells {
+                row.remove(k);
+            }
+            return Ok(());
+        };
+        let taken = |(n, x): (usize, &f64)| n != k && (x - r).abs() < 1e-9;
+        if r <= 0.0 || self.radii.iter().enumerate().any(taken) {
+            return Err("A bending radius is positive and new in the table".into());
+        }
+        self.radii[k] = r;
+        Ok(())
+    }
+
+    /// Changes the angle of row `k`, or deletes the row (MFG-028).
+    pub fn change_angle(&mut self, k: usize, to: Option<f64>) -> Result<(), String> {
+        let Some(a) = to else {
+            self.angles.remove(k);
+            self.cells.remove(k);
+            return Ok(());
+        };
+        let taken = |(n, x): (usize, &f64)| n != k && (x - a).abs() < 1e-9;
+        if a <= 0.0 || self.angles.iter().enumerate().any(taken) {
+            return Err("A bending angle is positive and new in the table".into());
+        }
+        self.angles[k] = a;
         Ok(())
     }
 
@@ -143,6 +176,7 @@ impl Tables {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bend {
     pub angle: f64,
+    pub style: Style,
     pub radius: f64,
     /// The table's correction; none when the table lacks the entry.
     pub correction: Option<f64>,
@@ -155,8 +189,8 @@ pub fn bends(rail: &Rail, tables: &Tables) -> Vec<Bend> {
     rail.bends()
         .iter()
         .enumerate()
-        .map(|(k, deg)| {
-            let angle = deg.abs();
+        .map(|(k, bend)| {
+            let angle = bend.angle.abs();
             let radius = rail.bend_radius(k);
             let correction = table.and_then(|t| t.lookup(angle, radius));
             let status = match (table, correction) {
@@ -172,6 +206,7 @@ pub fn bends(rail: &Rail, tables: &Tables) -> Vec<Bend> {
             };
             Bend {
                 angle,
+                style: bend.style,
                 radius,
                 correction,
                 status,
@@ -222,7 +257,7 @@ pub fn store_length(id: ObjectId, rail: &Rail, tables: &Tables) -> Vec<Change> {
 /// Update part placements (MFG-029): every rail's stored length and corrections recomputed.
 pub fn update_all(doc: &Document, tables: &Tables) -> Vec<Change> {
     doc.of_class(crate::function::CLASS)
-        .filter_map(|o| Rail::of(o).map(|r| store_length(o.id, &r, tables)))
+        .filter_map(|o| cu::rail(o).map(|r| store_length(o.id, &r, tables)))
         .flatten()
         .collect()
 }
@@ -245,92 +280,84 @@ pub struct UnfoldBend {
     /// The extents' positions: the arc's ends.
     pub extents: (f64, f64),
     pub note: String,
-    /// The signed angle: positive up.
+    /// Positive up, toward who looks at the unfold; edgewise toward its upper edge.
     pub angle: f64,
     pub radius: f64,
     pub edgewise: bool,
 }
 
-/// A rail laid flat (MFG-030): its rectangle, bends and cut-outs in unfold coordinates
-/// (x along the length from the start, y across the width).
+/// A rail laid flat with its first leg's front up (MFG-030): its rectangle, bends and
+/// cut-outs in unfold coordinates (x along the length from the start, y across the width).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unfold {
     pub length: f64,
     pub width: f64,
     pub bends: Vec<UnfoldBend>,
-    pub cutouts: Vec<Cutout>,
+    /// Those placed from behind are mirrored.
+    pub cutouts: Vec<Feature>,
 }
 
 /// The unfold of rail `o` from its stored data (ADR-0141); none without a stored length.
 pub fn unfold(doc: &Document, o: &Object) -> Option<Unfold> {
-    let rail = Rail::of(o)?;
+    let rail = cu::rail(o)?;
     let length = length(o)?;
     let corrections: Vec<f64> = o
         .text(CORRECTIONS_KEY)
         .split(';')
         .filter_map(|t| t.trim().parse().ok())
         .collect();
-    let angles = rail.bends();
-    let legs = rail.legs();
-    // Where each leg's straight part begins along the unfold.
+    let all = rail.bends();
+    // Where each leg's start would lie along the unfold, were it not for the bend before it.
     let mut x = 0.0;
     let mut starts = Vec::new();
     let mut bends = Vec::new();
-    for (k, leg) in legs.iter().enumerate() {
-        let before = if k == 0 { 0.0 } else { rail.tangent(k - 1) };
-        starts.push(x - before);
-        let straight = leg - before - rail.tangent(k);
-        x += straight;
-        if let Some(angle) = angles.get(k) {
-            let arc = rail.arc(k) + corrections.get(k).copied().unwrap_or(0.0);
-            let radius = rail.bend_radius(k);
-            bends.push(UnfoldBend {
-                at: x + arc / 2.0,
-                extents: (x, x + arc),
-                note: format!(
-                    "{} {:.0}° R{}",
-                    if *angle >= 0.0 { "UP" } else { "DOWN" },
-                    angle.abs(),
-                    radius
-                ),
-                angle: *angle,
-                radius,
-                edgewise: rail.style == cu::Style::Edgewise,
-            });
-            x += arc;
-        }
+    for (k, (from, to)) in rail.straights().into_iter().enumerate() {
+        starts.push(x - from);
+        x += to - from;
+        let Some(b) = all.get(k) else { continue };
+        let arc = rail.arc(k) + corrections.get(k).copied().unwrap_or(0.0);
+        let radius = rail.bend_radius(k);
+        let way = match (b.style, b.angle >= 0.0) {
+            (Style::Flat, true) => "UP",
+            (Style::Flat, false) => "DOWN",
+            (Style::Edgewise, true) => "LEFT",
+            (Style::Edgewise, false) => "RIGHT",
+        };
+        bends.push(UnfoldBend {
+            at: x + arc / 2.0,
+            extents: (x, x + arc),
+            note: format!("{way} {:.0}° R{radius}", b.angle.abs()),
+            angle: b.angle,
+            radius,
+            edgewise: b.style == Style::Edgewise,
+        });
+        x += arc;
     }
-    // The legs' cut-outs, placed and inherited, from leg coordinates.
-    let (inp, _) = rail.extents();
-    let surfaces: Vec<&Object> = lg::of_item(doc, o.id)
-        .into_iter()
-        .filter(|s| lg::kind(s) == Some(Kind::MountingSurface))
+    let surfaces = cu::leg_surfaces(doc, o.id);
+    let placed = surfaces
+        .iter()
+        .flat_map(|(s, ..)| doc.children(s.id).map(|c| (s.id, c)))
+        .filter_map(|(s, c)| Some((s, dr::cutout_of(c)?.0)));
+    let cutouts = placed
+        .chain(cu::inherited(doc, o))
+        .filter_map(|(id, mut cutout)| {
+            let (_, leg, side) = surfaces.iter().find(|(s, ..)| s.id == id)?;
+            let mirrored = *side == Side::Back;
+            cutout.at.0 += starts.get(*leg)?;
+            if mirrored {
+                cutout.at.1 = rail.width - cutout.at.1;
+                // Mirrored across the length: as [`Feature`]s are, and turned half round.
+                if cutout.kind.turns() {
+                    cutout.angle = (180.0 - cutout.angle).rem_euclid(360.0);
+                }
+            }
+            Some(Feature {
+                cutout,
+                item: None,
+                mirrored,
+            })
+        })
         .collect();
-    let leg_of = |sid: ObjectId| surfaces.iter().position(|s| s.id == sid);
-    let mut cutouts = Vec::new();
-    let mut add = |sid: ObjectId, c: Cutout| {
-        if let Some(k) = leg_of(sid) {
-            // Across the leg the unfold spans the width; the leg surface spans the in-plane
-            // extent, which is the width for edgewise rails and the thickness for flat ones.
-            let y = c.at.1 / inp.max(1e-9) * rail.width;
-            cutouts.push(Cutout {
-                at: (starts[k] + c.at.0, y),
-                ..c
-            });
-        }
-    };
-    for s in &surfaces {
-        for c in doc
-            .children(s.id)
-            .filter(|c| c.class == dr::CUTOUT_CLASS)
-            .filter_map(dr::cutout_of)
-        {
-            add(s.id, c.0);
-        }
-    }
-    for (sid, c) in cu::inherited(doc, o) {
-        add(sid, c);
-    }
     Some(Unfold {
         length,
         width: rail.width,
@@ -353,15 +380,7 @@ mod tests {
     use super::*;
 
     fn rail(path: &[(f64, f64)]) -> Rail {
-        Rail {
-            path: path.to_vec(),
-            radius: 10.0,
-            radii: Vec::new(),
-            style: cu::Style::Flat,
-            width: 30.0,
-            thickness: 5.0,
-            delivery: 0.0,
-        }
+        Rail::in_plane(path, Style::Flat, 10.0, (30.0, 5.0), 0.0)
     }
 
     fn tables() -> Tables {

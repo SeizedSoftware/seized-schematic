@@ -244,7 +244,7 @@ pub(crate) fn cutouts(
             .chain(placed)
         {
             let user = outline(&c.outline);
-            let Some(contour) = mc::contour(&c, false, user.as_deref()) else {
+            let Some(contour) = mc::contour(&c, false, user.as_ref()) else {
                 continue;
             };
             let points = flat(&contour)
@@ -346,7 +346,7 @@ pub(crate) fn block_solid(b: &Block) -> Solid {
     Solid {
         item: Some(b.members[0]),
         name: b.label.clone(),
-        positions,
+        positions: positions.into_iter().map(|p| b.at.apply(p)).collect(),
         triangles,
         ..Solid::default()
     }

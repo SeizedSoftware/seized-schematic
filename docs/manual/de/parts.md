@@ -143,3 +143,5 @@ Das Portal braucht eine Verbindung zu einem Katalogserver, die in den Einstellun
 | Verlustleistung | die [Wärmeberechnung](panel.md#thermal) |
 
 In einem Makroprojekt kennzeichnet {cmd:insert.drilling_pattern_frame} Bohrungen in einer Zeichnung. {cmd:edit.generate_drilling_patterns} schreibt sie in die Artikeldatenbank.
+
+Das Fenster eines Rahmens hat einen Reiter **Daten** mit Name und Ursprung und einen Reiter **Darstellung** für die Texte daneben. Mit **Ursprung verschieben** klicken Sie auf den Punkt, von dem aus die Bohrungen gemessen werden.

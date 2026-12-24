@@ -82,3 +82,10 @@ These are part 2 of T8.27: three export kinds of ADR-0126's framework.
 
 * Unfolds, exports and mounting lists read only stored rail data. A table change shows up after *Update part
   placements*, never silently.
+
+## Amended 2026-12-24 (T14.13)
+
+Unfolds follow ADR-0252: bends in two directions, cut-outs of both sides, an arrow at edgewise bends, item labels and
+automatic dimensions. The copper exports also take straight busbars, for sawing: their length and width come from the
+upper mounting surface. The name a machine keeps an item under follows its own naming rule. The pipe file has the
+diameter and the wall thickness of the pipe's part.

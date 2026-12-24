@@ -25,11 +25,69 @@ pub const CURRENT_KEY: &str = "thermal_design_operating_current";
 pub const PROJECT_SIMULTANEITY_KEY: &str = "thermal_design_simultaneity_factor";
 /// On the project: the total per field, slot n for field n.
 pub const TOTAL_KEY: &str = "thermal_design_total_power_dissipation_for_air_conditioning_field";
+/// On an enclosure or mounting panel: how the enclosure stands.
+pub const SITUATION_KEY: &str = "thermal_design_installation_situation";
+/// On an enclosure or mounting panel: the temperatures in °C the cooling is laid out for.
+pub const TEMPERATURES: [(&str, &str); 4] = [
+    ("thermal_design_max_external_temperature", "Max. external"),
+    ("thermal_design_min_external_temperature", "Min. external"),
+    ("thermal_design_max_internal_temperature", "Max. internal"),
+    ("thermal_design_min_internal_temperature", "Min. internal"),
+];
+/// On the project: the supply voltage (V) and frequency (Hz) of the climate control units.
+pub const VOLTAGE_KEY: &str = "thermal_design_voltage";
+pub const FREQUENCY_KEY: &str = "thermal_design_frequency";
 /// The part's maximum power dissipation (W).
 pub const PART_MAX_KEY: &str = "part.max_power_dissipation";
 pub const PART_SECTION_KEY: &str = "part.cross_section";
 pub const PART_CONDUCTIVITY_KEY: &str = "part.conductivity_at_plus_20_c";
 pub const PART_COEFFICIENT_KEY: &str = "part.temperature_coefficient";
+
+crate::format::choice_enum!(
+    /// How an enclosure stands (MFG-042), which decides how much of its surface gives off heat.
+    Situation {
+        SingleFree = 1 => "Single housing, free-standing",
+        SingleWall = 2 => "Single housing against a wall",
+        EndFree = 3 => "First or last housing of a row, free-standing",
+        EndWall = 4 => "First or last housing of a row against a wall",
+        MiddleFree = 5 => "Housing within a row, free-standing",
+        MiddleWall = 6 => "Housing within a row against a wall",
+        MiddleWallCovered = 7 => "Housing within a row against a wall, top covered",
+    }
+);
+
+/// An air-conditioning field to calculate (MFG-042): the item that carries its number, the
+/// layout space that is in, and what its placements give off now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldRow {
+    pub field: i64,
+    pub item: ObjectId,
+    pub space: Option<ObjectId>,
+    pub total: f64,
+}
+
+/// The fields with a number on an enclosure or mounting panel (MFG-042).
+pub fn field_rows(doc: &Document) -> Vec<FieldRow> {
+    let loads = fields(doc);
+    let mut out: Vec<FieldRow> = doc
+        .of_class(crate::function::CLASS)
+        .filter(|o| p3::is_item(o))
+        .filter_map(|o| {
+            let field = number(o, FIELD_KEY).filter(|f| *f > 0.0)? as i64;
+            Some(FieldRow {
+                field,
+                item: o.id,
+                space: p3::layout_space_of(doc, o),
+                total: loads
+                    .iter()
+                    .find(|l| l.field == field)
+                    .map_or(0.0, |l| l.total),
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| (r.field, r.item));
+    out
+}
 
 /// A number from a property: decimals, integers, quantities in their base unit (W, mm², kg,
 /// kg/m) and texts starting with a number ("57 MS/m").
@@ -83,7 +141,7 @@ pub fn busbar_loss(current: f64, length: f64, area: f64, sigma: f64, alpha: f64)
 fn length_of(o: &Object) -> Option<f64> {
     if crate::copper::is(o) {
         return crate::bending::length(o)
-            .or_else(|| crate::copper::Rail::of(o).map(|r| r.unfolded_length()));
+            .or_else(|| crate::copper::rail(o).map(|r| r.unfolded_length()));
     }
     crate::mechanics3d::length_kind(o).and_then(|_| number(o, crate::mechanics3d::LENGTH_KEY))
 }

@@ -27,9 +27,40 @@ pub fn enclosures(doc: &Document) -> Vec<&Object> {
         .collect()
 }
 
-fn part_weight(doc: &Document, o: &Object) -> Option<f64> {
-    let part = crate::placement3d::part_of(doc, o)?;
-    number(part, PART_WEIGHT_FULL_KEY).or_else(|| number(part, PART_WEIGHT_KEY))
+/// The weight of `part`; an assembly's or a module's without one is that of its components,
+/// supplemental parts too. None where a weight is missing. `within` guards against a part
+/// that contains itself.
+fn weight_of(doc: &Document, part: &Object, within: &mut Vec<ObjectId>) -> Option<f64> {
+    let own = number(part, PART_WEIGHT_FULL_KEY).or_else(|| number(part, PART_WEIGHT_KEY));
+    if own.is_some() || within.contains(&part.id) {
+        return own;
+    }
+    let components = crate::part_structure::components(doc, part);
+    if components.is_empty() {
+        return None;
+    }
+    within.push(part.id);
+    let each = components.into_iter().map(|(row, part)| {
+        let count = number(row, crate::part_structure::POS_QUANTITY_KEY).unwrap_or(1.0);
+        Some(weight_of(doc, part, within)? * count)
+    });
+    let total = each.sum();
+    within.pop();
+    total
+}
+
+/// The weight of the parts of placement `o`, the main one and those added to it, and whether
+/// each of them has one.
+fn part_weight(doc: &Document, o: &Object) -> (f64, bool) {
+    use crate::part_reference as pr;
+    let rows = pr::rows(doc, p3::part_holder(doc, o).id);
+    let each = rows.iter().map(|r| {
+        let part = pr::stored(doc, &r.number, &r.variant)?;
+        Some(weight_of(doc, part, &mut Vec::new())? * r.count.max(1) as f64)
+    });
+    each.fold((0.0, true), |(total, all), w| {
+        (total + w.unwrap_or(0.0), all && w.is_some())
+    })
 }
 
 fn weight_per_length(doc: &Document, o: &Object) -> Option<f64> {
@@ -98,7 +129,7 @@ pub struct Weight {
 /// The total weight of enclosure `e` (MFG-045): its part, every placement below it (length-
 /// variable items by weight per length), and the connections routed inside it.
 pub fn weight(doc: &Document, e: &Object) -> Weight {
-    let mut total = part_weight(doc, e).unwrap_or(0.0);
+    let mut total = part_weight(doc, e).0;
     let mut missing = Vec::new();
     let mut items = Vec::new();
     below(doc, e.id, &mut items);
@@ -109,12 +140,12 @@ pub fn weight(doc: &Document, e: &Object) -> Weight {
         }
         let length = m3::length_kind(o).and_then(|_| number(o, m3::LENGTH_KEY));
         let w = match (length, weight_per_length(doc, o)) {
-            (Some(l), Some(per)) => Some(per * l / 1000.0),
+            (Some(l), Some(per)) => (per * l / 1000.0, true),
             _ => part_weight(doc, o),
         };
-        match w {
-            Some(w) => total += w,
-            None => missing.push(o.id),
+        total += w.0;
+        if !w.1 {
+            missing.push(o.id);
         }
     }
     for (k, l) in routed_in(doc, e) {
@@ -375,6 +406,32 @@ mod tests {
                 .iter()
                 .any(|(_, m)| m.contains("not been calculated"))
         );
+        // An assembly without a weight has its components', a supplemental part's too; the
+        // parts added to a placement count with their quantity.
+        part(&mut s, root_id, "PLATE", vec![(PART_WEIGHT_KEY, kg(0.5))]);
+        part(&mut s, root_id, "SET", Vec::new());
+        let find = |s: &Session, n| crate::part_reference::stored(&s.doc, n, "").unwrap().id;
+        let set = find(&s, "SET");
+        let values = [
+            (
+                crate::part_structure::POS_PART_KEY,
+                Value::Text("PLATE".into()),
+            ),
+            (crate::part_structure::POS_QUANTITY_KEY, Value::Int(2)),
+        ];
+        let (_, row) = crate::part_structure::POSITIONS.add(&s.doc, set, &values);
+        s.commit_system("row", vec![row]).unwrap();
+        let main = Change::set(enc, "main_function", Value::Bool(true));
+        s.commit("main", vec![main]).unwrap();
+        let mut rows = crate::part_reference::rows(&s.doc, enc);
+        let mut added = crate::part_reference::Row::new("SET", "");
+        added.count = 3;
+        rows.push(added);
+        let c = crate::part_reference::set_rows(&s.doc, enc, &rows).unwrap();
+        s.commit_system("rows", c).unwrap();
+        let w = weight(&s.doc, s.doc.get(enc).unwrap());
+        assert!((w.total - 47.3).abs() < 1e-9, "{w:?}");
+        assert!(w.missing.is_empty());
         // A computed result: a system change, the total read-only to users.
         let c = calculate(&s.doc);
         s.commit_system("calc", c).unwrap();

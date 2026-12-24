@@ -1,6 +1,7 @@
 # ADR-0140: NC machine exports
 
-**Status:** accepted (2026-11-20) · **Spec:** MFG-004, MFG-005, MFG-007…MFG-013 (T8.25) · **Builds on:** ADR-0126
+**Status:** accepted (2026-11-20), milling paths, fins and records changed by ADR-0251 · **Spec:** MFG-004, MFG-005,
+MFG-007…MFG-013 (T8.25) · **Builds on:** ADR-0126
 (machining exports), ADR-0125 (outlines and NC records)
 
 ## Context

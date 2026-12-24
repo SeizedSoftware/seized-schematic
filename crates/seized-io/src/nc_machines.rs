@@ -3,25 +3,18 @@
 //! and the Steinhauer file is ISO G-code. Neither is verified against the machine software
 //! (ADR-0140), so a post-processor may stand between them and the machine.
 
+use std::collections::BTreeMap;
+
 use seized_core::format::Choice;
-use seized_core::machining::Field;
+use seized_core::machining::{Field, Vertex};
+use seized_core::milling::Step;
 use seized_core::nc_machines::{
     self as nc, BcFormat, Decimal, PerforexScheme, Plan, SteinhauerScheme, Work,
 };
+use seized_geom::{Point, pt};
 
 /// The header of a Perforex file (MFG-011): each machine field with its value.
 pub type Header = Vec<(nc::Field, String)>;
-
-/// The centre of the arc from `a` to `b` with DXF bulge `bulge`.
-pub fn arc_center(a: (f64, f64), b: (f64, f64), bulge: f64) -> (f64, f64) {
-    let sweep = 4.0 * bulge.atan();
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let chord = dx.hypot(dy).max(1e-12);
-    let r = chord / (2.0 * (sweep / 2.0).sin());
-    let h = r * (sweep / 2.0).cos();
-    let (mx, my) = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-    (mx - h * dy / chord, my + h * dx / chord)
-}
 
 /// A name as an upper-case tag: "Main program name" is MAIN_PROGRAM_NAME.
 fn tag(name: &str) -> String {
@@ -30,6 +23,12 @@ fn tag(name: &str) -> String {
 
 fn n(x: f64) -> String {
     Decimal::Point.number(x)
+}
+
+fn vertices(out: &mut String, v: &[Vertex]) {
+    for (x, y, b) in v {
+        out.push_str(&format!("V {},{},{}\n", n(*x), n(*y), n(*b)));
+    }
 }
 
 /// A Perforex BC / LC file of `field` (MFG-007, MFG-012): its header fields, the material
@@ -89,6 +88,18 @@ pub fn perforex(
         out.push_str(&format!("[CUT]\nLENGTH={}\n", n(field.size.0)));
         return out.into_bytes();
     }
+    if !laser {
+        // P3D-021: the processing centres keep off these.
+        for [x, y, w, h] in &field.restricted {
+            out.push_str(&format!(
+                "KEEP_OFF {},{},{},{}\n",
+                n(*x),
+                n(*y),
+                n(*w),
+                n(*h)
+            ));
+        }
+    }
     let mut contour = 0;
     for w in &plan.work {
         match w {
@@ -107,28 +118,23 @@ pub fn perforex(
             Work::Program { at, name } => {
                 out.push_str(&format!("CALL {name} X{} Y{}\n", n(at.0), n(at.1)))
             }
-            Work::Mill {
-                contour: v,
-                tool,
-                fins,
-                pierce,
-            } => {
+            Work::Mill(m) => {
                 contour += 1;
                 out.push_str(&format!(
-                    "[CONTOUR {contour}]\nNAME={name}_{contour}\nTOOL={tool}\n"
+                    "[CONTOUR {contour}]\nNAME={name}_{contour}\nTOOL={}\n",
+                    m.tool
                 ));
-                if let Some(p) = pierce {
+                if let Some(p) = m.pierce {
                     out.push_str(&format!("PIERCE={},{}\n", n(p.0), n(p.1)));
                 }
-                for (x, y, b) in v {
-                    out.push_str(&format!("V {},{},{}\n", n(*x), n(*y), n(*b)));
-                }
-                for f in fins {
+                out.push_str(&format!("START={},{}\n", n(m.start.0), n(m.start.1)));
+                vertices(&mut out, &m.contour);
+                for f in &m.fins {
                     out.push_str(&format!(
                         "FIN {},{},{}{}\n",
-                        n(f.0),
-                        n(f.1),
-                        n(s.fins.width),
+                        n(f.at.x),
+                        n(f.at.y),
+                        n(f.width),
                         if laser {
                             format!(",{}", n(s.fins.height))
                         } else {
@@ -136,8 +142,39 @@ pub fn perforex(
                         }
                     ));
                 }
+                if s.fins.rework.as_ref().is_some_and(|r| r.m50) && !m.fins.is_empty() {
+                    out.push_str("M50\n");
+                }
                 out.push_str("[END]\n");
             }
+        }
+    }
+    let rework = s.fins.rework.as_ref().filter(|r| !r.integrated);
+    if let Some(r) = rework.filter(|_| !plan.rework.is_empty()) {
+        // MFG-010: the second program goes along the exact contours, only where fins stood.
+        out.push_str(&format!(
+            "[PART]\nNAME={name}{}\nSIZE={},{}\n",
+            r.suffix,
+            n(field.size.0),
+            n(field.size.1)
+        ));
+        for w in &plan.rework {
+            let k = w.of + 1;
+            out.push_str(&format!(
+                "[CONTOUR {k}]\nNAME={name}_{k}{}\nTOOL={}\n",
+                r.suffix, w.tool
+            ));
+            vertices(&mut out, &w.contour);
+            for (a, b) in &w.places {
+                out.push_str(&format!(
+                    "TRACE {},{} {},{}\n",
+                    n(a.0),
+                    n(a.1),
+                    n(b.0),
+                    n(b.1)
+                ));
+            }
+            out.push_str("[END]\n");
         }
     }
     // DOS machine software reads 8-bit text; anything else is written as UTF-8.
@@ -170,71 +207,74 @@ pub fn steinhauer(field: &Field, plan: &Plan, s: &SteinhauerScheme) -> Vec<u8> {
             current = no;
         }
     };
+    let heights = |no: u32| tool(no).map_or((5.0, [-4.0, -5.0]), |t| (t.z_high, t.z_low));
+    // MFG-008: each cutter goes to its two depths by turns, which wears it evenly.
+    let mut contours: BTreeMap<u32, usize> = BTreeMap::new();
+    let xy = |p: Point| format!("X{} Y{}", n(p.x), n(p.y));
     for w in &plan.work {
         match w {
             Work::Drill { at, tool: t, .. } | Work::Thread { at, tool: t, .. } => {
                 change(&mut out, *t);
-                let (zh, zl) = tool(*t).map_or((5.0, -5.0), |t| (t.z_high, t.z_low[1]));
+                let (zh, zl) = heights(*t);
                 let cycle = if matches!(w, Work::Thread { .. }) {
                     "G84"
                 } else {
                     "G81"
                 };
                 out.push_str(&format!(
-                    "{cycle} X{} Y{} Z{} R{}\nG80\n",
-                    n(at.0),
-                    n(at.1),
-                    n(zl),
+                    "{cycle} {} Z{} R{}\nG80\n",
+                    xy(pt(at.0, at.1)),
+                    n(zl[1]),
                     n(zh)
                 ));
             }
             Work::Program { at, name } => {
-                out.push_str(&format!("G00 X{} Y{}\nL {name}\n", n(at.0), n(at.1)))
+                out.push_str(&format!("G00 {}\nL {name}\n", xy(pt(at.0, at.1))))
             }
-            Work::Mill {
-                contour,
-                tool: t,
-                fins,
-                ..
-            } => {
-                change(&mut out, *t);
-                let (zh, zl) = tool(*t).map_or((5.0, -4.0), |t| (t.z_high, t.z_low[0]));
-                let Some(first) = contour.first() else {
-                    continue;
-                };
-                for f in fins {
-                    out.push_str(&format!(
-                        "; FIN X{} Y{} W{}\n",
-                        n(f.0),
-                        n(f.1),
-                        n(s.fins.width)
-                    ));
+            Work::Mill(m) => {
+                if let Some((t, holes)) = &m.pilots {
+                    change(&mut out, *t);
+                    let (zh, zl) = heights(*t);
+                    for h in holes {
+                        let at = xy(pt(h.0, h.1));
+                        out.push_str(&format!("G81 {at} Z{} R{}\n", n(zl[1]), n(zh)));
+                    }
+                    out.push_str("G80\n");
                 }
-                out.push_str(&format!(
-                    "G00 X{} Y{} Z{}\nG01 Z{}\n",
-                    n(first.0),
-                    n(first.1),
-                    n(zh),
-                    n(zl)
-                ));
-                for k in 0..contour.len() {
-                    let (x, y, b) = contour[k];
-                    let (nx, ny, _) = contour[(k + 1) % contour.len()];
-                    if b.abs() < 1e-12 {
-                        out.push_str(&format!("G01 X{} Y{}\n", n(nx), n(ny)));
-                    } else {
-                        let c = arc_center((x, y), (nx, ny), b);
-                        out.push_str(&format!(
-                            "{} X{} Y{} I{} J{}\n",
-                            if b > 0.0 { "G03" } else { "G02" },
-                            n(nx),
-                            n(ny),
-                            n(c.0 - x),
-                            n(c.1 - y)
-                        ));
+                change(&mut out, m.tool);
+                let (zh, zl) = heights(m.tool);
+                let nth = contours.entry(m.tool).or_default();
+                let zl = zl[*nth % 2];
+                *nth += 1;
+                let mut at = pt(0.0, 0.0);
+                for step in &m.path {
+                    match *step {
+                        Step::Plunge(p) => {
+                            out.push_str(&format!("G00 {} Z{}\nG01 Z{}\n", xy(p), n(zh), n(zl)));
+                            at = p;
+                        }
+                        Step::Line(p) => {
+                            out.push_str(&format!("G01 {}\n", xy(p)));
+                            at = p;
+                        }
+                        Step::Arc { to, center, ccw } => {
+                            let g = if ccw { "G03" } else { "G02" };
+                            let c = center - at;
+                            out.push_str(&format!("{g} {} I{} J{}\n", xy(to), n(c.x), n(c.y)));
+                            at = to;
+                        }
+                        Step::Lift(p) => {
+                            out.push_str(&format!(
+                                "G00 Z{}\nG00 {}\nG01 Z{}\n",
+                                n(zh),
+                                xy(p),
+                                n(zl)
+                            ));
+                            at = p;
+                        }
+                        Step::Retract(_) => out.push_str(&format!("G00 Z{}\n", n(zh))),
                     }
                 }
-                out.push_str(&format!("G00 Z{}\n", n(zh)));
             }
         }
     }
@@ -272,6 +312,7 @@ mod tests {
                 f(DrillType::Drill, (12.5, 20.0), [5.0, 0.0, 0.0]),
                 f(DrillType::Rectangle, (300.0, 200.0), [300.0, 120.0, 0.0]),
             ],
+            ..Field::default()
         }
     }
 
@@ -287,7 +328,8 @@ mod tests {
         let text = String::from_utf8(steinhauer(&f, &p, &s)).unwrap();
         assert!(text.contains("X12,5"), "{text}");
         assert!(text.contains("G81") && text.contains("G01") && text.ends_with("M30\n"));
-        assert_eq!(text.matches("; FIN").count(), 6, "{text}");
+        // Down once at the start and once behind each of the six fins.
+        assert_eq!(text.matches("G01 Z").count(), 7, "{text}");
     }
 
     #[test]
@@ -296,7 +338,7 @@ mod tests {
         let mut s = PerforexScheme::lc();
         s.laser = Some(3.0);
         let f = field();
-        let p = plan(&f.features, &s.rules(), &mut |_| None);
+        let p = plan(&f.features, &s.rules(0), &mut |_| None);
         let header = vec![(nc::Field::MainProgramName, "P".to_string())];
         let text = String::from_utf8(perforex(&f, &p, &s, &header, 0)).unwrap();
         // The rectangle's first edge runs along y = 140 from x = 150 to 450: pierce at
@@ -307,9 +349,50 @@ mod tests {
     }
 
     #[test]
-    fn arc_centres_from_bulges() {
-        // A half circle from (-5, 0) to (5, 0) counter-clockwise: centre at the origin.
-        let c = arc_center((-5.0, 0.0), (5.0, 0.0), 1.0);
-        assert!(c.0.abs() < 1e-9 && c.1.abs() < 1e-9, "{c:?}");
+    fn steinhauer_mills_inside_the_edge_and_leaves_the_fins() {
+        // MFG-006, MFG-008, MFG-010, ADR-0251: the 6 mm cutter's middle runs 3 mm inside,
+        // 1 mm stays at each fin, and the second contour goes to the other depth.
+        let mut f = field();
+        f.features.push(f.features[1].clone());
+        let s = SteinhauerScheme::default();
+        let p = plan(&f.features, &s.rules(), &mut |_| None);
+        let text = String::from_utf8(steinhauer(&f, &p, &s)).unwrap();
+        // The lower edge lies at y = 140, from 150 to 450, with fins at 250 and 350.
+        assert!(
+            text.contains(
+                "G00 X200 Y143 Z6\nG01 Z-4\nG01 X246.5 Y143\nG00 Z6\nG00 X253.5 Y143\nG01 Z-4"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("G01 X447 Y143\nG01 X447"), "{text}");
+        assert_eq!(
+            text.matches("G01 Z-7").count(),
+            text.matches("G01 Z-4").count()
+        );
+        // Six fins: seven times down for each contour.
+        assert_eq!(text.matches("G01 Z").count(), 14, "{text}");
+    }
+
+    #[test]
+    fn perforex_reworks_fins_and_keeps_off_restricted_areas() {
+        // MFG-010, P3D-021.
+        let mut f = field();
+        f.restricted.push([10.0, 20.0, 30.0, 40.0]);
+        let mut s = PerforexScheme::bc();
+        s.fins.rework = Some(nc::Rework::default());
+        let write = |s: &PerforexScheme| {
+            let p = plan(&f.features, &s.rules(0), &mut |_| None);
+            String::from_utf8(perforex(&f, &p, s, &Vec::new(), 0)).unwrap()
+        };
+        let text = write(&s);
+        assert!(text.contains("KEEP_OFF 10,20,30,40"), "{text}");
+        assert!(text.contains("[PART]\nNAME=BC_MP1_NA\n"), "{text}");
+        assert!(text.contains("NAME=BC_MP1_1_NA\nTOOL=2\n"), "{text}");
+        assert_eq!(text.matches("TRACE ").count(), 6);
+        if let Some(r) = &mut s.fins.rework {
+            (r.m50, r.integrated) = (true, true);
+        }
+        let text = write(&s);
+        assert!(text.contains("M50\n") && !text.contains("MP1_NA"), "{text}");
     }
 }

@@ -294,10 +294,12 @@ impl AppState {
     /// beneath them.
     pub fn delete_items_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = ids
+        let mut changes: Vec<_> = ids
             .iter()
             .flat_map(|id| d3::delete_with_subordinates(doc, *id))
             .collect();
+        // MFG-025: a copper bundle ends with its last busbar.
+        changes.extend(seized_core::copper::emptied(doc, ids, None));
         self.commit_3d("Delete", changes)
     }
 

@@ -3713,6 +3713,15 @@ impl SettingsRegistry {
                 "A busbar placed on another busbar's leg takes over the cut-outs below it (MFG-027)",
             ),
             def(
+                crate::copper::UPDATE_SETTING,
+                Layer::User,
+                "Copper bending",
+                Bool,
+                Value::Bool(true),
+                "Automatically update multiple cut-outs",
+                "Cut-outs taken over follow every change below them; else they wait for the command Update multiple cut-outs (MFG-027)",
+            ),
+            def(
                 crate::machining::ZERO_HORIZONTAL_SETTING,
                 Layer::Project,
                 "Machining",

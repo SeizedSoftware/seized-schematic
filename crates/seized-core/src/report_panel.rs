@@ -209,6 +209,7 @@ fn view_records(doc: &Document) -> Vec<Item<'_>> {
             r.objects.insert("device".into(), vec![o]);
             r.objects.insert("3d_model_view".into(), vec![view]);
             r.header = Some(view);
+            r.form = mv::legend_form(view);
             r.group = name.clone();
             r.device = name.clone();
             r.name = crate::devices3d::label(doc, o);
