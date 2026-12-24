@@ -2473,7 +2473,7 @@ signal_isolation = true
 logic = { kind = "conductor" }
 designations = [["1", "2"]]
 definitions = [
-  { name = "Current transformer, inductive" },
+  { name = "Current transformer, inductive", logic = { kind = "mechanical_feedthrough", targets = 1, transfer_to = '"2"' }, last = { transfer_to = '"1"' } },
 ]
 
 [[area.group]]

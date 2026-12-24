@@ -11,6 +11,7 @@ use seized_core::object::{Object, ObjectId};
 use seized_core::routing as rt;
 use seized_core::routing3d::RoutingDirection;
 use seized_core::topology::{self as tp, PatternPoint, Status};
+use seized_core::topology_network as tn;
 use seized_core::topology_structures as ts;
 use seized_core::value::{MlText, Value};
 
@@ -212,6 +213,17 @@ pub struct PatternEdit {
     pub scheme_name: String,
 }
 
+/// The properties holding path `o`'s connection filter and its being switched off: a topology
+/// path's (CAB-054), else those of a duct, routing path or aid in a layout space (RTE-018).
+fn filter_keys(o: &Object) -> (&'static str, &'static str) {
+    use seized_core::route3d as r3;
+    if tp::is_path(o) {
+        (rt::FILTER_KEY, rt::FILTER_OFF_KEY)
+    } else {
+        (r3::FILTER_KEY, r3::FILTER_OFF_KEY)
+    }
+}
+
 /// A path's connection filter as edited (CAB-054): the project's values and those the path
 /// has already, each on or off, under one general switch.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -222,10 +234,7 @@ pub struct FilterEdit {
 
 impl FilterEdit {
     fn of(state: &AppState, path: Option<&Object>) -> FilterEdit {
-        let chosen = path.map_or_else(
-            Vec::new,
-            seized_core::topology_network::chosen_filter_values,
-        );
+        let chosen = path.map_or_else(Vec::new, |o| tn::chosen_filter_values(o, filter_keys(o).0));
         let mut values: Vec<(String, bool)> = rt::offered_filter_values(&state.settings)
             .into_iter()
             .map(|v| {
@@ -239,7 +248,7 @@ impl FilterEdit {
             }
         }
         FilterEdit {
-            active: path.is_none_or(|o| o.get(rt::FILTER_OFF_KEY) != Some(&Value::Bool(true))),
+            active: path.is_none_or(|o| o.get(filter_keys(o).1) != Some(&Value::Bool(true))),
             values,
         }
     }
@@ -252,14 +261,15 @@ impl FilterEdit {
             .map(|(v, _)| v.as_str())
             .collect();
         let text = chosen.join(";");
+        let (values, off) = filter_keys(o);
         let mut out = Vec::new();
-        if o.text(rt::FILTER_KEY) != text {
-            out.push(text_change(o.id, rt::FILTER_KEY, &text));
+        if o.text(values) != text {
+            out.push(text_change(o.id, values, &text));
         }
-        if (o.get(rt::FILTER_OFF_KEY) == Some(&Value::Bool(true))) == self.active {
+        if (o.get(off) == Some(&Value::Bool(true))) == self.active {
             out.push(Change::SetProp {
                 id: o.id,
-                key: rt::FILTER_OFF_KEY.into(),
+                key: off.into(),
                 slot: 0,
                 value: (!self.active).then_some(Value::Bool(true)),
             });
@@ -469,12 +479,15 @@ impl AppState {
         }
     }
 
-    /// Opens the connection filter dialog of `paths` (CAB-054), as the first has it.
+    /// Opens the connection filter dialog of `paths` (CAB-054, RTE-018), as the first has it.
     pub fn open_connection_filter(&mut self, paths: Vec<ObjectId>) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let paths: Vec<ObjectId> = paths
             .into_iter()
-            .filter(|id| doc.get(*id).is_some_and(tp::is_path))
+            .filter(|id| {
+                doc.get(*id)
+                    .is_some_and(|o| tp::is_path(o) || seized_core::route3d::is_path(o))
+            })
             .collect();
         let first = paths.first().ok_or("Select routing paths")?;
         let edit = FilterEdit::of(self, doc.get(*first));

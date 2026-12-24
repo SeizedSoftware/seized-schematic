@@ -526,21 +526,21 @@ pub struct ColorEntry {
 }
 
 /// The delivered colour table: IEC 60757 codes with English and German names.
-pub const DEFAULT_COLOR_TABLE: &str = "BK\ten=Black;de=Schwarz\t7
-BN\ten=Brown;de=Braun\t34
-RD\ten=Red;de=Rot\t1
-OG\ten=Orange;de=Orange\t30
-YE\ten=Yellow;de=Gelb\t2
-GN\ten=Green;de=Grün\t3
-BU\ten=Blue;de=Blau\t5
-VT\ten=Violet;de=Violett\t6
-GY\ten=Grey;de=Grau\t8
-WH\ten=White;de=Weiß\t7
-PK\ten=Pink;de=Rosa\t221
-GD\ten=Gold;de=Gold\t40
-TQ\ten=Turquoise;de=Türkis\t4
-SR\ten=Silver;de=Silber\t9
-GNYE\ten=Green-yellow;de=Grün-gelb\t3";
+pub const DEFAULT_COLOR_TABLE: &str = "BK\ten=Black;de=Schwarz\t0
+BN\ten=Brown;de=Braun\t3
+RD\ten=Red;de=Rot\t45
+OG\ten=Orange;de=Orange\t54
+YE\ten=Yellow;de=Gelb\t70
+GN\ten=Green;de=Grün\t13
+BU\ten=Blue;de=Blau\t166
+VT\ten=Violet;de=Violett\t26
+GY\ten=Grey;de=Grau\t242
+WH\ten=White;de=Weiß\t245
+PK\ten=Pink;de=Rosa\t231
+GD\ten=Gold;de=Gold\t62
+TQ\ten=Turquoise;de=Türkis\t141
+SR\ten=Silver;de=Silber\t244
+GNYE\ten=Green-yellow;de=Grün-gelb\t76";
 
 /// Reads the colour table (one row per line: code, names as `lang=name;…`, display
 /// colour; tab-separated). Malformed rows are left out.

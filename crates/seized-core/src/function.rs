@@ -407,6 +407,31 @@ impl<'a> Function<'a> {
             .unwrap_or_else(|| vec![PointLogic::default(); n])
     }
 
+    /// The pairs of its connection points that are one mechanical feedthrough (CON-014), from
+    /// 1: each takes one target and transfers to the other.
+    pub fn feedthroughs(&self) -> Vec<(usize, usize)> {
+        use crate::point_logic::PointKind;
+        let logic = self.logic();
+        let target = |k: usize| -> Option<usize> {
+            let p = logic.get(k - 1)?;
+            if p.kind != PointKind::MechanicalFeedthrough || p.targets != 1 {
+                return None;
+            }
+            let refs = crate::point_logic::parse_refs(&p.transfer_to, false).ok()?;
+            let [r] = &refs[..] else {
+                return None;
+            };
+            if r.plug.as_deref().is_some_and(|p| !p.is_empty()) {
+                return None;
+            }
+            (1..=logic.len()).find(|k| crate::routing::designation(self.0, *k) == r.designation)
+        };
+        (1..=logic.len())
+            .filter_map(|k| Some((k, target(k)?)))
+            .filter(|(a, b)| a < b && target(*b) == Some(*a))
+            .collect()
+    }
+
     /// Its connection points a "target tracking (PLC) to" entry names, from 1 (FUN-008):
     /// the designations of its references to this function (`"4"`, `B`; several separated
     /// by semicolons), or the entry itself as a designation when it is no valid reference.

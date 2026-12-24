@@ -29,18 +29,18 @@ impl Edge {
     }
 }
 
-/// The allowed values of path `o`'s connection filter (CAB-054); none while its general
-/// switch is off.
-pub fn filter_values(o: &Object) -> Vec<String> {
-    if o.get(FILTER_OFF_KEY) == Some(&crate::value::Value::Bool(true)) {
+/// The allowed values of path `o`'s connection filter (CAB-054, RTE-018), kept in property
+/// `key`; none while its general switch, property `off`, is off.
+pub fn filter_values(o: &Object, key: &str, off: &str) -> Vec<String> {
+    if o.get(off) == Some(&crate::value::Value::Bool(true)) {
         return Vec::new();
     }
-    chosen_filter_values(o)
+    chosen_filter_values(o, key)
 }
 
 /// The values chosen on path `o`, its filter active or not.
-pub fn chosen_filter_values(o: &Object) -> Vec<String> {
-    o.text(FILTER_KEY)
+pub fn chosen_filter_values(o: &Object, key: &str) -> Vec<String> {
+    o.text(key)
         .split(';')
         .map(str::trim)
         .filter(|v| !v.is_empty())
@@ -77,7 +77,7 @@ impl Network {
                         a,
                         b,
                         length: tp::length(o).unwrap_or(0.0),
-                        filter: filter_values(o),
+                        filter: filter_values(o, FILTER_KEY, FILTER_OFF_KEY),
                     });
                 }
             } else if tp::is_routing_point(o)
@@ -113,7 +113,7 @@ impl Network {
             a,
             b,
             length: tp::length(o).unwrap_or(0.0).abs(),
-            filter: filter_values(o),
+            filter: filter_values(o, FILTER_KEY, FILTER_OFF_KEY),
         });
     }
 

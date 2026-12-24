@@ -261,6 +261,21 @@ pub mod numbers {
     pub const ROUTING_WITHOUT_SCHEMATIC: u32 = 24004;
     /// CON-014, ADR-0134: a mechanical feedthrough point without a valid counterpart.
     pub const FEEDTHROUGH_COUNTERPART: u32 = 24005;
+    /// RTE-004, ADR-0241: a routed wire not fitting one of its connection points.
+    pub const TERMINATION_CROSS_SECTION: u32 = 24006;
+    pub const TERMINATION_CONDUCTOR_CLASS: u32 = 24007;
+    pub const TERMINATION_WIRES: u32 = 24008;
+    /// RTE-004, ADR-0241: a crimp or cable lug without a termination part.
+    pub const TERMINATION_PART: u32 = 24009;
+    /// RTE-006, ADR-0241: a connection routing found no way for.
+    pub const NO_ROUTING_TRACK: u32 = 24010;
+    /// CON-014: a connection's mechanical feedthrough that is not placed beside its ends,
+    /// lacks a pattern point or finds no way into the network, and a connection that finds
+    /// no way through its feedthroughs.
+    pub const FEEDTHROUGH_NOT_PLACED: u32 = 24011;
+    pub const FEEDTHROUGH_PATTERN: u32 = 24012;
+    pub const FEEDTHROUGH_ENTRY: u32 = 24013;
+    pub const NO_TRACK_THROUGH: u32 = 24014;
     /// NEWS-013: an electrical valve or sensor on a fluid page not in pair cross-reference.
     pub const FLUID_CHARACTER: u32 = 19004;
     /// PDAT-025: a part placement's part its device's main function lacks.
@@ -1588,6 +1603,69 @@ static REPORTED: &[Reported] = &[
         "A mechanical feedthrough point (CON-014) takes exactly one target and transfers to the other feedthrough point of its function, which names it back. Correct the point logic.",
         Category::Error,
         crate::route_control3d::feedthrough_issues,
+    ),
+    reported(
+        numbers::TERMINATION_CROSS_SECTION,
+        "The cross-section {1} mm² does not fit the {2} connection point {3} ({4}…{5} mm²)",
+        "The connection point pattern of the device gives the cross-sections, in mm² or AWG, each connection point takes (RTE-004). Choose another wire, or correct the pattern.",
+        Category::Warning,
+        crate::termination3d::cross_section_issues,
+    ),
+    reported(
+        numbers::TERMINATION_CONDUCTOR_CLASS,
+        "Conductor class {1} is not permitted at the {2} connection point {3} (permitted: {4})",
+        "The connection point pattern names the conductor classes a connection point takes (1 solid, 2 stranded, 5 flexible, 6 extra flexible), and the wire's part is of another one (RTE-004). Choose another wire part, or correct the pattern.",
+        Category::Warning,
+        crate::termination3d::conductor_class_issues,
+    ),
+    reported(
+        numbers::TERMINATION_WIRES,
+        "{1} wires at the {2} connection point {3}, which takes {4}",
+        "More connections end at the connection point than its pattern allows (RTE-004). Lead some of them to another point, or correct the pattern.",
+        Category::Warning,
+        crate::termination3d::wires_issues,
+    ),
+    reported(
+        numbers::TERMINATION_PART,
+        "No termination part for {1} mm² at the {2} connection point {3}",
+        "The connection point pattern asks for a crimp or a cable lug, but names no part for the wire's cross-section, and none in the parts database fits by its technical data: a sleeve by cross-section and sleeve length, a cable lug by its cross-section range, a crimp contact by contact type, version and plug diameter (RTE-004). Add such a part and route again.",
+        Category::Warning,
+        crate::termination3d::part_issues,
+    ),
+    reported(
+        numbers::NO_ROUTING_TRACK,
+        "No routing track joins the connection's ends",
+        "Both ends of the connection are placed in one layout space, but the routing path network does not join them (RTE-006). Add a duct or a routing path, or route the connection freely.",
+        Category::Warning,
+        crate::termination3d::unrouted_issues,
+    ),
+    reported(
+        numbers::FEEDTHROUGH_NOT_PLACED,
+        "Mechanical feedthrough {1} is not placed in the layout space",
+        "A connection passes this device in the multi-line schematic, and both its ends are placed in one layout space, but the device is not (CON-014). Routing leads the connection past it. Place the device there.",
+        Category::Warning,
+        crate::route_control3d::passage_issues,
+    ),
+    reported(
+        numbers::FEEDTHROUGH_PATTERN,
+        "Mechanical feedthrough {1} has no suitable connection point pattern: point {2} is missing",
+        "Routing leads a connection through a device from one feedthrough point to the other (CON-014), and takes their places from the connection point pattern of the placed part. Add both points to the pattern.",
+        Category::Warning,
+        crate::route_control3d::passage_issues,
+    ),
+    reported(
+        numbers::FEEDTHROUGH_ENTRY,
+        "Mechanical feedthrough {1} has no entry point into the routing path network",
+        "Nothing leads from the device's feedthrough points to a duct or routing path (CON-014). Add a duct or a routing path near it.",
+        Category::Warning,
+        crate::route_control3d::passage_issues,
+    ),
+    reported(
+        numbers::NO_TRACK_THROUGH,
+        "No routing track joins the connection's ends through mechanical feedthrough {1}",
+        "The ends and the device the connection passes are placed in one layout space, but the routing path network does not join them (CON-014, RTE-006). Add a duct or a routing path on both sides of the device.",
+        Category::Warning,
+        crate::termination3d::unrouted_through_issues,
     ),
     reported(
         numbers::PIPING_DIRECTION,

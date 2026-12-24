@@ -158,10 +158,18 @@ The colours of the 3D view are in the settings, on the page **3D**.
 1. Place ducts. Where wires run outside ducts, draw paths with {cmd:view3d.routing_path}: each click goes on from the last one until Esc, and the ends of ducts and paths catch the click.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
-4. {cmd:routing3d.wiring_manager} lists the connections with length and status. It says why a connection could not be routed. **Export** writes the data for cutting machines.
+4. {cmd:routing3d.wiring_manager} lists the connections of whatever you select last: a layout space, a device, a page or a connection. Each has its length, its status and the first message about it. Click a status to see only its connections. The context menu leads to the connection and its ends in the schematic and in the 3D view, and routes. **Export** writes the data for cutting machines.
 5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
 
 Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge. A tilde (~) in the status bar says that a duct or path was changed since the network was generated.
+
+Routing also ends each wire as its connection point asks. For a crimp or a cable lug it adds the part the connection point pattern names. If the pattern names none, it takes a part from the parts database that fits: a sleeve by cross-section and length, a cable lug by its range, a crimp contact by its type and diameter. **Permissible conductor types** in the pattern holds the conductor classes allowed, one digit each: 56 allows classes 5 and 6. A wire that does not fit gets a message.
+
+A connection drawn through a current transformer or another device with a feedthrough also runs through that device in the cabinet. Its connection point pattern needs both feedthrough points.
+
+In {cmd:settings.open}, the project settings **Routing connections** add an extra length to every wire, in millimetres and in percent, for each trade. They also say how wires end at devices without a connection point pattern. The value `maximum` tries both directions and takes the longest track, so no wire is too short.
+
+Wires show the display colour that {cmd:data.connection_tables} gives their colour code.
 
 {cmd:view3d.routing_path_properties} gives a path a length of its own, for the slack at a door for example.
 

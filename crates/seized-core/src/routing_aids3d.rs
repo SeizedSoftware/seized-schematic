@@ -35,6 +35,8 @@ pub const ORTHOGONAL_RANGES_SETTING: &str = "project.routing3d.orthogonal_ranges
 pub const ACCESSORY_KIND_KEY: &str = "accessory3d_kind";
 /// A tie's or protection's host: the paths or curves it sits on, space-separated ids.
 pub const HOSTS_KEY: &str = "accessory3d_hosts";
+/// Where a tie sits on its host, or a protection starts and ends: `x,y,z` each, `;`-separated.
+pub const AT_KEY: &str = "accessory3d_at";
 /// Bundle diameter limits (RTE-007), mm.
 pub const MIN_DIAMETER_KEY: &str = "accessory3d_min_bundle_diameter";
 pub const MAX_DIAMETER_KEY: &str = "accessory3d_max_bundle_diameter";
@@ -179,6 +181,35 @@ pub fn end_direction(points: &[CurvePoint], at_end: bool) -> Vec3 {
     d * (1.0 / d.length().max(1e-12))
 }
 
+/// The next gradient a key gives point `k` (RTE-014): along X, Y and Z and against them, as
+/// long as the way to its neighbour, then again the one its neighbours give.
+pub fn next_gradient(points: &[CurvePoint], k: usize) -> Vec3 {
+    let near = if k + 1 < points.len() {
+        k + 1
+    } else {
+        k.saturating_sub(1)
+    };
+    let span = (points[near].at - points[k].at).length().max(1.0);
+    let steps = [
+        v3(1.0, 0.0, 0.0),
+        v3(0.0, 1.0, 0.0),
+        v3(0.0, 0.0, 1.0),
+        v3(-1.0, 0.0, 0.0),
+        v3(0.0, -1.0, 0.0),
+        v3(0.0, 0.0, -1.0),
+    ];
+    let now = points[k].gradient;
+    if now.length() < 1e-9 {
+        return steps[0] * span;
+    }
+    let is = |d: &Vec3| (now.normalized() - *d).length() < 1e-6;
+    match steps.iter().position(is) {
+        Some(n) if n + 1 < steps.len() => steps[n + 1] * span,
+        Some(_) => v3(0.0, 0.0, 0.0),
+        None => steps[0] * span,
+    }
+}
+
 /// New control point (RTE-015): `at` inserted between the two neighbouring points nearest
 /// it along the curve.
 pub fn add_point(points: &[CurvePoint], at: Vec3) -> Vec<CurvePoint> {
@@ -270,22 +301,71 @@ impl Cuboid {
         })
     }
 
-    fn write(&self, o: &mut Object) {
+    fn values(&self) -> [(&'static str, Value); 4] {
         let (t, q) = (self.frame.translation, self.frame.rotation);
-        o.props.insert_raw(
-            FRAME_KEY,
-            0,
-            Value::Text(format!(
-                "{},{},{},{},{},{},{}",
-                t.x, t.y, t.z, q.w, q.x, q.y, q.z
-            )),
-        );
-        for (k, v) in SIZE_KEYS
-            .iter()
-            .zip([self.size.x, self.size.y, self.size.z])
-        {
-            o.props.insert_raw(k, 0, Value::Dec(v));
+        let frame = format!("{},{},{},{},{},{},{}", t.x, t.y, t.z, q.w, q.x, q.y, q.z);
+        [
+            (FRAME_KEY, Value::Text(frame)),
+            (SIZE_KEYS[0], Value::Dec(self.size.x)),
+            (SIZE_KEYS[1], Value::Dec(self.size.y)),
+            (SIZE_KEYS[2], Value::Dec(self.size.z)),
+        ]
+    }
+
+    fn write(&self, o: &mut Object) {
+        for (k, v) in self.values() {
+            o.props.insert_raw(k, 0, v);
         }
+    }
+
+    /// The corner of its front face at the right (`right`) and the top (`top`).
+    pub fn corner(&self, right: bool, top: bool) -> Vec3 {
+        let of = |far: bool, size: f64| if far { size } else { 0.0 };
+        self.frame.apply(v3(
+            of(right, self.size.x),
+            of(top, self.size.y),
+            self.size.z,
+        ))
+    }
+
+    /// Resizing by a corner of the front face (RTE-016, RTE-017): the side the corner has
+    /// along its own axis `axis` (0 to 2) moved by `by` along that axis.
+    pub fn resized(
+        &self,
+        (right, top): (bool, bool),
+        axis: usize,
+        by: f64,
+    ) -> Result<Cuboid, String> {
+        let mut c = *self;
+        let (size, unit, far) = match axis {
+            0 => (&mut c.size.x, v3(1.0, 0.0, 0.0), right),
+            1 => (&mut c.size.y, v3(0.0, 1.0, 0.0), top),
+            _ => (&mut c.size.z, v3(0.0, 0.0, 1.0), true),
+        };
+        *size += if far { by } else { -by };
+        if *size <= 0.0 {
+            return Err("Enter a width, height and depth above 0".into());
+        }
+        if !far {
+            c.frame.translation = self.frame.apply(unit * by);
+        }
+        Ok(c)
+    }
+
+    /// The changes storing it on aid `id`.
+    pub fn set(&self, id: ObjectId) -> Vec<Change> {
+        self.values()
+            .into_iter()
+            .map(|(k, v)| Change::set(id, k, v))
+            .collect()
+    }
+
+    /// Where a ray from `origin` along `dir` enters it.
+    pub fn hit(&self, origin: Vec3, dir: Vec3) -> Option<Vec3> {
+        let back = self.frame.inverse();
+        let (o, d) = (back.apply(origin), back.apply_direction(dir));
+        let t = seized_geom::view3d::ray_box(o, d, v3(0.0, 0.0, 0.0), self.size)?;
+        Some(origin + dir * t)
     }
 
     /// `p` in the cuboid's own coordinates.
@@ -542,18 +622,178 @@ pub fn range_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::check::I
 
 // --- Ties and protections (RTE-007) --------------------------------------------------------
 
-/// A tie (one host) or protection (several contiguous hosts) with bundle diameter limits.
+/// The lines a tie or protection can sit on (RTE-007): routing paths and curves, those of
+/// freely routed connections too.
+pub fn host_lines(doc: &Document, space: ObjectId) -> Vec<(ObjectId, Vec<Vec3>)> {
+    let paths = crate::routing3d::manual_paths(doc, space)
+        .into_iter()
+        .map(|p| (p.source, vec![p.a, p.b]));
+    let shapes = doc
+        .children(space)
+        .filter_map(|o| Some((o.id, crate::free_route3d::shape_line(o)?)));
+    paths.chain(shapes).collect()
+}
+
+/// How far along `line` the point of it nearest `p` lies: its segment, and the way along
+/// that from 0 to 1.
+fn place_on(line: &[Vec3], p: Vec3) -> f64 {
+    let mut best = (f64::INFINITY, 0.0);
+    for (k, w) in line.windows(2).enumerate() {
+        let d = w[1] - w[0];
+        let t = ((p - w[0]).dot(d) / d.dot(d).max(1e-12)).clamp(0.0, 1.0);
+        let off = (w[0] + d * t - p).length();
+        if off < best.0 {
+            best = (off, k as f64 + t);
+        }
+    }
+    best.1
+}
+
+/// The point of `line` at place `t`, see [`place_on`].
+fn at_place(line: &[Vec3], t: f64) -> Vec3 {
+    let k = (t.floor() as usize).min(line.len().saturating_sub(2));
+    line[k] + (line[k + 1] - line[k]) * (t - k as f64)
+}
+
+/// The piece of `line` from the point nearest `a` to the one nearest `b`.
+fn piece(line: &[Vec3], a: Vec3, b: Vec3) -> Vec<Vec3> {
+    let (from, to) = (place_on(line, a), place_on(line, b));
+    let (lo, hi) = (from.min(to), from.max(to));
+    let mut out = vec![at_place(line, lo)];
+    out.extend(
+        line.iter()
+            .enumerate()
+            .filter(|(k, _)| (*k as f64) > lo && (*k as f64) < hi)
+            .map(|(_, p)| *p),
+    );
+    out.push(at_place(line, hi));
+    if from > to {
+        out.reverse();
+    }
+    out
+}
+
+/// The hosts a protection from `a` on one host to `b` on another runs along (RTE-007): the
+/// fewest paths and curves of `lines` that touch one another within `tolerance`.
+pub fn contiguous(
+    lines: &[(ObjectId, Vec<Vec3>)],
+    a: ObjectId,
+    b: ObjectId,
+    tolerance: f64,
+) -> Result<Vec<ObjectId>, String> {
+    let touch = |x: &[Vec3], y: &[Vec3]| {
+        let ends = |l: &[Vec3]| [l[0], l[l.len() - 1]];
+        let on = |p: Vec3, l: &[Vec3]| (at_place(l, place_on(l, p)) - p).length() <= tolerance;
+        ends(x).into_iter().any(|p| on(p, y)) || ends(y).into_iter().any(|p| on(p, x))
+    };
+    let index = |id| lines.iter().position(|(x, _)| *x == id).ok_or(NO_HOST);
+    let (from, to) = (index(a)?, index(b)?);
+    let mut came: Vec<Option<usize>> = vec![None; lines.len()];
+    came[from] = Some(from);
+    let mut open = std::collections::VecDeque::from([from]);
+    while let Some(k) = open.pop_front() {
+        if k == to {
+            let mut out = vec![lines[k].0];
+            let mut k = k;
+            while k != from {
+                k = came[k].unwrap_or(from);
+                out.push(lines[k].0);
+            }
+            out.reverse();
+            return Ok(out);
+        }
+        for n in 0..lines.len() {
+            if came[n].is_none() && touch(&lines[k].1, &lines[n].1) {
+                came[n] = Some(k);
+                open.push_back(n);
+            }
+        }
+    }
+    Err("The routing paths and curves between start and end do not touch".into())
+}
+
+/// The points accessory `o` was placed at (RTE-007).
+fn placed_at(o: &Object) -> Vec<Vec3> {
+    o.text(AT_KEY)
+        .split(';')
+        .filter_map(|p| {
+            let mut v = p.split(',').map(|x| x.trim().parse::<f64>());
+            Some(v3(v.next()?.ok()?, v.next()?.ok()?, v.next()?.ok()?))
+        })
+        .collect()
+}
+
+/// The line tie or protection `o` surrounds, by the `lines` of its space: a protection's
+/// from its start to its end, a tie's a short piece of its host. Without a place of its own
+/// it sits in the middle of its host.
+pub fn surrounded(o: &Object, lines: &[(ObjectId, Vec<Vec3>)]) -> Vec<Vec3> {
+    let hosts: Vec<&Vec<Vec3>> = crate::topology::ids(o.text(HOSTS_KEY))
+        .iter()
+        .filter_map(|id| lines.iter().find(|(x, _)| x == id).map(|(_, l)| l))
+        .filter(|l| l.len() > 1)
+        .collect();
+    let (Some(first), Some(last)) = (hosts.first(), hosts.last()) else {
+        return Vec::new();
+    };
+    let at = placed_at(o);
+    let middle = at_place(first, (first.len() - 1) as f64 / 2.0);
+    let start = at.first().copied().unwrap_or(middle);
+    if o.text(ACCESSORY_KIND_KEY) == "tie" {
+        let t = place_on(first, start);
+        let k = (t.floor() as usize).min(first.len() - 2);
+        let along = (first[k + 1] - first[k]).normalized() * (TIE_WIDTH / 2.0);
+        let p = at_place(first, t);
+        return vec![p - along, p + along];
+    }
+    let end = at.get(1).copied().unwrap_or(last[last.len() - 1]);
+    let mut out = Vec::new();
+    let mut from = start;
+    for (k, line) in hosts.iter().enumerate() {
+        let to = match hosts.get(k + 1) {
+            // Where it touches the next one.
+            Some(next) => {
+                let of = |p: Vec3| (at_place(next, place_on(next, p)) - p).length();
+                let ends = [line[0], line[line.len() - 1]];
+                let own = ends.into_iter().min_by(|a, b| of(*a).total_cmp(&of(*b)));
+                let theirs = [next[0], next[next.len() - 1]];
+                let off = |p: Vec3| (at_place(line, place_on(line, p)) - p).length();
+                let other = theirs
+                    .into_iter()
+                    .min_by(|a, b| off(*a).total_cmp(&off(*b)));
+                match (own, other) {
+                    (Some(p), Some(q)) if of(p) > off(q) => q,
+                    (Some(p), _) => p,
+                    _ => end,
+                }
+            }
+            None => end,
+        };
+        out.extend(piece(line, from, to));
+        from = to;
+    }
+    out.dedup_by(|a, b| (*a - *b).length() < 1e-6);
+    out
+}
+
+/// How wide a tie is drawn, mm.
+const TIE_WIDTH: f64 = 5.0;
+
+const NO_HOST: &str = "Place it on a routing path or curve";
+
+/// A tie (one host) or protection (several contiguous hosts) placed at `at`, a point or a
+/// start and an end, with bundle diameter limits.
 pub fn binding(
     space: ObjectId,
     kind: &str,
     hosts: &[ObjectId],
+    at: &[Vec3],
     limits: (f64, f64),
 ) -> Result<Object, String> {
     if !matches!(kind, "tie" | "protection") {
         return Err(format!("{kind} is no tie or protection"));
     }
     if hosts.is_empty() {
-        return Err("Place it on a routing path or curve".into());
+        return Err(NO_HOST.into());
     }
     if limits.0 < 0.0 || limits.1 < limits.0 {
         return Err("The maximum bundle diameter is at least the minimum".into());
@@ -573,11 +813,69 @@ pub fn binding(
                 .join(" "),
         ),
     );
+    let at: Vec<String> = at
+        .iter()
+        .map(|p| format!("{},{},{}", p.x, p.y, p.z))
+        .collect();
+    o.props.insert_raw(AT_KEY, 0, Value::Text(at.join(";")));
     o.props
         .insert_raw(MIN_DIAMETER_KEY, 0, Value::Dec(limits.0));
     o.props
         .insert_raw(MAX_DIAMETER_KEY, 0, Value::Dec(limits.1));
     Ok(o)
+}
+
+/// Whether `o` is a routing aid placed in a layout space: a curve, piping run, range, cut-out
+/// or accessory.
+pub fn is_aid(o: &Object) -> bool {
+    [
+        CURVE_CLASS,
+        crate::free_route3d::RUN_CLASS,
+        RANGE_CLASS,
+        CUTOUT_CLASS,
+        ACCESSORY_CLASS,
+    ]
+    .contains(&o.class.as_str())
+}
+
+/// The function definition of an accessory of kind `kind` (RTE-007).
+pub fn device_definition(kind: &str) -> Option<&'static str> {
+    let name = match kind {
+        "clamp" => "cable_hose_fastening",
+        "tie" => "cable_hose_tie",
+        _ => "cable_hose_protection",
+    };
+    crate::function_definitions::library()
+        .definitions
+        .iter()
+        .map(|d| d.key.as_str())
+        .find(|k| k.rsplit('/').next() == Some(name))
+}
+
+/// The device of accessory `o` with part `number` and variant (RTE-007): its reports list the
+/// part. It belongs to the accessory, and gets the next free tag U1, U2 and so on.
+pub fn device_of(
+    doc: &Document,
+    o: &Object,
+    (number, variant): &(String, String),
+    c: &crate::device_tag::Completion,
+) -> Result<Vec<Change>, String> {
+    let definition =
+        device_definition(o.text(ACCESSORY_KIND_KEY)).ok_or("No definition for the accessory")?;
+    let key = crate::identifier::Block::Device.key();
+    let taken: std::collections::BTreeSet<&str> = doc
+        .of_class(crate::function::CLASS)
+        .map(|f| f.text(key))
+        .collect();
+    let tag = (1..)
+        .map(|n| format!("U{n}"))
+        .find(|t| !taken.contains(t.as_str()))
+        .unwrap_or_default();
+    let tag = [(crate::identifier::Block::Device, tag)];
+    let (id, mut out) = crate::function::create(doc, o.id, definition, &tag, c)?;
+    let row = crate::part_reference::Row::new(number, variant);
+    out.extend(crate::part_reference::new_references(id, &[row])?);
+    Ok(out)
 }
 
 /// A tie's or protection's bundle (RTE-007): its diameter √(Σ dᵢ²) over the connections
@@ -716,5 +1014,54 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_protection_runs_along_contiguous_paths() {
+        // RTE-007: from the middle of the first path to the middle of the last.
+        let ids = [ObjectId::new(), ObjectId::new(), ObjectId::new()];
+        let line = |a: (f64, f64), b: (f64, f64)| vec![v3(a.0, a.1, 0.0), v3(b.0, b.1, 0.0)];
+        let lines = [
+            (ids[0], line((0.0, 0.0), (100.0, 0.0))),
+            (ids[1], line((100.0, 100.0), (100.0, 0.0))),
+            (ids[2], line((500.0, 0.0), (600.0, 0.0))),
+        ];
+        let hosts = contiguous(&lines, ids[0], ids[1], 1.0).unwrap();
+        assert_eq!(hosts, ids[..2]);
+        assert!(contiguous(&lines, ids[0], ids[2], 1.0).is_err());
+        let at = [v3(40.0, 0.0, 0.0), v3(100.0, 30.0, 0.0)];
+        let o = binding(ObjectId::new(), "protection", &hosts, &at, (0.0, 20.0)).unwrap();
+        let corner = v3(100.0, 0.0, 0.0);
+        assert_eq!(surrounded(&o, &lines), [at[0], corner, at[1]]);
+        let tie = binding(ObjectId::new(), "tie", &ids[..1], &at[..1], (0.0, 20.0)).unwrap();
+        let around = surrounded(&tie, &lines);
+        assert_eq!((around[0] + around[1]) * 0.5, at[0]);
+    }
+
+    #[test]
+    fn a_range_grows_at_the_corner_that_is_dragged() {
+        // RTE-016: the opposite corner stays.
+        let c = Cuboid {
+            frame: Rigid::IDENTITY,
+            size: v3(100.0, 50.0, 20.0),
+        };
+        let wider = c.resized((true, true), 0, 30.0).unwrap();
+        assert_eq!((wider.size.x, wider.corner(false, false).x), (130.0, 0.0));
+        let left = c.resized((false, true), 0, -30.0).unwrap();
+        assert_eq!((left.size.x, left.corner(false, false).x), (130.0, -30.0));
+        assert_eq!(left.corner(true, true), c.corner(true, true));
+        assert!(c.resized((true, true), 1, -50.0).is_err());
+        let hit = c.hit(v3(50.0, 25.0, 100.0), v3(0.0, 0.0, -1.0));
+        assert_eq!(hit, Some(v3(50.0, 25.0, 20.0)));
+    }
+
+    #[test]
+    fn the_gradient_key_goes_round_the_axes_and_back() {
+        let mut p = four();
+        for _ in 0..6 {
+            p[1].gradient = next_gradient(&p, 1);
+            assert!((p[1].gradient.length() - 100.0).abs() < 1e-9);
+        }
+        assert_eq!(next_gradient(&p, 1), v3(0.0, 0.0, 0.0));
     }
 }
