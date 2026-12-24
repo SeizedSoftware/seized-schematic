@@ -95,6 +95,8 @@ Die aktuelle Belegung steht unter {table:shortcuts}.
 
 Um Einstellungen auf einen anderen Rechner mitzunehmen, klicken Sie mit der rechten Maustaste auf eine Seite oder eine Gruppe im Baum und wählen **Exportieren…**. **Importieren…** liest sie dort ein. **Weitere Einstellungsbereiche** nimmt dazu, was keine Seite hat, etwa Tastenkürzel, das Menüband oder Favoriten. **Zieldatei erweitern** ergänzt eine vorhandene Datei, und **Alles exportieren** nimmt jede Seite.
 
+Um einzelne Einstellungen mitzunehmen, schalten Sie **Einstellungen zum Exportieren auswählen** ein, haken Sie sie auf ihren Seiten an und klicken Sie auf **Ausgewählte exportieren…**. Ein ⚠ kennzeichnet eine Einstellung, die auf einem anderen Rechner falsch sein kann, etwa einen Ordner. **Einstellungen zum Importieren auswählen…** zeigt den Inhalt einer Datei neben Ihren eigenen Werten; übernommen wird nur, was Sie dort anhaken. **Ersetzte Werte zuerst sichern** schreibt Ihre eigenen Werte vorher in eine Datei.
+
 Einstellungen haben vier Ebenen: Firma, Arbeitsplatz, Benutzer und Projekt. Was die Startdatei setzt, lässt sich nur lesen. Alle Einstellungen stehen unter {table:settings}.
 
 Nach einer Aktualisierung fragt das Programm, ob es die Einstellungen der früheren Version behalten soll, getrennt für Benutzer, Arbeitsplatz und Firma. Was Sie nicht behalten, wird zurückgesetzt.

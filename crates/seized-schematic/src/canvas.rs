@@ -11,8 +11,9 @@ pub struct Scene<'a> {
     pub content: &'a seized_io::scene::PageContent,
     /// The active command's rubber band.
     pub overlay: &'a [seized_geom::Shape],
-    /// The tracked potential's or signal's lines on the page, in their colour (CON-050); a
-    /// piping whose route is edited, with the lines it may take in (PRE-047).
+    /// Lines drawn solid and wide, each set in its colour: the tracked potential or signal
+    /// (CON-050); a piping whose route is edited, with the lines it may take in (PRE-047); the
+    /// marks of a 2D window (HLIB-058).
     pub tracked: &'a [(Vec<seized_geom::Shape>, Color32)],
     pub selected: &'a indexmap::IndexSet<seized_core::object::ObjectId>,
     /// Drawn in the link colour: what an agent just changed (MCP-002), what the mouse is over
@@ -36,8 +37,8 @@ pub struct Scene<'a> {
     pub window: Option<(Pos2, Pos2)>,
     /// The base point of a base point shift (GED-017), drawn as a small coordinate cross.
     pub base: Option<Pos2>,
-    /// The colour scheme's background (GED-049).
-    pub background: seized_core::color::Background,
+    /// The colours of the paper and of what is marked on it.
+    pub look: Look,
     /// Crosshairs across the whole editor instead of a small cross (GED-049).
     pub crosshairs: bool,
     /// Mark the insertion points of texts (GED-022).
@@ -59,6 +60,55 @@ pub struct Scene<'a> {
     /// Where check messages lie on the page, with their category (RPT-007: the faulty
     /// objects marked with an exclamation mark).
     pub message_marks: &'a [(Pos2, seized_core::check::Category)],
+}
+
+/// The colours of the page editor (GED-049, HDOC-066).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// The palette's side the inks are taken from.
+    background: seized_core::color::Background,
+    paper: Color32,
+    /// None: the theme's.
+    selected: Option<Color32>,
+    highlight: Option<Color32>,
+    grip: f32,
+}
+
+pub fn rgb([r, g, b]: [u8; 3]) -> Color32 {
+    Color32::from_rgb(r, g, b)
+}
+
+impl Look {
+    /// The look by the settings; the paper by setting `paper` when that holds a colour.
+    pub fn of(s: &seized_core::settings::Settings, paper: Option<&str>) -> Look {
+        use seized_core::color::Background;
+        use seized_core::harness_prefs::optional_color;
+        use seized_core::settings as st;
+        let own = paper.and_then(|path| optional_color(s, path));
+        let background = match own {
+            // Dark ink on a light paper and the other way round.
+            Some([r, g, b]) => {
+                let light = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+                if light < 128.0 {
+                    Background::Black
+                } else {
+                    Background::White
+                }
+            }
+            None => Background::from_key(&s.text("user.graphics.background")),
+        };
+        Look {
+            background,
+            paper: rgb(own.unwrap_or_else(|| background.rgb())),
+            selected: optional_color(s, st::SELECTED_COLOR_SETTING).map(rgb),
+            highlight: optional_color(s, st::HIGHLIGHT_COLOR_SETTING).map(rgb),
+            grip: s.int(st::GRIP_SIZE_SETTING) as f32,
+        }
+    }
+
+    pub fn background(&self) -> seized_core::color::Background {
+        self.background
+    }
 }
 
 /// Screen size of snap markers, in points.
@@ -135,6 +185,8 @@ pub struct CanvasView {
     pub has_keys: bool,
     /// The wheel zooms (CAD style) rather than scrolls (GED-008).
     pub cad_wheel: bool,
+    /// The wheel zooms the other way round (HLIB-066).
+    pub invert_zoom: bool,
     /// The view before the zoom changed, until the view history takes it (GED-007).
     pub zoom_from: Option<(f32, Vec2)>,
     /// When the wheel last zoomed: a wheel turn is one change in the view history.
@@ -166,6 +218,7 @@ impl Default for CanvasView {
             snap_target: None,
             has_keys: false,
             cad_wheel: false,
+            invert_zoom: false,
             zoom_from: None,
             last_wheel: f64::NEG_INFINITY,
             last_rect: Rect::NOTHING,
@@ -383,7 +436,10 @@ impl CanvasView {
                             egui::MouseWheelUnit::Line => delta * NOTCH,
                             egui::MouseWheelUnit::Page => delta * rect.height(),
                         };
-                        wheel_action(points, modifiers, self.cad_wheel)
+                        match wheel_action(points, modifiers, self.cad_wheel) {
+                            WheelAction::Zoom(f) if self.invert_zoom => WheelAction::Zoom(1.0 / f),
+                            other => other,
+                        }
                     }
                     egui::Event::Zoom(f) => WheelAction::Zoom(f),
                     _ => continue,
@@ -424,10 +480,9 @@ impl CanvasView {
             Color32::from_gray(200)
         };
         // The paper and the frame follow the colour scheme (GED-049), not the UI theme.
-        let [r, g, b] = scene.background.rgb();
-        let paper = Color32::from_rgb(r, g, b);
-        let [r, g, b] = seized_core::color::rgb(seized_core::color::INK, scene.background);
-        let ink = Color32::from_rgb(r, g, b);
+        let paper = scene.look.paper;
+        let color = |index: u8| rgb(seized_core::color::rgb(index, scene.look.background));
+        let ink = color(seized_core::color::INK);
         let grid = paper.lerp_to_gamma(ink, 0.25);
 
         painter.rect_filled(rect, 0.0, bg);
@@ -474,12 +529,11 @@ impl CanvasView {
                 || scene.pointed.contains(&id)
                 || hovered_unit.is_some_and(|u| Some(u) != lit && (scene.unit_of)(id) == u)
         };
-        let highlight = visuals.selection.stroke.color;
-        let selected_color = visuals.warn_fg_color;
-        let rgb = |index: u8| {
-            let [r, g, b] = seized_core::color::rgb(index, scene.background);
-            Color32::from_rgb(r, g, b)
-        };
+        let highlight = scene
+            .look
+            .highlight
+            .unwrap_or(visuals.selection.stroke.color);
+        let selected_color = scene.look.selected.unwrap_or(visuals.warn_fg_color);
         // Invisible elements, when shown, are drawn in a grey of their own (GED-049).
         let invisible = Color32::from_gray(150);
         let to_screen =
@@ -508,16 +562,16 @@ impl CanvasView {
             } else {
                 None
             };
-            let line = marked.unwrap_or_else(|| rgb(it.format.color));
+            let line = marked.unwrap_or_else(|| color(it.format.color));
             let look = paint::Look {
                 line: rgba(line),
                 fill: rgba(
-                    marked.map_or_else(|| rgb(it.format.fill_color), |c| c.gamma_multiply(0.35)),
+                    marked.map_or_else(|| color(it.format.fill_color), |c| c.gamma_multiply(0.35)),
                 ),
                 pattern: rgba(if it.format.fill.solid() {
                     line
                 } else {
-                    marked.unwrap_or_else(|| rgb(it.format.fill_color))
+                    marked.unwrap_or_else(|| color(it.format.fill_color))
                 }),
             };
             if let Some(t) = &it.text {
@@ -556,7 +610,7 @@ impl CanvasView {
             }
             if let Some((d, layer_color)) = &it.dim {
                 // GED-061: lines in the layer's colour, the value in the dimension's.
-                let lines = marked.unwrap_or_else(|| rgb(*layer_color));
+                let lines = marked.unwrap_or_else(|| color(*layer_color));
                 paint::dimension(&mut surface, d, rgba(lines), look.line);
                 continue;
             }
@@ -571,7 +625,7 @@ impl CanvasView {
         {
             for p in it.handles() {
                 let c = self.to_screen(rect, Pos2::new(p.x as f32, p.y as f32));
-                let square = Rect::from_center_size(c, Vec2::splat(7.0));
+                let square = Rect::from_center_size(c, Vec2::splat(scene.look.grip));
                 if it.text.is_some() {
                     painter.rect_filled(square, 0.0, selected_color);
                 } else {
@@ -771,5 +825,26 @@ mod tests {
             wheel_action(up, egui::Modifiers::SHIFT, true),
             WheelAction::Scroll(Vec2::new(NOTCH, 0.0))
         );
+    }
+
+    #[test]
+    fn a_drawing_background_of_its_own_brings_its_ink() {
+        // HDOC-066: dark ink on a light paper and the other way round.
+        use seized_core::color::Background;
+        use seized_core::harness_prefs::NAILBOARD_SETTING;
+        use seized_core::settings::{Settings, SettingsRegistry};
+        use seized_core::value::Value;
+        let mut s = Settings::new(SettingsRegistry::standard());
+        let nailboard = |s: &Settings| Look::of(s, Some(NAILBOARD_SETTING));
+        assert_eq!(nailboard(&s), Look::of(&s, None), "empty: as every page");
+        for (paper, side) in [
+            ("#10203a", Background::Black),
+            ("#fff8dc", Background::White),
+        ] {
+            s.set(NAILBOARD_SETTING, Value::Text(paper.into())).unwrap();
+            assert_eq!(nailboard(&s).background(), side);
+        }
+        assert_eq!(nailboard(&s).paper, rgb([0xff, 0xf8, 0xdc]));
+        assert_eq!(Look::of(&s, None).paper, Color32::WHITE);
     }
 }

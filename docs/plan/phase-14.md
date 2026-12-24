@@ -167,7 +167,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.21 | Fluid power and single-line diagrams | 11 gap rows | T14.1 | 2 |
 | [x] T14.22 | Pre-planning and P&ID | 14 gap rows | T14.1 | 2 |
 | [ ] T14.23 | Harness: the 3D workspace | HLIB-047 HLIB-040~ HPRJ-024~, 40 gap rows | T14.8 (pick service) | 3 |
-| [ ] T14.24 | Harness: nailboards, cable drawings and reports | 21 gap rows | T14.1 | 2 |
+| [x] T14.24 | Harness: nailboards, cable drawings and reports | 21 gap rows | T14.1 | 2 |
 | [x] T14.25 | Harness: component library | HLIB-024 HLIB-025, 23 gap rows | T14.1 | 2 |
 | [ ] T14.26 | Configurator: workbench, model and forms | 32 gap rows | T14.1 | 2 |
 | [x] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
@@ -706,9 +706,9 @@ T14.23: HLIB-047 HLIB-004~ HLIB-040~ HPRJ-003..005~ HPRJ-007~ HPRJ-008~ HPRJ-011
   HPRJ-019~ HPRJ-021..024~ HPRJ-026~ HPRJ-028..031~ HPRJ-033~ HPRJ-034~ HPRJ-038~ HPRJ-043~ HPRJ-045..048~
   HPRJ-051..056~ HPRJ-058..063~ HPRJ-065..074~ HPRJ-076..085~ HPRJ-087..092~ HPRJ-095..097~ HPRT-011~ HPRT-012~
   HPRT-022~ HWS-001..006~ HWS-008~ HWS-010..014~ HWS-017..021~ HWS-023~ HWS-025..043~ HWS-046..049~ HWS-051..053~
-T14.24: HDOC-001~ HDOC-006..010~ HDOC-012..015~ HDOC-019~ HDOC-020~ HDOC-022~ HDOC-023~ HDOC-025..037~ HDOC-039..044~ HDOC-046..050~
-  HDOC-052..054~ HDOC-056~ HDOC-057~ HDOC-060..062~ HDOC-064~ HDOC-066..075~ HLIB-065~ HLIB-067..069~ HLIB-071~
-  HLIB-072~
+T14.24: HDOC-001 HDOC-006..010 HDOC-012..015 HDOC-019 HDOC-020 HDOC-022 HDOC-023 HDOC-025..037 HDOC-039..044 HDOC-046..050
+  HDOC-052..054 HDOC-056 HDOC-057 HDOC-060..062 HDOC-064 HDOC-066..075 HLIB-065 HLIB-067..069 HLIB-071
+  HLIB-072
 T14.25: HLIB-024 HLIB-025
 T14.26: ECA-013~ ECA-027~ ECA-038~ ECA-041..043~ ECA-069 ECC-009 ECC-013~ ECC-015~ ECC-022 ECC-023 ECC-026..029
   ECC-030~ ECC-034 ECC-035 ECC-043..045~ ECF-039 ECM-002 ECM-004 ECM-005 ECM-008 ECM-009~ ECM-010~ ECM-012 ECM-013

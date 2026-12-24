@@ -1,6 +1,5 @@
 //! VRML 1.0 and 2.0 (HPRJ-042): groups and transforms with their face sets, height fields and
 //! solids. Both versions are nodes with fields in text; they differ in how a tree is walked.
-//! Lengths are taken as millimetres, as the program and CAD systems write them.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -550,8 +549,10 @@ impl Scene {
     }
 }
 
-/// The file's bodies in millimetres with z upwards, and the kinds of geometry left out.
-pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> {
+/// The file's bodies in millimetres with z upwards, and the kinds of geometry left out; one
+/// of its units is `unit` mm. The formats say metres, but CAD systems also write the unit they
+/// draw in, and no file says which (HLIB-069).
+pub fn read(name: &str, text: &str, unit: f64) -> Result<(ModelNode, Vec<String>), String> {
     let old = text.starts_with("#VRML V1.0");
     if !old && !text.starts_with("#VRML V2.0") {
         return Err("This is no VRML file".into());
@@ -573,15 +574,17 @@ pub fn read(name: &str, text: &str) -> Result<(ModelNode, Vec<String>), String> 
         missing: Vec::new(),
     };
     let mut file = super::file_node(name, Vec::new());
+    let k = unit / 1000.0;
+    let upright = build::mul(&build::scaling(v3(k, k, k)), &super::FROM_METRES);
     let mut state = State {
-        at: super::FROM_METRES,
+        at: upright,
         corners: Rc::default(),
     };
     for n in &roots {
         if old {
             scene.old(n, &mut state, &mut file, 0)?;
         } else {
-            let node = scene.node(n, &super::FROM_METRES, 0)?;
+            let node = scene.node(n, &upright, 0)?;
             file.children.extend(node);
         }
     }

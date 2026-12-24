@@ -18,6 +18,14 @@ pub const CONNECTION_POINT_COLUMNS: &str = "cpp_point.connection_point_designati
     cpp_point.routing_direction,\
     cpp_point.x_vector,cpp_point.y_vector,cpp_point.z_vector,cpp_point.additional_length";
 
+/// Wheel zoom the other way round (HLIB-066).
+pub const INVERT_ZOOM_SETTING: &str = "user.graphics.invert_zoom";
+/// How the page editor marks what is selected or under the mouse (HDOC-066); empty: the
+/// program's theme.
+pub const SELECTED_COLOR_SETTING: &str = "user.graphics.selected_color";
+pub const HIGHLIGHT_COLOR_SETTING: &str = "user.graphics.highlight_color";
+/// The squares at a selected object's points (screen points).
+pub const GRIP_SIZE_SETTING: &str = "user.graphics.grip_size";
 /// HDOC-066: texts drawn smaller than this many screen points are blocks; 0 draws all.
 pub const GREEKING_SETTING: &str = "user.display.greeking_limit";
 
@@ -87,6 +95,8 @@ pub enum SettingType {
     Font,
     /// A colour as `#rrggbb`.
     Color,
+    /// A colour as `#rrggbb`, or empty for none.
+    OptionalColor,
     /// The name of a plot frame (PRJ-007, ADR-0014).
     PlotFrame,
     /// Rows edited in a table on a page of their own, stored as text.
@@ -102,6 +112,11 @@ pub enum SettingType {
     InterruptionScheme,
     /// The name of a form of this form type; empty for none (EDT-012).
     Form(&'static str),
+    /// A [`crate::harness_tags::Template`] over the properties of placed objects or, where
+    /// true, of paths.
+    Template {
+        paths: bool,
+    },
 }
 
 /// The texts of a [`SettingType::Translated`] setting. A plain text stands for `source`, the
@@ -145,6 +160,16 @@ impl SettingDef {
     /// Full tree path of the page: `<Layer label>/<page>`.
     pub fn page_path(&self) -> String {
         format!("{}/{}", self.layer.label(), self.page)
+    }
+
+    /// Whether the value is a folder, an address or access to something (HLIB-065): wrong on
+    /// another computer, or not meant for others.
+    pub fn is_sensitive(&self) -> bool {
+        const PARTS: [&str; 6] = [
+            "token", "password", "address", "database", "server", "program",
+        ];
+        self.kind == SettingType::Path
+            || self.layer != Layer::Project && PARTS.iter().any(|p| self.path.contains(p))
     }
 
     /// Hidden settings (empty page) are edited by their own dialogs, not the settings tree.
@@ -291,14 +316,18 @@ impl SettingDef {
                 | SettingType::ConnectionSymbol(_)
                 | SettingType::InterruptionScheme
                 | SettingType::Form(_)
+                | SettingType::Template { .. }
                 | SettingType::PlotFrame
                 | SettingType::Table(_)
                 | SettingType::ProjectGroups,
                 Value::Text(_),
             ) => Ok(()),
-            (SettingType::Color, Value::Text(t)) => crate::config_prefs::parse_colour(t)
-                .map(|_| ())
-                .ok_or_else(|| wrong("a colour as #rrggbb")),
+            (SettingType::OptionalColor, Value::Text(t)) if t.is_empty() => Ok(()),
+            (SettingType::Color | SettingType::OptionalColor, Value::Text(t)) => {
+                crate::config_prefs::parse_colour(t)
+                    .map(|_| ())
+                    .ok_or_else(|| wrong("a colour as #rrggbb"))
+            }
             (SettingType::ProjectGroup, Value::Int(i)) => {
                 if (0..=crate::project_groups::GROUPS as i64).contains(i) {
                     Ok(())
@@ -568,10 +597,10 @@ impl SettingsRegistry {
                 crate::view3d_settings::PERFORMANCE_SETTING,
                 Layer::Station,
                 "Graphics",
-                Choice(&["low", "medium", "high", "very_high"]),
+                Choice(&["low", "medium", "high", "very_high", crate::view3d_settings::CUSTOM]),
                 t("high"),
                 "Available graphics performance",
-                "Multisampling of 3D views: Low 1, Medium 2, High 4, Very high 8 samples; layout spaces take a change when they are opened again",
+                "Multisampling of 3D views: Low 1, Medium 2, High 4, Very high 8 samples; with custom, the settings below decide",
             ),
             def(
                 crate::view3d_settings::DETAIL_SETTING,
@@ -581,6 +610,78 @@ impl SettingsRegistry {
                 Value::Bool(false),
                 "Increase detail of 3D models",
                 "Smoother tessellation of curved surfaces, built in the background; only at Very high performance",
+            ),
+            def(
+                crate::view3d_settings::SAMPLES_SETTING,
+                Layer::Station,
+                "Graphics",
+                Choice(&["1", "2", "4", "8"]),
+                t("4"),
+                "Anti-aliasing samples",
+                "How often each pixel of a 3D view is drawn to smooth its edges; 1 smooths nothing (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::SHADING_SETTING,
+                Layer::Station,
+                "Graphics",
+                Choice(&crate::view3d_settings::SHADINGS),
+                t("gouraud"),
+                "Shading model",
+                "Flat shows every triangle, Gouraud and Phong smooth curved surfaces, Phong with gloss, Gooch shades from warm to cool colours as technical drawings do (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::CULLING_SETTING,
+                Layer::Station,
+                "Graphics",
+                Int { min: 0, max: 50 },
+                Value::Int(0),
+                "Hide objects smaller than (pixels)",
+                "Smaller objects of a 3D view are not drawn; 0 draws everything (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::BACKFACES_SETTING,
+                Layer::Station,
+                "Graphics",
+                Bool,
+                Value::Bool(false),
+                "Hide faces seen from behind",
+                "Faster, but open surfaces are seen from one side only (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::TRANSPARENCY_SETTING,
+                Layer::Station,
+                "Graphics",
+                Bool,
+                Value::Bool(false),
+                "Alternate transparency",
+                "Transparent parts are drawn as a pattern of dots: always in the right order, but coarser (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::FRAME_RATE_SETTING,
+                Layer::Station,
+                "Graphics",
+                Bool,
+                Value::Bool(false),
+                "Constant frame rate",
+                "Small objects are left out while a 3D view moves too slowly (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::FRAME_RATE_CULLING_SETTING,
+                Layer::Station,
+                "Graphics",
+                Int { min: 2, max: 200 },
+                Value::Int(20),
+                "Constant frame rate: leave out up to (pixels)",
+                "The largest object left out while the view moves (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::DRIVER_SETTING,
+                Layer::Station,
+                "Graphics",
+                Choice(&["automatic", "vulkan", "direct3d", "metal", "opengl", "software"]),
+                t("automatic"),
+                "Graphics driver",
+                "What the program draws with, from the next start; OpenGL may misbehave over remote desktop. A driver this computer lacks leaves the choice automatic (HDOC-064, HDOC-066)",
             ),
             def(
                 "station.messages_dir",
@@ -694,6 +795,24 @@ impl SettingsRegistry {
                 Value::Bool(true),
                 "Navigation cube visible",
                 "The cube at the top right of 3D views",
+            ),
+            def(
+                crate::view3d_settings::TRIAD_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(true),
+                "Coordinate axes visible",
+                "The X, Y and Z axes at the origin of 3D views (HDOC-064)",
+            ),
+            def(
+                crate::view3d_settings::ROTATION_CENTRE_SETTING,
+                Layer::User,
+                "3D",
+                Bool,
+                Value::Bool(false),
+                "Show the centre of rotation",
+                "A mark at the point the view turns about, while the mouse turns it (HDOC-064)",
             ),
             def(
                 crate::view3d_settings::CUBE_SIZE_SETTING,
@@ -1444,6 +1563,42 @@ impl SettingsRegistry {
                 "Scroll behaviour",
                 "As in word processing (the wheel scrolls, Ctrl+wheel zooms) or as in CAD (the \
                  wheel zooms, Ctrl+wheel scrolls); Shift+wheel scrolls sideways",
+            ),
+            def(
+                INVERT_ZOOM_SETTING,
+                Layer::User,
+                "Graphical editing",
+                Bool,
+                Value::Bool(false),
+                "Invert mouse zoom",
+                "Turning the wheel towards you zooms in, on pages and in 3D views (HLIB-066)",
+            ),
+            def(
+                SELECTED_COLOR_SETTING,
+                Layer::User,
+                "Graphical editing",
+                OptionalColor,
+                t(""),
+                "Color of selected objects",
+                "On pages, as #rrggbb; empty: the color of the program's theme (HDOC-066)",
+            ),
+            def(
+                HIGHLIGHT_COLOR_SETTING,
+                Layer::User,
+                "Graphical editing",
+                OptionalColor,
+                t(""),
+                "Color of objects under the mouse",
+                "On pages, as #rrggbb; empty: the color of the program's theme (HDOC-066)",
+            ),
+            def(
+                GRIP_SIZE_SETTING,
+                Layer::User,
+                "Graphical editing",
+                Int { min: 3, max: 30 },
+                Value::Int(7),
+                "Grip size",
+                "The edge of the squares at a selected object's points, in points of the screen (HDOC-066)",
             ),
             // Output (PAGE-051, PAGE-052): print margins are shared by printing and PDF
             // export; the PDF's paper is the plot frame's or a chosen format.
@@ -2722,7 +2877,7 @@ impl SettingsRegistry {
                 crate::config_prefs::CODE_KEYWORD_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                OptionalColor,
                 t(""),
                 "Keywords in code",
                 "As #rrggbb; empty: the colour of the theme (ECA-022)",
@@ -2731,7 +2886,7 @@ impl SettingsRegistry {
                 crate::config_prefs::CODE_STRING_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                OptionalColor,
                 t(""),
                 "Texts in code",
                 "As #rrggbb; empty: the colour of the theme (ECA-022)",
@@ -2740,7 +2895,7 @@ impl SettingsRegistry {
                 crate::config_prefs::CODE_NUMBER_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                OptionalColor,
                 t(""),
                 "Numbers in code",
                 "As #rrggbb; empty: the colour of the theme (ECA-022)",
@@ -2749,7 +2904,7 @@ impl SettingsRegistry {
                 crate::config_prefs::CODE_COMMENT_COLOUR_SETTING,
                 Layer::User,
                 "Configurator/Colours",
-                Text,
+                OptionalColor,
                 t(""),
                 "Comments in code",
                 "As #rrggbb; empty: the colour of the theme (ECA-022)",
@@ -5559,6 +5714,14 @@ impl SettingsRegistry {
                 "What programs you run on this computer may do without a token from the list",
             ),
         ] {
+            r.declare(d);
+        }
+        for d in crate::harness_prefs::defs()
+            .into_iter()
+            .chain(crate::harness_exchange_prefs::defs())
+            .chain(crate::harness_unit_prefs::defs())
+            .chain(crate::harness_project_prefs::defs())
+        {
             r.declare(d);
         }
         // MCP-001, ADR-0194: the server agents reach the open project through.
@@ -9185,6 +9348,13 @@ impl Settings {
                 "project.dt_check.fluid.prefix" => return Some(Value::Text("forbidden".into())),
                 _ => {}
             }
+        }
+        // HDOC-064: the single graphics settings only at the user's own level.
+        if crate::view3d_settings::custom_only(path)
+            && self.text(crate::view3d_settings::PERFORMANCE_SETTING)
+                != crate::view3d_settings::CUSTOM
+        {
+            return self.registry.get(path).map(|d| d.default.clone());
         }
         // UI-051: more detail of 3D models only at Very high performance.
         (path == crate::view3d_settings::DETAIL_SETTING

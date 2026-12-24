@@ -710,11 +710,28 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                     ),
                     None => None,
                 };
+                // HDOC-072: the project's own style sheet for the report's type.
+                let settings = project_settings(&p)?;
+                let own = seized_core::harness_reports::report_type(o)
+                    .map(|t| {
+                        settings.text(seized_core::harness_project_prefs::style_sheet_setting(t))
+                    })
+                    .filter(|f| !f.trim().is_empty())
+                    .map(|f| {
+                        let mut vars = seized_core::settings::PathVars::new();
+                        if let Some(dir) = Path::new(project).parent() {
+                            vars.set("PROJECT", dir.display().to_string());
+                        }
+                        vars.expand(f.trim())
+                    })
+                    .transpose()
+                    .map_err(failed)?;
                 return seized_io::harness_report::write(
                     &p.session.doc,
                     o,
                     Path::new(out_file),
                     tr.as_ref(),
+                    own.as_ref().map(Path::new),
                 )
                 .map_err(failed);
             }
@@ -946,16 +963,22 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
     }
 }
 
-/// The project's properties, then one line per page in page order: full name, type,
-/// description.
-fn info(path: &Path, out: &mut dyn Write, env: &dyn Environment) -> Result<(), Failure> {
-    // Write-protected: takes no lock, so it works while others edit the project.
-    let p = project_file::open(path, OpenMode::ReadOnly, env).map_err(failed)?;
+/// The settings with those project `p` brings.
+fn project_settings(p: &project_file::OpenProject) -> Result<Settings, Failure> {
     let mut settings = Settings::new(SettingsRegistry::standard());
     let db = ProjectDb::open(&p.db_path(), true).map_err(failed)?;
     for rejected in settings_store::load_project_layer(&mut settings, &db) {
         eprintln!("seized-schematic-cli: project setting ignored: {rejected}");
     }
+    Ok(settings)
+}
+
+/// The project's properties, then one line per page in page order: full name, type,
+/// description.
+fn info(path: &Path, out: &mut dyn Write, env: &dyn Environment) -> Result<(), Failure> {
+    // Write-protected: takes no lock, so it works while others edit the project.
+    let p = project_file::open(path, OpenMode::ReadOnly, env).map_err(failed)?;
+    let settings = project_settings(&p)?;
     let st = PageStructure::from_settings(&settings).map_err(failed)?;
     let fmt = DisplayFormat::from_settings(&settings, Lang::new("en"));
     let w = |out: &mut dyn Write, line: String| writeln!(out, "{line}").map_err(failed);

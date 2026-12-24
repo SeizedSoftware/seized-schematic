@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use eframe::egui;
+use seized_core::harness_project as hpj;
 use seized_core::harness_translation::{self as ht, Translations};
 
 use crate::state::AppState;
@@ -129,7 +130,14 @@ impl AppState {
         if language.is_some_and(|l| l.trim().is_empty()) {
             return Err("Name the language".into());
         }
-        self.harness_project_commit("Translation", ht::set(id, language))
+        let changes = ht::set(id, language);
+        let drawing = self.project_doc()?.get(id).is_some_and(hpj::is_drawing);
+        if drawing {
+            // Its tables are part of the page.
+            self.board_step(id, "Translation", |_, _| Ok(changes))
+        } else {
+            self.harness_project_commit("Translation", changes)
+        }
     }
 }
 
@@ -321,7 +329,10 @@ mod tests {
             .unwrap();
         let header = |s: &mut AppState| {
             let tr = s.harness_translations().unwrap();
-            rep::header(s.project_doc().unwrap().get(id).unwrap(), tr.as_deref())
+            {
+                let doc = s.project_doc().unwrap();
+                rep::header(doc, doc.get(id).unwrap(), tr.as_deref())
+            }
         };
         assert_eq!(header(&mut s)[..2], ["Name", "Part number"]);
         s.set_harness_translation(id, Some("de")).unwrap();

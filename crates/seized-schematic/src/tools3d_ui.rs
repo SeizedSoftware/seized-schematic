@@ -2990,7 +2990,7 @@ impl AppState {
 }
 
 /// Brings what the view shows up to date with the project.
-fn refresh(state: &mut AppState) {
+fn refresh(state: &mut AppState, ctx: &egui::Context) {
     // A layout space deleted (or undone away) closes in the view.
     if let Some(id) = state.view3d.layout_space
         && state.session().is_none_or(|s| s.doc.get(id).is_none())
@@ -2999,12 +2999,13 @@ fn refresh(state: &mut AppState) {
     }
     state.forget_gone_3d();
     state.sync_view3d();
+    state.set_label_font(ctx);
 }
 
 /// The 3D view of a window that is not worked in: it can be looked around in, and the lines
 /// above it are there so that nothing moves when it is clicked.
 pub fn show_waiting(state: &mut AppState, ui: &mut egui::Ui) {
-    refresh(state);
+    refresh(state, ui.ctx());
     let i = state.i18n.clone();
     if state.mouse_space().is_some() {
         bar(state, ui, &i);
@@ -3014,10 +3015,11 @@ pub fn show_waiting(state: &mut AppState, ui: &mut egui::Ui) {
 
 /// The 3D view with its menus and what the mouse does in it.
 pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
-    refresh(state);
+    refresh(state, ui.ctx());
     let i = state.i18n.clone();
     if state.mouse_space().is_none() {
         state.cancel_tool3d();
+        state.mark_harness_view(ui.ctx());
         state.view3d.ui(ui, &state.settings, &i);
         return;
     }

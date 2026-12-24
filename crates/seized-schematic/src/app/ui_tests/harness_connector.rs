@@ -107,7 +107,7 @@ fn a_connector_is_built_and_exported_through_the_windows() {
     h.get_by_label("3D model").click();
     h.run_steps(6);
     press(&mut h, "Export …");
-    let (read, _) = seized_io::mesh_formats::read(&model).unwrap();
+    let (read, _) = seized_io::mesh_formats::read(&model, &Default::default()).unwrap();
     assert!(!read.parts().is_empty());
 
     // Its symbol, drawn; symbols are derived from bodies for housings only (HPRT-045).

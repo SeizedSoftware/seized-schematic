@@ -142,7 +142,7 @@ pub fn world(doc: &Document, o: &Object) -> Placement {
     parent_world(doc, o).compose(&placement(o))
 }
 
-fn add_body(
+pub(crate) fn add_body(
     parent: ObjectId,
     key: &str,
     json: String,
@@ -263,6 +263,21 @@ pub fn pin_mesh(o: &Object) -> Mesh {
     let color = crate::connection_data::rgba(o.text(pn::COLOR_KEY)).unwrap_or(PIN_COLOR);
     let c = pin_position(o);
     Mesh::cuboid(c - half, c + half, color)
+}
+
+/// The mark at the first wire of ribbon grouped pin `o` (HLIB-050), on its top.
+pub fn notch_mesh(o: &Object) -> Option<Mesh> {
+    let color = crate::connection_data::rgba(o.text(pn::NOTCH_COLOR_KEY))?;
+    if pn::kind(o) != pn::PinKind::RibbonGrouped {
+        return None;
+    }
+    let (lo, hi) = pin_mesh(o).bounds()?;
+    let side = (hi.y - lo.y).min(hi.x - lo.x) / 2.0;
+    Some(Mesh::cuboid(
+        v3(lo.x, lo.y, hi.z),
+        v3(lo.x + side, lo.y + side, hi.z + side / 4.0),
+        color,
+    ))
 }
 
 /// A pin without a colour of its own is drawn in this one.
@@ -480,11 +495,10 @@ fn bodies_at(doc: &Document, part: ObjectId, color: [f32; 4], draw: Draw) -> Vec
             }));
         }
     }
-    out.extend(
-        pn::pins(doc, part)
-            .into_iter()
-            .map(|pin| body(pin.id, Placement::default(), pin_mesh(pin))),
-    );
+    out.extend(pn::pins(doc, part).into_iter().flat_map(|pin| {
+        let meshes = std::iter::once(pin_mesh(pin)).chain(notch_mesh(pin));
+        meshes.map(|m| body(pin.id, Placement::default(), m))
+    }));
     out
 }
 

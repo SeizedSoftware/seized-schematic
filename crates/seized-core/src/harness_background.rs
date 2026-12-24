@@ -183,6 +183,20 @@ pub fn place(o: &Object, u: [f64; 2], z: f64) -> Vec3 {
 /// Backgrounds lie just below the X/Y plane, under the parts and paths drawn on it.
 pub const DEPTH: f64 = -0.5;
 
+/// The box around the backgrounds of `document`; none without one.
+pub fn extent(doc: &Document, document: ObjectId) -> Option<(Vec3, Vec3)> {
+    backgrounds(doc, document)
+        .into_iter()
+        .flat_map(|o| [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]].map(|p| place(o, p, DEPTH)))
+        .fold(None, |b, p| {
+            let (lo, hi) = b.unwrap_or((p, p));
+            Some((
+                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+            ))
+        })
+}
+
 /// Drawing `o`'s lines as flat ribbons (`segments` in its unit square), `color`.
 pub fn lines_mesh(o: &Object, segments: &[[[f64; 2]; 2]], color: [f32; 4]) -> Mesh {
     let half = (dec(o, WIDTH_KEY).max(dec(o, HEIGHT_KEY)) / 1000.0).max(0.05);

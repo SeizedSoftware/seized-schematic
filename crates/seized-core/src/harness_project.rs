@@ -186,6 +186,11 @@ pub fn kind(o: &Object) -> Option<DocKind> {
     DocKind::of(o.text(KIND_KEY))
 }
 
+/// Whether document `o` is drawn on a page: a nailboard or a cable drawing.
+pub fn is_drawing(o: &Object) -> bool {
+    matches!(kind(o), Some(DocKind::Nailboard | DocKind::CableDrawing))
+}
+
 fn named(class: &str, name: &str, creator: &str, now: i64) -> Object {
     let mut o = Object::new(class);
     for (k, v) in [
@@ -431,6 +436,7 @@ pub enum Command {
     Update,
     SaveAsTemplate,
     HtmlExport,
+    Compare,
 }
 
 impl Command {
@@ -449,6 +455,7 @@ impl Command {
             Command::Update => "Update",
             Command::SaveAsTemplate => "Save as template",
             Command::HtmlExport => "HTML export",
+            Command::Compare => "Compare…",
         }
     }
 }
@@ -500,6 +507,10 @@ pub fn commands(doc: &Document, n: &Node, open: bool) -> Vec<Command> {
                 DocKind::Nailboard | DocKind::CableDrawing | DocKind::Report
             ) {
                 out.push(Update);
+            }
+            // HDOC-039: a nailboard, with another.
+            if k == DocKind::Nailboard {
+                out.push(Compare);
             }
             if k.is_3d() {
                 out.push(Export);

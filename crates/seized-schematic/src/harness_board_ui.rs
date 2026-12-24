@@ -346,6 +346,7 @@ impl AppState {
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     follow_page(state);
     crate::harness_nailboard_ui::sources_panel(state, ctx);
+    crate::harness_board_compare_ui::wizard(state, ctx);
     window(state, ctx);
 }
 
@@ -371,9 +372,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
         return;
     };
     // HDOC-039: the comparison's view, kept between frames.
-    let mut compare = match state.board_compare.take() {
-        Some(v) if v.board == board => v,
-        _ => match state.project_doc() {
+    let mut compare = match state.board_compare.remove(&board) {
+        Some(v) => v,
+        None => match state.project_doc() {
             Ok(doc) => crate::harness_board_compare_ui::CompareView::new(doc, board),
             Err(_) => return,
         },
@@ -473,7 +474,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 });
             layers_section(ui, doc, &i, board, !selected.is_empty(), &mut asks);
             crate::harness_board_objects_ui::sections(ui, state, doc, o, bg, &mut opts, &mut asks);
-            crate::harness_table_ui::section(ui, doc, o, &i, bg, &mut asks);
+            crate::harness_table_ui::section(ui, (doc, &state.settings), o, &i, bg, &mut asks);
             egui::CollapsingHeader::new(i.tr("Borders and headers"))
                 .id_salt("harness_board_sheet")
                 .show(ui, |ui| {
@@ -509,7 +510,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     state.board_styles = styles;
     state.board_views = views;
     state.board_print = print;
-    state.board_compare = Some(compare);
+    state.board_compare.insert(board, compare);
     state.board_options = opts;
     if !open {
         state.harness_nailboard = None;

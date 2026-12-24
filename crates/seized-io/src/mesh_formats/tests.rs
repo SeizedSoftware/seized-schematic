@@ -49,7 +49,7 @@ fn stl_obj_and_gltf_round_trip_and_stl_has_no_tree() {
     assert_eq!(read_obj("Q", quad).unwrap().parts()[0].triangles.len(), 2);
     assert!(read_obj("Q", "f 1 2 3\n").is_err());
     // glTF from ADR-0143's writer, with a node translation and extras.
-    let text = crate::export3d::gltf("Box", &s);
+    let text = crate::export3d::gltf("Box", &s, false);
     let n = read_gltf("Box", text.as_bytes()).unwrap();
     assert_eq!(n.parts().len(), 1);
     assert_eq!(bounds(&n).1, v3(10.0, 20.0, 30.0));
@@ -75,14 +75,8 @@ fn files_are_written_by_extension_and_read_back() {
     let tmp = tempfile::tempdir().unwrap();
     for ext in ["step", "stpz", "gltf", "obj", "3mf", "iges", "wrl"] {
         let p = tmp.path().join(format!("box.{ext}"));
-        write(
-            &p,
-            "Box",
-            &[cube(), cube()],
-            seized_core::export3d::StepVersion::Ap242,
-        )
-        .unwrap();
-        let (n, missing) = read(&p).unwrap();
+        write(&p, "Box", &[cube(), cube()], &WriteOptions::default()).unwrap();
+        let (n, missing) = read(&p, &ReadOptions::default()).unwrap();
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(n.parts().len(), 2, "{ext}");
         assert!((volume(&n) - 12_000.0).abs() < 0.1, "{ext}: {}", volume(&n));
@@ -90,33 +84,32 @@ fn files_are_written_by_extension_and_read_back() {
     }
     // STL has no structure: one part.
     let p = tmp.path().join("box.stl");
-    write(
-        &p,
-        "Box",
-        &[cube(), cube()],
-        seized_core::export3d::StepVersion::Ap242,
-    )
-    .unwrap();
-    assert_eq!(read(&p).unwrap().0.parts().len(), 1);
+    write(&p, "Box", &[cube(), cube()], &WriteOptions::default()).unwrap();
+    assert_eq!(
+        read(&p, &ReadOptions::default()).unwrap().0.parts().len(),
+        1
+    );
     let p = tmp.path().join("box.wrl");
-    write(
-        &p,
-        "Box",
-        &[cube()],
-        seized_core::export3d::StepVersion::Ap242,
-    )
-    .unwrap();
+    write(&p, "Box", &[cube()], &WriteOptions::default()).unwrap();
     assert!(p.with_extension("wri").exists());
     assert!(
         write(
             &tmp.path().join("box.jt"),
             "Box",
             &[cube()],
-            Default::default()
+            &WriteOptions::default()
         )
         .is_err()
     );
-    assert!(write(&tmp.path().join("box.stl"), "Box", &[], Default::default()).is_err());
+    assert!(
+        write(
+            &tmp.path().join("box.stl"),
+            "Box",
+            &[],
+            &WriteOptions::default()
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -136,7 +129,7 @@ fn a_step_assembly_keeps_its_structure_and_custom_properties() {
          #900004=PROPERTY_DEFINITION_REPRESENTATION(#900001,#900003);\nENDSEC;\nEND-ISO"
     );
     let text = text.replacen("ENDSEC;\nEND-ISO", &added, 1);
-    let (file, missing) = read_step("asm", &text).unwrap();
+    let (file, missing) = read_step("asm", &text, &ReadOptions::default()).unwrap();
     assert!(missing.is_empty(), "{missing:?}");
     fn list(n: &ModelNode, depth: usize, out: &mut Vec<(usize, String, usize)>) {
         out.push((depth, n.name.clone(), n.props.len()));
@@ -194,13 +187,13 @@ fn file(ext: &str, bytes: &[u8]) -> Result<(ModelNode, Vec<String>), String> {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join(format!("m.{ext}"));
     std::fs::write(&p, bytes).unwrap();
-    read(&p)
+    read(&p, &ReadOptions::default())
 }
 
 #[test]
 fn compressed_step_files_are_read_with_zip_and_with_gzip() {
     use std::io::Write;
-    let step = crate::export3d::step("Box", &[cube()], &[], Default::default());
+    let step = crate::export3d::step("Box", &[cube()], &[], StepVersion::Ap242, false);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), Default::default());
     gz.write_all(step.as_bytes()).unwrap();
     let zip = crate::list_file::zip(&[("Box.STP", step.clone().into_bytes())]);
@@ -470,7 +463,7 @@ fn what_an_ifc_file_has_beyond_that_is_named() {
     assert_eq!(missing, ["the shape IFCSECTIONEDSPINE"]);
     let e = file("ifc", &ifc_of(&[odd])).unwrap_err();
     assert!(e.contains("IFCSECTIONEDSPINE"), "{e}");
-    let step = crate::export3d::step("Box", &[cube()], &[], Default::default());
+    let step = crate::export3d::step("Box", &[cube()], &[], StepVersion::Ap242, false);
     assert!(
         file("ifc", step.as_bytes())
             .unwrap_err()
@@ -537,4 +530,93 @@ fn the_3d_objects_of_a_dxf_file_are_read_as_text_and_as_binary() {
         // A face of three corners repeats its last one.
         assert_eq!(n.children[3].triangles.len(), 1);
     }
+}
+
+/// `cube` moved, one after the other.
+fn row(n: usize) -> Vec<Solid> {
+    (0..n)
+        .map(|k| {
+            let mut c = cube();
+            c.name = format!("Body {k}");
+            for p in &mut c.positions {
+                *p = *p + v3(50.0 * k as f64, 0.0, 0.0);
+            }
+            c
+        })
+        .collect()
+}
+
+#[test]
+fn repeated_geometry_is_written_once_and_reads_back_in_its_places() {
+    // HLIB-069 AC: the file with references is smaller, and holds the same.
+    let tmp = tempfile::tempdir().unwrap();
+    let solids = row(6);
+    for ext in ["step", "gltf"] {
+        let size = |shared: bool| {
+            let p = tmp.path().join(format!("{shared}.{ext}"));
+            let o = WriteOptions {
+                shared,
+                ..WriteOptions::default()
+            };
+            write(&p, "Row", &solids, &o).unwrap();
+            let (n, missing) = read(&p, &ReadOptions::default()).unwrap();
+            assert!(missing.is_empty(), "{missing:?}");
+            assert_eq!(n.parts().len(), 6, "{ext} {shared}");
+            let (lo, hi) = bounds(&n);
+            assert!((lo - v3(0.0, 0.0, 0.0)).length() < 1e-3, "{ext} {lo:?}");
+            assert!((hi - v3(260.0, 20.0, 30.0)).length() < 1e-3, "{ext} {hi:?}");
+            std::fs::metadata(&p).unwrap().len()
+        };
+        let (shared, plain) = (size(true), size(false));
+        assert!(shared * 2 < plain, "{ext}: {shared} of {plain}");
+    }
+}
+
+#[test]
+fn a_step_file_is_read_as_the_settings_ask() {
+    let mut solids = row(2);
+    for s in &mut solids {
+        s.name = String::new();
+    }
+    let text = crate::export3d::step("Part", &solids, &[], StepVersion::Ap242, false);
+    let names = |text: &str, o: &ReadOptions| -> Vec<String> {
+        let mut n = read_step("File", text, o).unwrap().0;
+        name_nodes(&mut n, o);
+        n.parts().iter().map(|p| p.name.clone()).collect()
+    };
+    let o = ReadOptions::default();
+    assert_eq!(names(&text, &o), ["Solid:1", "Solid:2"]);
+    let one = ReadOptions {
+        split_bodies: false,
+        ..o.clone()
+    };
+    assert_eq!(names(&text, &one), ["Part"]);
+    // A named coordinate system is a reference object, once asked for.
+    let named = text.replacen("AXIS2_PLACEMENT_3D('',", "AXIS2_PLACEMENT_3D('CS1',", 1);
+    assert_eq!(names(&named, &o).len(), 2);
+    let aids = ReadOptions {
+        coordinate_systems: Some(20.0),
+        ..o.clone()
+    };
+    let n = read_step("File", &named, &aids).unwrap().0;
+    let aid = n.parts().into_iter().find(|p| p.aid.is_some()).unwrap();
+    assert_eq!(
+        (aid.name.as_str(), aid.aid.as_ref().unwrap().size),
+        ("CS1", 20.0)
+    );
+    // A body made a surface model goes when surfaces are not wanted.
+    let at = text.find("MANIFOLD_SOLID_BREP('',").unwrap();
+    let end = at + text[at..].find(')').unwrap();
+    let shell = &text[at + "MANIFOLD_SOLID_BREP('',".len()..end];
+    let surface = format!(
+        "{}SHELL_BASED_SURFACE_MODEL('',({shell}){}",
+        &text[..at],
+        &text[end..]
+    );
+    assert_eq!(names(&surface, &o).len(), 2);
+    let solid_only = ReadOptions {
+        surfaces: false,
+        ..o
+    };
+    assert_eq!(names(&surface, &solid_only).len(), 1);
 }

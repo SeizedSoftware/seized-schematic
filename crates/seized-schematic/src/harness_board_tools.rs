@@ -198,7 +198,6 @@ impl BoardTool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoardOptions {
     pub nail_offset: f64,
-    pub nail_size: f64,
     pub gap: f64,
     pub gap_label: GapLabel,
     pub dimension_offset: f64,
@@ -213,7 +212,6 @@ impl Default for BoardOptions {
     fn default() -> BoardOptions {
         BoardOptions {
             nail_offset: 0.0,
-            nail_size: bb::NAIL_SIZE,
             gap: 20.0,
             gap_label: GapLabel::Shrinking,
             dimension_offset: 15.0,
@@ -242,12 +240,6 @@ fn held(l: &Layout, far: Spot) -> Option<(usize, usize, usize)> {
     Some((k, near, n))
 }
 
-/// The gap grid's step along a stretch (HDOC-010): its distance cut into its segments.
-fn gap_step(board: &Object) -> f64 {
-    let n = bl::environment(board, bl::GAP_SEGMENTS_KEY).max(1.0);
-    bl::environment(board, bl::GAP_DISTANCE_KEY) / n
-}
-
 /// How much shorter the stretch from `a` to `b` is drawn when its end is at `p` (HDOC-046):
 /// the true length between them less what is drawn, on the gap grid.
 fn shrinking(l: &Layout, board: &Object, a: Spot, b: Spot, p: Point) -> Option<f64> {
@@ -256,7 +248,7 @@ fn shrinking(l: &Layout, board: &Object, a: Spot, b: Spot, p: Point) -> Option<f
     let (from, to) = (l.point(na), l.point(nb_));
     let drawn = (p - from).dot(unit(to - from)).max(0.0);
     let by = length - drawn;
-    let step = gap_step(board);
+    let step = bl::gap_step(board, length);
     Some(if step > 0.0 {
         (by / step).round() * step
     } else {
@@ -434,8 +426,10 @@ impl AppState {
             }
             BoardTool::Nail { on: Some(at) } => {
                 let to = self.nail_place(page, at, p, tol)?;
-                self.board_bound(board, label, |d, page| {
-                    bb::nail(d, page, at, to, o.nail_size).map(|(_, c)| c)
+                let settings = self.settings.clone();
+                self.board_bound(board, label, |d, _| {
+                    let b = d.get(board).ok_or("The nailboard is gone")?;
+                    bb::place_nail(d, b, at, to, &settings)
                 })?;
             }
             BoardTool::Fan => {
@@ -719,8 +713,13 @@ impl AppState {
     /// Where a nail at `on` stands with the mouse at `p` (HDOC-030): at the wanted offset
     /// while the mouse is near it, else where the mouse is.
     fn nail_place(&self, page: ObjectId, on: Spot, p: Point, tol: f64) -> Result<Point, String> {
-        let o = &self.board_options;
-        let places = bb::nail_places(self.project_doc()?, page, on, o.nail_offset, o.nail_size)?;
+        let doc = self.project_doc()?;
+        let size = bb::nail_look(
+            doc,
+            hb::document_of_page(doc, page).ok_or("The page belongs to no nailboard")?,
+        )?
+        .size;
+        let places = bb::nail_places(doc, page, on, self.board_options.nail_offset, size)?;
         Ok(places
             .into_iter()
             .filter(|q| q.distance(p) <= tol * CATCH)
@@ -782,13 +781,14 @@ impl AppState {
             BoardTool::Dimension { a: None, .. } => near(true),
             BoardTool::Nail { on: Some(on) } => {
                 let center = self.nail_place(page, *on, p, tol).ok()?;
-                vec![
-                    Shape::Circle {
-                        center,
-                        radius: self.board_options.nail_size / 2.0,
-                    },
-                    line(bb::point_on_page(doc, page, *on)?, center),
-                ]
+                let look = bb::nail_look(doc, hb::document_of_page(doc, page)?).ok()?;
+                let r = look.size / 2.0;
+                let mut out = match look.part {
+                    Some(p) => symbol_at(doc, p, center - pt(r, r)),
+                    None => vec![Shape::Circle { center, radius: r }],
+                };
+                out.push(line(bb::point_on_page(doc, page, *on)?, center));
+                out
             }
             BoardTool::PartSymbol { part, .. } => symbol_at(doc, *part, p),
             BoardTool::EntitySymbol { of: Some(of) } => {
@@ -868,7 +868,7 @@ impl AppState {
                     tick(length - by, tol * 3.0),
                 ];
                 // HDOC-010: the gap grid shows only now.
-                let step = gap_step(b);
+                let step = bl::gap_step(b, length);
                 let most = length * self.lengthening_limit();
                 if step > 0.0 {
                     let first = (length / step).fract() * step;
@@ -880,6 +880,8 @@ impl AppState {
                             .map(|x| tick(x, tol)),
                     );
                 }
+                let angle = bl::environment(b, bl::GAP_ANGLE_KEY);
+                out.extend(bs::rotation_grid(from, angle, most));
                 out
             }
             BoardTool::Dimension {
@@ -1080,7 +1082,7 @@ mod tests {
         let mut b = Board::new();
         let (spot, far, _) = b.segment();
         b.s.board_options.nail_offset = 10.0;
-        let size = b.s.board_options.nail_size;
+        let size = bb::NAIL_SIZE;
         let place = bb::nail_places(b.doc(), b.page, spot, 10.0, size).unwrap()[0];
         // Near the right place the nail jumps to it.
         b.run(BoardTool::Nail { on: None }, &[far, place + pt(1.0, 1.0)]);
@@ -1124,7 +1126,7 @@ mod tests {
         let l = b.layout();
         let other = l.spots(bm::ends(&l, 0).unwrap().1)[0];
         let length = far.distance(near);
-        let step = gap_step(b.board());
+        let step = bl::gap_step(b.board(), length);
         let want = near + unit(far - near) * (length * 0.6 + step / 5.0);
         b.run(BoardTool::Shrink { a: None, b: None }, &[near, far, want]);
         let all = bs::Adjust::of(b.board()).shrinks;

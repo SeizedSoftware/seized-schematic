@@ -580,12 +580,7 @@ fn reference_data(
                         let r = ui.add(edit).labelled_by(l.id);
                         if r.changed() {
                             *changed = true;
-                            match seized_core::props::parse_value(
-                                d,
-                                &text,
-                                value.as_ref(),
-                                &fmt.lang,
-                            ) {
+                            match seized_core::props::parse_typed(d, &text, value.as_ref(), &fmt) {
                                 Ok(Some(v)) => {
                                     row.data.insert(d.key.clone(), v);
                                 }

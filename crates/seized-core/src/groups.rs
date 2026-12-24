@@ -359,6 +359,22 @@ pub fn group(page: ObjectId, units: &[ObjectId], block: Option<&str>) -> (Object
     (id, changes)
 }
 
+/// Block `name` around `elements` before they are on a page: added to them.
+pub fn block_of(elements: &mut Vec<Object>, name: &str) {
+    let Some(first) = elements.first() else {
+        return;
+    };
+    let mut b = Object::new(class::BLOCK);
+    b.parent = first.parent;
+    b.props
+        .insert_raw(BLOCK_NAME_KEY, 0, Value::Text(name.to_string()));
+    for e in elements.iter_mut().filter(|e| group_of(e).is_none()) {
+        e.props
+            .insert_raw(GROUP_KEY, 0, Value::Text(b.id.to_string()));
+    }
+    elements.push(b);
+}
+
 /// Ungroup or break up (GED-025, GED-028): one level goes; its members join the group it was
 /// in, if any.
 pub fn dissolve(doc: &Document, group: ObjectId) -> Vec<Change> {
