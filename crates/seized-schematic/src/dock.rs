@@ -212,6 +212,7 @@ impl Tab {
             Tab::Editor
             | Tab::Page(_)
             | Tab::ConfigEditor(_)
+            | Tab::ConfigProject(_)
             | Tab::ConfigForm(..)
             | Tab::ConfigFormSource(_) => return None,
         })
