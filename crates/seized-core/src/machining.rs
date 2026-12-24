@@ -458,7 +458,8 @@ fn within([x, y, w, h]: [f64; 4], f: (f64, f64, f64, f64)) -> Option<[f64; 4]> {
 fn length_field(doc: &Document, item: &Object, name: &str, zero: Zero, list: &mut List) {
     let length = dec(item, m3::LENGTH_KEY);
     let width = dec(item, m3::PROFILE_WIDTH_KEY);
-    let holes = dr::item_holes(doc, item, Some(length));
+    // Where the panel below is drilled for it.
+    let holes = dr::length_holes(doc, item);
     if holes.is_empty() {
         return;
     }
