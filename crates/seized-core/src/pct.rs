@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::Change;
 use crate::format::Choice;
 use crate::object::{Document, Object, ObjectId};
-use crate::segments::{self as sg, Basic};
+use crate::segments::{self as sg, Basic, Definition};
 use crate::settings::Settings;
 use crate::value::Value;
 
@@ -22,10 +22,16 @@ pub const NUMBER_KEY: &str = "number";
 pub const MEASURANDS_SETTING: &str = "project.pre_planning.pct.measurands";
 pub const PROCESSING_SETTING: &str = "project.pre_planning.pct.processing_functions";
 /// The numbering settings (PRE-040, NEWS-020).
-pub const IDENTIFYING_SETTING: &str = "project.pre_planning.pct.identifying";
-pub const FUNCTION_IDENTIFYING_SETTING: &str = "project.pre_planning.pct.function_identifying";
-pub const START_SETTING: &str = "project.pre_planning.pct.start";
-pub const INCREMENT_SETTING: &str = "project.pre_planning.pct.increment";
+pub const IDENTIFYING_SETTINGS: [&str; 3] = [
+    "project.pre_planning.pct.identifying_facility",
+    "project.pre_planning.pct.identifying_measurand",
+    "project.pre_planning.pct.identifying_processing",
+];
+pub const FUNCTION_IDENTIFYING_SETTINGS: [&str; 3] = [
+    "project.pre_planning.pct.function_identifying_facility",
+    "project.pre_planning.pct.function_identifying_measurand",
+    "project.pre_planning.pct.function_identifying_processing",
+];
 pub const TRANSFER_SETTING: &str = "project.pre_planning.pct.transfer_number";
 pub const UNIQUE_LEVEL_SETTING: &str = "project.pre_planning.pct.unique_level";
 pub const FUNCTIONS_IDENTICAL_SETTING: &str = "project.pre_planning.pct.functions_identical";
@@ -68,6 +74,81 @@ pub fn pct_type(o: &Object) -> (Implementation, Site) {
 /// The cell's symbol number in the matrix (PRE-044): rows of five, from 1.
 pub fn symbol_number(t: (Implementation, Site)) -> u32 {
     1 + t.0.code() as u32 * 5 + t.1.code() as u32
+}
+
+/// The PCT type of matrix cell `number`.
+pub fn type_of_number(number: u32) -> Option<(Implementation, Site)> {
+    let k = i64::from(number.checked_sub(1)?);
+    (k < 20).then(|| (Implementation::from_code(k / 5), Site::from_code(k % 5)))
+}
+
+/// The name of PCT type `t`, as the matrix heads its row and column.
+pub fn type_name(t: (Implementation, Site)) -> String {
+    format!("{}, {}", t.0.name(), t.1.name())
+}
+
+/// The symbol library a placement of a loop is drawn from; none: the delivered one.
+pub const LIBRARY_KEY: &str = "pct_symbol_library";
+
+/// The layer the texts of placement `o` of a loop, or of a loop `function`, stand on when it
+/// is drawn from the half-size library (NEWS-026); none: the placement's own.
+pub fn text_layer(o: &Object, function: bool) -> Option<i64> {
+    let half = library_of(o) == crate::symbol_starter::PCT_HALF_NAME;
+    half.then_some(if function {
+        crate::layers::PCT_FUNCTION_HALF_TEXTS
+    } else {
+        crate::layers::PCT_LOOP_HALF_TEXTS
+    })
+}
+
+/// The library placement `o` takes its symbols from.
+pub fn library_of(o: &Object) -> &str {
+    match o.text(LIBRARY_KEY) {
+        "" => crate::symbol_starter::PCT_NAME,
+        name => name,
+    }
+}
+
+/// The symbol library `library` of the project has for PCT type `t`.
+pub fn symbol(
+    doc: &Document,
+    library: &str,
+    t: (Implementation, Site),
+) -> Option<std::rc::Rc<crate::symbol::Symbol>> {
+    use crate::project_symbols as ps;
+    let lib = ps::libraries(doc).into_iter().find(|l| l.name == library)?;
+    doc.children(lib.id)
+        .filter(|o| o.class == ps::SYMBOL_CLASS)
+        .filter_map(ps::parsed)
+        .find(|s| s.pct_type == Some(symbol_number(t)))
+}
+
+/// What a loop of PCT type `t` shows in the box `r` (PRE-044): the symbol of `library`
+/// fitted into it, or the delivered graphic where the project lacks that symbol.
+pub fn drawn_symbol(
+    doc: &Document,
+    library: &str,
+    t: (Implementation, Site),
+    r: &seized_geom::Rect,
+) -> Vec<seized_geom::Shape> {
+    let variant = symbol(doc, library, t).and_then(|s| {
+        let v = s.default_variant(None);
+        s.variants.get(&v).cloned()
+    });
+    let Some(v) = variant.filter(|v| !v.shapes.is_empty()) else {
+        return instrument_shapes(t, r);
+    };
+    let bounds = v
+        .shapes
+        .iter()
+        .map(|s| s.bounds())
+        .reduce(|a, b| a.union(b))
+        .expect("a symbol with shapes");
+    let size = bounds.width().max(bounds.height()).max(0.1);
+    let factor = r.width().min(r.height()).max(0.2) / size;
+    let to = seized_geom::Transform::translate(r.center() - bounds.center())
+        .then(seized_geom::Transform::scale(factor, r.center()));
+    v.shapes.iter().map(|s| s.transform(&to)).collect()
 }
 
 /// The instrument symbol of PCT type `t` drawn into `r` (PRE-044, after ISA 5.1 and
@@ -151,12 +232,77 @@ pub fn instrument_shapes(
     out
 }
 
+/// The flags of a loop or consumer shown by a marker at its placements (PRE-007).
+pub const MARKERS: [&str; 3] = ["relevant_to_safety", "gmp_relevant", "quality_relevant"];
+
+/// The marker of flag `kind` of [`MARKERS`], `side` mm wide, its upper left corner at `at`.
+pub fn marker_shape(kind: usize, at: seized_geom::Point, side: f64) -> seized_geom::Shape {
+    use seized_geom::{Point, Shape};
+    let (x, top) = (at.x, at.y);
+    match kind {
+        0 => Shape::Polyline {
+            points: vec![
+                Point::new(x, top),
+                Point::new(x + side, top),
+                Point::new(x + side / 2.0, top - side),
+            ],
+            closed: true,
+            bulges: Vec::new(),
+        },
+        1 => Shape::Rectangle {
+            corner: Point::new(x, top - side),
+            width: side,
+            height: side,
+            angle: 0.0,
+        },
+        _ => Shape::Circle {
+            center: Point::new(x + side / 2.0, top - side / 2.0),
+            radius: side / 2.0,
+        },
+    }
+}
+
+/// The markers of segment `o` drawn beside its placement `r` (PRE-007, after EN 62424), one
+/// below the other: a triangle on its tip for safety, a square for GMP, a circle for quality.
+pub fn marker_shapes(o: &Object, r: &seized_geom::Rect) -> Vec<seized_geom::Shape> {
+    use seized_geom::Point;
+    let set = MARKERS
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| matches!(o.get(k), Some(Value::Bool(true))));
+    let side = ((r.max.y - r.min.y) / 4.0).clamp(1.5, 4.0);
+    set.enumerate()
+        .map(|(row, (kind, _))| {
+            let x = r.max.x + side / 2.0;
+            let top = r.max.y - row as f64 * side * 1.4;
+            marker_shape(kind, Point::new(x, top), side)
+        })
+        .collect()
+}
+
 /// A row of an identifier list (PRE-039).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Identifier {
     pub identifier: String,
     #[serde(default)]
     pub description: String,
+}
+
+/// Why `rows` cannot be a list of processing functions (`letters`) or measurands
+/// (PRE-039): processing functions are letters, and none is listed twice.
+pub fn identifiers_problem(rows: &[Identifier], letters: bool) -> Option<&'static str> {
+    let given: Vec<&str> = rows
+        .iter()
+        .map(|r| r.identifier.trim())
+        .filter(|t| !t.is_empty())
+        .collect();
+    let letter = |t: &str| t.chars().count() == 1 && t.chars().all(char::is_alphabetic);
+    if letters && !given.iter().all(|t| letter(t)) {
+        return Some("A processing function is one letter");
+    }
+    (1..given.len())
+        .any(|k| given[..k].contains(&given[k]))
+        .then_some("The identifier is in the list already")
 }
 
 /// The rows of an identifier list setting's text.
@@ -191,21 +337,6 @@ impl Component {
             Component::Processing => PROCESSING_KEY,
         }
     }
-
-    pub fn code(self) -> &'static str {
-        match self {
-            Component::Facility => "facility",
-            Component::Measurand => "measurand",
-            Component::Processing => "processing",
-        }
-    }
-}
-
-/// The components of a comma-separated setting.
-fn components(text: &str) -> Vec<Component> {
-    text.split(',')
-        .filter_map(|c| Component::ALL.into_iter().find(|x| x.code() == c.trim()))
-        .collect()
 }
 
 /// The numbering settings (PRE-040, NEWS-020).
@@ -213,8 +344,6 @@ fn components(text: &str) -> Vec<Component> {
 pub struct Numbering {
     pub identifying: Vec<Component>,
     pub function_identifying: Vec<Component>,
-    pub start: i64,
-    pub increment: i64,
     pub transfer: bool,
     /// Duplicates allowed in different branches at this tree level; 0: unique project-wide.
     pub unique_level: i64,
@@ -227,8 +356,6 @@ impl Default for Numbering {
         Numbering {
             identifying: Vec::new(),
             function_identifying: Vec::new(),
-            start: 1,
-            increment: 1,
             transfer: true,
             unique_level: 0,
             functions_identical: false,
@@ -239,11 +366,17 @@ impl Default for Numbering {
 
 impl Numbering {
     pub fn from_settings(s: &Settings) -> Numbering {
+        let on = |settings: &[&str; 3]| {
+            Component::ALL
+                .into_iter()
+                .zip(settings)
+                .filter(|(_, k)| s.bool(k))
+                .map(|(c, _)| c)
+                .collect()
+        };
         Numbering {
-            identifying: components(&s.text(IDENTIFYING_SETTING)),
-            function_identifying: components(&s.text(FUNCTION_IDENTIFYING_SETTING)),
-            start: s.int(START_SETTING),
-            increment: s.int(INCREMENT_SETTING).max(1),
+            identifying: on(&IDENTIFYING_SETTINGS),
+            function_identifying: on(&FUNCTION_IDENTIFYING_SETTINGS),
             transfer: s.bool(TRANSFER_SETTING),
             unique_level: s.int(UNIQUE_LEVEL_SETTING),
             functions_identical: s.bool(FUNCTIONS_IDENTICAL_SETTING),
@@ -270,24 +403,41 @@ pub fn processing(o: &Object) -> String {
         .concat()
 }
 
+/// The components of a designation in their usual order (PRE-007).
+pub const ORDER: [&str; 4] = [FACILITY_KEY, MEASURAND_KEY, NUMBER_KEY, PROCESSING_KEY];
+
 /// The designation the components of `o` compose (PRE-007): technical facility, measurand,
-/// number and processing functions, the non-empty ones joined by spaces: `T 1 IC`.
-pub fn compose(o: &Object) -> String {
-    [
-        o.text(FACILITY_KEY).trim().to_string(),
-        o.text(MEASURAND_KEY).trim().to_string(),
-        o.text(NUMBER_KEY).trim().to_string(),
-        processing(o),
-    ]
-    .into_iter()
-    .filter(|p| !p.is_empty())
-    .collect::<Vec<_>>()
-    .join(" ")
+/// number and processing functions, or in the order of its definition, the non-empty ones
+/// joined by blanks: `T 1 IC`; by the definition without the one before the number: `T1 IC`.
+pub fn compose(doc: &Document, o: &Object) -> String {
+    let d = sg::definition_of(doc, o).map(Definition::of);
+    let (order, no_blank) = d.map_or_else(Default::default, |d| {
+        (d.config.pct_order, d.no_blank_before_number)
+    });
+    let mut keys: Vec<&str> = ORDER.to_vec();
+    // Stable: what the definition does not name keeps its usual place behind the others.
+    keys.sort_by_key(|k| order.iter().position(|x| x == k).unwrap_or(usize::MAX));
+    let mut out = String::new();
+    for k in keys {
+        let v = if k == PROCESSING_KEY {
+            processing(o)
+        } else {
+            o.text(k).trim().to_string()
+        };
+        if v.is_empty() {
+            continue;
+        }
+        if !out.is_empty() && !(no_blank && k == NUMBER_KEY) {
+            out.push(' ');
+        }
+        out.push_str(&v);
+    }
+    out
 }
 
 /// The change writing `o`'s composed designation, if it differs.
-pub fn designation_change(o: &Object) -> Option<Change> {
-    let d = compose(o);
+pub fn designation_change(doc: &Document, o: &Object) -> Option<Change> {
+    let d = compose(doc, o);
     (o.text(sg::DESIGNATION_KEY) != d)
         .then(|| Change::set(o.id, sg::DESIGNATION_KEY, Value::Text(d)))
 }
@@ -315,16 +465,6 @@ pub fn loop_of<'a>(doc: &'a Document, f: &Object) -> Option<&'a Object> {
     None
 }
 
-/// `n` with the width of `like` when leading zeros are kept (PRE-040: A00001 gives A00002).
-fn formatted(n: i64, like: &str, zeros: bool) -> String {
-    let width = if zeros && like.starts_with('0') {
-        like.len()
-    } else {
-        0
-    };
-    format!("{n:0width$}")
-}
-
 /// Number PCT loops (PRE-040): the changes giving loops and loop functions `ids` the next
 /// free numbers of their groups, and loop functions their loop's number when transferred;
 /// designations follow.
@@ -348,18 +488,29 @@ pub fn number(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Change> {
                 &n.identifying
             };
             let key = group_key(&o, identifying);
-            let taken: Vec<i64> = scratch
+            let taken: Vec<f64> = scratch
                 .of_class(sg::CLASS)
                 .filter(|x| x.id != o.id && is_loop_function(&scratch, x) == function)
                 .filter(|x| function || is_loop(&scratch, x))
                 .filter(|x| group_key(x, identifying) == key)
+                // Below one segment of the unique level only (PRE-040).
+                .filter(|x| {
+                    function
+                        || scope(&scratch, x, n.unique_level) == scope(&scratch, &o, n.unique_level)
+                })
                 .filter_map(|x| x.text(NUMBER_KEY).trim().parse().ok())
                 .collect();
-            let mut k = n.start;
-            while taken.contains(&k) {
-                k += n.increment;
+            // PRE-040: start value and increment are the definition's.
+            let c = sg::definition_of(&scratch, &o)
+                .map(Definition::of)
+                .map(|d| d.config.counting)
+                .unwrap_or_default();
+            let step = if c.increment == 0.0 { 1.0 } else { c.increment };
+            let mut k = c.start;
+            while taken.iter().any(|t| (t - k).abs() < 1e-6) {
+                k += step;
             }
-            Some(formatted(k, o.text(NUMBER_KEY).trim(), n.leading_zeros))
+            Some(c.write(k, o.text(NUMBER_KEY).trim(), n.leading_zeros))
         };
         let Some(value) = value else { continue };
         let mut steps = Vec::new();
@@ -367,7 +518,10 @@ pub fn number(doc: &Document, ids: &[ObjectId], n: &Numbering) -> Vec<Change> {
             steps.push(Change::set(o.id, NUMBER_KEY, Value::Text(value)));
         }
         crate::compress::apply_all(&mut scratch, &steps);
-        if let Some(c) = scratch.get(o.id).and_then(designation_change) {
+        if let Some(c) = scratch
+            .get(o.id)
+            .and_then(|o| designation_change(&scratch, o))
+        {
             crate::compress::apply_to(&mut scratch, &c);
             steps.push(c);
         }
@@ -413,6 +567,23 @@ fn scope(doc: &Document, o: &Object, unique_level: i64) -> Option<ObjectId> {
         .into_iter()
         .find(|s| level(doc, s) == unique_level)
         .map(|s| s.id)
+}
+
+/// Whether another loop of the scope, or loop function, has the designation of `id`
+/// (PRE-040).
+pub fn is_taken(doc: &Document, id: ObjectId, n: &Numbering) -> bool {
+    let Some(o) = doc.get(id) else { return false };
+    let function = is_loop_function(doc, o);
+    if function && n.functions_identical {
+        return false;
+    }
+    let level = if function { 0 } else { n.unique_level };
+    doc.of_class(sg::CLASS).any(|x| {
+        x.id != id
+            && x.text(sg::DESIGNATION_KEY) == o.text(sg::DESIGNATION_KEY)
+            && (is_loop(doc, x) && !function || is_loop_function(doc, x) && function)
+            && scope(doc, x, level) == scope(doc, o, level)
+    })
 }
 
 /// Loops (`functions` false) or loop functions with the same designation in the same scope
@@ -482,7 +653,7 @@ mod tests {
             .map(|(k, v)| Change::set(id, k, Value::Text(v.to_string())))
             .collect();
         s.commit("v", ch).unwrap();
-        if let Some(c) = designation_change(s.doc.get(id).unwrap()) {
+        if let Some(c) = designation_change(&s.doc, s.doc.get(id).unwrap()) {
             s.commit("d", vec![c]).unwrap();
         }
     }
@@ -557,6 +728,14 @@ mod tests {
         let o = s.doc.get(l).unwrap();
         assert_eq!(o.text(sg::DESIGNATION_KEY), "T 1 IC");
         assert_eq!(sg::full_designation(&s.doc, o), "A1 T 1 IC");
+        // The definition orders the components and leaves the blank out.
+        let def = sg::definition_of(&s.doc, o).unwrap();
+        let mut d = Definition::of(def);
+        d.no_blank_before_number = true;
+        d.config.pct_order = vec![MEASURAND_KEY.into(), PROCESSING_KEY.into()];
+        let ch = sg::set_definition(&s.doc, def.id, &d);
+        s.commit("def", ch).unwrap();
+        assert_eq!(compose(&s.doc, s.doc.get(l).unwrap()), "T IC1");
     }
 
     #[test]
@@ -642,8 +821,28 @@ mod tests {
             ids.iter()
                 .all(|id| s.doc.get(*id).unwrap().text(NUMBER_KEY) == "7")
         );
-        // Leading zeros keep their width.
-        assert_eq!(formatted(2, "00001", true), "00002");
-        assert_eq!(formatted(2, "00001", false), "2");
+    }
+
+    #[test]
+    fn markers_are_drawn_for_what_is_relevant() {
+        // PRE-007: one marker each, beside the placement, none on top of another.
+        let mut o = Object::new(sg::CLASS);
+        let r = seized_geom::Shape::Rectangle {
+            corner: seized_geom::pt(0.0, 0.0),
+            width: 10.0,
+            height: 10.0,
+            angle: 0.0,
+        }
+        .bounds();
+        assert!(marker_shapes(&o, &r).is_empty());
+        for k in MARKERS {
+            o.props.insert_raw(k, 0, Value::Bool(true));
+        }
+        let shapes = marker_shapes(&o, &r);
+        assert_eq!(shapes.len(), 3);
+        for (a, b) in shapes.iter().zip(&shapes[1..]) {
+            assert!(a.bounds().min.x >= 10.0);
+            assert!(b.bounds().max.y < a.bounds().min.y, "one below the other");
+        }
     }
 }

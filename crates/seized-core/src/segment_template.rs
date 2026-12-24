@@ -1,7 +1,7 @@
 //! Segment templates, pipe classes and substances (T7.32, ADR-0113; spec PRE-030…032).
 //!
-//! One class holds all three kinds: a template has a unique name, a description, values
-//! and part rows; a segment template also names its segment definition and its subordinate
+//! One class holds all three kinds: a template has a unique name, a description, values,
+//! parts, planned PLC addresses and function templates; a segment template also names its segment definition and its subordinate
 //! templates. A segment assigned a template records which values the template filled, so
 //! removing or updating the assignment never touches what was entered by hand.
 
@@ -13,7 +13,8 @@ use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
 use crate::part_reference as pr;
 use crate::segments as sg;
-use crate::value::Value;
+use crate::value::{MlText, Value};
+use crate::{function_template, planning};
 
 pub const CLASS: &str = "segment_template";
 pub const NAME_KEY: &str = "segment_template.name";
@@ -28,8 +29,8 @@ pub const CHILDREN_KEY: &str = "segment_template.children";
 pub const SEGMENT_KEY: &str = "segment_template";
 /// The keys the template filled at a segment, a JSON list.
 pub const FILLED_KEY: &str = "segment_template.filled";
-/// Whether a segment's parts came from its template.
-pub const PARTS_FILLED_KEY: &str = "segment_template.parts";
+/// The classes of [`HELD`] whose objects at a segment came from its template (JSON).
+pub const HELD_FILLED_KEY: &str = "segment_template.held";
 
 /// An object's pipe class and substance, by template name (catalog properties).
 pub const PIPE_CLASS_KEY: &str = "pipe_class";
@@ -78,7 +79,7 @@ impl Kind {
     }
 
     /// The segment property that names a template of this kind at objects.
-    fn reference_key(self) -> &'static str {
+    pub fn reference_key(self) -> &'static str {
         match self {
             Kind::Segment => SEGMENT_KEY,
             Kind::PipeClass => PIPE_CLASS_KEY,
@@ -87,33 +88,141 @@ impl Kind {
     }
 }
 
+/// What a template passes on below itself: parts, planned PLC addresses and function
+/// templates.
+pub const HELD: [&str; 3] = [pr::CLASS, planning::PLC_CLASS, function_template::CLASS];
+
+/// An object a template holds, as exchanged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub class: String,
+    pub values: Vec<HeldValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldValue {
+    pub key: String,
+    #[serde(default)]
+    pub slot: u16,
+    pub value: Value,
+}
+
+impl Held {
+    fn of(o: &Object) -> Held {
+        Held {
+            class: o.class.clone(),
+            values: o
+                .props
+                .iter()
+                .map(|(k, slot, v)| HeldValue {
+                    key: k.to_string(),
+                    slot,
+                    value: v.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn below(&self, owner: ObjectId) -> Change {
+        let mut o = Object::new(&self.class);
+        o.parent = Some(owner);
+        for v in &self.values {
+            o.props.insert_raw(&v.key, v.slot, v.value.clone());
+        }
+        Change::Insert(o)
+    }
+
+    pub fn text(&self, key: &str) -> &str {
+        self.values
+            .iter()
+            .find(|v| v.key == key)
+            .and_then(|v| v.value.as_text())
+            .unwrap_or("")
+    }
+}
+
+/// What `owner` holds of `class`, in order.
+fn held_objects<'a>(doc: &'a Document, owner: ObjectId, class: &str) -> Vec<&'a Object> {
+    match class {
+        planning::PLC_CLASS => planning::plc_rows(doc, owner),
+        function_template::CLASS => function_template::templates(doc, owner),
+        _ => pr::references(doc, owner),
+    }
+}
+
+fn held(doc: &Document, owner: ObjectId, class: &str) -> Vec<Held> {
+    held_objects(doc, owner, class)
+        .into_iter()
+        .map(Held::of)
+        .collect()
+}
+
+fn holds(doc: &Document, owner: ObjectId, class: &str) -> bool {
+    !held_objects(doc, owner, class).is_empty()
+}
+
+/// The changes making `rows` all that `owner` holds of `class`.
+fn hold(doc: &Document, owner: ObjectId, class: &str, rows: &[Held]) -> Vec<Change> {
+    held_objects(doc, owner, class)
+        .iter()
+        .map(|o| Change::Remove(o.id))
+        .chain(rows.iter().map(|r| r.below(owner)))
+        .collect()
+}
+
 /// A template as exchanged and edited.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Template {
     pub name: String,
     #[serde(default)]
-    pub description: String,
+    pub description: MlText,
     pub kind: Kind,
     /// The segment definition (segment templates only).
     #[serde(default)]
     pub definition: String,
     #[serde(default)]
     pub values: BTreeMap<String, Value>,
-    /// Part number and variant per row.
+    /// Parts, planned PLC addresses and function templates.
     #[serde(default)]
-    pub parts: Vec<(String, String)>,
+    pub held: Vec<Held>,
     #[serde(default)]
     pub children: Vec<String>,
+}
+
+impl Template {
+    /// An empty one.
+    pub fn new(kind: Kind, name: &str, definition: &str) -> Template {
+        Template {
+            name: name.into(),
+            description: MlText::new(),
+            kind,
+            definition: definition.into(),
+            values: BTreeMap::new(),
+            held: Vec::new(),
+            children: Vec::new(),
+        }
+    }
+
+    /// With `parts` (number and variant) as its parts.
+    pub fn with_parts(mut self, parts: &[(&str, &str)]) -> Result<Template, String> {
+        let rows: Vec<pr::Row> = parts.iter().map(|(n, v)| pr::Row::new(n, v)).collect();
+        self.held.retain(|h| h.class != pr::CLASS);
+        for c in pr::new_references(ObjectId::new(), &rows)? {
+            if let Change::Insert(o) = c {
+                self.held.push(Held::of(&o));
+            }
+        }
+        Ok(self)
+    }
 }
 
 /// Keys a template never carries: what identifies a segment, links it, or protects it.
 pub fn templatable(key: &str) -> bool {
     ![
-        sg::DESIGNATION_KEY,
         sg::DEFINITION_KEY,
         SEGMENT_KEY,
         FILLED_KEY,
-        PARTS_FILLED_KEY,
+        HELD_FILLED_KEY,
         crate::segment_import::AUTO_KEY,
         crate::segment_graphics::SOURCE_KEY,
         crate::segment_graphics::TARGET_KEY,
@@ -143,15 +252,22 @@ pub fn children_names(o: &Object) -> Vec<String> {
     json(o, CHILDREN_KEY)
 }
 
+pub fn description(o: &Object) -> MlText {
+    match o.get(DESCRIPTION_KEY) {
+        Some(Value::MlText(m)) => m.clone(),
+        _ => MlText::new(),
+    }
+}
+
 /// The template `o` as data.
 pub fn read(doc: &Document, o: &Object) -> Template {
     Template {
         name: o.text(NAME_KEY).to_string(),
-        description: o.text(DESCRIPTION_KEY).to_string(),
+        description: description(o),
         kind: kind(o),
         definition: o.text(sg::DEFINITION_KEY).to_string(),
         values: values(o),
-        parts: crate::planning::parts(doc, o),
+        held: HELD.iter().flat_map(|c| held(doc, o.id, c)).collect(),
         children: children_names(o),
     }
 }
@@ -204,7 +320,7 @@ fn check(doc: &Document, t: &Template, except: Option<ObjectId>) -> Result<(), S
                 }
             }
         }
-        Kind::Substance if !t.parts.is_empty() => {
+        Kind::Substance if !t.held.is_empty() => {
             return Err("A substance holds no parts".into());
         }
         _ => {}
@@ -234,15 +350,13 @@ fn reaches(doc: &Document, o: &Object, name: &str) -> bool {
     false
 }
 
-fn part_rows(parts: &[(String, String)]) -> Vec<pr::Row> {
-    parts.iter().map(|(n, v)| pr::Row::new(n, v)).collect()
-}
-
 fn fill(o: &mut Object, t: &Template) {
     o.props
         .insert_raw(NAME_KEY, 0, Value::Text(t.name.trim().into()));
-    o.props
-        .insert_raw(DESCRIPTION_KEY, 0, Value::Text(t.description.clone()));
+    if !t.description.is_empty() {
+        o.props
+            .insert_raw(DESCRIPTION_KEY, 0, Value::MlText(t.description.clone()));
+    }
     o.props
         .insert_raw(KIND_KEY, 0, Value::Text(t.kind.key().into()));
     if t.kind == Kind::Segment {
@@ -265,7 +379,7 @@ pub fn create(
     fill(&mut o, t);
     let id = o.id;
     let mut out = vec![Change::Insert(o)];
-    out.extend(pr::new_references(id, &part_rows(&t.parts))?);
+    out.extend(t.held.iter().map(|h| h.below(id)));
     Ok((id, out))
 }
 
@@ -297,9 +411,24 @@ pub fn update(doc: &Document, id: ObjectId, t: &Template) -> Result<Vec<Change>,
             value: Some(v.clone()),
         })
         .collect();
-    if t.parts != old.parts {
-        out.extend(pr::references(doc, id).iter().map(|r| Change::Remove(r.id)));
-        out.extend(pr::new_references(id, &part_rows(&t.parts))?);
+    if t.description.is_empty() && o.get(DESCRIPTION_KEY).is_some() {
+        out.push(Change::SetProp {
+            id,
+            key: DESCRIPTION_KEY.into(),
+            slot: 0,
+            value: None,
+        });
+    }
+    if t.held != old.held {
+        for class in HELD {
+            let rows: Vec<Held> = t
+                .held
+                .iter()
+                .filter(|h| h.class == class)
+                .cloned()
+                .collect();
+            out.extend(hold(doc, id, class, &rows));
+        }
     }
     let name = t.name.trim();
     if name != old.name {
@@ -361,11 +490,9 @@ pub fn delete(doc: &Document, ids: &[ObjectId]) -> Result<Vec<Change>, String> {
                 o.text(NAME_KEY)
             ));
         }
-        out.extend(
-            pr::references(doc, *id)
-                .iter()
-                .map(|r| Change::Remove(r.id)),
-        );
+        for class in HELD {
+            out.extend(hold(doc, *id, class, &[]));
+        }
         out.push(Change::Remove(*id));
     }
     Ok(out)
@@ -397,23 +524,71 @@ pub fn duplicate(
     create(doc, root, &t)
 }
 
-/// A template from segment `seg` (PRE-030 drag to the navigator): its values and parts,
-/// named `name`; subordinate segments make no subordinate templates.
+/// A template from segment `seg` (PRE-030 drag to the navigator): all its data, named
+/// `name`; subordinate segments make no subordinate templates.
 pub fn from_segment(doc: &Document, seg: &Object, name: &str) -> Template {
-    Template {
-        name: name.into(),
-        description: String::new(),
-        kind: Kind::Segment,
-        definition: seg.text(sg::DEFINITION_KEY).into(),
-        values: seg
-            .props
-            .iter()
-            .filter(|(k, slot, _)| *slot == 0 && templatable(k))
-            .map(|(k, _, v)| (k.to_string(), v.clone()))
-            .collect(),
-        parts: crate::planning::parts(doc, seg),
-        children: Vec::new(),
+    let mut t = Template::new(Kind::Segment, name, seg.text(sg::DEFINITION_KEY));
+    t.values = seg
+        .props
+        .iter()
+        .filter(|(k, slot, _)| *slot == 0 && templatable(k))
+        .map(|(k, _, v)| (k.to_string(), v.clone()))
+        .collect();
+    t.held = HELD.iter().flat_map(|c| held(doc, seg.id, c)).collect();
+    t
+}
+
+/// The definition the segments of a template of `kind_` have, `definition` for segment
+/// templates and the general one for the others (PRE-032).
+fn definition_name(kind_: Kind, definition: &str) -> String {
+    match kind_ {
+        Kind::Segment => definition.to_string(),
+        Kind::PipeClass => sg::Basic::PipeClass.builtin_name(),
+        Kind::Substance => sg::Basic::Substance.builtin_name(),
     }
+}
+
+/// The changes inserting segment `id` standing for `t`, for a dialog on it: it is never
+/// stored.
+pub fn stand_in(id: ObjectId, t: &Template) -> Vec<Change> {
+    let mut o = Object::new(sg::CLASS);
+    o.id = id;
+    for (k, v) in &t.values {
+        o.props.insert_raw(k, 0, v.clone());
+    }
+    let definition = definition_name(t.kind, &t.definition);
+    o.props
+        .insert_raw(sg::DEFINITION_KEY, 0, Value::Text(definition));
+    std::iter::once(Change::Insert(o))
+        .chain(t.held.iter().map(|h| h.below(id)))
+        .collect()
+}
+
+/// Template `o` as filters test it (PRE-031): a segment it would make, and its name.
+pub fn tested(doc: &Document, o: &Object) -> Object {
+    let mut t = read(doc, o);
+    t.held.clear();
+    let mut out = match stand_in(o.id, &t).into_iter().next() {
+        Some(Change::Insert(s)) => s,
+        _ => Object::new(sg::CLASS),
+    };
+    out.props
+        .insert_raw(SEGMENT_KEY, 0, Value::Text(t.name.clone()));
+    out
+}
+
+/// Whether `child` may be a subordinate template of `t`, stored as `ids` (PRE-030): the
+/// definitions allow its segments below, and neither contains the other.
+pub fn may_contain(doc: &Document, t: &Template, ids: &[ObjectId], child: &Object) -> bool {
+    kind(child) == Kind::Segment
+        && !ids.contains(&child.id)
+        && sg::definition(doc, child.text(sg::DEFINITION_KEY))
+            .map(sg::Definition::of)
+            .is_some_and(|d| d.insert_in.contains(&t.definition))
+        && !ids
+            .iter()
+            .filter_map(|id| doc.get(*id))
+            .any(|o| reaches(doc, child, o.text(NAME_KEY)))
 }
 
 /// The keys template `name` filled at segment `seg`.
@@ -421,25 +596,21 @@ pub fn filled(seg: &Object) -> Vec<String> {
     json(seg, FILLED_KEY)
 }
 
-fn parts_filled(seg: &Object) -> bool {
-    matches!(seg.get(PARTS_FILLED_KEY), Some(Value::Bool(true)))
+/// The classes of [`HELD`] a template filled at segment `seg`.
+fn held_filled(seg: &Object) -> Vec<String> {
+    json(seg, HELD_FILLED_KEY)
 }
 
-fn set_filled(id: ObjectId, keys: &[String], parts: bool) -> Vec<Change> {
-    vec![
-        Change::SetProp {
+fn set_filled(id: ObjectId, keys: &[String], classes: &[String]) -> Vec<Change> {
+    [(FILLED_KEY, keys), (HELD_FILLED_KEY, classes)]
+        .into_iter()
+        .map(|(key, list)| Change::SetProp {
             id,
-            key: FILLED_KEY.into(),
+            key: key.into(),
             slot: 0,
-            value: (!keys.is_empty()).then(|| json_value(&keys)),
-        },
-        Change::SetProp {
-            id,
-            key: PARTS_FILLED_KEY.into(),
-            slot: 0,
-            value: parts.then_some(Value::Bool(true)),
-        },
-    ]
+            value: (!list.is_empty()).then(|| json_value(&list)),
+        })
+        .collect()
 }
 
 fn empty(v: Option<&Value>) -> bool {
@@ -450,7 +621,7 @@ fn empty(v: Option<&Value>) -> bool {
     }
 }
 
-fn segment_template<'a>(doc: &'a Document, seg: &Object) -> Option<&'a Object> {
+pub fn segment_template<'a>(doc: &'a Document, seg: &Object) -> Option<&'a Object> {
     find_kind(doc, Kind::Segment, seg.text(SEGMENT_KEY))
 }
 
@@ -499,18 +670,21 @@ pub fn assign(doc: &Document, seg: ObjectId, template: ObjectId) -> Result<Vec<C
             }
         }
     }
-    let mut parts = parts_filled(s);
-    let tparts = crate::planning::parts(doc, t);
-    if pr::references(doc, seg).is_empty() && !tparts.is_empty() {
-        out.extend(pr::new_references(seg, &part_rows(&tparts))?);
-        parts = true;
+    let mut classes = held_filled(s);
+    for class in HELD {
+        if holds(doc, template, class) && !holds(doc, seg, class) {
+            out.extend(hold(doc, seg, class, &held(doc, template, class)));
+            if !classes.iter().any(|c| c == class) {
+                classes.push(class.into());
+            }
+        }
     }
     out.push(Change::set(
         seg,
         SEGMENT_KEY,
         Value::Text(t.text(NAME_KEY).into()),
     ));
-    out.extend(set_filled(seg, &keys, parts));
+    out.extend(set_filled(seg, &keys, &classes));
     Ok(out)
 }
 
@@ -537,12 +711,10 @@ pub fn unassign(doc: &Document, seg: ObjectId) -> Result<Vec<Change>, String> {
             value: None,
         })
         .collect();
-    if parts_filled(s) && crate::planning::parts(doc, s) == crate::planning::parts(doc, t) {
-        out.extend(
-            pr::references(doc, seg)
-                .iter()
-                .map(|r| Change::Remove(r.id)),
-        );
+    for class in held_filled(s) {
+        if held(doc, seg, &class) == held(doc, t.id, &class) {
+            out.extend(hold(doc, seg, &class, &[]));
+        }
     }
     out.push(Change::SetProp {
         id: seg,
@@ -550,12 +722,13 @@ pub fn unassign(doc: &Document, seg: ObjectId) -> Result<Vec<Change>, String> {
         slot: 0,
         value: None,
     });
-    out.extend(set_filled(seg, &[], false));
+    out.extend(set_filled(seg, &[], &[]));
     Ok(out)
 }
 
 /// Reset to segment template (PRE-030): every template value overwrites the segment's,
-/// and the template's parts replace its parts when it has any.
+/// and what the template holds replaces what the segment holds of that kind. The segment
+/// stays designated as it is.
 pub fn reset(doc: &Document, seg: ObjectId) -> Result<Vec<Change>, String> {
     let s = doc.get(seg).ok_or("No such segment")?;
     let t = segment_template(doc, s).ok_or("The segment has no segment template")?;
@@ -563,36 +736,39 @@ pub fn reset(doc: &Document, seg: ObjectId) -> Result<Vec<Change>, String> {
     let mut out = Vec::new();
     let mut keys = Vec::new();
     for (k, v) in values(t) {
+        if k == sg::DESIGNATION_KEY {
+            continue;
+        }
         if s.get(&k) != Some(&v) {
             out.push(Change::set(seg, &k, v));
         }
         keys.push(k);
     }
-    let tparts = crate::planning::parts(doc, t);
-    let mut parts = parts_filled(s);
-    if !tparts.is_empty() {
-        if crate::planning::parts(doc, s) != tparts {
-            out.extend(
-                pr::references(doc, seg)
-                    .iter()
-                    .map(|r| Change::Remove(r.id)),
-            );
-            out.extend(pr::new_references(seg, &part_rows(&tparts))?);
+    let mut classes = held_filled(s);
+    for class in HELD {
+        let rows = held(doc, t.id, class);
+        if rows.is_empty() {
+            continue;
         }
-        parts = true;
+        if held(doc, seg, class) != rows {
+            out.extend(hold(doc, seg, class, &rows));
+        }
+        if !classes.iter().any(|c| c == class) {
+            classes.push(class.into());
+        }
     }
-    out.extend(set_filled(seg, &keys, parts));
+    out.extend(set_filled(seg, &keys, &classes));
     Ok(out)
 }
 
 /// Update segments (PRE-031): every segment using template `template` takes its current
-/// values where the template filled them or they are empty, and its parts where they came
-/// from the template; manual values and parts stay.
+/// values where the template filled them or they are empty, and its parts, PLC addresses and
+/// function templates where they came from the template; manual ones stay. A nested segment
+/// gets the segments of subordinate templates it lacks.
 pub fn update_segments(doc: &Document, template: ObjectId) -> Result<Vec<Change>, String> {
     let t = doc.get(template).ok_or("No such template")?;
     let name = t.text(NAME_KEY);
     let tv = values(t);
-    let tparts = crate::planning::parts(doc, t);
     let mut out = Vec::new();
     for s in doc
         .of_class(sg::CLASS)
@@ -621,35 +797,51 @@ pub fn update_segments(doc: &Document, template: ObjectId) -> Result<Vec<Change>
             }
         }
         for (k, v) in &tv {
-            if !keys.contains(k) && empty(s.get(k)) {
+            if !keys.contains(k) && k != sg::DESIGNATION_KEY && empty(s.get(k)) {
                 out.push(Change::set(s.id, k, v.clone()));
                 keys.push(k.clone());
             }
         }
-        let own = crate::planning::parts(doc, s);
-        let parts = if parts_filled(s) || own.is_empty() {
-            if own != tparts {
-                out.extend(
-                    pr::references(doc, s.id)
-                        .iter()
-                        .map(|r| Change::Remove(r.id)),
-                );
-                out.extend(pr::new_references(s.id, &part_rows(&tparts))?);
+        let had = held_filled(s);
+        let mut classes = Vec::new();
+        for class in HELD {
+            let own = held(doc, s.id, class);
+            if !own.is_empty() && !had.iter().any(|c| c == class) {
+                continue;
             }
-            !tparts.is_empty()
-        } else {
-            false
-        };
-        if keys != was || parts != parts_filled(s) {
-            out.extend(set_filled(s.id, &keys, parts));
+            let rows = held(doc, t.id, class);
+            if own != rows {
+                out.extend(hold(doc, s.id, class, &rows));
+            }
+            if !rows.is_empty() {
+                classes.push(class.to_string());
+            }
+        }
+        if keys != was || classes != had {
+            out.extend(set_filled(s.id, &keys, &classes));
         }
     }
-    Ok(out)
+    let mut draft = crate::draft::Draft::new(doc);
+    draft.apply(out);
+    for n in nesting_differences(doc, Some(name)) {
+        for child in n.missing {
+            let t = find_kind(doc, Kind::Segment, &child)
+                .ok_or_else(|| format!("Segment template {child} does not exist"))?;
+            let at = draft.doc().get(n.segment).expect("just read");
+            let designation = sg::new_counter(draft.doc(), at);
+            let (_, ch) = instantiate(draft.doc(), n.segment, t.id, &designation)?;
+            draft.apply(ch);
+        }
+    }
+    Ok(draft.into_changes())
 }
 
 /// Whether segment `seg`'s value of `key` differs from its template's (PRE-030
 /// highlighting): only for keys the template has a value for.
 pub fn differs(doc: &Document, seg: &Object, key: &str) -> bool {
+    if key == sg::DESIGNATION_KEY {
+        return false;
+    }
     segment_template(doc, seg)
         .and_then(|t| values(t).get(key).cloned())
         .is_some_and(|v| seg.get(key) != Some(&v))
@@ -658,6 +850,7 @@ pub fn differs(doc: &Document, seg: &Object, key: &str) -> bool {
 /// The changes creating a segment from template `template` below `parent` designated
 /// `designation` (PRE-030 drag into the tree): assigned, marked generated by template, and
 /// one subordinate segment per subordinate template, recursively, in the template's order.
+/// A designation the template presets goes before `designation`, with the next free number.
 pub fn instantiate(
     doc: &Document,
     parent: ObjectId,
@@ -683,7 +876,21 @@ fn instantiate_into(
         return Err("Subordinate templates nest too deep".into());
     }
     let t = scratch.get(template).ok_or("No such template")?.clone();
-    let (id, ch) = sg::new_segment(scratch, parent, t.text(sg::DEFINITION_KEY), designation)?;
+    let definition = t.text(sg::DEFINITION_KEY);
+    let preset = values(&t);
+    let mut designation = preset
+        .get(sg::DESIGNATION_KEY)
+        .and_then(Value::as_text)
+        .filter(|d| !d.is_empty())
+        .unwrap_or(designation)
+        .to_string();
+    while sg::children(scratch, parent)
+        .iter()
+        .any(|o| o.text(sg::DESIGNATION_KEY) == designation)
+    {
+        designation = sg::incremented(&designation);
+    }
+    let (id, ch) = sg::new_segment(scratch, parent, definition, &designation)?;
     let mut steps = vec![ch];
     steps.push(Change::set(
         id,
@@ -707,6 +914,156 @@ fn instantiate_into(
         instantiate_into(scratch, id, child, &designation, out, depth + 1)?;
     }
     Ok(id)
+}
+
+/// The segments below `seg` that its template's subordinate templates made.
+fn generated_below(doc: &Document, seg: ObjectId) -> Vec<&Object> {
+    sg::children(doc, seg)
+        .into_iter()
+        .filter(|c| is_generated(c))
+        .collect()
+}
+
+/// Whether a template made segment `o`.
+fn is_generated(o: &Object) -> bool {
+    o.get(crate::segment_import::AUTO_KEY)
+        .and_then(Value::as_int)
+        == Some(AUTO_TEMPLATE)
+}
+
+/// Whether an import made segment `o`: its nested segments come with the next update
+/// (PRE-037).
+fn is_imported(o: &Object) -> bool {
+    use crate::segment_import::{AUTO_IMPORT, AUTO_KEY};
+    o.get(AUTO_KEY).and_then(Value::as_int) == Some(AUTO_IMPORT)
+}
+
+/// How a nested segment differs from its template (PRE-030).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nesting {
+    pub segment: ObjectId,
+    /// The subordinate templates it has no segment of.
+    pub missing: Vec<String>,
+    /// The segments below it whose templates its template no longer lists.
+    pub superfluous: Vec<ObjectId>,
+}
+
+/// Every nested segment that differs from its template in the segments below it; segments
+/// added by hand do not count. With `template` only those using that one.
+pub fn nesting_differences(doc: &Document, template: Option<&str>) -> Vec<Nesting> {
+    let mut out: Vec<Nesting> = doc
+        .of_class(sg::CLASS)
+        .filter(|s| {
+            (is_generated(s) || is_imported(s)) && template.is_none_or(|t| s.text(SEGMENT_KEY) == t)
+        })
+        .filter_map(|s| {
+            let mut missing = children_names(segment_template(doc, s)?);
+            let mut superfluous = Vec::new();
+            for c in generated_below(doc, s.id) {
+                match missing.iter().position(|n| n == c.text(SEGMENT_KEY)) {
+                    Some(k) => {
+                        missing.remove(k);
+                    }
+                    None => superfluous.push(c.id),
+                }
+            }
+            let differs = !missing.is_empty() || !superfluous.is_empty();
+            differs.then_some(Nesting {
+                segment: s.id,
+                missing,
+                superfluous,
+            })
+        })
+        .collect();
+    out.sort_by_key(|n| n.segment);
+    out
+}
+
+/// The changes giving templates `ids`, all unused and of one basic kind, segment definition
+/// `name` of that kind (PRE-030 drag to another node, PRE-031 change segment definition).
+pub fn change_definition(
+    doc: &Document,
+    ids: &[ObjectId],
+    name: &str,
+) -> Result<Vec<Change>, String> {
+    let new = sg::definition(doc, name).ok_or("No such segment definition")?;
+    let basic = sg::Definition::of(new).basic();
+    let mut out = Vec::new();
+    for id in ids {
+        let o = doc
+            .get(*id)
+            .filter(|o| o.class == CLASS && kind(o) == Kind::Segment)
+            .ok_or("Select segment templates")?;
+        let old = sg::definition(doc, o.text(sg::DEFINITION_KEY)).map(sg::Definition::of);
+        if old.is_some_and(|d| d.basic() != basic) {
+            return Err("A template changes to a definition of its own basic kind only".into());
+        }
+        let mut t = read(doc, o);
+        t.definition = name.into();
+        out.extend(update(doc, *id, &t)?);
+    }
+    Ok(out)
+}
+
+/// Copies of templates `ids` under free names (PRE-031 paste), of definition `definition`
+/// when given.
+pub fn copy(
+    doc: &Document,
+    root: ObjectId,
+    list: &[Template],
+    definition: Option<&str>,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    let mut draft = crate::draft::Draft::new(doc);
+    let mut made = Vec::new();
+    for t in list {
+        let mut t = t.clone();
+        if find(draft.doc(), &t.name).is_some() {
+            t.name = free_name(draft.doc(), &t.name);
+        }
+        if t.kind == Kind::Segment
+            && let Some(d) = definition
+        {
+            let basic = |n: &str| sg::definition(doc, n).map(|o| sg::Definition::of(o).basic());
+            if basic(&t.definition) != basic(d) {
+                return Err("A template changes to a definition of its own basic kind only".into());
+            }
+            t.definition = d.into();
+        }
+        let (id, ch) = create(draft.doc(), root, &t)?;
+        draft.apply(ch);
+        made.push(id);
+    }
+    Ok((made, draft.into_changes()))
+}
+
+/// The subordinate templates all of templates `ids` list, in the first one's order.
+pub fn common_children(doc: &Document, ids: &[ObjectId]) -> Vec<String> {
+    let mut lists = ids.iter().filter_map(|id| doc.get(*id)).map(children_names);
+    let mut out = lists.next().unwrap_or_default();
+    for l in lists {
+        out.retain(|c| l.contains(c));
+    }
+    out
+}
+
+/// Block editing (PRE-030): the changes that make `children` what templates `ids` share.
+/// Subordinate templates only some of them list stay, before the shared ones.
+pub fn set_common_children(
+    doc: &Document,
+    ids: &[ObjectId],
+    children: &[String],
+) -> Result<Vec<Change>, String> {
+    let shared = common_children(doc, ids);
+    let mut out = Vec::new();
+    for id in ids {
+        let o = doc.get(*id).ok_or("No such template")?;
+        let mut t = read(doc, o);
+        t.children
+            .retain(|c| !shared.contains(c) && !children.contains(c));
+        t.children.extend(children.iter().cloned());
+        out.extend(update(doc, *id, &t)?);
+    }
+    Ok(out)
 }
 
 /// The parts object `o` may take under its pipe class (PRE-032), `None` when the class
@@ -754,22 +1111,19 @@ pub fn parts_outside_class(doc: &Document) -> Vec<(&Object, String)> {
     out
 }
 
-/// Export (PRE-031): templates `ids` as a JSON document.
-pub fn export(doc: &Document, ids: &[ObjectId]) -> String {
-    let list: Vec<Template> = ids
-        .iter()
+/// The templates `ids` as exchanged (PRE-031).
+pub fn exported(doc: &Document, ids: &[ObjectId]) -> Vec<Template> {
+    ids.iter()
         .filter_map(|id| doc.get(*id))
         .filter(|o| o.class == CLASS)
         .map(|o| read(doc, o))
-        .collect();
-    serde_json::to_string_pretty(&list).expect("templates serialize")
+        .collect()
 }
 
-/// Import (PRE-031): the templates of `text` not yet in the project, segment templates
-/// after the ones they list; existing names are kept, as with pre-planning macros.
-pub fn import(doc: &Document, root: ObjectId, text: &str) -> Result<Vec<Change>, String> {
-    let list: Vec<Template> =
-        serde_json::from_str(text).map_err(|e| format!("Not a template file: {e}"))?;
+/// Import (PRE-031): the changes adding the templates of `list` not yet in the project,
+/// segment templates after the ones they list; existing names are kept, as with
+/// pre-planning macros.
+pub fn import(doc: &Document, root: ObjectId, list: Vec<Template>) -> Result<Vec<Change>, String> {
     let mut scratch = doc.clone();
     let mut out = Vec::new();
     let mut todo: Vec<Template> = list
@@ -815,16 +1169,11 @@ mod tests {
 
     fn template(name: &str, values: &[(&str, &str)]) -> Template {
         Template {
-            name: name.into(),
-            description: String::new(),
-            kind: Kind::Segment,
-            definition: po_definition(),
             values: values
                 .iter()
                 .map(|(k, v)| (k.to_string(), Value::Text(v.to_string())))
                 .collect(),
-            parts: Vec::new(),
-            children: Vec::new(),
+            ..Template::new(Kind::Segment, name, &po_definition())
         }
     }
 
@@ -905,7 +1254,7 @@ mod tests {
         let mut new = read(&s.doc, s.doc.get(t).unwrap());
         new.values
             .insert(MANUFACTURER.into(), Value::Text("Other".into()));
-        new.parts = vec![("P.1".into(), String::new())];
+        new = new.with_parts(&[("P.1", "")]).unwrap();
         let ch = update(&s.doc, t, &new).unwrap();
         s.commit_system("edit", ch).unwrap();
         let ch = update_segments(&s.doc, t).unwrap();
@@ -975,9 +1324,9 @@ mod tests {
         );
         // Export and import into another project round-trips.
         let ids: Vec<ObjectId> = templates(&s.doc).into_iter().map(|o| o.id).collect();
-        let text = export(&s.doc, &ids);
+        let list = exported(&s.doc, &ids);
         let (mut other, root2) = project();
-        let ch = import(&other.doc, root2, &text).unwrap();
+        let ch = import(&other.doc, root2, list).unwrap();
         other.commit("import", ch).unwrap();
         assert_eq!(templates(&other.doc).len(), 3);
     }
@@ -986,19 +1335,14 @@ mod tests {
     fn a_pipe_class_with_two_parts_offers_just_those() {
         // PRE-032 acceptance (the restriction; device selection applies it).
         let (mut s, root) = project();
-        let class_ = Template {
-            name: "PN16".into(),
-            description: String::new(),
-            kind: Kind::PipeClass,
-            definition: String::new(),
-            values: [(
-                NOMINAL_PRESSURE_KEY.to_string(),
-                Value::Text("PN 16".into()),
-            )]
-            .into(),
-            parts: vec![("V.1".into(), String::new()), ("V.2".into(), String::new())],
-            children: Vec::new(),
-        };
+        let mut class_ = Template::new(Kind::PipeClass, "PN16", "")
+            .with_parts(&[("V.1", ""), ("V.2", "")])
+            .unwrap();
+        class_.values = [(
+            NOMINAL_PRESSURE_KEY.to_string(),
+            Value::Text("PN 16".into()),
+        )]
+        .into();
         let (_, ch) = create(&s.doc, root, &class_).unwrap();
         s.commit("class", ch).unwrap();
         let seg = segment(&mut s, root, "V1");
@@ -1020,15 +1364,136 @@ mod tests {
         assert_eq!(parts_outside_class(&s.doc)[0].1, "X.9");
         assert_eq!(unknown_references(&s.doc)[0].2, "Water");
         // Substances hold no parts.
-        let water = Template {
-            name: "Water".into(),
-            description: String::new(),
-            kind: Kind::Substance,
-            definition: String::new(),
-            values: BTreeMap::new(),
-            parts: vec![("V.1".into(), String::new())],
-            children: Vec::new(),
-        };
+        let water = Template::new(Kind::Substance, "Water", "")
+            .with_parts(&[("V.1", "")])
+            .unwrap();
         assert!(create(&s.doc, root, &water).is_err());
+    }
+
+    #[test]
+    fn templates_pass_on_plc_addresses_and_function_templates() {
+        // PRE-030: what a template holds fills a segment that has none of the kind; what a
+        // segment has of its own stays.
+        let (mut s, root) = project();
+        let model = segment(&mut s, root, "M1");
+        let (row, c) = planning::new_plc_row(&s.doc, model, None).unwrap();
+        s.commit("row", vec![c]).unwrap();
+        s.commit(
+            "address",
+            vec![Change::set(
+                row,
+                planning::SYMBOLIC_COMPONENT_KEY,
+                Value::Text("I1".into()),
+            )],
+        )
+        .unwrap();
+        let t = from_segment(&s.doc, s.doc.get(model).unwrap(), "Drive");
+        assert_eq!(t.values[sg::DESIGNATION_KEY], Value::Text("M1".into()));
+        let (id, ch) = create(&s.doc, root, &t).unwrap();
+        s.commit("t", ch).unwrap();
+        let parent = s.doc.get(model).unwrap().parent.unwrap();
+        // The preset designation is taken: the next number.
+        let (made, ch) = instantiate(&s.doc, parent, id, "X").unwrap();
+        s.commit_system("make", ch).unwrap();
+        let symbol = |s: &Session, seg| {
+            planning::plc_rows(&s.doc, seg)
+                .iter()
+                .map(|r| r.text(planning::SYMBOLIC_COMPONENT_KEY).to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(s.doc.get(made).unwrap().text(sg::DESIGNATION_KEY), "M2");
+        assert_eq!(symbol(&s, made), ["I1"]);
+        // A changed template reaches the segment it filled, not the one with its own.
+        let ch = assign(&s.doc, model, id).unwrap();
+        s.commit_system("assign", ch).unwrap();
+        let mut t = read(&s.doc, s.doc.get(id).unwrap());
+        for v in t.held.iter_mut().flat_map(|h| &mut h.values) {
+            if v.key == planning::SYMBOLIC_COMPONENT_KEY {
+                v.value = Value::Text("I9".into());
+            }
+        }
+        let ch = update(&s.doc, id, &t).unwrap();
+        s.commit("t", ch).unwrap();
+        let ch = update_segments(&s.doc, id).unwrap();
+        s.commit_system("update", ch).unwrap();
+        assert_eq!(symbol(&s, made), ["I9"]);
+        assert_eq!(symbol(&s, model), ["I1"]);
+    }
+
+    #[test]
+    fn nested_segments_follow_their_templates() {
+        // PRE-030: a removed subordinate template leaves its segment to the user, a new one
+        // makes a segment; segments added by hand do not count.
+        let (mut s, root) = project();
+        for n in ["Valve", "Sensor"] {
+            let (_, ch) = create(&s.doc, root, &template(n, &[])).unwrap();
+            s.commit("t", ch).unwrap();
+        }
+        let mut t = template("Loop", &[]);
+        t.children = vec!["Valve".into()];
+        let (id, ch) = create(&s.doc, root, &t).unwrap();
+        s.commit("t", ch).unwrap();
+        let parent = area(&mut s, root);
+        let (seg, ch) = instantiate(&s.doc, parent, id, "L1").unwrap();
+        s.commit_system("make", ch).unwrap();
+        let (_, c) = sg::new_segment(&s.doc, seg, &po_definition(), "own").unwrap();
+        s.commit("own", vec![c]).unwrap();
+        assert!(nesting_differences(&s.doc, None).is_empty());
+        t.children = vec!["Sensor".into()];
+        let ch = update(&s.doc, id, &t).unwrap();
+        s.commit("t", ch).unwrap();
+        let d = nesting_differences(&s.doc, Some("Loop"));
+        assert_eq!(d[0].missing, ["Sensor"]);
+        assert_eq!(d[0].superfluous.len(), 1);
+        let ch = update_segments(&s.doc, id).unwrap();
+        s.commit_system("update", ch).unwrap();
+        let d = nesting_differences(&s.doc, None);
+        assert!(d[0].missing.is_empty());
+        assert_eq!(d[0].superfluous.len(), 1, "asked about, not deleted");
+    }
+
+    #[test]
+    fn several_templates_are_edited_and_moved_together() {
+        // PRE-030: block editing, dragging to another definition.
+        let (mut s, root) = project();
+        for (n, children) in [
+            ("A", vec![]),
+            ("B", vec![]),
+            ("C", vec![]),
+            ("X", vec!["A", "B"]),
+            ("Y", vec!["B"]),
+        ] {
+            let mut t = template(n, &[]);
+            t.children = children.into_iter().map(String::from).collect();
+            let (_, ch) = create(&s.doc, root, &t).unwrap();
+            s.commit("t", ch).unwrap();
+        }
+        let id = |s: &Session, n: &str| find(&s.doc, n).unwrap().id;
+        let both = [id(&s, "X"), id(&s, "Y")];
+        assert_eq!(common_children(&s.doc, &both), ["B"]);
+        let ch = set_common_children(&s.doc, &both, &["C".into()]).unwrap();
+        s.commit("block", ch).unwrap();
+        assert_eq!(children_names(find(&s.doc, "X").unwrap()), ["A", "C"]);
+        assert_eq!(children_names(find(&s.doc, "Y").unwrap()), ["C"]);
+        let mut own = sg::Definition::builtin(sg::Basic::PlanningObject);
+        own.name = "my.pump".into();
+        let (_, c) = sg::new_definition(root, &own);
+        s.commit("def", vec![c]).unwrap();
+        assert!(
+            change_definition(&s.doc, &[id(&s, "A")], "my.pump").is_err(),
+            "used"
+        );
+        let ch = change_definition(&s.doc, &both, "my.pump").unwrap();
+        s.commit("move", ch).unwrap();
+        assert_eq!(
+            read(&s.doc, find(&s.doc, "X").unwrap()).definition,
+            "my.pump"
+        );
+        let structure = sg::Basic::StructureSegment.builtin_name();
+        assert!(change_definition(&s.doc, &both, &structure).is_err());
+        let list = exported(&s.doc, &both);
+        let (made, ch) = copy(&s.doc, root, &list, Some(&po_definition())).unwrap();
+        s.commit("copy", ch).unwrap();
+        assert_eq!(s.doc.get(made[0]).unwrap().text(NAME_KEY), "X1");
     }
 }

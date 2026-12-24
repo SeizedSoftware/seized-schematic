@@ -58,7 +58,7 @@ Earlier versions of the program open an upgraded database read-only. Upgrade a s
 * **Favorite** marks a part for the [insert center](devices.md#insert-center); tags are entered beside it.
 
 <a id="assign"></a>
-<!-- help: #part_selection; Add part; #parts_tab_device_selection; #part_comparison; Select trade -->
+<!-- help: #part_selection; #bom_chooser; Add part; #parts_tab_device_selection; #part_comparison; Select trade -->
 ### Assign a part to a device
 
 1. Double-click the device and open the tab **Parts**.
@@ -68,7 +68,7 @@ Earlier versions of the program open an upgraded database read-only. Upgrade a s
 **Device selection…** offers only parts that suit the functions of the device. In the part selection you can filter, search and compare up to ten parts side by side.
 
 <a id="bill-of-materials"></a>
-<!-- help: panel:Bill of materials; #bom_chooser -->
+<!-- help: panel:Bill of materials -->
 ### Work with the bill of materials
 
 {cmd:data.parts} lists the parts of the whole project, by device or by part.

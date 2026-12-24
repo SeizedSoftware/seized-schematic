@@ -8,7 +8,7 @@ use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
 use crate::segments as sg;
 use crate::sync::{Action, Status};
-use crate::value::Value;
+use crate::value::{DisplayFormat, Value};
 
 /// The field assignment schemes (PRE-037), user settings.
 pub const SCHEMES_SETTING: &str = "user.pre_planning.import.schemes";
@@ -16,6 +16,13 @@ pub const SCHEMES_SETTING: &str = "user.pre_planning.import.schemes";
 pub const AUTO_KEY: &str = "automatically_generated";
 /// The automatic generation code of imported segments (PRE-037: "import").
 pub const AUTO_IMPORT: i64 = 2;
+
+/// The property that identifies an existing segment by its object ID (PRE-037): it stands at
+/// level 0, the levels below it are found by designation.
+pub const OBJECT_ID: &str = "object_id";
+
+/// The scheme the last import used, a user setting.
+pub const CURRENT_SETTING: &str = "user.pre_planning.import.current";
 
 /// A row of the field assignment (PRE-037).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -42,6 +49,30 @@ pub struct Scheme {
     pub fields: Vec<Field>,
 }
 
+impl Scheme {
+    /// Why the scheme cannot be used: an object kind without an identifying property, or an
+    /// object ID below level 0.
+    pub fn problem(&self) -> Option<String> {
+        let used: Vec<&Field> = self
+            .fields
+            .iter()
+            .filter(|f| !f.property.is_empty())
+            .collect();
+        if used.is_empty() {
+            return Some("Assign at least one external field to a property".into());
+        }
+        for f in &used {
+            if f.property == OBJECT_ID && f.level != 0 {
+                return Some("An object ID identifies the segment of level 0".into());
+            }
+            if !used.iter().any(|x| x.level == f.level && x.identifying) {
+                return Some("Mark an identifying property at every level".into());
+            }
+        }
+        None
+    }
+}
+
 /// The import's options (PRE-037), which decide the default actions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
@@ -51,6 +82,9 @@ pub struct Options {
     pub update_only: bool,
     /// Segments gone from the source are deleted.
     pub delete_missing: bool,
+    /// Segments with a segment template take its data afterwards, and the segments of its
+    /// subordinate templates.
+    pub update_from_templates: bool,
 }
 
 /// A delimited text's table: lines split at `separator` (PRE-037: blank, tab or any single
@@ -104,23 +138,33 @@ pub struct Part {
     pub identifying: Vec<String>,
 }
 
-/// The records of `table` (PRE-037): per data row, its segments by level, lowest first;
-/// rows a filter refuses are left out.
-pub fn records(
-    table: &[Vec<String>],
-    header: bool,
-    scheme: &Scheme,
-) -> Result<Vec<Vec<Part>>, String> {
-    let names: Vec<String> = if header {
-        table.first().cloned().unwrap_or_default()
+/// A record of the source: the line it stands in, counted from 1, and its segments by
+/// level, lowest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub line: usize,
+    pub parts: Vec<Part>,
+}
+
+/// The names of `table`'s external fields: its header, or the columns' numbers from 1.
+pub fn field_names(table: &[Vec<String>], header: bool) -> Vec<String> {
+    if header {
+        let first = table.first().into_iter().flatten();
+        first.map(|n| n.trim().to_string()).collect()
     } else {
         (1..=table.iter().map(Vec::len).max().unwrap_or(0))
             .map(|k| k.to_string())
             .collect()
-    };
-    let column = |external: &str| names.iter().position(|n| n.trim() == external.trim());
+    }
+}
+
+/// The records of `table` (PRE-037): per data row, its segments by level, lowest first;
+/// rows a filter refuses are left out.
+pub fn records(table: &[Vec<String>], header: bool, scheme: &Scheme) -> Vec<Record> {
+    let names = field_names(table, header);
+    let column = |external: &str| names.iter().position(|n| n == external.trim());
     let mut out = Vec::new();
-    for row in table.iter().skip(usize::from(header)) {
+    for (k, row) in table.iter().enumerate().skip(usize::from(header)) {
         let value = |f: &Field| {
             column(&f.external)
                 .and_then(|k| row.get(k))
@@ -161,10 +205,10 @@ pub fn records(
             }
         }
         if !parts.is_empty() {
-            out.push(parts);
+            out.push(Record { line: k + 1, parts });
         }
     }
-    Ok(out)
+    out
 }
 
 /// A segment's place in a record: the definitions and identifying values down to it.
@@ -173,14 +217,19 @@ pub type Path = Vec<(String, Vec<String>)>;
 /// A row of the synchronisation (PRE-037): one segment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
+    /// The source's line; none for a segment the source lacks.
+    pub line: Option<usize>,
     /// The record's segments down to this one, by definition and identifying values.
     pub path: Path,
     pub part: Option<Part>,
     pub project: Option<ObjectId>,
     pub status: Status,
     pub action: Action,
-    /// The properties that differ: key, source value, project value.
-    pub changed: Vec<(String, String, String)>,
+    /// The properties that differ: key and the project's value.
+    pub changed: Vec<(String, String)>,
+    /// The segment definition's identifying name.
+    pub definition: String,
+    /// The full designation, as it is or will be.
     pub name: String,
 }
 
@@ -199,8 +248,15 @@ fn key_of(p: &Part) -> (String, Vec<String>) {
     (p.definition.clone(), values)
 }
 
+/// The object ID `p` is identified by, when it is.
+fn object_id(p: &Part) -> Option<&str> {
+    let named = p.identifying.iter().any(|k| k == OBJECT_ID);
+    let value = p.props.iter().find(|(k, _)| k == OBJECT_ID);
+    named.then(|| value.map_or("", |(_, v)| v.as_str()))
+}
+
 fn matches(o: &Object, p: &Part) -> bool {
-    o.text(sg::DEFINITION_KEY) == p.definition
+    (p.definition.is_empty() || o.text(sg::DEFINITION_KEY) == p.definition)
         && p.identifying.iter().all(|k| {
             let v = p
                 .props
@@ -212,42 +268,76 @@ fn matches(o: &Object, p: &Part) -> bool {
         })
 }
 
+/// The project's value of `part`'s property `key` at `o` when the source's differs.
+fn difference(o: &Object, key: &str, text: &str, fmt: &DisplayFormat) -> Option<String> {
+    if key == OBJECT_ID {
+        return None;
+    }
+    let mine = o.get(key);
+    let mine_text = mine.map(|v| v.display(fmt)).unwrap_or_default();
+    let def = crate::props::PropertyRegistry::shared().get(&o.class, key);
+    // What the property cannot take differs: applying it reports why.
+    let same = match def.map(|d| crate::props::parse_value(d, text, mine, &fmt.lang)) {
+        Some(Ok(Some(v))) => Some(&v) == mine,
+        Some(Ok(None)) => mine_text.is_empty(),
+        _ => false,
+    };
+    (!same).then_some(mine_text)
+}
+
 /// The synchronisation of `records` with the segments below `target` (PRE-037).
-pub fn compare(doc: &Document, target: ObjectId, records: &[Vec<Part>], o: &Options) -> Vec<Row> {
-    let fmt_text = |obj: &Object, k: &str| obj.text(k).to_string();
+pub fn compare(
+    doc: &Document,
+    target: ObjectId,
+    records: &[Record],
+    o: &Options,
+    fmt: &DisplayFormat,
+) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut seen: std::collections::BTreeSet<ObjectId> = Default::default();
+    // New segments join it, so that they have full designations too.
+    let mut scratch = doc.clone();
+    let mut placed: Vec<(Path, Option<ObjectId>, Option<ObjectId>)> = Vec::new();
     for record in records {
         let mut parent = Some(target);
+        // Where new segments hang in `scratch`.
+        let mut above = Some(target);
         let mut path: Path = Vec::new();
-        for part in record {
+        for part in &record.parts {
             path.push(key_of(part));
-            if rows.iter().any(|r| r.path == path) {
-                parent = rows.iter().find(|r| r.path == path).and_then(|r| r.project);
+            if let Some((_, r, new)) = placed.iter().find(|(p, ..)| *p == path) {
+                (parent, above) = (*r, *new);
                 continue;
             }
-            let found: Vec<&Object> = parent
-                .map(|p| {
-                    sg::children(doc, p)
-                        .into_iter()
-                        .filter(|c| matches(c, part))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let name = path
-                .iter()
-                .map(|(_, v)| v.join(" "))
-                .collect::<Vec<_>>()
-                .join(" / ");
+            let by_id = object_id(part);
+            let found: Vec<&Object> = if let Some(id) = by_id {
+                ObjectId::parse(id)
+                    .and_then(|id| doc.get(id))
+                    .filter(|o| o.class == sg::CLASS)
+                    .into_iter()
+                    .collect()
+            } else {
+                parent
+                    .map(|p| {
+                        sg::children(doc, p)
+                            .into_iter()
+                            .filter(|c| matches(c, part))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             let (status, project, changed) = match found.as_slice() {
+                // An unknown object ID or definition says nothing to create (PRE-037).
+                [] if by_id.is_some() || sg::definition(doc, &part.definition).is_none() => {
+                    (Status::Invalid, None, Vec::new())
+                }
                 [] => (Status::New, None, Vec::new()),
                 [one] => {
                     seen.insert(one.id);
-                    let changed: Vec<(String, String, String)> = part
+                    let changed: Vec<(String, String)> = part
                         .props
                         .iter()
-                        .filter(|(k, v)| fmt_text(one, k) != *v)
-                        .map(|(k, v)| (k.clone(), v.clone(), fmt_text(one, k)))
+                        .filter_map(|(k, v)| Some((k.clone(), difference(one, k, v, fmt)?)))
                         .collect();
                     let st = if changed.is_empty() {
                         Status::Identical
@@ -264,8 +354,29 @@ pub fn compare(doc: &Document, target: ObjectId, records: &[Vec<Part>], o: &Opti
                 Status::Changed if o.overwrite => Action::Change,
                 _ => Action::None,
             };
+            above = match (status, above) {
+                (Status::New, Some(p)) => {
+                    let found = part.props.iter().find(|(k, _)| k == sg::DESIGNATION_KEY);
+                    let designation = found.map_or("", |(_, v)| v.as_str());
+                    let made = sg::new_segment(&scratch, p, &part.definition, designation);
+                    made.ok().map(|(id, ch)| {
+                        crate::compress::apply_to(&mut scratch, &ch);
+                        id
+                    })
+                }
+                _ => project,
+            };
+            let shown = above.and_then(|id| scratch.get(id));
+            let name = shown.map_or_else(
+                || key_of(part).1.join(" "),
+                |o| sg::full_designation(&scratch, o),
+            );
+            let definition = shown.map_or(part.definition.as_str(), |o| o.text(sg::DEFINITION_KEY));
             parent = project;
+            placed.push((path.clone(), parent, above));
             rows.push(Row {
+                line: Some(record.line),
+                definition: definition.to_string(),
                 path: path.clone(),
                 part: Some(part.clone()),
                 project,
@@ -280,15 +391,20 @@ pub fn compare(doc: &Document, target: ObjectId, records: &[Vec<Part>], o: &Opti
     // use that no row matched.
     let definitions: std::collections::BTreeSet<&str> = records
         .iter()
-        .flatten()
+        .flat_map(|r| &r.parts)
         .map(|p| p.definition.as_str())
         .collect();
-    let mut todo = vec![target];
+    // Object IDs name segments anywhere: what is not named is not missing.
+    let mut parts = records.iter().flat_map(|r| &r.parts);
+    let by_id = parts.any(|p| object_id(p).is_some());
+    let mut todo = if by_id { Vec::new() } else { vec![target] };
     while let Some(id) = todo.pop() {
         for c in sg::children(doc, id) {
             todo.push(c.id);
             if definitions.contains(c.text(sg::DEFINITION_KEY)) && !seen.contains(&c.id) {
                 rows.push(Row {
+                    line: None,
+                    definition: c.text(sg::DEFINITION_KEY).to_string(),
                     path: Vec::new(),
                     part: None,
                     project: Some(c.id),
@@ -307,6 +423,27 @@ pub fn compare(doc: &Document, target: ObjectId, records: &[Vec<Part>], o: &Opti
     rows
 }
 
+/// What gives segment `o` of `doc` property `key` as `text`: a segment template is assigned
+/// with its own data (PRE-037), everything else read as its type.
+fn give(
+    doc: &Document,
+    o: &Object,
+    key: &str,
+    text: &str,
+    lang: &crate::value::Lang,
+) -> Result<Vec<Change>, String> {
+    use crate::segment_template as st;
+    if key == OBJECT_ID {
+        return Ok(Vec::new());
+    }
+    if key == st::SEGMENT_KEY && !text.is_empty() {
+        let t = st::find_kind(doc, st::Kind::Segment, text)
+            .ok_or_else(|| format!("Segment template {text} does not exist"))?;
+        return st::assign(doc, o.id, t.id);
+    }
+    Ok(set(o, key, text, lang)?.into_iter().collect())
+}
+
 fn set(
     o: &Object,
     key: &str,
@@ -317,6 +454,9 @@ fn set(
     let Some(def) = reg.get(&o.class, key) else {
         return Err(format!("Segments have no property {key}"));
     };
+    if def.read_only {
+        return Err(format!("The program sets {}", def.name));
+    }
     let value = crate::props::parse_value(def, text, o.get(key), lang)?;
     Ok(Some(Change::SetProp {
         id: o.id,
@@ -326,15 +466,18 @@ fn set(
     }))
 }
 
-/// The changes of `rows`' actions below `target` (PRE-037), parents first; with
-/// `skip_errors` a row that fails is left out, else the first failure aborts.
+/// The changes of `rows`' actions below `target` (PRE-037), parents first, and what failed;
+/// with `skip_errors` a row that fails is left out, else the first failure aborts.
+/// `from_templates`: see [`Options::update_from_templates`].
 pub fn apply(
     doc: &Document,
     target: ObjectId,
     rows: &[Row],
     skip_errors: bool,
+    from_templates: bool,
     lang: &crate::value::Lang,
-) -> Result<Vec<Change>, String> {
+) -> Result<(Vec<Change>, Vec<String>), String> {
+    let mut failed = Vec::new();
     let mut scratch = doc.clone();
     let mut out: Vec<Change> = Vec::new();
     let mut made: Vec<(Path, ObjectId)> = Vec::new();
@@ -375,8 +518,19 @@ pub fn apply(
                 };
                 o.props.insert_raw(AUTO_KEY, 0, Value::Int(AUTO_IMPORT));
                 let mut ch = vec![Change::Insert(o.clone())];
-                for (k, v) in part.props.iter().filter(|(k, _)| k != sg::DESIGNATION_KEY) {
-                    ch.extend(set(&o, k, v, lang)?);
+                // The template first: the row's own values win over its presets.
+                let mut draft = crate::draft::Draft::new(&scratch);
+                draft.apply(ch.clone());
+                let mut props: Vec<_> = part
+                    .props
+                    .iter()
+                    .filter(|(k, _)| k != sg::DESIGNATION_KEY)
+                    .collect();
+                props.sort_by_key(|(k, _)| k != crate::segment_template::SEGMENT_KEY);
+                for (k, v) in props {
+                    let more = give(draft.doc(), &o, k, v, lang)?;
+                    draft.apply(more.clone());
+                    ch.extend(more);
                 }
                 made.push((r.path.clone(), id));
                 Ok(ch)
@@ -387,24 +541,42 @@ pub fn apply(
                     .and_then(|id| scratch.get(id))
                     .ok_or("the segment is gone")?;
                 let mut ch = Vec::new();
-                for (k, v, _) in &r.changed {
-                    ch.extend(set(o, k, v, lang)?);
+                let given = r.part.iter().flat_map(|p| &p.props);
+                for (k, v) in given.filter(|(k, _)| r.changed.iter().any(|(c, _)| c == k)) {
+                    ch.extend(give(&scratch, o, k, v, lang)?);
                 }
                 Ok(ch)
             }
             Action::Delete => Ok(r
                 .project
-                .map(|id| sg::delete(&scratch, &[id]))
+                .map(|id| crate::segment_tree::delete(&scratch, &[id]))
                 .unwrap_or_default()),
             Action::None => Ok(Vec::new()),
         })();
         match result {
             Ok(ch) => push(&mut scratch, &mut out, ch),
-            Err(_) if skip_errors => {}
+            Err(e) if skip_errors => failed.push(format!("{}: {e}", r.name)),
             Err(e) => return Err(format!("{}: {e}", r.name)),
         }
     }
-    Ok(out)
+    if from_templates {
+        use crate::segment_template as st;
+        let touched = rows
+            .iter()
+            .filter(|r| r.action != Action::None)
+            .filter_map(|r| {
+                let new = made.iter().find(|(p, _)| *p == r.path).map(|(_, id)| *id);
+                new.or(r.project)
+            });
+        let templates: std::collections::BTreeSet<ObjectId> = touched
+            .filter_map(|id| st::segment_template(&scratch, scratch.get(id)?).map(|t| t.id))
+            .collect();
+        for t in templates {
+            let ch = st::update_segments(&scratch, t)?;
+            push(&mut scratch, &mut out, ch);
+        }
+    }
+    Ok((out, failed))
 }
 
 #[cfg(test)]
@@ -461,17 +633,18 @@ mod tests {
         // PRE-037 acceptance.
         let (mut s, root) = project();
         let lang = crate::value::Lang::new("en");
+        let fmt = DisplayFormat::new(lang.clone(), lang.clone());
         let first = read_text("Area;Motor;Text\nA1;M1;Pump\n", ';');
-        let rec = records(&first, true, &scheme()).unwrap();
-        let rows = compare(&s.doc, root, &rec, &Options::default());
-        let ch = apply(&s.doc, root, &rows, false, &lang).unwrap();
+        let rec = records(&first, true, &scheme());
+        let rows = compare(&s.doc, root, &rec, &Options::default(), &fmt);
+        let (ch, _) = apply(&s.doc, root, &rows, false, false, &lang).unwrap();
         s.commit("first import", ch).unwrap();
         // A1 and M1 exist; the new file changes M1's text and adds M2, M3 and area A2's M4.
         let second = read_text(
             "Area;Motor;Text\nA1;M1;Fan\nA1;M2;Pump\nA1;M3;Pump\nA2;M4;Pump\n",
             ';',
         );
-        let rec = records(&second, true, &scheme()).unwrap();
+        let rec = records(&second, true, &scheme());
         let rows = compare(
             &s.doc,
             root,
@@ -480,12 +653,13 @@ mod tests {
                 overwrite: true,
                 ..Default::default()
             },
+            &fmt,
         );
         let count = |st: Status| rows.iter().filter(|r| r.status == st).count();
         assert_eq!(count(Status::Changed), 1);
         assert_eq!(count(Status::New), 4, "M2, M3, A2 and M4");
         assert_eq!(count(Status::Identical), 1, "A1");
-        let ch = apply(&s.doc, root, &rows, false, &lang).unwrap();
+        let (ch, _) = apply(&s.doc, root, &rows, false, false, &lang).unwrap();
         s.commit("second import", ch).unwrap();
         let objects: Vec<&Object> = s
             .doc
@@ -500,7 +674,7 @@ mod tests {
         assert!(m1.get(AUTO_KEY).is_some());
         // Update only: nothing new appears.
         let third = read_text("Area;Motor;Text\nA1;M9;Pump\n", ';');
-        let rec = records(&third, true, &scheme()).unwrap();
+        let rec = records(&third, true, &scheme());
         let rows = compare(
             &s.doc,
             root,
@@ -509,8 +683,14 @@ mod tests {
                 update_only: true,
                 ..Default::default()
             },
+            &fmt,
         );
-        assert!(apply(&s.doc, root, &rows, false, &lang).unwrap().is_empty());
+        assert!(
+            apply(&s.doc, root, &rows, false, false, &lang)
+                .unwrap()
+                .0
+                .is_empty()
+        );
         // Delete missing: what the source lacks is deleted.
         let rows = compare(
             &s.doc,
@@ -521,11 +701,73 @@ mod tests {
                 update_only: true,
                 ..Default::default()
             },
+            &fmt,
         );
         assert!(
             rows.iter()
                 .any(|r| r.status == Status::Deleted && r.action == Action::Delete)
         );
+    }
+
+    #[test]
+    fn object_ids_identify_and_templates_fill_what_is_imported() {
+        // PRE-037: level 0 by object ID, subordinates by designation; an assigned segment
+        // template gives its own data, nested segments only with the option.
+        use crate::segment_template as st;
+        let (mut s, root) = project();
+        let lang = crate::value::Lang::new("en");
+        let fmt = DisplayFormat::new(lang.clone(), lang.clone());
+        let structure = sg::Basic::StructureSegment.builtin_name();
+        let object = sg::Basic::PlanningObject.builtin_name();
+        let facility = "technical_facility";
+        let (area, ch) = sg::new_segment(&s.doc, root, &structure, "A1").unwrap();
+        s.commit("area", vec![ch]).unwrap();
+        let mut pump = st::Template::new(st::Kind::Segment, "Pump", &object);
+        pump.values
+            .insert(facility.into(), Value::Text("ACME".into()));
+        pump.children = vec!["Motor".into()];
+        for t in [st::Template::new(st::Kind::Segment, "Motor", &object), pump] {
+            let (_, ch) = st::create(&s.doc, root, &t).unwrap();
+            s.commit_system("template", ch).unwrap();
+        }
+        let field = |external: &str, level, property: &str, identifying| Field {
+            external: external.into(),
+            level,
+            definition: if level == 0 {
+                String::new()
+            } else {
+                object.clone()
+            },
+            property: property.into(),
+            identifying,
+            filter: String::new(),
+        };
+        let scheme = Scheme {
+            fields: vec![
+                field("ID", 0, OBJECT_ID, true),
+                field("Name", 1, sg::DESIGNATION_KEY, true),
+                field("Template", 1, st::SEGMENT_KEY, false),
+            ],
+        };
+        assert_eq!(scheme.problem(), None);
+        let text = format!("ID;Name;Template\n{};P1;Pump\nunknown;P2;Pump\n", area);
+        let rec = records(&read_text(&text, ';'), true, &scheme);
+        let rows = compare(&s.doc, root, &rec, &Options::default(), &fmt);
+        let status: Vec<_> = rows.iter().map(|r| r.status).collect();
+        assert_eq!(
+            status[..3],
+            [Status::Identical, Status::New, Status::Invalid]
+        );
+        assert!(rows.iter().all(|r| r.status != Status::Deleted));
+        for (nested, count) in [(false, 0), (true, 1)] {
+            let (ch, _) = apply(&s.doc, root, &rows, true, nested, &lang).unwrap();
+            let mut draft = crate::draft::Draft::new(&s.doc);
+            draft.apply(ch);
+            let p1 = sg::children(draft.doc(), area)[0].clone();
+            assert_eq!(p1.text(sg::DESIGNATION_KEY), "P1");
+            assert_eq!(p1.text(facility), "ACME");
+            assert_eq!(sg::children(draft.doc(), p1.id).len(), count);
+        }
     }
 
     #[test]

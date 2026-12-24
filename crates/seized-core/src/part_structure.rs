@@ -437,7 +437,8 @@ pub fn is_accessory(part: &Object) -> bool {
     matches!(part.get(IS_ACCESSORY_KEY), Some(Value::Bool(true)))
 }
 
-fn record_type(o: &Object) -> RecordType {
+/// Whether part `o` is a component, a module or an assembly.
+pub fn record_type(o: &Object) -> RecordType {
     let c = o
         .get(parts::RECORD_TYPE_KEY)
         .and_then(Value::as_int)

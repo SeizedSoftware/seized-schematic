@@ -40,14 +40,52 @@ pub struct InteractionDecl {
     pub action: String,
 }
 
-/// A command of the Extensions tab.
+/// A control of the Extensions tab (UI-054, NEWS-028): a button; with `items` a split
+/// button, whose arrow lists them; with `items` and no action a drop-down button.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RibbonDecl {
     /// The command group; the plugin's name when empty.
     #[serde(default)]
     pub group: String,
     pub label: String,
+    #[serde(default)]
     pub action: String,
+    /// Over the height of the group, not for a drop-down button.
+    #[serde(default)]
+    pub large: bool,
+    #[serde(default)]
+    pub items: Vec<RibbonItemDecl>,
+}
+
+/// A command in the list of a split or drop-down button.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RibbonItemDecl {
+    pub label: String,
+    pub action: String,
+}
+
+impl RibbonDecl {
+    fn control(&self) -> Item {
+        let entry = |label: &str, action: &str, large| {
+            let mut e = Entry::new(action);
+            e.label = Some(label.to_string());
+            e.look.large = large;
+            e
+        };
+        let main = entry(&self.label, &self.action, self.large);
+        let items = self.items.iter().map(|i| entry(&i.label, &i.action, false));
+        match (self.items.is_empty(), self.action.is_empty()) {
+            (true, _) => Item::Button(main),
+            (false, false) => Item::Split {
+                main,
+                more: items.collect(),
+            },
+            (false, true) => Item::Dropdown {
+                label: self.label.clone(),
+                items: items.collect(),
+            },
+        }
+    }
 }
 
 /// The XML files plugins process.
@@ -118,6 +156,17 @@ impl Manifest {
             }
             if declares(&i.id) {
                 return Err(format!("the interaction {} is also an action", i.id));
+            }
+        }
+        for r in &self.ribbon {
+            if r.action.is_empty() && r.items.is_empty() {
+                return Err(format!("the ribbon button {} has nothing to run", r.label));
+            }
+            if r.large && r.action.is_empty() {
+                return Err(format!("the drop-down button {} cannot be large", r.label));
+            }
+            if let Some(i) = r.items.iter().find(|i| i.action.is_empty()) {
+                return Err(format!("the ribbon command {} names no action", i.label));
             }
         }
         Ok(())
@@ -274,15 +323,13 @@ impl AppState {
     /// so the ribbon's customization does not list it.
     pub(crate) fn extension_tab(&self) -> Option<Tab> {
         let mut groups: Vec<Group> = Vec::new();
-        for (title, label, action) in self.extension_commands() {
-            let mut e = Entry::new(&action);
-            e.label = Some(label);
+        for (title, control) in self.extension_controls() {
             match groups.iter_mut().find(|g| g.title == title) {
-                Some(g) => g.items.push(Item::Button(e)),
+                Some(g) => g.items.push(control),
                 None => groups.push(Group {
                     id: format!("extensions.{title}"),
                     title,
-                    items: vec![Item::Button(e)],
+                    items: vec![control],
                 }),
             }
         }
@@ -295,29 +342,38 @@ impl AppState {
         })
     }
 
-    /// The commands of the Extensions tab as group, label and action. A menu item that runs
-    /// what a ribbon command of the same plugin does is left to that command.
-    fn extension_commands(&self) -> Vec<(String, String, String)> {
+    /// The controls of the Extensions tab with their groups. A menu item that runs what a
+    /// ribbon command of the same plugin does is left to that command.
+    fn extension_controls(&self) -> Vec<(String, Item)> {
+        let button = |label: String, action: &str| {
+            let mut e = Entry::new(action);
+            e.label = Some(label);
+            Item::Button(e)
+        };
         let mut out = Vec::new();
         for p in &self.plugins {
             let Ok(p) = p.try_borrow() else { continue };
             let m = &p.manifest;
-            out.extend(m.ribbon.iter().map(|r| {
-                let group = if r.group.is_empty() {
-                    &m.name
-                } else {
-                    &r.group
-                };
-                (group.clone(), r.label.clone(), r.action.clone())
-            }));
-            out.extend(
-                m.menu
-                    .iter()
-                    .filter(|i| !m.ribbon.iter().any(|r| r.action == i.action))
-                    .map(|i| (m.name.clone(), i.label.clone(), i.action.clone())),
-            );
+            let group = |r: &RibbonDecl| match r.group.as_str() {
+                "" => m.name.clone(),
+                g => g.to_string(),
+            };
+            let controls: Vec<Item> = m.ribbon.iter().map(RibbonDecl::control).collect();
+            let run = |action: &str| {
+                let mut entries = controls.iter().flat_map(Item::entries);
+                entries.any(|e| e.command.id == action)
+            };
+            let menu: Vec<(String, Item)> = m
+                .menu
+                .iter()
+                .filter(|i| !run(&i.action))
+                .map(|i| (m.name.clone(), button(i.label.clone(), &i.action)))
+                .collect();
+            out.extend(m.ribbon.iter().map(group).zip(controls));
+            out.extend(menu);
         }
-        out.extend(self.script_menu());
+        let scripts = self.script_menu();
+        out.extend(scripts.map(|(script, label, action)| (script, button(label, &action))));
         out
     }
 
@@ -636,6 +692,23 @@ fn closing() { set_string("user.identity.code", "closing"); }
     }
 
     #[test]
+    fn a_plugin_has_large_split_and_drop_down_buttons() {
+        // NEWS-028: the primary click runs the action, the arrow opens the list.
+        let json = r#"{"name":"A","ribbon":[
+            {"label":"Big","action":"page.new","large":true},
+            {"label":"Split","action":"page.new","items":[{"label":"More","action":"project.close"}]},
+            {"label":"List","items":[{"label":"One","action":"project.close"}]}]}"#;
+        let m: Manifest = serde_json::from_str(json).unwrap();
+        m.check_contributions().unwrap();
+        let controls: Vec<Item> = m.ribbon.iter().map(RibbonDecl::control).collect();
+        assert!(controls[0].is_large());
+        assert!(matches!(&controls[1], Item::Split { main, more }
+            if main.command.id == "page.new" && more[0].command.id == "project.close"));
+        assert!(matches!(&controls[2], Item::Dropdown { label, items }
+            if label == "List" && items.len() == 1));
+    }
+
+    #[test]
     fn a_manifest_contributing_what_cannot_work_is_refused() {
         let check = |json: &str| {
             serde_json::from_str::<Manifest>(json)
@@ -648,6 +721,8 @@ fn closing() { set_string("user.identity.code", "closing"); }
             r#"{"name":"A","actions":[{"id":"A"}],"interactions":[{"id":"I","points":[],"action":"A"}]}"#,
             r#"{"name":"A","actions":[{"id":"A"}],"interactions":[{"id":"A","points":["p"],"action":"A"}]}"#,
             r#"{"name":"A","xml_processors":[{"file":"parts.import","action":"No"}]}"#,
+            r#"{"name":"A","ribbon":[{"label":"Nothing"}]}"#,
+            r#"{"name":"A","ribbon":[{"label":"L","large":true,"items":[{"label":"a","action":"page.new"}]}]}"#,
         ] {
             assert!(check(wrong).is_err(), "{wrong}");
         }

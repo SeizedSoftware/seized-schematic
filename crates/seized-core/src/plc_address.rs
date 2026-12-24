@@ -955,12 +955,14 @@ pub fn duplicates(
 pub fn apply(doc: &Document, proposals: &[(ObjectId, String)]) -> Vec<crate::command::Change> {
     proposals
         .iter()
-        .filter(|(id, a)| doc.get(*id).is_some_and(|o| o.text(plc::ADDRESS_KEY) != a))
-        .map(|(id, a)| crate::command::Change::SetProp {
-            id: *id,
-            key: plc::ADDRESS_KEY.into(),
-            slot: 0,
-            value: (!a.is_empty()).then(|| Value::Text(a.clone())),
+        .filter_map(|(id, a)| {
+            let key = crate::plc_list::address_key(doc.get(*id)?);
+            (doc.get(*id)?.text(key) != a).then(|| crate::command::Change::SetProp {
+                id: *id,
+                key: key.into(),
+                slot: 0,
+                value: (!a.is_empty()).then(|| Value::Text(a.clone())),
+            })
         })
         .collect()
 }
