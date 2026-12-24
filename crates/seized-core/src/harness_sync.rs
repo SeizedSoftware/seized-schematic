@@ -135,10 +135,15 @@ pub fn waiting(doc: &Document) -> BTreeSet<ObjectId> {
         .collect()
 }
 
-/// What a pass has to do at time `now`. Parts of the library in `busy` are open at another
-/// user's and wait, as do drafts and parts changed in this very second: another edit in it
-/// would leave the same stamp.
-pub fn plan(library: &Document, master: &Document, busy: &BTreeSet<ObjectId>, now: i64) -> Plan {
+/// What a pass has to do that read both databases during the seconds `read`. Parts of the
+/// library in `busy` are open at another user's and wait, as do drafts and parts changed in
+/// one of these seconds: another edit in it, after the reading, would leave the same stamp.
+pub fn plan(
+    library: &Document,
+    master: &Document,
+    busy: &BTreeSet<ObjectId>,
+    read: std::ops::RangeInclusive<i64>,
+) -> Plan {
     let mut out = Vec::new();
     let mut later = false;
     let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
@@ -247,7 +252,7 @@ pub fn plan(library: &Document, master: &Document, busy: &BTreeSet<ObjectId>, no
                 Side::Library => library,
                 Side::Master => master,
             };
-            let settled = doc.get(source).is_some_and(|o| stamp(o) != now);
+            let settled = doc.get(source).is_some_and(|o| !read.contains(&stamp(o)));
             later |= !settled;
             settled
         }
@@ -631,7 +636,7 @@ mod tests {
     /// One pass at time `t`; the actions it made.
     fn pass(l: &mut Session, m: &mut Session, t: i64) -> Vec<Action> {
         at(t);
-        let tasks = plan(&l.doc, &m.doc, &BTreeSet::new(), t).tasks;
+        let tasks = plan(&l.doc, &m.doc, &BTreeSet::new(), t..=t).tasks;
         for task in &tasks {
             let c = changes(task, &l.doc, &m.doc).unwrap();
             if !c.master.is_empty() {
@@ -699,6 +704,18 @@ mod tests {
     }
 
     #[test]
+    fn a_part_saved_while_the_databases_are_read_waits() {
+        // Reading takes from second 99 to second 101; the part may be saved again in 100.
+        at(100);
+        let (mut l, m) = (database("L"), database("M"));
+        part(&mut l, "A", "Plugs");
+        let none = BTreeSet::new();
+        let during = plan(&l.doc, &m.doc, &none, 99..=101);
+        assert!(during.tasks.is_empty() && during.later);
+        assert_eq!(plan(&l.doc, &m.doc, &none, 101..=101).tasks.len(), 1);
+    }
+
+    #[test]
     fn open_parts_and_drafts_wait_and_waiting_parts_are_known() {
         at(100);
         let (mut l, mut m) = (database("L"), database("M"));
@@ -711,7 +728,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(waiting(&l.doc), BTreeSet::from([a]));
-        let open = plan(&l.doc, &m.doc, &BTreeSet::from([a]), 101);
+        let open = plan(&l.doc, &m.doc, &BTreeSet::from([a]), 101..=101);
         assert!(open.tasks.is_empty() && open.later);
         pass(&mut l, &mut m, 101);
         assert!(waiting(&l.doc).is_empty());
@@ -719,7 +736,10 @@ mod tests {
         let draft = crate::harness_library_ops::DRAFT_KEY;
         l.commit("draft", vec![Change::set(a, draft, Value::Bool(true))])
             .unwrap();
-        assert_eq!(plan(&l.doc, &m.doc, &BTreeSet::new(), 111), Plan::default());
+        assert_eq!(
+            plan(&l.doc, &m.doc, &BTreeSet::new(), 111..=111),
+            Plan::default()
+        );
     }
 
     #[test]

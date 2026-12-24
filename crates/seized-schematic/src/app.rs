@@ -3146,6 +3146,7 @@ mod ui_tests {
     mod exchange_files;
     mod export3d;
     mod harness_connector;
+    mod harness_drawing_style;
     mod harness_library;
     mod harness_window2d;
     mod harness_window3d;
