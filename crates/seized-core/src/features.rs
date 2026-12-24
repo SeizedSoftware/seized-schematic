@@ -244,6 +244,7 @@ const SYSTEMS: [Module; 9] = [
             "insert.model_view",
             "insert.phase_busbar",
             "layout_space.",
+            "macros.from_step",
             "routing3d.",
             "tools.copper_unfolds",
             "tools.drilling_views",

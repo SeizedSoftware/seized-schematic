@@ -462,6 +462,54 @@ pub fn ray_hit(origin: Vec3, dir: Vec3, m: &Mesh) -> Option<(f64, [u32; 3])> {
     best
 }
 
+/// How far segment `p` to `q` stays from a triangle; 0 where it goes through it.
+pub fn segment_triangle_distance(p: Vec3, q: Vec3, [a, b, c]: [Vec3; 3]) -> f64 {
+    if ray_triangle(p, q - p, [a, b, c]).is_some_and(|t| t <= 1.0) {
+        return 0.0;
+    }
+    // Else an end over the triangle's face or one of its edges is nearest.
+    let n = (b - a).cross(c - a);
+    let face = [p, q].into_iter().filter_map(|x| {
+        let len = n.length();
+        if len < 1e-12 {
+            return None;
+        }
+        let over = [(a, b), (b, c), (c, a)]
+            .iter()
+            .all(|(s, e)| (*e - *s).cross(x - *s).dot(n) >= 0.0);
+        over.then(|| ((x - a).dot(n) / len).abs())
+    });
+    let edges = [(a, b), (b, c), (c, a)]
+        .into_iter()
+        .map(|(s, e)| segment_distance(p, q, s, e));
+    face.chain(edges).fold(f64::INFINITY, f64::min)
+}
+
+/// How far segments `p` to `q` and `s` to `e` stay from each other.
+fn segment_distance(p: Vec3, q: Vec3, s: Vec3, e: Vec3) -> f64 {
+    let (d1, d2, r) = (q - p, e - s, p - s);
+    let (a, b, f) = (d1.dot(d1), d2.dot(d2), d2.dot(r));
+    let (c, m) = (d1.dot(r), d1.dot(d2));
+    let det = a * b - m * m;
+    // Along the first the nearest point of the two lines, then along the second the point
+    // nearest to it, then the first again where that left the second segment.
+    let mut t = if det > 1e-12 {
+        ((m * f - c * b) / det).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let mut u = if b > 1e-12 { (m * t + f) / b } else { 0.0 };
+    if !(0.0..=1.0).contains(&u) || b <= 1e-12 {
+        u = u.clamp(0.0, 1.0);
+        t = if a > 1e-12 {
+            ((m * u - c) / a).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    ((p + d1 * t) - (s + d2 * u)).length()
+}
+
 /// The parameter `t ≥ 0` at which a ray meets a triangle (Möller–Trumbore), from either side.
 pub fn ray_triangle(origin: Vec3, dir: Vec3, [a, b, c]: [Vec3; 3]) -> Option<f64> {
     let (e1, e2) = (b - a, c - a);
@@ -625,5 +673,17 @@ mod tests {
         ]);
         assert_eq!(links, vec![3.0, 4.0, 5.0]);
         assert_eq!(total, 12.0);
+    }
+
+    #[test]
+    fn a_segment_near_a_triangle() {
+        let t = [v3(0.0, 0.0, 0.0), v3(10.0, 0.0, 0.0), v3(0.0, 10.0, 0.0)];
+        let d = |p, q| segment_triangle_distance(p, q, t);
+        assert_eq!(d(v3(2.0, 2.0, -5.0), v3(2.0, 2.0, 5.0)), 0.0);
+        // Above its face, beside an edge, before it.
+        assert!((d(v3(2.0, 2.0, 3.0), v3(2.0, 2.0, 9.0)) - 3.0).abs() < 1e-9);
+        assert!((d(v3(-5.0, -4.0, 0.0), v3(15.0, -4.0, 0.0)) - 4.0).abs() < 1e-9);
+        assert!((d(v3(2.0, 2.0, 1.0), v3(3.0, 3.0, 1.0)) - 1.0).abs() < 1e-9);
+        assert!((d(v3(-3.0, 1.0, -4.0), v3(-3.0, 1.0, 4.0)) - 3.0).abs() < 1e-9);
     }
 }

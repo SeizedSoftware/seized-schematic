@@ -39,9 +39,6 @@ pub const KIND_KEY: &str = "harness_board_table.kind";
 pub const SPEC_KEY: &str = "harness_board_table.spec";
 const COLUMN_WIDTH: f64 = 30.0;
 const ROW_HEIGHT: f64 = 6.0;
-/// The accessory list's category for the accessories of an assembly its parts replace
-/// (HDOC-026).
-pub const OTHERS: &str = "Others";
 
 /// The board tables (HDOC-026, HDOC-027, HDOC-028).
 #[derive(
@@ -732,65 +729,14 @@ fn content_rows(doc: &Document, objects: &[&Object], cp: &Object) -> Vec<Entry> 
     out
 }
 
-/// The accessory list (HDOC-026): each accessory under the part it serves; the own ones of
-/// an assembly or device its parts replace under Others, last, and its parts' accessories
-/// under it either way.
+/// The accessory list (HDOC-026), by category, Others last.
 fn accessory_rows(doc: &Document, board: &Object, on: &[String]) -> Vec<Entry> {
-    let mut out: Vec<Entry> = entries_of(doc, board, ReportType::Accessory, on)
-        .into_iter()
-        .map(|e| {
-            let host = e
-                .object
-                .and_then(|o| doc.get(o))
-                .and_then(|o| ObjectId::parse(o.text(crate::harness_accessories::HOST_KEY)))
-                .and_then(|h| doc.get(h));
-            let replaced = host
-                .and_then(|h| stored(doc, h))
-                .is_some_and(types::breaks_up);
-            let category = if replaced {
-                OTHERS
-            } else {
-                host.map_or("", name)
-            };
-            e.with("category", category)
-        })
-        .collect();
-    for p in nb::objects(doc, board) {
-        out.extend(
-            part_accessories_inside(doc, p)
-                .into_iter()
-                .map(|e| e.with("category", name(p)).with("host", name(p))),
-        );
-    }
+    let mut out = entries_of(doc, board, ReportType::Accessory, on);
     out.sort_by_key(|e| {
         let c = cells::cell(doc, e, "category");
-        (c == OTHERS, natural(&c))
+        (c == types::OTHERS, natural(&c))
     });
     out
-}
-
-/// Whether part `p` is made of other parts.
-pub fn is_assembly(p: &Object) -> bool {
-    matches!(
-        hl::item_type(p),
-        Some(ItemType::Assembly | ItemType::Device)
-    )
-}
-
-/// The accessories the parts of assembly or device `p` have inside it: the non-graphical
-/// items of its content.
-pub fn part_accessories_inside(doc: &Document, p: &Object) -> Vec<Entry> {
-    stored(doc, p)
-        .filter(|part| is_assembly(part))
-        .map(|part| types::contents(doc, part, p, RowKind::Main))
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|(i, _)| !i.graphical)
-        .map(|(_, e)| {
-            let n = cells::cell(doc, &e, "quantity_length");
-            e.with("amount", n)
-        })
-        .collect()
 }
 
 /// The accessories the part accessory table of placement `p` lists (HDOC-026): for an
@@ -798,7 +744,7 @@ pub fn part_accessories_inside(doc: &Document, p: &Object) -> Vec<Entry> {
 /// up); for any other part its own.
 pub fn part_accessories(doc: &Document, p: &Object) -> Vec<Entry> {
     let part = stored(doc, p);
-    let (own, inside) = match part.filter(|part| is_assembly(part)) {
+    let (own, inside) = match part.filter(|part| types::is_assembly(part)) {
         Some(part) => (prefers_symbol(part), types::breaks_up(part)),
         None => (true, false),
     };
@@ -811,7 +757,7 @@ pub fn part_accessories(doc: &Document, p: &Object) -> Vec<Entry> {
         );
     }
     if inside {
-        out.extend(part_accessories_inside(doc, p));
+        out.extend(types::accessories_inside(doc, p));
     }
     out
 }
@@ -1722,7 +1668,7 @@ pub(crate) mod tests {
         flags(&mut doc, c, false, true);
         assert_eq!(
             rows(&doc),
-            [is("X1", "CAP"), is("X2", "CAP"), is(OTHERS, "SEAL")]
+            [is("X1", "CAP"), is("X2", "CAP"), is(types::OTHERS, "SEAL")]
         );
     }
 

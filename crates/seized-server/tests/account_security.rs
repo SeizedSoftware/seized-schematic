@@ -190,6 +190,29 @@ fn a_free_organization_has_so_much_storage() {
     assert_eq!(put("d", 1), 413);
 }
 
+#[test]
+fn orders_count_as_storage_too() {
+    let s = Server::with(Options {
+        open: true,
+        free_storage: 100_000,
+        ..Options::default()
+    });
+    let eve = s.person("eve@example.com", free("Garage"));
+    let source = |size: usize| {
+        let column = "x".repeat(size);
+        json!({"from": "data", "data": {"columns": [column]}})
+    };
+    let order = |size: usize| json!({"name": "A", "source": source(size)});
+    eve.refused(413, "POST", "/orders", order(100_000));
+    let series = json!({"base": "A", "count": 20, "source": source(10_000)});
+    eve.refused(413, "POST", "/orders/series", series);
+    assert_eq!(eve.get("/orders"), json!([]));
+    let first = id(&eve.ok("POST", "/orders", order(60_000)));
+    eve.refused(413, "POST", "/orders", order(60_000));
+    let update = json!({"source": source(60_000)});
+    eve.refused(413, "POST", &format!("/orders/{first}/update"), update);
+}
+
 #[cfg(unix)]
 #[test]
 fn mails_come_from_the_operator_and_a_refused_one_waits() {

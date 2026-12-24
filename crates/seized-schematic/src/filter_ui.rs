@@ -121,6 +121,8 @@ pub enum NavList {
     PanelLayout,
     /// The layout space navigator (P3D-003): the items of its layout spaces.
     LayoutSpaces,
+    /// The templates of the automatic interpretation (P3D-034).
+    Interpretation,
     /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
     MountingLayout,
     /// The pipings navigator (PRE-058): its piping definition points.
@@ -128,7 +130,7 @@ pub enum NavList {
 }
 
 impl NavList {
-    pub const ALL: [NavList; 19] = [
+    pub const ALL: [NavList; 20] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -146,6 +148,7 @@ impl NavList {
         NavList::Comments,
         NavList::PanelLayout,
         NavList::LayoutSpaces,
+        NavList::Interpretation,
         NavList::MountingLayout,
         NavList::Pipings,
     ];
@@ -170,6 +173,7 @@ impl NavList {
             NavList::Comments => "filter.comments",
             NavList::PanelLayout => "filter.panel_layout",
             NavList::LayoutSpaces => "filter.layout_spaces",
+            NavList::Interpretation => "filter.interpretation_templates",
             NavList::MountingLayout => "filter.mounting_layout_3d",
             NavList::Pipings => "filter.pipings",
         }
@@ -209,7 +213,7 @@ impl NavList {
             NavList::Topology => seized_core::topology::nav_kind(o).is_some(),
             NavList::Harness => seized_core::harness::is_listed(o),
             NavList::Comments => seized_core::comment::is(o),
-            NavList::LayoutSpaces => seized_core::placement3d::is_item(o),
+            NavList::LayoutSpaces | NavList::Interpretation => seized_core::placement3d::is_item(o),
             NavList::MountingLayout => !seized_core::placement3d::is_item(o),
         }
     }

@@ -344,6 +344,8 @@ pub(crate) enum Framed {
     Busbars,
     /// Free routing (RTE-021, MFG-046).
     FreeRouting,
+    /// Automatic interpretation (P3D-034).
+    Interpretation,
 }
 
 impl Framed {
@@ -351,6 +353,7 @@ impl Framed {
         match self {
             Framed::Busbars => "Drag a frame around the devices the busbar joins",
             Framed::FreeRouting => "Drag a frame around the devices to route",
+            Framed::Interpretation => "Drag a frame around the imported items",
         }
     }
 }
@@ -2075,7 +2078,7 @@ impl AppState {
         self.mouse_space()
             .ok_or("Open a layout space in the layout space navigator")?;
         let selected = match command {
-            Framed::Busbars => !self.selection3d.is_empty(),
+            Framed::Busbars | Framed::Interpretation => !self.selection3d.is_empty(),
             Framed::FreeRouting => !self.chosen_connections().is_empty(),
         };
         if selected {
@@ -2090,6 +2093,7 @@ impl AppState {
     fn run_framed(&mut self, command: Framed) -> Result<(), String> {
         match command {
             Framed::Busbars => self.list_busbars(),
+            Framed::Interpretation => self.ask_interpretation()?,
             Framed::FreeRouting => {
                 let ids = self.chosen_connections();
                 if ids.is_empty() {

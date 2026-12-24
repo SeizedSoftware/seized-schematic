@@ -597,6 +597,7 @@ pub fn menu(state: &mut AppState, ui: &mut egui::Ui) {
         "edit.model_view_move",
         "edit.model_view_visibility",
         "edit.model_view_reset_texts",
+        "edit.model_view_open_space",
         "edit.model_view_properties",
     ] {
         let label = state.actions.get(id).map_or("", |d| d.label);
@@ -723,6 +724,27 @@ fn register_commands(r: &mut ActionRegistry<AppState>) {
         });
         r.enabled_when(id, |s| s.can_edit() && s.selected_model_view().is_some());
     }
+    // P3D-044.
+    r.register(
+        ActionDef::new(
+            "edit.model_view_open_space",
+            "Open layout space",
+            "Open the layout space the selected model view shows",
+        )
+        .ui_only()
+        .channels(crate::actions::NOT_ON_RIBBON),
+        |s: &mut AppState, _| {
+            let view = s.selected_model_view();
+            let doc = s.session().map(|s| &s.doc);
+            let space = doc.zip(view).and_then(|(d, v)| mv::Settings::of(d.get(v)?));
+            let space = space.ok_or_else(|| ActionError::Failed("Select a model view".into()))?;
+            s.open_layout_space(space.space)
+                .map_err(ActionError::Failed)
+        },
+    );
+    r.enabled_when("edit.model_view_open_space", |s| {
+        s.selected_model_view().is_some()
+    });
 }
 
 pub fn register(r: &mut ActionRegistry<AppState>) {

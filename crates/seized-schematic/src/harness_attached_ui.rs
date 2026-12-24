@@ -43,6 +43,16 @@ impl Default for AutoPlace {
     }
 }
 
+impl AutoPlace {
+    /// Set to place what the parts require (HWS-039).
+    pub fn required() -> AutoPlace {
+        let mut w = AutoPlace::default();
+        w.options.required_only = true;
+        w.options.terminals_on_pins = true;
+        w
+    }
+}
+
 impl AppState {
     /// Auto place attached parts (HPRJ-059) in the open document: the chosen parts stored
     /// from the open library, then placed; the result list.

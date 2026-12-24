@@ -178,6 +178,7 @@ impl AppState {
         } else if prototype {
             let spec = seized_core::harness_prototypes::Spec::Connectable {
                 ribbon: false,
+                shape: Default::default(),
                 size: 20.0,
                 color: "#404040".into(),
                 pins: 1,

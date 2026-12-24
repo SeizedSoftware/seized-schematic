@@ -91,11 +91,13 @@ columns = [
 name = "Mounting list"
 type = "mounting_list"
 columns = [
-  ["Mounted on", 80, "device_header_object", "dt_full"],
-  ["Device tag", 80, "device", "dt_full"],
-  ["Quantity", 25, "part_reference", "part_ref.count"],
-  ["Part number", 85, "part_reference", "part_ref.part_number"],
-  ["Description", 110, "part", "part.description"],
+  ["Mounted on", 65, "part_placement_header_object", "item3d_name"],
+  ["Item", 15, "part_placement", "legend_item3d"],
+  ["Name", 65, "part_placement", "item3d_name"],
+  ["Device tag", 60, "device", "dt_full"],
+  ["Quantity", 20, "part_reference", "part_ref.count"],
+  ["Part number", 75, "part_reference", "part_ref.part_number"],
+  ["Description", 80, "part", "part.description"],
 ]
 
 [[form]]

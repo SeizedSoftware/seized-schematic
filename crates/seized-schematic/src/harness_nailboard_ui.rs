@@ -571,7 +571,11 @@ fn sources_table(
                     r = r.on_hover_text(format!(
                         "{}: {}",
                         i.tr("The cable unit is not valid"),
-                        problems.join("; ")
+                        problems
+                            .iter()
+                            .map(|p| p.read(&|t| i.tr(t).to_string()))
+                            .collect::<Vec<_>>()
+                            .join("; ")
                     ));
                 }
                 if r.clicked() {

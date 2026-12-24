@@ -117,6 +117,11 @@ pub fn menu(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, asks: &
     if o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS {
         item(ui, true, "Replace", |s| s.replace_harness_selection());
     }
+    if seized_core::harness_path_parts::sits(o) {
+        item(ui, true, "Remove special component from bundle", |s| {
+            s.start_harness_points(crate::harness_points_ui::Command::Remove)
+        });
+    }
     item(ui, true, "Delete", |s| s.delete_harness_selection());
     ui.separator();
     if cable_items(state, ui, i, o, asks) | group_items(state, ui, i, o, asks) {
@@ -267,22 +272,25 @@ fn group_items(
                     s.remove_from_harness_cable_unit(u, &ids)
                 }),
             ),
-            None => {
-                for u in cu::units(doc, document) {
-                    let label = format!("{} {}", i.tr("Add to cable unit"), u.text(hd::NAME_KEY));
-                    let u = u.id;
-                    item(
-                        ui,
-                        &label,
-                        Box::new(move |s| {
-                            s.harness_menu_on(id);
-                            let ids = s.selection3d.clone();
-                            s.add_to_harness_cable_unit(Some(u), &ids).map(drop)
-                        }),
-                    );
-                }
-            }
+            None => item(
+                ui,
+                i.tr("Add to cable unit"),
+                Box::new(move |s| {
+                    s.harness_menu_on(id);
+                    s.start_harness_cable_unit()
+                }),
+            ),
         }
+    }
+    if o.class == cu::CLASS {
+        item(
+            ui,
+            i.tr("Modify cable unit"),
+            Box::new(move |s| {
+                s.harness_menu_on(id);
+                s.start_harness_cable_unit()
+            }),
+        );
     }
     if hd::item_type(o) == Some(seized_core::harness_library::ItemType::Terminal) {
         if ObjectId::parse(o.text(ts::STRIP_KEY)).is_some() {

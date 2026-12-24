@@ -341,6 +341,9 @@ impl AppState {
 
     /// The part the next click places: where it is read from, its number and variant.
     pub(crate) fn harness_placing(&self) -> Option<(Source, String, String)> {
+        if let Some(p) = self.harness_prototype.as_ref().filter(|p| p.placing) {
+            return Some((Source::Prototype, p.source.1.clone(), String::new()));
+        }
         let nav = self.harness_navigator.as_ref().filter(|n| n.armed)?;
         let (number, variant) = nav.chosen.clone()?;
         Some((nav.from, number, variant))

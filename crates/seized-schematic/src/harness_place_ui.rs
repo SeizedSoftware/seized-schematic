@@ -4,7 +4,9 @@
 //! a placed part's face with the offset above it, or on its mounting point with a constraint.
 
 use eframe::egui;
+use seized_core::harness_doc as hd;
 use seized_core::harness_library as hl;
+use seized_core::harness_merge::Spot;
 use seized_core::harness_navigator::{self as hn, At, Condition, Op, PinType, Query};
 use seized_core::harness_pins as pn;
 use seized_core::harness_project as hpj;
@@ -28,6 +30,8 @@ pub enum Source {
     Bookmarks,
     /// The project's copy of a part placed before: the placement history.
     Project,
+    /// The rapid prototype in hand, which no library has (HPRJ-095).
+    Prototype,
 }
 
 /// The navigator's state (HPRJ-028).
@@ -129,7 +133,9 @@ impl AppState {
         changes.extend(placed);
         self.harness_project_commit("Place part", changes)?;
         self.selection3d = vec![id];
-        self.record_harness_placement(document, number, variant);
+        if from != Source::Prototype {
+            self.record_harness_placement(document, number, variant);
+        }
         // HWS-017: a library part's accessories are offered.
         if from == Source::Library {
             self.offer_harness_accessories(id, number, variant);
@@ -164,6 +170,53 @@ impl AppState {
         Ok((number, variant))
     }
 
+    /// Opens the part navigator, with the project's active library when none is open.
+    pub(crate) fn open_harness_navigator(&mut self) -> Result<(), String> {
+        if !self.is_harness_project() {
+            return Err("Open a harness project first".into());
+        }
+        if self.harness_library.is_none() {
+            let active = self.session().and_then(|x| hpj::active_library(&x.doc));
+            if let Some(c) = active {
+                self.open_harness_library(std::path::Path::new(&c), "", false, false)?;
+            }
+        }
+        // HPRJ-030: the bookmarks are listed in the navigator.
+        self.harness_bookmarks_db()?;
+        self.harness_navigator.get_or_insert_with(|| PartNavigator {
+            offset: "0".into(),
+            typed: ["0".into(), "0".into(), "0".into()],
+            angle: 90.0,
+            ..PartNavigator::default()
+        });
+        Ok(())
+    }
+
+    /// The path clicked, and where on it, when the part to place is a special component.
+    fn harness_path_to_part(
+        &mut self,
+        c: &crate::viewport3d::Click,
+        from: Source,
+        number: &str,
+        variant: &str,
+    ) -> Option<(ObjectId, seized_geom::view3d::Vec3)> {
+        let source = self.harness_part_source(from).ok()?;
+        let kind = hl::item_type(parts::find(source, number, variant)?)?;
+        if !kind.is_special_component() {
+            return None;
+        }
+        let reach = self.view3d.reach();
+        let under = self.harness_objects_under(c);
+        let doc = self.project_doc().ok()?;
+        let path = under
+            .into_iter()
+            .find(|id| doc.get(*id).is_some_and(|o| o.class == hd::PATH_CLASS))?;
+        match crate::harness_points_ui::on_path(doc, path, c, reach)? {
+            Spot::Path { path, at } => Some((path, at)),
+            Spot::Part { .. } => None,
+        }
+    }
+
     /// Places the navigator's chosen part where the 3D view was clicked, when armed.
     /// `true` when the click was taken.
     pub fn take_harness_place_click(&mut self) -> bool {
@@ -196,19 +249,28 @@ impl AppState {
         };
         let nav = self.harness_navigator.as_ref();
         let (offset, hold) = nav.map_or((0.0, hn::Hold::default()), |n| (n.offset_mm(), n.hold));
-        let r = match self.harness_aim(&c, None) {
-            Some(aim) => self
-                .place_held_harness_part(
-                    document,
-                    from,
-                    &number,
-                    &variant,
-                    aim.placed(offset),
-                    &hold,
-                )
+        // HWS-008: a special component goes onto the path clicked.
+        let at = match self.harness_path_to_part(&c, from, &number, &variant) {
+            Some((path, p)) => Some(At::Path {
+                path,
+                point: [p.x, p.y, p.z],
+            }),
+            None => self.harness_aim(&c, None).map(|aim| aim.placed(offset)),
+        };
+        let r = match at {
+            Some(at) => self
+                .place_held_harness_part(document, from, &number, &variant, at, &hold)
                 .map(drop),
             None => Err("Nothing there to place on".to_string()),
         };
+        if from == Source::Prototype {
+            // The next one is a part of its own.
+            let r = r.and_then(|()| self.continue_harness_prototype());
+            if let (Err(e), Some(p)) = (r, &mut self.harness_prototype) {
+                p.message = Some(e);
+            }
+            return true;
+        }
         if let Some(n) = &mut self.harness_navigator {
             n.message = r.err();
         }
@@ -595,28 +657,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         )
         .shortcut(Some("P"))
         .scope(seized_core::action::KeyScope::View3d),
-        |s: &mut AppState, _| {
-            if !s.is_harness_project() {
-                return Err(ActionError::Failed("Open a harness project first".into()));
-            }
-            // The project's active library opens with it when none is open.
-            if s.harness_library.is_none() {
-                let active = s.session().and_then(|x| hpj::active_library(&x.doc));
-                if let Some(c) = active {
-                    s.open_harness_library(std::path::Path::new(&c), "", false, false)
-                        .map_err(ActionError::Failed)?;
-                }
-            }
-            // HPRJ-030: the bookmarks are listed in the navigator.
-            s.harness_bookmarks_db().map_err(ActionError::Failed)?;
-            s.harness_navigator.get_or_insert_with(|| PartNavigator {
-                offset: "0".into(),
-                typed: ["0".into(), "0".into(), "0".into()],
-                angle: 90.0,
-                ..PartNavigator::default()
-            });
-            Ok(())
-        },
+        |s: &mut AppState, _| s.open_harness_navigator().map_err(ActionError::Failed),
     );
 }
 

@@ -223,8 +223,17 @@ pub fn to_auxiliary_pin(
     Ok((id, out))
 }
 
+/// Whether Reconnect moves the ends of `o`: a wire, a conductive shield, a ribbon cable or a
+/// branch of one.
+pub fn reconnects(doc: &Document, o: &Object) -> bool {
+    let conductor = crate::harness_cable_place::conductor(doc, o);
+    o.class == hd::PATH_CLASS
+        && !crate::harness_cable_place::latent(o)
+        && (conductor || crate::harness_ribbon::ribbon(doc, o).is_some())
+}
+
 /// Reconnect (HPRJ-073): the end of `wire` on `from` moves to `to` (a pin of a placed part
-/// or an auxiliary pin).
+/// or an auxiliary pin). A ribbon cable goes with its wires, onto a ribbon grouped pin.
 pub fn reconnect(
     doc: &Document,
     wire: ObjectId,
@@ -235,13 +244,27 @@ pub fn reconnect(
     if !crate::harness_cable_place::can_connect(doc, w) {
         return Err(NON_CONDUCTIVE.into());
     }
-    if !crate::harness_cable_place::conductor(doc, w) {
-        return Err("Reconnect moves wire ends".into());
+    if !reconnects(doc, w) {
+        return Err("Click a wire or a ribbon cable".into());
     }
     let side = [EndSide::A, EndSide::B]
         .into_iter()
         .find(|s| hpa::end(w, *s) == from)
         .ok_or("The wire does not end there")?;
+    if !crate::harness_cable_place::conductor(doc, w) {
+        let End::Pin { placement, pin } = to else {
+            return Err("A ribbon cable goes onto a ribbon grouped pin".into());
+        };
+        let document = w.parent.ok_or("The path is in no document")?;
+        let mut out =
+            crate::harness_cable_place::attach(doc, document, wire, side, placement, pin)?;
+        // The terminals of the pins its wires leave are back on them.
+        let gone: std::collections::BTreeSet<ObjectId> = out.iter().map(Change::target).collect();
+        for c in gone.iter().filter(|c| **c != wire) {
+            out.extend(doc.get(*c).map_or_else(Vec::new, |c| left(doc, c, side)));
+        }
+        return Ok(out);
+    }
     match to {
         End::Pin { placement, pin } => {
             let p = doc.get(placement).ok_or("No such part")?;

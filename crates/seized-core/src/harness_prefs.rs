@@ -7,6 +7,8 @@ use crate::settings::{Layer, SettingDef, SettingType, Settings};
 use crate::value::Value;
 
 /// The colours of harness 3D views.
+/// Whether a prototype's settings are asked for before it is placed (HWS-052).
+pub const PROTOTYPE_SHOW_SETTING: &str = "user.harness.prototype.show_first";
 pub const SELECTED_SETTING: &str = "user.harness.view3d.selected_color";
 pub const HIGHLIGHT_SETTING: &str = "user.harness.view3d.highlight_color";
 pub const PERMANENT_SETTING: &str = "user.harness.view3d.permanent_color";
@@ -524,6 +526,14 @@ pub fn defs() -> Vec<SettingDef> {
             Value::Dec(0.0),
             "Show key points for (s)",
             "How long the key points of an object stay visible in part windows after the mouse has left it; 0 never shows them (HDOC-061)",
+        ),
+        def(
+            PROTOTYPE_SHOW_SETTING,
+            VIEW,
+            Bool,
+            Value::Bool(true),
+            "Show a prototype's settings before placing",
+            "Off: a rapid prototype is placed with the project's defaults at once",
         ),
         def(
             KEEP_TREE_SETTING,

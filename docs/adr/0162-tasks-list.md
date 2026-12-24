@@ -87,3 +87,20 @@ shares the run-and-store shape, but differs in four ways:
 * A new check is one registry entry and one function in its module. It needs no new dialog.
 * Resolve selected follows from the registry alone. It never offers something it would then have to refuse.
 * Filters and user tasks travel with the document. Their export file is plain JSON.
+
+## Amendment (T14.23, 2026-12-24)
+
+* **A panel of its own**, docked on the right, instead of a section of the document panel.
+* **Checks see more than the document.** `Context` also has the open library and the hash of a file, for newer parts and
+  changed 3D model files. Both may be missing; the checks then find nothing.
+* **The program's words in a task are kept in English and translated when shown** (`Said`), like the labels. Names and
+  numbers are not touched.
+* **Cable units are checked with every change** of a harness document, in the same undo step. A project is stored with
+  every change, so this is "on every save". Everything else waits for processing.
+* **A collision is measured on the triangles of a part**, with the path as thick as it is. The parts at the ends of a
+  bundle's wires count only where the bundle's middle enters them: a bundle ends right before its connectors.
+* **"Several versions of one part"** can only mean its variants. The project stores one copy of each variant, so two
+  versions of the same variant cannot be in it.
+* **A main segment is missing only when every segment is in a loop.** The order of preference picks among several, and
+  falls back to any usable one, so it never decides whether there is one.
+* **Plugins add checks** by the manifest key `tasks`. Their findings are listed and are never resolved by the program.

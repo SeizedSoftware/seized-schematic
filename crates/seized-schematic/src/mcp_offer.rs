@@ -50,13 +50,17 @@ edit.number_terminals edit.open_hyperlink edit.optimize_distributed edit.paste e
 edit.placeholder_assign_set edit.plug edit.properties edit.properties_global edit.protection
 edit.rotate edit.save_macro edit.scale edit.select_area edit.show_results edit.stretch
 edit.terminal_strip file.export_3d file.export_3d_pdf file.export_design_space
-file.export_production_planning harness.attach harness.attach_accessory harness.attach_graphical
-harness.cable_drawing_create
-harness.display_configurations harness.draw_bundle harness.draw_twist harness.draw_wire
-harness.hub harness.library_window harness.merge_bundles harness.merge_points
+file.export_production_planning harness.add_to_cable_unit harness.attach harness.attach_accessory
+harness.attach_graphical harness.cable_drawing_create harness.display_configurations
+harness.draw_bundle harness.draw_twist harness.draw_wire harness.hub harness.library_window
+harness.merge_bundles harness.merge_points
 harness.nailboard_create harness.part_navigator harness.place_cable harness.place_cable_duct
 harness.place_cable_tray harness.place_loop harness.place_protection harness.project_structure
-harness.project_wizard harness.report_create harness.split harness.translation_editor help.about
+harness.project_wizard harness.prototype_cable harness.prototype_capacitor
+harness.prototype_connectable harness.prototype_fuse harness.prototype_light
+harness.prototype_resistor harness.prototype_ribbon_cable harness.prototype_splice
+harness.prototype_wire harness.reconnect harness.remove_special harness.replace
+harness.report_create harness.split harness.translation_editor harness.update_parts help.about
 help.last_action insert.angle insert.break_point insert.bundle_connection_point insert.cable
 insert.cable_planning_object insert.comment_polygon insert.comment_rectangle insert.comment_text
 insert.connection_definition_point insert.container insert.container_box
@@ -114,25 +118,27 @@ view.customize_ribbon view.drilling_view_3d view.edit_background view.empty_text
 view.external_targets view.form_paths view.forward view.further_navigators view.grid
 view.hide_placeholders view.increment view.insertion_points view.invisible view.layers
 view.minimize_ribbon view.mounting_aids view.navigator view.net_tracking view.next_panel
-view.potential_tracking view.power_density_3d
-view.preview view.properties
+view.potential_tracking view.power_density_3d view.preview view.properties
 view.properties_as_numbers view.relative_input view.reset_layout view.rotated_placements
 view.routing_network_3d view.signal_tracking view.synchronize_selection view.system_messages
 view.view3d view.workspaces view.zoom_in view.zoom_out view.zoom_page view.zoom_window
 view3d.activate_surface view3d.adjust_x_axis view3d.adjust_y_axis view3d.adopt_length
-view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars view3d.c_rail
-view3d.change_length view3d.connection_point view3d.connection_point_direction view3d.cutout
-view3d.area_size view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces view3d.field_size
-view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro view3d.left
-view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid view3d.mounting_line
-view3d.mounting_point view3d.mounting_rail view3d.mounting_surface view3d.move view3d.ne
-view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors view3d.only_mounting_panels
-view3d.panel view3d.parallel_line view3d.place_centred view3d.place_devices view3d.placement_area view3d.rear
-view3d.restricted_area view3d.right view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
-view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3 view3d.saved_view_4
+view3d.area_size view3d.auxiliary_line view3d.base_point view3d.bottom view3d.busbars
+view3d.c_rail view3d.change_length view3d.connection_point view3d.connection_point_direction
+view3d.cutout view3d.cutout_pattern view3d.duplicate view3d.enclosure view3d.exchange_surfaces
+view3d.field_size view3d.fit view3d.front view3d.handle view3d.home view3d.insert_macro
+view3d.left view3d.line_up_end view3d.locked_area view3d.measure view3d.mounting_grid
+view3d.mounting_line view3d.mounting_point view3d.mounting_rail view3d.mounting_surface
+view3d.move view3d.ne view3d.next_handle view3d.nw view3d.only_copper view3d.only_doors
+view3d.only_mounting_panels view3d.panel view3d.parallel_line view3d.place_centred
+view3d.place_devices view3d.placement_area view3d.rear view3d.restricted_area view3d.right
+view3d.rotate view3d.rotate_mode view3d.routing_path view3d.routing_path_properties
+view3d.saved_view_1 view3d.saved_view_10 view3d.saved_view_2 view3d.saved_view_3
+view3d.saved_view_4
 view3d.saved_view_5 view3d.saved_view_6 view3d.saved_view_7 view3d.saved_view_8
 view3d.saved_view_9 view3d.se view3d.set_home view3d.show_all view3d.surface_size view3d.sw
-view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail view3d.wire_duct view3d.wiring_comb view3d.zoom_in view3d.zoom_out";
+view3d.top view3d.turn_ccw view3d.turn_cw view3d.user_rail view3d.wire_duct view3d.wiring_comb
+view3d.zoom_in view3d.zoom_out";
 
 /// Actions that change neither the project nor anything outside it.
 const READ: &str = "\

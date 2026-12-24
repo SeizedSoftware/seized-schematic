@@ -29,8 +29,20 @@ pub fn on_point(o: &Object) -> Option<ObjectId> {
     ObjectId::parse(o.text(ON_POINT_KEY))
 }
 
-/// Where along path `path` the point `distance` from control point `cp` lies, towards the
-/// next point (`forward`) or the previous one; within that segment only (HWS-008).
+/// Whether special component `o` sits on a path or parts it.
+pub fn sits(o: &Object) -> bool {
+    on_point(o).is_some() || !crate::harness_merge::joins(o).is_empty()
+}
+
+/// The path special component `o` sits on or parts.
+pub fn path_under<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
+    let joined = || Some(crate::harness_merge::joins(o).first()?.0);
+    let on = || doc.get(on_point(o)?)?.parent;
+    doc.get(joined().or_else(on)?)
+}
+
+/// Where along path `path` the point `distance` from control point `cp` lies, towards its end
+/// (`forward`) or its start; within the path only (HWS-008).
 fn offset_point(
     doc: &Document,
     path: &Object,
@@ -45,16 +57,26 @@ fn offset_point(
         .ok_or("Choose a control point of the path")?;
     let pts = hpa::points(doc, path);
     // Point k + 1 of the path is control point k.
-    let here = pts[k + 1].at;
-    let there = if forward { pts[k + 2].at } else { pts[k].at };
-    let span = (there - here).length();
+    let mut way: Vec<_> = pts[k + 1..].iter().map(|p| p.at).collect();
+    if !forward {
+        way = pts[..=k + 1].iter().rev().map(|p| p.at).collect();
+    }
+    let span: f64 = way.windows(2).map(|w| (w[1] - w[0]).length()).sum();
     if distance <= 0.0 || distance >= span {
         return Err(format!(
-            "The offset must lie within the segment (0 to {span:.1} mm)"
+            "The offset must lie within the path (0 to {span:.1} mm)"
         ));
     }
-    let p = here + (there - here) * (distance / span);
-    Ok([p.x, p.y, p.z])
+    let mut left = distance;
+    for w in way.windows(2) {
+        let length = (w[1] - w[0]).length();
+        if left <= length {
+            let p = w[0] + (w[1] - w[0]) * (left / length);
+            return Ok([p.x, p.y, p.z]);
+        }
+        left -= length;
+    }
+    Err("The path has no such point".into())
 }
 
 /// Place a special component (HWS-008): part `part` (the project's copy, a special
@@ -332,6 +354,8 @@ mod tests {
                 doc,
                 document,
                 load: &|_| None,
+                library: None,
+                file_hash: &|_| None,
             });
             apply_raw(doc, cs);
             crate::harness_tasks::tasks(doc, document)
