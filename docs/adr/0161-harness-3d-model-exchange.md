@@ -1,7 +1,8 @@
 # ADR-0161: 3D model exchange for library windows and harness documents
 
 **Status:** accepted (2026-11-23) · **Spec:** HLIB-055, HPRJ-041, HPRJ-042 (T10.22) · **Builds on:** ADR-0120 (part
-models and STEP), ADR-0143 (3D exchange), ADR-0156 (harness 3D documents), ADR-0160 (library part windows)
+models and STEP), ADR-0143 (3D exchange), ADR-0156 (harness 3D documents), ADR-0160 (library part
+windows) · **Amended by:** ADR-0288 (more formats)
 
 ## Context
 

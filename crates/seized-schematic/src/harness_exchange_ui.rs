@@ -54,7 +54,7 @@ impl AppState {
         if let Some(w) = &mut self.harness_w3d {
             w.selection = vec![id];
         }
-        self.report_missing_faces(&missing);
+        self.report_not_read(&missing);
         Ok(id)
     }
 
@@ -227,8 +227,26 @@ impl AppState {
         let (id, cs) = hx::imported_model(document, &node, &hashes, [0.0; 3])?;
         self.harness_project_commit("Import 3D model", cs)?;
         self.selection3d = vec![id];
-        self.report_missing_faces(&missing);
+        self.report_not_read(&missing);
         Ok(id)
+    }
+
+    /// Says what of an imported file is missing: the first kinds, each once.
+    fn report_not_read(&mut self, missing: &[String]) {
+        let mut kinds: Vec<&str> = Vec::new();
+        for m in missing {
+            if !kinds.contains(&m.as_str()) {
+                kinds.push(m);
+            }
+        }
+        if !kinds.is_empty() {
+            let more = if kinds.len() > 3 { " …" } else { "" };
+            kinds.truncate(3);
+            self.status = self
+                .i18n
+                .tr("Not read from the file: {what}")
+                .replace("{what}", &format!("{}{more}", kinds.join(", ")));
+        }
     }
 
     /// Sets placement or imported part `id`'s transparency (HPRJ-042's slider).
@@ -250,13 +268,13 @@ pub fn window_exchange(ui: &mut egui::Ui, i: &crate::i18n::I18n, ask: &mut Optio
         ui.horizontal(|ui| {
             let export = ui
                 .button(i.tr("Export …"))
-                .on_hover_text(i.tr("STEP, glTF, STL, OBJ or VRML"));
+                .on_hover_text(i.tr("STEP, IGES, 3MF, glTF, STL, OBJ or VRML"));
             if export.clicked() {
                 *ask = Some(Box::new(|s: &mut AppState| s.export_window3d_dialog()));
             }
             let import = ui
                 .button(i.tr("Import …"))
-                .on_hover_text(i.tr("One or more STEP, glTF, STL or OBJ files"));
+                .on_hover_text(i.tr("One or more files: STEP, IGES, IFC, 3MF, glTF, STL, OBJ, VRML, Collada, 3DS or DXF with 3D objects"));
             if import.clicked() {
                 *ask = Some(Box::new(|s: &mut AppState| s.import_window3d_dialog()));
             }
