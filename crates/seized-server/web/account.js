@@ -264,7 +264,7 @@ const ABOUT = {
   UserManagement: L("Members, roles, teams and the sign-in policy"),
   Downloads: L("The program, its tools and older releases"),
   DataManagement: L("Projects and files of the organization, in folders"),
-  Documentation: L("Machine documentation, in the desktop program"),
+  Documentation: L("What belongs to your machines, found by QR code"),
   Viewer: L("Published projects with markups, in the browser"),
   Library: L("The organization's own parts"),
   Portal: L("Find parts of the manufacturers and their data"),

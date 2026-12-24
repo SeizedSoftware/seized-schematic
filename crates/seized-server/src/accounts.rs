@@ -274,6 +274,7 @@ fn product_of(path: &str) -> Option<Product> {
         "jobs" if path.contains("/jobs/workers/") => Some(Product::Worker),
         "jobs" => Some(Product::DataManagement),
         "viewer" => Some(Product::Viewer),
+        "documentations" => Some(Product::Documentation),
         "library" => Some(Product::Library),
         // What the caller may use of the portal is asked by those who may not, too.
         "catalog" if path.ends_with("/catalog/access") => None,
@@ -563,6 +564,20 @@ fn member(c: &Connection, account: &str) -> Result<Option<(Account, String, Stri
     .map_err(internal)
 }
 
+pub(crate) fn other_product(p: Product) -> ApiError {
+    ApiError(
+        StatusCode::FORBIDDEN,
+        format!("This token is not for {}", p.label()),
+    )
+}
+
+pub(crate) fn no_role(p: Product) -> ApiError {
+    ApiError(
+        StatusCode::FORBIDDEN,
+        format!("You have no role in {}", p.label()),
+    )
+}
+
 /// The caller of a request: the member its token or sign-in names, with the role they have in
 /// the product the request is for.
 pub(crate) fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiError> {
@@ -621,25 +636,14 @@ pub(crate) fn caller(c: &Connection, headers: &HeaderMap) -> Result<Caller, ApiE
         None => Role::Guest,
         Some(p) => {
             if scope.is_some_and(|s| s != p) {
-                return Err(ApiError(
-                    StatusCode::FORBIDDEN,
-                    format!("This token is not for {}", p.label()),
-                ));
+                return Err(other_product(p));
             }
             if p == Product::Worker {
                 // A worker's word is taken for job results and mails: whoever runs one is
                 // somebody the operator made a contract with (ADR-0311).
                 organizations::must_company(c, &organization, "job workers")?;
             }
-            roles
-                .get(&p)
-                .ok_or_else(|| {
-                    ApiError(
-                        StatusCode::FORBIDDEN,
-                        format!("You have no role in {}", p.label()),
-                    )
-                })?
-                .access()
+            roles.get(&p).ok_or_else(|| no_role(p))?.access()
         }
     };
     let main = main_admin == id;
@@ -865,6 +869,7 @@ pub(crate) fn tidy(s: &crate::Shared) -> Result<(), ApiError> {
     )
     .map_err(internal)?;
     tokens::remind(&c, t)?;
+    crate::documentation::sending::tidy(&c, &s.dir, t)?;
     organizations::purge(&c, &s.dir, t)
 }
 

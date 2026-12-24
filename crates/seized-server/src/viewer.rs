@@ -151,14 +151,21 @@ pub(crate) async fn list(
 /// Data-management project `item`, after checking that the caller may publish it: Publish on
 /// the item, and no demo tier (CLD-070).
 pub(crate) fn may_publish(c: &Connection, who: &Caller, item: &str) -> Result<Item, ApiError> {
-    if !tier(c, &who.organization)?.may_add() {
-        return Err(forbidden("add projects in the demo tier"));
-    }
+    must_add(c, who)?;
     let (it, _) = checked(c, who, item, Op::Publish)?;
     if it.kind != ItemKind::Project {
         return Err(bad("Only projects are published"));
     }
     Ok(it)
+}
+
+/// Refuses an organization of the demo tier, which adds nothing (CLD-070).
+pub(crate) fn must_add(c: &Connection, who: &Caller) -> Result<(), ApiError> {
+    if tier(c, &who.organization)?.may_add() {
+        Ok(())
+    } else {
+        Err(forbidden("add projects in the demo tier"))
+    }
 }
 
 /// The largest form taken, in bytes: publishing and searching read it whole.
@@ -178,19 +185,20 @@ pub(crate) async fn publish(
     })
     .await?;
     let (incoming, sha, _) = receive_up_to(&s, &h, body, MAX_FORM).await?;
-    add_version(s, h, item, incoming, sha)
+    add_version(s, h, item, incoming, sha, may_publish)
         .await
         .map(|p| (StatusCode::CREATED, axum::Json(p)))
 }
 
 /// Adds the form in `incoming` as the next version of the viewer project of `item`, and tells
-/// everybody it is shared with (CLD-074).
+/// everybody it is shared with (CLD-074), for whoever `may`.
 pub(crate) async fn add_version(
     s: AppState,
     h: HeaderMap,
     item: String,
     incoming: Incoming,
     sha: String,
+    may: crate::storage::MayPublish,
 ) -> Result<ViewerProject, ApiError> {
     let path = incoming.path.clone();
     tokio::task::spawn_blocking(move || {
@@ -207,7 +215,7 @@ pub(crate) async fn add_version(
     .map_err(internal)??;
     let (dir, url) = (s.dir.clone(), s.url.clone());
     with(s, h, move |c, who| {
-        let it = may_publish(c, &who, &item)?;
+        let it = may(c, &who, &item)?;
         incoming.store(&dir, &sha)?;
         let tx = c.unchecked_transaction().map_err(internal)?;
         let c = &*tx;

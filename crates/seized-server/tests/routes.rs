@@ -92,6 +92,12 @@ const MEMBERS: &str = "
 /// For members with a role in the product; what they may do with an item or a viewer project is
 /// its own question (`allowed`), so one who may not see it reads 404.
 const GUESTS: &str = "
+    GET /documentations
+    POST /documentations/scan
+    PUT /documentations/read-code
+    GET /documentations/inbox
+    DELETE /documentations/inbox/{id}
+    GET /documentations/{id}
     GET /jobs
     GET /jobs/{id}
     GET /jobs/{id}/downloads
@@ -155,6 +161,10 @@ const GUESTS: &str = "
 
 /// For users of the product and better.
 const USERS: &str = "
+    GET /documentations/{id}/archive
+    GET /documentations/{id}/files/{file}
+    GET /documentations/{id}/files/{file}/versions/{number}
+    POST /documentations/{id}/files/{file}/open
     POST /jobs
     POST /jobs/{id}
     DELETE /jobs/{id}
@@ -215,6 +225,38 @@ const USERS: &str = "
 
 /// For designers of the product and better.
 const DESIGNERS: &str = "
+    POST /documentations
+    PUT /documentations/import
+    POST /documentations/shares
+    POST /documentations/locations
+    PUT /documentations/locations/{id}
+    DELETE /documentations/locations/{id}
+    GET /documentations/templates
+    PUT /documentations/templates
+    DELETE /documentations/templates/{id}
+    POST /documentations/inbox/{id}
+    PUT /documentations/{id}
+    DELETE /documentations/{id}
+    PUT /documentations/{id}/information
+    PUT /documentations/{id}/sticker
+    GET /documentations/{id}/shares
+    GET /documentations/{id}/recipients
+    POST /documentations/{id}/recipients
+    DELETE /documentations/{id}/recipients/{sending}
+    POST /documentations/{id}/enclosures
+    DELETE /documentations/{id}/enclosures/{enclosure}
+    POST /documentations/{id}/enclosures/{enclosure}/components
+    DELETE /documentations/{id}/enclosures/{enclosure}/components/{part}
+    POST /documentations/{id}/folders
+    PUT /documentations/{id}/folders/{folder}
+    DELETE /documentations/{id}/folders/{folder}
+    PUT /documentations/{id}/files
+    POST /documentations/{id}/projects
+    PUT /documentations/{id}/files/{file}
+    DELETE /documentations/{id}/files/{file}
+    POST /documentations/{id}/files/{file}/comments
+    PUT /documentations/{id}/files/{file}/versions
+    DELETE /documentations/{id}/files/{file}/versions/{number}
     POST /orders
     POST /order-models/missing
     PUT /order-models/{hash}
@@ -520,6 +562,8 @@ fn every_route_answers_only_whom_it_is_for() {
 
 /// Requests whose query [`sample`] cannot guess.
 const QUERIES: &[(&str, &str)] = &[
+    ("PUT /documentations/read-code", "width=1"),
+    ("PUT /documentations/{id}/files", "name=x.txt"),
     ("PUT /config-models/{id}/content", "base=1"),
     ("PUT /parts-databases/{id}/content", "base=1"),
     ("DELETE /parts-databases/{id}/parts", "number=x"),
@@ -562,6 +606,15 @@ fn sample(b: &Browser, method: String, path: &str, folder: &str) -> Asked {
 
 /// Bodies [`fitting`] cannot find, because the errors do not say where they are.
 const BODIES: &[(&str, &str)] = &[
+    ("POST /documentations/scan", r#""x""#),
+    ("PUT /documentations/locations/{id}", r#""x""#),
+    ("PUT /documentations/{id}/sticker", "[]"),
+    ("PUT /documentations/{id}/files/{file}", r#""x""#),
+    ("POST /documentations/{id}/files/{file}/comments", r#""x""#),
+    (
+        "POST /documentations/shares",
+        r#"{"documentations": ["x"], "members": [], "share": true}"#,
+    ),
     (
         "POST /orders",
         r#"{"name": "x", "source": {"from": "data", "data": {}}}"#,

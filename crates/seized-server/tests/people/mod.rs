@@ -220,6 +220,15 @@ impl Browser {
         answer
     }
 
+    /// Confirms who they are and makes an access token for `product` alone.
+    pub fn token(&self, product: &str) -> String {
+        self.prove();
+        let org = &self.organizations()[0]["organization"];
+        let asked = json!({"name": "script", "organization": org, "product": product, "days": 5});
+        let made = self.ok("POST", "/identity/tokens", asked);
+        made["secret"].as_str().unwrap().to_string()
+    }
+
     pub fn get(&self, path: &str) -> Value {
         self.ok("GET", path, Value::Null)
     }
