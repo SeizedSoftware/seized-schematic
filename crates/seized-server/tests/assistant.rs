@@ -90,15 +90,23 @@ fn plant(s: &Server) -> Browser {
     boss
 }
 
-/// Chat `id` when nobody works on it any more.
+/// Chat `id` when nobody works on it any more. Fails when nothing happens in it for a while;
+/// how long all of it takes depends on the computer's disk, since every step is committed.
 fn settled(b: &Browser, id: &str) -> Value {
-    let start = Instant::now();
+    let mut last = (Instant::now(), Value::Null);
     loop {
         let chat = b.get(&format!("/assistant/chats/{id}"));
         if chat["waits"] != "Assistant" {
             return chat;
         }
-        assert!(start.elapsed() < Duration::from_secs(20), "{chat}");
+        if chat != last.1 {
+            last = (Instant::now(), chat);
+        }
+        assert!(
+            last.0.elapsed() < Duration::from_secs(20),
+            "stands still: {}",
+            last.1
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
