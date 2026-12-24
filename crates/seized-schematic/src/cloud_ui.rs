@@ -99,6 +99,17 @@ pub struct CloudDialog {
     pub notice: Option<String>,
     /// The name of a parts database to create online (CLD-038).
     pub new_parts_database: String,
+    pub use_collection: Option<UseCollection>,
+}
+
+/// A library collection about to become the parts source (CLD-065).
+#[derive(Debug, Clone, PartialEq)]
+pub struct UseCollection {
+    pub collection: seized_core::cloud::Collection,
+    /// The directory scheme that takes its macros; none when empty.
+    pub scheme: String,
+    /// The name of a scheme to create for it instead.
+    pub new_scheme: String,
 }
 
 impl AppState {
@@ -265,7 +276,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         if state_library.as_deref() == Some(k.id.as_str()) {
                             ui.label(i.tr("in use"));
                         } else if ui.small_button(i.tr("Use as parts database")).clicked() {
-                            requests.push(Request::UseCollection(k.id.clone()));
+                            requests.push(Request::ChooseScheme(k.clone()));
                         }
                     });
                 }
@@ -303,6 +314,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             });
         });
     confirm_window(ctx, &i, &mut d, &mut requests);
+    use_collection_window(state, ctx, &i, &mut d, &mut requests);
     if let (Some(o), Some(sh)) = (d.overview.clone(), d.share.as_mut()) {
         let mut keep = true;
         let mut asked = None;
@@ -455,6 +467,56 @@ fn parts_databases_ui(
 }
 
 /// The open question, if any.
+/// Asks where the macros of a collection go before it becomes the parts source (CLD-065).
+fn use_collection_window(
+    state: &AppState,
+    ctx: &egui::Context,
+    i: &crate::i18n::I18n,
+    d: &mut CloudDialog,
+    requests: &mut Vec<Request>,
+) {
+    let Some(mut u) = d.use_collection.take() else {
+        return;
+    };
+    let (mut open, mut done) = (true, false);
+    egui::Window::new(i.tr("Use library collection"))
+        .open(&mut open)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            ui.label(format!(
+                "{} ({})",
+                u.collection.name,
+                u.collection.parts.len()
+            ));
+            ui.label(i.tr(
+                "Its released parts become your parts database. Macros they name overwrite those of the same name in the directory scheme.",
+            ));
+            let none = i.tr("Without macros").to_string();
+            ui.add_enabled_ui(u.new_scheme.trim().is_empty(), |ui| {
+                egui::ComboBox::from_label(i.tr("Directory scheme for the macros"))
+                    .selected_text(if u.scheme.is_empty() { &none } else { &u.scheme })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut u.scheme, String::new(), &none);
+                        for s in state.directory_schemes.iter() {
+                            if s.origin != seized_core::scheme::SchemeOrigin::Cloud {
+                                ui.selectable_value(&mut u.scheme, s.name.clone(), &s.name);
+                            }
+                        }
+                    });
+            });
+            ui.horizontal(|ui| {
+                let l = ui.label(i.tr("Or a new scheme with folders of its own"));
+                ui.text_edit_singleline(&mut u.new_scheme).labelled_by(l.id);
+            });
+            done = ui.button(i.tr("Use as parts database")).clicked();
+        });
+    if done {
+        requests.push(Request::UseCollection(u));
+    } else if open {
+        d.use_collection = Some(u);
+    }
+}
+
 fn confirm_window(
     ctx: &egui::Context,
     i: &crate::i18n::I18n,
@@ -590,6 +652,10 @@ fn run_request(
             );
             Ok(false)
         }
+        Request::ShowInViewer(item) => {
+            state.show_in_viewer(&item.id)?;
+            Ok(false)
+        }
         Request::Older(item, format) => {
             d.confirm = Some(Confirm::Older(item, format));
             Ok(false)
@@ -650,9 +716,38 @@ fn run_request(
             state.open_library_migration(k)?;
             Ok(false)
         }
-        Request::UseCollection(id) => {
-            let n = state.use_library_collection(conn, &id)?;
-            d.notice = Some(format!("{n} {}", i.tr("parts downloaded from the library")));
+        Request::ChooseScheme(collection) => {
+            d.use_collection = Some(UseCollection {
+                collection,
+                scheme: String::new(),
+                new_scheme: String::new(),
+            });
+            Ok(false)
+        }
+        Request::UseCollection(u) => {
+            let new = u.new_scheme.trim().to_string();
+            if !new.is_empty() && state.directory_schemes.get(&new).is_none() {
+                state.new_library_scheme(&new)?;
+            }
+            let scheme = if new.is_empty() { u.scheme } else { new };
+            let (parts, files) = state.use_library_collection(conn, &u.collection.id, &scheme)?;
+            let mut told = format!(
+                "{parts} {} · {files} {}",
+                i.tr("parts downloaded from the library"),
+                i.tr("files")
+            );
+            if !scheme.is_empty()
+                && scheme
+                    != state
+                        .settings
+                        .text(seized_core::master_data::DIRECTORY_SCHEME_SETTING)
+            {
+                told = format!(
+                    "{told}. {} {scheme}",
+                    i.tr("To place its macros, choose this directory scheme:")
+                );
+            }
+            d.notice = Some(told);
             Ok(false)
         }
         Request::DownloadScheme(scheme) => {

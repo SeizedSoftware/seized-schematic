@@ -21,7 +21,7 @@ use crate::revisions::{self, Kind, Revision, next_revision};
 use crate::storage::{Incoming, Received, bad, blob, hash_file, not_found};
 use crate::{ApiError, AppState, internal, with};
 
-mod sheet;
+pub(crate) mod sheet;
 
 pub(crate) const FILES: Kind = Kind {
     table: "parts_databases",
@@ -228,7 +228,7 @@ pub(crate) async fn sheet(
                 SheetTab::Drilling,
             ]
             .into_iter()
-            .map(|t| shown.table(p, part.id, t))
+            .map(|t| shown.table(&p.session, part.id, t))
             .collect(),
             problems: seized_core::parts::check(doc, part),
         }))
@@ -256,7 +256,7 @@ pub(crate) async fn change_sheet(
 ) -> Result<axum::Json<RevisionedFile>, ApiError> {
     let (db, ()) = edit(s, h, id, Some(e.revision), move |p| {
         let part = part_id(p, &e.number, &e.variant)?;
-        sheet::run(p, part, &e.steps, &language(&e.language))
+        sheet::run(&mut p.session, part, &e.steps, &language(&e.language))
     })
     .await?;
     Ok(axum::Json(db))
@@ -291,7 +291,7 @@ pub(crate) async fn placements(
             .map(|o| PlacementSheet {
                 name: o.text(PLACEMENT_NAME_KEY).into(),
                 properties: shown.fields(&p.session.registry, doc, o),
-                table: shown.table(p, o.id, SheetTab::Placement),
+                table: shown.table(&p.session, o.id, SheetTab::Placement),
             })
             .collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));
@@ -340,7 +340,7 @@ pub(crate) async fn create_placement(
             o.props
                 .insert_raw(PLACEMENT_NAME_KEY, 0, Value::Text(name.into()));
         }
-        sheet::commit(p, vec![insert])
+        sheet::commit(&mut p.session, vec![insert])
     })
     .await?;
     Ok((StatusCode::CREATED, axum::Json(db)))
@@ -355,7 +355,7 @@ pub(crate) async fn change_placement(
 ) -> Result<axum::Json<RevisionedFile>, ApiError> {
     let (db, ()) = edit(s, h, id, Some(e.revision), move |p| {
         let placement = placement_id(p, &e.name)?;
-        sheet::run(p, placement, &e.steps, &language(&e.language))
+        sheet::run(&mut p.session, placement, &e.steps, &language(&e.language))
     })
     .await?;
     Ok(axum::Json(db))
@@ -371,7 +371,7 @@ pub(crate) async fn delete_placement(
     let (db, ()) = edit(s, h, id, None, move |p| {
         let placement = placement_id(p, &n.name)?;
         let changes = seized_core::parts::delete(&p.session.doc, &[placement])?;
-        sheet::commit(p, changes)
+        sheet::commit(&mut p.session, changes)
     })
     .await?;
     Ok(axum::Json(db))
@@ -445,7 +445,8 @@ pub(crate) async fn create_part(
         p.session
             .commit("Create part", vec![insert])
             .map_err(|e| e.to_string())?;
-        let changes = sheet::value_changes(p, part, &e.properties, &language(&e.language))?;
+        let changes =
+            sheet::value_changes(&p.session, part, &e.properties, &language(&e.language))?;
         if !changes.is_empty() {
             p.session
                 .commit("Part properties", changes)
@@ -466,7 +467,8 @@ pub(crate) async fn change_part(
 ) -> Result<axum::Json<RevisionedFile>, ApiError> {
     let (db, ()) = edit(s, h, id, None, move |p| {
         let part = part_id(p, &e.number, &e.variant)?;
-        let changes = sheet::value_changes(p, part, &e.properties, &language(&e.language))?;
+        let changes =
+            sheet::value_changes(&p.session, part, &e.properties, &language(&e.language))?;
         p.session
             .commit("Part properties", changes)
             .map_err(|e| e.to_string())?;

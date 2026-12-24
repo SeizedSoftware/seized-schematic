@@ -5626,6 +5626,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::cloud_parts_upload::register(&mut r);
     crate::catalog_ui::register(&mut r);
     crate::viewer_publish::register(&mut r);
+    crate::viewer_window::register(&mut r);
     crate::harness_library_ui::register(&mut r);
     crate::harness_project_ui::register(&mut r);
     crate::harness_place_ui::register(&mut r);

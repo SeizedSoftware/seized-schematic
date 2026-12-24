@@ -10,7 +10,7 @@ const dialog = (page) => page.locator("dialog[open]");
 
 test("projects and files are uploaded, shown, shared and published", async ({ server, page, context, browser }) => {
   test.setTimeout(240_000);
-  const admin = await server.company(context, "Acme", "ada@example.com");
+  const admin = await server.company(context, "Data", "dana@example.com");
   await page.goto(server.url + "/account/");
   await page.getByRole("link", { name: /Data management/ }).click();
   await expect(page.getByRole("heading", { name: "Data management" })).toBeVisible();

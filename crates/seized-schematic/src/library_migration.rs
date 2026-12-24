@@ -56,8 +56,9 @@ impl AppState {
             collection: Some(collection.to_string()),
             ..Default::default()
         })?;
+        let definitions = client.library_properties()?;
         let (database, written) = change_cloud_database(&client, target, |db| {
-            crate::cloud_library::write_parts(db, &parts)
+            crate::cloud_library::write_parts(db, &definitions, &parts)
         })?;
         let work = crate::cloud_ui::WorkDir::new()?;
         let mut documents = 0;
@@ -71,7 +72,11 @@ impl AppState {
                 client.download_document(&d.id, &local)?;
                 client.upload_scheme_file(
                     scheme,
-                    &format!("documents/{}", d.key),
+                    // Where a desktop program that uses the scheme looks for macros.
+                    &match seized_core::macros::Kind::of_path(std::path::Path::new(&d.key)) {
+                        Some(_) => format!("macros/{}", d.key),
+                        None => format!("documents/{}", d.key),
+                    },
                     d.modified,
                     &local,
                 )?;

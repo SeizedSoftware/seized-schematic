@@ -222,6 +222,7 @@ pub fn solids(
                     enclosure: false,
                     positions: b.mesh.positions,
                     triangles: b.mesh.triangles,
+                    colors: Vec::new(),
                 })
         })
         .collect()

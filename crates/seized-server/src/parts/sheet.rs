@@ -5,14 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use seized_core::command::Change;
+use seized_core::command::{Change, Session};
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::part_structure::{self as ps, Rows};
 use seized_core::props::{Editor, PropertyDef, PropertyRegistry, Slots};
 use seized_core::value::{DisplayFormat, Lang, Value, ValueType};
 use seized_core::{drilling, function_template, parts, product_groups};
 use seized_i18n::I18n;
-use seized_store::parts_store::PartsDb;
 use serde::{Deserialize, Serialize};
 
 /// One value a list offers.
@@ -108,13 +107,13 @@ pub(crate) enum Step {
 }
 
 /// How texts are shown: names in the page's language, values as its member writes them.
-pub(super) struct Shown {
+pub(crate) struct Shown {
     names: I18n,
     format: DisplayFormat,
 }
 
 impl Shown {
-    pub(super) fn new(language: &str) -> Shown {
+    pub(crate) fn new(language: &str) -> Shown {
         let language = match language.trim() {
             "" => "en",
             l => l,
@@ -200,7 +199,7 @@ impl Shown {
 
     /// The fields of `o`: every property a user sees, in a fixed order; one with several
     /// values has a field for each it has, or an empty first one.
-    pub(super) fn fields(
+    pub(crate) fn fields(
         &self,
         registry: &PropertyRegistry,
         doc: &Document,
@@ -290,8 +289,8 @@ impl Shown {
     }
 
     /// The rows of `tab` under `parent`, and an empty one for a row to add.
-    pub(super) fn table(&self, p: &PartsDb, parent: ObjectId, tab: SheetTab) -> RowTable {
-        let (registry, doc) = (&p.session.registry, &p.session.doc);
+    pub(crate) fn table(&self, p: &Session, parent: ObjectId, tab: SheetTab) -> RowTable {
+        let (registry, doc) = (&p.registry, &p.doc);
         RowTable {
             tab,
             rows: rows(doc, parent, tab)
@@ -349,19 +348,18 @@ fn slot_of(name: &str) -> Result<(&str, u16), String> {
 }
 
 /// The changes giving object `id` the texts `values`, each read by its property's parser.
-pub(super) fn value_changes(
-    p: &PartsDb,
+pub(crate) fn value_changes(
+    p: &Session,
     id: ObjectId,
     values: &BTreeMap<String, String>,
     lang: &Lang,
 ) -> Result<Vec<Change>, String> {
-    let o = p.session.doc.get(id).ok_or("The part is gone")?;
+    let o = p.doc.get(id).ok_or("The part is gone")?;
     values
         .iter()
         .map(|(name, text)| {
             let (key, slot) = slot_of(name)?;
             let def = p
-                .session
                 .registry
                 .get(&o.class, key)
                 .filter(|d| !d.internal && d.slots.accepts(slot))
@@ -377,8 +375,8 @@ pub(super) fn value_changes(
 }
 
 /// Runs `steps` on the rows of `parent`, one after another in the parts session.
-pub(super) fn run(
-    p: &mut PartsDb,
+pub(crate) fn run(
+    p: &mut Session,
     parent: ObjectId,
     steps: &[Step],
     lang: &Lang,
@@ -386,7 +384,7 @@ pub(super) fn run(
     // Rows added here are named by the page until they have an id.
     let mut added: HashMap<&str, ObjectId> = HashMap::new();
     for step in steps {
-        let doc = &p.session.doc;
+        let doc = &p.doc;
         let row = |name: &str| -> Result<(ObjectId, SheetTab), String> {
             let id = added
                 .get(name)
@@ -449,8 +447,8 @@ pub(super) fn run(
 /// Puts the values of property `key` of `id` into the order of `slots` (see [`Step::Order`]),
 /// which names every slot that has one (CLD-039: values under a property are sorted,
 /// properties are not).
-fn order(p: &PartsDb, id: ObjectId, key: &str, slots: &[u16]) -> Result<Vec<Change>, String> {
-    let o = p.session.doc.get(id).ok_or("The part is gone")?;
+fn order(p: &Session, id: ObjectId, key: &str, slots: &[u16]) -> Result<Vec<Change>, String> {
+    let o = p.doc.get(id).ok_or("The part is gone")?;
     let own: BTreeMap<u16, &Value> = values(o, key).collect();
     let mut named: Vec<u16> = slots.iter().copied().filter(|s| *s != 0).collect();
     named.sort_unstable();
@@ -462,8 +460,7 @@ fn order(p: &PartsDb, id: ObjectId, key: &str, slots: &[u16]) -> Result<Vec<Chan
     places
         .zip(slots)
         .map(|(slot, from)| {
-            p.session
-                .registry
+            p.registry
                 .get(&o.class, key)
                 .filter(|d| d.slots.accepts(slot))
                 .ok_or_else(|| format!("{key} does not take so many values"))?;
@@ -478,12 +475,11 @@ fn order(p: &PartsDb, id: ObjectId, key: &str, slots: &[u16]) -> Result<Vec<Chan
 }
 
 /// Commits `changes`, when there are any.
-pub(super) fn commit(p: &mut PartsDb, changes: Vec<Change>) -> Result<(), String> {
+pub(crate) fn commit(p: &mut Session, changes: Vec<Change>) -> Result<(), String> {
     if changes.is_empty() {
         return Ok(());
     }
-    p.session
-        .commit("Change part", changes)
+    p.commit("Change part", changes)
         .map(drop)
         .map_err(|e| e.to_string())
 }

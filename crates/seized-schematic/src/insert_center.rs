@@ -819,7 +819,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 && folder_row(ui, i.tr("Parts catalog portal")).clicked()
             {
                 let text = state.insert_center.searched.clone();
-                if let Err(e) = state.open_portal_search(&text) {
+                if let Err(e) = state.open_center_portal(&text) {
                     state.report_error(e);
                 }
             }
@@ -932,7 +932,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 && folder_row(ui, &format!("{} ({n})", i.tr("Parts catalog portal"))).clicked()
             {
                 let text = state.insert_center.searched.clone();
-                if let Err(e) = state.open_portal_search(&text) {
+                if let Err(e) = state.open_center_portal(&text) {
                     state.report_error(e);
                 }
             }

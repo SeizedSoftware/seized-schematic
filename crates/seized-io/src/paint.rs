@@ -446,6 +446,9 @@ pub fn qr<S: Surface>(
 /// Draws the plot frame (ADR-0014): sheet edge, drawing border, column designations along
 /// the top, row designations down the left, and the title block, grown with the page scale.
 pub fn frame<S: Surface>(s: &mut S, f: &FrameView, ink: Rgba) {
+    if f.hidden {
+        return;
+    }
     let k = f.scale;
     let (w, h) = f.size_mm;
     let m = seized_core::coords::FRAME_MARGIN_MM * k;

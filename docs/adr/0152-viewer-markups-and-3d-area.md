@@ -79,3 +79,13 @@ team limit, and the navigation cube's view directions. The server calls them; it
   password given to the command reach the relay as `SEIZED_MAIL_USER` and `SEIZED_MAIL_PASSWORD`, never on its
   command line. The desktop program does not speak SMTP, for the reasons above; the server does for the comments
   of production orders (ADR-0296).
+
+## Amendment (2026-12-24, T14.31)
+
+* **An attachment is a file on the server**, up to 100 MB, stored by its hash like every other content. It goes with its
+  red-lining. Pictures are shown in the page, everything else is downloaded.
+* **Drawing has undo, redo, cut, copy and paste** for the elements of the active red-lining; files are not copied.
+* **The desktop shows red-linings** in its viewer window, where their status can be changed. Hidden markups come back
+  when the project gets a new version or somebody adds one.
+* **3D models have their colours** in the published form. A click marks an object and shows its name.
+* Mails go out as the operator configured them ([ADR-0301](0301-accounts-and-organizations.md)).

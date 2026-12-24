@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use seized_core::catalog;
 use seized_core::cloud::{
-    CatalogPage, CatalogPart, CatalogSearch, DataType, Feedback, PartRequest, PortalAccess,
+    Answers, CatalogFilters, CatalogPage, CatalogPart, CatalogSearch, DataType, Feedback, Narrowed,
+    PartRequest, PortalAccess, Selector, SelectorWay,
 };
 use seized_core::parts_exchange::{Behaviour, Imported};
 
@@ -43,6 +44,26 @@ impl AppState {
         self.import_parts(&files, None, behaviour, scheme, "", false)
     }
 
+    /// Insert part (CLD-046): the part imported as [`AppState::catalog_import`] does and put on
+    /// the cursor, with the catalog's macro where it has one.
+    pub fn catalog_insert_part(
+        &mut self,
+        c: &Connection,
+        part: &CatalogPart,
+        behaviour: Behaviour,
+        scheme: &str,
+    ) -> Result<(), String> {
+        if self.selected_page.is_none() {
+            return Err("Open the page the part goes on".into());
+        }
+        self.catalog_import(c, std::slice::from_ref(&part.id), behaviour, scheme)?;
+        if catalog::offers_macro(part) {
+            let file = self.fetch_catalog_macro(c, part)?;
+            return self.insert_part_macro(&file, None, &part.number, &part.variant);
+        }
+        self.insert_device(&part.number, &part.variant)
+    }
+
     /// Where downloaded catalog macros are kept: they are placed from there.
     fn catalog_macro_dir(&self) -> PathBuf {
         self.config
@@ -59,6 +80,12 @@ impl AppState {
         c: &Connection,
         part: &CatalogPart,
     ) -> Result<(), String> {
+        let path = self.fetch_catalog_macro(c, part)?;
+        self.insert_macro_from(path)
+    }
+
+    /// The part's logic macro, downloaded.
+    fn fetch_catalog_macro(&self, c: &Connection, part: &CatalogPart) -> Result<PathBuf, String> {
         if !catalog::offers_macro(part) {
             return Err(format!("{} has no logic macro", part.number));
         }
@@ -80,7 +107,7 @@ impl AppState {
             seized_core::macros::Kind::Window.extension()
         ));
         self.cloud_client(c)?.catalog_macro(&part.id, &path)?;
-        self.insert_macro_from(path)
+        Ok(path)
     }
 
     /// Commercial data of `parts` written as CSV to `to` (CLD-048).
@@ -123,6 +150,21 @@ impl AppState {
     /// Opens the portal on a search for `text`, sent as typed (DEV-012, PART-007: the insert
     /// center's operators, wildcards and properties mean nothing there). Returns the hits.
     pub fn open_portal_search(&mut self, text: &str) -> Result<usize, String> {
+        let d = self.portal_on(text)?;
+        let total = d.page.total;
+        self.portal_dialog = Some(d);
+        Ok(total)
+    }
+
+    /// Opens the insert center's own portal window on a search for `text` (DEV-012): the one
+    /// opened from the ribbon stays as it is.
+    pub fn open_center_portal(&mut self, text: &str) -> Result<(), String> {
+        self.center_portal = Some(self.portal_on(text)?);
+        Ok(())
+    }
+
+    /// The portal window on a search for `text`.
+    fn portal_on(&self, text: &str) -> Result<PortalDialog, String> {
         let c = load_connection(&self.config.root)
             .ok_or("Connect to the data management server first")?;
         let client = self.cloud_client(&c)?;
@@ -131,16 +173,12 @@ impl AppState {
             ..Default::default()
         };
         let page = client.search_catalog(&search)?;
-        let total = page.total;
-        let list = client.download_list()?;
-        self.portal_dialog = Some(PortalDialog {
-            empty: total == 0,
+        Ok(PortalDialog {
+            empty: page.total == 0,
             search,
             page,
-            list,
-            ..PortalDialog::default()
-        });
-        Ok(total)
+            ..PortalDialog::opened(&client)?
+        })
     }
 
     /// The portal's hits for `text`, without opening it (DEV-012: the count in the insert
@@ -176,9 +214,35 @@ pub struct PortalDialog {
     pub message: Option<String>,
     /// The last search found nothing (CLD-050: a request is offered).
     pub empty: bool,
+    /// What the filters offer (CLD-042).
+    pub filters: CatalogFilters,
+    /// The manufacturers' selection aids and configurators (CLD-043).
+    pub selectors: Vec<Selector>,
+    /// The selection aid in use, whose parts the list shows.
+    pub guide: Option<Guide>,
+    /// A configurator was opened: what it found is in the download list when the user is back.
+    pub away: bool,
+}
+
+/// A selection aid in use (CLD-043).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Guide {
+    pub selector: Selector,
+    pub answers: Answers,
+    pub state: Narrowed,
 }
 
 impl PortalDialog {
+    /// The window with what it needs from the server.
+    fn opened(client: &seized_cloud::Client) -> Result<PortalDialog, String> {
+        Ok(PortalDialog {
+            list: client.download_list()?,
+            filters: client.catalog_filters()?,
+            selectors: client.catalog_selectors()?,
+            ..PortalDialog::default()
+        })
+    }
+
     /// Select all (CLD-045): the rows of the page shown.
     pub fn select_all(&mut self) {
         self.chosen = self.page.rows.iter().map(|p| p.id.clone()).collect();
@@ -194,6 +258,11 @@ enum Ask {
     AddToList(Vec<String>),
     RemoveFromList(String),
     Import(Vec<String>),
+    InsertPart(CatalogPart),
+    /// Selection aid by its place in the list; none ends it.
+    Guide(Option<usize>),
+    Narrow(usize),
+    ReadList,
     InsertMacro(CatalogPart),
     Csv(Vec<CatalogPart>),
     SendFeedback,
@@ -219,6 +288,13 @@ fn row_ui(ui: &mut egui::Ui, i: &I18n, d: &mut PortalDialog, p: &CatalogPart, as
         if ui.small_button(i.tr("Import")).clicked() {
             asks.push(Ask::Import(vec![p.id.clone()]));
         }
+        if ui
+            .small_button(i.tr("Insert part"))
+            .on_hover_text(i.tr("Import the part and place it on the page"))
+            .clicked()
+        {
+            asks.push(Ask::InsertPart(p.clone()));
+        }
         if catalog::offers_macro(p) && ui.small_button(i.tr("Insert macro")).clicked() {
             asks.push(Ask::InsertMacro(p.clone()));
         }
@@ -226,7 +302,11 @@ fn row_ui(ui: &mut egui::Ui, i: &I18n, d: &mut PortalDialog, p: &CatalogPart, as
             asks.push(Ask::AddToList(vec![p.id.clone()]));
         }
         if ui.small_button(i.tr("Feedback…")).clicked() {
-            d.feedback = Some((p.clone(), Feedback::default()));
+            let feedback = Feedback {
+                kind: catalog::FEEDBACK_KINDS[0].into(),
+                ..Default::default()
+            };
+            d.feedback = Some((p.clone(), feedback));
         }
         if let Some(url) = &p.data_sheet {
             ui.hyperlink_to(i.tr("Data sheet"), url);
@@ -235,15 +315,122 @@ fn row_ui(ui: &mut egui::Ui, i: &I18n, d: &mut PortalDialog, p: &CatalogPart, as
     ui.end_row();
 }
 
-/// The portal window.
+/// The portal windows: the ribbon's and the insert center's (DEV-012).
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
-    let Some(mut d) = state.portal_dialog.take() else {
+    if let Some(d) = state.portal_dialog.take() {
+        state.portal_dialog = portal(state, ctx, d, false);
+    }
+    if let Some(d) = state.center_portal.take() {
+        state.center_portal = portal(state, ctx, d, true);
+    }
+}
+
+/// A combo box of `values` with an entry for all; what is typed nowhere cannot be wrong.
+fn filter_box(ui: &mut egui::Ui, i: &I18n, label: &str, chosen: &mut String, values: &[String]) {
+    ui.label(i.tr(label));
+    let shown = if chosen.is_empty() {
+        i.tr("All").to_string()
+    } else {
+        chosen.clone()
+    };
+    egui::ComboBox::from_id_salt(label)
+        .selected_text(shown)
+        .width(260.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(chosen, String::new(), i.tr("All"));
+            for v in values {
+                ui.selectable_value(chosen, v.clone(), v);
+            }
+        });
+    ui.end_row();
+}
+
+/// The manufacturers' selection aids and configurators (CLD-043).
+fn selectors(ui: &mut egui::Ui, i: &I18n, d: &mut PortalDialog, server: &str, asks: &mut Vec<Ask>) {
+    if d.selectors.is_empty() {
+        ui.label(i.tr("There are none."));
+    }
+    // What is configured: the part chosen last, else nothing (the configurator asks).
+    let part = d.detail.as_ref().map_or("", |p| p.number.as_str());
+    for (k, s) in d.selectors.iter().enumerate() {
+        let name = format!("{} {}", s.manufacturer, s.name);
+        match &s.way {
+            SelectorWay::Guide(_) => {
+                if ui.button(name).on_hover_text(&s.description).clicked() {
+                    asks.push(Ask::Guide(Some(k)));
+                }
+            }
+            SelectorWay::Configurator(url) => {
+                let hint = if part.is_empty() {
+                    i.tr("Opens the manufacturer's configurator in the browser")
+                        .to_string()
+                } else {
+                    format!(
+                        "{} {part}",
+                        i.tr("Opens the manufacturer's configurator in the browser with")
+                    )
+                };
+                if ui.button(format!("{name} ↗")).on_hover_text(hint).clicked() {
+                    let back = format!("{server}/catalog/#configured=");
+                    let to = catalog::configurator_address(url, part, &back);
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(to));
+                    d.away = true;
+                }
+            }
+        }
+    }
+    let Some(g) = d.guide.as_mut() else {
         return;
     };
+    ui.separator();
+    ui.strong(&g.selector.name);
+    let mut changed = false;
+    egui::Grid::new("portal_guide").show(ui, |ui| {
+        for q in &g.state.questions {
+            let answer = g.answers.values.entry(q.property.clone()).or_default();
+            let before = answer.clone();
+            filter_box(ui, i, &q.name, answer, &q.values);
+            changed |= *answer != before;
+        }
+    });
+    if changed {
+        asks.push(Ask::Narrow(0));
+    }
+    if ui.button(i.tr("End the selection")).clicked() {
+        asks.push(Ask::Guide(None));
+    }
+}
+
+/// One portal window; gives it back while it stays open.
+fn portal(
+    state: &mut AppState,
+    ctx: &egui::Context,
+    mut d: PortalDialog,
+    center: bool,
+) -> Option<PortalDialog> {
+    let server = load_connection(&state.config.root)
+        .map(|c| c.url.trim_end_matches('/').to_string())
+        .unwrap_or_default();
     let i = state.i18n.clone();
     let mut open = true;
     let mut asks = Vec::new();
-    egui::Window::new(i.tr("Parts catalog portal"))
+    // Back from a configurator, the download list has what it found.
+    if d.away && ctx.input(|k| k.events.contains(&egui::Event::WindowFocused(true))) {
+        d.away = false;
+        asks.push(Ask::ReadList);
+    }
+    let (id, title) = if center {
+        (
+            "center_catalog_portal",
+            i.tr("Parts catalog portal of the insert center"),
+        )
+    } else {
+        ("catalog_portal", i.tr("Parts catalog portal"))
+    };
+    let window = egui::Id::unique(id);
+    crate::help::name_dialog(ctx, window, "catalog_portal");
+    egui::Window::new(title)
+        .id(window)
         .open(&mut open)
         .default_size([900.0, 560.0])
         // NEWS-031: small enough to stay beside the page, whatever the display's scale is.
@@ -265,12 +452,15 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             });
             egui::CollapsingHeader::new(i.tr("Filter")).show(ui, |ui| {
                 egui::Grid::new("portal_filter").show(ui, |ui| {
-                    ui.label(i.tr("Manufacturer"));
-                    ui.text_edit_singleline(&mut d.search.manufacturer);
-                    ui.end_row();
-                    ui.label(i.tr("Product group"));
-                    ui.text_edit_singleline(&mut d.search.product_group);
-                    ui.end_row();
+                    let (f, s) = (&d.filters, &mut d.search);
+                    for (label, chosen, values) in [
+                        ("Manufacturer", &mut s.manufacturer, &f.manufacturers),
+                        ("Product group", &mut s.product_group, &f.product_groups),
+                        ("Manufacturer catalog", &mut s.catalog, &f.catalogs),
+                        ("Standard classification", &mut s.class, &f.classes),
+                    ] {
+                        filter_box(ui, &i, label, chosen, values);
+                    }
                 });
                 ui.horizontal_wrapped(|ui| {
                     for t in DataType::ALL {
@@ -289,6 +479,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     i.tr("Open data standard only"),
                 );
             });
+            egui::CollapsingHeader::new(i.tr("Selectors"))
+                .open(d.guide.is_some().then_some(true))
+                .show(ui, |ui| selectors(ui, &i, &mut d, &server, &mut asks));
             if let Some(m) = &d.message {
                 ui.label(m);
             }
@@ -343,11 +536,17 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 .show(ui, |ui| {
                     for p in d.list.clone() {
                         ui.horizontal(|ui| {
-                            ui.label(format!("{} {}", p.number, p.type_number));
+                            if ui.link(&p.number).clicked() {
+                                asks.push(Ask::Detail(p.clone()));
+                            }
+                            ui.label(&p.type_number);
                             if ui.small_button("✖").clicked() {
                                 asks.push(Ask::RemoveFromList(p.id.clone()));
                             }
                         });
+                    }
+                    if ui.button(i.tr("Read again")).clicked() {
+                        asks.push(Ask::ReadList);
                     }
                     ui.horizontal(|ui| {
                         egui::ComboBox::from_id_salt("portal_behaviour")
@@ -378,6 +577,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             if let Some(p) = d.detail.clone() {
                 ui.separator();
                 ui.heading(format!("{} ({})", p.number, p.variant));
+                // CLD-044 AC: not offered for parts without graphics.
+                if catalog::offers_viewer(&p)
+                    && ui
+                        .button(i.tr("Show the 2D and 3D graphics"))
+                        .on_hover_text(i.tr("Opens the part in the browser"))
+                        .clicked()
+                {
+                    let to = format!("{server}/catalog/#tab=parts&part={}", p.id);
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(to));
+                }
                 egui::Grid::new("portal_detail").show(ui, |ui| {
                     for (k, v) in [
                         ("Manufacturer", &p.manufacturer),
@@ -403,27 +612,36 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                 }
             }
         });
-    dialogs(ctx, &i, &mut d, &mut asks);
+    dialogs(ctx, &i, &mut d, center, &mut asks);
     for a in asks {
         if let Err(e) = run(state, &mut d, a) {
             d.message = Some(e);
         }
     }
-    if open {
-        state.portal_dialog = Some(d);
-    }
+    open.then_some(d)
 }
 
 /// The feedback and request dialogs (CLD-049, CLD-050).
-fn dialogs(ctx: &egui::Context, i: &I18n, d: &mut PortalDialog, asks: &mut Vec<Ask>) {
+fn dialogs(ctx: &egui::Context, i: &I18n, d: &mut PortalDialog, center: bool, asks: &mut Vec<Ask>) {
     if let Some((p, f)) = d.feedback.as_mut() {
         let mut keep = true;
+        let id = egui::Id::unique(if center {
+            "center_catalog_feedback"
+        } else {
+            "catalog_feedback"
+        });
+        crate::help::name_dialog(ctx, id, "catalog_feedback");
         egui::Window::new(format!("{} {}", i.tr("Feedback on"), p.number))
-            .id(egui::Id::unique("catalog_feedback"))
+            .id(id)
             .open(&mut keep)
             .show(ctx, |ui| {
-                ui.text_edit_singleline(&mut f.kind)
-                    .on_hover_text(i.tr("Kind of feedback"));
+                egui::ComboBox::from_label(i.tr("Kind of feedback"))
+                    .selected_text(i.tr(&f.kind))
+                    .show_ui(ui, |ui| {
+                        for k in catalog::FEEDBACK_KINDS {
+                            ui.selectable_value(&mut f.kind, k.to_string(), i.tr(k));
+                        }
+                    });
                 ui.add(crate::widgets::multiline(&mut f.text));
                 ui.checkbox(&mut f.consent, i.tr("I agree to the data protection terms"));
                 // CLD-049 AC: Submit stays off until consent is given.
@@ -440,7 +658,14 @@ fn dialogs(ctx: &egui::Context, i: &I18n, d: &mut PortalDialog, asks: &mut Vec<A
     }
     if let Some(r) = d.request.as_mut() {
         let mut keep = true;
+        let id = egui::Id::unique(if center {
+            "center_catalog_request"
+        } else {
+            "catalog_request"
+        });
+        crate::help::name_dialog(ctx, id, "catalog_request");
         egui::Window::new(i.tr("Request a part"))
+            .id(id)
             .open(&mut keep)
             .show(ctx, |ui| {
                 egui::Grid::new("portal_request").show(ui, |ui| {
@@ -479,7 +704,42 @@ fn run(state: &mut AppState, d: &mut PortalDialog, a: Ask) -> Result<(), String>
     let client = state.cloud_client(&c)?;
     let i = state.i18n.clone();
     match a {
+        Ask::Guide(None) => {
+            d.guide = None;
+            return run(state, d, Ask::Search);
+        }
+        Ask::Guide(Some(k)) => {
+            if let Some(selector) = d.selectors.get(k).cloned() {
+                d.guide = Some(Guide {
+                    selector,
+                    answers: Answers::default(),
+                    state: Narrowed::default(),
+                });
+            }
+            return run(state, d, Ask::Narrow(0));
+        }
+        Ask::Page(n) if d.guide.is_some() => return run(state, d, Ask::Narrow(n)),
+        Ask::Narrow(page) => {
+            if let Some(g) = d.guide.as_mut() {
+                g.answers.page = page;
+                g.answers.values.retain(|_, v| !v.is_empty());
+                g.state = client.narrow_catalog(&g.selector.id, &g.answers)?;
+                d.page = CatalogPage {
+                    total: g.state.total,
+                    rows: g.state.rows.clone(),
+                };
+                d.search.page = page;
+                d.search.page_size = 0;
+                d.chosen.clear();
+                d.empty = false;
+            }
+        }
+        Ask::ReadList => d.list = client.download_list()?,
+        Ask::InsertPart(p) => {
+            state.catalog_insert_part(&c, &p, d.behaviour, &d.scheme.clone())?;
+        }
         Ask::Search | Ask::Page(_) => {
+            d.guide = None;
             if let Ask::Page(n) = a {
                 d.search.page = n;
             } else {
@@ -570,14 +830,11 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
                     "Your account has no access to the parts catalog portal".into(),
                 ));
             }
-            let list = s
+            let d = s
                 .cloud_client(&c)
-                .and_then(|client| client.download_list())
+                .and_then(|client| PortalDialog::opened(&client))
                 .map_err(ActionError::Failed)?;
-            s.portal_dialog = Some(PortalDialog {
-                list,
-                ..PortalDialog::default()
-            });
+            s.portal_dialog = Some(d);
             Ok(())
         },
     );
@@ -637,6 +894,7 @@ mod tests {
             &data,
             &package(&[("ACME.V1", "CATALOG-1"), ("ACME.V2", "CATALOG-2")]),
             &[],
+            None,
         )
         .unwrap();
         let server: Arc<dyn Transport> = Arc::new(seized_server::InProcess::new(&data).unwrap());
@@ -730,7 +988,8 @@ mod tests {
         let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
             .unwrap()
             .secret;
-        seized_server::load_catalog(&data, &package(&[("ACME.V1", "CATALOG-1")]), &[]).unwrap();
+        seized_server::load_catalog(&data, &package(&[("ACME.V1", "CATALOG-1")]), &[], None)
+            .unwrap();
         let server: Arc<dyn Transport> = Arc::new(seized_server::InProcess::new(&data).unwrap());
         let mut s = test_state(tmp.path());
         s.cloud_transport = Some(server.clone());
@@ -787,5 +1046,111 @@ mod tests {
         let d = s.portal_dialog.as_ref().unwrap();
         assert_eq!(d.search.query, "ACME.V1");
         assert_eq!(d.page.total, 1);
+    }
+
+    #[test]
+    fn a_part_goes_from_the_catalog_onto_the_cursor() {
+        // CLD-046: insert part imports the part and puts the catalog's macro on the cursor.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let macros = tmp.path().join("delivered");
+        crate::delivered_content::install(&crate::delivered_content::Target {
+            macros: macros.clone(),
+            templates: tmp.path().join("templates"),
+            parts: tmp.path().join("samples.spdb"),
+        })
+        .unwrap();
+        let file = crate::config_files_ui::files_below(&macros)
+            .unwrap()
+            .into_iter()
+            .map(|(_, file)| file)
+            .find(|f| f.extension().is_some_and(|e| e == "sschwm"))
+            .expect("a delivered window macro");
+        let data = tmp.path().join("server");
+        let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
+            .unwrap()
+            .secret;
+        seized_server::load_catalog(
+            &data,
+            &package(&[("ACME.V1", "9 bar"), ("ACME.V2", "10 bar")]),
+            &[seized_server::CatalogExtra {
+                number: "ACME.V1".into(),
+                variant: "1".into(),
+                macro_file: Some(file.clone()),
+                ..Default::default()
+            }],
+            None,
+        )
+        .unwrap();
+        s.cloud_transport = Some(Arc::new(seized_server::InProcess::new(&data).unwrap()));
+        let conn = Connection {
+            url: "https://cloud.example.com".into(),
+            token,
+        };
+        crate::cloud_ui::save_connection(&s.config.root, &conn).unwrap();
+        s.create_parts_database(&tmp.path().join("Local.spdb"))
+            .unwrap();
+        s.open_center_portal("ACME.V1").unwrap();
+        assert!(s.portal_dialog.is_none(), "DEV-012: a window of its own");
+        let mut d = s.center_portal.take().unwrap();
+        let part = d.page.rows[0].clone();
+        let e = run(&mut s, &mut d, Ask::InsertPart(part.clone())).unwrap_err();
+        assert!(e.contains("page"), "{e}");
+        s.create_project(tmp.path(), "Plant").unwrap();
+        s.create_page("1", seized_core::PageType::SchematicMultiLine, "", "", "")
+            .unwrap();
+        run(&mut s, &mut d, Ask::InsertPart(part)).unwrap();
+        let on_cursor = s.inserting.as_ref().unwrap();
+        assert_eq!(on_cursor.part, Some(("ACME.V1".into(), "1".into())));
+        let db = s.parts_database().unwrap();
+        assert!(parts::find(&db.session.doc, "ACME.V1", "1").is_some());
+        // CLD-042: what the portal draws of the macro.
+        let form = s.macro_form(&[file]).unwrap();
+        assert!(!form.pages.is_empty());
+        assert!(form.pages.iter().all(|p| p.svg.contains(" points=\"")));
+    }
+
+    #[test]
+    fn a_selection_aid_fills_the_portals_list() {
+        use seized_core::cloud::Criterion;
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("server");
+        let token = seized_server::init(&data, "Acme", "a@example.com", "Ada")
+            .unwrap()
+            .secret;
+        let xml = package(&[("ACME.V1", "9 bar"), ("ACME.V2", "10 bar")])
+            .replace(" type_number=", " manufacturer=\"ACME\" type_number=");
+        seized_server::load_catalog(&data, &xml, &[], None).unwrap();
+        let guide = Selector {
+            id: "valves".into(),
+            manufacturer: "ACME".into(),
+            name: "Valves".into(),
+            description: String::new(),
+            way: SelectorWay::Guide(vec![Criterion {
+                name: "Pressure".into(),
+                property: "part.type_number".into(),
+            }]),
+        };
+        seized_server::load_selectors(&data, &[guide]).unwrap();
+        let mut s = test_state(tmp.path());
+        s.cloud_transport = Some(Arc::new(seized_server::InProcess::new(&data).unwrap()));
+        let conn = Connection {
+            url: "https://cloud.example.com".into(),
+            token,
+        };
+        crate::cloud_ui::save_connection(&s.config.root, &conn).unwrap();
+        s.open_portal_search("").unwrap();
+        let mut d = s.portal_dialog.take().unwrap();
+        run(&mut s, &mut d, Ask::Guide(Some(0))).unwrap();
+        assert_eq!(d.page.total, 2);
+        let g = d.guide.as_mut().unwrap();
+        assert_eq!(g.state.questions[0].values, ["9 bar", "10 bar"]);
+        g.answers
+            .values
+            .insert("part.type_number".into(), "10 bar".into());
+        run(&mut s, &mut d, Ask::Narrow(0)).unwrap();
+        assert_eq!(d.page.rows[0].number, "ACME.V2");
+        run(&mut s, &mut d, Ask::Guide(None)).unwrap();
+        assert!(d.guide.is_none() && d.page.total == 2);
     }
 }

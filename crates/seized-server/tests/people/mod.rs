@@ -120,6 +120,27 @@ impl Server {
     }
 }
 
+/// A project backup with a document, an image and a file that belongs to neither.
+pub fn backup(dir: &Path) -> Vec<u8> {
+    let path = dir.join("made.sschbak");
+    let mut db = seized_store::ProjectDb::create(&path).unwrap();
+    for (name, data) in [
+        (
+            ".package/backup.toml",
+            "project = \"Plant\"\nsubdirectory = \"\"\ndescription = \"\"\ncreated_by = \"Ada\"\ncreated_at = 0\n",
+        ),
+        ("documents/pumps/manual.pdf", "%PDF"),
+        ("images/logo.png", "png"),
+        ("models/cabinet.step", "step"),
+    ] {
+        db.add_basic_file(name, data.as_bytes()).unwrap();
+    }
+    drop(db);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    bytes
+}
+
 pub fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
     let rest = text
         .split_once(from)
