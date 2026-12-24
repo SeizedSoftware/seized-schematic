@@ -151,6 +151,18 @@ Changes to projects are saved as you make them, so little or nothing is lost. At
 * **Reopen project** opens the project that was open.
 * **Pack problem report** writes an archive with the report beside it, which you can send to support. Nothing is sent by itself.
 
+<a id="problem-report"></a>
+<!-- help: #problem_report -->
+### Report a problem
+
+**Problem report…** in the library catalog of the configurator collects what support needs.
+
+1. Describe what you did and what went wrong, and choose a **Priority**.
+2. Tick what goes along: **The complete model**, the files it uses, **Plug-ins** and **Recorded database queries**.
+3. **Save** writes the archive. **Save and write a mail** also opens a mail to support: attach the archive to it.
+
+Open the archive first if you want to take something out.
+
 <a id="updates"></a>
 <!-- help: #updates; #addon_licence -->
 ### Get a new version or an add-on

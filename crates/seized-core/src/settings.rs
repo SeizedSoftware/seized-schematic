@@ -91,6 +91,8 @@ pub enum SettingType {
     Choice(&'static [&'static str]),
     /// A file or directory path; may contain path variables.
     Path,
+    /// A password, stored encrypted with the installation's key (ADR-0183) and never shown.
+    Secret,
     /// A font family installed on the computer; empty for the built-in font (GED-053).
     Font,
     /// A colour as `#rrggbb`.
@@ -312,6 +314,7 @@ impl SettingDef {
                 SettingType::Text
                 | SettingType::Translated
                 | SettingType::Path
+                | SettingType::Secret
                 | SettingType::Font
                 | SettingType::ConnectionSymbol(_)
                 | SettingType::InterruptionScheme
@@ -3432,6 +3435,25 @@ impl SettingsRegistry {
                 t(""),
                 "Failed folder",
                 "Where jobs without a trigger of their own are filed when they fail",
+            ),
+            // ECA-013: what the joint job server of this configuration answers over HTTPS with.
+            def(
+                "user.jobserver.https.key_store",
+                Layer::User,
+                "Job server",
+                SettingType::Path,
+                t(""),
+                "HTTPS support: key store file",
+                "The PKCS#12 key store (.p12, .pfx) with the certificate of a job server on this computer; it applies when the job server is started again",
+            ),
+            def(
+                "user.jobserver.https.password",
+                Layer::User,
+                "Job server",
+                SettingType::Secret,
+                t(""),
+                "HTTPS support: password",
+                "The password of the key store; it is stored encrypted",
             ),
             def(
                 "user.configurator.form_perspective",

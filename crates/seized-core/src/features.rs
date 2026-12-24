@@ -63,6 +63,7 @@ pub const FEATURES: [Feature; 6] = [
             "JobWorkerStart",
             "JobWorkerStop",
             "JobServerOpen",
+            "JobServerBrowser",
             "jobserver.",
         ],
     },

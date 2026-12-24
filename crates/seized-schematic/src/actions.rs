@@ -6464,6 +6464,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("JobWorkerStart"),
                             button("JobWorkerStop"),
                             button("JobServerOpen"),
+                            button("JobServerBrowser"),
                         ],
                     ),
                 ],

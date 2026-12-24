@@ -44,8 +44,9 @@ const HISTORY: usize = 10;
 pub const ENGINEERING: &str = "Configurator Engineering";
 pub const PROJECT: &str = "Configurator Project";
 pub const SYNCHRONIZATION: &str = "Configurator Synchronization";
+pub const JOB_SERVER: &str = "Configurator Job Server";
 /// The predefined perspectives (ECC-030).
-pub const PERSPECTIVES: [&str; 3] = [ENGINEERING, PROJECT, SYNCHRONIZATION];
+pub const PERSPECTIVES: [&str; 4] = [ENGINEERING, PROJECT, SYNCHRONIZATION, JOB_SERVER];
 
 /// A component editor's pending edits (ECC-027): nothing reaches the model until Save.
 #[derive(Debug, Clone, PartialEq)]
@@ -2066,20 +2067,36 @@ pub(crate) fn no_model(state: &mut AppState, ui: &mut egui::Ui) -> bool {
     true
 }
 
+/// The choice of a perspective (ECC-030), in every view a perspective may show alone.
+pub(crate) fn perspective_choice(state: &AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+    let Some(w) = state.config_workbench.as_ref() else {
+        return;
+    };
+    let own = state.workspaces.names();
+    let names = PERSPECTIVES
+        .into_iter()
+        .filter(|n| *n != JOB_SERVER || state.feature_on(seized_core::features::JOB_SERVER))
+        .chain(own.filter(|n| !PERSPECTIVES.contains(n)));
+    let pl = ui.label(state.i18n.tr("Perspective"));
+    egui::ComboBox::from_id_salt("config_perspective")
+        .selected_text(&w.perspective)
+        .show_ui(ui, |ui| {
+            for n in names {
+                if ui.selectable_label(w.perspective == n, n).clicked() {
+                    let n = n.to_string();
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.set_config_perspective(&n)
+                    }));
+                }
+            }
+        })
+        .response
+        .labelled_by(pl.id);
+}
+
 /// The global toolbar (ECC-026): perspectives, Save, Discard, Switch back-end.
 fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
     let i = state.i18n.clone();
-    let names: Vec<String> = PERSPECTIVES
-        .into_iter()
-        .map(String::from)
-        .chain(
-            state
-                .workspaces
-                .names()
-                .map(str::to_string)
-                .filter(|n| !PERSPECTIVES.contains(&n.as_str())),
-        )
-        .collect();
     let history: Vec<String> = state
         .settings
         .text(HISTORY_SETTING)
@@ -2090,26 +2107,10 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
         crate::config_editor_ui::history_buttons(state, ui, asks);
         show_view(state, ui, asks);
     });
+    ui.horizontal_wrapped(|ui| perspective_choice(state, ui, asks));
     let Some(w) = state.config_workbench.as_mut() else {
         return;
     };
-    ui.horizontal_wrapped(|ui| {
-        let pl = ui.label(i.tr("Perspective"));
-        egui::ComboBox::from_id_salt("config_perspective")
-            .selected_text(&w.perspective)
-            .show_ui(ui, |ui| {
-                for n in &names {
-                    if ui.selectable_label(w.perspective == *n, n).clicked() {
-                        let n = n.clone();
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            s.set_config_perspective(&n)
-                        }));
-                    }
-                }
-            })
-            .response
-            .labelled_by(pl.id);
-    });
     // A row of its own: wrapped, the name would come apart from its field.
     ui.horizontal(|ui| {
         let nl = ui.label(i.tr("Name"));
@@ -2140,6 +2141,13 @@ fn toolbar(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
         ui.checkbox(&mut w.filter.on, i.tr("Filter"));
         if ui.button(i.tr("Command browser")).clicked() {
             w.command_browser.get_or_insert_default();
+        }
+        if ui.button(i.tr("Problem report…")).clicked() {
+            asks.push(Box::new(|s: &mut AppState| {
+                let r = crate::support_ui::ProblemReport::new(s.config_base_dir());
+                s.problem_report.get_or_insert(r);
+                Ok(())
+            }));
         }
     });
     egui::CollapsingHeader::new(i.tr("Filter settings"))
@@ -2216,7 +2224,11 @@ fn show_view(state: &AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
             Tab::ConfigSearch,
             Tab::ConfigAnalysis,
             Tab::ConfigExchange,
+            Tab::ConfigJobServer,
         ] {
+            if tab == Tab::ConfigJobServer && !state.feature_on(seized_core::features::JOB_SERVER) {
+                continue;
+            }
             let open = dock::contains(&state.dock, tab);
             if ui.selectable_label(open, i.tr(tab.title())).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {

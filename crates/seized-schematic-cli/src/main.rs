@@ -88,14 +88,18 @@ commands:
       [--public-alias <url>] [--private-alias <url>] [--expose create,status,admin]
       [--mail-on-success] [--mail-on-failure] [--mail-from <address>]
       [--mail-templates <folder>] [--results [<organization>=]<folder>]...
-      [--callback <url>]...
+      [--callback <url>]... [--https-addr <host:port> [--key-store <file.p12>]
+      [--key-store-password-file <file>]]
       [--autostart <worker options>]
         run the job server and, with --autostart, a worker in the same process
         (ECA-012); the worker connects to --private-alias, else to the server's
         own address; finished jobs are removed after the clean-up days (30);
         results are offered for download and removed only below --success,
         --failed and the --results folders (ADR-0311); a finished job's status
-        is sent only to the --callback addresses, http(s)://host[:port] (ADR-0294)
+        is sent only to the --callback addresses, http(s)://host[:port] (ADR-0294);
+        --https-addr answers over HTTPS too (ECA-013), with the certificate of the
+        PKCS#12 key store, its password in $SEIZED_KEY_STORE_PASSWORD or the file;
+        without --key-store both come from the settings of --config
   plugin check <file.wasm>
         check a plug-in against the conformance checklist (ECT-004): file name,
         imports (only the host's), required exports, API version, manifest and
@@ -399,14 +403,6 @@ fn demo_model(file: &Path) -> Result<(), String> {
     };
     let cs = ex::feeder(&m.session.doc)?;
     commit(&mut m, cs)?;
-    let feeder = ex::class_name(&m.session.doc, "Feeder").ok_or("There is no feeder class")?;
-    let class = cc::class_named(&m.session.doc, &feeder)
-        .ok_or("There is no feeder class")?
-        .id;
-    commit(
-        &mut m,
-        vec![seized_core::config_form::set_form_ui(class, ex::DEMO_FORM)],
-    )?;
     let (p, cs) = cm::add_assembly(
         &m.session.doc,
         AssemblyKind::Project,
@@ -550,6 +546,9 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 "mail-templates",
                 "results",
                 "callback",
+                "https-addr",
+                "key-store",
+                "key-store-password-file",
             ];
             valued.extend_from_slice(WORKER_OPTIONS);
             let a = Args::parse(
@@ -566,6 +565,27 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 Some((worker_options(&a, env)?, token(&a)?))
             } else {
                 None
+            };
+            let https = match (a.value("https-addr"), a.value("key-store")) {
+                // The settings name the key store (ECA-013).
+                (Some(addr), None) => {
+                    let engine = match a.value("config") {
+                        Some(dir) => Engine::init_in(Path::new(dir)),
+                        None => Engine::init("").map_err(failed)?,
+                    };
+                    let (key_store, password) = engine.job_server_key_store().map_err(failed)?;
+                    Some(seized_server::Https {
+                        addr: addr.to_string(),
+                        key_store,
+                        password,
+                    })
+                }
+                (addr, store) => seized_server::Https::from_options(
+                    addr,
+                    store.map(Path::new),
+                    a.value("key-store-password-file").map(Path::new),
+                )
+                .map_err(Failure::Usage)?,
             };
             let options = seized_server::Options {
                 cleanup_days: seized_core::config_job::cleanup_days(a.value("cleanup-days")),
@@ -591,16 +611,20 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                     .map(seized_server::Origin::parse)
                     .collect::<Result<_, _>>()
                     .map_err(Failure::Usage)?,
+                https,
                 ..Default::default()
             };
             let days = options.cleanup_days;
             let running =
                 seized_server::start_with(Path::new(data), addr, options).map_err(failed)?;
             let own = format!("http://{}", running.addr);
+            let secure = running.https.map(|h| format!("https://{h}"));
             writeln!(
                 out,
                 "Job server on {} (clean-up after {days} days)",
-                a.value("public-alias").unwrap_or(&own),
+                a.value("public-alias")
+                    .or(secure.as_deref())
+                    .unwrap_or(&own),
             )
             .map_err(failed)?;
             match worker {

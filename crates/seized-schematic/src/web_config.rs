@@ -76,7 +76,7 @@ impl Response {
             (
                 "Content-Security-Policy".into(),
                 format!(
-                    "default-src 'none'; style-src 'unsafe-inline'; script-src '{}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                    "default-src 'none'; style-src 'unsafe-inline'; script-src '{}'; form-action 'self'; frame-src http: https:; frame-ancestors 'none'; base-uri 'none'",
                     script_hash()
                 ),
             ),
@@ -382,8 +382,10 @@ fn element(
                         .is_some_and(|s| s.eq_ignore_ascii_case(p))
                 });
                 out.push_str(&if web {
+                    // ECU-036: the page itself, kept from steering the form's, and the link for
+                    // sites that let no other page show them.
                     format!(
-                        "<a href=\"{0}\" target=\"_blank\" rel=\"noopener noreferrer\">{0}</a>",
+                        "<iframe class=\"web\" src=\"{0}\" title=\"{0}\" referrerpolicy=\"no-referrer\" sandbox=\"allow-scripts allow-forms allow-same-origin allow-popups\"></iframe><br><a href=\"{0}\" target=\"_blank\" rel=\"noopener noreferrer\">{0}</a>",
                         escape(url.trim())
                     )
                 } else {
@@ -538,7 +540,7 @@ fn script_hash() -> String {
     )
 }
 
-const STYLE: &str = "<style>body{font-family:sans-serif;margin:1rem}fieldset{margin:.5rem 0}.line{display:flex;gap:.5rem;align-items:center;margin:.25rem 0}.error{color:#a00}.note{color:#666;font-style:italic}button.link{border:none;background:none;color:#06c;text-decoration:underline;cursor:pointer}</style>";
+const STYLE: &str = "<style>body{font-family:sans-serif;margin:1rem}fieldset{margin:.5rem 0}.line{display:flex;gap:.5rem;align-items:center;margin:.25rem 0}.error{color:#a00}.note{color:#666;font-style:italic}iframe.web{width:100%;height:20rem;border:1px solid #ccc}button.link{border:none;background:none;color:#06c;text-decoration:underline;cursor:pointer}</style>";
 
 /// Page `id` of project component `instance` as an HTML document posting to `post`, with
 /// `messages` (errors of the last post) at the top and `extra` (download links) below.

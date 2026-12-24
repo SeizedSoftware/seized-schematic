@@ -10,6 +10,7 @@ members = [
     "crates/seized-server",
     "crates/seized-cloud",
     "crates/seized-remote",
+    "crates/seized-webview",
 ]
 
 [workspace.package]
@@ -30,6 +31,7 @@ seized-remote = { path = "crates/seized-remote" }
 seized-schematic = { path = "crates/seized-schematic" }
 seized-server = { path = "crates/seized-server" }
 seized-store = { path = "crates/seized-store" }
+seized-webview = { path = "crates/seized-webview" }
 
 # The libraries are optimised in debug builds too, the program itself is not: its tests draw whole
 # windows, which takes egui without optimisation most of their time. A library is built once and

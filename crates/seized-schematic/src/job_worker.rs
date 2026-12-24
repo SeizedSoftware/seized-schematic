@@ -116,8 +116,39 @@ pub fn read_definitions(o: &WorkerOptions) -> Vec<JobDefinitionInfo> {
             };
             let base = o.base(&f);
             let mut details = BTreeMap::new();
+            // What a definition says besides its places, so that two that differ show where.
+            for (k, v) in [
+                ("name", Some(j.name.clone())),
+                ("priority", j.priority.clone()),
+                ("worker mutex", j.worker_mutex.clone()),
+                ("global mutex", j.global_mutex.clone()),
+                (
+                    "file filter",
+                    j.file_trigger.as_ref().map(|t| t.filter.clone()),
+                ),
+                (
+                    "actions",
+                    Some(
+                        j.actions
+                            .iter()
+                            .map(|a| format!("{}({})", a.name, a.arguments))
+                            .collect::<Vec<_>>()
+                            .join("\n"),
+                    ),
+                ),
+            ] {
+                if let Some(v) = v.filter(|v| !v.is_empty()) {
+                    details.insert(k.to_string(), v);
+                }
+            }
             let mut put = |k: &str, v: &str| {
-                details.insert(k.to_string(), resolve(&base, v).display().to_string());
+                // A formula names its file when the job runs.
+                let shown = if v.starts_with('=') {
+                    v.to_string()
+                } else {
+                    resolve(&base, v).display().to_string()
+                };
+                details.insert(k.to_string(), shown);
             };
             put("model", &j.model);
             if let Some(t) = &j.file_trigger {
