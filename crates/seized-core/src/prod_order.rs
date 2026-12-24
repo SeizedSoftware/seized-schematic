@@ -655,7 +655,7 @@ pub fn from_rows(rows: &[Vec<String>]) -> Result<OrderData, String> {
                     to_enclosure,
                     source_done: false,
                     target_done: false,
-                        holder: String::new(),
+                    holder: String::new(),
                     state: WorkState::Open,
                     extra,
                 })
@@ -1302,12 +1302,17 @@ pub struct OrderSummary {
     #[serde(default)]
     pub in_use_name: String,
     pub edited: i64,
+    /// What its own instructions show the caller (BLD-032).
+    #[serde(default)]
+    pub instructions: crate::prod_notes::Indicator,
 }
 
 impl Order {
-    /// Its overview row at time `now`.
-    pub fn summary(&self, now: i64) -> OrderSummary {
+    /// Its overview row at time `now` for `account`.
+    pub fn summary(&self, now: i64, account: &str) -> OrderSummary {
+        use crate::prod_notes::{Level, indicator, instructions_at};
         OrderSummary {
+            instructions: indicator(instructions_at(self, Level::Order, None, ""), account),
             id: self.id.clone(),
             name: self.name.clone(),
             workplaces: self.workplaces.clone(),
@@ -1328,6 +1333,9 @@ impl Order {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UpdateRequest {
     pub source: OrderSource,
+    /// Only says what would change: the administrator reviews it before the update.
+    #[serde(default)]
+    pub preview: bool,
 }
 
 /// An order's switches; those not given stay.

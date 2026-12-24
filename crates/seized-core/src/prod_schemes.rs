@@ -110,6 +110,29 @@ pub fn properties(step: WorkStep) -> &'static [&'static str] {
     }
 }
 
+/// The properties of `step` a person gives (BLD-038): not those that name an item in the order
+/// or that the program derives.
+pub fn settable_properties(step: WorkStep) -> impl Iterator<Item = &'static str> {
+    let derived: &[&str] = match step {
+        WorkStep::RailsAndDucts => &["Row number", "Status", "Device tag", "Designation", "Type"],
+        WorkStep::Components => &["Row number", "Status", "Device tag"],
+        WorkStep::Connections => &[
+            "Row number",
+            "Status",
+            "Source",
+            "Target",
+            "Type",
+            "Chain",
+            "Holder",
+        ],
+        WorkStep::Modifications => &[],
+    };
+    properties(step)
+        .iter()
+        .copied()
+        .filter(move |p| !derived.contains(p))
+}
+
 /// The columns of step `step` when no scheme is defined.
 fn default_columns(step: WorkStep) -> Vec<String> {
     let c: &[&str] = match step {
@@ -131,7 +154,7 @@ fn default_columns(step: WorkStep) -> Vec<String> {
 /// The name of state `s` as the lists show it.
 pub fn state_name(s: WorkState) -> &'static str {
     match s {
-        WorkState::Open => "Open",
+        WorkState::Open => "To do",
         WorkState::Done => "Installed",
         WorkState::Checked => "Checked",
         WorkState::Faulty => "Faulty",
@@ -470,10 +493,7 @@ impl Schemes {
                         ));
                     }
                     Button::Edit if !workflow.edit_properties => {
-                        return Err(format!(
-                            "{}: editing needs the advanced setting",
-                            b.name
-                        ));
+                        return Err(format!("{}: editing needs the advanced setting", b.name));
                     }
                     _ => {}
                 }
@@ -537,17 +557,32 @@ impl Schemes {
 
     /// The names of step `step`'s column schemes, the default first.
     pub fn column_scheme_names(&self, step: WorkStep) -> Vec<String> {
-        names(self.columns.iter().filter(|s| s.step == step).map(|s| &s.name))
+        names(
+            self.columns
+                .iter()
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
     }
 
     /// The names of step `step`'s property lists, the default first.
     pub fn property_list_names(&self, step: WorkStep) -> Vec<String> {
-        names(self.properties.iter().filter(|s| s.step == step).map(|s| &s.name))
+        names(
+            self.properties
+                .iter()
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
     }
 
     /// The names of step `step`'s button schemes, the default first.
     pub fn button_scheme_names(&self, step: WorkStep) -> Vec<String> {
-        names(self.buttons.iter().filter(|s| s.step == step).map(|s| &s.name))
+        names(
+            self.buttons
+                .iter()
+                .filter(|s| s.step == step)
+                .map(|s| &s.name),
+        )
     }
 }
 
@@ -808,7 +843,11 @@ pub fn shown_tag(tag: &str, hidden: &BTreeSet<String>) -> String {
         .filter(|(prefix, _)| !hidden.contains(prefix))
         .map(|(prefix, text)| format!("{prefix}{text}"))
         .collect();
-    if left.is_empty() { tag.to_string() } else { left }
+    if left.is_empty() {
+        tag.to_string()
+    } else {
+        left
+    }
 }
 
 impl UserSettings {
@@ -885,7 +924,7 @@ mod tests {
             .iter()
             .map(|c| value(&o, WorkStep::Components, 0, c))
             .collect();
-        assert_eq!(row, ["-K1", "Open"]);
+        assert_eq!(row, ["-K1", "To do"]);
         assert_eq!(
             s.column_scheme_names(WorkStep::Components),
             ["Default", "Short"]
@@ -1081,7 +1120,11 @@ mod tests {
             }],
             ..Schemes::default()
         };
-        assert!(foreign.check(&Workflow::default(), &Workplaces::default()).is_err());
+        assert!(
+            foreign
+                .check(&Workflow::default(), &Workplaces::default())
+                .is_err()
+        );
     }
 
     #[test]

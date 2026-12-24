@@ -173,13 +173,9 @@ pub fn apply(
     match action {
         WorkAction::Set { items, state } => set_states(o, items, *state).map(|_| None),
         WorkAction::Click { item, filter } => click(o, *item, filter),
-        WorkAction::RailNode { rail, state } => {
-            set_rail_node(o, *rail, *state).map(|_| None)
-        }
+        WorkAction::RailNode { rail, state } => set_rail_node(o, *rail, *state).map(|_| None),
         WorkAction::Lock { item, lock } => set_lock(o, account, *item, *lock).map(|_| None),
-        WorkAction::End { index, end, filter } => {
-            install(o, *index, Some(*end), filter)
-        }
+        WorkAction::End { index, end, filter } => install(o, *index, Some(*end), filter),
         WorkAction::Whole { index, filter } => install(o, *index, None, filter),
         WorkAction::Edit {
             items,
@@ -410,31 +406,18 @@ pub fn editable(o: &Order, workflow: &Workflow, step: WorkStep, property: &str) 
 /// Whether `property` of an item of `step` is a value a person gives, not one that names the
 /// item in the order or that the program derives.
 fn settable(o: &Order, step: WorkStep, property: &str) -> bool {
-    let derived: &[&str] = match step {
-        WorkStep::RailsAndDucts => &["Row number", "Status", "Device tag", "Designation", "Type"],
-        WorkStep::Components => &["Row number", "Status", "Device tag"],
-        WorkStep::Connections => &[
-            "Row number",
-            "Status",
-            "Source",
-            "Target",
-            "Type",
-            "Chain",
-            "Holder",
-        ],
-        WorkStep::Modifications => return false,
-    };
-    !derived.contains(&property)
-        && (crate::prod_schemes::properties(step).contains(&property)
-            || o.data.columns.iter().any(|c| c == property))
+    use crate::prod_schemes::{properties, settable_properties};
+    if properties(step).contains(&property) {
+        return settable_properties(step).any(|p| p == property);
+    }
+    step != WorkStep::Modifications && o.data.columns.iter().any(|c| c == property)
 }
 
 /// The properties the edit dialog lists for `step`: the step's own that a person gives, and
 /// the spreadsheet's further columns.
 pub fn edit_properties(o: &Order, step: WorkStep) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for p in crate::prod_schemes::properties(step)
-        .iter()
+    for p in crate::prod_schemes::settable_properties(step)
         .map(|p| p.to_string())
         .chain(o.data.columns.iter().cloned())
     {
@@ -513,7 +496,10 @@ pub fn edit(
         if !editable(o, by.workflow, r.step, property) {
             return Err(format!("{property} cannot be edited in this order"));
         }
-        if let Some(range) = by.workflow.rules(r.step).and_then(|x| x.ranges.get(property))
+        if let Some(range) = by
+            .workflow
+            .rules(r.step)
+            .and_then(|x| x.ranges.get(property))
             && !range.is_empty()
             && !range.iter().any(|v| v == value)
         {
@@ -556,7 +542,12 @@ pub fn add(
     if !o.data.project.is_empty() {
         return Err("Elements are added only to orders from a spreadsheet".into());
     }
-    let v = |k: &str| values.get(k).map(|x| x.trim().to_string()).unwrap_or_default();
+    let v = |k: &str| {
+        values
+            .get(k)
+            .map(|x| x.trim().to_string())
+            .unwrap_or_default()
+    };
     let need = |k: &str| {
         Some(v(k))
             .filter(|x| !x.is_empty())
@@ -627,7 +618,10 @@ pub fn add(
 
 fn locked_message(o: &Order, r: ItemRef, who: &str) -> String {
     let name = o.people.get(who).map(String::as_str).unwrap_or(who);
-    format!("{} is locked by {name}", crate::prod_notes::item_label(o, r))
+    format!(
+        "{} is locked by {name}",
+        crate::prod_notes::item_label(o, r)
+    )
 }
 
 /// Refuses a locked item, whoever locked it (BLD-037: neither installed nor not installed
@@ -675,11 +669,7 @@ pub fn state(o: &Order, r: ItemRef) -> Option<WorkState> {
 
 /// Sets items `items` to `state` (BLD-035: bulk status change), refused when any is locked;
 /// nothing changes then.
-pub fn set_states(
-    o: &mut Order,
-    items: &[ItemRef],
-    state: WorkState,
-) -> Result<(), String> {
+pub fn set_states(o: &mut Order, items: &[ItemRef], state: WorkState) -> Result<(), String> {
     for r in items {
         unlocked(o, *r)?;
         // Checked up front so a missing item changes nothing either.
@@ -739,11 +729,7 @@ pub fn rows(o: &Order, step: WorkStep, filter: &Filter) -> Vec<usize> {
 
 /// A click on item `r`'s status (BLD-035): an open item is installed, an installed one open
 /// again. The next open item of the filtered list after it, which the client opens.
-pub fn click(
-    o: &mut Order,
-    r: ItemRef,
-    filter: &Filter,
-) -> Result<Option<ItemRef>, String> {
+pub fn click(o: &mut Order, r: ItemRef, filter: &Filter) -> Result<Option<ItemRef>, String> {
     let now = state(o, r).ok_or_else(|| format!("The order has no item {}", r.key()))?;
     let next_state = if now == WorkState::Open {
         WorkState::Done
@@ -800,11 +786,7 @@ pub fn by_rail(o: &Order) -> Vec<RailNode> {
 }
 
 /// Sets a rail node to `state` (BLD-036 AC): the rail and every component it carries.
-pub fn set_rail_node(
-    o: &mut Order,
-    rail: usize,
-    state: WorkState,
-) -> Result<(), String> {
+pub fn set_rail_node(o: &mut Order, rail: usize, state: WorkState) -> Result<(), String> {
     let node = by_rail(o)
         .into_iter()
         .find(|n| n.rail == Some(rail))
@@ -1098,10 +1080,7 @@ mod tests {
             kind: Some(ConnectionKind::Wire),
             ..ConnectionFilter::default()
         };
-        assert_eq!(
-            install(&mut o, 0, None, &wires).unwrap(),
-            Some(wire_ref(3))
-        );
+        assert_eq!(install(&mut o, 0, None, &wires).unwrap(), Some(wire_ref(3)));
         assert_eq!(install(&mut o, 3, None, &wires).unwrap(), None);
     }
 
@@ -1163,15 +1142,23 @@ mod tests {
         let mut o = wired();
         let mut w = Workflow::default();
         let values = |p: &[(&str, &str)]| -> BTreeMap<String, String> {
-            p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+            p.iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
         };
         let wire = values(&[("Source", "-K1:14"), ("Target", "-X1:2"), ("Colour", "BU")]);
         assert!(add(&mut o, by(&w), WorkStep::Connections, &wire).is_err());
         w.add_elements = true;
-        w.edit_rules.entry(WorkStep::Connections).or_default().locked = vec!["Colour".into()];
+        w.edit_rules
+            .entry(WorkStep::Connections)
+            .or_default()
+            .locked = vec!["Colour".into()];
         let new = add(&mut o, by(&w), WorkStep::Connections, &wire).unwrap();
         assert_eq!(new, wire_ref(4));
-        assert_eq!(o.data.connections[4].color, "BU", "locks spare new elements");
+        assert_eq!(
+            o.data.connections[4].color, "BU",
+            "locks spare new elements"
+        );
         let half = values(&[("Source", "-K1:14")]);
         assert!(add(&mut o, by(&w), WorkStep::Connections, &half).is_err());
         let conductor = values(&[("Source", "-K1:14"), ("Target", "-X1:2"), ("Cable", "-W1")]);

@@ -263,7 +263,6 @@ fn updating_an_order_in_check_mode_is_refused() {
             &OrderSettings {
                 check_mode: Some(true),
                 modification_mode: Some(true),
-                ..Default::default()
             },
         )
         .unwrap();
@@ -271,6 +270,7 @@ fn updating_an_order_in_check_mode_is_refused() {
     moved[3][4] = "+CAB2".into();
     let update = UpdateRequest {
         source: OrderSource::Rows { rows: moved },
+        preview: false,
     };
     let err = o.designer.update_order(&a.id, &update).unwrap_err();
     assert!(err.contains("check mode"), "{err}");
@@ -283,6 +283,14 @@ fn updating_an_order_in_check_mode_is_refused() {
             },
         )
         .unwrap();
+    // The review before the update changes nothing.
+    let before = o.designer.order(&a.id).unwrap();
+    let review = UpdateRequest {
+        preview: true,
+        ..update.clone()
+    };
+    assert_eq!(o.designer.update_order(&a.id, &review).unwrap().moved, 1);
+    assert_eq!(o.designer.order(&a.id).unwrap(), before);
     let sum = o.designer.update_order(&a.id, &update).unwrap();
     assert_eq!(sum.moved, 1);
     let order = o.designer.order(&a.id).unwrap();
@@ -368,10 +376,7 @@ fn connection_edits_follow_the_rules() {
             workplaces: vec![],
         })
         .unwrap();
-    let mut settings = o
-        .designer
-        .production_settings(INITIAL_ACCESS_CODE)
-        .unwrap();
+    let mut settings = o.designer.production_settings(INITIAL_ACCESS_CODE).unwrap();
     settings.workflow.edit_properties = true;
     settings.workflow.edit_rules.insert(
         WorkStep::Connections,
@@ -447,10 +452,13 @@ fn checking_and_monitoring() {
     );
     o.user.open_order(&a.id).unwrap();
     o.user
-        .order_work(&a.id, &WorkAction::Whole {
+        .order_work(
+            &a.id,
+            &WorkAction::Whole {
                 index: 0,
                 filter: Default::default(),
-            })
+            },
+        )
         .unwrap();
     o.designer.order_settings(&a.id, &check_on).unwrap();
     let check = WorkAction::Check { index: 0 };

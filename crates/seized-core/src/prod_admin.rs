@@ -184,6 +184,7 @@ mod tests {
 
     fn order(id: &str, edited: i64, in_use: bool) -> OrderSummary {
         OrderSummary {
+            instructions: Default::default(),
             id: id.into(),
             name: id.into(),
             workplaces: Vec::new(),

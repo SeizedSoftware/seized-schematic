@@ -180,7 +180,7 @@ pub(crate) fn summaries(c: &Connection, who: &Caller) -> Result<Vec<OrderSummary
         .iter()
         .map(|b| {
             serde_json::from_str::<Order>(b)
-                .map(|o| o.summary(t))
+                .map(|o| o.summary(t, &who.account.id))
                 .map_err(internal)
         })
         .collect()
@@ -217,7 +217,7 @@ pub(crate) async fn series(
         let mut out = Vec::new();
         for (k, name) in names.iter().enumerate() {
             let workplaces: Vec<String> = n.workplaces.get(k).cloned().into_iter().collect();
-            out.push(insert(c, &who, name, &workplaces, &data)?.summary(t));
+            out.push(insert(c, &who, name, &workplaces, &data)?.summary(t, &who.account.id));
         }
         Ok((StatusCode::CREATED, axum::Json(out)))
     })
@@ -344,7 +344,7 @@ pub(crate) async fn bulk(
 }
 
 /// `POST /orders/{id}/update`: the order's data from a newer project, the work done carried
-/// over (BLD-030); refused in check mode. The summary.
+/// over (BLD-030); refused in check mode. The summary, of a preview without the update.
 pub(crate) async fn update(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -366,6 +366,9 @@ pub(crate) async fn update(
     with(s, h, move |c, who| {
         let mut o = load(c, &who, &id)?;
         let sum = o.update(&data).map_err(conflict)?;
+        if u.preview {
+            return Ok(axum::Json(sum));
+        }
         o.edited = now();
         save(c, &o)?;
         Ok(axum::Json(sum))
@@ -604,7 +607,11 @@ pub(crate) async fn monitoring(
         let to = r.to.unwrap_or(t);
         let from = r.from.unwrap_or(to - 7 * 24 * 3600);
         Ok(axum::Json(seized_core::prod_check::monitoring(
-            &orders, t, from, to,
+            &orders,
+            t,
+            from,
+            to,
+            &who.account.id,
         )))
     })
     .await

@@ -19,15 +19,18 @@ pub struct Activity {
     pub items: usize,
 }
 
-/// Switches order `o` into check mode (BLD-041): only once a connection is installed; the
-/// installed connections become "to be checked".
-pub fn enter_check_mode(o: &mut Order) -> Result<(), String> {
-    if !o
-        .data
+/// Whether there is something to check (BLD-041): a connection is installed.
+pub fn may_check(o: &Order) -> bool {
+    o.data
         .connections
         .iter()
         .any(|w| w.state != WorkState::Open && w.state != WorkState::Partial)
-    {
+}
+
+/// Switches order `o` into check mode (BLD-041): only once a connection is installed; the
+/// installed connections become "to be checked".
+pub fn enter_check_mode(o: &mut Order) -> Result<(), String> {
+    if !may_check(o) {
         return Err("Check mode needs an installed connection".into());
     }
     o.check_mode = true;
@@ -224,8 +227,9 @@ pub struct Monitoring {
 /// How many recent orders and comments the dashboard lists.
 pub const RECENT: usize = 10;
 
-/// The monitoring of `orders` at `now` for the range `from..=to` (seconds).
-pub fn monitoring(orders: &[Order], now: i64, from: i64, to: i64) -> Monitoring {
+/// The monitoring of `orders` at `now` for the range `from..=to` (seconds), as `account` sees
+/// it.
+pub fn monitoring(orders: &[Order], now: i64, from: i64, to: i64, account: &str) -> Monitoring {
     let mut recent: Vec<&Order> = orders.iter().collect();
     recent.sort_by_key(|o| std::cmp::Reverse(o.edited));
     let mut comments: Vec<RecentComment> = orders
@@ -258,7 +262,7 @@ pub fn monitoring(orders: &[Order], now: i64, from: i64, to: i64) -> Monitoring 
         recent_orders: recent
             .into_iter()
             .take(RECENT)
-            .map(|o| o.summary(now))
+            .map(|o| o.summary(now, account))
             .collect(),
         recent_comments: comments,
         counts,
@@ -382,7 +386,7 @@ mod tests {
         assert_eq!(p.rails, (1, 2));
         assert_eq!(p.processing, 60);
         assert!(p.overall() > 0.0 && p.overall() < 1.0);
-        let m = monitoring(&[o.clone()], 200, 0, 150);
+        let m = monitoring(&[o.clone()], 200, 0, 150, "ann");
         assert_eq!(
             m.counts,
             Counts {

@@ -138,9 +138,10 @@ pub fn mark_read(o: &mut Order, account: &str, index: usize, confirm: bool) -> R
 }
 
 /// What an instructions icon shows (BLD-032).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Indicator {
+    #[default]
     None,
     /// Instructions, none needing a confirmation.
     Plain,
