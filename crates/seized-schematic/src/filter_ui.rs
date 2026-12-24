@@ -108,6 +108,8 @@ pub enum NavList {
     Macros,
     /// The pre-planning navigator (PRE-011): its segments.
     Segments,
+    /// The segment template navigator (PRE-031): its templates, as the segments they make.
+    Templates,
     /// The topology navigator (CAB-058): routing paths, routing points and targets.
     Topology,
     /// The wire harness navigator (CAB-075): definitions and components.
@@ -121,10 +123,12 @@ pub enum NavList {
     LayoutSpaces,
     /// The 3D mounting layout navigator (P3D-006): the main functions of its devices.
     MountingLayout,
+    /// The pipings navigator (PRE-058): its piping definition points.
+    Pipings,
 }
 
 impl NavList {
-    pub const ALL: [NavList; 17] = [
+    pub const ALL: [NavList; 19] = [
         NavList::Strips,
         NavList::Plugs,
         NavList::Cables,
@@ -136,12 +140,14 @@ impl NavList {
         NavList::DeviceList,
         NavList::Macros,
         NavList::Segments,
+        NavList::Templates,
         NavList::Topology,
         NavList::Harness,
         NavList::Comments,
         NavList::PanelLayout,
         NavList::LayoutSpaces,
         NavList::MountingLayout,
+        NavList::Pipings,
     ];
 
     /// The scheme group of its filters.
@@ -158,12 +164,14 @@ impl NavList {
             NavList::DeviceList => "filter.device_list",
             NavList::Macros => "filter.macros",
             NavList::Segments => "filter.segments",
+            NavList::Templates => "filter.segment_templates",
             NavList::Topology => "filter.topology",
             NavList::Harness => "filter.wire_harnesses",
             NavList::Comments => "filter.comments",
             NavList::PanelLayout => "filter.panel_layout",
             NavList::LayoutSpaces => "filter.layout_spaces",
             NavList::MountingLayout => "filter.mounting_layout_3d",
+            NavList::Pipings => "filter.pipings",
         }
     }
 
@@ -175,8 +183,9 @@ impl NavList {
             NavList::Interruptions => seized_core::interruption::CLASS,
             NavList::DeviceList => seized_core::device_list::CLASS,
             NavList::Macros => seized_core::macro_box::CLASS,
-            NavList::Segments => seized_core::segments::CLASS,
+            NavList::Segments | NavList::Templates => seized_core::segments::CLASS,
             NavList::Comments => seized_core::comment::CLASS,
+            NavList::Pipings => seized_core::piping::CLASS,
             _ => seized_core::function::CLASS,
         }
     }
@@ -195,8 +204,8 @@ impl NavList {
             NavList::Cables => (cable::is_cable(o) && !cable::is_conduit(o)) || cable::is_shield(o),
             NavList::Plc => plc::is_point(o) || plc::is_box(o),
             NavList::Connections | NavList::Interruptions | NavList::Potentials => true,
-            NavList::Bom | NavList::PanelLayout => false,
-            NavList::DeviceList | NavList::Macros | NavList::Segments => true,
+            NavList::Bom | NavList::PanelLayout | NavList::Templates => false,
+            NavList::DeviceList | NavList::Macros | NavList::Segments | NavList::Pipings => true,
             NavList::Topology => seized_core::topology::nav_kind(o).is_some(),
             NavList::Harness => seized_core::harness::is_listed(o),
             NavList::Comments => seized_core::comment::is(o),

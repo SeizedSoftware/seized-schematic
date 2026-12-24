@@ -607,36 +607,17 @@ fn template_tab(ui: &mut egui::Ui, i: &I18n, s: &mut TemplateScheme) {
     });
 }
 
-fn choice_combo<C: Choice + PartialEq + Copy>(
-    ui: &mut egui::Ui,
-    i: &I18n,
-    id: &str,
-    all: &[C],
-    code: &mut i64,
-) {
-    let current = C::from_code(*code);
-    egui::ComboBox::from_id_salt(id)
-        .selected_text(i.tr(current.name()))
-        .show_ui(ui, |ui| {
-            for c in all {
-                if ui.selectable_label(*c == current, i.tr(c.name())).clicked() {
-                    *code = c.code();
-                }
-            }
-        });
-}
-
 /// General tab of a Perforex scheme (MFG-007, MFG-011, MFG-012): format, prefix, extent, a
 /// laser's start-hole distance, the material numbers (the export's material chosen here) and
 /// the field description.
 fn perforex_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::PerforexScheme, material: &mut usize) {
     ui.horizontal(|ui| {
         ui.label(i.tr("Format"));
-        choice_combo(ui, i, "bc_format", nc::BcFormat::ALL, &mut s.format);
+        crate::widgets::code_choice(ui, i, "bc_format", nc::BcFormat::ALL, &mut s.format);
         ui.label(i.tr("Prefix"));
         ui.add(egui::TextEdit::singleline(&mut s.prefix).desired_width(50.0));
         ui.label(i.tr("Extent"));
-        choice_combo(ui, i, "bc_extent", nc::Extent::ALL, &mut s.extent);
+        crate::widgets::code_choice(ui, i, "bc_extent", nc::Extent::ALL, &mut s.extent);
     });
     if let Some(d) = s.laser.as_mut() {
         ui.horizontal(|ui| {
@@ -708,7 +689,7 @@ fn perforex_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::PerforexScheme, materia
 fn steinhauer_tab(ui: &mut egui::Ui, i: &I18n, s: &mut nc::SteinhauerScheme) {
     ui.horizontal(|ui| {
         ui.label(i.tr("Format"));
-        choice_combo(ui, i, "st_decimal", nc::Decimal::ALL, &mut s.decimal);
+        crate::widgets::code_choice(ui, i, "st_decimal", nc::Decimal::ALL, &mut s.decimal);
     });
 }
 
@@ -739,7 +720,7 @@ fn tools_tab(ui: &mut egui::Ui, i: &I18n, tools: &mut Vec<nc::Tool>, laser: bool
             if laser {
                 ui.label(i.tr(nc::ToolKind::ThreadCutter.name()));
             } else {
-                choice_combo(
+                crate::widgets::code_choice(
                     ui,
                     i,
                     &format!("tool_kind_{k}"),
@@ -863,7 +844,7 @@ fn exceptions_tab(ui: &mut egui::Ui, i: &I18n, rules: &mut Vec<nc::Exception>) {
     let mut remove = None;
     egui::Grid::new("nc_exceptions").show(ui, |ui| {
         for (k, r) in rules.iter_mut().enumerate() {
-            choice_combo(
+            crate::widgets::code_choice(
                 ui,
                 i,
                 &format!("ex_from_{k}"),
@@ -890,7 +871,13 @@ fn exceptions_tab(ui: &mut egui::Ui, i: &I18n, rules: &mut Vec<nc::Exception>) {
                     ui.add(egui::TextEdit::singleline(name).desired_width(100.0));
                 }
                 nc::Replacement::Cutout(p) => {
-                    choice_combo(ui, i, &format!("ex_to_{k}"), DrillType::ALL, &mut p.kind);
+                    crate::widgets::code_choice(
+                        ui,
+                        i,
+                        &format!("ex_to_{k}"),
+                        DrillType::ALL,
+                        &mut p.kind,
+                    );
                     for d in &mut p.dimensions {
                         ui.add(egui::DragValue::new(d).range(0.0..=10_000.0));
                     }
@@ -941,7 +928,7 @@ fn copper_nc_tab(ui: &mut egui::Ui, i: &I18n, s: &mut seized_core::bending_expor
     let mut remove = None;
     egui::Grid::new("stamping_tools").show(ui, |ui| {
         for (k, t) in s.tools.iter_mut().enumerate() {
-            choice_combo(ui, i, &format!("stamp_{k}"), DrillType::ALL, &mut t.kind);
+            crate::widgets::code_choice(ui, i, &format!("stamp_{k}"), DrillType::ALL, &mut t.kind);
             for d in &mut t.dimensions {
                 ui.add(egui::DragValue::new(d).range(0.0..=1000.0));
             }

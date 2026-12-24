@@ -77,7 +77,7 @@ fn type_name(d: &SettingDef) -> &'static str {
     match d.kind {
         SettingType::Bool => "bool",
         SettingType::Int { .. } | SettingType::ProjectGroup => "int",
-        SettingType::Dec => "double",
+        SettingType::Dec | SettingType::Length => "double",
         _ => "string",
     }
 }

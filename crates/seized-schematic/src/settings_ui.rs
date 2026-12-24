@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 use seized_core::settings::{Layer, SettingDef, SettingType, translations, translations_text};
+use seized_core::units::{Quantity, UnitGroup};
 use seized_core::value::{Lang, Value};
 use seized_store::settings_store;
 
@@ -31,6 +32,8 @@ pub struct SettingsUi {
     /// The page open before the search began: clearing the search returns to it (UI-042).
     pub before_search: Option<String>,
     pub message: Option<String>,
+    /// The rows of the settings table shown (PRE-039, PRE-041).
+    pub table: crate::setting_tables_ui::TableEdit,
     /// The name of the next MCP client token (MCP-001).
     pub mcp_client_name: String,
 }
@@ -344,6 +347,16 @@ fn page_editor(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         crate::project_groups_ui::paint_edge(ui, r.shrink2(egui::vec2(-6.0, 0.0)), c);
     }
     settings_grid(state, ui, page);
+    let tables: Vec<(&'static str, seized_core::settings::TableOf)> = defs_on_page(state, page)
+        .into_iter()
+        .filter_map(|d| match d.kind {
+            SettingType::Table(of) => Some((d.path, of)),
+            _ => None,
+        })
+        .collect();
+    for (path, of) in tables {
+        crate::setting_tables_ui::show(state, ui, &i, path, of);
+    }
 }
 
 /// The settings of page `page`, each with its editor: for the settings dialog, and for a
@@ -363,6 +376,10 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
         .spacing([16.0, 6.0])
         .show(ui, |ui| {
             for d in defs {
+                // Drawn below, over the whole width.
+                if matches!(d.kind, SettingType::Table(_)) {
+                    continue;
+                }
                 let label = ui.label(i.tr(d.label)).on_hover_text(i.tr(d.description));
                 // A setting another one fixes shows its forced value, locked (CON-009).
                 let forced = state.settings.forced(d.path);
@@ -534,14 +551,14 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             new_value = chosen.map(Value::Text);
                             r
                         }
-                        // CAB-019: one of the project's definition point symbols.
-                        SettingType::DefinitionPointSymbol => {
+                        // CAB-019, PRE-042: one of the project's symbols of the kind.
+                        SettingType::ConnectionSymbol(kind) => {
                             let cur = current.as_text().unwrap_or_default().to_string();
                             let mut sel = cur.clone();
                             let symbols = state
                                 .session()
                                 .map(|s| {
-                                    seized_core::project_symbols::definition_point_symbols(&s.doc)
+                                    seized_core::project_symbols::connection_symbols(&s.doc, *kind)
                                 })
                                 .unwrap_or_default();
                             let shown = symbols
@@ -571,8 +588,14 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                             new_value = texts.map(Value::Text);
                             r
                         }
-                        SettingType::Dec | SettingType::Text | SettingType::Path => {
+                        SettingType::Dec
+                        | SettingType::Length
+                        | SettingType::Text
+                        | SettingType::Path
+                        | SettingType::Table(_) => {
+                            let length = matches!(d.kind, SettingType::Length);
                             let model_text = match &current {
+                                Value::Dec(x) if length => state.fmt_length(*x),
                                 Value::Dec(x) => x.to_string(),
                                 other => other.as_text().unwrap_or_default().to_string(),
                             };
@@ -592,10 +615,21 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                                     .insert(d.path.to_string(), (pass, text));
                             } else if is_editing {
                                 state.settings_ui.editing.remove(d.path);
-                                match d.parse_text(&text) {
+                                let parsed = if length {
+                                    Quantity::parse(
+                                        UnitGroup::Length,
+                                        &text,
+                                        Some(state.length_unit()),
+                                    )
+                                    .map(|q| Value::Dec(q.base))
+                                    .map_err(|e| e.to_string())
+                                } else {
+                                    d.parse_text(&text).map_err(|e| e.to_string())
+                                };
+                                match parsed {
                                     Ok(v) if v != current => new_value = Some(v),
                                     Ok(_) => {}
-                                    Err(e) => state.settings_ui.message = Some(e.to_string()),
+                                    Err(e) => state.settings_ui.message = Some(e),
                                 }
                             }
                             r
@@ -623,7 +657,12 @@ pub fn settings_grid(state: &mut AppState, ui: &mut egui::Ui, page: &str) {
                 }
                 if let Some(v) = new_value {
                     match state.set_setting(d.path, v) {
-                        Ok(()) => state.settings_ui.message = None,
+                        Ok(()) => {
+                            state.settings_ui.message = None;
+                            if d.path == seized_core::piping::LOGIC_SETTING && state.can_edit() {
+                                state.dialog = Some(crate::state::Dialog::RegenerateConnections);
+                            }
+                        }
                         Err(e) => state.settings_ui.message = Some(e),
                     }
                 }

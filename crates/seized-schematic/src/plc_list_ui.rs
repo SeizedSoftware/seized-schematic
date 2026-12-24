@@ -350,7 +350,11 @@ pub fn assignment_ui(
                         continue;
                     };
                     let on = d.selected.contains(&k);
-                    let mark = if r.is_free() { i.tr("free") } else { "" };
+                    let mark = match (r.planned, r.is_free()) {
+                        (true, _) => i.tr("planned"),
+                        (_, true) => i.tr("free"),
+                        _ => "",
+                    };
                     if ui
                         .selectable_label(
                             on,

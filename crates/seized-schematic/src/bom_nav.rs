@@ -1256,7 +1256,8 @@ fn commands(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
             Err(e) => state.bom_nav.error = Some(e),
         }
     }
-    if let Some((number, variant)) = chooser(state, ui.ctx(), i) {
+    let chosen = chooser(state, ui.ctx(), i);
+    if let Some((number, variant)) = chosen {
         match &mut form {
             Form::AddPart {
                 number: n,

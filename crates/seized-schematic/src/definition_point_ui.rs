@@ -486,7 +486,7 @@ impl AppState {
     ) -> Option<Vec<Shape>> {
         let from = self
             .multi_connect
-            .filter(|_| self.drags_definition_points())?;
+            .filter(|_| self.drags_definition_points() || self.drags_piping_points())?;
         let doc = &self.session()?.doc;
         let (_, changes) = dp::place_across(doc, page, from, cursor, None).ok()?;
         let mut v = vec![Shape::Line { a: from, b: cursor }];

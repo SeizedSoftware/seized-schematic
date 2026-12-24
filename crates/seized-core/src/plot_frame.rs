@@ -70,6 +70,8 @@ pub enum Source {
     Page(String),
     /// A property of the project.
     Project(String),
+    /// A property of the pre-planning segment the page belongs to (PRE-014).
+    Segment(String),
     /// The full page name (`=A1+K1/3`).
     FullName,
     /// The sheet number and count (`3 / 12`).

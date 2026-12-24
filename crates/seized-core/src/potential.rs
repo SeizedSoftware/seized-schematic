@@ -656,10 +656,15 @@ pub fn layers<'a>(doc: &'a Document, c: &Object) -> Vec<&'a Object> {
         .map(ObjectId)
         .and_then(|id| doc.get(id))
         .filter(|o| crate::net::is(o));
+    // PRE-055: the piping's definition point gives its lines their graphic.
+    let piping = ObjectId::parse(c.text(crate::piping::PDP_KEY))
+        .and_then(|id| doc.get(id))
+        .filter(|o| crate::piping::is(o));
     [
         definition(doc, c.text(NAME_KEY), false),
         definition(doc, c.text(SIGNAL_KEY), true),
         net,
+        piping,
     ]
     .into_iter()
     .flatten()
@@ -676,11 +681,11 @@ pub fn update(doc: &Document, options: &Options) -> Vec<Change> {
     let pages = connection::update_stale(&scratch, options);
     crate::compress::apply_all(&mut scratch, &pages);
     changes.extend(pages);
-    let more = update_potentials(&scratch, options);
-    crate::compress::apply_all(&mut scratch, &more);
-    changes.extend(more);
-    // ADR-0114: the pipings' data along their routes.
-    changes.extend(crate::piping::sync(&scratch, options));
+    // ADR-0114: the pipings' data along their routes, which the connections' data build on.
+    let pipings = crate::piping::sync(&scratch, options);
+    crate::compress::apply_all(&mut scratch, &pipings);
+    changes.extend(pipings);
+    changes.extend(update_potentials(&scratch, options));
     changes
 }
 
@@ -714,12 +719,13 @@ fn update_potentials(doc: &Document, options: &Options) -> Vec<Change> {
                 };
             }
             let layer_objects = layers(doc, &probe);
-            let resolved = cd::resolve_layers(
+            let mut resolved = cd::resolve_layers(
                 &options.defaults,
                 &layer_objects,
                 &cdps,
                 options.line_by_potential,
             );
+            crate::piping::add_size(doc, o, &cdps, &mut resolved);
             for key in cd::INHERITED
                 .into_iter()
                 .chain(cd::FORMAT)

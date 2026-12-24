@@ -95,6 +95,19 @@ impl AppState {
                 mark(o.id, None);
                 continue;
             }
+            // PRE-014: a segment shows the pages assigned to it and those it is placed on.
+            if o.class == seized_core::segments::CLASS {
+                for p in seized_core::planning::pages(doc, o) {
+                    mark(p, None);
+                }
+                for p in seized_core::segment_graphics::placements_of(doc, o.id) {
+                    let at = seized_core::graphics::shape_of(p).map(|s| s.bounds().center());
+                    if let Some(page) = p.parent {
+                        mark(page, at);
+                    }
+                }
+                continue;
+            }
             let on_page = o
                 .parent
                 .and_then(|p| doc.get(p))
@@ -1682,7 +1695,7 @@ pub fn place_device_ui(
             .selected_text(name)
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut d.representation, None, i.tr("As defined"));
-                for r in Representation::ALL {
+                for r in Representation::of_functions() {
                     ui.selectable_value(&mut d.representation, Some(r), i.tr(r.label()));
                 }
             })

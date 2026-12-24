@@ -3,8 +3,6 @@
 //! attached to segments, the macro of a planning object with its placeholder values,
 //! function templates from the part and of its own, and planning objects made from parts.
 
-use std::collections::BTreeMap;
-
 use crate::command::Change;
 use crate::object::{Document, Object, ObjectId};
 use crate::part_reference as pr;
@@ -21,6 +19,12 @@ pub const COUNTER_KEY: &str = "plc_address_counter";
 pub const SYMBOLIC_COMPONENT_KEY: &str = "plc_address_symbolic_address_single_component";
 pub const ADDRESS_KEY: &str = "plc_address_address";
 pub const FUNCTION_TEXT_KEY: &str = "plc_address_function_text";
+/// The symbolic address the point gets, unless chosen the pre-planning one (PRE-013).
+pub const SYMBOLIC_KEY: &str = "plc_address_symbolic_address";
+/// A CPU is known by its configuration project, its PLC station and its name.
+pub const CONFIGURATION_PROJECT_KEY: &str = "plc_address_configuration_project";
+pub const STATION_KEY: &str = "plc_address_workstation";
+pub const CPU_KEY: &str = "plc_address_cpu";
 pub const MACRO_ID_KEY: &str = "plc_address_macro_id";
 /// A segment's symbolic address component (PRE-013).
 pub const SEGMENT_SYMBOLIC_KEY: &str = "symbolic_address_single_component";
@@ -32,10 +36,6 @@ pub const PAGES_KEY: &str = "segment.pages";
 /// A planning object's macro and variant (PRE-015).
 pub const MACRO_KEY: &str = "macro";
 pub const VARIANT_KEY: &str = "macro_variant";
-/// Its placeholder values (PRE-015): per placeholder name, per variable, the value; JSON.
-pub const VALUES_KEY: &str = "segment.placeholder_values";
-/// A placeholder object left out of pre-planning (PRE-015, MAC-022~): never on the tab.
-pub const NOT_IN_PRE_PLANNING_KEY: &str = "placeholder.not_in_pre_planning";
 
 /// The planned PLC rows of segment `seg`, in order.
 pub fn plc_rows(doc: &Document, seg: ObjectId) -> Vec<&Object> {
@@ -96,6 +96,57 @@ pub fn delete_plc_rows(doc: &Document, ids: &[ObjectId]) -> Vec<Change> {
                 out.push(Change::set(r.id, PLC_POSITION_KEY, pos));
             }
         }
+    }
+    out
+}
+
+/// The changes moving PLC row `id` one place up or down in its segment (PRE-013: the rows
+/// follow the order of the points in the macro).
+pub fn shift_plc_row(doc: &Document, id: ObjectId, up: bool) -> Vec<Change> {
+    let Some(seg) = doc.get(id).and_then(|r| r.parent) else {
+        return Vec::new();
+    };
+    let rows = plc_rows(doc, seg);
+    let Some(k) = rows.iter().position(|r| r.id == id) else {
+        return Vec::new();
+    };
+    let other = if up {
+        k.checked_sub(1)
+    } else {
+        Some(k + 1).filter(|n| *n < rows.len())
+    };
+    let Some(j) = other else {
+        return Vec::new();
+    };
+    let at = |n: usize| Value::Int(n as i64 + 1);
+    vec![
+        Change::set(rows[k].id, PLC_POSITION_KEY, at(j)),
+        Change::set(rows[j].id, PLC_POSITION_KEY, at(k)),
+    ]
+}
+
+/// "Return" (PRE-013): the changes taking PLC rows `ids` out of their segment's table; an
+/// address they hold stays in the project as a free one of the assignment list.
+pub fn return_plc_rows(doc: &Document, root: ObjectId, ids: &[ObjectId]) -> Vec<Change> {
+    let mut out = delete_plc_rows(doc, ids);
+    for r in ids.iter().filter_map(|id| doc.get(*id)) {
+        if r.text(ADDRESS_KEY).is_empty() && r.text(SYMBOLIC_KEY).is_empty() {
+            continue;
+        }
+        let mut o = Object::new(crate::plc_list::FREE_CLASS);
+        o.parent = Some(root);
+        for (from, to) in [
+            (CPU_KEY, crate::plc_list::CPU_KEY),
+            (ADDRESS_KEY, crate::plc::ADDRESS_KEY),
+            (DATA_TYPE_KEY, crate::plc::DATA_TYPE_KEY),
+            (SYMBOLIC_KEY, crate::plc::SYMBOLIC_ADDRESS_KEY),
+            (FUNCTION_TEXT_KEY, crate::function::FUNCTION_TEXT_KEY),
+        ] {
+            if let Some(v) = r.get(from) {
+                o.props.insert_raw(to, 0, v.clone());
+            }
+        }
+        out.push(Change::Insert(o));
     }
     out
 }
@@ -167,30 +218,6 @@ pub fn pages_text(doc: &Document, o: &Object, structure: &crate::page::PageStruc
         .join(", ")
 }
 
-/// The placeholder values of planning object `o` (PRE-015): per placeholder, per
-/// variable.
-pub fn placeholder_values(o: &Object) -> BTreeMap<String, BTreeMap<String, String>> {
-    serde_json::from_str(o.text(VALUES_KEY)).unwrap_or_default()
-}
-
-/// The change storing placeholder values `values` on planning object `id`.
-pub fn set_placeholder_values(
-    id: ObjectId,
-    values: &BTreeMap<String, BTreeMap<String, String>>,
-) -> Change {
-    Change::set(
-        id,
-        VALUES_KEY,
-        Value::Text(serde_json::to_string(values).expect("values serialize")),
-    )
-}
-
-/// Whether placeholder object `o` shows on a planning object's macro tab (PRE-015): not
-/// when flagged as not considered in pre-planning.
-pub fn considered_in_pre_planning(o: &Object) -> bool {
-    !matches!(o.get(NOT_IN_PRE_PLANNING_KEY), Some(Value::Bool(true)))
-}
-
 /// The parts of planning object `o`, by number and variant.
 pub fn parts(doc: &Document, o: &Object) -> Vec<(String, String)> {
     pr::references(doc, o.id)
@@ -202,6 +229,16 @@ pub fn parts(doc: &Document, o: &Object) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// The changes making `rows` the parts of segment `seg`.
+pub fn set_parts(doc: &Document, seg: ObjectId, rows: &[pr::Row]) -> Result<Vec<Change>, String> {
+    let mut out: Vec<Change> = pr::references(doc, seg)
+        .iter()
+        .map(|r| Change::Remove(r.id))
+        .collect();
+    out.extend(pr::new_references(seg, rows)?);
+    Ok(out)
 }
 
 /// The function templates of planning object `o` (PRE-016): its parts' first (read-only,
@@ -222,9 +259,8 @@ pub fn templates<'a>(doc: &'a Document, o: &Object) -> Vec<(&'a Object, bool)> {
 }
 
 /// "Find" (PRE-016): the changes copying part `part`'s templates to planning object `o`
-/// as its own, without assigning the part.
-pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object) -> Vec<Change> {
-    let next = crate::function_template::templates(doc, o).len() as i64;
+/// as its own after the `have` it has, without assigning the part.
+pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object, have: i64) -> Vec<Change> {
     crate::function_template::templates(doc, part.id)
         .into_iter()
         .enumerate()
@@ -237,7 +273,7 @@ pub fn copy_templates(doc: &Document, o: ObjectId, part: &Object) -> Vec<Change>
             c.props.insert_raw(
                 crate::function_template::POSITION_KEY,
                 0,
-                Value::Int(next + n as i64 + 1),
+                Value::Int(have + n as i64 + 1),
             );
             Change::Insert(c)
         })
@@ -256,8 +292,7 @@ pub fn new_from_part(
     variant: &str,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     let def = sg::definition(doc, definition).ok_or("No such segment definition")?;
-    if sg::Definition::of(def, &crate::value::Lang::new("en")).basic() != sg::Basic::PlanningObject
-    {
+    if sg::Definition::of(def).basic() != sg::Basic::PlanningObject {
         return Err("Parts make planning objects".into());
     }
     let (id, change) = sg::new_segment(doc, parent, definition, designation)?;
@@ -268,10 +303,9 @@ pub fn new_from_part(
 
 /// The planning object definitions a part dropped below `parent` may become (PRE-017).
 pub fn part_definitions(doc: &Document, parent: ObjectId) -> Vec<String> {
-    let lang = crate::value::Lang::new("en");
     sg::definitions(doc)
         .into_iter()
-        .map(|d| sg::Definition::of(d, &lang))
+        .map(sg::Definition::of)
         .filter(|d| d.basic() == sg::Basic::PlanningObject)
         .map(|d| d.name)
         .filter(|n| sg::insert_problem(doc, parent, n).is_none())
@@ -296,6 +330,18 @@ pub fn linked_functions(doc: &Document, seg: ObjectId) -> Vec<ObjectId> {
         .filter(|f| linked_segment(f) == Some(seg))
         .map(|f| f.id)
         .collect()
+}
+
+/// The first hook-up assembly among the parts of segment `seg` (PRE-035).
+pub fn hook_up(doc: &Document, seg: ObjectId) -> Option<&Object> {
+    use crate::parts;
+    pr::references(doc, seg)
+        .into_iter()
+        .filter_map(|r| pr::stored(doc, r.text(pr::NUMBER_KEY), r.text(pr::VARIANT_KEY)))
+        .find(|p| {
+            p.text(parts::GROUP_KEY) == "hook_up"
+                && crate::part_structure::record_type(p) == parts::RecordType::Assembly
+        })
 }
 
 /// The kinds of PLC point a building automation function list counts (PRE-036, VDI 3814
@@ -453,6 +499,8 @@ pub const SEVERAL_MACROS_SETTING: &str = "project.pre_planning.several_macros";
 pub const MARGIN_SETTING: &str = "project.pre_planning.margin";
 pub const SPACING_SETTING: &str = "project.pre_planning.spacing";
 pub const BELOW_SETTING: &str = "project.pre_planning.below_each_other";
+pub const ONLY_STRUCTURE_SETTING: &str = "project.pre_planning.only_structure_segments";
+pub const KEEP_PAGE_NAMES_SETTING: &str = "project.pre_planning.keep_page_names";
 
 /// The changes giving device protection to every function `changes` links to a segment
 /// (PRE-038: functions placed, assigned or generated for planning objects), for callers
@@ -482,307 +530,6 @@ pub fn protect_linked(changes: &[Change]) -> Vec<Change> {
 /// The change linking function `id` to segment `seg`.
 pub fn link(id: ObjectId, seg: ObjectId) -> Change {
     Change::set(id, LINK_KEY, Value::Text(seg.to_string()))
-}
-
-/// Split (PRE-021): the change removing function `id`'s link.
-pub fn split(id: ObjectId) -> Change {
-    Change::SetProp {
-        id,
-        key: LINK_KEY.into(),
-        slot: 0,
-        value: None,
-    }
-}
-
-/// The DT a function of planning object `seg` takes (PRE-028): the object's complete
-/// structure identifiers and product aspect; when another device not linked to it has that
-/// DT already, the next free subcounter (`M1` → `M1.1`, `M1.2` …).
-pub fn device_tag(
-    doc: &Document,
-    seg: &Object,
-    c: &crate::device_tag::Completion,
-) -> Vec<(crate::identifier::Block, String)> {
-    use crate::identifier::{Block, DEVICE_BLOCKS};
-    let mut tag: Vec<(Block, String)> = DEVICE_BLOCKS
-        .iter()
-        .map(|b| (*b, sg::complete(doc, seg, *b, &c.syntax)))
-        .filter(|(_, v)| !v.is_empty())
-        .collect();
-    let base = sg::complete(doc, seg, Block::Device, &c.syntax);
-    if base.is_empty() {
-        return tag;
-    }
-    let sep = c.syntax.separator(Block::Device).to_string();
-    let others: Vec<String> = doc
-        .of_class(crate::function::CLASS)
-        .filter(|f| linked_segment(f) != Some(seg.id))
-        .map(|f| f.text(Block::Device.key()).to_string())
-        .collect();
-    let mut dt = base.clone();
-    let mut n = 0;
-    while others.contains(&dt) {
-        n += 1;
-        dt = format!("{base}{sep}{n}");
-    }
-    tag.retain(|(b, _)| *b != Block::Device);
-    tag.push((Block::Device, dt));
-    tag
-}
-
-/// Placing planning object `seg` (PRE-020): its templates (the part's, then its own) as new
-/// unplaced functions under `root`, of the templates' definitions and designations, with
-/// the object's DT (PRE-028), linked to it, its parts at the main one.
-pub fn functions_from_templates(
-    doc: &Document,
-    root: ObjectId,
-    seg: ObjectId,
-    c: &crate::device_tag::Completion,
-) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
-    use crate::function_template as ft;
-    let o = doc.get(seg).ok_or("No such segment")?;
-    let templates = templates(doc, o);
-    if templates.is_empty() {
-        return Err("The planning object has no function templates".into());
-    }
-    let tag = device_tag(doc, o, c);
-    let mut scratch = doc.clone();
-    let mut ids = Vec::new();
-    let mut out = Vec::new();
-    for (t, _) in templates {
-        let (id, mut changes) =
-            crate::function::create(&scratch, root, t.text(ft::DEFINITION_KEY), &tag, c)?;
-        if let Some(Change::Insert(f)) = changes.first_mut() {
-            for (n, d) in t
-                .text(ft::DESIGNATIONS_KEY)
-                .split(['\n', ';', '¦'])
-                .map(str::trim)
-                .enumerate()
-                .filter(|(_, d)| !d.is_empty())
-            {
-                f.props.insert_raw(
-                    crate::symbol::POINT_DESIGNATION,
-                    n as u16 + 1,
-                    Value::Text(d.into()),
-                );
-            }
-            f.props
-                .insert_raw(LINK_KEY, 0, Value::Text(seg.to_string()));
-            if let Some(m) = t.get(MACRO_ID_FUNCTION_KEY) {
-                f.props.insert_raw(MACRO_ID_FUNCTION_KEY, 0, m.clone());
-            }
-        }
-        crate::compress::apply_all(&mut scratch, &changes);
-        let main = scratch
-            .get(id)
-            .is_some_and(|f| crate::function::Function(f).is_main());
-        out.extend(changes);
-        if main {
-            let rows: Vec<pr::Row> = parts(doc, o)
-                .into_iter()
-                .map(|(n, v)| pr::Row::new(&n, &v))
-                .collect();
-            if !rows.is_empty() {
-                out.extend(pr::new_references(id, &rows)?);
-            }
-        }
-        ids.push(id);
-    }
-    Ok((ids, out))
-}
-
-/// Assign (PRE-021): the changes linking function `function` to segment `seg`; a main
-/// function without parts takes the object's. Structure segments are assigned to structure
-/// boxes only; protected functions are refused.
-pub fn assign(doc: &Document, seg: ObjectId, function: ObjectId) -> Result<Vec<Change>, String> {
-    let s = doc.get(seg).ok_or("No such segment")?;
-    let f = doc.get(function).ok_or("No such function")?;
-    let structure = sg::basic_of(doc, s) == Some(sg::Basic::StructureSegment);
-    if structure != (f.class == crate::boxes::STRUCTURE_BOX_CLASS) {
-        return Err(if structure {
-            "A structure segment is assigned to a structure box".into()
-        } else {
-            "Assign a planning object to a function".into()
-        });
-    }
-    if crate::protection::device(f) {
-        return Err("The function is protected".into());
-    }
-    let mut out = vec![link(function, seg)];
-    out.extend(cable_data(s, f));
-    if f.class == crate::function::CLASS
-        && crate::function::Function(f).is_main()
-        && pr::references(doc, function).is_empty()
-    {
-        let rows: Vec<pr::Row> = parts(doc, s)
-            .into_iter()
-            .map(|(n, v)| pr::Row::new(&n, &v))
-            .collect();
-        out.extend(pr::new_references(function, &rows)?);
-    }
-    Ok(out)
-}
-
-/// PRE-010: a cable planning object's cable type, length and number of conductors given
-/// to the cable function it is assigned to; nothing for other segments or functions.
-fn cable_data(seg: &Object, f: &Object) -> Vec<Change> {
-    use crate::cable;
-    if !cable::is_cable(f) || seg.get("cable_type").is_none() && seg.get("cable_length").is_none() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let text = seg.text("cable_type").trim();
-    if !text.is_empty() {
-        out.push(Change::set(f.id, cable::TYPE_KEY, Value::Text(text.into())));
-    }
-    if let Some(Value::Quantity(q)) = seg.get("cable_length")
-        && let Some(m) = q.group.unit("m")
-    {
-        use crate::format::Choice;
-        out.push(Change::set(
-            f.id,
-            cable::LENGTH_KEY,
-            Value::Dec(q.value_in(m)),
-        ));
-        out.push(Change::set(
-            f.id,
-            cable::LENGTH_UNIT_KEY,
-            Value::Int(crate::connection_data::LengthUnit::M.code()),
-        ));
-    }
-    let conductors = seg.text("no_of_conductors").trim();
-    if !conductors.is_empty() {
-        out.push(Change::set(
-            f.id,
-            cable::CONNECTIONS_KEY,
-            Value::Text(conductors.into()),
-        ));
-    }
-    out
-}
-
-/// The pairs (template, function) of planning object templates and a macro's functions
-/// (PRE-026): by equal macro ID where both carry one, else by definition, each used once.
-pub fn match_templates(templates: &[&Object], functions: &[&Object]) -> Vec<(ObjectId, ObjectId)> {
-    use crate::function_template as ft;
-    let id = |o: &Object| o.text(MACRO_ID_FUNCTION_KEY).trim().to_string();
-    let mut used: Vec<ObjectId> = Vec::new();
-    let mut out = Vec::new();
-    // Macro IDs first, so a definition match never takes an object another ID names.
-    for t in templates.iter().filter(|t| !id(t).is_empty()) {
-        if let Some(f) = functions
-            .iter()
-            .find(|f| !used.contains(&f.id) && id(f) == id(t))
-        {
-            used.push(f.id);
-            out.push((t.id, f.id));
-        }
-    }
-    let matched: Vec<ObjectId> = out.iter().map(|(t, _)| *t).collect();
-    for t in templates.iter().filter(|t| !matched.contains(&t.id)) {
-        if let Some(f) = functions.iter().find(|f| {
-            !used.contains(&f.id)
-                && id(f).is_empty()
-                && crate::own_definitions::same(
-                    crate::function::Function(f).definition_key(),
-                    t.text(ft::DEFINITION_KEY),
-                )
-        }) {
-            used.push(f.id);
-            out.push((t.id, f.id));
-        }
-    }
-    out
-}
-
-/// What a pre-planning macro holds (PRE-019): segment `seg` with its whole sub-structure,
-/// its links, PLC rows, templates and part references, as copies; assignments of pages
-/// left out.
-pub fn subtree(doc: &Document, seg: ObjectId) -> Vec<Object> {
-    let mut out = Vec::new();
-    let mut todo = vec![seg];
-    while let Some(id) = todo.pop() {
-        let Some(o) = doc.get(id) else { continue };
-        let mut c = o.clone();
-        if c.class == sg::CLASS {
-            c.props.remove(PAGES_KEY, 0);
-        }
-        out.push(c);
-        todo.extend(
-            doc.children(id)
-                .filter(|x| {
-                    matches!(
-                        x.class.as_str(),
-                        sg::CLASS
-                            | sg::LINK_CLASS
-                            | PLC_CLASS
-                            | crate::function_template::CLASS
-                            | pr::CLASS
-                    )
-                })
-                .map(|x| x.id),
-        );
-    }
-    out
-}
-
-/// The changes inserting macro contents `objects` below `parent` (PRE-019): fresh ids,
-/// links inside the macro pointing at their copies; refused when it holds structure segments
-/// and `parent` is or lies below a planning object.
-pub fn insert_subtree(
-    doc: &Document,
-    parent: ObjectId,
-    objects: &[Object],
-) -> Result<Vec<Change>, String> {
-    let ids: std::collections::BTreeSet<ObjectId> = objects.iter().map(|o| o.id).collect();
-    let tops: Vec<&Object> = objects
-        .iter()
-        .filter(|o| o.parent.is_none_or(|p| !ids.contains(&p)))
-        .collect();
-    for t in &tops {
-        if t.class != sg::CLASS {
-            return Err("A pre-planning macro holds segments".into());
-        }
-        if let Some(p) = sg::insert_problem(doc, parent, t.text(sg::DEFINITION_KEY)) {
-            return Err(p);
-        }
-    }
-    let p = doc.get(parent).ok_or("No such segment")?;
-    let below_object = p.class == sg::CLASS
-        && sg::chain(doc, p)
-            .iter()
-            .any(|s| sg::basic_of(doc, s) == Some(sg::Basic::PlanningObject));
-    let has_structure = objects.iter().any(|o| {
-        o.class == sg::CLASS
-            && sg::definition(doc, o.text(sg::DEFINITION_KEY))
-                .map(|d| sg::Definition::of(d, &crate::value::Lang::new("en")).basic())
-                == Some(sg::Basic::StructureSegment)
-    });
-    if below_object && has_structure {
-        return Err(
-            "A macro with structure segments is not inserted below a planning object".into(),
-        );
-    }
-    let map: BTreeMap<ObjectId, ObjectId> =
-        objects.iter().map(|o| (o.id, ObjectId::new())).collect();
-    Ok(objects
-        .iter()
-        .map(|o| {
-            let mut c = o.clone();
-            c.id = map[&o.id];
-            c.parent = Some(
-                o.parent
-                    .and_then(|p| map.get(&p).copied())
-                    .unwrap_or(parent),
-            );
-            if c.class == sg::LINK_CLASS
-                && let Some(t) = sg::link_target(o).and_then(|t| map.get(&t))
-            {
-                c.props
-                    .insert_raw(sg::LINK_TARGET_KEY, 0, Value::Text(t.to_string()));
-            }
-            Change::Insert(c)
-        })
-        .collect())
 }
 
 #[cfg(test)]
@@ -821,7 +568,7 @@ mod tests {
     fn linked_functions_get_device_protection() {
         // PRE-038: what links functions to segments protects them, once each.
         let (f, g, seg) = (ObjectId::new(), ObjectId::new(), ObjectId::new());
-        let changes = vec![link(f, seg), link(g, seg), link(f, seg), split(g)];
+        let changes = vec![link(f, seg), link(g, seg), link(f, seg)];
         let out = protect_linked(&changes);
         assert_eq!(
             out,
@@ -856,6 +603,30 @@ mod tests {
             symbolic_address(&s.doc, s.doc.get(i1).unwrap()),
             "HK1HW2MA9I1"
         );
+        // The assignment list has it while no point does; an address given there, or read
+        // from a PLC program's list, comes back to the segment.
+        let lang = crate::value::Lang::new("en");
+        let list = |doc: &Document| {
+            let scheme = |_: &str| crate::plc_address::PlcScheme::default();
+            crate::plc_list::rows(
+                doc,
+                &Default::default(),
+                &lang,
+                &Default::default(),
+                &scheme,
+            )
+        };
+        let rows = list(&s.doc);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].planned && rows[0].is_free());
+        assert_eq!(rows[0].symbolic, "HK1HW2MA9I1");
+        assert!(crate::plc_list::delete(&[&rows[0]]).is_err());
+        let mut e = crate::plc_list::Edit::of(&rows[0]);
+        e.address = "I4.0".into();
+        let ch = crate::plc_list::apply_edit(&s.doc, &rows[0], &e, &lang);
+        s.commit("address", ch).unwrap();
+        assert_eq!(s.doc.get(i1).unwrap().text(ADDRESS_KEY), "I4.0");
+        assert_eq!(list(&s.doc)[0].address, "I4.0");
         let (i2, ch) = new_plc_row(&s.doc, ma, Some(i1)).unwrap();
         s.commit("row2", vec![ch]).unwrap();
         assert_eq!(s.doc.get(i2).unwrap().text(DATA_TYPE_KEY), "BOOL");
@@ -893,14 +664,6 @@ mod tests {
         }];
         s.commit("docs", vec![set_documents(m, &docs)]).unwrap();
         assert_eq!(documents(s.doc.get(m).unwrap()), docs);
-        let mut values = BTreeMap::new();
-        values.insert(
-            "Motor".to_string(),
-            BTreeMap::from([("P".to_string(), "11".to_string())]),
-        );
-        s.commit("values", vec![set_placeholder_values(m, &values)])
-            .unwrap();
-        assert_eq!(placeholder_values(s.doc.get(m).unwrap()), values);
     }
 
     #[test]
@@ -937,7 +700,7 @@ mod tests {
         // Another object: Find copies the templates only.
         let (m2, ch) = sg::new_segment(&s.doc, b, &defs[0], "Other").unwrap();
         s.commit("m2", vec![ch]).unwrap();
-        let ch = copy_templates(&s.doc, m2, s.doc.get(part).unwrap());
+        let ch = copy_templates(&s.doc, m2, s.doc.get(part).unwrap(), 0);
         s.commit("find", ch).unwrap();
         let o2 = s.doc.get(m2).unwrap();
         assert!(parts(&s.doc, o2).is_empty());
@@ -948,136 +711,5 @@ mod tests {
         let (_, ch) = crate::function_template::add(&s.doc, m2, &coil).unwrap();
         s.commit("own", vec![ch]).unwrap();
         assert_eq!(templates(&s.doc, s.doc.get(m2).unwrap()).len(), 2);
-    }
-
-    fn coil() -> String {
-        crate::function_definitions::library()
-            .definitions
-            .iter()
-            .find(|d| {
-                d.report == crate::function_definitions::ReportRole::Coil
-                    && !d.general
-                    && !d.deprecated
-            })
-            .unwrap()
-            .key
-            .clone()
-    }
-
-    #[test]
-    fn templates_become_linked_functions_numbered_uniquely() {
-        // PRE-020 acceptance: an object with two templates places two linked functions;
-        // PRE-028 acceptance: a second object of the same product aspect gets a subcounter.
-        let (mut s, root) = project();
-        let c = crate::device_tag::Completion::default();
-        let b = segment(&mut s, root, Basic::StructureSegment, "B", "");
-        let key = sg::component_key(crate::identifier::Block::Device);
-        let mut objects = Vec::new();
-        for d in ["Pump 1", "Pump 2"] {
-            let m = segment(&mut s, b, Basic::PlanningObject, d, "");
-            s.commit("pa", vec![Change::set(m, key, Value::Text("M1".into()))])
-                .unwrap();
-            for _ in 0..2 {
-                let (_, ch) = crate::function_template::add(&s.doc, m, &coil()).unwrap();
-                s.commit("t", vec![ch]).unwrap();
-            }
-            objects.push(m);
-        }
-        let (ids, ch) = functions_from_templates(&s.doc, root, objects[0], &c).unwrap();
-        s.commit("place", ch).unwrap();
-        assert_eq!(ids.len(), 2);
-        for id in &ids {
-            let f = s.doc.get(*id).unwrap();
-            assert_eq!(linked_segment(f), Some(objects[0]));
-            assert_eq!(f.text(crate::identifier::Block::Device.key()), "M1");
-        }
-        assert_eq!(linked_functions(&s.doc, objects[0]).len(), 2);
-        let (ids, ch) = functions_from_templates(&s.doc, root, objects[1], &c).unwrap();
-        s.commit("place2", ch).unwrap();
-        assert_eq!(
-            s.doc
-                .get(ids[0])
-                .unwrap()
-                .text(crate::identifier::Block::Device.key()),
-            "M1.1"
-        );
-    }
-
-    #[test]
-    fn assign_split_macro_ids_and_pre_planning_macros() {
-        // PRE-021 acceptance: an object with a part assigned to a coil: the coil takes the
-        // part and is linked; split removes the link. PRE-026 acceptance: two cable
-        // definitions get their own templates by macro ID. PRE-019 acceptance: a subtree
-        // inserted elsewhere gives the same tree.
-        let (mut s, root) = project();
-        let c = crate::device_tag::Completion::default();
-        let b = segment(&mut s, root, Basic::StructureSegment, "B", "");
-        let m = segment(&mut s, b, Basic::PlanningObject, "M", "");
-        s.commit(
-            "part",
-            pr::new_references(m, &[pr::Row::new("K.1", "")]).unwrap(),
-        )
-        .unwrap();
-        let (k, ch) = crate::function::create(
-            &s.doc,
-            root,
-            &coil(),
-            &[(crate::identifier::Block::Device, "K1".into())],
-            &c,
-        )
-        .unwrap();
-        s.commit("k", ch).unwrap();
-        s.commit("assign", assign(&s.doc, m, k).unwrap()).unwrap();
-        assert_eq!(linked_segment(s.doc.get(k).unwrap()), Some(m));
-        assert_eq!(pr::rows(&s.doc, k)[0].number, "K.1");
-        assert!(
-            assign(&s.doc, b, k).is_err(),
-            "a structure segment goes to a structure box"
-        );
-        s.commit("split", vec![split(k)]).unwrap();
-        assert!(linked_segment(s.doc.get(k).unwrap()).is_none());
-        // Macro IDs: two templates and two functions of one definition.
-        let mut t1 = Object::new(crate::function_template::CLASS);
-        let mut t2 = t1.clone();
-        t2.id = ObjectId::new();
-        let mut f1 = Object::new(crate::function::CLASS);
-        let mut f2 = Object::new(crate::function::CLASS);
-        for (o, def) in [
-            (&mut t1, crate::function_template::DEFINITION_KEY),
-            (&mut t2, crate::function_template::DEFINITION_KEY),
-        ] {
-            o.props.insert_raw(def, 0, Value::Text(coil()));
-        }
-        for f in [&mut f1, &mut f2] {
-            f.props
-                .insert_raw(crate::function::DEFINITION_KEY, 0, Value::Text(coil()));
-        }
-        t1.props
-            .insert_raw(MACRO_ID_FUNCTION_KEY, 0, Value::Text("W2".into()));
-        t2.props
-            .insert_raw(MACRO_ID_FUNCTION_KEY, 0, Value::Text("W1".into()));
-        f1.props
-            .insert_raw(MACRO_ID_FUNCTION_KEY, 0, Value::Text("W1".into()));
-        f2.props
-            .insert_raw(MACRO_ID_FUNCTION_KEY, 0, Value::Text("W2".into()));
-        let pairs = match_templates(&[&t1, &t2], &[&f1, &f2]);
-        assert!(pairs.contains(&(t1.id, f2.id)) && pairs.contains(&(t2.id, f1.id)));
-        // Pre-planning macro.
-        let (_, ch) = crate::function_template::add(&s.doc, m, &coil()).unwrap();
-        s.commit("tpl", vec![ch]).unwrap();
-        let other = segment(&mut s, root, Basic::StructureSegment, "C", "");
-        let objects = subtree(&s.doc, b);
-        s.commit("insert", insert_subtree(&s.doc, other, &objects).unwrap())
-            .unwrap();
-        let copy = sg::children(&s.doc, other);
-        assert_eq!(copy.len(), 1);
-        assert_eq!(copy[0].text(sg::DESIGNATION_KEY), "B");
-        let inner = sg::children(&s.doc, copy[0].id);
-        assert_eq!(inner[0].text(sg::DESIGNATION_KEY), "M");
-        assert_eq!(templates(&s.doc, inner[0]).len(), 1);
-        assert!(
-            insert_subtree(&s.doc, m, &objects).is_err(),
-            "structure below a planning object"
-        );
     }
 }

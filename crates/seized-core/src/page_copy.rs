@@ -26,6 +26,8 @@ pub struct PageCopy {
     /// The embedded reports placed on the page (RPT-017): copied with it, they become the
     /// copy's own.
     pub embedded: Vec<Object>,
+    /// The segments drawn on the page, going along with it (PRE-022, PRE-056).
+    pub segments: Vec<Object>,
 }
 
 impl PageCopy {
@@ -71,10 +73,12 @@ pub fn copy_pages(
                 .filter(|b| crate::report::embedded_page(b) == Some(p.id()))
                 .cloned()
                 .collect();
+            let segments = crate::segment_carry::with(doc, &objects[1..]);
             PageCopy {
                 objects,
                 dts,
                 embedded,
+                segments,
             }
         })
         .collect()

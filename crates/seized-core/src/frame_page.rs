@@ -404,6 +404,7 @@ pub fn label(o: &Object) -> Option<String> {
         Source::Caption(t) => t.clone(),
         Source::Page(k) => format!("<Page: {}>", name(crate::props::class::PAGE, k)),
         Source::Project(k) => format!("<Project: {}>", name(crate::props::class::PROJECT, k)),
+        Source::Segment(k) => format!("<Segment: {}>", name(crate::segments::CLASS, k)),
         Source::FullName => "<Full page name>".into(),
         Source::Sheet => "<Sheet>".into(),
     })

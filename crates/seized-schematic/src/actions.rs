@@ -3499,6 +3499,12 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             BoxKind::MountingPanel,
         ),
         (
+            "insert.container_box",
+            "Container box",
+            "Draw a container of any size on a P&I diagram page",
+            BoxKind::Container,
+        ),
+        (
             "insert.locked_area",
             "Locked area",
             "Draw a locked area on a panel layout page: no part is placed in it",
@@ -5495,6 +5501,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::harness_nav::register(&mut r);
     crate::segment_template_ui::register(&mut r);
     crate::piping_ui::register(&mut r);
+    crate::piping_tools_ui::register(&mut r);
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
@@ -5509,6 +5516,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::viewport3d::register(&mut r);
     crate::rights_ui::register(&mut r);
     crate::net_ui::register(&mut r);
+    crate::placeholder_actions::register(&mut r);
     crate::preplanning_import_ui::register(&mut r);
     crate::list_import_ui::register(&mut r);
     crate::model_view_ui::register(&mut r);
@@ -5858,6 +5866,7 @@ pub fn default_ribbon() -> Ribbon {
                             button("data.harness_navigator"),
                             button("data.preplanning_navigator"),
                             button("data.segment_definitions"),
+                            button("edit.linked_segment"),
                             button("data.segment_template_navigator"),
                             button("data.pipings_navigator"),
                             button("insert.structure_segment_box"),
@@ -5870,6 +5879,7 @@ pub fn default_ribbon() -> Ribbon {
                         "Connections",
                         crate::connection_symbols_ui::COMMANDS
                             .iter()
+                            .filter(|c| c.number < seized_core::connection_symbol::DIRECTION_ARROW)
                             .map(|c| button(c.id))
                             .chain([
                                 button("insert.connection_definition_point"),
@@ -5879,6 +5889,33 @@ pub fn default_ribbon() -> Ribbon {
                                 button("insert.net_definition_point"),
                             ])
                             .collect(),
+                    ),
+                    // PRE-042, PRE-046…052: the P&I commands.
+                    group(
+                        "insert.pandi",
+                        "P&I diagram",
+                        vec![
+                            Item::Split {
+                                main: Entry::new("insert.piping_definition_point"),
+                                more: vec![
+                                    Entry::new("edit.piping_route"),
+                                    Entry::new("insert.direction_arrow"),
+                                    Entry::new("insert.junction_gap"),
+                                    Entry::new("insert.piping_interruption"),
+                                ],
+                            },
+                            Item::Split {
+                                main: Entry::new("insert.piping_junction"),
+                                more: vec![Entry::new("insert.piping_junction_angular")],
+                            },
+                            Item::Split {
+                                main: Entry::new("insert.container"),
+                                more: vec![
+                                    Entry::new("insert.container_box"),
+                                    Entry::new("insert.container_connection_point"),
+                                ],
+                            },
+                        ],
                     ),
                     group(
                         "insert.plc",

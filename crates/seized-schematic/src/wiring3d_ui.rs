@@ -12,6 +12,7 @@ use seized_core::wiring3d::{self as w3, Status};
 
 use crate::i18n::I18n;
 use crate::nav_commands::{Common, ListMode};
+use crate::nav_list::Cell;
 use crate::state::AppState;
 
 /// The wiring manager's state.
@@ -416,13 +417,13 @@ enum Go {
     End3d { source: bool },
 }
 
-/// A row's context menu, opened on column `column` (RTE-006).
+/// A row's context menu, opened on cell `at` (RTE-006).
 fn row_menu(
     ui: &mut egui::Ui,
     i: &I18n,
     id: ObjectId,
     these: &[ObjectId],
-    column: usize,
+    at: Cell<'_>,
     edit: bool,
     ask: &mut Option<Ask>,
 ) {
@@ -430,10 +431,10 @@ fn row_menu(
         ("Go to 2D connection", Go::Connection2d),
         ("Go to 3D connection", Go::Connection3d),
     ];
-    if column == SOURCE {
+    if at == Cell::Own(SOURCE) {
         go.push(("Go to 2D source", Go::End2d { source: true }));
         go.push(("Go to 3D source", Go::End3d { source: true }));
-    } else if column == TARGET {
+    } else if at == Cell::Own(TARGET) {
         go.push(("Go to 2D target", Go::End2d { source: false }));
         go.push(("Go to 3D target", Go::End3d { source: false }));
     }
@@ -710,24 +711,34 @@ fn table(
             _ => i.tr(r.status.label()).to_string(),
         }
     };
-    LIST.show_cells(state, ui, i, &w.mode, &ids, own, |ui, id, column, text| {
-        let on = w.selected.contains(&id);
-        // An empty cell shows a dash: a widget needs a name to be reached.
-        let text = if text.is_empty() { "–" } else { text };
-        let cell = ui.selectable_label(on, text);
-        if cell.double_clicked() {
-            *ask = Some(match column {
-                SOURCE => Ask::Device(id, true),
-                TARGET => Ask::Device(id, false),
-                _ if on => Ask::Edit(w.selected.clone()),
-                _ => Ask::Edit(vec![id]),
-            });
-        } else if cell.clicked() {
-            *ask = Some(Ask::Select(id, ui.input(|k| k.modifiers)));
-        }
-        let these = if on { w.selected.clone() } else { vec![id] };
-        cell.context_menu(|ui| row_menu(ui, i, id, &these, column, edit, ask));
-    })
+    let about = |id| vec![id];
+    LIST.show_cells(
+        state,
+        ui,
+        i,
+        &w.mode,
+        &ids,
+        about,
+        own,
+        |ui, id, at, text| {
+            let on = w.selected.contains(&id);
+            // An empty cell shows a dash: a widget needs a name to be reached.
+            let text = if text.is_empty() { "–" } else { &text };
+            let cell = ui.selectable_label(on, text);
+            if cell.double_clicked() {
+                *ask = Some(match at {
+                    Cell::Own(SOURCE) => Ask::Device(id, true),
+                    Cell::Own(TARGET) => Ask::Device(id, false),
+                    _ if on => Ask::Edit(w.selected.clone()),
+                    _ => Ask::Edit(vec![id]),
+                });
+            } else if cell.clicked() {
+                *ask = Some(Ask::Select(id, ui.input(|k| k.modifiers)));
+            }
+            let these = if on { w.selected.clone() } else { vec![id] };
+            cell.context_menu(|ui| row_menu(ui, i, id, &these, at, edit, ask));
+        },
+    )
 }
 
 impl AppState {
