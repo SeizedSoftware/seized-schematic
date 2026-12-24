@@ -995,7 +995,7 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.run_steps(3);
     assert_eq!(h.state().state.mounting_nav.selected, ids);
     let s = &h.state().state;
-    assert_eq!(s.devices_to_place(&ids), [ids[1]]);
+    assert_eq!(s.devices_to_place(&ids), [ids[1].into()]);
 
     // While the second is in hand a line leads to the first, which it is wired to.
     use seized_core::connection as cn;
@@ -1059,7 +1059,8 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.get_by_role_and_label(Role::Button, "Yes").click();
     h.run_steps(4);
     assert_eq!(count(&h), before);
-    assert_eq!(h.state().state.devices_to_place(&ids), ids);
+    let units: Vec<_> = ids.iter().map(|id| (*id).into()).collect();
+    assert_eq!(h.state().state.devices_to_place(&ids), units);
 }
 
 #[test]

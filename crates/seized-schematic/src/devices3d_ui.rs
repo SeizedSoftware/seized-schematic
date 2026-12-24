@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use seized_core::arrange3d::Arrangement;
-use seized_core::devices3d::{self as d3, Busbars, ToPlace};
+use seized_core::devices3d::{self as d3, Busbars, ToPlace, Unit};
 use seized_core::function;
 use seized_core::logic3d::{self as lg, Kind};
 use seized_core::object::{Document, ObjectId};
@@ -46,14 +46,14 @@ pub(crate) type Size = (f64, f64, f64);
 
 /// A row of the Dimensions dialog: the devices with the same part, what they are called, and
 /// their size.
-type AskedRow = (Vec<ObjectId>, String, Size);
+type AskedRow = (Vec<Unit>, String, Size);
 
 /// The Dimensions dialog (P3D-018): the size of devices whose part has none.
 #[derive(Debug, Clone)]
 pub struct AskDimensions {
     pub rows: Vec<AskedRow>,
     /// The devices to place once it is known.
-    devices: Vec<ObjectId>,
+    devices: Vec<Unit>,
     /// Where they were dropped, when they were dragged into the view.
     dropped: Option<crate::pick3d_ui::Pick>,
 }
@@ -62,9 +62,9 @@ pub struct AskDimensions {
 /// those they have.
 pub(crate) type ChosenPatterns = HashMap<Vec<String>, String>;
 
-/// The drilling patterns device `function` can be mounted with, when its part has several.
-pub(crate) fn pattern_choice(doc: &Document, function: ObjectId) -> Option<Vec<String>> {
-    let rows = seized_core::drilling::patterns_of(doc, doc.get(function)?);
+/// The drilling patterns `unit` can be mounted with, when its part has several.
+pub(crate) fn pattern_choice(doc: &Document, unit: Unit) -> Option<Vec<String>> {
+    let rows = seized_core::drilling::patterns_of_part(doc, unit.part(doc)?.id);
     let mut names: Vec<String> = Vec::new();
     for (name, _) in rows {
         if !name.is_empty() && !names.contains(&name) {
@@ -74,24 +74,24 @@ pub(crate) fn pattern_choice(doc: &Document, function: ObjectId) -> Option<Vec<S
     (names.len() > 1).then_some(names)
 }
 
-/// Device `function` as it is placed: by its body of `bodies`, else a cuboid; with the
+/// Device or part `unit` as it is placed: by its body of `bodies`, else a cuboid; with the
 /// drilling pattern of `patterns`, else its part's first one. An empty one stands for all.
 pub(crate) fn to_place(
     doc: &Document,
-    function: ObjectId,
-    bodies: &HashMap<ObjectId, DeviceBody>,
+    unit: Unit,
+    bodies: &HashMap<Unit, DeviceBody>,
     patterns: &ChosenPatterns,
-    fallback: impl Fn(ObjectId) -> Size,
+    fallback: impl Fn(Unit) -> Size,
 ) -> ToPlace {
-    let body = bodies.get(&function);
+    let body = bodies.get(&unit);
     ToPlace {
-        function,
+        unit,
         size: body
             .map(|b| b.size)
-            .or_else(|| d3::part_dimensions(doc, function))
-            .unwrap_or_else(|| fallback(function)),
+            .or_else(|| d3::part_dimensions(doc, unit))
+            .unwrap_or_else(|| fallback(unit)),
         body: body.map(|b| b.body.clone()),
-        pattern: pattern_choice(doc, function)
+        pattern: pattern_choice(doc, unit)
             .map(|c| patterns.get(&c).unwrap_or(&c[0]).clone())
             .filter(|p| !p.is_empty()),
     }
@@ -162,14 +162,16 @@ pub fn surfaces(doc: &Document, space: ObjectId) -> Vec<(ObjectId, String)> {
 }
 
 impl AppState {
-    /// The size device `function` is placed with when neither a macro nor its part says it:
+    /// The size `unit` is placed with when neither a macro nor its part says it:
     /// the one typed, else what its part knows and the proposal for the rest.
-    pub(crate) fn fallback_size(&self, doc: &Document, function: ObjectId) -> Size {
-        if let Some(size) = self.tools3d.sizes.get(&function) {
+    pub(crate) fn fallback_size(&self, doc: &Document, unit: Unit) -> Size {
+        if let Some(size) = self.tools3d.sizes.get(&unit) {
             return *size;
         }
-        let [w, h, d] = d3::known_dimensions(doc, function);
-        let busbar = doc.get(function).filter(|o| phase_busbar::is_busbar(o));
+        let [w, h, d] = d3::known_dimensions(doc, unit);
+        let busbar = doc
+            .get(unit.function)
+            .filter(|o| phase_busbar::is_busbar(o));
         let (x, y, z) = busbar.map_or(self.place_ui.dimensions, |o| self.busbar_size(doc, o));
         (w.unwrap_or(x), h.unwrap_or(y), d.unwrap_or(z))
     }
@@ -178,7 +180,7 @@ impl AppState {
     /// they are placed, at `dropped` when they were dragged there. False when all is known.
     pub(crate) fn ask_dimensions(
         &mut self,
-        devices: &[ObjectId],
+        devices: &[Unit],
         dropped: Option<crate::pick3d_ui::Pick>,
     ) -> bool {
         let bodies = self.device_bodies(devices);
@@ -188,7 +190,9 @@ impl AppState {
         };
         let mut rows: Vec<(Option<ObjectId>, AskedRow)> = Vec::new();
         for id in devices {
-            let Some(o) = doc.get(*id) else { continue };
+            let Some(o) = doc.get(id.function) else {
+                continue;
+            };
             if bodies.contains_key(id)
                 || self.tools3d.sizes.contains_key(id)
                 || d3::part_dimensions(doc, *id).is_some()
@@ -197,8 +201,11 @@ impl AppState {
             {
                 continue;
             }
-            let tag = function::Function(o).device_tag(&syntax);
-            let part = p3::part_of(doc, o).map(|p| p.id);
+            let mut tag = function::Function(o).device_tag(&syntax);
+            if let Some(p) = id.part.and_then(|p| doc.get(p)) {
+                tag += &format!(" ({})", p.text(seized_core::parts::NUMBER_KEY));
+            }
+            let part = id.part(doc).map(|p| p.id);
             match rows.iter_mut().find(|r| part.is_some() && r.0 == part) {
                 Some((_, (ids, name, _))) => {
                     ids.push(*id);
@@ -236,19 +243,20 @@ impl AppState {
         self.start_tool3d(crate::tools3d_ui::Command::Devices)
     }
 
-    /// Place (P3D-006): devices `functions` onto mounting surface `surface` as `a` arranges
+    /// Place (P3D-006): devices or parts `units` onto mounting surface `surface` as `a` arranges
     /// them, the first one's handle at `at`, each as its part's 3D macro draws it, else a
     /// cuboid of its part's dimensions or of `fallback`, the Dimensions dialog's values
     /// (P3D-018).
     pub fn place_devices_3d(
         &mut self,
         surface: ObjectId,
-        functions: &[ObjectId],
+        units: &[impl Into<Unit> + Copy],
         at: (f64, f64),
         a: &Arrangement,
-        fallback: impl Fn(ObjectId) -> Size,
+        fallback: impl Fn(Unit) -> Size,
     ) -> Result<Vec<ObjectId>, String> {
-        let bodies = self.device_bodies(functions);
+        let units: Vec<Unit> = units.iter().map(|u| (*u).into()).collect();
+        let bodies = self.device_bodies(&units);
         for b in bodies.values() {
             self.store_body(b)?;
         }
@@ -257,7 +265,7 @@ impl AppState {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            let devices: Vec<ToPlace> = functions
+            let devices: Vec<ToPlace> = units
                 .iter()
                 .map(|f| to_place(doc, *f, &bodies, &patterns, &fallback))
                 .collect();
@@ -596,7 +604,7 @@ mod tests {
         let devices: Vec<ObjectId> = (0..3)
             .map(|_| s.generate_device("K", "", &[], false).unwrap()[0])
             .collect();
-        let both = pattern_choice(&s.session().unwrap().doc, devices[0]).unwrap();
+        let both = pattern_choice(&s.session().unwrap().doc, devices[0].into()).unwrap();
         assert_eq!(both, ["Screws", "Rail"]);
         let on = surfaces(&s.session().unwrap().doc, space)[0].0;
         for (k, chosen, stored) in [

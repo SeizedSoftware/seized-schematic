@@ -84,7 +84,11 @@ pub fn stored_bounds(doc: &Document, o: &Object) -> Option<(Vec3, Vec3)> {
 
 /// The mounting clearances of item `o`'s part (P3D-038): left, right, above, below, front.
 pub fn clearances(doc: &Document, o: &Object) -> Option<[f64; 5]> {
-    let p = p3::part_of(doc, o)?;
+    part_clearances(p3::part_of(doc, o)?)
+}
+
+/// The mounting clearances of part `p`, as [`clearances`].
+pub fn part_clearances(p: &Object) -> Option<[f64; 5]> {
     let c = CLEARANCE_KEYS.map(|k| dec(p, k));
     c.iter().any(|x| *x > 0.0).then_some(c)
 }
@@ -546,7 +550,7 @@ mod tests {
             p.s.doc.get(p.surface).unwrap(),
             at,
             &[ToPlace {
-                function: fid,
+                unit: fid.into(),
                 size: (45.0, 90.0, 70.0),
                 body: None,
                 pattern: None,
@@ -704,7 +708,7 @@ mod tests {
         let update = |s: &Session, id: ObjectId| {
             let size = crate::devices3d::part_dimensions(&s.doc, id).unwrap();
             let to = ToPlace {
-                function: id,
+                unit: id.into(),
                 size,
                 body: None,
                 pattern: None,

@@ -48,11 +48,39 @@ fn number(o: &Object, key: &str) -> Option<f64> {
     }
 }
 
-/// The width, height and depth of function `f`'s first part, from the project's stored
-/// copy (P3D-018); none when the part has no complete dimensions, so the Dimensions dialog
-/// asks for them.
-pub fn part_dimensions(doc: &Document, f: ObjectId) -> Option<(f64, f64, f64)> {
-    all_dimensions(p3::part_of(doc, doc.get(f)?)?)
+/// What one placement stands for: a device by its function, or one of the parts of its
+/// assembly (PART-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Unit {
+    pub function: ObjectId,
+    /// The part, of the project's stored ones; without, the function's own.
+    pub part: Option<ObjectId>,
+}
+
+impl From<ObjectId> for Unit {
+    fn from(function: ObjectId) -> Self {
+        Unit {
+            function,
+            part: None,
+        }
+    }
+}
+
+impl Unit {
+    /// The part whose size, 3D macro and drilling patterns it is placed with.
+    pub fn part(self, doc: &Document) -> Option<&Object> {
+        match self.part {
+            Some(p) => doc.get(p),
+            None => p3::part_of(doc, doc.get(self.function)?),
+        }
+    }
+}
+
+/// The width, height and depth of the part of function or unit `f`, from the project's
+/// stored copy (P3D-018); none when the part has no complete dimensions, so the Dimensions
+/// dialog asks for them.
+pub fn part_dimensions(doc: &Document, f: impl Into<Unit>) -> Option<(f64, f64, f64)> {
+    all_dimensions(f.into().part(doc)?)
 }
 
 /// The width, height and depth of part `part`; none when one is missing.
@@ -61,12 +89,10 @@ pub fn all_dimensions(part: &Object) -> Option<(f64, f64, f64)> {
     Some((w?, h?, d?))
 }
 
-/// Which of width, height and depth function `f`'s first part has: what the Dimensions
-/// dialog is filled with (P3D-018).
-pub fn known_dimensions(doc: &Document, f: ObjectId) -> [Option<f64>; 3] {
-    doc.get(f)
-        .and_then(|o| p3::part_of(doc, o))
-        .map_or([None; 3], dimensions)
+/// Which of width, height and depth the part of `unit` has: what the Dimensions dialog is
+/// filled with (P3D-018).
+pub fn known_dimensions(doc: &Document, unit: Unit) -> [Option<f64>; 3] {
+    unit.part(doc).map_or([None; 3], dimensions)
 }
 
 /// The width, height and depth of part `part`, as far as it has them.
@@ -124,7 +150,7 @@ pub(crate) fn device_logic(id: ObjectId, (w, h, d): (f64, f64, f64)) -> Vec<Obje
 /// is no cuboid.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToPlace {
-    pub function: ObjectId,
+    pub unit: Unit,
     pub size: (f64, f64, f64),
     pub body: Option<std::sync::Arc<Body>>,
     /// The one of its part's drilling patterns it uses; without, all of them.
@@ -133,9 +159,10 @@ pub struct ToPlace {
 
 impl ToPlace {
     pub fn footprint(&self, doc: &Document) -> crate::arrange3d::Footprint {
-        let function = doc.get(self.function);
-        let [left, right, above, below, _] = function
-            .and_then(|f| crate::collision3d::clearances(doc, f))
+        let [left, right, above, below, _] = self
+            .unit
+            .part(doc)
+            .and_then(crate::collision3d::part_clearances)
             .unwrap_or_default();
         crate::arrange3d::Footprint {
             size: (self.size.0, self.size.1),
@@ -294,7 +321,9 @@ pub fn place_devices_at(
         if crate::collision3d::in_locked_area(doc, surface.id, lo, (hi.0 - lo.0, hi.1 - lo.1)) {
             return Err("The device would lie in a locked area of the mounting surface".into());
         }
-        let f = doc.get(d.function).ok_or("the device no longer exists")?;
+        let f = doc
+            .get(d.unit.function)
+            .ok_or("the device no longer exists")?;
         let name = f.text(crate::identifier::Block::Device.key());
         let definition = f.text(function::DEFINITION_KEY);
         let (id, mut placed) = if let Some(body) = &d.body {
@@ -309,7 +338,7 @@ pub fn place_devices_at(
                 .chain(logic)
                 .map(Change::Insert)
                 .collect();
-            if let Some(part) = p3::part_of(doc, f) {
+            if let Some(part) = d.unit.part(doc) {
                 let equipment = crate::catalogue3d::fit(doc, part, &placed, d.size, store)?;
                 placed.extend(equipment);
             }
@@ -322,6 +351,13 @@ pub fn place_devices_at(
             }
             for (key, text) in [(p3::NAME_KEY, name), (function::DEFINITION_KEY, definition)] {
                 o.props.insert_raw(key, 0, Value::Text(text.into()));
+            }
+            if let Some(part) = d.unit.part.and_then(|p| doc.get(p)) {
+                use crate::parts::{NUMBER_KEY, VARIANT_KEY};
+                for (key, of) in p3::OWN_PART_KEYS.iter().zip([NUMBER_KEY, VARIANT_KEY]) {
+                    let text = Value::Text(part.text(of).into());
+                    o.props.insert_raw(key, 0, text);
+                }
             }
             if let Some(p) = &d.pattern {
                 let key = crate::drilling::USED_PATTERN_KEY;
@@ -1017,14 +1053,23 @@ pub struct Mounted {
     pub functions: Vec<ObjectId>,
     /// Its 3D items.
     pub items: Vec<ObjectId>,
+    /// What is placed for it, and whether that stands in a layout space: the device alone,
+    /// the parts of an assembly placed separately (PART-023), and each other unplaced
+    /// mechanical function with a part (FUN-015).
+    pub units: Vec<(Unit, bool)>,
     /// Whether one of its functions stands on a page of the schematic.
     pub in_schematic: bool,
 }
 
 impl Mounted {
-    /// Whether Place puts it into a layout space: it is in none yet.
+    /// Whether Place puts something of it into a layout space: not all of it is in one yet.
     pub fn to_place(&self) -> bool {
-        self.items.is_empty()
+        self.units.iter().any(|(_, placed)| !placed)
+    }
+
+    /// Whether something of it stands in a layout space.
+    pub fn is_placed(&self) -> bool {
+        !self.items.is_empty()
     }
 }
 
@@ -1034,6 +1079,59 @@ impl Mounted {
 pub struct MountedGroup {
     pub name: Option<String>,
     pub devices: Vec<Mounted>,
+}
+
+/// What is placed for a device whose functions outside the layout spaces are `others` and
+/// whose items are `items`, `first` standing for it.
+fn units(
+    doc: &Document,
+    first: &Object,
+    others: &[&Object],
+    items: &[&Object],
+) -> Vec<(Unit, bool)> {
+    // FUN-015: mechanical functions not placed yet act as a group.
+    let grouped = others.iter().filter(|o| {
+        o.id != first.id
+            && is_mechanical(o)
+            && !Function(o).is_placed(doc)
+            && !crate::part_reference::references(doc, o.id).is_empty()
+    });
+    let functions: Vec<&Object> = std::iter::once(&first).chain(grouped).copied().collect();
+    let mut units: Vec<Unit> = Vec::new();
+    for f in &functions {
+        let part = p3::part_of(doc, f);
+        let parts = part.map_or(Vec::new(), |p| {
+            crate::part_structure::placed_separately(doc, p)
+        });
+        if parts.is_empty() {
+            units.push(Unit {
+                function: f.id,
+                part: part.map(|p| p.id).filter(|_| functions.len() > 1),
+            });
+        }
+        units.extend(parts.iter().map(|p| Unit {
+            function: f.id,
+            part: Some(p.id),
+        }));
+    }
+    // An item that stands for no part of its own is the whole device.
+    let own = |o: &Object| !o.text(p3::OWN_PART_KEYS[0]).is_empty();
+    let whole = items.iter().any(|o| !own(o));
+    let mut placed: Vec<ObjectId> = items
+        .iter()
+        .filter(|o| own(o))
+        .filter_map(|o| Some(p3::part_of(doc, o)?.id))
+        .collect();
+    units
+        .into_iter()
+        .map(|u| {
+            let at = placed.iter().position(|p| Some(*p) == u.part);
+            if let Some(at) = at {
+                placed.swap_remove(at);
+            }
+            (u, whole || at.is_some())
+        })
+        .collect()
 }
 
 /// The device tree `tree` as the 3D mounting layout navigator lists it: every device with a
@@ -1064,16 +1162,18 @@ pub fn mounted(doc: &Document, tree: &[crate::device_tree::StructureRow]) -> Vec
         } else {
             d.name.clone()
         };
+        let items: Vec<&Object> = items
+            .iter()
+            .copied()
+            .filter(|o| o.parent.is_none_or(|p| !own.contains(&p)))
+            .collect();
         Some(Mounted {
             id: first.id,
             tag: d.tag.clone(),
             name,
             functions: objects.iter().map(|o| o.id).collect(),
-            items: items
-                .iter()
-                .filter(|o| o.parent.is_none_or(|p| !own.contains(&p)))
-                .map(|o| o.id)
-                .collect(),
+            items: items.iter().map(|o| o.id).collect(),
+            units: units(doc, first, &others, &items),
             in_schematic: others
                 .iter()
                 .any(|o| Function(o).is_placed(doc) && !crate::panel_layout::is_placement(o)),
@@ -1167,7 +1267,7 @@ mod tests {
         let old = pr::set_rows(&s.doc, drawn, &[pr::Row::new("OLD", "")]).unwrap();
         s.commit("old", old).unwrap();
         let devices = [drawn, undrawn].map(|function| ToPlace {
-            function,
+            unit: function.into(),
             size: (40.0, 60.0, 50.0),
             body: None,
             pattern: None,
@@ -1221,7 +1321,7 @@ mod tests {
         let devices: Vec<ToPlace> = fs
             .iter()
             .map(|f| ToPlace {
-                function: *f,
+                unit: (*f).into(),
                 size: (45.0, 90.0, 70.0),
                 body: None,
                 pattern: None,
@@ -1329,7 +1429,7 @@ mod tests {
             s.doc.get(pole_top).unwrap(),
             (100.0, 0.0),
             &[ToPlace {
-                function: f,
+                unit: f.into(),
                 size: (18.0, 30.0, 60.0),
                 body: None,
                 pattern: None,
@@ -1438,7 +1538,7 @@ mod tests {
         .unwrap();
         s.commit("part", c).unwrap();
         let to = ToPlace {
-            function: k1,
+            unit: k1.into(),
             size: (45.0, 90.0, 70.0),
             body: None,
             pattern: None,

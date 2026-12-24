@@ -333,7 +333,7 @@ pub struct Running {
     /// The first of two points whose middle is picked (Ctrl).
     half: Option<Pick>,
     /// The devices still to place.
-    devices: Vec<ObjectId>,
+    devices: Vec<d3::Unit>,
     /// The items it works on.
     pub(crate) items: Vec<ObjectId>,
     /// The auxiliary lines and mounting aids moved, duplicated or turned with them.
@@ -373,7 +373,7 @@ pub struct Tools3d {
     pub updating: Option<Vec<ObjectId>>,
     pub update_unasked: bool,
     /// The sizes typed for the devices in hand, and the dialog asking for them (P3D-018).
-    pub(crate) sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+    pub(crate) sizes: std::collections::HashMap<d3::Unit, crate::devices3d_ui::Size>,
     pub asking: Option<crate::devices3d_ui::AskDimensions>,
     /// Where the connections of the devices in hand end on those placed already, by device
     /// (P3D-006), and whether they are not to be shown.
@@ -412,7 +412,7 @@ pub struct Tools3d {
     pub coinciding: Option<Coinciding>,
     /// What the devices being placed look like where their part has a 3D macro (P3D-018), read
     /// once for the preview.
-    pub(crate) bodies: std::collections::HashMap<ObjectId, crate::macro3d_ui::DeviceBody>,
+    pub(crate) bodies: std::collections::HashMap<d3::Unit, crate::macro3d_ui::DeviceBody>,
     /// The drilling patterns chosen above the view (P3D-018).
     pub(crate) patterns: crate::devices3d_ui::ChosenPatterns,
     /// The last measurement, drawn until the next command.
@@ -1326,7 +1326,7 @@ impl AppState {
         &mut self,
         command: Command,
         items: Vec<ObjectId>,
-        devices: Vec<ObjectId>,
+        devices: Vec<d3::Unit>,
         held: Held,
     ) {
         self.tools3d.measured = None;
@@ -1353,12 +1353,23 @@ impl AppState {
         });
     }
 
+    /// Places `unit` alone with the next click (PART-023).
+    pub(crate) fn place_unit_3d(&mut self, unit: d3::Unit) -> Result<(), String> {
+        self.view3d.layout_space.ok_or("Open a layout space")?;
+        self.cancel_tool3d();
+        self.tools3d.sizes.clear();
+        if !self.ask_dimensions(&[unit], None) {
+            self.run_tool3d(Command::Devices, Vec::new(), vec![unit], Held::Not);
+        }
+        Ok(())
+    }
+
     /// Goes on placing `devices` once their `sizes` are typed: with the next click, or at
     /// `dropped`.
     pub(crate) fn place_sized_3d(
         &mut self,
-        devices: Vec<ObjectId>,
-        sizes: std::collections::HashMap<ObjectId, crate::devices3d_ui::Size>,
+        devices: Vec<d3::Unit>,
+        sizes: std::collections::HashMap<d3::Unit, crate::devices3d_ui::Size>,
         dropped: Option<Pick>,
     ) {
         self.tools3d.sizes = sizes;
@@ -1932,7 +1943,7 @@ impl AppState {
         aid: Option<ObjectId>,
     ) -> ((f64, f64), ar::Arrangement) {
         let mut a = self.arrangement_on(doc, r, surface, aid);
-        let next = r.devices.first().and_then(|id| doc.get(*id));
+        let next = r.devices.first().and_then(|d| doc.get(d.function));
         let seat = next
             .filter(|o| seized_core::phase_busbar::is_busbar(o))
             .zip(doc.get(surface))
@@ -2087,19 +2098,21 @@ impl AppState {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let next = self.next_devices(doc, r);
-                let functions: Vec<ObjectId> = next.iter().map(|d| d.function).collect();
+                let units: Vec<d3::Unit> = next.iter().map(|d| d.unit).collect();
                 let sizes: std::collections::HashMap<_, _> =
-                    next.iter().map(|d| (d.function, d.size)).collect();
+                    next.iter().map(|d| (d.unit, d.size)).collect();
                 let (at, a) = self.devices_at(doc, r, (surface, at), last.aid);
                 let prints: Vec<_> = next.iter().map(|d| d.footprint(doc)).collect();
-                self.place_devices_3d(surface, &functions, at, &a, |f| sizes[&f])?;
+                self.place_devices_3d(surface, &units, at, &a, |u| sizes[&u])?;
                 self.tools3d.row_end = ar::row(&prints, at, &a)
                     .pop()
                     .zip(prints.last())
                     .map(|(t, print)| (surface, t, *print));
-                self.mounting_nav
-                    .selected
-                    .retain(|id| !functions.contains(id));
+                let left = &r.devices[units.len()..];
+                self.mounting_nav.selected.retain(|id| {
+                    units.iter().all(|u| u.function != *id)
+                        || left.iter().any(|u| u.function == *id)
+                });
             }
             Command::Length(kind) => {
                 let ((surface, a), (_, b)) = (on(&first)?, on(&last)?);
@@ -2284,12 +2297,15 @@ impl AppState {
     }
 
     /// Finds where the connections of `devices` end in the open layout space.
-    fn connections_in_hand(&mut self, devices: &[ObjectId]) {
+    fn connections_in_hand(&mut self, devices: &[d3::Unit]) {
         let (Some(s), Some(space)) = (self.session(), self.view3d.layout_space) else {
             return;
         };
         let c = self.completion();
-        let ends = |f: &ObjectId| (*f, route3d::connected_ends(&s.doc, *f, space, &c));
+        let ends = |d: &d3::Unit| {
+            let f = d.function;
+            (f, route3d::connected_ends(&s.doc, f, space, &c))
+        };
         self.tools3d.ends = devices.iter().map(ends).collect();
     }
 
@@ -2349,7 +2365,12 @@ impl AppState {
                 if !self.tools3d.hide_connections {
                     for ((t, lo, hi), d) in boxes.iter().zip(&devices) {
                         let from = t.apply((*lo + *hi) * 0.5);
-                        let ends = self.tools3d.ends.get(&d.function).into_iter().flatten();
+                        let ends = self
+                            .tools3d
+                            .ends
+                            .get(&d.unit.function)
+                            .into_iter()
+                            .flatten();
                         out.extend(ends.map(|to| line(vec![from, *to], PREVIEW_COLOR, 1.5)));
                     }
                 }
@@ -3423,7 +3444,8 @@ impl AppState {
             self.tools3d.held_surface = None;
         }
         let lost = |r: &Running| {
-            r.items.iter().chain(&r.devices).any(gone)
+            let functions = r.devices.iter().map(|d| &d.function);
+            r.items.iter().chain(functions).any(gone)
                 || r.picks.iter().any(|p| p.item.as_ref().is_some_and(gone))
         };
         if self.tools3d.suspended.as_ref().is_some_and(lost) {
@@ -3766,7 +3788,7 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
     let mut choices: Vec<Vec<String>> = Vec::new();
     if let (Some(s), Some(r)) = (state.session(), &state.tools3d.running) {
         for d in state.next_devices(&s.doc, r) {
-            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.function);
+            let c = crate::devices3d_ui::pattern_choice(&s.doc, d.unit);
             if let Some(c) = c.filter(|c| !choices.contains(c)) {
                 choices.push(c);
             }

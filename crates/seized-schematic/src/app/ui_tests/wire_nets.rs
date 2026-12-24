@@ -257,11 +257,14 @@ fn connections_between_framed_devices_become_a_phase_busbar() {
     h.state_mut().state.place_generated_3d(&made).unwrap();
     h.run_steps(3);
     assert!(h.query_by_label("Device dimensions").is_some());
-    let size = h.state().state.fallback_size(doc(&h), made[0]);
+    let size = h.state().state.fallback_size(doc(&h), made[0].into());
     assert_eq!(size.0, reach + 20.0);
     press(&mut h, "OK");
     assert!(h.state().state.tools3d.running.is_some());
-    assert_eq!(h.state().state.tools3d.sizes[&made[0]].0, reach + 20.0);
+    assert_eq!(
+        h.state().state.tools3d.sizes[&made[0].into()].0,
+        reach + 20.0
+    );
     h.state_mut().state.cancel_tool3d();
     press(&mut h, "Delete phase busbar connection");
     assert!(!phase_busbar::is_connection(doc(&h).get(k).unwrap()));

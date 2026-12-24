@@ -5,6 +5,7 @@
 use eframe::egui;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
+use seized_core::devices3d::Unit;
 use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::logic3d as lg;
 use seized_core::mechanics3d as m3;
@@ -102,8 +103,8 @@ impl AppState {
     /// Update part placement (P3D-041): devices `ids` drawn anew from what their parts say
     /// now. Those that cannot be are named, the others updated.
     pub fn update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
-        let bodies = self.device_bodies(ids);
-        for b in ids.iter().filter_map(|id| bodies.get(id)) {
+        let bodies = self.device_bodies(&ids.iter().map(|id| Unit::from(*id)).collect::<Vec<_>>());
+        for b in bodies.values() {
             self.store_body(b)?;
         }
         let (changes, failed) = self.with_store(|doc, store| {
@@ -126,7 +127,9 @@ impl AppState {
                 }
                 let none = Default::default();
                 let mut to =
-                    crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, |_| (0.0, 0.0, 0.0));
+                    crate::devices3d_ui::to_place(&copy, (*id).into(), &bodies, &none, |_| {
+                        (0.0, 0.0, 0.0)
+                    });
                 // It keeps the drilling pattern chosen for it.
                 to.pattern = None;
                 match seized_core::devices3d::update_placement(&copy, *id, &to, store) {

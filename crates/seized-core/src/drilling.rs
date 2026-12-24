@@ -367,17 +367,9 @@ pub const USED_PATTERN_KEY: &str = "used_drilling_pattern3d";
 /// tab rows (PART-027), or the one chosen for it (P3D-045), at its part's offset when the
 /// part has it too.
 pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
-    let mut rows: Vec<(String, (f64, f64))> = p3::part_of(doc, o)
-        .map(|p| REFS.of(doc, p.id))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| {
-            (
-                r.text(REF_NAME_KEY).to_string(),
-                (dec(r, REF_X_KEY), dec(r, REF_Y_KEY)),
-            )
-        })
-        .collect();
+    let mut rows = p3::part_of(doc, o)
+        .map(|p| patterns_of_part(doc, p.id))
+        .unwrap_or_default();
     let used = o.text(USED_PATTERN_KEY);
     if !used.is_empty() {
         rows.retain(|(n, _)| n == used);
@@ -386,6 +378,16 @@ pub fn patterns_of(doc: &Document, o: &Object) -> Vec<(String, (f64, f64))> {
         }
     }
     rows
+}
+
+/// The drilling patterns of part `part`'s Manufacturing tab, by name with their offsets.
+pub fn patterns_of_part(doc: &Document, part: ObjectId) -> Vec<(String, (f64, f64))> {
+    let rows = REFS.of(doc, part).into_iter();
+    rows.map(|r| {
+        let at = (dec(r, REF_X_KEY), dec(r, REF_Y_KEY));
+        (r.text(REF_NAME_KEY).to_string(), at)
+    })
+    .collect()
 }
 
 /// The cut-outs item `o` needs, `length` long when its length varies.
@@ -918,7 +920,7 @@ pub(crate) mod tests {
             s.doc.get(surface).unwrap(),
             (100.0, 100.0),
             &[crate::devices3d::ToPlace {
-                function: fid,
+                unit: fid.into(),
                 size: (400.0, 200.0, 60.0),
                 body: None,
                 pattern: None,

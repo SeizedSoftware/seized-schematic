@@ -46,6 +46,11 @@ pub const IMPORT_CORRECT_NORMALS_SETTING: &str = "project.import3d.correct_norma
 /// (P3D-041) goes to the same corner, however the item was moved and turned since.
 pub const CORNER_KEY: &str = "device3d_corner";
 
+/// On an item that is one of several of its device: the number and variant of the part it
+/// stands for, when that is not the device's own (PART-023: a part of an assembly placed
+/// separately). The device keeps its part references, so the lists count nothing twice.
+pub const OWN_PART_KEYS: [&str; 2] = ["placed_part3d_number", "placed_part3d_variant"];
+
 /// The corner stored on item `o`, see [`CORNER_KEY`].
 pub fn corner(o: &Object) -> Option<Rigid> {
     let text = o.text(CORNER_KEY);
@@ -272,8 +277,14 @@ pub fn part_holder<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
 }
 
 /// The part of item or function `o`, from the project's stored copies: the first one its
-/// [`part_holder`] names.
+/// [`part_holder`] names, or the one of them it stands for alone ([`OWN_PART_KEYS`]).
 pub fn part_of<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a Object> {
+    let [number, variant] = OWN_PART_KEYS.map(|k| o.text(k));
+    if !number.is_empty()
+        && let Some(part) = crate::part_reference::stored(doc, number, variant)
+    {
+        return Some(part);
+    }
     let r = crate::part_reference::references(doc, part_holder(doc, o).id)
         .into_iter()
         .next()?;

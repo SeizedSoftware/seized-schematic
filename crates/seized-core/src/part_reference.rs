@@ -294,7 +294,15 @@ pub fn copy_parts_into(
         .filter(|[n, v]| parts::find(central, n, v).is_some())
         .map(<(String, String)>::from)
         .collect();
-    for (number, variant) in wanted.iter().chain(&applicators).chain(&rails) {
+    // PART-023: the parts an assembly places separately, for their sizes and 3D macros.
+    let separate: Vec<(String, String)> = wanted
+        .iter()
+        .filter_map(|(n, v)| parts::find(central, n, v))
+        .flat_map(|p| crate::part_structure::placed_separately(central, p))
+        .map(|p| (Part(p).number().to_string(), Part(p).variant().to_string()))
+        .collect();
+    let named = applicators.iter().chain(&rails).chain(&separate);
+    for (number, variant) in wanted.iter().chain(named) {
         if done.contains(&(number.clone(), variant.clone())) {
             continue;
         }

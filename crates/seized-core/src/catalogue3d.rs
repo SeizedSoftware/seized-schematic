@@ -874,7 +874,7 @@ pub(crate) mod tests {
         s.commit_system("part", c).unwrap();
         let surface = surface_named(&s.doc, panel, "Front").unwrap();
         let device = d3::ToPlace {
-            function: id,
+            unit: id.into(),
             size: (54.0, 200.0, 40.0),
             body: None,
             pattern: None,

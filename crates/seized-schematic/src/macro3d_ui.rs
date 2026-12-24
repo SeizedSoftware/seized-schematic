@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use seized_core::devices3d::Unit;
 use seized_core::logic3d::{self as lg, Kind as LogicKind};
 use seized_core::macro3d as m3d;
 use seized_core::macros::{Kind, Variant};
@@ -156,23 +157,22 @@ pub(crate) fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody,
 }
 
 impl AppState {
-    /// The bodies of devices `functions` whose part has a 3D macro (P3D-018). One that cannot
+    /// The bodies of devices or parts `units` whose part has a 3D macro (P3D-018). One that cannot
     /// be read is named in the status line, and its device is a cuboid.
-    pub fn device_bodies(&mut self, functions: &[ObjectId]) -> HashMap<ObjectId, DeviceBody> {
+    pub fn device_bodies(&mut self, units: &[Unit]) -> HashMap<Unit, DeviceBody> {
         let mut out = HashMap::new();
         let Some(s) = self.session() else { return out };
-        let macros: Vec<(ObjectId, (std::path::PathBuf, Option<char>))> = functions
+        let macros: Vec<(Unit, (std::path::PathBuf, Option<char>))> = units
             .iter()
-            .filter_map(|f| {
-                let part = seized_core::placement3d::part_of(&s.doc, s.doc.get(*f)?)?;
-                let m = seized_core::part_macro::graphical(part)?;
-                Some((*f, self.macro_location(&m)))
+            .filter_map(|u| {
+                let m = seized_core::part_macro::graphical(u.part(&s.doc)?)?;
+                Some((*u, self.macro_location(&m)))
             })
             // The graphical macro of a part can be a 2D one, for the panel layout.
             .filter(|(_, (path, _))| Kind::of_path(path) == Some(Kind::Layout3d))
             .collect();
         let mut read: HashMap<_, Option<DeviceBody>> = HashMap::new();
-        for (f, at) in macros {
+        for (unit, at) in macros {
             let body = read
                 .entry(at.clone())
                 .or_insert_with(|| match read_body(&at.0, at.1) {
@@ -183,7 +183,7 @@ impl AppState {
                     }
                 });
             if let Some(b) = body {
-                out.insert(f, b.clone());
+                out.insert(unit, b.clone());
             }
         }
         out
@@ -499,8 +499,8 @@ pub(crate) mod tests {
         };
         let on = surface(&s);
         let (device, file) = device_with_macro(&mut s, tmp.path(), on);
-        let bodies = s.device_bodies(&[device]);
-        assert_eq!(bodies[&device].size, (80.0, 95.0, 7.5), "{}", s.status);
+        let bodies = s.device_bodies(&[device.into()]);
+        assert_eq!(bodies[&device.into()].size, (80.0, 95.0, 7.5), "{}", s.status);
         let at = (300.0, 400.0);
         let none = (0.0, 0.0, 0.0);
         let placed = s
@@ -523,7 +523,7 @@ pub(crate) mod tests {
             assert!((c.x - x).abs() < 1e-6 && (c.y - y).abs() < 1e-6, "{c:?}");
         }
         // Held by the handle of the macro.
-        let held = bodies[&device].body.handle.clone().unwrap();
+        let held = bodies[&device.into()].body.handle.clone().unwrap();
         assert_eq!(
             (held.at, held.permitted),
             ((40.0, 17.5), Some(vec!["Clip".into()]))
