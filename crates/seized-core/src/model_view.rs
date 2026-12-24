@@ -1405,7 +1405,7 @@ mod tests {
         let draw = |s: &mut Session, view| {
             let lang = Lang::new("en");
             let look = Look::default();
-            let c = update(&s.doc, view, &none, &fmt(), &lang, &look).unwrap();
+            let c = update(&s.doc, view, none(), &fmt(), &lang, &look).unwrap();
             s.commit("update", c).unwrap();
             lines(s, view).len()
         };
@@ -1423,7 +1423,7 @@ mod tests {
             line(v3(300.0, 300.0, 0.0), v3(300.0, 300.0, 50.0)),
         ];
         s.commit("lines", c).unwrap();
-        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), &none, &fmt()));
+        assert!(outdated(&s.doc, s.doc.get(whole).unwrap(), none(), &fmt()));
         assert_eq!(draw(&mut s, whole), all + 2);
         assert_eq!(draw(&mut s, of_panel), one + 1);
         let xs: Vec<f64> = lines(&s, whole)
