@@ -7,6 +7,9 @@ use crate::mcp_stdio::{announcements, bridge, discovered, serve_stdio, stdio_arg
 use crate::mcp_tools::action_tool;
 use seized_core::value::Value;
 
+mod fixes;
+mod model;
+
 fn request(token: Option<&str>, session: Option<&str>, body: J) -> Request {
     let mut headers = Vec::new();
     if let Some(t) = token {
@@ -1744,7 +1747,7 @@ fn a_duplicate_device_tag_is_an_error_naming_both_and_values_are_explained() {
         let m = dup[0];
         assert_eq!(m["category"], "error");
         assert!(m["text"].as_str().unwrap().contains("-Q1"), "{m}");
-        assert!(m["fix"].as_str().unwrap().contains("another device tag"));
+        assert!(m["advice"].as_str().unwrap().contains("another device tag"));
         let mut named = vec![m["object"].as_str().unwrap().to_string()];
         named.extend(
             m["related"]

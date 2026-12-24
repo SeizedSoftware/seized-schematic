@@ -273,7 +273,7 @@ impl AppState {
 }
 
 /// The tools of the project, its pages, the user's view and the history.
-const TOOLS: [Tool; 30] = [
+const TOOLS: [Tool; 36] = [
     Tool {
         name: "project.tree",
         title: "Project tree",
@@ -589,6 +589,66 @@ const TOOLS: [Tool; 30] = [
         input: crate::mcp_config::generate_input,
         output: no_output,
         run: |s, _, a| crate::mcp_config::generate(s, a),
+    },
+    Tool {
+        name: "config.validate",
+        title: "Check a formula, a form or the model",
+        description: "Checks a `formula`, a `form_ui` document, or without either the open configurator model with its formulas and forms; every problem with its severity, line and column and, in a model, the object and property (MCP-007)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::validate_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::validate(s, a),
+    },
+    Tool {
+        name: "config.form_ui",
+        title: "Read a form UI document",
+        description: "The form UI document of a configurator class with its problems, the classes it inherits forms from and the parameters its fields can show (MCP-008)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::form_ui_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::form_ui(s, a),
+    },
+    Tool {
+        name: "config.set_form_ui",
+        title: "Write a form UI document",
+        description: "Writes the form UI document of a configurator class; one that breaks the schema is refused with every problem's line and column (MCP-008)",
+        effect: Effect::Edit,
+        dry_run: false,
+        input: crate::mcp_model::set_form_ui_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::set_form_ui(s, a),
+    },
+    Tool {
+        name: "config.commands",
+        title: "Configurator commands",
+        description: "The configurator's commands with their parameters in order, the model's own commands, and the sequence actions offered on `component` (MCP-008)",
+        effect: Effect::Read,
+        dry_run: false,
+        input: crate::mcp_model::commands_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::commands(s, a),
+    },
+    Tool {
+        name: "config.run_command",
+        title: "Run a configurator command",
+        description: "Runs a configurator `command` with typed `arguments`, or a sequence `action` on `components`; answers what failed, the message log and the components' values afterwards (MCP-008)",
+        effect: Effect::External,
+        dry_run: false,
+        input: crate::mcp_model::run_command_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::run_command(s, a),
+    },
+    Tool {
+        name: "config.generate_discipline",
+        title: "Generate a discipline",
+        description: "Generates the 3D layout of configurator project `project` into the open project, or a text or PLC discipline's files into the model's output folder; answers what was generated and the message log. With `structure_only` it answers the structure alone (MCP-008)",
+        effect: Effect::External,
+        dry_run: false,
+        input: crate::mcp_model::generate_input,
+        output: no_output,
+        run: |s, _, a| crate::mcp_model::generate(s, a),
     },
     Tool {
         name: "changes.since",

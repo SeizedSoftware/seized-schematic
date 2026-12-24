@@ -14,6 +14,8 @@ pub const LIBRARIES_URI: &str = "seized://guidance/libraries";
 /// The symbols of one library, by its name.
 pub const SYMBOLS_URI: &str = "seized://guidance/symbols/";
 pub const PROPERTIES_URI: &str = "seized://guidance/properties";
+/// The schema of form UI documents (MCP-008).
+pub const FORM_UI_URI: &str = "seized://guidance/form-ui";
 
 /// A prompt: its name, title, description and arguments (name, description, required).
 struct Prompt {
@@ -258,6 +260,7 @@ impl AppState {
             CONVENTIONS_URI => Some(self.conventions_resource()),
             LIBRARIES_URI => Some(self.libraries_resource()),
             PROPERTIES_URI => Some(self.properties_resource()),
+            FORM_UI_URI => Some(json!({"xsd": seized_io::config_form_schema::xsd()})),
             _ => self.symbols_resource(uri.strip_prefix(SYMBOLS_URI)?),
         }
     }
@@ -377,6 +380,7 @@ pub fn guidance_list() -> Vec<J> {
         (CONVENTIONS_URI, "conventions", "Project conventions", "How device tags and pages are named here, the structures in use, the check scheme"),
         (LIBRARIES_URI, "libraries", "Libraries and macros", "The symbol libraries and macros to build from, with what each is for"),
         (PROPERTIES_URI, "properties", "Property catalogue", "Every class with its properties, what they mean, their types and units"),
+        (FORM_UI_URI, "form-ui", "Form UI schema", "The elements of a configurator class's form UI document and what each may hold, as an XSD"),
     ]
     .iter()
     .map(|(uri, name, title, d)| json!({"uri": uri, "name": name, "title": title, "description": d, "mimeType": "application/json"}))

@@ -773,16 +773,19 @@ const WIRED_CABINET: &str = include_str!("../tests/sessions/wired-cabinet.jsonl"
 #[test]
 fn every_tool_is_covered_by_the_suite_or_a_recorded_session() {
     // MCP-014: a new tool comes with its conformance check. The configurator's tools need a
-    // model open and are checked against their schemas in `mcp/tests.rs`.
+    // model open and are checked against their schemas in `mcp/tests.rs` and below it.
     let here = include_str!("mcp_conformance.rs");
-    let elsewhere = include_str!("mcp/tests.rs");
+    let elsewhere = [
+        include_str!("mcp/tests.rs"),
+        include_str!("mcp/tests/model.rs"),
+    ];
     let missing: Vec<&str> = crate::mcp_tools::curated()
         .map(|t| t.name)
         .filter(|n| {
             let quoted = format!("\"{n}\"");
             !here.contains(&quoted)
                 && !WIRED_CABINET.contains(&quoted)
-                && !(n.starts_with("config.") && elsewhere.contains(&quoted))
+                && !(n.starts_with("config.") && elsewhere.iter().any(|t| t.contains(&quoted)))
         })
         .collect();
     assert!(missing.is_empty(), "no conformance check: {missing:?}");

@@ -409,7 +409,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::config_workbench_ui::CONNECTION_SETTING;
@@ -418,17 +418,14 @@ mod tests {
     use seized_core::config_model::AssemblyKind;
     use seized_core::value::Value;
 
-    #[test]
-    fn a_plc_discipline_generates_calls_from_function_blocks() {
-        // ECC-015 AC through the application: the PLC discipline's resource declares the
-        // variables on save, and "generate code" writes a call per function block.
-        let tmp = tempfile::tempdir().unwrap();
-        let mut s = test_state(tmp.path());
+    /// Model `m.sscm` in `dir` with PLC discipline Prog and project P, whose plant holds a
+    /// main block calling the drive's axis block.
+    pub(crate) fn plc_program(s: &mut AppState, dir: &std::path::Path) {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();
         s.open_configurator().unwrap();
-        s.switch_model(&tmp.path().join("m.sscm"), false).unwrap();
+        s.switch_model(&dir.join("m.sscm"), false).unwrap();
         let l = s
             .new_config_assembly(
                 AssemblyKind::Library,
@@ -442,12 +439,12 @@ mod tests {
         );
         s.new_text_discipline(l, "Prog", true).unwrap();
         std::fs::write(
-            tmp.path().join("main.scl"),
+            dir.join("main.scl"),
             "(*{LOOP:dos}*)(*{Call}*);\n(*{END_LOOP}*)",
         )
         .unwrap();
         std::fs::write(
-            tmp.path().join("axis.scl"),
+            dir.join("axis.scl"),
             "(*[ M8B_Input Boolean:Release=true_M8E ]*)",
         )
         .unwrap();
@@ -479,6 +476,15 @@ mod tests {
         let root = cm::mechatronic_root_of(s.config_doc().unwrap(), p).unwrap();
         let pl = s.drop_config_class(root, "L.Plant").unwrap();
         s.drop_config_class(pl, "L.Drive").unwrap();
+    }
+
+    #[test]
+    fn a_plc_discipline_generates_calls_from_function_blocks() {
+        // ECC-015 AC through the application: the PLC discipline's resource declares the
+        // variables on save, and "generate code" writes a call per function block.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        plc_program(&mut s, tmp.path());
         let files = s.generate_text_code("P", "Prog").unwrap();
         assert_eq!(files.len(), 1, "{files:?}");
         assert_eq!(

@@ -525,11 +525,14 @@ pub fn range_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::check::I
                 };
                 let b = Obb::new(&crate::placement3d::world(doc, item), lo, hi);
                 if b.overlaps(&range) && ctx.in_scope(item) {
-                    out.push(crate::check::Issue::new(
-                        item.id,
-                        crate::check::numbers::RANGE_INTRUSION,
-                        [crate::devices3d::label(doc, item), rid.to_string()],
-                    ));
+                    out.push(
+                        crate::check::Issue::new(
+                            item.id,
+                            crate::check::numbers::RANGE_INTRUSION,
+                            [crate::devices3d::label(doc, item), rid.to_string()],
+                        )
+                        .with([rid]),
+                    );
                 }
             }
         }

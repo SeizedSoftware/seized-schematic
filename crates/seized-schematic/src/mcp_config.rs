@@ -36,13 +36,22 @@ pub(crate) fn component(doc: &Document, name: &str) -> Result<ObjectId, String> 
         .ok_or_else(|| format!("There is no component or project {name}"))
 }
 
-fn text<'a>(a: &'a J, key: &str) -> &'a str {
+/// The configurator project named `name`.
+pub(crate) fn project(doc: &Document, name: &str) -> Result<ObjectId, String> {
+    cm::assemblies(doc, cm::AssemblyKind::Project)
+        .into_iter()
+        .find(|p| cm::name(p) == name)
+        .map(|p| p.id)
+        .ok_or_else(|| format!("There is no configurator project {name}"))
+}
+
+pub(crate) fn text<'a>(a: &'a J, key: &str) -> &'a str {
     a.get(key).and_then(J::as_str).unwrap_or("")
 }
 
 /// A component as agents read it: its name, class, whether it is enabled, its parameters'
 /// values.
-fn describe(doc: &Document, id: ObjectId) -> J {
+pub(crate) fn describe(doc: &Document, id: ObjectId) -> J {
     let (enabled, error) = cc::is_enabled(doc, id);
     let values: serde_json::Map<String, J> = doc
         .get(id)
@@ -224,16 +233,15 @@ pub fn generate_input() -> J {
 /// answers its file, the generation's messages and its pages.
 pub fn generate(s: &mut AppState, a: &J) -> Result<J, String> {
     let doc = model(s)?;
-    let name = text(a, "project");
-    let project = cm::assemblies(doc, cm::AssemblyKind::Project)
-        .into_iter()
-        .find(|p| cm::name(p) == name)
-        .map(|p| p.id)
-        .ok_or_else(|| format!("There is no configurator project {name}"))?;
-    let g = s.generate_schematic(project, &PathBuf::from(text(a, "folder")), text(a, "name"))?;
+    let id = project(doc, text(a, "project"))?;
+    let folder = PathBuf::from(text(a, "folder"));
+    let (g, log) =
+        crate::mcp_model::logged(s, |s| s.generate_schematic(id, &folder, text(a, "name")));
+    let g = g?;
     Ok(json!({
         "path": g.path.display().to_string(),
         "messages": g.messages,
+        "log": log,
         "pages": s.project_tree()["pages"].clone(),
     }))
 }

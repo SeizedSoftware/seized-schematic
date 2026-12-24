@@ -230,8 +230,11 @@ mod mcp_config;
 #[cfg(test)]
 mod mcp_conformance;
 mod mcp_edit;
+mod mcp_explain;
+mod mcp_fix;
 mod mcp_form_view;
 mod mcp_live;
+mod mcp_model;
 mod mcp_offer;
 mod mcp_prompts;
 mod mcp_read;

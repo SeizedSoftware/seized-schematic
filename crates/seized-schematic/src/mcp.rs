@@ -868,6 +868,16 @@ impl AppState {
                 args.get("folder").and_then(J::as_str).unwrap_or(""),
             ));
         }
+        if name == "config.generate_discipline"
+            && let Some(dir) = crate::mcp_model::replaced_folder(self, args)
+        {
+            return Some(format!(
+                "Agent {} wants to generate {} again, replacing everything in {}",
+                caller.client,
+                args.get("discipline").and_then(J::as_str).unwrap_or(""),
+                dir.display(),
+            ));
+        }
         if name == "checkpoint.revert"
             && let Some(cp) = args.get("name").and_then(J::as_str)
         {

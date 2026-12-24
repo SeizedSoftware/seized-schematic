@@ -1257,11 +1257,14 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
             .collect();
         // The second main function is the one to correct (the first graphical one stays).
         if let [_, second, ..] = mains[..] {
-            out.push(Issue::new(
-                second,
-                n::CABLE_MAIN_FUNCTIONS,
-                [cable.dt.clone(), mains.len().to_string()],
-            ));
+            out.push(
+                Issue::new(
+                    second,
+                    n::CABLE_MAIN_FUNCTIONS,
+                    [cable.dt.clone(), mains.len().to_string()],
+                )
+                .with(mains),
+            );
         }
     }
     out
