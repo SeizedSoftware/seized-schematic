@@ -22,6 +22,21 @@ impl Transform {
         t: Point::ORIGIN,
     };
 
+    /// The transform of linear part `m` (rows) and shift `t`.
+    pub fn of_parts(m: [[f64; 2]; 2], t: Point) -> Self {
+        Self { m, t }
+    }
+
+    /// The linear part (rows) and the shift.
+    pub fn parts(&self) -> ([[f64; 2]; 2], Point) {
+        (self.m, self.t)
+    }
+
+    /// The linear part only, about the origin.
+    pub fn linear(&self) -> Self {
+        Self::of_parts(self.m, Point::ORIGIN)
+    }
+
     pub fn translate(d: Point) -> Self {
         Self {
             t: d,

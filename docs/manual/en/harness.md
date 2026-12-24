@@ -79,6 +79,34 @@ In the routing window choose what wires may use, for example bundles and cable d
 
 {cmd:harness.cable_drawing_create} makes drawings of cables with connectors at their ends. It asks the same questions.
 
+<a id="nailboard-objects"></a>
+### Find, move and highlight objects on a drawing
+
+The nailboard window stays beside an open nailboard or cable drawing. It follows the page you work on. If you closed it, {cmd:harness.drawing_window} shows it again.
+
+1. The tree lists everything on the drawing. Click a row to select it, with Ctrl or Shift for several. **Filter** keeps only the rows that match. The signs in a row hide, lock or highlight the object.
+2. **Properties** shows the selected objects. Type a position, or use the buttons to move, turn and scale by a step. The lengths of the harness stay.
+3. **Environment** in the tree holds the grids. While the global grid is shown, points snap to it with **Snap to grid** on.
+4. Under **Views**, **Save view** keeps the part of the sheet you see. A view can also bring back the highlights it was saved with.
+5. **Highlight colours** are the project's own. They are offered wherever you highlight something permanently.
+
+Press H to hide the selected objects.
+
+<a id="nailboard-sheet"></a>
+### Add a border and a header, and print
+
+1. Under **Borders and headers**, choose a drawing border or a drawing header from the library, click **Place border** or **Place header**, and click its lower left corner on the page.
+2. Open a header in the list to see its fields. They show the general info of the drawing. Switch **Lock value** off to type your own text. The library keeps its header as it is.
+3. Under **Print frames**, click **Place print frame** and click the lower left corner of what you want to print. Set the paper, the scale and, for a large drawing, the number of columns and rows. Each field of the frame prints on one sheet.
+4. Choose a printer for the frame and click **Print**. {cmd:project.print} prints the frames of a drawing too.
+
+Without a print frame the page prints on one sheet. The frame itself is never printed.
+
+<a id="nailboard-template"></a>
+### Reuse a drawing as a template
+
+Under **Drawing template**, choose what a template keeps, then click **Save as template…**. A new drawing takes a template in its first steps, an existing one with **Apply template…**. The tables fill themselves from the harnesses of the new drawing.
+
 <a id="harness-display"></a>
 <!-- help: #harness_display_configurations -->
 ### Set how drawings look
@@ -92,7 +120,7 @@ In the routing window choose what wires may use, for example bundles and cable d
 
 **Wire symbols** draws a symbol of the library for each wire, inside the 2D pin that the wire connects to. **Choose from library…** picks it.
 
-**Place 2D drawing…** in the nailboard window puts a drawing header, a border, a nail or a symbol of the library where you click. Its texts with a formula follow the document. **Place bound symbol…** keeps the symbol beside the chosen control point.
+**Place 2D drawing…** in the nailboard window puts a drawing header, a border, a nail or a symbol of the library where you click. Its texts with a formula follow the document. With **At a control point** ticked you pick a control point first, and the drawing stays beside it.
 
 A drawing changes when you choose the configuration in its nailboard window and click **Apply**. **Avoid display configuration** lets the selected objects keep their own look.
 

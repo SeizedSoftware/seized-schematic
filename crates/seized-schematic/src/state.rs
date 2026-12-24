@@ -731,6 +731,8 @@ pub struct AppState {
     /// The nailboard wizard and the open nailboard (ADR-0158).
     pub harness_new_nailboard: Option<crate::harness_nailboard_ui::NewNailboard>,
     pub harness_nailboard: Option<ObjectId>,
+    /// The page the drawing windows last followed (HDOC-001).
+    pub board_page: Option<ObjectId>,
     /// The display configurations being edited (HDOC-011).
     pub harness_display: Option<crate::harness_display_ui::DisplayWindow>,
     /// The library part being chosen for the project (T14.25).
@@ -743,6 +745,14 @@ pub struct AppState {
     /// The translation file as last read and its editor (HDOC-049, ADR-0171).
     pub harness_translation: Option<crate::harness_translation_ui::Loaded>,
     pub translation_editor: Option<crate::harness_translation_ui::TranslationEditor>,
+    /// What the harness drawing commands place (T14.24).
+    pub board_options: crate::harness_board_tools::BoardOptions,
+    /// The Nailboard window's tree, its selection's properties and its views.
+    pub board_tree: crate::harness_board_tree_ui::TreeView,
+    pub board_sources: crate::harness_nailboard_ui::SourcesView,
+    pub board_props: crate::harness_board_props_ui::PropsView,
+    pub board_views: crate::harness_board_views_ui::ViewsView,
+    pub board_print: crate::harness_board_print_ui::PrintView,
     /// The open nailboard's comparison (HDOC-039).
     pub board_compare: Option<crate::harness_board_compare_ui::CompareView>,
     /// The configurator workbench and its model (ADR-0172).
@@ -1447,6 +1457,7 @@ impl AppState {
             harness_hub_window: None,
             harness_new_nailboard: None,
             harness_nailboard: None,
+            board_page: None,
             harness_display: None,
             part_chooser: None,
             harness_tables: None,
@@ -1454,6 +1465,12 @@ impl AppState {
             harness_report: None,
             harness_translation: None,
             translation_editor: None,
+            board_options: Default::default(),
+            board_tree: Default::default(),
+            board_sources: Default::default(),
+            board_props: Default::default(),
+            board_views: Default::default(),
+            board_print: Default::default(),
             board_compare: None,
             config_workbench: None,
             harness_remembered: Default::default(),

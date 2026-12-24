@@ -41,6 +41,7 @@ impl Prepared {
             document: self.document.clone(),
             id: self.id,
             jumps: self.jumps.clone(),
+            sheet: None,
         }
     }
 }
