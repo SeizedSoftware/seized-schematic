@@ -173,7 +173,7 @@ and security review (T14.33), validation with other programs (T14.34), and the h
 | [x] T14.27 | Configurator: formulas, scripts, jobs and administration | ECA-064~, 7 gap rows | T14.1 | 2 |
 | [x] T14.28 | Project generator and production guidance | MFG-020, 18 gap rows | T14.1; T14.8 for its 3D rows | 2 |
 | [x] T14.29 | AI agents: remaining tools and views | 11 gap rows | T14.1 | 2 |
-| [ ] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
+| [x] T14.30 | Cloud platform: accounts, organizations and dashboard | CLD-001..013 CLD-016..026 UI-026 NEWS-031 SYS-016 | T14.33 | 3 |
 | [ ] T14.31 | Cloud: browser pages, storage and the documentation viewer | CLD-051..059, 10 gap rows | T14.30 | 4 |
 | [ ] T14.32 | Module enablement, seat server and rights governance | SYS-018..034 ECA-017 HWS-044 CLD-015 | T14.30, D3 | 4 |
 | [ ] T14.33 | CI, crash handling, performance and security | SYS-010 | – | 1 |
