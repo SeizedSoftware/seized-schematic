@@ -10,7 +10,7 @@ use seized_core::paper;
 use crate::harness_board_tools::BoardTool;
 use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
-use crate::spool::DriverOption;
+use crate::spool::{DriverOption, SheetPaper, SystemDialog};
 use crate::state::AppState;
 
 /// The driver option that names the paper.
@@ -57,13 +57,7 @@ fn in_step(
         Some(c) => {
             f.driver.insert(PAGE_SIZE.into(), c.clone());
         }
-        None => {
-            let (w, h) = f.paper;
-            return Err(format!(
-                "The printer {} has no paper of {w} x {h} mm; add it in the printer's own settings",
-                f.printer
-            ));
-        }
+        None => return Err(SheetPaper::of(f).refused_by(&f.printer)),
     }
     Ok(())
 }
@@ -87,6 +81,17 @@ impl AppState {
             self.spooler.options(&f.printer)
         };
         in_step(&mut f, &before, &options)?;
+        let paper = SheetPaper::of(&f);
+        if !f.printer.is_empty()
+            && f.driver == before.driver
+            && (f.printer != before.printer || paper != SheetPaper::of(&before))
+        {
+            // A printer that cannot be reached now, as in a project from elsewhere, is no
+            // reason to refuse the paper: printing asks again, and says so.
+            if let Ok(set) = self.spooler.with_paper(&f.printer, &f.driver, paper) {
+                f.driver = set.ok_or_else(|| paper.refused_by(&f.printer))?;
+            }
+        }
         self.board_step(board, "Print frame", |d, b| bpr::change(d, b, id, f))
     }
 }
@@ -159,9 +164,20 @@ pub fn section(
     if !f.printer.is_empty() {
         if ui.button(i.tr("Properties…")).clicked() {
             // The system's own dialog where it has one, else the driver's options here.
-            match state.spooler.system_dialog(&f.printer) {
-                Ok(true) => {}
-                Ok(false) => pv.properties = !pv.properties,
+            let paper = SheetPaper::of(&f);
+            match state
+                .spooler
+                .system_dialog(&f.printer, &f.driver, Some(paper))
+            {
+                Ok(SystemDialog::None) => pv.properties = !pv.properties,
+                Ok(SystemDialog::Cancelled) => {}
+                Ok(SystemDialog::Chosen { options, paper }) => {
+                    f.driver = options;
+                    if let Some(p) = paper {
+                        f.paper = p.size;
+                        f.landscape = p.landscape;
+                    }
+                }
                 Err(e) => asks.push(Box::new(move |_: &mut AppState| Err(e))),
             }
         }
@@ -364,6 +380,112 @@ mod tests {
         fn options(&self, _: &str) -> Vec<DriverOption> {
             crate::spool::parse_lpoptions("PageSize/Media Size: *A4 A3\n")
         }
+    }
+
+    /// A printer whose driver has a dialog of its own, as on Windows: whoever opens it
+    /// chooses A3 landscape. Its driver knows A3 and A4.
+    struct WithDialog(std::rc::Rc<std::cell::RefCell<Sent>>);
+
+    impl crate::spool::Spooler for WithDialog {
+        fn printers(&self) -> Vec<crate::spool::Printer> {
+            Plotter::default().printers()
+        }
+        fn print(
+            &self,
+            printer: &str,
+            file: &Path,
+            copies: u32,
+            collate: bool,
+            options: &crate::spool::DriverChoices,
+        ) -> Result<(), String> {
+            Plotter(std::rc::Rc::clone(&self.0)).print(printer, file, copies, collate, options)
+        }
+        fn system_dialog(
+            &self,
+            printer: &str,
+            options: &crate::spool::DriverChoices,
+            _: Option<SheetPaper>,
+        ) -> Result<SystemDialog, String> {
+            let paper = SheetPaper {
+                size: (297.0, 420.0),
+                landscape: true,
+            };
+            Ok(SystemDialog::Chosen {
+                options: self.with_paper(printer, options, paper)?.unwrap(),
+                paper: Some(paper),
+            })
+        }
+        fn with_paper(
+            &self,
+            _: &str,
+            _: &crate::spool::DriverChoices,
+            p: SheetPaper,
+        ) -> Result<Option<crate::spool::DriverChoices>, String> {
+            let known = paper::name_of(p.size).filter(|n| ["A3", "A4"].contains(n));
+            Ok(known.map(|n| [("MODE".into(), format!("{n} {}", p.landscape))].into()))
+        }
+    }
+
+    #[test]
+    fn what_the_driver_s_own_dialog_sets_is_the_frame_s() {
+        // HDOC-047: paper size and orientation come back from the dialog, and go to the
+        // driver from the frame.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let jobs = std::rc::Rc::default();
+        s.spooler = std::rc::Rc::new(WithDialog(std::rc::Rc::clone(&jobs)));
+        let page = s.board_page(board).unwrap();
+        let f = PrintFrame {
+            printer: "Plotter".into(),
+            ..PrintFrame::new(&s.settings)
+        };
+        s.board_step(board, "Print frame", |d, b| {
+            bpr::place(d, b, f).map(|(_, c)| c)
+        })
+        .unwrap();
+        let of = |s: &AppState| {
+            let (id, f) = bpr::of_page(s.project_doc().unwrap(), page)[0].clone();
+            let mode = f.driver.get("MODE").cloned();
+            (id, f, mode)
+        };
+        let mut h = Harness::builder()
+            .with_size([500.0, 1000.0])
+            .build_ui_state(
+                move |ui: &mut egui::Ui, s: &mut Checked| {
+                    let mut asks = Vec::new();
+                    let mut pv = s.board_print.clone();
+                    let doc = s.project_doc().unwrap();
+                    section(ui, s, doc, doc.get(board).unwrap(), &mut pv, &mut asks);
+                    s.board_print = pv;
+                    for a in asks {
+                        a(s).unwrap();
+                    }
+                },
+                s,
+            );
+        h.run();
+        h.get_by_label("Properties…").click();
+        h.run();
+        let (id, f, mode) = of(h.state());
+        assert_eq!((f.paper, f.landscape), ((297.0, 420.0), true));
+        assert_eq!(mode.as_deref(), Some("A3 true"));
+        let a4 = PrintFrame {
+            paper: (210.0, 297.0),
+            landscape: false,
+            ..f
+        };
+        h.state_mut().set_print_frame(board, id, a4).unwrap();
+        let (_, f, mode) = of(h.state());
+        assert_eq!(mode.as_deref(), Some("A4 false"));
+        let odd = PrintFrame {
+            paper: (100.0, 100.0),
+            ..f
+        };
+        assert!(h.state_mut().set_print_frame(board, id, odd).is_err());
+        h.get_by_label("Print").click();
+        h.run();
+        let sent = jobs.borrow()[0].1.get("MODE").cloned();
+        assert_eq!(sent.as_deref(), Some("A4 false"));
     }
 
     fn sheets(pdf: &[u8]) -> usize {
