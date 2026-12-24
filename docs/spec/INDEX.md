@@ -2050,7 +2050,7 @@ Every Seized Schematic requirement, by spec file. Generated; do not edit by hand
 - `ECA-014` Unattended installation via command line `[core]`
 - `ECA-015` External ERP connector installation (SAP RFC) `[later]`
 - `ECA-016` Optional features (add-ons) `[later]`
-- `ECA-017` Licensing `[later]`
+- `ECA-017` Seat server connection at the first start `[later]`
 - `ECA-018` Installation folder and file layout `[core]`
 - `ECA-019` Preferences dialog behaviour `[core]`
 - `ECA-020` Application, representation and wizard preferences `[core]`
@@ -2379,7 +2379,7 @@ Every Seized Schematic requirement, by spec file. Generated; do not edit by hand
 - `HWS-041` Data exchange hub: sources, import and update `[later]`
 - `HWS-042` Data exchange hub: filters `[later]`
 - `HWS-043` Data exchange hub: tree view, actions and states `[later]`
-- `HWS-044` Licensing of schematic and panel data exchange `[later]`
+- `HWS-044` Modules needed for schematic and panel data exchange `[later]`
 - `HWS-045` Schematic data mapping: product groups `[later]`
 - `HWS-046` Schematic data exchange rules and properties `[later]`
 - `HWS-047` Importing schematic data into workspace/workdesk `[later]`
@@ -2484,7 +2484,7 @@ Every Seized Schematic requirement, by spec file. Generated; do not edit by hand
 - `CLD-012` Personal access tokens `[later]`
 - `CLD-013` Privacy, appearance and app-specific settings `[later]`
 - `CLD-014` Software downloads `[later]`
-- `CLD-015` Activation keys and license update `[later]`
+- `CLD-015` Module quantities and requests `[later]`
 - `CLD-016` Organization lifecycle `[later]`
 - `CLD-017` User management interface `[later]`
 - `CLD-018` Product role catalogs `[later]`

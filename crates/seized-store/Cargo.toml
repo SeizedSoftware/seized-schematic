@@ -29,6 +29,9 @@ tokio-util = { version = "0.7", features = ["compat"] }
 futures-util = { version = "0.3", default-features = false }
 toml = "1.2.0"
 trash = "5.2.9"
+# Periods, time zones and filters of the seat server's usage reports (ADR-0308).
+chrono = "0.4.45"
+regex = "1.13.2"
 # Salts of harness library passwords (ADR-0153).
 uuid = { version = "1.29.0", features = ["v4"] }
 whoami = "2.1.3"

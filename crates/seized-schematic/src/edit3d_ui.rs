@@ -80,6 +80,8 @@ impl AppState {
         if changes.is_empty() {
             return Ok(());
         }
+        // ADR-0307: also for the mouse and the dialogs, which run no command.
+        self.need_module(seized_core::features::PANEL3D)?;
         // P3D-042: with the last placement put right, the entry that listed them goes.
         if let Some(s) = self.session() {
             changes.extend(seized_core::exchange3d::emptied(&s.doc, &changes));
@@ -100,6 +102,7 @@ impl AppState {
         label: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        self.need_module(seized_core::features::PANEL3D)?;
         let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()

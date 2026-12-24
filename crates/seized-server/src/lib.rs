@@ -20,6 +20,7 @@ mod parts;
 mod production;
 mod revisions;
 mod schemes;
+pub mod seats;
 pub mod service;
 mod storage;
 mod tls;
@@ -80,7 +81,7 @@ CREATE TABLE IF NOT EXISTS folders (
     parent TEXT REFERENCES folders(id), name TEXT NOT NULL, owner TEXT NOT NULL REFERENCES accounts(id));
 ";
 
-pub(crate) fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))

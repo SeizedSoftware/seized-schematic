@@ -1086,6 +1086,37 @@ mod tests {
     }
 
     #[test]
+    fn an_exchange_file_needs_the_harness_module_only() {
+        // HWS-044 AC as amended by D3: nothing is asked for and no other module is needed.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        let policy = s.config.root.join("modules.toml");
+        std::fs::create_dir_all(&s.config.root).unwrap();
+        let import = |s: &mut AppState, name: &str| {
+            let file = tmp.path().join("h1.json");
+            std::fs::write(&file, source().write()).unwrap();
+            let mut c = seized_core::action::ActionContext::new();
+            c.set("Location", tmp.path().display().to_string());
+            c.set("Name", name);
+            c.set("From", file.display().to_string());
+            s.run_action(None, "harness.project_from_schematic", &mut c)
+        };
+        std::fs::write(&policy, "enabled = [\"harness\"]").unwrap();
+        s.begin_seats(&Default::default());
+        import(&mut s, "Car").unwrap();
+        let doc = &s.session().unwrap().doc;
+        let v = hpj::variants(doc)[0].id;
+        let ws = hpj::documents(doc, v, hpj::DocKind::Workspace)[0].id;
+        s.open_harness_document(ws).unwrap();
+        assert_eq!(s.harness_hub_items().len(), 5);
+        assert!(s.seats.tool.is_none() && s.dialog.is_none());
+        std::fs::write(&policy, "enabled = [\"panel3d\"]").unwrap();
+        s.begin_seats(&Default::default());
+        let e = import(&mut s, "Bus").unwrap_err();
+        assert!(e.to_string().contains("Wire harness design"), "{e}");
+    }
+
+    #[test]
     fn a_project_from_an_exchange_file_places_plugs_and_wires() {
         // T10.10 AC: the hub lists H1; placing both plugs places three wires; a change to
         // the source shows after Update.

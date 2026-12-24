@@ -64,6 +64,9 @@ pub struct CommandLine {
     pub paths_scheme: Option<String>,
     /// `--network-settings` (SYS-016): show the network settings tool only.
     pub network_settings: bool,
+    /// `--seat-administration` and `--seat-monitor` (SYS-026, SYS-027): show that tool only;
+    /// true for the administration.
+    pub seat_tool: Option<bool>,
     /// `--self-check` (SYS-004): print the environment report and exit.
     pub self_check: bool,
     /// `/LogToCsv:file` (RPT-014: the standalone converter): a system message log file
@@ -83,6 +86,8 @@ pub struct CommandLine {
     pub action: Option<(String, ActionContext)>,
     /// `/NoRemoting`, `/ServerPort`, `/WebService`: remote control (ADR-0223).
     pub remote: crate::remote::Options,
+    /// `/Variant`, `/License`, `/Password` and what else is about the modules (ADR-0307).
+    pub seats: crate::seats::Start,
     /// What was given but has no effect, for the system messages.
     pub notes: Vec<String>,
     /// What the startup file and the batch invocation's startup options set (ADR-0182).
@@ -108,19 +113,11 @@ pub fn document_name(arg: &str) -> String {
 }
 
 /// General parameters that are accepted and have no effect: system configurations (no such
-/// schemes exist), licensing, variants and passwords (no licensing
-/// or rights management). `/NoSplash` has none because
+/// schemes exist). `/NoSplash` has none because
 /// there is no splash screen.
 const NOT_YET: &[&str] = &[
-    "variant",
     "variantshareddir",
-    "password",
     "systemconfiguration",
-    "license",
-    "returnlicense",
-    "requestofflinelicense",
-    "offlinelicense",
-    "nolicensedialog",
     "nouserrightsdialog",
     "autoregisteraddons",
     "attachdebugger",
@@ -157,6 +154,12 @@ impl CommandLine {
     /// Reads the arguments after the program name.
     pub fn parse(args: &[String]) -> Result<Self, String> {
         let mut c = CommandLine::default();
+        let mut password = None;
+        let file = |name: &str, value: Option<&str>| {
+            value
+                .map(std::path::PathBuf::from)
+                .ok_or_else(|| format!("{name} needs a file"))
+        };
         let mut rest = args.iter();
         for arg in rest.by_ref() {
             // An absolute Unix path starts with `/` like a parameter; parameter names never
@@ -231,6 +234,17 @@ impl CommandLine {
                 "user" => c.user = Some(value.ok_or("/User needs a value")?.to_string()),
                 "station" => c.station = Some(value.ok_or("/Station needs a value")?.to_string()),
                 "company" => c.company = Some(value.ok_or("/Company needs a value")?.to_string()),
+                "password" => password = Some(value.ok_or("/Password needs a value")?.to_string()),
+                "variant" => {
+                    c.seats.bundle = Some(value.ok_or("/Variant needs a name")?.to_string())
+                }
+                "license" => c.seats.policy = Some(file("/License", value)?),
+                "returnlicense" => c.seats.give_back = true,
+                "requestofflinelicense" => {
+                    c.seats.request = Some(file("/RequestOfflineLicense", value)?)
+                }
+                "offlinelicense" => c.seats.confirmation = Some(file("/OfflineLicense", value)?),
+                "nolicensedialog" => c.seats.silent = true,
                 "setup" => c.setup = settings_levels(name, value)?,
                 "setuprestore" => c.setup_restore = settings_levels(name, value)?,
                 "pathsscheme" => {
@@ -238,6 +252,8 @@ impl CommandLine {
                 }
                 "selfcheck" => c.self_check = true,
                 "networksettings" => c.network_settings = true,
+                "seatadministration" => c.seat_tool = Some(true),
+                "seatmonitor" => c.seat_tool = Some(false),
                 "logtocsv" => {
                     c.log_to_csv = Some(value.ok_or("/LogToCsv needs a file")?.to_string())
                 }
@@ -253,6 +269,15 @@ impl CommandLine {
             }
         }
         c.remote.hidden = c.frame == Frame::Hidden;
+        // Nobody would see a question.
+        c.seats.silent |= c.auto || c.frame == Frame::Hidden;
+        match (password, &c.user) {
+            (Some(p), Some(u)) => c.seats.account = Some((u.clone(), p)),
+            (Some(_), None) => c
+                .notes
+                .push("Command line: /Password needs /User".to_string()),
+            _ => {}
+        }
         for arg in rest {
             let (Some((_, args)), Some((name, value))) = (c.action.as_mut(), flag(arg)) else {
                 c.notes

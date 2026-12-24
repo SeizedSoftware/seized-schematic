@@ -107,6 +107,10 @@ impl Engine {
             state.report_error(format!("Settings: {w}"));
         }
         state.apply_settings();
+        state.begin_seats(&crate::seats::Start {
+            silent: true,
+            ..Default::default()
+        });
         state.restore_scripts();
         state.restore_plugins();
         state.register_new_addons();

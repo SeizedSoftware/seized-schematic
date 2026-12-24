@@ -200,13 +200,13 @@ This area covers everything an administrator or configurator developer needs to 
 **UI:** Help > Install new software: site dropdown, feature tree, licence page.
 **Acceptance:** After installing the job-server add-on the job-server perspective is available.
 
-### ECA-017 Licensing `[later]`
-**Shall:** Seized Schematic shall require licensing after installation before first start, on every workstation.
+### ECA-017 Seat server connection at the first start `[later]`
+**Shall:** Seized Schematic shall need no licensing after installation (SYS-017). Where an installation names a seat server (SYS-018), each workstation shall connect to it at its first start.
 **Details:**
-- Procedure is the same for stand-alone and shared installs; in shared installs each workstation is licensed separately. The three licensing cases all start after installation.
-- On a workstation that already has a licensed sibling product, the licence program is not reinstalled; it is launched by starting the application while holding a configurable modifier key.
-- The licence manager is installed using separate instructions.
-**Acceptance:** First start without a licence opens the licensing step.
+- The seat server's address is a company setting, so it is the same for stand-alone and shared installs; in shared installs each workstation takes its own seat and remembers its own bundle.
+- Starting the application while holding Shift opens the seat window, also on a workstation that already has a bundle.
+- The seat server is set up with separate instructions.
+**Acceptance:** Without a seat server the first start asks nothing and every module is available. With one, the first start of each workstation opens the choice of a bundle.
 
 ### ECA-018 Installation folder and file layout `[core]`
 **Shall:** Seized Schematic shall use a defined folder layout with documented access rights.

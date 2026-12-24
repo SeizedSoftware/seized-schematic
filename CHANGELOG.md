@@ -42,3 +42,5 @@ The first release with packages.
 * Configurator: "Problem report…" packs a description and what support needs into an archive.
 * Job server: HTTPS with the certificate of a key store ("--https-addr", "--key-store").
 * The compatibility table of operating systems and partner systems ships with the program.
+* Optional: a seat server gives out bundles of modules in a company, with rights, borrowing, a standby server and usage
+  reports ("seized-server seats"). Without one nothing changes: there are no licences and every module is available.

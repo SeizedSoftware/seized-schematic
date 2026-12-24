@@ -412,6 +412,7 @@ impl AppState {
     }
 
     fn start_mcp(&mut self) -> Result<(), String> {
+        self.need_module(seized_core::features::AGENTS)?;
         self.hash_plain_tokens()?;
         let interface = self.settings.text(INTERFACE_SETTING);
         let interface = if interface.trim().is_empty() {
