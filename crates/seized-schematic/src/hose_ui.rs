@@ -851,7 +851,7 @@ fn edit_window(h: &mut HoseConfig, state: &mut AppState, i: &I18n, ctx: &egui::C
                     .and_then(|row| hose::type_code(&row, &scheme));
                 match code {
                     Some(code) => ui.monospace(code),
-                    None => ui.weak(i.tr("Needs the hose line length")),
+                    None => ui.weak("–"),
                 };
                 ui.end_row();
             });

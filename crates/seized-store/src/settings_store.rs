@@ -672,6 +672,7 @@ mod tests {
             "user.backup.per_project",
             "user.insert_center.recent",
             "user.labeling.scheme",
+            "user.wirefab.schemes",
             "user.session.last_project",
             "user.session.last_page",
             "user.app.version_seen",

@@ -20,7 +20,9 @@ pub fn representation() -> i64 {
 
 /// The elements of a 3D macro variant (P3D-044): items `ids` of one layout space with
 /// everything below them, the top-level ones placed relative to `handle` (a frame in the
-/// layout space). An item below another chosen one comes along with it, not on its own.
+/// layout space). An item below another chosen one comes along with it, not on its own. The
+/// routing paths among `ids` become part of the first item (RTE-007: a clamp's 3D macro holds
+/// the path that wires take through it).
 pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<Object>, String> {
     let chosen: HashSet<ObjectId> = ids.iter().copied().collect();
     let below_chosen = |o: &Object| {
@@ -40,9 +42,7 @@ pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<
         .filter_map(|id| doc.get(*id))
         .filter(|o| p3::is_item(o) && !below_chosen(o))
         .collect();
-    if tops.is_empty() {
-        return Err("Select the items the macro holds".into());
-    }
+    let first = *tops.first().ok_or("Select the items the macro holds")?;
     let to_handle = handle.inverse();
     let mut out = Vec::new();
     for top in tops {
@@ -58,6 +58,11 @@ pub fn elements(doc: &Document, ids: &[ObjectId], handle: &Rigid) -> Result<Vec<
         out.push(t);
         out.extend(below);
     }
+    let paths = ids
+        .iter()
+        .filter_map(|id| doc.get(*id))
+        .filter(|o| o.class == crate::routing3d::PATH_CLASS && !below_chosen(o));
+    out.extend(paths.map(|o| crate::routing3d::path_on(doc, o, first)));
     Ok(out)
 }
 

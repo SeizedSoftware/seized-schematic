@@ -203,6 +203,60 @@ impl AppState {
         Ok((self.export_base(None, output).join(path), text))
     }
 
+    /// The production planning dialog with scheme `scheme` (MFG-019).
+    fn production_dialog(&self, scheme: &str) -> Result<ProductionDialog, String> {
+        let mut chosen = Chosen::new(self, sc::MACHINING_GROUP, sc::shipped_machining());
+        chosen.select(self, scheme)?;
+        Ok(ProductionDialog {
+            scheme: chosen,
+            file: String::new(),
+            whole_project: false,
+            asking: None,
+            message: None,
+        })
+    }
+
+    /// ExportEnclosureMachiningAml (AUTO-036, API-052): an open project's enclosures into one
+    /// file; without a file name the dialog opens, which also asks before a file is replaced.
+    fn enclosure_aml_action(&mut self, c: &ActionContext) -> Result<(), ActionError> {
+        let given = |name: &str| c.get(name).map(str::trim).filter(|t| !t.is_empty());
+        let by_id = |id: &str| {
+            let others = self.others.iter().map(|o| &o.project);
+            let mut open = self.project.iter().chain(others);
+            open.find(|p| p.root.to_string() == id)
+                .map(|p| p.path.clone())
+        };
+        // A project that is not open means the current one.
+        let project = given("PROJECTPATH")
+            .and_then(|name| self.open_project_named(name))
+            .or_else(|| given("DATABASEID").and_then(by_id));
+        if let Some(path) = project {
+            self.make_current(&path).map_err(ActionError::Failed)?;
+        }
+        let whole_project = c.get("WHOLEPROJECT") != Some("0");
+        let mut d = self
+            .production_dialog(given("CONFIGSCHEME").unwrap_or_default())
+            .map_err(ActionError::Failed)?;
+        d.whole_project = whole_project;
+        let Some(file) = given("FILENAME").map(PathBuf::from) else {
+            self.production_dialog = Some(d);
+            return Ok(());
+        };
+        let (n, text) = self
+            .enclosure_machining_aml(whole_project)
+            .map_err(ActionError::Failed)?;
+        let files = vec![(file, text)];
+        if c.get("OVERWRITE") == Some("1") {
+            write_all(files).map_err(ActionError::Failed)?;
+        } else if let Err(pending) = Pending::write(files).map_err(ActionError::Failed)? {
+            d.asking = Some(pending);
+            self.production_dialog = Some(d);
+            return Ok(());
+        }
+        self.status = format!("{n} {}", self.i18n.tr("enclosures exported"));
+        Ok(())
+    }
+
     /// CalcEnclosureWeight (AUTO-036, API-053~): all cabinets written, or with `Cabinet` one
     /// cabinet's total returned as `TotalWeight` and nothing written.
     fn calc_enclosure_weight_action(&mut self, c: &mut ActionContext) -> Result<(), ActionError> {
@@ -345,13 +399,8 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
             "Export the enclosure machining of the selected layout spaces as AutomationML",
         ),
         |s: &mut AppState, _| {
-            s.production_dialog = Some(ProductionDialog {
-                scheme: Chosen::new(s, sc::MACHINING_GROUP, sc::shipped_machining()),
-                file: String::new(),
-                whole_project: false,
-                asking: None,
-                message: None,
-            });
+            let d = s.production_dialog("").map_err(ActionError::Failed)?;
+            s.production_dialog = Some(d);
             Ok(())
         },
     );
@@ -479,7 +528,32 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         },
     );
     const AML: &[Param] = &[
-        Param::required("FILENAME", "The AutomationML file to write"),
+        Param::optional(
+            "PROJECTPATH",
+            "An open project by file or name; the current one when empty or not open",
+            "",
+        ),
+        Param::optional(
+            "DATABASEID",
+            "The id of an open project, instead of PROJECTPATH",
+            "",
+        ),
+        Param::optional(
+            "FILENAME",
+            "The AutomationML file to write; the export dialog opens when empty",
+            "",
+        ),
+        Param::optional(
+            "OVERWRITE",
+            "1 replaces an existing file; 0 (default) asks in the export dialog",
+            "0",
+        )
+        .one_of(&["0", "1"]),
+        Param::optional(
+            "CONFIGSCHEME",
+            "The export scheme of the dialog; Default when empty",
+            "",
+        ),
         Param::optional(
             "WHOLEPROJECT",
             "1 (default) every layout space; 0 those selected in the layout space navigator",
@@ -495,15 +569,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         )
         .params(AML)
         .channels(crate::actions::NOT_ON_RIBBON),
-        |s: &mut AppState, c| {
-            let file = PathBuf::from(c.get("FILENAME").unwrap_or_default());
-            let n = s
-                .enclosure_machining_aml(c.get("WHOLEPROJECT") != Some("0"))
-                .and_then(|(n, text)| write_all(vec![(file, text)]).map(|_| n))
-                .map_err(ActionError::Failed)?;
-            s.status = format!("{n} {}", s.i18n.tr("enclosures exported"));
-            Ok(())
-        },
+        |s: &mut AppState, c| s.enclosure_aml_action(c),
     );
     for id in [
         "file.export_production_planning",

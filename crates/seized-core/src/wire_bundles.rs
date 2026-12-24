@@ -10,6 +10,7 @@ use crate::command::Change;
 use crate::connection::{self, ConnectionRef, End};
 use crate::device_tag::Completion;
 use crate::filter::Filter;
+use crate::function::Function;
 use crate::object::{Document, Object, ObjectId};
 use crate::potential::Nets;
 use crate::value::{DisplayFormat, Value};
@@ -28,12 +29,19 @@ pub enum Side {
 
 /// A sorting or new-bundle criterion (RTE-032): a property of the side's object, or one of
 /// the special keys: `dt` (the end's DT), `point` (its connection point designation), `net`
-/// (the connection's net), `x`, `y`, `z` (the end point's 3D position).
+/// (the connection's net), `x`, `y`, `z` (where the end's point lies on its device, as its
+/// connection point pattern says: the same for the same layer of points), `description` (its
+/// connection point description), `surface` (what it stands on), `part` (the first main part)
+/// and [`GROUPING_KEY`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Criterion {
     pub side: Side,
     pub key: String,
 }
+
+/// The grouping sign for item designation (RTE-032): the enclosures and mounting panels of
+/// the ends, by layout space, enclosures first; the wires of one in graphical order.
+pub const GROUPING_KEY: &str = "grouping_sign";
 
 impl Criterion {
     pub fn new(side: Side, key: &str) -> Self {
@@ -45,33 +53,27 @@ impl Criterion {
 }
 
 /// A bundling scheme (RTE-032).
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Scheme {
     pub name: String,
-    #[serde(default)]
-    pub description: String,
-    #[serde(default)]
     pub filter: Filter,
-    #[serde(default)]
     pub sorting: Vec<Criterion>,
-    #[serde(default)]
     pub new_bundle: Vec<Criterion>,
 }
 
-impl Scheme {
-    /// The scheme as scheme values (ADR-0005): one JSON text.
-    pub fn to_values(&self) -> BTreeMap<String, Value> {
-        BTreeMap::from([(
-            "scheme".to_string(),
-            Value::Text(serde_json::to_string(self).unwrap_or_default()),
-        )])
-    }
+const CRITERIA_VALUE: &str = "criteria";
 
-    pub fn from_values(v: &BTreeMap<String, Value>) -> Option<Scheme> {
-        match v.get("scheme")? {
-            Value::Text(t) => serde_json::from_str(t).ok(),
-            _ => None,
-        }
+/// Criteria as the values of a sorting or new-bundle scheme (ADR-0005): one JSON text.
+pub fn criteria_values(criteria: &[Criterion]) -> BTreeMap<String, Value> {
+    let text = serde_json::to_string(criteria).unwrap_or_default();
+    BTreeMap::from([(CRITERIA_VALUE.to_string(), Value::Text(text))])
+}
+
+/// The criteria of such a scheme; none where it holds none.
+pub fn criteria_of(values: &BTreeMap<String, Value>) -> Vec<Criterion> {
+    match values.get(CRITERIA_VALUE) {
+        Some(Value::Text(t)) => serde_json::from_str(t).unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 
@@ -158,6 +160,13 @@ fn value(
                         format!("{}:{}", r.function, r.point)
                     })
                     .unwrap_or_default(),
+                GROUPING_KEY => [k.target(), k.source()]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| container(doc, e, c))
+                    .collect::<Vec<_>>()
+                    .join("\u{2}"),
+                "part" => part(doc, k.0.id),
                 key => text(k.0.get(key), fmt),
             };
         }
@@ -173,21 +182,86 @@ fn value(
     match cr.key.as_str() {
         "dt" => crate::device_tag::shown(doc, f, c),
         "point" => crate::routing::designation(f, e.point),
+        "description" => text(
+            f.props
+                .get(crate::function::POINT_DESCRIPTION, e.point as u16),
+            fmt,
+        ),
+        "part" => {
+            let main = crate::panel_layout::main_function_of(doc, c, f.id);
+            part(doc, main.unwrap_or(f.id))
+        }
+        "surface" => crate::route3d::placement_of(doc, e.function, c)
+            .and_then(|(item, _)| crate::arrange3d::carrier(doc, item))
+            .map_or(String::new(), |s| s.id.to_string()),
         axis @ ("x" | "y" | "z") => crate::route3d::placement_of(doc, e.function, c)
             .map(|(item, _)| {
                 let designation = crate::routing::designation(f, e.point);
                 let p = crate::route3d::end_point(doc, item, &designation, c).position;
-                let v = match axis {
+                let p = crate::placement3d::world(doc, item).inverse().apply(p);
+                sortable(match axis {
                     "x" => p.x,
                     "y" => p.y,
                     _ => p.z,
-                };
-                // Sorted as text: fixed width keeps the numeric order.
-                format!("{:012.3}", v + 1e6)
+                })
             })
             .unwrap_or_default(),
         key => text(f.get(key), fmt),
     }
+}
+
+/// The number of the first main part of object `id`.
+fn part(doc: &Document, id: ObjectId) -> String {
+    let rows = crate::part_reference::rows(doc, id);
+    rows.first().map_or(String::new(), |r| r.number.clone())
+}
+
+/// Millimetres `v` as a text that sorts as the number does, whatever its sign.
+fn sortable(v: f64) -> String {
+    // Rounding: the same layer of points is not split by the arithmetic.
+    format!("{:012.3}", (v * 100.0).round() / 100.0 + 1e6)
+}
+
+/// The enclosure, or the mounting panel standing for itself, that end `e` is in: a text
+/// that sorts by layout space, enclosures first.
+fn container(doc: &Document, e: End, c: &Completion) -> Option<String> {
+    let (item, space) = crate::route3d::placement_of(doc, e.function, c)?;
+    let mut top = item;
+    while let Some(up) = top
+        .parent
+        .and_then(|p| doc.get(p))
+        .filter(|p| p.id != space)
+    {
+        top = up;
+    }
+    let definition = Function(top).definition_key();
+    let rank = u8::from(!definition.contains("enclosure"));
+    let space = doc.get(space).map(crate::layout_space::label)?;
+    let name = crate::device_tag::shown(doc, top, c);
+    Some(["", &space, &rank.to_string(), &name, &top.id.to_string()].join("\u{1}"))
+}
+
+/// Where the ends of `k` come in the order they are read on their mounting surfaces, from
+/// the top and from the left: the first one, then the last one.
+fn graphical(doc: &Document, k: &ConnectionRef<'_>, c: &Completion) -> String {
+    let place = |e: End| {
+        let f = doc.get(e.function)?;
+        let (item, _) = crate::route3d::placement_of(doc, e.function, c)?;
+        let designation = crate::routing::designation(f, e.point);
+        let p = crate::route3d::end_point(doc, item, &designation, c).position;
+        let surface = crate::arrange3d::carrier(doc, item)?;
+        let on = crate::logic3d::world(doc, surface).inverse().apply(p);
+        Some(format!(
+            "{}{}{}",
+            surface.id,
+            sortable(-on.y),
+            sortable(on.x)
+        ))
+    };
+    let ends = [k.source(), k.target()].into_iter().flatten();
+    let mut places: Vec<String> = ends.filter_map(place).collect();
+    places.sort();
+    places.join("\u{1}")
 }
 
 fn end_text(doc: &Document, e: Option<End>, c: &Completion) -> String {
@@ -216,6 +290,8 @@ struct Candidate<'a> {
     chain: Option<End>,
     sorting: Vec<String>,
     new_bundle: Vec<String>,
+    /// Where it comes among those of the same sorting values, if they are in graphical order.
+    order: String,
     source: String,
     target: String,
     o: &'a Object,
@@ -283,7 +359,13 @@ pub fn bundle(
                 .iter()
                 .map(|cr| value(doc, &k, cr, &mut net, fmt, c))
                 .collect();
+            let graphic = scheme.sorting.iter().any(|cr| cr.key == GROUPING_KEY);
             rows.push(Candidate {
+                order: if graphic {
+                    graphical(doc, &k, c)
+                } else {
+                    String::new()
+                },
                 chain,
                 sorting,
                 new_bundle,
@@ -298,6 +380,7 @@ pub fn bundle(
                 a.chain.is_none(),
                 &a.chain,
                 &a.sorting,
+                &a.order,
                 &a.source,
                 &a.target,
             )
@@ -305,6 +388,7 @@ pub fn bundle(
                     b.chain.is_none(),
                     &b.chain,
                     &b.sorting,
+                    &b.order,
                     &b.source,
                     &b.target,
                 ))
@@ -529,13 +613,9 @@ mod tests {
             .map(|k| row(*k).new.as_str())
             .collect();
         assert_eq!(rest_numbers, BTreeSet::from(["15", "20"]));
-        // Schemes round-trip through scheme values.
-        let s = Scheme {
-            name: "x".into(),
-            sorting: vec![Criterion::new(Side::Target, "z")],
-            ..Scheme::default()
-        };
-        assert_eq!(Scheme::from_values(&s.to_values()), Some(s));
+        // Criteria survive being stored in a scheme.
+        let sorting = vec![Criterion::new(Side::Target, "z")];
+        assert_eq!(criteria_of(&criteria_values(&sorting)), sorting);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Tessellating a B-rep face (ADR-0244): its boundary loops are taken into the surface's
+//! Tessellating a B-rep face (ADR-0241): its boundary loops are taken into the surface's
 //! parameters, closed over seams and poles, and triangulated there.
 //!
 //! The boundary's points are used as they are, so faces sharing an edge share its points and

@@ -656,6 +656,7 @@ pub enum Entry {
     LockedArea,
     LockedForCutouts,
     Cutout,
+    WiringCutout,
     Logic(Kind),
 }
 
@@ -667,6 +668,9 @@ impl Entry {
         }
         if o.class == crate::drilling::CUTOUT_CLASS {
             return Entry::Cutout;
+        }
+        if o.class == crate::routing_aids3d::CUTOUT_CLASS {
+            return Entry::WiringCutout;
         }
         if o.class == crate::collision3d::LOCKED_CLASS {
             return if crate::drilling::restricts_cutouts(o) {
@@ -708,17 +712,25 @@ impl Entry {
             Entry::LockedArea => "Locked area",
             Entry::LockedForCutouts => "Locked area for cut-outs",
             Entry::Cutout => "Cut-out",
+            Entry::WiringCutout => "Wiring cut-out",
             Entry::Logic(k) => k.label(),
         }
     }
 }
 
 /// The locked areas and cut-outs of mounting surface `surface`, as the navigator lists them:
-/// what they are with their size and place on the surface.
+/// what they are with their size and place on the surface, a comb's wiring cut-out with its
+/// device tag.
 pub fn on_surface(doc: &Document, surface: ObjectId) -> Vec<(&Object, Entry, String)> {
     let mut out: Vec<(&Object, Entry, String)> = doc
         .children(surface)
         .filter_map(|o| {
+            if o.class == crate::routing_aids3d::CUTOUT_CLASS {
+                let size = crate::routing_aids3d::Cuboid::of(o)?.size;
+                let tag = crate::routing_aids3d::tag_of(doc, o).unwrap_or_default();
+                let text = format!("{tag} {} × {} mm", size.x, size.y);
+                return Some((o, Entry::of(o), text.trim_start().to_string()));
+            }
             let (size, x, y) = if let Some([x, y, w, h]) = crate::collision3d::rect(o) {
                 (format!("{w} × {h}"), x, y)
             } else {

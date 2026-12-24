@@ -153,14 +153,13 @@ The colours of the 3D view are in the settings, on the page **3D**.
 * A device whose part names a 3D macro as its **Graphical macro** is placed as the macro draws it. A part without one is shown as a box of its size.
 
 <a id="route-wires"></a>
-<!-- help: panel:Wiring manager; Bundle routing connections; Routing path network -->
+<!-- help: panel:Wiring manager; Routing path network -->
 ### Route the wires in 3D
 
 1. Place ducts. Where wires run outside ducts, draw paths with {cmd:view3d.routing_path}: each click goes on from the last one until Esc, and the ends of ducts and paths catch the click.
 2. {cmd:routing3d.generate} joins them into a network.
 3. {cmd:routing3d.route} leads every connection from its start to its end and calculates its length. A wire enters a duct opposite its connection point.
-4. {cmd:routing3d.wiring_manager} lists the connections of whatever you select last: a layout space, a device, a page or a connection. Each has its length, its status and the first message about it. Click a status to see only its connections. The context menu leads to the connection and its ends in the schematic and in the 3D view, and routes. **Export** writes the data for cutting machines.
-5. **Bundle…** in the context menu of the connections navigator ties the wires of the selected connections together, by the schemes you choose there.
+4. {cmd:routing3d.wiring_manager} lists the connections of whatever you select last: a layout space, a device, a page or a connection. Each has its length, its status and the first message about it. Click a status to see only its connections. The context menu leads to the connection and its ends in the schematic and in the 3D view, and routes. **Export…** [writes the data for wire processing machines](#wire-fabrication).
 
 Lengths follow the paths and the connection points of the parts. If a part has no connection point pattern, the wire ends at its edge. A tilde (~) in the status bar says that a duct or path was changed since the network was generated.
 
@@ -190,7 +189,32 @@ The menu **Routes** above the 3D view has the commands. Paths you can pick show 
 
 A click on a wire selects its connection.
 
-Pipes have straight segments and elbows. {cmd:view3d.move_bend} moves a segment, {cmd:view3d.new_bend} pulls a new bend out of one, {cmd:view3d.delete_bend} takes an elbow out, and {cmd:view3d.bend_radius} gives an elbow a radius of its own. Click the ring, then one of the arrows, then the new place, or type the distance. An elbow tighter than the part allows is bright blue.
+{cmd:routing3d.free_route} leads the selected connections outside the ducts: wires and tubes along curves, pipes with elbows. If nothing is selected, drag a frame around the devices. Escape ends the command.
+
+Pipes have straight segments and elbows. {cmd:view3d.move_bend} moves a segment or an elbow, {cmd:view3d.new_bend} pulls a new bend out of one, {cmd:view3d.delete_bend} takes an elbow out, {cmd:view3d.bend_radius} gives an elbow a radius of its own, and {cmd:view3d.bend_angle} an angle other than 90°. Click the ring, then one of the arrows, then the new place, or type the distance. A radius needs no arrow: pull inwards, or type it. An elbow tighter than the part allows is bright blue.
+
+<a id="nets"></a>
+<!-- help: #phase_busbars; #assign_phase_busbar; #phase_busbar_dt; #phase_busbar_dimensions; #phase_busbar_part; #optimize_nets; #net_preview; #net_chains -->
+### Join devices with fewer wires
+
+To use a phase busbar, choose {cmd:routing3d.phase_busbars} and drag a frame around the devices. The window lists the connections that start and end inside it. Select those the busbar makes and click **Generate phase busbar connection**: they need no wire any more. **Assign phase busbar…** gives them a DT and a part. Place the busbar from the 3D mounting layout navigator: near the points it joins, it lies down on them. A busbar without a 3D macro asks for its size.
+
+{cmd:routing3d.optimize_nets} makes daisy chains: it connects the points of each net along the shortest way, measured through the ducts for nets of up to 40 points. It works on the nets of the selected connections or devices, or on the entire project. The preview shows the new connections before you accept them. Bridges, jumpers and other fixed connections stay. Nets above the maximum are skipped and listed in the system messages.
+
+For an order of your own, select a connection of the net and choose {cmd:view3d.optimize_nets}. The net's devices are red. Click them in the order of the wire: yellow has one wire, green needs no more. N starts another chain. When everything is joined, the program asks whether to close the chains into a ring and to route them.
+
+{cmd:routing3d.undo_net_optimization} returns to the connections of the schematic.
+
+<a id="wire-bundles"></a>
+<!-- help: #bundle_connections; #bundling_scheme; #bundling_criteria; #bundle_preview -->
+### Number wire bundles
+
+1. Route the wires, select them in the connections navigator and choose **Bundle…** in its context menu. {cmd:routing3d.bundle} takes the selection of the 3D view.
+2. Click **New** and then **…** in the row. Give the scheme a filter, for example all red wires. **Sorting** says which wires belong together. **New bundle if property value has changed** starts a new bundle within them.
+3. Add more schemes. They run from top to bottom, and each takes only wires that no scheme above has taken.
+4. Set the limits for one bundle, if any, and click **OK**. The preview shows the numbers. Type another number to move a wire to another bundle.
+
+Sorting by the X, Y or Z position of the source puts wires from the same layer of connection points together. **Grouping sign for item designation** makes a bundle for each enclosure or mounting panel.
 
 <a id="routing-aids"></a>
 <!-- help: #routing_aid_properties; #routing_accessory_part -->
@@ -202,8 +226,9 @@ The menu **Routing aids** places what guides wires where there are no ducts. {cm
 * {cmd:view3d.control_point} adds a point to a curve, {cmd:view3d.curve_run} moves one, and {cmd:view3d.align_curve} makes an end leave parallel to an edge. With Shift it leaves the other way.
 * {cmd:view3d.routing_range} draws a space in which wires take the direct way, behind a mounting panel for example.
 * {cmd:view3d.wiring_cutout} draws an opening through a panel. Each wire through it gets the **Extra length**.
-* {cmd:view3d.aid_size} moves a corner of a range or cut-out along an arrow.
-* {cmd:view3d.clamp}, {cmd:view3d.tie} and {cmd:view3d.protection} hold and protect wires. **Part selection…** gives them a part, which then counts in the bill of materials. {cmd:routing3d.check_bundles} reports ties and protections whose wires are too thin or too thick for them.
+* {cmd:view3d.aid_size} moves a corner of a range or cut-out along an arrow. For a cut-out, the view shows the distances to what lies beside it.
+* A wiring comb brings a cut-out with it. Choose an **Outline** above the view while you place the comb: its wiring comb points say where the opening is.
+* {cmd:view3d.clamp}, {cmd:view3d.tie} and {cmd:view3d.protection} hold and protect wires. **Part selection…** gives them a part, which then counts in the bill of materials. If the part has a 3D macro, the clamp looks like it, and wires take the routing path in the macro. {cmd:routing3d.check_bundles} reports ties and protections whose wires are too thin or too thick for them.
 
 Double-click a curve, range or cut-out to change its points or its size as numbers. The layout space navigator lists all routing aids.
 
@@ -256,6 +281,36 @@ The values come from the parts. A part without a value counts as nothing.
 * {cmd:file.export_design_space} writes one STEP file per part and an XML list of where the parts stand, for a mechanical CAD system.
 * {cmd:file.export_production_planning} writes the machining of enclosures as AutomationML.
 * {cmd:view.drilling_view_3d} shows all holes through the devices.
+
+<a id="wire-fabrication"></a>
+<!-- help: #wirefab_export; #wirefab_report; #wirefab_machine; #wirefab_format; #wirefab_part_chooser -->
+### Export wires for a machine
+
+1. Route the wires. Select them in the wiring manager, a navigator or the 3D view, or select nothing for the whole project.
+2. Choose {cmd:tools.wire_fabrication}, or **Export…** in the wiring manager.
+3. Choose the machine. **General wires parts list** is a table any program reads.
+4. Choose a **Scheme**. **…** opens the machine's schemes: folder, file name, limits, commands and labels.
+5. Click **OK**. The result shows how many wires were exported, where the files are, and which wires the machine cannot process and why.
+
+A wire is exported once. **Export manufactured wirings again** repeats it. Wires that are too short are written with the machine's shortest length.
+
+The files are tables with a column for each value. They are not the machines' own file formats, so the machine's software has to read a table.
+
+In a scheme, the tabs depend on the machine. **Conductor termination processing** says what a crimp or a cable lug means for the machine, and **Machine command** says which command does it up to a cross-section. For Komax, **Wire termination processing** has a row for each step at a wire end. A row with a part number applies only to wires that got that part. **Labeling** puts texts together from **Format elements**. **Update** adds rows for what the routed wires have.
+
+The shipped scheme cannot be changed. Type a name and click **New…** to make your own. The company settings **Wire fabrication** switch machines off that you do not have.
+
+<a id="wire-removal"></a>
+<!-- help: #wirefab_removal -->
+### List wires that are no longer needed
+
+{cmd:tools.wire_removal_list} lists wires that were exported and whose connection was deleted since. Without **Only deleted connections** it also lists wires that changed their length.
+
+<a id="category-terminations"></a>
+<!-- help: #wirefab_categories -->
+### Set terminations by connection category
+
+A connection point pattern normally says how a wire ends there. For patterns without that, open the project settings **Wire termination processing** and click **Termination by connection category…**. Give each category, such as **Screw** or **Push-in**, a termination. The default termination applies to connection points without a category.
 
 ## Reference
 

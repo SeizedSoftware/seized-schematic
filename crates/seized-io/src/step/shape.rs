@@ -1,4 +1,4 @@
-//! From the file's topology to models (ADR-0244): curves, surfaces, edges and faces built
+//! From the file's topology to models (ADR-0241): curves, surfaces, edges and faces built
 //! from their entities, and each solid's faces meshed over shared edges.
 
 use std::collections::{HashMap, HashSet};

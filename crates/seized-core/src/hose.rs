@@ -614,10 +614,10 @@ pub fn identification(row: &Row) -> String {
 }
 
 /// The type code (FLU-046, FLU-049): `scheme`'s format elements in order, an element
-/// without value left out with the separator before it; none without a length.
+/// without value left out with the separator before it: a hose line not routed yet has one
+/// without its length (FLU-044). None while no element has a value.
 pub fn type_code(row: &Row, scheme: &Scheme) -> Option<String> {
     use ElementKind as E;
-    row.length?;
     let mut out = String::new();
     let mut pending: Option<&str> = None;
     for e in &scheme.format {
@@ -645,7 +645,7 @@ pub fn type_code(row: &Row, scheme: &Scheme) -> Option<String> {
         }
         pending = None;
     }
-    Some(out)
+    Some(out).filter(|code| !code.is_empty())
 }
 
 /// The preview of `scheme`'s format with placeholders (FLU-049).
@@ -1090,7 +1090,8 @@ impl Written {
             slot: 0,
             value,
         }));
-        if !code.is_empty() && !scheme.part_template.is_empty() {
+        // A code still without its length is no article to order.
+        if row.length.is_some() && !code.is_empty() && !scheme.part_template.is_empty() {
             self.project_part(central, &code, row, scheme, &ends)?;
         }
         let rows: Vec<_> = [left, right, hose, code]
@@ -1229,7 +1230,12 @@ mod tests {
             length: None,
             ..row
         };
-        assert_eq!(type_code(&no_length, &s), None);
+        assert_eq!(
+            type_code(&no_length, &s).as_deref(),
+            Some("2SN/10NN90/90"),
+            "FLU-044: until it is routed"
+        );
+        assert_eq!(type_code(&Row::default(), &s), None);
     }
 
     #[test]

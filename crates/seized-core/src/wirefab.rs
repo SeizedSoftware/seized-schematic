@@ -11,6 +11,7 @@ use crate::command::Change;
 use crate::connection;
 use crate::connection_data as cd;
 use crate::device_tag::Completion;
+use crate::format::Choice;
 use crate::object::{Document, Object, ObjectId};
 use crate::route3d;
 use crate::routing;
@@ -145,6 +146,22 @@ impl Machine {
     }
 }
 
+/// The company settings that switch each machine on (RTE-033).
+pub const MACHINE_SETTINGS: [(Machine, &str); 6] = [
+    (Machine::Generic, "company.wirefab.generic"),
+    (Machine::RittalWt, "company.wirefab.rittal_wt"),
+    (Machine::SteinhauerPwa, "company.wirefab.steinhauer_pwa"),
+    (Machine::CadCabel, "company.wirefab.cadcabel"),
+    (
+        Machine::MetznerTriathlon,
+        "company.wirefab.metzner_triathlon",
+    ),
+    (Machine::KomaxZeta, "company.wirefab.komax_zeta"),
+];
+/// The scheme each machine was exported with last, `machine=scheme` pairs separated by
+/// semicolons (RTE-034).
+pub const SCHEMES_SETTING: &str = "user.wirefab.schemes";
+
 /// A machine's processing limits (RTE-040).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
@@ -184,8 +201,15 @@ pub struct Scheme {
     pub limits: Limits,
     /// Komax: subdirectories from properties; empty for none.
     pub subdirectories: Vec<DirPart>,
-    /// Texts for the routing directions up, down, left, right (RTE-040).
+    /// Texts for the routing directions up, down, left, right (RTE-040); an empty one is
+    /// the program's own, in the language of the export (RTE-034).
     pub direction_texts: [String; 4],
+    /// RTE-040: wires at least this long, mm, are printed with an endless text; none: all.
+    #[serde(default)]
+    pub continuous_from: Option<f64>,
+    /// RTE-040, the generic list: cross-sections in AWG are written as they are.
+    #[serde(default)]
+    pub keep_awg: bool,
     /// RTE-036: conductor termination processing and machine commands.
     #[serde(default)]
     pub processing: Vec<crate::wirefab_machine::Processing>,
@@ -214,7 +238,9 @@ impl Scheme {
             charset: Charset::Ansi,
             limits: machine.limits(),
             subdirectories: Vec::new(),
-            direction_texts: ["up", "down", "left", "right"].map(String::from),
+            direction_texts: Default::default(),
+            continuous_from: None,
+            keep_awg: false,
             processing: Vec::new(),
             commands: Vec::new(),
             komax: Vec::new(),
@@ -236,6 +262,21 @@ impl Scheme {
             Value::Text(t) => serde_json::from_str(t).ok(),
             _ => None,
         }
+    }
+
+    /// The scheme with the directions it leaves empty named by `texts`: up, down, left, right.
+    pub fn with_directions(mut self, texts: [&str; 4]) -> Scheme {
+        for (own, text) in self.direction_texts.iter_mut().zip(texts) {
+            if own.trim().is_empty() {
+                *own = text.to_string();
+            }
+        }
+        self
+    }
+
+    /// Whether wire `w` is printed with an endless text (RTE-040).
+    pub fn is_continuous(&self, w: &Wire) -> bool {
+        self.continuous_from.is_none_or(|from| w.length >= from)
     }
 
     /// The file name with its extension: the manufacturer's where fixed (RTE-034).
@@ -290,7 +331,17 @@ pub struct Wire {
     /// Consecutive in the list, from 1.
     pub number: usize,
     pub color: String,
+    /// In mm², or with its unit: `18AWG`.
     pub cross_section: String,
+    /// The cross-section in mm², when it is one.
+    pub area: Option<f64>,
+    /// Stripping lengths of the connection's own, mm (RTE-037).
+    pub stripping_source: Option<f64>,
+    pub stripping_target: Option<f64>,
+    /// The wire's part number, and those of the parts pressed onto its ends.
+    pub part: String,
+    pub termination_part_source: String,
+    pub termination_part_target: String,
     pub source: String,
     pub source_point: String,
     pub target: String,
@@ -315,8 +366,8 @@ pub struct Wire {
 }
 
 impl Wire {
-    /// The columns as written (RTE-033), in order.
-    pub fn columns(&self) -> [String; 15] {
+    /// The columns as they are in the project, in order.
+    fn values(&self) -> [String; 15] {
         [
             self.number.to_string(),
             self.color.clone(),
@@ -336,22 +387,41 @@ impl Wire {
         ]
     }
 
-    /// The cross-section in mm², when given as a number.
-    pub fn cross_section_mm2(&self) -> Option<f64> {
-        self.cross_section.replace(',', ".").trim().parse().ok()
+    /// The columns as `scheme` writes them (RTE-033): its texts for the routing directions,
+    /// and the cross-section in mm² unless it keeps AWG.
+    pub fn columns(&self, scheme: &Scheme) -> [String; 15] {
+        let mut out = self.values();
+        out[2] = self.cross_section_text(scheme);
+        for (k, d) in [(10, &self.direction_source), (11, &self.direction_target)] {
+            out[k] = crate::wirefab_machine::direction_text(d, &scheme.direction_texts);
+        }
+        out
+    }
+
+    /// The cross-section as `scheme` writes it.
+    pub fn cross_section_text(&self, scheme: &Scheme) -> String {
+        let keep = scheme.machine == Machine::Generic && scheme.keep_awg;
+        match self.area.filter(|_| !keep) {
+            // What is in mm² already stays as it was typed.
+            Some(x) if self.cross_section.trim().parse::<f64>().is_err() => {
+                let text = format!("{x:.3}");
+                text.trim_end_matches('0').trim_end_matches('.').to_string()
+            }
+            _ => self.cross_section.clone(),
+        }
     }
 
     /// The hash of everything written but the number (ADR-0122's export state).
     fn hash(&self) -> String {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.columns()[1..].hash(&mut h);
+        self.values()[1..].hash(&mut h);
         format!("{:016x}", h.finish())
     }
 
     /// The hash without the number and the length (RTE-041: a length-only change).
     fn shape(&self) -> String {
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        let c = self.columns();
+        let c = self.values();
         c[1..7].hash(&mut h);
         c[8..].hash(&mut h);
         format!("{:016x}", h.finish())
@@ -377,15 +447,44 @@ pub const HEADERS: [&str; 15] = [
     "Routing track",
 ];
 
+/// What the project's settings say about its wires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rules {
+    pub dual: crate::wirefab_machine::DualSleeves,
+    /// The unit of cross-sections "as in project".
+    pub unit: cd::CrossSectionUnit,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Rules {
+            dual: Default::default(),
+            unit: cd::CrossSectionUnit::Mm2,
+        }
+    }
+}
+
+/// The cross-section of connection `k`: a plain number in mm², else with its unit.
+fn cross_section(k: &Object, project: cd::CrossSectionUnit) -> String {
+    use cd::CrossSectionUnit as U;
+    let value = k.text(cd::CROSS_SECTION_KEY).trim();
+    let code = k.get(cd::CROSS_SECTION_UNIT_KEY).and_then(Value::as_int);
+    let unit = match code.map_or(U::AsInProject, U::from_code) {
+        U::AsInProject => project,
+        u => u,
+    };
+    match unit {
+        _ if value.is_empty() => String::new(),
+        U::AsInProject | U::Mm2 | U::Undefined => value.to_string(),
+        u => format!("{value}{}", u.name()),
+    }
+}
+
 /// The wires of the routed connections (RTE-033): `only` those connections when given,
 /// numbered in order of bundle (textually, as the spec notes), source and target. An end
-/// shared with other routed wires has a dual sleeve as `dual` says (RTE-005).
-pub fn wires(
-    doc: &Document,
-    only: Option<&[ObjectId]>,
-    dual: crate::wirefab_machine::DualSleeves,
-    c: &Completion,
-) -> Vec<Wire> {
+/// shared with other routed wires has a dual sleeve as `rules` say (RTE-005).
+pub fn wires(doc: &Document, only: Option<&[ObjectId]>, rules: Rules, c: &Completion) -> Vec<Wire> {
+    let Rules { dual, unit } = rules;
     let mut out = Vec::new();
     let mut shared: BTreeMap<connection::End, usize> = BTreeMap::new();
     for r in doc.of_class(routing::CLASS) {
@@ -422,7 +521,13 @@ pub fn wires(
             connection: k.id,
             number: 0,
             color: k.text(cd::COLOR_KEY).to_string(),
-            cross_section: k.text(cd::CROSS_SECTION_KEY).to_string(),
+            cross_section: cross_section(k, unit),
+            area: wiring3d::cross_section(k),
+            stripping_source: wiring3d::number(k, "stripping_length_source").filter(|x| *x > 0.0),
+            stripping_target: wiring3d::number(k, "stripping_length_target").filter(|x| *x > 0.0),
+            part: k.text(cd::PART_NUMBER_KEY).to_string(),
+            termination_part_source: wiring3d::pressed_on(doc, k.id, wiring3d::End::Source),
+            termination_part_target: wiring3d::pressed_on(doc, k.id, wiring3d::End::Target),
             source,
             source_point,
             target,
@@ -539,7 +644,7 @@ fn refusals(wires: &[Wire], l: &Limits) -> BTreeMap<ObjectId, String> {
     for w in wires.iter().filter(|w| !w.bundle.is_empty()) {
         let e = bundles.entry(&w.bundle).or_default();
         e.0 += 1;
-        e.1 += w.cross_section_mm2().unwrap_or(0.0);
+        e.1 += w.area.unwrap_or(0.0);
     }
     let reason = |w: &Wire| {
         if w.length > l.max_length {
@@ -548,7 +653,7 @@ fn refusals(wires: &[Wire], l: &Limits) -> BTreeMap<ObjectId, String> {
                 l.max_length
             ));
         }
-        let cs = w.cross_section_mm2();
+        let cs = w.area;
         if let (Some(cs), Some(max)) = (cs, l.max_cross_section)
             && cs > max
         {
@@ -590,7 +695,7 @@ pub fn export(doc: &Document, wires: &[Wire], scheme: &Scheme, reexport: bool) -
         if !reexport && existing.is_some_and(|r| r.text(RECORD_HASH_KEY) == hash) {
             continue;
         }
-        let cs = w.cross_section_mm2();
+        let cs = w.area;
         match refused.get(&w.connection) {
             Some(why) => out.not_exported.push((w.clone(), why.clone())),
             None => {
@@ -612,7 +717,7 @@ pub fn export(doc: &Document, wires: &[Wire], scheme: &Scheme, reexport: bool) -
                 let values = [
                     (RECORD_HASH_KEY, hash),
                     (RECORD_SHAPE_KEY, w.shape()),
-                    (RECORD_ROW_KEY, w.columns()[1..].join("\t")),
+                    (RECORD_ROW_KEY, w.columns(scheme)[1..].join("\t")),
                 ];
                 match existing {
                     Some(r) => out.state.extend(
@@ -734,6 +839,12 @@ mod tests {
             number: n,
             color: "BK".into(),
             cross_section: cs.into(),
+            area: cs.parse().ok(),
+            stripping_source: None,
+            stripping_target: None,
+            part: String::new(),
+            termination_part_source: String::new(),
+            termination_part_target: String::new(),
             source: "-K1".into(),
             source_point: "A1".into(),
             target: "-K2".into(),
@@ -799,7 +910,7 @@ mod tests {
         assert_eq!(Machine::KomaxZeta.limits().max_cross_section, Some(6.0));
         assert_eq!(Machine::RittalWt.limits().min_cross_section, Some(0.5));
         let w = wire(1, 100.0, "1.5", "");
-        assert_eq!(w.columns().len(), HEADERS.len());
+        assert_eq!(w.values().len(), HEADERS.len());
         let hashed = w.hash();
         assert_eq!(wire(9, 100.0, "1.5", "").hash().len(), hashed.len());
     }

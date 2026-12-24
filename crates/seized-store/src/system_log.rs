@@ -69,6 +69,8 @@ pub mod modules {
     pub const AUTOMATION: u32 = 8;
     /// Plugins: lifecycle failures and their messages (API-002, ADR-0096).
     pub const PLUGINS: u32 = 9;
+    /// Exports: what they left out (RTE-033).
+    pub const EXPORT: u32 = 10;
 }
 
 /// One run of the program (RPT-014: a node of the viewer).

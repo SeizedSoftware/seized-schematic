@@ -1,10 +1,16 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
-use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
-use seized_core::object::ObjectId;
-use seized_geom::model3d::Rigid;
+use std::path::PathBuf;
 
+use seized_core::command::Change;
+use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
+use seized_core::object::{Document, ObjectId};
+use seized_core::outline::{self, Comb};
+use seized_geom::model3d::Rigid;
+use seized_store::outline_file;
+
+use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The options for placing mechanical items.
@@ -17,6 +23,8 @@ pub struct MechanicsUi {
     pub panel: (f64, f64, f64),
     /// Profile width and height of each kind of length-variable item (mm).
     profiles: [(f64, f64); LengthKind::ALL.len()],
+    /// The outline of the wiring combs placed next, with their cut-out (MD-057).
+    comb_outline: Option<PathBuf>,
     /// Where a length-variable item hangs on its start and end point.
     pub length_handle: LengthHandle,
 }
@@ -55,12 +63,40 @@ impl Default for MechanicsUi {
                 LengthKind::CRail => (30.0, 15.0),
                 _ => RAIL,
             }),
+            comb_outline: None,
             length_handle: LengthHandle::Center,
         }
     }
 }
 
-/// Upright at `at` in the layout space.
+/// The outline of the wiring combs placed next, among the options of the command: with one,
+/// comb and cut-out have its measures.
+pub(crate) fn comb_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    let name = |p: &PathBuf| {
+        let stem = p.file_stem().unwrap_or_default();
+        stem.to_string_lossy().into_owned()
+    };
+    let none = i.tr("None");
+    let now = state.logic_ui.mechanics.comb_outline.clone();
+    let mut chosen = None;
+    egui::ComboBox::from_label(i.tr("Outline"))
+        .selected_text(now.as_ref().map_or(none.to_string(), name))
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_none(), none).clicked() {
+                chosen = Some(None);
+            }
+            for p in state.comb_outlines() {
+                let on = now.as_ref() == Some(&p);
+                if ui.selectable_label(on, name(&p)).clicked() {
+                    chosen = Some(Some(p));
+                }
+            }
+        });
+    if let Some(path) = chosen {
+        state.choose_comb_outline(path);
+    }
+}
+
 impl AppState {
     /// Enclosure (P3D-014) in layout space `space` at its origin.
     #[cfg(test)]
@@ -119,11 +155,17 @@ impl AppState {
         points: ((f64, f64), (f64, f64)),
     ) -> Result<ObjectId, String> {
         let handle = self.logic_ui.mechanics.length_handle;
-        self.place_built(kind.label(), |doc, store| {
+        let comb = self
+            .comb_outline()
+            .filter(|_| kind == LengthKind::WiringComb);
+        self.place_combs(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            m3::length_item(s, kind, profile, points, handle, store)
+            match &comb {
+                Some(comb) => m3::wiring_comb(s, comb, points, handle, store),
+                None => m3::length_item(s, kind, profile, points, handle, store),
+            }
         })
     }
 
@@ -136,10 +178,46 @@ impl AppState {
 
     /// Adopt length (P3D-016): a parallel copy of length-variable item `item`.
     pub fn adopt_length(&mut self, item: ObjectId, offset: f64) -> Result<ObjectId, String> {
-        self.place_built("Adopt length", |doc, store| {
+        self.place_combs("Adopt length", |doc, store| {
             let o = doc.get(item).ok_or("the item no longer exists")?;
-            m3::adopt_length(o, offset, store)
+            m3::adopt_length(doc, o, offset, store)
         })
+    }
+
+    /// [`Self::place_built`], a wiring comb's cut-out as a device of its own (RTE-011).
+    fn place_combs(
+        &mut self,
+        label: &str,
+        build: impl FnOnce(&Document, &mut m3::Store<'_>) -> Result<(ObjectId, Vec<Change>), String>,
+    ) -> Result<ObjectId, String> {
+        let c = self.completion();
+        self.place_built(label, |doc, store| {
+            let (id, mut changes) = build(doc, store)?;
+            changes.extend(seized_core::routing_aids3d::tag_cutouts(doc, &changes, &c)?);
+            Ok((id, changes))
+        })
+    }
+
+    /// The comb that the outline chosen for wiring combs describes (MD-057).
+    fn comb_outline(&self) -> Option<Comb> {
+        let path = self.logic_ui.mechanics.comb_outline.as_ref()?;
+        outline::comb(&outline_file::load(path).ok()?)
+    }
+
+    /// The outlines that describe a wiring comb.
+    fn comb_outlines(&self) -> Vec<PathBuf> {
+        let mut out = self.outline_files();
+        out.retain(|p| outline_file::load(p).is_ok_and(|o| outline::comb(&o).is_some()));
+        out
+    }
+
+    /// Takes outline `path` for the wiring combs placed next, with its size as their profile.
+    fn choose_comb_outline(&mut self, path: Option<PathBuf>) {
+        self.logic_ui.mechanics.comb_outline = path;
+        if let Some(comb) = self.comb_outline() {
+            let m = &mut self.logic_ui.mechanics;
+            m.set_profile(LengthKind::WiringComb, comb.profile);
+        }
     }
 }
 
@@ -147,9 +225,58 @@ impl AppState {
 mod tests {
     use super::*;
     use crate::actions::tests::test_state;
-    use seized_core::command::Change;
     use seized_core::logic3d as lg;
     use seized_core::placement3d as p3;
+
+    #[test]
+    fn a_comb_takes_its_cut_out_from_an_outline() {
+        // RTE-011, MD-057: the outline chosen in the options gives both their measures.
+        use seized_core::outline::{Element, Kind, Outline, PointKind, add_point};
+        use seized_geom::pt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.macros_dir = tmp.path().join("macros");
+        std::fs::create_dir_all(&s.macros_dir).unwrap();
+        s.create_project(tmp.path(), "P").unwrap();
+        let mut o = Outline::new(Kind::Extrusion);
+        o.elements = vec![Element::Rectangle {
+            corner: pt(0.0, 0.0),
+            width: 30.0,
+            height: 40.0,
+        }];
+        for (kind, x, y) in [
+            (PointKind::WiringCombFront, 5.0, 40.0),
+            (PointKind::WiringCombFront, 25.0, 40.0),
+            (PointKind::WiringCombRear, 15.0, 0.0),
+        ] {
+            add_point(&mut o, kind, pt(x, y), None).unwrap();
+        }
+        let path = outline_file::path_of(&s.macros_dir, "Comb 30", Kind::Extrusion);
+        outline_file::save(&path, &o, false).unwrap();
+        assert_eq!(s.comb_outlines(), std::slice::from_ref(&path));
+        s.choose_comb_outline(Some(path));
+        let space = s.new_layout_space().unwrap();
+        let panel = s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        let surface = lg::of_item(&s.session().unwrap().doc, panel)
+            .into_iter()
+            .find(|o| o.text(lg::NAME_KEY) == "Front")
+            .unwrap()
+            .id;
+        let profile = s.logic_ui.mechanics.profile_of(LengthKind::WiringComb);
+        assert_eq!(profile, (30.0, 40.0));
+        let points = ((50.0, 700.0), (250.0, 700.0));
+        s.place_length_item(surface, LengthKind::WiringComb, profile, points)
+            .unwrap();
+        let doc = &s.session().unwrap().doc;
+        let aids = seized_core::routing_aids3d::aids_in(doc, space);
+        assert_eq!(aids.len(), 1);
+        let cut = seized_core::routing_aids3d::Cuboid::of(aids[0]).unwrap();
+        assert_eq!((cut.size.x, cut.size.y, cut.size.z), (200.0, 20.0, 40.0));
+        let tag = seized_core::routing_aids3d::tag_of(doc, aids[0]);
+        assert_eq!(tag, Some("U1"));
+        let id = aids[0].id;
+        s.delete_logic_element(id).unwrap();
+    }
 
     #[test]
     fn an_enclosure_with_a_rail_and_a_free_panel_through_the_app() {
