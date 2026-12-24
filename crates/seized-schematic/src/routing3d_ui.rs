@@ -150,7 +150,11 @@ impl AppState {
         }
     }
 
-    fn commit_routing(&mut self, label: &str, changes: Vec<Change>) -> Result<(), String> {
+    pub(crate) fn commit_routing(
+        &mut self,
+        label: &str,
+        changes: Vec<Change>,
+    ) -> Result<(), String> {
         let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()
@@ -328,6 +332,15 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
             "Show the routing paths of the open layout space",
             |s: &mut AppState| {
                 s.view3d.show_network = !s.view3d.show_network;
+                Ok(())
+            },
+        ),
+        (
+            "view.routing_paths_3d",
+            "Routing path view",
+            "Show what wires may run through: wire ducts, routing paths and aids; all else is see-through",
+            |s: &mut AppState| {
+                s.view3d.show_paths = !s.view3d.show_paths;
                 Ok(())
             },
         ),

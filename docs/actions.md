@@ -5241,6 +5241,12 @@ Channels: menus, command line, scripts.
 | `MODE` | DUCT (default) routes through the routing path network; FREE routes without ducts | yes | DUCT | DUCT, FREE |
 | `CONNECTIONS` | Connection ids separated by semicolons; every routable connection when empty | yes |  |  |
 
+## `routing3d.check_bundles`
+
+Check bundles: Compare the wires through ties and protections with the diameters they take
+
+Channels: menus, command line, scripts.
+
 ## `routing3d.delete_automatic`
 
 Delete automatic routing paths: Remove the automatic routing paths of the open layout space
@@ -5280,6 +5286,18 @@ Channels: menus, command line, scripts.
 ## `routing3d.direction_up`
 
 Routing direction: up: Set where the wires of the selected 3D placements look for the routing path network
+
+Channels: menus, command line, scripts.
+
+## `routing3d.fill`
+
+Update fill capacity: Work out again how full the wire ducts and routing paths are, and show it
+
+Channels: menus, command line, scripts.
+
+## `routing3d.filter`
+
+Connection filter: Choose which connections may use the selected wire ducts, routing paths and aids
 
 Channels: menus, command line, scripts.
 
@@ -5807,6 +5825,12 @@ External targets: Mark the external connection points with an arrow
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.fill_3d`
+
+Fill capacity: Show how full the wire ducts and routing paths are
+
+Channels: menus, command line, scripts.
+
 ## `view.form_paths`
 
 Form rows and columns: Draw the division of form pages into rows and columns
@@ -5945,6 +5969,12 @@ Routing path network: Show the routing paths of the open layout space
 
 Channels: menus, command line, scripts.
 
+## `view.routing_paths_3d`
+
+Routing path view: Show what wires may run through: wire ducts, routing paths and aids; all else is see-through
+
+Channels: menus, command line, scripts.
+
 ## `view.signal_tracking`
 
 Signal tracking: Click a connection: its signal is highlighted on every page
@@ -6027,6 +6057,18 @@ Adopt length: Place a rail or duct as long as another one, beside it
 
 Channels: menus, command line, scripts.
 
+## `view3d.aid_size`
+
+Change size of range or cut-out: Move a corner of a routing range or wiring cut-out along an axis
+
+Channels: menus, command line, scripts.
+
+## `view3d.align_curve`
+
+Align curve run tangentially: Make an end of a curve leave parallel to an edge
+
+Channels: menus, command line, scripts.
+
 ## `view3d.align_horizontal`
 
 Align horizontally: Put the middles of the selected items on one horizontal line of their surface
@@ -6057,6 +6099,12 @@ Base point: Define a named base point of an item
 
 Channels: menus, command line, scripts.
 
+## `view3d.bend_radius`
+
+Change bend radius: Give an elbow of a piping run a radius of its own
+
+Channels: menus, command line, scripts.
+
 ## `view3d.bottom`
 
 Bottom: Look at the 3D view from this viewpoint
@@ -6081,6 +6129,18 @@ Change length: Lengthen or shorten a rail or duct at one end
 
 Channels: menus, command line, scripts.
 
+## `view3d.change_route`
+
+Change route: Move connections from one routing path to another: source path, target path, connections
+
+Channels: menus, command line, scripts.
+
+## `view3d.clamp`
+
+Clamp: Place a clamp that holds wires on a mounting surface
+
+Channels: menus, command line, scripts.
+
 ## `view3d.connection_point`
 
 Define connection point: Define a connection point of an item by a face and a point
@@ -6090,6 +6150,24 @@ Channels: menus, command line, scripts.
 ## `view3d.connection_point_direction`
 
 Change connection point direction: Make the wires of a connection point, or of all points of an item, leave at right angles to a picked face
+
+Channels: menus, command line, scripts.
+
+## `view3d.control_point`
+
+New control point: Add a control point to a curve
+
+Channels: menus, command line, scripts.
+
+## `view3d.curve`
+
+Curve: Draw a curve by its control points; the space bar ends it
+
+Channels: menus, command line, scripts.
+
+## `view3d.curve_run`
+
+Change curve run: Move a control point of a curve along an axis
 
 Channels: menus, command line, scripts.
 
@@ -6111,6 +6189,12 @@ Delete: Delete the selected 3D items with all mounted on them, auxiliary lines a
 
 Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
 
+## `view3d.delete_bend`
+
+Delete bending position: Take an elbow out of a piping run
+
+Channels: menus, command line, scripts.
+
 ## `view3d.duplicate`
 
 Duplicate: Copy the selected items: base point, target; several copies keep the distance
@@ -6120,6 +6204,12 @@ Channels: menus, command line, scripts. Shortcut: D (in the 3D view).
 ## `view3d.enclosure`
 
 Enclosure: Place an enclosure with its mounting panel in the layout space
+
+Channels: menus, command line, scripts.
+
+## `view3d.entry_point`
+
+Entry point into routing path network: Choose where the connections of the selected devices enter the network
 
 Channels: menus, command line, scripts.
 
@@ -6255,9 +6345,21 @@ Move: Move the selected items: base point, target
 
 Channels: menus, command line, scripts. Shortcut: V (in the 3D view).
 
+## `view3d.move_bend`
+
+Change bending positions: Move a segment of a piping run with the elbows at its ends
+
+Channels: menus, command line, scripts.
+
 ## `view3d.ne`
 
 NE isometric: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.new_bend`
+
+New bending position: Pull a new bend out of a segment of a piping run
 
 Channels: menus, command line, scripts.
 
@@ -6309,6 +6411,12 @@ Define placement area: Define the face an item stands on when it is placed
 
 Channels: menus, command line, scripts.
 
+## `view3d.protection`
+
+Protection: Place a protection around the wires between two points of routing paths and curves
+
+Channels: menus, command line, scripts.
+
 ## `view3d.rear`
 
 Rear: Look at the 3D view from this viewpoint
@@ -6339,6 +6447,12 @@ Rotate by 90°: Turn the selected items, or the devices or the point in hand, by
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
 
+## `view3d.routing_connection`
+
+Routing connection: Connect two connection points with a routing connection
+
+Channels: menus, command line, scripts.
+
 ## `view3d.routing_path`
 
 Draw routing path: Draw routing paths from point to point, on from the end of the last one until Esc
@@ -6348,6 +6462,12 @@ Channels: menus, command line, scripts.
 ## `view3d.routing_path_properties`
 
 Routing path properties: Give a routing path its cross-section and its length
+
+Channels: menus, command line, scripts.
+
+## `view3d.routing_range`
+
+Routing range: Draw a cuboid in which wires run freely by two corners of a mounting surface
 
 Channels: menus, command line, scripts.
 
@@ -6453,9 +6573,21 @@ SW isometric: Look at the 3D view from this viewpoint
 
 Channels: menus, command line, scripts.
 
+## `view3d.tie`
+
+Tie: Place a tie around the wires of a routing path or curve
+
+Channels: menus, command line, scripts.
+
 ## `view3d.top`
 
 Top: Look at the 3D view from this viewpoint
+
+Channels: menus, command line, scripts.
+
+## `view3d.track_network`
+
+Track routing path network: Show everything wires can reach from a wire duct, routing path or curve
 
 Channels: menus, command line, scripts.
 
@@ -6480,6 +6612,12 @@ Channels: menus, command line, scripts.
 ## `view3d.wiring_comb`
 
 Wiring comb: Place a wiring comb by two points of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.wiring_cutout`
+
+Wiring cut-out: Draw an opening wires run through by two corners of a mounting surface
 
 Channels: menus, command line, scripts.
 

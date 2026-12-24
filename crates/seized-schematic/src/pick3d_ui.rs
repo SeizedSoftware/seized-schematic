@@ -18,6 +18,7 @@ use seized_geom::view3d::{Vec3, v3};
 
 use crate::state::AppState;
 use crate::viewport3d::{Click, Dragged, Mark3d};
+use crate::wiring_commands3d_ui::Hit;
 
 /// The colours of what is drawn over the scene.
 pub const HOVER_COLOR: Color32 = Color32::from_rgb(30, 110, 220);
@@ -57,6 +58,8 @@ pub enum Want {
     Path,
     /// A connection point, else the item that has the face under the mouse (P3D-035).
     ConnectionPoint,
+    /// A path, aid, grip or arrow of the routing commands (ADR-0243).
+    Wiring(crate::wiring_commands3d_ui::Target),
 }
 
 /// Something picked.
@@ -73,6 +76,8 @@ pub struct Pick {
     pub snap: Option<SnapKind>,
     /// The connection point picked.
     pub point: Option<ObjectId>,
+    /// Which part of the item: a control point, corner, segment, elbow or axis.
+    pub part: Option<usize>,
 }
 
 impl Pick {
@@ -87,6 +92,7 @@ impl Pick {
             edge: None,
             snap: None,
             point: None,
+            part: None,
         }
     }
 
@@ -130,7 +136,7 @@ fn ground(ray: &Ray, z: f64) -> Vec3 {
 
 /// Which of two points the mouse means, by how far along the ray and beside it they lie: the
 /// one nearer the ray, of two in line the front one.
-fn nearer(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
+pub(crate) fn nearer(a: (f64, f64), b: (f64, f64)) -> std::cmp::Ordering {
     if (a.1 - b.1).abs() < 1e-6 {
         a.0.total_cmp(&b.0)
     } else {
@@ -364,6 +370,14 @@ impl AppState {
             }
             return;
         }
+        match self.routing_under(&c.ray()) {
+            Some(Hit::Wire(id)) => return self.select_wire_3d(id, c.ctrl),
+            Some(Hit::Aid(id)) => return self.select_3d(&[id], c.ctrl),
+            None => {}
+        }
+        if !c.ctrl {
+            self.wiring_ui.marked.clear();
+        }
         let hit = self.view3d.picker.face(&c.ray()).map(|h| h.id);
         self.select_3d(hit.as_slice(), c.ctrl);
     }
@@ -371,9 +385,17 @@ impl AppState {
     /// Selects items `ids` with their groups; `toggle` adds them or, when all are selected,
     /// takes them out.
     pub(crate) fn select_3d(&mut self, ids: &[ObjectId], toggle: bool) {
-        let ids = self
-            .session()
-            .map_or(Vec::new(), |s| crate::edit3d_ui::with_groups(&s.doc, ids));
+        let ids = self.session().map_or(Vec::new(), |s| {
+            let mut all = crate::edit3d_ui::with_groups(&s.doc, ids);
+            // A routing aid is no item: it is in no group.
+            let aid = |id: &ObjectId| {
+                s.doc
+                    .get(*id)
+                    .is_some_and(seized_core::routing_aids3d::is_aid)
+            };
+            all.extend(ids.iter().copied().filter(aid));
+            all
+        });
         if !toggle {
             self.selection3d = ids;
         } else if ids.iter().all(|id| self.selection3d.contains(id)) {
@@ -704,6 +726,8 @@ impl AppState {
                 .iter()
                 .find(|h| doc.get(h.id).and_then(m3::length_kind).is_some())
                 .map(from_face),
+            // `wiring_pick` picks these: they depend on the running command.
+            Want::Wiring(_) => None,
         }
     }
 
@@ -750,6 +774,9 @@ impl AppState {
                 let o = s.doc.get(id)?;
                 if o.class == e3::AUX_CLASS {
                     return Some(self.i18n.tr("Auxiliary line").to_string());
+                }
+                if let Some(aid) = crate::routing_aids_ui::label(&self.i18n, &s.doc, o) {
+                    return Some(aid);
                 }
                 Some(seized_core::devices3d::shown_label(
                     &s.doc,

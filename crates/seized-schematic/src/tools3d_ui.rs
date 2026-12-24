@@ -24,6 +24,7 @@ use crate::pick3d_ui::{
 };
 use crate::state::AppState;
 use crate::viewport3d::{Click, Mark3d, Only};
+use crate::wiring_commands3d_ui::{self as wc, Wiring, WiringTools};
 
 /// A command that picks in the 3D view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +69,8 @@ pub enum Command {
     PathProperties,
     DefinePoint,
     PointDirection,
+    /// Route control, routing aids and pipe bending (T14.10, ADR-0243).
+    Wiring(Wiring),
     /// Assign a segment to an item (PRE-021); started in the pre-planning navigator.
     AssignSegment,
 }
@@ -78,6 +81,9 @@ const QUARTER: f64 = 90.0;
 impl Command {
     /// Whether `options_ui` has fields for it.
     fn has_options(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.has_options();
+        }
         matches!(
             self,
             Command::Devices
@@ -100,6 +106,9 @@ impl Command {
 
     /// Whether the offset of the options counts for its point `n`.
     fn has_offset(self, n: usize) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.has_offset();
+        }
         matches!(
             (self, n),
             (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
@@ -110,6 +119,7 @@ impl Command {
     fn steps(self) -> &'static [(Want, &'static str)] {
         use Want::*;
         match self {
+            Command::Wiring(w) => w.steps(),
             Command::Devices => &[(Surface, "Pick where the devices go")],
             Command::Length(_) => &[
                 (Surface, "Pick the start point"),
@@ -190,6 +200,9 @@ impl Command {
 
     /// Whether it starts again when it is done, until it is cancelled.
     fn repeats(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.repeats();
+        }
         matches!(
             self,
             Command::Length(_)
@@ -217,7 +230,8 @@ impl Command {
         matches!(
             self,
             Command::Length(_) | Command::LockedArea | Command::RestrictedArea
-        ) || self.moves_sides()
+        ) || matches!(self, Command::Wiring(w) if w.stays_on_surface())
+            || self.moves_sides()
     }
 
     /// Whether it moves the sides of a rectangle on the surface picked first, one after
@@ -236,10 +250,13 @@ impl Command {
                 | Command::Fit
                 | Command::LineUpEnd
                 | Command::Unite
-        )
+        ) || matches!(self, Command::Wiring(w) if w.needs_selection())
     }
 
     fn edits(self) -> bool {
+        if let Command::Wiring(w) = self {
+            return w.edits();
+        }
         !matches!(
             self,
             Command::Measure | Command::Activate | Command::PathProperties
@@ -268,7 +285,7 @@ pub struct Running {
     /// The devices still to place.
     devices: Vec<ObjectId>,
     /// The items it works on.
-    items: Vec<ObjectId>,
+    pub(crate) items: Vec<ObjectId>,
     /// The auxiliary lines and mounting aids moved, duplicated or turned with them.
     aids: Vec<ObjectId>,
     held: Held,
@@ -319,6 +336,8 @@ pub struct Tools3d {
     pub(crate) measured: Option<(Pick, Pick)>,
     /// The window with its values was closed; measuring goes on.
     measure_hidden: bool,
+    /// Of the commands for routes and routing aids (ADR-0243).
+    pub wiring: WiringTools,
 }
 
 /// A pick with more than one meaning: on each of the mounting surfaces where it lies.
@@ -642,6 +661,132 @@ const COMMANDS: &[Entry] = &[
         None,
         Command::PointDirection,
     ),
+    (
+        "view3d.change_route",
+        "Change route",
+        "Move connections from one routing path to another: source path, target path, connections",
+        None,
+        Command::Wiring(Wiring::ChangeRoute),
+    ),
+    (
+        "view3d.entry_point",
+        "Entry point into routing path network",
+        "Choose where the connections of the selected devices enter the network",
+        None,
+        Command::Wiring(Wiring::EntryPoint),
+    ),
+    (
+        "view3d.routing_connection",
+        "Routing connection",
+        "Connect two connection points with a routing connection",
+        None,
+        Command::Wiring(Wiring::Connection),
+    ),
+    (
+        "view3d.track_network",
+        "Track routing path network",
+        "Show everything wires can reach from a wire duct, routing path or curve",
+        None,
+        Command::Wiring(Wiring::Track),
+    ),
+    (
+        "view3d.curve",
+        "Curve",
+        "Draw a curve by its control points; the space bar ends it",
+        None,
+        Command::Wiring(Wiring::Curve),
+    ),
+    (
+        "view3d.routing_range",
+        "Routing range",
+        "Draw a cuboid in which wires run freely by two corners of a mounting surface",
+        None,
+        Command::Wiring(Wiring::Range),
+    ),
+    (
+        "view3d.wiring_cutout",
+        "Wiring cut-out",
+        "Draw an opening wires run through by two corners of a mounting surface",
+        None,
+        Command::Wiring(Wiring::Cutout),
+    ),
+    (
+        "view3d.clamp",
+        "Clamp",
+        "Place a clamp that holds wires on a mounting surface",
+        None,
+        Command::Wiring(Wiring::Clamp),
+    ),
+    (
+        "view3d.tie",
+        "Tie",
+        "Place a tie around the wires of a routing path or curve",
+        None,
+        Command::Wiring(Wiring::Tie),
+    ),
+    (
+        "view3d.protection",
+        "Protection",
+        "Place a protection around the wires between two points of routing paths and curves",
+        None,
+        Command::Wiring(Wiring::Protection),
+    ),
+    (
+        "view3d.control_point",
+        "New control point",
+        "Add a control point to a curve",
+        None,
+        Command::Wiring(Wiring::ControlPoint),
+    ),
+    (
+        "view3d.curve_run",
+        "Change curve run",
+        "Move a control point of a curve along an axis",
+        None,
+        Command::Wiring(Wiring::CurveRun),
+    ),
+    (
+        "view3d.align_curve",
+        "Align curve run tangentially",
+        "Make an end of a curve leave parallel to an edge",
+        None,
+        Command::Wiring(Wiring::AlignCurve),
+    ),
+    (
+        "view3d.aid_size",
+        "Change size of range or cut-out",
+        "Move a corner of a routing range or wiring cut-out along an axis",
+        None,
+        Command::Wiring(Wiring::AidSize),
+    ),
+    (
+        "view3d.move_bend",
+        "Change bending positions",
+        "Move a segment of a piping run with the elbows at its ends",
+        None,
+        Command::Wiring(Wiring::MoveBend),
+    ),
+    (
+        "view3d.new_bend",
+        "New bending position",
+        "Pull a new bend out of a segment of a piping run",
+        None,
+        Command::Wiring(Wiring::NewBend),
+    ),
+    (
+        "view3d.delete_bend",
+        "Delete bending position",
+        "Take an elbow out of a piping run",
+        None,
+        Command::Wiring(Wiring::DeleteBend),
+    ),
+    (
+        "view3d.bend_radius",
+        "Change bend radius",
+        "Give an elbow of a piping run a radius of its own",
+        None,
+        Command::Wiring(Wiring::BendRadius),
+    ),
 ];
 
 /// The commands on the selected items.
@@ -746,6 +891,39 @@ const MENUS: &[(&str, &[&str])] = &[
             "view.connection_points_3d",
             "view.connection_directions_3d",
             "view.routing_network_3d",
+            "view.routing_paths_3d",
+            "view.fill_3d",
+            "routing3d.fill",
+        ],
+    ),
+    (
+        "Routes",
+        &[
+            "view3d.routing_connection",
+            "view3d.change_route",
+            "view3d.entry_point",
+            "view3d.track_network",
+            "routing3d.filter",
+            "view3d.move_bend",
+            "view3d.new_bend",
+            "view3d.delete_bend",
+            "view3d.bend_radius",
+        ],
+    ),
+    (
+        "Routing aids",
+        &[
+            "view3d.curve",
+            "view3d.control_point",
+            "view3d.curve_run",
+            "view3d.align_curve",
+            "view3d.routing_range",
+            "view3d.wiring_cutout",
+            "view3d.aid_size",
+            "view3d.clamp",
+            "view3d.tie",
+            "view3d.protection",
+            "routing3d.check_bundles",
         ],
     ),
     (
@@ -799,7 +977,7 @@ fn stands_free(doc: &Document, id: ObjectId) -> bool {
 const LEGIBLE_REACH: f64 = 2.5;
 
 /// A connection point as `plug:designation`, without a plug its designation.
-fn designation_of(p: &r3::Point) -> String {
+pub(crate) fn designation_of(p: &r3::Point) -> String {
     if p.plug.is_empty() {
         p.designation.clone()
     } else {
@@ -911,6 +1089,9 @@ impl AppState {
         let handle = moves
             .then(|| e3::held_by(&self.session()?.doc, &self.selected_items_3d()))
             .flatten();
+        if let Command::Wiring(w) = command {
+            self.wiring_started(w);
+        }
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
             r.aids = aids;
@@ -947,6 +1128,15 @@ impl AppState {
         self.tools3d.running = None;
         self.tools3d.coinciding = None;
         self.tools3d.typed.clear();
+        self.wiring_cancelled();
+    }
+
+    /// The step the running command `r` is at: what it picks, and its prompt.
+    fn step_3d(&self, r: &Running) -> Option<(Want, &'static str)> {
+        match r.command {
+            Command::Wiring(w) => self.wiring_step(w, r),
+            c => c.steps().get(r.picks.len()).copied(),
+        }
     }
 
     /// What limits the next pick of the running command.
@@ -975,7 +1165,7 @@ impl AppState {
 
     /// What the mouse at `c` picks for the running command's step.
     fn under_mouse(&self, r: &Running, c: &Click) -> Option<Pick> {
-        let (want, _) = *r.command.steps().get(r.picks.len())?;
+        let (want, _) = self.step_3d(r)?;
         let doc = &self.session()?.doc;
         if let Some(names) = self.permitted(r) {
             let ray = c.ray();
@@ -986,7 +1176,13 @@ impl AppState {
                 .min_by(|((_, a), _), ((_, b), _)| a.total_cmp(b))
                 .map(|(_, p)| p);
         }
-        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
+        let mut p = match want {
+            Want::Wiring(target) => self.wiring_pick(r, target, c)?,
+            _ => self.pick_3d(want, c, &self.limits_3d(r))?,
+        };
+        if let Command::Wiring(w) = r.command {
+            p = self.wiring_adjust(w, r, p, c);
+        }
         if want == Want::Drop && r.items.iter().any(|id| stands_free(doc, *id)) {
             // An enclosure is not hung on another one's panel: it stays on the ground.
             let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
@@ -1043,6 +1239,9 @@ impl AppState {
                     Some(_) => vec![p],
                 };
                 self.tools3d.running = Some(r);
+                if self.list_points(&p, c.screen) {
+                    return;
+                }
                 if picks.len() > 1 {
                     self.tools3d.coinciding = Some(Coinciding {
                         picks,
@@ -1071,7 +1270,11 @@ impl AppState {
             r.held = Held::Not;
         }
         self.tools3d.typed.clear();
-        if r.picks.len() < r.command.steps().len() {
+        let complete = match r.command {
+            Command::Wiring(w) => self.wiring_complete(w, &r),
+            c => r.picks.len() >= c.steps().len(),
+        };
+        if !complete {
             self.tools3d.running = Some(r);
             return;
         }
@@ -1108,7 +1311,10 @@ impl AppState {
     pub(crate) fn tool3d_type(&mut self, text: &str) -> Result<(), String> {
         use crate::coord_input::{Entry, parse_entry};
         let r = self.tools3d.running.clone().ok_or("No command runs")?;
-        let (want, _) = r.command.steps()[r.picks.len()];
+        if self.wiring_type(&r, text)? {
+            return Ok(());
+        }
+        let (want, _) = self.step_3d(&r).ok_or("No command runs")?;
         let doc = &self.session().ok_or("no project is open")?.doc;
         if let Some(p) = xyz(text).filter(|_| matches!(want, Want::Point | Want::PathPoint)) {
             // A connection point's in its item's coordinates, others from the first pick.
@@ -1360,6 +1566,7 @@ impl AppState {
         let on = |p: &Pick| p.surface.ok_or("Pick a point of a mounting surface");
         let item_of = |p: &Pick| p.item.ok_or("Pick a point of an item");
         match r.command {
+            Command::Wiring(w) => self.finish_wiring(w, r)?,
             Command::Devices => {
                 let (surface, at) = on(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -2019,6 +2226,7 @@ impl AppState {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut ids = to_move(doc, &self.selected_items_3d());
         ids.extend(self.selected_aids_3d());
+        ids.extend(self.selected_routing_aids_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
         }
@@ -2029,6 +2237,10 @@ impl AppState {
     /// selecting and moving the selection by dragging it.
     fn mouse_3d(&mut self, ui: &egui::Ui, resp: &egui::Response) {
         let typing = ui.ctx().egui_wants_keyboard_input();
+        self.refresh_wiring();
+        if !typing && resp.hovered() {
+            self.wiring_keys(ui);
+        }
         if self.tools3d.running.is_some()
             && !typing
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
@@ -2083,6 +2295,8 @@ impl AppState {
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            let hinted = r.under.filter(|_| at.is_some() || listed.is_some());
+            marks.extend(self.wiring_marks(Some(&r), hinted.as_ref()));
             if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
                 let points = self.points_named(&s.doc, &names).into_iter();
                 marks.extend(points.map(|p| Mark3d::Point {
@@ -2162,6 +2376,9 @@ impl AppState {
             if let Some(c) = self.view3d.hover.filter(|_| dragged.is_none()) {
                 marks.extend(self.hover_marks(&c));
             }
+        }
+        if self.tools3d.running.is_none() {
+            marks.extend(self.wiring_marks(None, None));
         }
         self.point_tooltip(resp);
         marks.extend(self.marked_routes());
@@ -2278,7 +2495,7 @@ impl AppState {
     /// The axes of the mounting aids while an edge or a line is to be picked (P3D-023);
     /// auxiliary lines are always drawn.
     fn axis_marks(&self, r: &Running) -> Vec<Mark3d> {
-        let step = r.command.steps().get(r.picks.len());
+        let step = self.step_3d(r);
         let (Some((Want::Edge, _)), Some(space), Some(s)) =
             (step, self.view3d.layout_space, self.session())
         else {
@@ -2514,6 +2731,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     state.mouse_3d(ui, &resp);
     state.pick_list_3d(ui.ctx());
     state.coinciding_list_3d(ui.ctx());
+    wc::windows(state, ui.ctx());
     state.measure_window(ui.ctx(), resp.rect);
     context_menu(state, &resp, &i);
 }
@@ -2634,6 +2852,9 @@ fn bar(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
 }
 
 fn idle_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
+    if state.view3d.show_paths {
+        wc::path_filter_menu(state, ui, i);
+    }
     if let Some(only) = state.view3d.only {
         if ui.button(i.tr("Show all")).clicked() {
             state.view3d.only = None;
@@ -2675,7 +2896,16 @@ fn running_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, r: &Running) {
         state.cancel_tool3d();
         return;
     }
-    if let Some((_, prompt)) = r.command.steps().get(r.picks.len()) {
+    if state.wiring_open_ended(r)
+        && ui
+            .button(i.tr("Finish"))
+            .on_hover_text(i.tr("What is picked so far is all (space bar)"))
+            .clicked()
+        && let Err(e) = state.wiring_confirm()
+    {
+        state.status = i.tr(&e).to_string();
+    }
+    if let Some((_, prompt)) = state.step_3d(r) {
         // Cut off, whole under the mouse, where the view is narrow: a line wider than the view
         // would widen it in the middle of a command, and the scene would not fit it any more.
         let room = (ui.available_width() - VALUE_WIDTH - 60.0).max(80.0);
@@ -2918,6 +3148,12 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
             }
         }
         Command::RoutingPath => offset_fields(state, ui, i),
+        Command::Wiring(w) => {
+            wc::options_ui(state, ui, i, w);
+            if w.has_offset() {
+                offset_fields(state, ui, i);
+            }
+        }
         Command::DefinePoint => {
             let next = state.next_designation_3d();
             let l = ui.label(i.tr("Designation"));

@@ -165,6 +165,37 @@ Drähte zeigen die Anzeigefarbe, die {cmd:data.connection_tables} ihrem Farbkür
 
 {cmd:view3d.routing_path_properties} gibt einem Weg eine eigene Länge, etwa für den Spielraum an einer Tür.
 
+<a id="routes"></a>
+### Ändern, wo Drähte verlaufen
+
+Das Menü **Verlegewege ändern** über der 3D-Ansicht enthält die Befehle. Wege, die Sie wählen können, zeigen in ihrer Mitte einen kleinen Ring.
+
+* {cmd:view3d.change_route} verlegt Drähte von einem Weg auf einen anderen. Klicken Sie den Quellweg an, dann den Zielweg. Das Fenster **Verbindungen** listet die Drähte auf dem Quellweg auf: Haken Sie die an, die umziehen. Mit **Mehrere Wege** wählen Sie jeweils beliebig viele, die Leertaste beendet die Auswahl. Auch ein unverlegter Draht hat einen Ring und lässt sich auf einen Weg legen. Ein verlegter Draht bleibt auf dem Weg, den Sie ihm geben, gleich was die Verbindungsfilter sagen.
+* {cmd:view3d.entry_point} lässt die Drähte der ausgewählten Geräte an dem Kanal, Weg oder Ausschnitt ins Netz eintreten, den Sie anklicken.
+* {cmd:view3d.routing_connection} verbindet zwei Anschlüsse, die keine Seite verbindet. Klicken Sie einen Anschluss an, oder ein Gerät und dann einen seiner Anschlüsse in der Liste. **Verbindung frei verlegen** führt sie außerhalb der Kanäle. Zeichnen Sie sie später im Schaltplan: Bis dahin meldet sie die Projektprüfung.
+* {cmd:routing3d.filter} legt fest, welche Drähte die ausgewählten Kanäle und Wege nutzen dürfen. Die Werte kommen aus den Projekteinstellungen.
+* {cmd:view3d.track_network} färbt alles, was Drähte von einem Kanal oder Weg aus erreichen. Ein Klick auf einen anderen wechselt dorthin.
+* {cmd:view.routing_paths_3d} zeigt nur, wodurch Drähte laufen dürfen, und macht den Rest durchsichtig. **Verbindungsfilter** beschränkt sie auf einige Werte.
+* {cmd:routing3d.fill} zeigt, wie voll Kanäle und Wege sind: grün, gelb nahe der Grenze, rot darüber. Rufen Sie den Befehl nach einer Änderung erneut auf. {cmd:view.fill_3d} blendet es aus.
+
+Ein Klick auf einen Draht wählt seine Verbindung aus.
+
+Rohre haben gerade Abschnitte und Bögen. {cmd:view3d.move_bend} verschiebt einen Abschnitt, {cmd:view3d.new_bend} zieht einen neuen Bogen heraus, {cmd:view3d.delete_bend} nimmt einen Bogen weg, und {cmd:view3d.bend_radius} gibt einem Bogen einen eigenen Radius. Klicken Sie den Ring an, dann einen der Pfeile, dann die neue Stelle, oder tippen Sie den Abstand ein. Ein Bogen, der enger ist, als der Artikel erlaubt, ist hellblau.
+
+<a id="routing-aids"></a>
+### Drähte außerhalb von Kanälen führen
+
+Das Menü **Verlegehilfen** platziert, was Drähte führt, wo es keine Kanäle gibt. {cmd:routing3d.generate} nimmt es in das Netz auf.
+
+* {cmd:view3d.curve} zeichnet eine Kurve durch die Punkte, die Sie anklicken, die Leertaste beendet sie. O hält den nächsten Punkt auf einer Achse oder Ebene. G dreht die Richtung am letzten Punkt, B biegt die Kurve dort stärker, Umschalt+B schwächer.
+* {cmd:view3d.control_point} fügt einer Kurve einen Punkt hinzu, {cmd:view3d.curve_run} verschiebt einen, und {cmd:view3d.align_curve} lässt ein Ende parallel zu einer Kante austreten. Mit Umschalt tritt es in Gegenrichtung aus.
+* {cmd:view3d.routing_range} zeichnet einen Raum, in dem Drähte den direkten Weg nehmen, etwa hinter einer Montageplatte.
+* {cmd:view3d.wiring_cutout} zeichnet eine Öffnung durch eine Platte. Jeder Draht darin erhält die **Zusatzlänge**.
+* {cmd:view3d.aid_size} verschiebt eine Ecke eines Bereichs oder Ausschnitts entlang eines Pfeils.
+* {cmd:view3d.clamp}, {cmd:view3d.tie} und {cmd:view3d.protection} halten und schützen Drähte. **Artikelauswahl…** gibt ihnen einen Artikel, der dann in der Stückliste zählt. {cmd:routing3d.check_bundles} meldet Binder und Schutzhüllen, deren Drähte zu dünn oder zu dick für sie sind.
+
+Doppelklicken Sie auf eine Kurve, einen Bereich oder einen Ausschnitt, um Punkte oder Größe als Zahlen zu ändern. Der Layoutraum-Navigator listet alle Verlegehilfen auf.
+
 <a id="connection-points"></a>
 ### Festlegen, wo Drähte ein Gerät verlassen
 

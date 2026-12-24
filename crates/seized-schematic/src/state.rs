@@ -946,7 +946,8 @@ pub struct AppState {
     /// The matching results of Automatic interpretation (P3D-034).
     pub interpret_results: Vec<seized_core::interpret3d::Ranked>,
     /// The routing aids inputs of the layout space navigator (ADR-0133).
-    pub aids_ui: crate::routing_aids_ui::AidsUi,
+    /// The shape of the routing aid whose properties are open.
+    pub aid_properties: Option<crate::routing_aids_ui::AidProperties>,
     /// T8.19: phase busbars, net optimisation and bundling.
     pub wiring_tools: crate::wiring_tools3d_ui::WiringToolsUi,
     /// T8.23: the cut-out dialog's values (P3D-019).
@@ -1372,7 +1373,7 @@ impl AppState {
             layout_copy_ui: Default::default(),
             macro3d_ui: Default::default(),
             interpret_results: Vec::new(),
-            aids_ui: Default::default(),
+            aid_properties: None,
             wiring_tools: Default::default(),
             cutout_ui: Default::default(),
             machine_ui: Default::default(),
