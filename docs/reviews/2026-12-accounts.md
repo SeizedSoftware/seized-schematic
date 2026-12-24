@@ -60,7 +60,9 @@ Accepted:
 * A Designer who knows the production administration's code chooses its mail server, which may be any address the server
   reaches. Companies only.
 * The code of the production administration and the PINs of workplaces can be tried without limit by members. They keep
-  colleagues apart; they are no protection from an attacker, who needs to be a member first.
+  colleagues apart; they are no protection from an attacker, who needs to be a member first. Since the
+  [review of the routes](2026-12-server-routes.md) tries are counted.
 * Rows in the database (chats, orders, markups) do not count against a free organization's storage; bodies are limited.
+  Orders do since the review of the routes.
 * What a file or a comment says can mislead the assistant (ADR-0323). It reads what the member may read, and changes only
   the open project, in steps to undo.

@@ -7,12 +7,10 @@ use std::path::{Path, PathBuf};
 
 use crate::i18n::I18n;
 use eframe::egui;
-use seized_core::cloud::{
-    ExternalGrant, Folder, Grant, Item, ItemKind, NewFolder, Shares, Subject,
-};
+use seized_core::cloud::{ExternalGrant, Grant, InvitedMember, Item, ItemKind, Shares, Subject};
 use seized_core::cloud_access::{External, Op, Permission, permission_allows};
 use seized_store::backup::{self, BACKUP_EXT, BackupOptions};
-use seized_store::project_file::{PROJECT_EXT, data_dir_of};
+use seized_store::project_file::PROJECT_EXT;
 
 use crate::cloud_ui::{Connection, Overview};
 use crate::state::AppState;
@@ -43,58 +41,6 @@ pub enum Opened {
     Done(PathBuf),
     /// A project of that name exists here: asked `asked` times (of two) whether to replace it.
     Confirm { project: PathBuf, asked: u8 },
-}
-
-/// The id of folder `name` below `parent`, created when missing.
-fn ensure_folder(
-    client: &seized_cloud::Client,
-    folders: &mut Vec<Folder>,
-    parent: &str,
-    name: &str,
-) -> Result<String, String> {
-    if let Some(f) = folders
-        .iter()
-        .find(|f| f.parent.as_deref() == Some(parent) && f.name == name)
-    {
-        return Ok(f.id.clone());
-    }
-    let f = client.add_folder(&NewFolder {
-        parent: Some(parent.to_string()),
-        name: name.to_string(),
-    })?;
-    let id = f.id.clone();
-    folders.push(f);
-    Ok(id)
-}
-
-/// Uploads the files below `dir` into folder `folder`, sub-folders as folders.
-fn upload_tree(
-    client: &seized_cloud::Client,
-    folders: &mut Vec<Folder>,
-    folder: &str,
-    dir: &Path,
-) -> Result<usize, String> {
-    let mut n = 0;
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if path.is_dir() {
-            let sub = ensure_folder(client, folders, folder, &name)?;
-            n += upload_tree(client, folders, &sub, &path)?;
-        } else {
-            client.upload(folder, ItemKind::File, &name, &path)?;
-            n += 1;
-        }
-    }
-    Ok(n)
 }
 
 impl AppState {
@@ -131,27 +77,8 @@ impl AppState {
                 .map(drop)
                 .map_err(|e| e.to_string())
         })?;
-        let item = client.upload(
-            folder,
-            ItemKind::Project,
-            &format!("{name}.{BACKUP_EXT}"),
-            &scratch.0,
-        )?;
-        if unpack {
-            let data = data_dir_of(&path);
-            let mut folders = client.folders()?;
-            let project = ensure_folder(&client, &mut folders, folder, &name)?;
-            for (dir, label) in [
-                (seized_store::documents::DOCUMENTS_DIR, "Documents"),
-                (seized_store::images::IMAGES_DIR, "Images"),
-            ] {
-                let local = data.join(dir);
-                if local.is_dir() {
-                    let target = ensure_folder(&client, &mut folders, &project, label)?;
-                    upload_tree(&client, &mut folders, &target, &local)?;
-                }
-            }
-        }
+        let item =
+            client.upload_project(folder, &format!("{name}.{BACKUP_EXT}"), &scratch.0, unpack)?;
         self.status = format!("{} {}", item.name, self.i18n.tr("uploaded"));
         Ok(item)
     }
@@ -250,6 +177,8 @@ pub enum Request {
     Delete(Item),
     Share(Item),
     ApplyShares,
+    /// The person at the share dialog's e-mail address, into the organization.
+    Invite,
     RenameFolder(String),
     MoveFolder(Option<String>),
     DeleteFolder,
@@ -293,6 +222,8 @@ pub struct ShareDialog {
     pub until: Vec<String>,
     pub add_subject: Option<Subject>,
     pub add_email: String,
+    /// What somebody invited into the organization may do (CLD-029).
+    pub invite_as: Permission,
     /// Links of recipients added by the last Apply, shown this once.
     pub links: Vec<(String, String)>,
 }
@@ -315,8 +246,38 @@ impl ShareDialog {
             until,
             add_subject: None,
             add_email: String::new(),
+            invite_as: Permission::View,
             links: Vec::new(),
         }
+    }
+
+    /// Takes over the invitation of `email` from `after`, what the server answered: other
+    /// changes made here and not applied yet stay.
+    pub fn invited(&mut self, email: &str, after: &Shares) {
+        let Some(m) = after
+            .invited
+            .iter()
+            .find(|m| m.email.eq_ignore_ascii_case(email.trim()))
+        else {
+            return;
+        };
+        let subject = Subject::Account(m.account.clone());
+        if let Some(k) = self
+            .shares
+            .internal
+            .iter()
+            .position(|g| g.subject == subject)
+        {
+            self.shares.internal.remove(k);
+            self.until.remove(k);
+        }
+        let grant = after.internal.iter().find(|g| g.subject == subject);
+        if let Some(g) = grant {
+            self.until.insert(self.shares.internal.len(), String::new());
+            self.shares.internal.push(g.clone());
+        }
+        self.shares.invited.clone_from(&after.invited);
+        self.add_email.clear();
     }
 
     /// The shares with the typed end dates (the end of the day typed, UTC); an unreadable date
@@ -355,13 +316,17 @@ fn permission_label(p: Permission) -> &'static str {
     }
 }
 
-fn subject_name(o: &Overview, s: &Subject) -> String {
+fn subject_name(o: &Overview, invited: &[InvitedMember], s: &Subject) -> String {
     match s {
-        Subject::Account(a) => o
-            .members
-            .iter()
-            .find(|m| &m.id == a)
-            .map_or_else(|| a.clone(), |m| format!("{} <{}>", m.name, m.email)),
+        Subject::Account(a) => {
+            let member = o.members.iter().find(|m| &m.id == a);
+            let invited = invited.iter().find(|m| &m.account == a);
+            match (member, invited) {
+                (Some(m), _) => format!("{} <{}>", m.name, m.email),
+                (None, Some(m)) => m.email.clone(),
+                (None, None) => a.clone(),
+            }
+        }
         Subject::Team(t) => o
             .teams
             .iter()
@@ -450,15 +415,15 @@ pub fn items_ui(
     });
 }
 
-/// The share dialog's contents (CLD-037). Returns whether Apply was pressed.
-pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) -> bool {
+/// The share dialog's contents (CLD-037). Returns what it asks for: Apply or an invitation.
+pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) -> Option<Request> {
     ui.heading(&d.item.name);
-    let n = d.shares.internal.len();
+    let mut asked = None;
     let mut remove_internal = None;
     ui.label(i.tr("Internal users and teams"));
     egui::Grid::new("share_internal").show(ui, |ui| {
         for (k, g) in d.shares.internal.iter_mut().enumerate() {
-            ui.label(subject_name(o, &g.subject));
+            ui.label(subject_name(o, &d.shares.invited, &g.subject));
             egui::ComboBox::from_id_salt(("share_perm", k))
                 .selected_text(i.tr(permission_label(g.permission)))
                 .show_ui(ui, |ui| {
@@ -484,18 +449,26 @@ pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) 
     ui.horizontal(|ui| {
         let chosen = d.add_subject.as_ref().map_or_else(
             || i.tr("Add user or team").to_string(),
-            |s| subject_name(o, s),
+            |s| subject_name(o, &[], s),
         );
         egui::ComboBox::from_id_salt("share_add")
             .selected_text(chosen)
             .show_ui(ui, |ui| {
                 for m in &o.members {
                     let s = Subject::Account(m.id.clone());
-                    ui.selectable_value(&mut d.add_subject, Some(s.clone()), subject_name(o, &s));
+                    ui.selectable_value(
+                        &mut d.add_subject,
+                        Some(s.clone()),
+                        subject_name(o, &[], &s),
+                    );
                 }
                 for t in &o.teams {
                     let s = Subject::Team(t.id.clone());
-                    ui.selectable_value(&mut d.add_subject, Some(s.clone()), subject_name(o, &s));
+                    ui.selectable_value(
+                        &mut d.add_subject,
+                        Some(s.clone()),
+                        subject_name(o, &[], &s),
+                    );
                 }
             });
         if ui.button(i.tr("Add")).clicked()
@@ -512,6 +485,7 @@ pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) 
     });
     ui.separator();
     ui.label(i.tr("External users"));
+    let n = d.shares.internal.len();
     let mut remove_external = None;
     egui::Grid::new("share_external").show(ui, |ui| {
         for (k, e) in d.shares.external.iter_mut().enumerate() {
@@ -552,6 +526,24 @@ pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) 
             d.until.push(String::new());
             d.add_email.clear();
         }
+        if o.me.manages && d.add_email.contains('@') {
+            egui::ComboBox::from_id_salt("share_invite_as")
+                .selected_text(i.tr(permission_label(d.invite_as)))
+                .show_ui(ui, |ui| {
+                    for p in [Permission::View, Permission::Limited, Permission::Edit] {
+                        ui.selectable_value(&mut d.invite_as, p, i.tr(permission_label(p)));
+                    }
+                });
+            if ui
+                .button(i.tr("Invite into the organization"))
+                .on_hover_text(i.tr(
+                    "They get an invitation to the organization and a mail about what is shared",
+                ))
+                .clicked()
+            {
+                asked = Some(Request::Invite);
+            }
+        }
     });
     for (email, link) in &d.links {
         ui.horizontal(|ui| {
@@ -560,7 +552,10 @@ pub fn share_ui(ui: &mut egui::Ui, i: &I18n, o: &Overview, d: &mut ShareDialog) 
             ui.add(egui::TextEdit::singleline(&mut text).desired_width(320.0));
         });
     }
-    ui.button(i.tr("Apply")).clicked()
+    if ui.button(i.tr("Apply")).clicked() {
+        asked = Some(Request::ApplyShares);
+    }
+    asked
 }
 
 #[cfg(test)]
@@ -570,6 +565,7 @@ mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::cloud::Transport;
+    use seized_store::project_file::data_dir_of;
 
     /// A transport that refuses every request and counts them.
     #[derive(Default)]
@@ -666,6 +662,7 @@ mod tests {
             owner: "a".into(),
             modified: 0,
             published: false,
+            viewer: false,
             format: None,
             permission: Some(Permission::Edit),
         };
@@ -683,6 +680,7 @@ mod tests {
                     until: Some(86_400 * 2 + 86_399),
                     link: None,
                 }],
+                invited: Vec::new(),
             },
         );
         assert_eq!(d.until, vec!["".to_string(), "1970-01-03".to_string()]);

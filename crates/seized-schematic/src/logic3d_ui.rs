@@ -104,7 +104,7 @@ pub fn aid_meshes(doc: &seized_core::object::Document, space: ObjectId) -> Vec<M
 }
 
 impl AppState {
-    fn item_model(
+    pub(crate) fn item_model(
         &mut self,
         item: ObjectId,
     ) -> Result<std::sync::Arc<seized_geom::model3d::Model>, String> {
@@ -200,16 +200,22 @@ impl AppState {
         self.commit_3d("Turn placement area around", changes)
     }
 
-    /// Mounting surface (P3D-027) on face `face` of `item`'s model and the faces in one plane
-    /// with it.
-    pub fn mounting_surface_on(&mut self, item: ObjectId, face: usize) -> Result<ObjectId, String> {
+    /// Mounting surface (P3D-027) on `faces` of `item`'s model, which lie in one plane; its
+    /// properties open unless something is being placed meanwhile.
+    pub(crate) fn define_surface_3d(
+        &mut self,
+        item: ObjectId,
+        faces: &[usize],
+    ) -> Result<(), String> {
         let model = self.item_model(item)?;
-        let faces = seized_geom::pick3d::coplanar(&model, face);
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let o = lg::surface_on_faces(doc, item, &model, &faces)?;
+        let o = lg::surface_on_faces(doc, item, &model, faces)?;
         let id = o.id;
         self.commit_3d("Mounting surface", vec![Change::Insert(o)])?;
-        Ok(id)
+        if !self.placing_waits_3d() {
+            self.layout_space_properties(id);
+        }
+        Ok(())
     }
 
     /// Define placement area (P3D-031) on face `face` of `item`'s model, replacing the one it
@@ -368,6 +374,7 @@ impl AppState {
                     || o.class == seized_core::collision3d::LOCKED_CLASS
                     || o.class == seized_core::drilling::CUTOUT_CLASS
                     || o.class == seized_core::routing_aids3d::CUTOUT_CLASS
+                    || seized_core::placeholder::is(o)
             })
             .ok_or("Select a mounting aid")?;
         let changes = seized_core::command::remove_subtree(doc, id);

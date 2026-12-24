@@ -1498,6 +1498,16 @@ impl AppState {
         if unplaced.is_empty() {
             return Err("Select unplaced functions".into());
         }
+        // FUN-015: a mechanical device goes into the open layout space, all of it together.
+        let mechanical = |id: &&ObjectId| {
+            let o = doc.get(**id);
+            o.is_some_and(seized_core::devices3d::is_mechanical)
+        };
+        if self.view3d.layout_space.is_some() && unplaced.iter().any(|id| mechanical(&id)) {
+            let ids: Vec<ObjectId> = unplaced.iter().filter(mechanical).copied().collect();
+            self.mounting_nav.selected = self.devices_of(&ids);
+            return self.start_tool3d(crate::tools3d_ui::Command::Devices);
+        }
         if self.open_pages().is_empty() {
             return Err("Open a page to place functions on".into());
         }

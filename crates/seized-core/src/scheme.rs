@@ -257,6 +257,11 @@ impl SchemeSet {
         }
     }
 
+    /// Forgets every scheme of `origin`, whose store is gone.
+    pub fn remove_origin(&mut self, origin: SchemeOrigin) {
+        self.schemes.retain(|_, s| s.origin != origin);
+    }
+
     /// Suggested export file name: `<group>.<scheme>.toml`.
     pub fn export_file_name(&self, name: &str) -> String {
         format!("{}.{}.toml", self.group, name)

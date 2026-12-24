@@ -262,10 +262,20 @@ struct StoredNames {
 /// The macro names box `o` is stored under (MAC-007): its own name and description first,
 /// then the further rows; rows without a name are left out.
 pub fn macro_names(o: &Object) -> Vec<MacroName> {
-    let more: StoredNames = toml::from_str(o.text(DEFINITION_KEY)).unwrap_or_default();
+    names_from(
+        o.text(NAME_KEY),
+        o.text(DESCRIPTION_KEY),
+        o.text(DEFINITION_KEY),
+    )
+}
+
+/// Name and description `name` and `description` and the rows of Macro definition `stored`;
+/// rows without a name are left out.
+pub(crate) fn names_from(name: &str, description: &str, stored: &str) -> Vec<MacroName> {
+    let more: StoredNames = toml::from_str(stored).unwrap_or_default();
     std::iter::once(MacroName {
-        name: o.text(NAME_KEY).to_string(),
-        description: o.text(DESCRIPTION_KEY).to_string(),
+        name: name.to_string(),
+        description: description.to_string(),
     })
     .chain(more.rows)
     .filter(|r| !r.name.trim().is_empty())
@@ -275,6 +285,16 @@ pub fn macro_names(o: &Object) -> Vec<MacroName> {
 /// The changes storing `rows` as box `id`'s Macro definition tab (MAC-007): the first row
 /// is the box's name and description.
 pub fn set_macro_names(id: ObjectId, rows: &[MacroName]) -> Vec<Change> {
+    names_to(id, [NAME_KEY, DESCRIPTION_KEY, DEFINITION_KEY], rows)
+}
+
+/// The changes storing `rows` on object `id` under the keys of the name, of the description
+/// and of the further rows.
+pub(crate) fn names_to(
+    id: ObjectId,
+    [name, description, definition]: [&str; 3],
+    rows: &[MacroName],
+) -> Vec<Change> {
     let text = |key: &str, v: &str| Change::SetProp {
         id,
         key: key.into(),
@@ -286,11 +306,11 @@ pub fn set_macro_names(id: ObjectId, rows: &[MacroName]) -> Vec<Change> {
         rows: rows.iter().skip(1).cloned().collect(),
     };
     vec![
-        text(NAME_KEY, &first.name),
-        text(DESCRIPTION_KEY, &first.description),
+        text(name, &first.name),
+        text(description, &first.description),
         Change::SetProp {
             id,
-            key: DEFINITION_KEY.into(),
+            key: definition.into(),
             slot: 0,
             value: (!more.rows.is_empty())
                 .then(|| Value::Text(toml::to_string(&more).unwrap_or_default())),
@@ -584,7 +604,7 @@ pub struct Job {
 /// one window or symbol macro per name of its Macro definition tab, the name's extension
 /// choosing a symbol macro; for every page macro name, the pages carrying it in `pages`'
 /// order. With `only`, the boxes and pages among it. Boxes without a name are listed as
-/// problems.
+/// problems. Each layout space with items in it is a 3D macro (P3D-044), its only object.
 pub fn jobs(
     doc: &Document,
     pages: &[ObjectId],
@@ -650,7 +670,27 @@ pub fn jobs(
             objects: ids,
         });
     }
+    for o in spaces(doc).filter(|o| wanted(o.id)) {
+        use crate::macro3d::{representation, space};
+        // P3D-002: one prepared layout gives a macro for each of its names.
+        out.extend(space::names(o).into_iter().map(|n| Job {
+            name: n.name,
+            description: n.description,
+            kind: Kind::Layout3d,
+            letter: space::letter(o),
+            representation: Some(representation()),
+            handle: None,
+            page: None,
+            objects: vec![o.id],
+        }));
+    }
     (out, problems)
+}
+
+/// The layout spaces that are 3D macros (P3D-044): those with something in them.
+fn spaces(doc: &Document) -> impl Iterator<Item = &Object> {
+    let spaces = crate::layout_space::layout_spaces(doc).into_iter();
+    spaces.filter(|o| doc.children(o.id).any(crate::placement3d::is_item))
 }
 
 /// Prepare for automatic generation (MAC-008): the changes activating the default handle
@@ -688,7 +728,7 @@ pub struct Entry {
     pub description: String,
     /// The file name it is written to, with its extension.
     pub file: String,
-    /// The box, or the pages.
+    /// The box, the pages, or the layout space.
     pub source: Vec<ObjectId>,
     /// Its placeholder objects (MAC-011), in graphical order.
     pub placeholders: Vec<ObjectId>,
@@ -732,6 +772,13 @@ pub fn move_to_directory(doc: &Document, e: &Entry, dir: &str) -> Vec<Change> {
                 n.name = in_directory(&n.name, dir);
             }
             out.extend(set_macro_names(o.id, &names));
+        } else if o.class == crate::layout_space::CLASS {
+            use crate::macro3d::space;
+            let mut names = space::names(o);
+            for n in names.iter_mut().filter(|n| matches(&n.name)) {
+                n.name = in_directory(&n.name, dir);
+            }
+            out.extend(space::set_names(o.id, &names));
         } else {
             let full = o.text(crate::macros::PAGE_MACRO_NAME_KEY);
             if matches(full) {
@@ -747,7 +794,8 @@ pub fn move_to_directory(doc: &Document, e: &Entry, dir: &str) -> Vec<Change> {
 }
 
 /// The macros of `pages` (in page order) for the macro navigator (MAC-011): in a macro
-/// project every name of every box and every page macro name; in a schematic project only
+/// project every name of every box, every page macro name and every layout space with items
+/// (P3D-044); in a schematic project only
 /// the inserted macros' boxes (the boxes are what makes them visible).
 pub fn entries(doc: &Document, pages: &[ObjectId], macro_project: bool) -> Vec<Entry> {
     use crate::macros::Kind;
@@ -848,6 +896,30 @@ pub fn entries(doc: &Document, pages: &[ObjectId], macro_project: bool) -> Vec<E
             }
         }
         out.extend(by_name);
+        for o in spaces(doc) {
+            use crate::macro3d::{representation, space};
+            let mut placeholders: Vec<&Object> = doc
+                .children(o.id)
+                .filter(|o| crate::placeholder::is(o))
+                .collect();
+            placeholders.sort_by_key(|o| o.text(crate::placeholder::NAME_KEY));
+            let placeholders: Vec<ObjectId> = placeholders.into_iter().map(|o| o.id).collect();
+            for n in space::names(o) {
+                let (dir, name, file) = split(&n.name, Kind::Layout3d);
+                out.push(Entry {
+                    usage: Usage::Defining,
+                    dir,
+                    name,
+                    kind: Kind::Layout3d,
+                    representation: Some(representation()),
+                    variant: space::letter(o),
+                    description: n.description,
+                    file,
+                    source: vec![o.id],
+                    placeholders: placeholders.clone(),
+                });
+            }
+        }
     }
     out
 }

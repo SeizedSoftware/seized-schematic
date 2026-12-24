@@ -471,6 +471,18 @@ impl ProjectDb {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The paths of [`ProjectDb::basic_files`], for files too large to read together.
+    pub fn basic_paths(&self) -> Result<Vec<String>> {
+        if !self.has_basic_files()? {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT path FROM basic_files ORDER BY path")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// One file carried inside a basic project, if present.
     pub fn basic_file(&self, path: &str) -> Result<Option<Vec<u8>>> {
         if !self.has_basic_files()? {

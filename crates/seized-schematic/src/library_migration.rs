@@ -6,21 +6,12 @@
 //! was edited from (CLD-067), so only Designers, who see drafts, migrate.
 
 use eframe::egui;
-use seized_core::cloud::{
-    CloudScheme, Collection, ElementKind, LibrarySearch, NewRevisionedFile, RevisionedFile,
-};
+use seized_core::cloud::{CloudScheme, Collection, ElementKind, LibrarySearch, RevisionedFile};
 use seized_core::cloud_access::Role;
-use seized_store::parts_store::PartsDb;
 
+use crate::cloud_parts::{Target, change_cloud_database};
 use crate::cloud_ui::{Connection, load_connection};
 use crate::state::AppState;
-
-/// Where the parts go (step 2).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    Existing(String),
-    New(String),
-}
 
 /// What a migration did (step 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,28 +56,10 @@ impl AppState {
             collection: Some(collection.to_string()),
             ..Default::default()
         })?;
-        let db = match target {
-            Target::Existing(id) => client
-                .parts_databases()?
-                .into_iter()
-                .find(|d| &d.id == id)
-                .ok_or("The parts database is gone")?,
-            Target::New(name) => client.create_parts_database(&NewRevisionedFile {
-                name: name.trim().to_string(),
-                description: String::new(),
-            })?,
-        };
-        // The database is changed in a copy of its current revision and uploaded against it,
-        // so a change made meanwhile is never overwritten unseen (ADR-0149).
+        let (database, written) = change_cloud_database(&client, target, |db| {
+            crate::cloud_library::write_parts(db, &parts)
+        })?;
         let work = crate::cloud_ui::WorkDir::new()?;
-        let file = work.path().join("target.spdb");
-        client.download_parts_database(&db.id, db.revision, &file)?;
-        let written = {
-            let mut p = PartsDb::open(&file, false).map_err(|e| e.to_string())?;
-            crate::cloud_library::write_parts(&mut p, &parts)?
-        };
-        PartsDb::checkpoint(&file).map_err(|e| e.to_string())?;
-        let database = client.upload_parts_database(&db.id, db.revision, &file)?;
         let mut documents = 0;
         if let Some(scheme) = scheme {
             let docs = client.search_library(&LibrarySearch {
@@ -239,6 +212,7 @@ mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::cloud::{CollectionEdit, ElementContent, NewElement, Transport};
+    use seized_store::parts_store::PartsDb;
 
     #[test]
     fn the_newest_content_migrates_also_from_a_draft() {

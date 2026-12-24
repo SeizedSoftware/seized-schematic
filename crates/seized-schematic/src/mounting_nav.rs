@@ -4,7 +4,7 @@
 //! dragging them there.
 
 use eframe::egui;
-use seized_core::devices3d::{self as d3, Mounted, MountedGroup};
+use seized_core::devices3d::{self as d3, Mounted, MountedGroup, Unit};
 use seized_core::object::ObjectId;
 use seized_core::part_reference as pr;
 use seized_core::placement3d as p3;
@@ -57,16 +57,18 @@ impl AppState {
             .collect()
     }
 
-    /// Those of the devices `ids` that are in no layout space yet, in their order.
-    pub(crate) fn devices_to_place(&self, ids: &[ObjectId]) -> Vec<ObjectId> {
+    /// What of the devices `ids` is in no layout space yet, in their order.
+    pub(crate) fn devices_to_place(&self, ids: &[ObjectId]) -> Vec<Unit> {
         let groups = self.mounting_devices();
-        let free: std::collections::HashSet<ObjectId> = groups
+        let devices: std::collections::HashMap<ObjectId, &Mounted> = groups
             .iter()
             .flat_map(|g| &g.devices)
-            .filter(|d| d.to_place())
-            .map(|d| d.id)
+            .map(|d| (d.id, d))
             .collect();
-        ids.iter().filter(|id| free.contains(id)).copied().collect()
+        ids.iter()
+            .filter_map(|id| devices.get(id))
+            .flat_map(|d| d.units.iter().filter(|u| !u.1).map(|u| u.0))
+            .collect()
     }
 
     /// The navigator's devices past its Find and its filter: a device shows when one of its
@@ -126,6 +128,8 @@ impl AppState {
 /// What the navigator asks for once drawn; `Vec<ObjectId>` are devices of it.
 enum Do {
     Place(Vec<ObjectId>),
+    /// One of the parts of a device placed separately.
+    PlacePart(Unit),
     NewDevice,
     Import(seized_core::list_import::Kind),
     GoTo(Vec<ObjectId>),
@@ -149,12 +153,12 @@ fn menu(ui: &mut egui::Ui, i: &I18n, state: &AppState, these: &[&Mounted], ask: 
         ),
         (edit && open, "New device…", Do::NewDevice),
         (
-            any(|d| d.in_schematic || !d.to_place()),
+            any(|d| d.in_schematic || d.is_placed()),
             "Go to (graphic)",
             Do::GoTo(ids.clone()),
         ),
         (
-            edit && any(|d| !d.to_place()),
+            edit && any(Mounted::is_placed),
             "Delete placement",
             Do::Delete(ids.clone()),
         ),
@@ -196,7 +200,7 @@ fn row(
     let r = ui
         .horizontal(|ui| {
             badge(ui, icon::DEVICE, i.tr("Device"));
-            if !d.to_place() {
+            if d.is_placed() {
                 let (key, tip) = if d.in_schematic {
                     (icon::IN_LAYOUT_SPACE, "Placed in a layout space")
                 } else {
@@ -233,6 +237,38 @@ fn row(
         out.1 = Some(Do::GoTo(vec![d.id]));
     }
     r.context_menu(|ui| menu(ui, i, state, &these, &mut out.1));
+}
+
+/// The parts of device `d` that are placed separately (PART-023), below it.
+fn parts(ui: &mut egui::Ui, i: &I18n, state: &AppState, d: &Mounted, ask: &mut Option<Do>) {
+    use crate::icons::{badge, ui as icon};
+    let Some(doc) = state.session().map(|s| &s.doc) else {
+        return;
+    };
+    if d.units.len() < 2 {
+        return;
+    }
+    let edit = state.can_edit() && state.view3d.layout_space.is_some();
+    ui.indent(("parts3d", d.id), |ui| {
+        for (unit, placed) in &d.units {
+            let number = unit
+                .part(doc)
+                .map_or("", |p| p.text(seized_core::parts::NUMBER_KEY));
+            ui.horizontal(|ui| {
+                if *placed {
+                    let tip = i.tr("Placed in a layout space");
+                    badge(ui, icon::IN_LAYOUT_SPACE, tip);
+                    ui.label(number);
+                } else {
+                    ui.label(number);
+                    let place = egui::Button::new(i.tr("Place")).small();
+                    if ui.add_enabled(edit, place).clicked() {
+                        *ask = Some(Do::PlacePart(*unit));
+                    }
+                }
+            });
+        }
+    });
 }
 
 /// The commands above the devices.
@@ -290,7 +326,7 @@ fn question(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, all: &[&Mounted])
     };
     let placed: Vec<&&Mounted> = all
         .iter()
-        .filter(|d| ids.contains(&d.id) && !d.to_place())
+        .filter(|d| ids.contains(&d.id) && d.is_placed())
         .collect();
     let count: usize = placed.iter().map(|d| d.items.len()).sum();
     ui.label(
@@ -323,6 +359,7 @@ fn run(state: &mut AppState, a: Do, order: &[ObjectId]) {
             state.mounting_nav.selected = ids;
             state.start_tool3d(crate::tools3d_ui::Command::Devices)
         }
+        Do::PlacePart(unit) => state.place_unit_3d(unit),
         Do::NewDevice => state.new_device_dialog(Vec::new()).map(|d| {
             state.dialog = Some(crate::state::Dialog::NewDevice(Box::new(
                 crate::device_insert_ui::NewDevice {
@@ -398,6 +435,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
                 let rows = |ui: &mut egui::Ui, out: &mut _| {
                     for d in &g.devices {
                         row(ui, &i, state, &all, d, &d.name, out);
+                        parts(ui, &i, state, d, &mut out.1);
                     }
                 };
                 let title = match g.name.as_deref() {

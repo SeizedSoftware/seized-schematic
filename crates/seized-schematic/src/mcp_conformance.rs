@@ -711,6 +711,45 @@ fn reproduces(
     assert_eq!(got, want, "the replay differs from {golden}");
 }
 
+/// Knowing another client's session id opens nothing: its notifications, its rights and its
+/// session stay its own.
+#[test]
+fn a_client_uses_no_session_of_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut s = test_state(tmp.path());
+    let own = s.new_mcp_token("own").unwrap();
+    let other = s.new_mcp_token("other").unwrap();
+    s.settings
+        .set(ENABLED_SETTING, seized_core::value::Value::Bool(true))
+        .unwrap();
+    s.poll_mcp();
+    let ask = |s: &mut AppState, token: &str, method: &str, session: Option<&str>, body: J| {
+        let mut headers = vec![("authorization".to_string(), format!("Bearer {token}"))];
+        headers.extend(session.map(|id| ("mcp-session-id".to_string(), id.to_string())));
+        s.handle_mcp_http(&Request {
+            method: method.into(),
+            path: "/mcp".into(),
+            headers,
+            body: body.to_string().into_bytes(),
+            ..Request::default()
+        })
+    };
+    let begin = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}});
+    let r = ask(&mut s, &own, "POST", None, begin);
+    let (_, session) = r
+        .headers
+        .iter()
+        .find(|(k, _)| k == "Mcp-Session-Id")
+        .unwrap();
+    let ping = json!({"jsonrpc": "2.0", "id": 2, "method": "ping"});
+    for method in ["POST", "GET"] {
+        let r = ask(&mut s, &other, method, Some(session), ping.clone());
+        assert_eq!(r.status, 400, "{method}");
+    }
+    ask(&mut s, &other, "DELETE", Some(session), J::Null);
+    assert_eq!(ask(&mut s, &own, "POST", Some(session), ping).status, 200);
+}
+
 #[test]
 fn the_recorded_motor_starter_session_reproduces_its_golden_project() {
     // MCP-014 AC, part two: a recorded agent session replayed headless reproduces its golden

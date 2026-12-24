@@ -13,7 +13,7 @@ named here (`T14.n`) are those of [`../plan/phase-14.md`](../plan/phase-14.md); 
 
 ## 2. Stubs (thin detail or placeholder)
 
-P3D-059 (viewer mode, little detail), T14.8.
+None left. P3D-059 (viewer mode) is built as a read-only session; see its row in section 8.
 
 ## 3. Interpretations to confirm
 

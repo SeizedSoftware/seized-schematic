@@ -8,13 +8,14 @@
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use http_body_util::BodyExt;
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::{
-    ExternalGrant, Grant, Item, ItemKind, Move, Older, Removed, Rename, Shares, Subject,
+    ExternalGrant, Grant, InvitedMember, Item, ItemKind, Move, MoveItem, Older, Progress, Removed,
+    Rename, Shares, Subject, link_page,
 };
 use seized_core::cloud_access::{
     External, Op, Permission, Reach, Reaching, allowed, effective, may_reshare, role_allows,
@@ -24,6 +25,9 @@ use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use crate::{ApiError, AppState, Caller, forbidden, hash, internal, now, secret, with};
+
+pub(crate) mod sharing;
+mod unpack;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS items (
@@ -135,7 +139,8 @@ struct Row {
     organization: String,
 }
 
-const ITEM_COLUMNS: &str = "id, folder, name, kind, size, sha256, author, owner, modified, published, format, organization";
+const ITEM_COLUMNS: &str = "id, folder, name, kind, size, sha256, author, owner, modified, published, format, organization,
+    EXISTS (SELECT 1 FROM viewer_projects v WHERE v.item = items.id)";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     Ok(Row {
@@ -150,6 +155,7 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
             owner: r.get(7)?,
             modified: r.get(8)?,
             published: r.get::<_, i64>(9)? != 0,
+            viewer: r.get(12)?,
             format: r.get(10)?,
             permission: None,
         },
@@ -369,26 +375,29 @@ fn hex(bytes: &[u8]) -> String {
 /// The largest upload the caller may make now: a free organization has what is left of its
 /// storage, since anybody can make one on an open server.
 async fn allowance(s: &AppState, headers: &HeaderMap) -> Result<u64, ApiError> {
-    let (most, whole, dir) = (s.max_upload, s.free_storage, s.dir.clone());
+    let state = s.clone();
     with(s.clone(), headers.clone(), move |c, who| {
-        if crate::accounts::organizations::kind(c, &who.organization)? == OrganizationKind::Company
-        {
-            return Ok(most);
-        }
-        let used = stored_bytes(c, &dir, &who.organization)?;
-        let left = whole.saturating_sub(used);
-        if left == 0 {
-            return Err(ApiError(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "The organization's storage is full".into(),
-            ));
-        }
-        Ok(most.min(left))
+        Ok(state.max_upload.min(room(c, &state, &who.organization, 1)?))
     })
     .await
 }
 
-/// The bytes of all files organization `org` keeps here.
+/// What organization `org` may still store, at least `needed` bytes; without end for a company.
+pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Result<u64, ApiError> {
+    if crate::accounts::organizations::kind(c, org)? == OrganizationKind::Company {
+        return Ok(u64::MAX);
+    }
+    let left = s.free_storage.saturating_sub(stored_bytes(c, &s.dir, org)?);
+    if left < needed {
+        return Err(ApiError(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The organization's storage is full".into(),
+        ));
+    }
+    Ok(left)
+}
+
+/// The bytes of all files and orders organization `org` keeps here.
 fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
     let files: Vec<Option<String>> = c
         .prepare(
@@ -410,21 +419,40 @@ fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> 
                 .collect::<Result<_, _>>()
         })
         .map_err(internal)?;
-    Ok(files
+    let orders: i64 = c
+        .query_row(
+            "SELECT coalesce(SUM(length(CAST(body AS BLOB))), 0) FROM orders WHERE organization = ?1",
+            params![org],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let files: u64 = files
         .iter()
         .flatten()
         .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
         .map(|m| m.len())
-        .sum())
+        .sum();
+    Ok(files + orders.unsigned_abs())
 }
 
-/// Streams `body` into a new temporary file, hashing it; refused with 413 past `limit`.
+/// Streams `body` into a new temporary file, hashing it; refused with 413 past what the caller
+/// may upload.
 pub(crate) async fn receive(
     s: &AppState,
     headers: &HeaderMap,
-    mut body: Body,
+    body: Body,
 ) -> Result<(Incoming, String, u64), ApiError> {
-    let limit = allowance(s, headers).await?;
+    receive_up_to(s, headers, body, u64::MAX).await
+}
+
+/// [`receive`] for a file of at most `most` bytes.
+pub(crate) async fn receive_up_to(
+    s: &AppState,
+    headers: &HeaderMap,
+    mut body: Body,
+    most: u64,
+) -> Result<(Incoming, String, u64), ApiError> {
+    let limit = allowance(s, headers).await?.min(most);
     let too_large = || {
         ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -539,12 +567,21 @@ pub(crate) async fn list_items(
     .await
 }
 
-/// `PUT /folders/{folder}/{projects|files}/{name}`: uploads into a folder; the same name and
-/// kind there is replaced whole (CLD-030).
+/// What an upload asks for beside being stored.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct UploadQuery {
+    /// The project's documents and images go into folders beside it, too (CLD-030).
+    #[serde(default)]
+    unpack: bool,
+}
+
+/// `PUT /folders/{folder}/{projects|files}/{name}[?unpack=true]`: uploads into a folder; the
+/// same name and kind there is replaced whole (CLD-030).
 pub(crate) async fn upload(
     State(s): State<AppState>,
     h: HeaderMap,
     UrlPath((folder, segment, name)): UrlPath<(String, String, String)>,
+    Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Result<(StatusCode, axum::Json<Item>), ApiError> {
     let kind = kind_of_segment(&segment)?;
@@ -571,48 +608,98 @@ pub(crate) async fn upload(
             )
         })?;
     }
+    let unpacked = if q.unpack && kind == ItemKind::Project {
+        let (dir, archive) = (s.dir.clone(), incoming.path.clone());
+        let files = tokio::task::spawn_blocking(move || unpack::read(&dir, &archive))
+            .await
+            .map_err(internal)??;
+        let more = files.iter().map(unpack::Unpacked::size).sum::<u64>();
+        if size.saturating_add(more) > allowance(&s, &h).await? {
+            return Err(ApiError(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "The organization's storage is full".into(),
+            ));
+        }
+        files
+    } else {
+        Vec::new()
+    };
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
-        // Checked again: a concurrent upload may have created the item meanwhile.
-        let existing = may_upload(c, &who, &folder, kind, &name)?;
-        incoming.store(&dir, &sha)?;
-        let t = now();
-        let (status, id) = match existing {
-            Some(old) => {
-                c.execute(
-                    "UPDATE items SET size = ?2, sha256 = ?3, author = ?4, modified = ?5,
-                     published = 0 WHERE id = ?1",
-                    params![old.id, size as i64, sha, who.account.id, t],
-                )
-                .map_err(internal)?;
-                collect(c, &dir, &old.sha256)?;
-                (StatusCode::OK, old.id)
-            }
-            None => {
-                let id = uuid::Uuid::new_v4().to_string();
-                c.execute(
-                    "INSERT INTO items (id, organization, folder, name, kind, size, sha256, author,
-                     owner, modified) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)",
-                    params![
-                        id,
-                        who.organization,
-                        folder,
-                        name,
-                        kind_text(kind),
-                        size as i64,
-                        sha,
-                        who.account.id,
-                        t
-                    ],
-                )
-                .map_err(internal)?;
-                (StatusCode::CREATED, id)
-            }
+        let tx = c.unchecked_transaction().map_err(internal)?;
+        let mut replaced = Vec::new();
+        let received = Received {
+            incoming,
+            sha,
+            size,
         };
+        let (status, id) = put_item(
+            &tx,
+            &dir,
+            &who,
+            (&folder, kind, &name),
+            received,
+            &mut replaced,
+        )?;
+        unpack::store(&tx, &dir, &who, &folder, &name, unpacked, &mut replaced)?;
+        tx.commit().map_err(internal)?;
+        for sha in &replaced {
+            collect(c, &dir, sha)?;
+        }
         let (item, _) = checked(c, &who, &id, Op::ViewDetails)?;
         Ok((status, axum::Json(item)))
     })
     .await
+}
+
+/// A file received or made, hashed and waiting for its place.
+pub(crate) struct Received {
+    pub(crate) incoming: Incoming,
+    pub(crate) sha: String,
+    pub(crate) size: u64,
+}
+
+/// Puts `file` into a folder under a kind and a name, replacing what is there; the item's id.
+/// The content it replaced goes to `replaced`, to be collected after the transaction.
+pub(crate) fn put_item(
+    c: &Connection,
+    dir: &Path,
+    who: &Caller,
+    (folder, kind, name): (&str, ItemKind, &str),
+    file: Received,
+    replaced: &mut Vec<String>,
+) -> Result<(StatusCode, String), ApiError> {
+    // Checked again: a concurrent upload may have created the item meanwhile.
+    let existing = may_upload(c, who, folder, kind, name)?;
+    file.incoming.store(dir, &file.sha)?;
+    if let Some(old) = existing {
+        c.execute(
+            "UPDATE items SET size = ?2, sha256 = ?3, author = ?4, modified = ?5,
+             published = 0 WHERE id = ?1",
+            params![old.id, file.size as i64, file.sha, who.account.id, now()],
+        )
+        .map_err(internal)?;
+        replaced.push(old.sha256);
+        return Ok((StatusCode::OK, old.id));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    c.execute(
+        "INSERT INTO items (id, organization, folder, name, kind, size, sha256, author,
+         owner, modified) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)",
+        params![
+            id,
+            who.organization,
+            folder,
+            name,
+            kind_text(kind),
+            file.size as i64,
+            file.sha,
+            who.account.id,
+            now()
+        ],
+    )
+    .map_err(internal)?;
+    Ok((StatusCode::CREATED, id))
 }
 
 /// Whether the caller may upload `name` of `kind` into `folder`: the existing item to replace,
@@ -661,6 +748,84 @@ pub(crate) async fn download(
     Ok(send_blob(file, item.size, &item.name, false))
 }
 
+/// `GET /items/{id}/view`: a file to look at (CLD-028: whoever may view it, download it or
+/// not), where a browser can show its kind.
+pub(crate) async fn view(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Response, ApiError> {
+    let dir = s.dir.clone();
+    let (file, item, kind) = with(s, h, move |c, who| {
+        let (item, _) = checked(c, &who, &id, Op::ViewContent)?;
+        let kind = shown_as(&item)?;
+        let f = std::fs::File::open(blob(&dir, &item.sha256)).map_err(internal)?;
+        Ok((f, item, kind))
+    })
+    .await?;
+    Ok(send_shown(file, &item, kind))
+}
+
+/// The type a browser shows `item` as, refused for what it cannot show.
+fn shown_as(item: &Item) -> Result<&'static str, ApiError> {
+    if item.kind == ItemKind::Project {
+        return Err(bad("A project is viewed in the web viewer"));
+    }
+    crate::shown::kind_of(&item.name).ok_or_else(|| {
+        ApiError(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "The browser cannot show this kind of file: download it".into(),
+        )
+    })
+}
+
+fn send_shown(file: std::fs::File, item: &Item, kind: &'static str) -> Response {
+    let mut r = send_blob(file, item.size, &item.name, true);
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    // What somebody uploaded runs nothing, opened by itself as well.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'; style-src 'unsafe-inline'"),
+    );
+    r
+}
+
+/// `POST /items/{id}/move`: into another folder, refused where its name is taken (CLD-028).
+pub(crate) async fn move_item(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+    axum::Json(m): axum::Json<MoveItem>,
+) -> Result<axum::Json<Item>, ApiError> {
+    with(s, h, move |c, who| {
+        let (item, _) = checked(c, &who, &id, Op::Move)?;
+        if !folder_exists(c, &who.organization, &m.folder)? {
+            return Err(not_found("No such folder"));
+        }
+        let taken: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM items WHERE folder = ?1 AND kind = ?2 AND name = ?3 AND id != ?4",
+                params![m.folder, kind_text(item.kind), item.name, id],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if taken > 0 {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!("The folder already holds {}", item.name),
+            ));
+        }
+        c.execute(
+            "UPDATE items SET folder = ?2 WHERE id = ?1",
+            params![id, m.folder],
+        )
+        .map_err(internal)?;
+        checked(c, &who, &id, Op::ViewDetails).map(|(i, _)| axum::Json(i))
+    })
+    .await
+}
+
 /// `DELETE /items/{id}`: gone for every grantee (CLD-034).
 pub(crate) async fn delete_item(
     State(s): State<AppState>,
@@ -676,31 +841,103 @@ pub(crate) async fn delete_item(
     .await
 }
 
-/// Removes `item`; its grants and links go with it.
+/// Removes `item`; its grants, its links and what the web viewer shows of it go with it.
 fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> {
+    let files = files_of(c, item)?;
     c.execute("DELETE FROM items WHERE id = ?1", params![item.id])
         .map_err(internal)?;
-    collect(c, dir, &item.sha256)
+    files.iter().try_for_each(|sha| collect(c, dir, sha))
 }
 
-/// `POST /items/{id}/publish` (CLD-033): records the published state; the viewer form is
-/// ADR-0147's.
+/// The hashes of the files that belong to `item`: its content and its published versions.
+fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
+    c.prepare(
+        "SELECT sha256 FROM items WHERE id = ?1
+         UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.item = ?1",
+    )
+    .and_then(|mut q| q.query_map(params![item.id], |r| r.get(0))?.collect())
+    .map_err(internal)
+}
+
+/// The work of publishing item `id`, among what the program does.
+fn publishing(id: &str) -> String {
+    format!("publish:{id}")
+}
+
+/// `GET /items/{id}/publish`: how far publishing it is, for whoever may publish it.
+pub(crate) async fn publish_progress(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<axum::Json<Progress>, ApiError> {
+    let state = s.clone();
+    with(s, h, move |c, who| {
+        checked(c, &who, &id, Op::Publish)?;
+        Ok(axum::Json(state.program.progress(&publishing(&id))))
+    })
+    .await
+}
+
+/// `POST /items/{id}/publish` (CLD-033): the program draws the stored project, which becomes
+/// the next version in the web viewer (ADR-0304). That takes a while, so the answer comes
+/// before.
 pub(crate) async fn publish(
     State(s): State<AppState>,
     h: HeaderMap,
     UrlPath(id): UrlPath<String>,
-) -> Result<axum::Json<Item>, ApiError> {
-    with(s, h, move |c, who| {
-        let (mut item, _) = checked(c, &who, &id, Op::Publish)?;
-        if item.kind != ItemKind::Project {
-            return Err(bad("Only projects are published"));
+) -> Result<(StatusCode, axum::Json<Progress>), ApiError> {
+    let (dir, i) = (s.dir.clone(), id.clone());
+    let archive = with(s.clone(), h.clone(), move |c, who| {
+        let item = crate::viewer::may_publish(c, &who, &i)?;
+        if item.format.is_some() {
+            return Err(bad("A copy for an older version is not published"));
         }
-        c.execute("UPDATE items SET published = 1 WHERE id = ?1", params![id])
-            .map_err(internal)?;
-        item.published = true;
-        Ok(axum::Json(item))
+        // Opened under the lock, so a concurrent replacement cannot remove it first.
+        std::fs::File::open(blob(&dir, &item.sha256)).map_err(internal)
+    })
+    .await?;
+    let begun = crate::program::begin(&s, publishing(&id))?;
+    tokio::spawn(async move {
+        match draw(&s, &h, &id, archive).await {
+            Ok(()) => begun.done(),
+            Err(e) => begun.failed(e.1),
+        }
+    });
+    Ok((StatusCode::ACCEPTED, axum::Json(Progress::Running)))
+}
+
+/// Draws the project in `archive` and adds it as the next version of `item`'s project.
+async fn draw(
+    s: &AppState,
+    h: &HeaderMap,
+    item: &str,
+    mut archive: std::fs::File,
+) -> Result<(), ApiError> {
+    let work = crate::program::Folder::new(&s.dir)?;
+    let copy = work.path().join("project.sschbak");
+    let to = copy.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut f = std::fs::File::create(&to)?;
+        std::io::copy(&mut archive, &mut f)
     })
     .await
+    .map_err(internal)?
+    .map_err(internal)?;
+    let form = Incoming::new(&s.dir)?;
+    let out = std::path::absolute(&form.path).map_err(internal)?;
+    let args = vec!["viewer-form".into(), copy.into(), out.into()];
+    s.program
+        .run(args, work.path().to_path_buf())
+        .await?
+        .map_err(|e| bad(format!("The project cannot be drawn: {e}")))?;
+    let path = form.path.clone();
+    let (sha, _) = tokio::task::spawn_blocking(move || hash_file(&path))
+        .await
+        .map_err(internal)??;
+    crate::viewer::add_version(s.clone(), h.clone(), item.to_string(), form, sha)
+        .await
+        .map(drop)
 }
 
 /// The name of the copy of `name` for format `format` (CLD-032): `Plant.sschbak` becomes
@@ -749,21 +986,28 @@ pub(crate) async fn older(
     with(s, h, move |c, who| {
         // The source may have gone meanwhile.
         let (source, _) = checked(c, &who, &source.id, Op::GenerateOlderVersion)?;
-        incoming.store(&dir, &sha)?;
         let name = older_name(&source.name, o.format);
-        let old: Option<(String, String)> = c
+        let old: Option<(String, bool)> = c
             .query_row(
-                "SELECT id, sha256 FROM items WHERE folder = ?1 AND kind = 'project' AND name = ?2",
+                "SELECT id, format IS NOT NULL FROM items
+                 WHERE folder = ?1 AND kind = 'project' AND name = ?2",
                 params![source.folder, name],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        if let Some((old, old_sha)) = old {
-            c.execute("DELETE FROM items WHERE id = ?1", params![old])
-                .map_err(internal)?;
-            collect(c, &dir, &old_sha)?;
+        if let Some((old, copy)) = old {
+            // Whoever may make a copy may make it again; a project somebody gave that name
+            // goes only by who may delete it.
+            let op = if copy {
+                Op::GenerateOlderVersion
+            } else {
+                Op::Delete
+            };
+            let (old, _) = checked(c, &who, &old, op)?;
+            remove_item(c, &dir, &old)?;
         }
+        incoming.store(&dir, &sha)?;
         let id = uuid::Uuid::new_v4().to_string();
         c.execute(
             "INSERT INTO items (id, organization, folder, name, kind, size, sha256, author, owner,
@@ -835,9 +1079,25 @@ fn shares_of(c: &Connection, item: &str) -> Result<Shares, ApiError> {
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
+    let invited = c
+        .prepare(
+            "SELECT a.id, a.email FROM grants g JOIN accounts a ON a.id = g.account
+             WHERE g.item = ?1 AND a.state = 'invited' ORDER BY a.email",
+        )
+        .and_then(|mut q| {
+            q.query_map(params![item], |r| {
+                Ok(InvitedMember {
+                    account: r.get(0)?,
+                    email: r.get(1)?,
+                })
+            })?
+            .collect::<Result<_, _>>()
+        })
+        .map_err(internal)?;
     Ok(Shares {
         internal: internal_grants,
         external,
+        invited,
     })
 }
 
@@ -884,8 +1144,9 @@ pub(crate) async fn put_shares(
     UrlPath(id): UrlPath<String>,
     axum::Json(wanted): axum::Json<Shares>,
 ) -> Result<axum::Json<Shares>, ApiError> {
+    let url = s.url.clone();
     with(s, h, move |c, who| {
-        let (_, reach) = checked(c, &who, &id, Op::Share)?;
+        let (item, reach) = checked(c, &who, &id, Op::Share)?;
         let t = now();
         let mine = effective(who.role, &reach, t).unwrap_or(Permission::View);
         let my_until = own_period(&reach, t);
@@ -898,9 +1159,10 @@ pub(crate) async fn put_shares(
             .into_iter()
             .map(|t| t.id)
             .collect();
+        let invited = |a: &String| before.invited.iter().any(|i| i.account == *a);
         for g in &wanted.internal {
             match &g.subject {
-                Subject::Account(a) if !members.contains(a) => {
+                Subject::Account(a) if !members.contains(a) && !invited(a) => {
                     return Err(bad(format!("{a} is no member")));
                 }
                 Subject::Team(tm) if !teams.contains(tm) => {
@@ -976,6 +1238,7 @@ pub(crate) async fn put_shares(
                     params![hash(&s), id, email, external_text(e.access), e.until],
                 )
                 .map_err(internal)?;
+                sharing::mail_link(c, &who, &item.name, email, &link_page(&url, &s), e.until)?;
                 Some(s)
             };
             out.push(ExternalGrant {
@@ -991,51 +1254,6 @@ pub(crate) async fn put_shares(
         Ok(axum::Json(now_shared))
     })
     .await
-}
-
-/// `GET /links/{secret}`: an external recipient's link, without a token (CLD-037). Gone once
-/// its end date has passed.
-pub(crate) async fn link(
-    State(s): State<AppState>,
-    UrlPath(secret): UrlPath<String>,
-) -> Result<Response, ApiError> {
-    let dir = s.dir.clone();
-    let (file, item, access) = tokio::task::spawn_blocking(move || {
-        let c = s.db();
-        let missing = || not_found("No such link");
-        let (item, access, until): (String, String, Option<i64>) = c
-            .query_row(
-                "SELECT l.item, l.access, l.until FROM links l JOIN items i ON i.id = l.item
-                 JOIN organizations o ON o.id = i.organization
-                 WHERE l.hash = ?1 AND o.deleted IS NULL",
-                params![hash(secret.trim())],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(internal)?
-            .ok_or_else(missing)?;
-        if until.is_some_and(|u| u < now()) {
-            return Err(ApiError(StatusCode::GONE, "The link has expired".into()));
-        }
-        let item = item_row(&c, &item)?.ok_or_else(missing)?.item;
-        let access = external_of(&access);
-        if access == External::View && item.kind == ItemKind::Project {
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "This project is shared for viewing in the web viewer only".into(),
-            ));
-        }
-        let f = std::fs::File::open(blob(&dir, &item.sha256)).map_err(internal)?;
-        Ok((f, item, access))
-    })
-    .await
-    .map_err(internal)??;
-    Ok(send_blob(
-        file,
-        item.size,
-        &item.name,
-        access == External::View,
-    ))
 }
 
 /// The folder and every folder below it.
@@ -1189,6 +1407,10 @@ pub(crate) async fn delete_folder(
         folder_of(c, &who, &id)?;
         let below = subtree(c, &id)?;
         let items = items_below(c, &who, &below, Op::Delete)?;
+        let mut files = Vec::new();
+        for item in &items {
+            files.append(&mut files_of(c, item)?);
+        }
         let tx = c.unchecked_transaction().map_err(internal)?;
         for item in &items {
             tx.execute("DELETE FROM items WHERE id = ?1", params![item.id])
@@ -1202,8 +1424,8 @@ pub(crate) async fn delete_folder(
         )
         .map_err(internal)?;
         tx.commit().map_err(internal)?;
-        for item in &items {
-            collect(c, &dir, &item.sha256)?;
+        for sha in &files {
+            collect(c, &dir, sha)?;
         }
         let projects = items.iter().filter(|i| i.kind == ItemKind::Project).count() as u64;
         Ok(axum::Json(Removed {

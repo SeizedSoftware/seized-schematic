@@ -2048,6 +2048,12 @@ Data management…: Connect to the data management server and show its folders
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `data.cloud_delete_local`
+
+Delete local cloud data…: Delete the local copies of cloud parts databases and cloud master data
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `data.cloud_master_data`
 
 Synchronize cloud master data…: Compare the master data of the directory scheme in force with its cloud scheme and transfer items
@@ -3053,6 +3059,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Move contents: Place the selected model view's content in its frame with a click
 
 Channels: menus, command line, scripts, ribbon customization.
+
+## `edit.model_view_open_space`
+
+Open layout space: Open the layout space the selected model view shows
+
+Channels: menus, command line, scripts.
 
 ## `edit.model_view_properties`
 
@@ -4895,6 +4907,12 @@ Macros from DXF/DWG…: Convert DXF or DWG drawings into window macros, one per 
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `macros.from_step`
+
+Macros from STEP…: Make 3D macros of STEP files, one per file, without opening them in a layout space
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `macros.generate`
 
 Generate macros automatically…: Write a macro file for every prepared macro box and page macro name of the macro project
@@ -5377,6 +5395,18 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `parts.catalog`
 
 Parts catalog portal…: Search manufacturers' parts and import them, place their macros or request missing ones
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `parts.cloud_sync`
+
+Synchronize cloud parts…: Compare the local copy of the cloud parts database with the cloud and ask what to transfer
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `parts.cloud_upload`
+
+Upload parts data…: Upload parts or a parts database file into a cloud parts database or the parts library
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -6964,7 +6994,13 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Home (in
 
 ## `view3d.insert_macro`
 
-Insert 3D macro: Insert the 3D macro chosen in the layout space navigator onto a mounting surface
+Insert 3D macro: Choose a 3D macro and insert it onto mounting surfaces with the mouse
+
+Channels: menus, command line, scripts.
+
+## `view3d.interpret`
+
+Automatic interpretation…: Give the selected or framed items the definitions and logic of a similar enclosure or 3D macro
 
 Channels: menus, command line, scripts.
 
@@ -7199,6 +7235,12 @@ Channels: menus, command line, scripts.
 ## `view3d.routing_range`
 
 Routing range: Draw a cuboid in which wires run freely by two corners of a mounting surface
+
+Channels: menus, command line, scripts.
+
+## `view3d.save_macro`
+
+Save as 3D macro: Save the selected items, or the whole layout space, as a variant of a 3D macro
 
 Channels: menus, command line, scripts.
 

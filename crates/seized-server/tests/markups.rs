@@ -126,7 +126,7 @@ impl World {
                             until: None,
                         })
                         .collect(),
-                    external: Vec::new(),
+                    ..Shares::default()
                 },
             )
             .unwrap();
@@ -168,6 +168,37 @@ fn mails_go_to_members_who_are_still_there() {
         .unwrap();
     let mails = w.admin.outbox().unwrap();
     assert!(mails.iter().all(|m| m.to != "bob@example.com"));
+}
+
+#[test]
+fn a_member_the_project_is_no_longer_shared_with_gets_no_mail() {
+    let w = World::new();
+    let (bob, _) = w.member("bob@example.com", Role::Designer);
+    let shared = [(Subject::Account(bob.id.clone()), Permission::Edit)];
+    w.share(&shared);
+    let new = NewRedlining {
+        description: "Wrong cable".into(),
+        elements: rect(),
+        assignee: Some(bob.id),
+        ..NewRedlining::default()
+    };
+    let r = w.admin.create_redlining(&w.project, 1, &new).unwrap();
+    let to_bob = |status: Status| {
+        let change = StatusChange {
+            status,
+            comment: "Please check".into(),
+        };
+        w.admin
+            .set_redlining_status(&w.project, 1, &r.id, &change)
+            .unwrap();
+        let mails = w.admin.outbox().unwrap();
+        mails.iter().filter(|m| m.to == "bob@example.com").count()
+    };
+    w.share(&[]);
+    assert_eq!(to_bob(Status::Review), 0);
+    w.share(&shared);
+    to_bob(Status::Rejected);
+    assert_eq!(to_bob(Status::Review), 1);
 }
 
 #[test]

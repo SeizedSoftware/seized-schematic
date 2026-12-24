@@ -5,15 +5,18 @@
 //! A scheme's files are addressed by `<category>/<path below the category's directory>`, the
 //! same on both sides, so a mirror's structure is the cloud's.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use crate::cloud::SchemeFile;
 
 /// The master data categories a scheme carries (MD-004: never projects), by the setting
 /// holding the directory and the first path segment in the cloud.
-pub const CATEGORIES: [(&str, &str); 4] = [
+pub const CATEGORIES: [(&str, &str); 5] = [
     ("user.templates_dir", "templates"),
     ("user.symbols_dir", "symbols"),
     ("user.forms_dir", "forms"),
     ("user.plot_frames_dir", "plot_frames"),
+    ("user.macros_dir", "macros"),
 ];
 
 /// Whether `path` is a network path (`\\server\share` or `//server/share`).
@@ -130,6 +133,7 @@ impl Row {
             "symbols" => "Symbol library",
             "forms" => "Form",
             "plot_frames" => "Plot frame",
+            "macros" => "Macro",
             _ => "File",
         }
     }
@@ -138,10 +142,11 @@ impl Row {
 /// The local and cloud files compared by path, case-insensitively (MD-006): the same content
 /// is identical whatever the dates; otherwise the later modification wins.
 pub fn compare(local: &[SchemeFile], cloud: &[SchemeFile]) -> Vec<Row> {
-    let mut rows: Vec<Row> = Vec::new();
     let key = |f: &SchemeFile| f.path.to_lowercase();
+    let theirs: HashMap<String, &SchemeFile> = cloud.iter().map(|c| (key(c), c)).collect();
+    let mut rows: Vec<Row> = Vec::new();
     for l in local {
-        let c = cloud.iter().find(|c| key(c) == key(l));
+        let c = theirs.get(&key(l)).copied();
         let status = match c {
             None => Status::OnlyLocal,
             Some(c) if c.sha256 == l.sha256 => Status::Identical,
@@ -154,8 +159,9 @@ pub fn compare(local: &[SchemeFile], cloud: &[SchemeFile]) -> Vec<Row> {
             status,
         });
     }
+    let ours: HashSet<String> = local.iter().map(key).collect();
     for c in cloud {
-        if !local.iter().any(|l| key(l) == key(c)) {
+        if !ours.contains(&key(c)) {
             rows.push(Row {
                 local: None,
                 cloud: Some(c.clone()),
@@ -163,13 +169,90 @@ pub fn compare(local: &[SchemeFile], cloud: &[SchemeFile]) -> Vec<Row> {
             });
         }
     }
+    sort(&mut rows);
+    rows
+}
+
+fn sort(rows: &mut [Row]) {
     rows.sort_by(|a, b| {
         a.name()
             .to_lowercase()
             .cmp(&b.name().to_lowercase())
             .then_with(|| a.path().cmp(b.path()))
     });
-    rows
+}
+
+/// `symbols/<library>` of a file in a symbol library's folder.
+fn library(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("symbols/")?;
+    rest.find('/').map(|n| &path[.."symbols/".len() + n])
+}
+
+/// The rows people work with (MD-006): a symbol library, a folder of files, is one item; any
+/// other file is an item itself. A library is as new as its newest file that differs.
+pub fn items(rows: &[Row]) -> Vec<Row> {
+    let mut out = Vec::new();
+    let mut libraries: BTreeMap<String, Vec<&Row>> = BTreeMap::new();
+    for r in rows {
+        match library(r.path()) {
+            Some(l) => libraries.entry(l.to_lowercase()).or_default().push(r),
+            None => out.push(r.clone()),
+        }
+    }
+    for files in libraries.into_values() {
+        let side = |of: fn(&Row) -> Option<&SchemeFile>| {
+            let own: Vec<&SchemeFile> = files.iter().filter_map(|r| of(r)).collect();
+            Some(SchemeFile {
+                path: library(&own.first()?.path)?.to_string(),
+                sha256: String::new(),
+                size: own.iter().map(|f| f.size).sum(),
+                modified: own.iter().map(|f| f.modified).max()?,
+            })
+        };
+        let (local, cloud) = (side(|r| r.local.as_ref()), side(|r| r.cloud.as_ref()));
+        let newest = |of: fn(&Row) -> Option<&SchemeFile>| {
+            files
+                .iter()
+                .filter(|r| r.status != Status::Identical)
+                .filter_map(|r| of(r))
+                .map(|f| f.modified)
+                .max()
+        };
+        let status = match (&local, &cloud) {
+            (_, None) => Status::OnlyLocal,
+            (None, _) => Status::OnlyCloud,
+            _ if files.iter().all(|r| r.status == Status::Identical) => Status::Identical,
+            _ if newest(|r| r.cloud.as_ref()) > newest(|r| r.local.as_ref()) => Status::CloudNewer,
+            _ => Status::LocalNewer,
+        };
+        out.push(Row {
+            local,
+            cloud,
+            status,
+        });
+    }
+    sort(&mut out);
+    out
+}
+
+/// The files of item `item` to move `up` or down: those the giving side has and that differ.
+pub fn files<'a>(rows: &'a [Row], item: &str, up: bool) -> Vec<&'a str> {
+    rows.iter()
+        .filter(|r| r.status != Status::Identical)
+        .filter(|r| {
+            let path = r.path();
+            path.eq_ignore_ascii_case(item)
+                || library(path).is_some_and(|l| l.eq_ignore_ascii_case(item))
+        })
+        .filter_map(|r| {
+            if up {
+                r.local.as_ref()
+            } else {
+                r.cloud.as_ref()
+            }
+        })
+        .map(|f| f.path.as_str())
+        .collect()
 }
 
 /// The filters of the synchronization dialog (MD-006).
@@ -265,6 +348,38 @@ mod tests {
         assert_eq!(
             check_upload(&[("symbols", "/home/u/md/s"), ("forms", "/home/u/md/f")]).unwrap(),
             "/home/u/md"
+        );
+    }
+
+    #[test]
+    fn a_symbol_library_is_one_item() {
+        // MD-006: the type column names a symbol library, not its files.
+        let local = [
+            f("symbols/Mine.sschsym/library.toml", "a", 10),
+            f("symbols/Mine.sschsym/1.toml", "b", 20),
+            f("symbols/Own.sschsym/library.toml", "c", 5),
+        ];
+        let cloud = [
+            f("symbols/mine.sschsym/library.toml", "a", 10),
+            f("symbols/mine.sschsym/1.toml", "x", 30),
+            f("symbols/mine.sschsym/2.toml", "y", 30),
+        ];
+        let rows = compare(&local, &cloud);
+        let shown = items(&rows);
+        let of = |n: &str| shown.iter().find(|r| r.name() == n).unwrap();
+        assert_eq!(shown.len(), 2);
+        assert_eq!(
+            (of("Mine").status, of("Mine").kind()),
+            (Status::CloudNewer, "Symbol library")
+        );
+        assert_eq!(of("Own").status, Status::OnlyLocal);
+        assert_eq!(
+            files(&rows, "symbols/Mine.sschsym", false),
+            ["symbols/mine.sschsym/1.toml", "symbols/mine.sschsym/2.toml"]
+        );
+        assert_eq!(
+            files(&rows, "symbols/Mine.sschsym", true),
+            ["symbols/Mine.sschsym/1.toml"]
         );
     }
 

@@ -177,7 +177,11 @@ impl Browser {
         };
         let a = self.send(
             method,
-            &format!("{}{path}", seized_core::cloud::API),
+            &match path.strip_prefix("..") {
+                // Outside the API.
+                Some(p) => p.to_string(),
+                None => format!("{}{path}", seized_core::cloud::API),
+            },
             &[("content-type", "application/json"), ("seized-page", "1")],
             bytes,
         );

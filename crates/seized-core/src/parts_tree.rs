@@ -155,7 +155,7 @@ pub struct Built {
 
 /// What a grouping property shows for `o`: product classification keys by their names,
 /// other values as displayed, empty values as "Undefined".
-fn group_label(o: &Object, key: &str, fmt: &DisplayFormat) -> String {
+pub fn group_label(o: &Object, key: &str, fmt: &DisplayFormat) -> String {
     let c = crate::product_groups::classification();
     let list = match key {
         parts::GENERIC_GROUP_KEY => Some(&c.generic),

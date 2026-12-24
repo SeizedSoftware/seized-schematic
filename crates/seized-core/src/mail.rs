@@ -117,7 +117,7 @@ impl Mail {
         }
         parts.extend(self.files.iter().map(|f| (f.name.clone(), f.data.clone())));
         for (name, bytes) in parts {
-            let name = name.replace('"', "'");
+            let name = name.replace('"', "'").replace(['\r', '\n'], " ");
             out.push_str(&format!("--{boundary}\r\n"));
             out.push_str(&format!(
                 "Content-Type: application/octet-stream; name=\"{name}\"\r\n"
@@ -219,6 +219,14 @@ mod tests {
         assert!(text.contains("Content-Disposition: attachment; filename=\"report.pdf\""));
         assert!(text.contains("JVBERg==")); // %PDF
         assert!(text.ends_with("--B1--\r\n"));
+        // A file's name brings no lines of its own into the message.
+        m.files.push(MailFile {
+            name: "a\r\nX-Own: 1\r\n\r\n.pdf".into(),
+            data: Vec::new(),
+        });
+        let text = m.mime("d", "B").unwrap();
+        assert!(!text.contains("\r\nX-Own"), "{text}");
+        m.files.clear();
         // ECU-080 AC: a missing attachment is an error before anything is written.
         m.attachments.push(dir.join("missing.xml"));
         assert!(m.mime("d", "B").unwrap_err().contains("does not exist"));

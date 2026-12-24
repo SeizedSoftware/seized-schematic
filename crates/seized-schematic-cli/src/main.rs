@@ -60,6 +60,9 @@ commands:
   generate … --project <name> --storage <folder/sub-folder> --server <url>
         the same into a project of the organization's data management; the token
         comes from --token or $SEIZED_TOKEN
+  viewer-form <project backup> <file.json> [--config <folder>]
+        draw the project for the web viewer into the file, as the server takes it
+        (ADR-0304); the server publishes stored projects with this
   config run <model> <command> [values ...] [--config <folder>]
         run configurator command <command> (a config.* action) on model file
         <model>, the values filling its parameters in order, a component by its
@@ -971,6 +974,22 @@ fn run(args: &[String], out: &mut dyn Write, env: &dyn Environment) -> Result<()
                 writeln!(out, "{m}").map_err(failed)?;
             }
             Ok(())
+        }
+        "viewer-form" => {
+            let a = Args::parse(rest, &["config"], &[])?;
+            let [backup, file] = a.exactly(2, "<backup> <file>")? else {
+                unreachable!("two checked")
+            };
+            let mut engine = match a.value("config") {
+                Some(dir) => Engine::init_in(Path::new(dir)),
+                None => Engine::init("").map_err(failed)?,
+            };
+            let result = engine.viewer_form(Path::new(backup), Path::new(file));
+            for m in engine.messages() {
+                eprintln!("seized-schematic-cli: {m}");
+            }
+            engine.exit();
+            result.map_err(failed)
         }
         "reorganize" => {
             let a = Args::parse(rest, &[], &["advanced"])?;

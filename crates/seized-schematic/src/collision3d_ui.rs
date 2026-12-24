@@ -5,6 +5,7 @@
 use eframe::egui;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
+use seized_core::devices3d::Unit;
 use seized_core::identifier::{Block, DEVICE_BLOCKS};
 use seized_core::logic3d as lg;
 use seized_core::mechanics3d as m3;
@@ -21,7 +22,7 @@ use crate::viewport3d::Mark3d;
 /// (P3D-042).
 const SOURCE_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 225, 120);
 const SOURCE_ITEMS_COLOR: egui::Color32 = egui::Color32::from_rgb(50, 170, 70);
-const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
+pub(crate) const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
 
 impl AppState {
     /// The local bounds of item `o` (ADR-0123): its loaded model's, else its stored
@@ -43,7 +44,7 @@ impl AppState {
         let s = &self.project.as_ref().ok_or("no project is open")?.session;
         let bounds = |o: &Object| self.item_bounds(&s.doc, o);
         let pairs = c3::check_changes(&s.doc, changes, &bounds, self.view3d.clearances);
-        let Some(text) = c3::refusal(s, &pairs) else {
+        let Some(text) = c3::refusal(&s.doc, changes, &pairs) else {
             return Ok(());
         };
         let ids: Vec<ObjectId> = pairs.iter().flat_map(|(a, b)| [*a, *b]).collect();
@@ -102,8 +103,8 @@ impl AppState {
     /// Update part placement (P3D-041): devices `ids` drawn anew from what their parts say
     /// now. Those that cannot be are named, the others updated.
     pub fn update_placements(&mut self, ids: &[ObjectId]) -> Result<(), String> {
-        let bodies = self.device_bodies(ids);
-        for b in ids.iter().filter_map(|id| bodies.get(id)) {
+        let bodies = self.device_bodies(&ids.iter().map(|id| Unit::from(*id)).collect::<Vec<_>>());
+        for b in bodies.values() {
             self.store_body(b)?;
         }
         let (changes, failed) = self.with_store(|doc, store| {
@@ -126,7 +127,9 @@ impl AppState {
                 }
                 let none = Default::default();
                 let mut to =
-                    crate::devices3d_ui::to_place(&copy, *id, &bodies, &none, |_| (0.0, 0.0, 0.0));
+                    crate::devices3d_ui::to_place(&copy, (*id).into(), &bodies, &none, |_| {
+                        (0.0, 0.0, 0.0)
+                    });
                 // It keeps the drilling pattern chosen for it.
                 to.pattern = None;
                 match seized_core::devices3d::update_placement(&copy, *id, &to, store) {

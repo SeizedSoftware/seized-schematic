@@ -26,7 +26,7 @@ use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The colour of 3D items, and of selected ones.
-const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
+pub(crate) const ITEM_COLOR: [f32; 4] = [0.74, 0.76, 0.8, 1.0];
 /// Wire ducts in the routing path view (RTE-020).
 const PATH_ITEM_COLOR: [f32; 4] = [0.35, 0.6, 0.95, 1.0];
 /// The mounting clearances around placements (P3D-038).
@@ -278,13 +278,17 @@ impl AppState {
         // RTE-030: while a net is connected its placements show, hidden ones too.
         let net = self.net_highlights();
         let in_net = |id: ObjectId| net.as_ref().is_some_and(|n| n.contains_key(&id));
+        // PDAT-014: a layer that is not shown on screen hides its items here too.
+        let layers = seized_core::layers::Layers::of(&s.doc);
         let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
             .into_iter()
             // DEV-058: fully transparent items are not drawn.
             .filter(|o| {
                 !o.text(p3::MODEL_KEY).is_empty()
                     && (in_net(o.id)
-                        || (m3::visible(o) && !seized_core::devices3d::hidden(&s.doc, o)))
+                        || (m3::visible(o)
+                            && layers.of_element(o).visible
+                            && !seized_core::devices3d::hidden(&s.doc, o)))
             })
             .filter(|o| {
                 in_net(o.id)
@@ -799,7 +803,7 @@ fn options_ui(ui: &mut egui::Ui, i: &I18n, o: &mut ImportOptions) {
     );
 }
 
-fn detail_ui(ui: &mut egui::Ui, i: &I18n, detail: &mut u8) {
+pub(crate) fn detail_ui(ui: &mut egui::Ui, i: &I18n, detail: &mut u8) {
     ui.horizontal(|ui| {
         let l = ui.label(i.tr("Degree of detailing"));
         ui.add(egui::Slider::new(detail, 1..=5)).labelled_by(l.id);
@@ -1116,6 +1120,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
     r.enabled_when("layout_space.import_step", |s| {
         s.can_edit() && s.is_macro_project()
     });
+    crate::step_macro_ui::register(r);
     r.register(
         ActionDef::new(
             "layout_space.import_design_space",

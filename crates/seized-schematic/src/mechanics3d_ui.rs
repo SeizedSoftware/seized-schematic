@@ -1,6 +1,7 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
+use seized_core::busbars3d::Busbars;
 use seized_core::catalogue3d as cat;
 use seized_core::command::Change;
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
@@ -20,6 +21,7 @@ pub enum FromPart {
     Enclosure,
     Panel,
     Length(LengthKind),
+    Busbars,
 }
 
 /// The corner of an enclosure's base or of a mounting panel that is put under the mouse, in
@@ -249,6 +251,10 @@ impl AppState {
     /// Builds `what` from part `id` of the parts database from now on, in the size the part
     /// says (P3D-014…016).
     pub fn take_part_3d(&mut self, what: FromPart, id: ObjectId) -> Result<(), String> {
+        let busbars = match what {
+            FromPart::Busbars => Some(self.catalogue_busbars(id)?),
+            _ => None,
+        };
         let body = match what {
             FromPart::Enclosure => self.enclosure_body(id, None)?,
             _ => None,
@@ -272,16 +278,40 @@ impl AppState {
                 let profile = h.zip(d).ok_or("The part has no height and depth")?;
                 m.set_profile(kind, profile);
             }
+            FromPart::Busbars => {}
         }
         let p = seized_core::parts::Part(part);
         let part = (p.number().to_string(), p.variant().to_string());
         m.forget_part(what);
         m.parts.push((what, part));
+        if let Some(b) = busbars {
+            self.place_ui.busbars = b;
+        }
         Ok(())
     }
 
+    /// Busbar system `part` of the parts database, its supports as large as their 3D macro
+    /// draws them and hanging on its handle (P3D-017).
+    fn catalogue_busbars(&self, part: ObjectId) -> Result<Busbars, String> {
+        let db = &self.parts.as_ref().ok_or("no parts database is open")?;
+        let db = &db.session.doc;
+        let part = db.get(part).ok_or("the part no longer exists")?;
+        let found = seized_core::busbars3d::from_catalogue(db, part)?;
+        let mut bars = found.bars;
+        let drawing = found.support.and_then(|row| self.support_body(db, &row));
+        if let Some(d) = drawing {
+            bars.support.along = d.size.0;
+            bars.support.across = Some(d.size.1);
+            bars.support.handle = d.body.handle.as_ref().map(|h| h.at);
+        }
+        Ok(bars)
+    }
+
     /// The part chosen for `what`, with a copy of the parts database it is in.
-    fn chosen_part_3d(&self, what: FromPart) -> Result<Option<(Document, ObjectId, Row)>, String> {
+    pub(crate) fn chosen_part_3d(
+        &self,
+        what: FromPart,
+    ) -> Result<Option<(Document, ObjectId, Row)>, String> {
         let Some((number, variant)) = self.logic_ui.mechanics.part_of(what) else {
             return Ok(None);
         };

@@ -264,7 +264,7 @@ mod tests {
         let to_place: Vec<crate::devices3d::ToPlace> = fs
             .iter()
             .map(|f| crate::devices3d::ToPlace {
-                function: *f,
+                unit: (*f).into(),
                 size: (6.0, 45.0, 40.0),
                 body: None,
                 pattern: None,

@@ -21,6 +21,10 @@ fn finding(o: &Object, args: Vec<String>) -> Finding {
 /// The message class of the part master data checks.
 pub const CLASS: u32 = 28;
 
+/// The checks a part must pass before it goes to the cloud (PART-038): duplicates, faulty
+/// properties and duplicate ERP/PDM numbers.
+pub const BEFORE_UPLOAD: [u32; 4] = [28001, 28002, 28003, 28005];
+
 /// The parts of the context in scope, in their stored order.
 fn scoped<'a>(ctx: &'a CheckContext<'_>) -> impl Iterator<Item = &'a Object> {
     parts::parts(ctx.doc).filter(move |o| ctx.in_scope(o))

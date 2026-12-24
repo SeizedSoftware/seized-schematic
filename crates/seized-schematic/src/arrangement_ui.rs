@@ -788,12 +788,19 @@ impl AppState {
         if !self.can_edit() {
             return Err("the project is open read-only".into());
         }
-        let page = self.element_selection.page.ok_or("Select a component")?;
-        let selected: Vec<_> = self
-            .selected_elements(page)
-            .into_iter()
-            .filter(|o| o.class == function::CLASS)
-            .collect();
+        let selected: Vec<Object> = if self.mouse_space().is_some() {
+            let doc = &self.session().ok_or("no project is open")?.doc;
+            let items = self.selected_items_3d();
+            items
+                .iter()
+                .filter_map(|id| doc.get(*id))
+                .cloned()
+                .collect()
+        } else {
+            let page = self.element_selection.page.ok_or("Select a component")?;
+            let selected = self.selected_elements(page).into_iter();
+            selected.filter(|o| o.class == function::CLASS).collect()
+        };
         // ADR-0019: neither its own nor a chosen arrangement; the default shows.
         let none = Arrangement {
             variant: seized_core::symbol::VariantName::A,
@@ -969,7 +976,12 @@ pub fn config_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut Conf
                             seized_core::panel_layout::PANEL_ARRANGEMENT => Some("Mounting panel"),
                             _ => None,
                         };
-                        if let Some(subject) = subject {
+                        let of_items =
+                            seized_core::placement3d::arranged_definition(&n.symbol.library);
+                        if let Some(definition) = of_items {
+                            ui.label(i.tr("Part placement (3D)"));
+                            ui.label(crate::function_definitions_ui::name(i, definition));
+                        } else if let Some(subject) = subject {
                             ui.label(i.tr(subject));
                             ui.label("");
                         } else {

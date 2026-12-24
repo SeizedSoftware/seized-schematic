@@ -16,7 +16,8 @@ drawings that others published.
 (`pages.rs`). `shell.js` holds what every page shares: asking the API, the language, the header with the notifications
 and the cloud menu. A page is a small HTML file and a script that fills it.
 
-**One content security policy for all**: scripts only from files of the server, requests only to the server, no frames.
+**One content security policy for all**: scripts only from files of the server, requests only to the server, no frames but for
+a file the page itself has read (a PDF).
 So nothing that people write or publish can run, whatever it holds. Texts are put into the pages as text; the published
 drawing is the only foreign markup, and styles inside it are allowed because every drawing has them.
 

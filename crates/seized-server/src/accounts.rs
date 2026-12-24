@@ -260,8 +260,16 @@ fn product_of(path: &str) -> Option<Product> {
         .split('/')
         .next()?;
     match first {
-        "folders" | "items" | "links" | "parts-databases" | "config-models" | "schemes"
-        | "orders" | "order-models" | "monitoring" | "production" => Some(Product::DataManagement),
+        "folders"
+        | "items"
+        | "parts-databases"
+        | "function-definitions"
+        | "config-models"
+        | "schemes"
+        | "orders"
+        | "order-models"
+        | "monitoring"
+        | "production" => Some(Product::DataManagement),
         // Listing the workers is for whoever sees the jobs; the rest is a worker's own.
         "jobs" if path.contains("/jobs/workers/") => Some(Product::Worker),
         "jobs" => Some(Product::DataManagement),

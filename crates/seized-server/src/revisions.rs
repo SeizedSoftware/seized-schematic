@@ -8,12 +8,12 @@ use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rusqlite::{Connection, OptionalExtension, params};
-use seized_core::cloud::{MOVED_ON, NewRevisionedFile, RevisionedFile};
+use seized_core::cloud::{NewRevisionedFile, RevisionedFile};
 use seized_core::cloud_access::{Op, role_allows};
 use serde::Deserialize;
 
 use crate::storage::{
-    Incoming, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
+    Incoming, Received, bad, blob, check_name, collect, hash_file, not_found, receive, send_blob,
 };
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
 
@@ -87,18 +87,15 @@ pub(crate) fn may_change(kind: &Kind, who: &Caller) -> Result<(), ApiError> {
     }
 }
 
-fn conflict(kind: &Kind, current: i64) -> ApiError {
+pub(crate) fn conflict(kind: &Kind, current: i64) -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
-        format!("The {} {MOVED_ON} {current}", kind.label),
+        // Written out, so that the pages have it in German; clients look for MOVED_ON.
+        format!(
+            "The {} changed meanwhile: it is at revision {current}",
+            kind.label
+        ),
     )
-}
-
-/// A file received or made, hashed and waiting to be stored.
-pub(crate) struct Received {
-    pub(crate) incoming: Incoming,
-    pub(crate) sha: String,
-    pub(crate) size: u64,
 }
 
 /// Records `file` as the next revision of `db`, which must still be at `base`.
@@ -116,6 +113,7 @@ pub(crate) fn next_revision(
         sha,
         size,
     } = file;
+    may_change(kind, who)?;
     let current = find(c, kind, who, &db.id)?;
     if current.revision != base {
         return Err(conflict(kind, current.revision));
@@ -164,11 +162,7 @@ pub(crate) async fn create(
 ) -> Result<(StatusCode, axum::Json<RevisionedFile>), ApiError> {
     let dir = s.dir.clone();
     let name = check_name(&n.name)?.to_string();
-    let org = with(s.clone(), h.clone(), move |_, who| {
-        may_change(kind, &who)?;
-        Ok(who.organization)
-    })
-    .await?;
+    with(s.clone(), h.clone(), move |_, who| may_change(kind, &who)).await?;
     let d = dir.clone();
     let db_name = name.clone();
     let (incoming, sha, size) = tokio::task::spawn_blocking(move || {
@@ -180,13 +174,14 @@ pub(crate) async fn create(
     .await
     .map_err(internal)??;
     with(s, h, move |c, who| {
+        may_change(kind, &who)?;
         let taken: i64 = c
             .query_row(
                 &format!(
                     "SELECT COUNT(*) FROM {} WHERE organization = ?1 AND name = ?2",
                     kind.table
                 ),
-                params![org, name],
+                params![who.organization, name],
                 |r| r.get(0),
             )
             .map_err(internal)?;
@@ -206,7 +201,7 @@ pub(crate) async fn create(
             ),
             params![
                 id,
-                org,
+                who.organization,
                 name,
                 n.description.trim(),
                 size as i64,
@@ -308,4 +303,15 @@ pub(crate) async fn upload(
         .map(axum::Json)
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clients_recognize_the_refusal_of_an_older_revision() {
+        let ApiError(_, text) = conflict(&crate::parts::FILES, 7);
+        assert!(text.contains(seized_core::cloud::MOVED_ON), "{text}");
+    }
 }

@@ -151,19 +151,19 @@ impl ViewSchemes {
     }
 
     /// The arrangement labelling item `o` in a view with labeling scheme `scheme` (empty: no
-    /// labels) and arrangement `own`, in layout space `space`.
+    /// labels) and arrangement `own`. "From layout space" takes the one set at the item
+    /// there, else the layout space's list of properties (P3D-057).
     pub fn arrangement(
         &self,
         doc: &Document,
         scheme: &str,
         own: &Arrangement,
-        space: &Object,
         o: &Object,
     ) -> Option<Arrangement> {
         let rows = &self.labeling.get(scheme)?.value.rows;
         let row = rows.iter().find(|r| r.items.matches(o))?;
         if row.from_space {
-            return Some(space_arrangement(space));
+            return crate::component::arrangements(doc, o).map(|a| a.shown);
         }
         if row.arrangement.is_empty() {
             return Some(own.clone());

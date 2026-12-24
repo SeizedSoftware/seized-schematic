@@ -23,6 +23,7 @@ use seized_core::cloud::{
 use seized_core::cloud_access::Role;
 use seized_core::config_job::{self as cj, Priority, Queued, Running};
 
+use crate::accounts::limit_client;
 use crate::{ApiError, AppState, Caller, Origin, forbidden, internal, now, with};
 
 pub(crate) const SCHEMA: &str = "
@@ -653,6 +654,9 @@ fn merged(pairs: Vec<(String, String)>) -> BTreeMap<String, String> {
     out
 }
 
+/// The jobs one client starts in an hour without a sign-in.
+const CLIENT_JOBS: i64 = 300;
+
 /// `GET /jobs/request/{definition}?k=v…` and an HTML form's `POST` to it (ECS-043): queues a
 /// job of a definition with a web service trigger, its parameters from the query or the
 /// form, and answers with its progress page. A JSON body is a REST request without a token.
@@ -679,6 +683,7 @@ pub(crate) async fn web_request(
     };
     let callbacks = s.callbacks.clone();
     let j = anonymous(s, move |c| {
+        limit_client(c, &h, "job", CLIENT_JOBS)?;
         let (org, info) = find_definition(c, None, &definition)?;
         let input = match &json {
             Some(b) => rest_input(b, &info, &callbacks)?,
@@ -815,11 +820,21 @@ pub(crate) async fn list(
         .map_err(internal)?
         .query_map(params![who.organization], job_row)
         .map_err(internal)?
+        .map(|j| j.map(|j| shown(&who, j)))
         .collect::<Result<Vec<_>, _>>()
         .map(axum::Json)
         .map_err(internal)
     })
     .await
+}
+
+/// Job `j` as `who` sees it. Guests look at the jobs, but the address a result goes to can
+/// hold a key of whoever waits for it.
+fn shown(who: &Caller, j: JobInfo) -> JobInfo {
+    JobInfo {
+        callback: j.callback.filter(|_| may_work(who).is_ok()),
+        ..j
+    }
 }
 
 /// `GET /jobs/{id}`: the job's status (ECS-045).
@@ -829,7 +844,7 @@ pub(crate) async fn get_job(
     UrlPath(id): UrlPath<String>,
 ) -> Result<axum::Json<JobInfo>, ApiError> {
     with(s, h, move |c, who| {
-        job(c, Some(&who.organization), &id).map(axum::Json)
+        job(c, Some(&who.organization), &id).map(|j| axum::Json(shown(&who, j)))
     })
     .await
 }

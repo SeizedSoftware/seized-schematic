@@ -5277,6 +5277,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "seized-i18n"
+version = "0.1.0"
+dependencies = [
+ "toml",
+]
+
+[[package]]
 name = "seized-io"
 version = "0.1.0"
 dependencies = [
@@ -5341,6 +5348,7 @@ dependencies = [
  "seized-cloud",
  "seized-core",
  "seized-geom",
+ "seized-i18n",
  "seized-io",
  "seized-remote",
  "seized-server",
@@ -5391,6 +5399,7 @@ dependencies = [
  "seized-cloud",
  "seized-core",
  "seized-geom",
+ "seized-i18n",
  "seized-store",
  "serde",
  "serde_json",

@@ -82,6 +82,11 @@ pub enum Copying {
     Items(crate::edit3d_ui::Items3d),
     /// The layout spaces on the clipboard (P3D-007).
     LayoutSpaces(crate::layout_copy_ui::PasteLayouts),
+    /// The 3D macro in hand, at `frame` of mounting surface `surface` (P3D-044).
+    Macro3d {
+        surface: ObjectId,
+        frame: seized_geom::model3d::Rigid,
+    },
 }
 
 impl Copying {
@@ -91,7 +96,7 @@ impl Copying {
             Copying::Paste { page, .. }
             | Copying::Duplicate { page, .. }
             | Copying::Transformed { page, .. } => Some(*page),
-            Copying::Items(_) | Copying::LayoutSpaces(_) => None,
+            Copying::Items(_) | Copying::LayoutSpaces(_) | Copying::Macro3d { .. } => None,
         }
     }
 }
@@ -1808,6 +1813,10 @@ impl AppState {
                 .layout_clipboard
                 .as_ref()
                 .is_some_and(|c| c.copies.iter().any(|c| c.objects.iter().any(is_numbered))),
+            Copying::Macro3d { .. } => {
+                let m = self.tools3d.macro_in_hand.as_ref();
+                m.is_some_and(|m| m.body.body.elements.iter().any(is_numbered))
+            }
         }
     }
 
@@ -1834,6 +1843,9 @@ impl AppState {
             Copying::Transformed { page, by } => self.transform_elements(page, &by, true),
             Copying::Items(items) => self.copy_items_3d(&items),
             Copying::LayoutSpaces(d) => self.paste_layout_spaces(&d).map(|_| ()),
+            Copying::Macro3d { surface, frame } => {
+                self.insert_3d_macro(surface, &frame).map(|_| ())
+            }
         };
         self.paste_mode = None;
         done

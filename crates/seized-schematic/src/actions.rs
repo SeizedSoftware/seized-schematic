@@ -3407,6 +3407,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     );
     r.enabled_when("edit.reset_property_arrangement", |s| {
         s.selected_component().is_some()
+            || (s.mouse_space().is_some() && !s.selected_items_3d().is_empty())
     });
     r.register(
         def("insert.symbol", "Symbol…", "Insert a symbol", None),
@@ -5585,6 +5586,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::piping_tools_ui::register(&mut r);
     crate::layout_space_ui::register(&mut r);
     crate::import3d_ui::register(&mut r);
+    crate::interpret3d_ui::register(&mut r);
     crate::logic3d_ui::register(&mut r);
     crate::mounting_nav::register(&mut r);
     crate::tools3d_ui::register(&mut r);
@@ -5619,6 +5621,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::assistant_ui::register(&mut r);
     crate::network_ui::register(&mut r);
     crate::cloud_library::register(&mut r);
+    crate::cloud_parts_upload::register(&mut r);
     crate::catalog_ui::register(&mut r);
     crate::viewer_publish::register(&mut r);
     crate::harness_library_ui::register(&mut r);
@@ -5832,6 +5835,7 @@ pub fn default_ribbon() -> Ribbon {
                             labelled("data.layout_spaces_navigator", "Layout spaces"),
                             button("view.layout_space_views"),
                             labelled("layout_space.import_step", "Import 3D data"),
+                            labelled("macros.from_step", "Macros from STEP"),
                             labelled("layout_space.import_design_space", "Import design space"),
                         ],
                     ),
@@ -6527,6 +6531,18 @@ pub fn default_ribbon() -> Ribbon {
                 "Master data",
                 false,
                 vec![
+                    // MD-006, PART-038, CLD-065: what is kept in the cloud too.
+                    group(
+                        "master.cloud",
+                        "Cloud",
+                        vec![
+                            button("data.cloud_master_data"),
+                            button("parts.cloud_sync"),
+                            button("parts.cloud_upload"),
+                            button("parts.library_update"),
+                            button("data.cloud_delete_local"),
+                        ],
+                    ),
                     group(
                         "master.symbols",
                         "Symbols",

@@ -995,7 +995,7 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.run_steps(3);
     assert_eq!(h.state().state.mounting_nav.selected, ids);
     let s = &h.state().state;
-    assert_eq!(s.devices_to_place(&ids), [ids[1]]);
+    assert_eq!(s.devices_to_place(&ids), [ids[1].into()]);
 
     // While the second is in hand a line leads to the first, which it is wired to.
     use seized_core::connection as cn;
@@ -1059,7 +1059,8 @@ fn placed_devices_are_marked_gone_to_and_taken_out_of_the_layout_space() {
     h.get_by_role_and_label(Role::Button, "Yes").click();
     h.run_steps(4);
     assert_eq!(count(&h), before);
-    assert_eq!(h.state().state.devices_to_place(&ids), ids);
+    let units: Vec<_> = ids.iter().map(|id| (*id).into()).collect();
+    assert_eq!(h.state().state.devices_to_place(&ids), units);
 }
 
 #[test]
@@ -2316,4 +2317,413 @@ fn panels_and_rails_are_placed_from_their_parts() {
     click_on(&mut h, panel, (400.0, 300.0));
     let id = newest(&h, &was);
     assert!(pr::rows(doc(&h), id).is_empty());
+}
+
+#[test]
+fn a_surface_the_mouse_rests_on_is_kept_until_it_is_released() {
+    // P3D-012: automatic activation, and Go to for another surface.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, left) = with_panel(tmp.path());
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    let beside = seized_core::edit3d::shift(v3(700.0, 0.0, 0.0));
+    s.place_free_panel_at(space, &beside, (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(4);
+    look(&mut h, Viewpoint::Top);
+    let right = surface(&h, "MP2");
+    let under = |h: &Checked| {
+        let r = h.state().state.tools3d.running.as_ref().unwrap();
+        r.under.and_then(|p| p.surface).map(|s| s.0)
+    };
+    command(&mut h, "Place", "Mounting rail");
+    let (at_left, at_right) = (on(&h, left, (200.0, 300.0)), on(&h, right, (200.0, 300.0)));
+    // Passing over a surface activates nothing.
+    point(&mut h, at_left);
+    assert_eq!(h.state().state.tools3d.held_surface, None);
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(right));
+    point(&mut h, at_left);
+    h.run_steps(6);
+    assert_eq!(h.state().state.tools3d.held_surface, Some(left));
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(left));
+    h.get_by_label("Release surface").click();
+    h.run_steps(2);
+    point(&mut h, at_right);
+    assert_eq!(under(&h), Some(right));
+    h.run_steps(6);
+    assert_eq!(h.state().state.tools3d.held_surface, Some(right));
+    // Go to (graphic) on another node, and the command goes on.
+    let panel = doc(&h).get(left).unwrap().parent.unwrap();
+    h.state_mut().state.go_to_items_3d(&[panel]).unwrap();
+    h.run_steps(2);
+    assert_eq!(h.state().state.tools3d.held_surface, None);
+    assert!(h.state().state.tools3d.running.is_some());
+}
+
+/// An item drawn by `model`, put on `surface` with its origin at `at`.
+fn put_model(
+    h: &mut Checked,
+    surface: ObjectId,
+    model: &seized_geom::model3d::Model,
+    at: (f64, f64),
+) -> ObjectId {
+    let id = h
+        .state_mut()
+        .state
+        .place_built("Place", |doc, store| {
+            let s = doc.get(surface).unwrap();
+            let on = p3::placement(s).then_inner(&seized_core::edit3d::shift(v3(at.0, at.1, 0.0)));
+            let o = p3::new_item(s.parent.unwrap(), "U", &store(model)?, &on, "");
+            Ok((o.id, vec![seized_core::command::Change::Insert(o)]))
+        })
+        .unwrap();
+    h.run_steps(4);
+    id
+}
+
+/// The mounting surfaces of `item`.
+fn surfaces_of(h: &Checked, item: ObjectId) -> Vec<ObjectId> {
+    use seized_core::logic3d::{self as lg, Kind};
+    lg::of_item(doc(h), item)
+        .into_iter()
+        .filter(|o| lg::kind(o) == Some(Kind::MountingSurface))
+        .map(|o| o.id)
+        .collect()
+}
+
+#[test]
+fn a_surface_is_defined_while_placing_and_faces_in_one_plane_are_merged_when_asked() {
+    // P3D-027: a U of three cuboids, the tops of its legs in one plane.
+    use seized_geom::model3d::Model;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let leg = Model::cuboid(v3(0.0, 0.0, 0.0), v3(100.0, 400.0, 100.0));
+    let mut u = leg.clone();
+    u.append(&Model::cuboid(v3(100.0, 0.0, 0.0), v3(300.0, 400.0, 20.0)));
+    u.append(&Model::cuboid(v3(300.0, 0.0, 0.0), v3(400.0, 400.0, 100.0)));
+    let item = put_model(&mut h, panel, &u, (100.0, 100.0));
+    look(&mut h, Viewpoint::Top);
+    let top = |h: &Checked, x: f64| on(h, panel, (100.0 + x, 300.0)) + v3(0.0, 0.0, 100.0);
+    command(&mut h, "Place", "Mounting rail");
+    command(&mut h, "Mounting aids", "Mounting surface");
+    let left = top(&h, 50.0);
+    click(&mut h, left);
+    assert!(h.query_by_label("Merge surfaces").is_some());
+    assert!(surfaces_of(&h, item).is_empty());
+    h.get_by_label("No").click();
+    h.run_steps(3);
+    let one = surfaces_of(&h, item);
+    assert_eq!(one.len(), 1);
+    let size = |h: &Checked, id| ar::size_of(doc(h).get(id).unwrap());
+    assert_eq!(size(&h, one[0]), (100.0, 400.0));
+    // The rail is still in hand and starts on the new surface; no dialog came between.
+    assert!(h.state().state.dialog.is_none());
+    let running = |h: &Checked| h.state().state.tools3d.running.clone().unwrap();
+    assert!(matches!(running(&h).command, Command::Length(_)));
+    click(&mut h, left);
+    assert_eq!(running(&h).picks[0].surface.unwrap().0, one[0]);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().state.tools3d.running.is_none());
+    // By itself: all of them, then its properties.
+    command(&mut h, "Mounting aids", "Mounting surface");
+    let right = top(&h, 350.0);
+    click(&mut h, right);
+    h.get_by_label("Yes").click();
+    h.run_steps(3);
+    let all = surfaces_of(&h, item);
+    let merged = all.into_iter().find(|id| *id != one[0]).unwrap();
+    assert_eq!(size(&h, merged), (400.0, 400.0));
+    assert!(h.state().state.dialog.is_some());
+}
+
+#[test]
+fn a_mounting_surface_is_selected_by_its_outline_while_the_aids_show() {
+    // P3D-033.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    look(&mut h, Viewpoint::Top);
+    let edge = on(&h, panel, (0.0, 300.0));
+    click(&mut h, edge);
+    let item = doc(&h).get(panel).unwrap().parent.unwrap();
+    assert_ne!(h.state().state.selection3d, [panel]);
+    h.state_mut().state.view3d.show_aids = true;
+    h.run_steps(3);
+    let edge = on(&h, panel, (0.0, 350.0));
+    click(&mut h, edge);
+    assert_eq!(h.state().state.selection3d, [panel]);
+    click_on(&mut h, panel, (300.0, 300.0));
+    assert_eq!(h.state().state.selection3d, [item]);
+    click(&mut h, edge);
+    h.state_mut().state.delete_selected_3d().unwrap();
+    assert!(doc(&h).get(panel).is_none() && doc(&h).get(item).is_some());
+}
+
+#[test]
+fn an_item_has_a_property_arrangement_bound_to_its_definition_and_shows_its_templates() {
+    // P3D-045, DEV-040, DEV-053.
+    use seized_core::component as cp;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let first = rail(&mut h, panel, 200.0, (100.0, 400.0));
+    let second = rail(&mut h, panel, 500.0, (100.0, 400.0));
+    let shown = |h: &Checked, id| -> Vec<String> {
+        let a = cp::arrangements(doc(h), doc(h).get(id).unwrap()).unwrap();
+        a.shown.properties.into_iter().map(|p| p.property).collect()
+    };
+    // The default: what the layout space labels its items with.
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let labels = seized_core::command::Change::set(
+        space,
+        seized_core::layout_space::LABELS_KEY,
+        Value::Text("item_description\npart_number".into()),
+    );
+    h.state_mut()
+        .state
+        .commit_3d("Labels", vec![labels])
+        .unwrap();
+    assert_eq!(shown(&h, first), ["item_description", "part_number"]);
+    h.state_mut().state.layout_space_properties(first);
+    h.run_steps(3);
+    h.get_by_label("Function templates").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("The item has no part").is_some());
+    h.get_by_label("Display").click();
+    h.run_steps(2);
+    let Some(crate::state::Dialog::Component(d)) = h.state_mut().state.dialog.as_mut() else {
+        panic!("no properties");
+    };
+    let display = d.display.as_mut().unwrap();
+    display.arrangement.properties.truncate(1);
+    let (subject, one) = (
+        display.symbol.clone(),
+        display.arrangement.properties.clone(),
+    );
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
+    assert_eq!(shown(&h, first), ["item_description"]);
+    assert_eq!(shown(&h, second).len(), 2);
+    // Reset, then one saved as the default for all rails, not for the panel.
+    h.state_mut().state.selection3d = vec![first];
+    h.state_mut()
+        .run("edit.reset_property_arrangement", &mut Default::default());
+    assert_eq!(shown(&h, first).len(), 2);
+    let root = h.state().state.project.as_ref().unwrap().root;
+    let save =
+        seized_core::project_arrangements::save(doc(&h), root, "Rails", &subject, &one, true);
+    h.state_mut()
+        .state
+        .commit_3d("Save", save.unwrap())
+        .unwrap();
+    let of_panel = doc(&h).get(panel).unwrap().parent.unwrap();
+    assert_eq!((shown(&h, first).len(), shown(&h, second).len()), (1, 1));
+    assert_eq!(shown(&h, of_panel).len(), 2);
+}
+
+#[test]
+fn a_layer_of_its_own_hides_items_of_the_layout_space() {
+    // PDAT-018: a whole layout space or what is selected there; PDAT-014: hidden with it.
+    use crate::layer_ui::Scope;
+    use seized_core::layers;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let one = rail(&mut h, panel, 200.0, (100.0, 400.0));
+    let layer = h.state_mut().state.new_layer().unwrap();
+    let s = &mut h.state_mut().state;
+    s.selection3d = vec![one];
+    let to = |s: &mut crate::state::AppState, scope, from, to| s.reassign_layer(scope, from, to);
+    assert_eq!(
+        to(s, Scope::SpaceSelection, layers::GRAPHICS_3D, layer),
+        Ok(1)
+    );
+    s.set_layer(layer, layers::VISIBLE_KEY, Some(Value::Bool(false)))
+        .unwrap();
+    h.run_steps(3);
+    assert!(h.state().state.view3d.picker.body(one).is_none());
+    let s = &mut h.state_mut().state;
+    assert_eq!(to(s, Scope::Space, layer, layers::GRAPHICS_3D), Ok(1));
+    h.run_steps(3);
+    assert!(h.state().state.view3d.picker.body(one).is_some());
+    assert_eq!(
+        to(
+            &mut h.state_mut().state,
+            Scope::Space,
+            layers::GRAPHICS_3D,
+            layer
+        ),
+        Ok(2),
+        "the rail and its panel"
+    );
+}
+
+/// Gives device `function` part `number` of the parts database.
+fn give_part(h: &mut Checked, function: ObjectId, number: &str) {
+    use seized_core::part_reference as pr;
+    let s = &mut h.state_mut().state;
+    let db = s.parts.as_ref().unwrap().session.doc.clone();
+    let project = s.project.as_mut().unwrap();
+    let wanted = [(number.to_string(), String::new())];
+    let mut changes = pr::store_parts(&project.session.doc, &db, &wanted).unwrap();
+    changes.extend(pr::new_references(function, &[pr::Row::new(number, "")]).unwrap());
+    project.session.commit_system("part", changes).unwrap();
+}
+
+fn part_numbers(h: &Checked, items: &[ObjectId]) -> Vec<String> {
+    use seized_core::placement3d as p3;
+    let part = |id: &ObjectId| p3::part_of(doc(h), doc(h).get(*id).unwrap());
+    let number = |p: &seized_core::object::Object| p.text(seized_core::parts::NUMBER_KEY).into();
+    items
+        .iter()
+        .map(|id| part(id).map_or(String::new(), number))
+        .collect()
+}
+
+fn mounted(h: &Checked, device: ObjectId) -> seized_core::devices3d::Mounted {
+    let groups = h.state().state.mounting_devices();
+    let mut all = groups.into_iter().flat_map(|g| g.devices);
+    all.find(|d| d.id == device).unwrap()
+}
+
+#[test]
+fn an_assembly_can_be_placed_in_separate_parts() {
+    // PART-023: a main switch split between the panel and the door.
+    use seized_core::part_structure as ps;
+    use seized_core::value::Value;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    sized_part(&mut h, "SWITCH", [60.0, 80.0, 70.0], &[]);
+    sized_part(&mut h, "HANDLE", [40.0, 40.0, 30.0], &[]);
+    use seized_core::format::Choice;
+    let kind = Value::Int(seized_core::parts::RecordType::Assembly.code());
+    let more = [
+        (seized_core::parts::RECORD_TYPE_KEY, kind),
+        (ps::DISTRIBUTED_ASSEMBLY_KEY, Value::Bool(true)),
+    ];
+    let assembly = sized_part(&mut h, "SET", [60.0, 80.0, 100.0], &more);
+    for number in ["SWITCH", "HANDLE"] {
+        let db = h.state_mut().state.parts.as_mut().unwrap();
+        let row = [(ps::POS_PART_KEY, Value::Text(number.into()))];
+        let (_, c) = ps::POSITIONS.add(&db.session.doc, assembly, &row);
+        db.session.commit("row", vec![c]).unwrap();
+    }
+    let q1 = devices(&mut h, &["Q1"])[0];
+    give_part(&mut h, q1, "SET");
+    h.state_mut().state.mounting_nav.selected = vec![q1];
+    command(&mut h, "Place", "Place devices");
+    click_on(&mut h, panel, (100.0, 200.0));
+    let placed = mounted(&h, q1);
+    assert_eq!(part_numbers(&h, &placed.items), ["SWITCH"]);
+    assert!(placed.to_place(), "the handle is in hand");
+    assert_eq!(h.state().state.mounting_nav.selected, [q1]);
+    click_on(&mut h, panel, (300.0, 200.0));
+    let placed = mounted(&h, q1);
+    let mut numbers = part_numbers(&h, &placed.items);
+    numbers.sort();
+    assert_eq!(numbers, ["HANDLE", "SWITCH"]);
+    assert!(!placed.to_place() && h.state().state.tools3d.running.is_none());
+    // The assembly is counted once: the items have no references of their own.
+    let refs = |id: &ObjectId| seized_core::part_reference::references(doc(&h), *id).len();
+    assert_eq!(placed.items.iter().map(refs).sum::<usize>(), 0);
+    // EDT-036: the Go to list of the device leads to both.
+    let s = &mut h.state_mut().state;
+    s.fill_go_to(q1, seized_core::find::GoTo::CrossReferenced)
+        .unwrap();
+    assert!(placed.items.iter().all(|id| s.results.go_to.contains(id)));
+    // The handle deleted is to be placed again, alone.
+    let handle = placed.items.iter().zip(part_numbers(&h, &placed.items));
+    let handle = handle.filter(|(_, n)| n == "HANDLE").map(|(id, _)| *id);
+    let handle: Vec<ObjectId> = handle.collect();
+    let s = &mut h.state_mut().state;
+    s.delete_items_3d(&handle).unwrap();
+    let left = s.devices_to_place(&[q1]);
+    let part = left[0].part(&s.session().unwrap().doc).unwrap();
+    assert_eq!(
+        (left.len(), part.text(seized_core::parts::NUMBER_KEY)),
+        (1, "HANDLE")
+    );
+    s.place_unit_3d(left[0]).unwrap();
+    click_on(&mut h, panel, (300.0, 500.0));
+    assert!(!mounted(&h, q1).to_place());
+}
+
+#[test]
+fn place_in_the_device_navigator_puts_a_mechanical_device_into_the_layout_space() {
+    // FUN-015: all unplaced mechanical functions of the device, whichever is chosen.
+    use seized_core::{command::Change, function};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    let functions = devices(&mut h, &["U1", "U1"]);
+    let gland = "mechanics/system_accessories/system_accessories/general/cable_gland";
+    let kind = |id: &ObjectId| {
+        let gland = seized_core::value::Value::Text(gland.into());
+        Change::set(*id, function::DEFINITION_KEY, gland)
+    };
+    let changes = functions.iter().map(kind).collect();
+    let project = h.state_mut().state.project.as_mut().unwrap();
+    project.session.commit("kind", changes).unwrap();
+    for (f, number) in functions.iter().zip(["LEFT", "RIGHT"]) {
+        sized_part(&mut h, number, [30.0, 30.0, 20.0], &[]);
+        give_part(&mut h, *f, number);
+    }
+    let s = &mut h.state_mut().state;
+    s.place_functions(vec![functions[1]]).unwrap();
+    click_on(&mut h, panel, (100.0, 200.0));
+    click_on(&mut h, panel, (200.0, 200.0));
+    let device = h.state().state.devices_of(&functions)[0];
+    let placed = mounted(&h, device);
+    let mut numbers = part_numbers(&h, &placed.items);
+    numbers.sort();
+    assert_eq!(numbers, ["LEFT", "RIGHT"]);
+    assert!(!placed.to_place());
+}
+
+#[test]
+fn a_busbar_system_goes_between_two_clicks_as_its_part_says() {
+    // P3D-017.
+    use seized_core::{busbars3d as bb, value::Value};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let parts = tmp.path().join("Parts");
+    h.state_mut().state.create_parts_database(&parts).unwrap();
+    command(&mut h, "Place", "Busbar system");
+    let text = |t: &str| Value::Text(t.into());
+    sized_part(&mut h, "RAIL", [1.0, 30.0, 10.0], &[]);
+    let mut values = vec![
+        ("part.busbars_part_number", text("RAIL")),
+        ("part.busbars_number_of_rails", Value::Int(4)),
+        ("part.busbars_rail_spacing", Value::Dec(60.0)),
+    ];
+    let incomplete = sized_part(&mut h, "SHORT", [1.0, 1.0, 1.0], &values);
+    choose_part_3d(&mut h, incomplete);
+    let told = h.state().state.status.clone();
+    assert!(told.contains("no distance to the mounting panel"), "{told}");
+    let distance = "part.busbars_distance_between_rails_and_mounting_panel";
+    values.push((distance, Value::Dec(40.0)));
+    let part = sized_part(&mut h, "SYSTEM", [1.0, 1.0, 1.0], &values);
+    choose_part_3d(&mut h, part);
+    assert_eq!(h.state().state.place_ui.busbars.poles, 4);
+    click_on(&mut h, panel, (100.0, 400.0));
+    click_on(&mut h, panel, (500.0, 400.0));
+    let system = doc(&h).iter().find(|o| bb::busbars_of(o).is_some());
+    let system = system.unwrap().id;
+    let poles = doc(&h).children(system).filter(|o| bb::is_pole(o));
+    let poles: Vec<ObjectId> = poles.map(|o| o.id).collect();
+    assert_eq!(part_numbers(&h, &poles), ["RAIL"; 4]);
+    let length = seized_core::mechanics3d::length_of(doc(&h).get(poles[0]).unwrap());
+    assert!((length - 400.0).abs() < 1e-6, "{length}");
+    // A pole is made shorter alone.
+    h.state_mut()
+        .state
+        .change_length_3d(poles[0], 300.0, false)
+        .unwrap();
+    let lengths = poles
+        .iter()
+        .map(|id| seized_core::mechanics3d::length_of(doc(&h).get(*id).unwrap()));
+    assert_eq!(lengths.map(f64::round).sum::<f64>(), 1500.0);
 }

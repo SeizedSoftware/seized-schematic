@@ -2,7 +2,7 @@
 "use strict";
 
 (() => {
-  const { T, L, h, ask, json, task, attempt } = Shell;
+  const { T, L, h, json, attempt } = Shell;
   const main = document.getElementById("main");
   const PATH = "/downloads/";
   /** Earlier releases that are offered. */
@@ -10,14 +10,6 @@
   const TABS = [["latest", L("Latest release")], ["tools", L("Tools")], ["addons", L("Add-ons")],
     ["archive", L("Archive")]];
   let list = null, tab = "latest";
-
-  // The sign-in goes in a header, which a plain link cannot send.
-  async function download(file) {
-    const blob = await task(file.name, ask("GET", PATH + "files/" + encodeURIComponent(file.name)).then((r) => r.blob()));
-    const url = URL.createObjectURL(blob);
-    h("a", { href: url, download: file.name }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-  }
 
   /** `files` with those of the system chosen in the settings (CLD-013) first. */
   function ordered(files) {
@@ -32,7 +24,7 @@
     const get = (f) => async (e) => {
       const button = e.currentTarget;
       button.disabled = true;
-      await attempt(() => download(f));
+      await attempt(() => Shell.save(PATH + "files/" + encodeURIComponent(f.name), f.name));
       button.disabled = false;
     };
     return h("div", { className: "scroll" }, h("table", {},

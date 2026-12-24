@@ -28,6 +28,7 @@ indexmap = "2.14.2"
 # The user's downloads folder (ADR-0228); seized-store already builds it.
 directories = "6.0.0"
 seized-core.workspace = true
+seized-i18n.workspace = true
 seized-geom.workspace = true
 seized-io.workspace = true
 seized-store.workspace = true

@@ -8,6 +8,7 @@ use seized_core::symbol::{
 use seized_core::symbol_starter::catalogue;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The folder of library `name` in `symbols_dir`.
 pub fn library_dir(symbols_dir: &Path, name: &str) -> PathBuf {
@@ -51,6 +52,46 @@ pub fn load_named(symbols_dir: &Path, name: &str) -> Result<SymbolLibrary, Strin
     load(&dir)
 }
 
+/// Library folders nothing is written into for now, once for each [`Lock`] on them.
+static LOCKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn locked() -> MutexGuard<'static, Vec<PathBuf>> {
+    LOCKED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps library folders from being edited while they are moved to or from the cloud
+/// (MD-004). They are free again when it is dropped.
+#[derive(Debug)]
+pub struct Lock(Vec<PathBuf>);
+
+/// Locks the library folders `dirs`.
+pub fn lock(dirs: impl IntoIterator<Item = PathBuf>) -> Lock {
+    let dirs: Vec<PathBuf> = dirs.into_iter().collect();
+    locked().extend(dirs.iter().cloned());
+    Lock(dirs)
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let mut all = locked();
+        for d in &self.0 {
+            if let Some(n) = all.iter().position(|x| x == d) {
+                all.swap_remove(n);
+            }
+        }
+    }
+}
+
+fn check_free(dir: &Path) -> Result<(), String> {
+    if locked().iter().any(|d| d == dir) {
+        return Err(format!(
+            "{} is being transferred to or from the cloud: wait until that is done",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
 /// The folder of library `name` to write into; a delivered library gets its folder now.
 pub fn folder_for_writing(symbols_dir: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = library_dir(symbols_dir, name);
@@ -59,6 +100,7 @@ pub fn folder_for_writing(symbols_dir: &Path, name: &str) -> Result<PathBuf, Str
     {
         return write(symbols_dir, &lib);
     }
+    check_free(&dir)?;
     Ok(dir)
 }
 
@@ -112,6 +154,7 @@ pub fn open_for_editing(symbols_dir: &Path, name: &str) -> Result<SymbolLibrary,
     if lib.info.read_only {
         return Err(SymbolError::ReadOnly(lib.name).to_string());
     }
+    check_free(&library_dir(symbols_dir, name))?;
     Ok(lib)
 }
 
@@ -124,6 +167,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 /// Write a whole library as folder `symbols_dir/<name>.sschsym`.
 pub fn write(symbols_dir: &Path, lib: &SymbolLibrary) -> Result<PathBuf, String> {
     let dir = library_dir(symbols_dir, &lib.name);
+    check_free(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
     let info = toml::to_string(&lib.info).map_err(|e| e.to_string())?;
     write_atomic(&dir.join(LIBRARY_FILE), &info)?;
@@ -136,6 +180,7 @@ pub fn write(symbols_dir: &Path, lib: &SymbolLibrary) -> Result<PathBuf, String>
 /// Save one symbol into its library folder, touching no other file (DEV-017).
 pub fn save_symbol(dir: &Path, symbol: &Symbol) -> Result<(), String> {
     symbol.validate().map_err(|e| e.to_string())?;
+    check_free(dir)?;
     let info_path = dir.join(LIBRARY_FILE);
     let info: LibraryInfo =
         toml::from_str(&fs::read_to_string(&info_path).map_err(|e| io(&info_path, e))?)
@@ -173,6 +218,7 @@ pub fn create(symbols_dir: &Path, lib: &SymbolLibrary) -> Result<PathBuf, String
 
 /// Replaces the properties of the library in `dir` (MD-016), touching no symbol.
 pub fn write_info(dir: &Path, info: &LibraryInfo) -> Result<(), String> {
+    check_free(dir)?;
     let text = toml::to_string(info).map_err(|e| e.to_string())?;
     write_atomic(&dir.join(LIBRARY_FILE), &text)
 }
@@ -260,6 +306,23 @@ pub fn install_delivered(symbols_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_being_transferred_is_not_edited() {
+        // MD-004: the libraries being transferred are locked meanwhile, the others are not.
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for name in ["Mine", "Other"] {
+            create(dir, &SymbolLibrary::new(name, "test")).unwrap();
+        }
+        let lock = lock([library_dir(dir, "Mine")]);
+        assert!(open_for_editing(dir, "Mine").is_err());
+        assert!(folder_for_writing(dir, "Mine").is_err());
+        assert!(load_named(dir, "Mine").is_ok(), "it can be read");
+        assert!(open_for_editing(dir, "Other").is_ok());
+        drop(lock);
+        assert!(open_for_editing(dir, "Mine").is_ok());
+    }
 
     #[test]
     fn libraries_are_created_exported_imported_and_scaled() {

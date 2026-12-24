@@ -325,7 +325,7 @@ fn send_invitation(
 }
 
 /// The language the caller reads: their mails to others are in it too.
-fn language_of(c: &Connection, who: &Caller) -> Result<String, ApiError> {
+pub(crate) fn language_of(c: &Connection, who: &Caller) -> Result<String, ApiError> {
     let identity: Option<String> = c
         .query_row(
             "SELECT identity FROM accounts WHERE id = ?1",

@@ -4,6 +4,7 @@
 //! goes to data management with it.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use seized_core::viewer::{Form, FormModel, FormPage, ViewerProject};
 use seized_io::svg;
@@ -54,6 +55,13 @@ impl AppState {
         })
     }
 
+    /// Writes [`AppState::viewer_form`] into `file`, as the server takes it.
+    pub fn write_viewer_form(&mut self, file: &Path) -> Result<(), String> {
+        let form = self.viewer_form()?;
+        std::fs::write(file, serde_json::to_vec(&form).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("{}: {e}", file.display()))
+    }
+
     /// Every layout space as glTF for the viewer's 3D area (CLD-082, ADR-0152), with the 3D
     /// export's meshes at its finest detail.
     fn viewer_models(&self) -> Result<Vec<FormModel>, String> {
@@ -81,12 +89,10 @@ impl AppState {
         c: &Connection,
         folder: &str,
     ) -> Result<ViewerProject, String> {
-        let form = self.viewer_form()?;
-        let item = self.cloud_upload_project(c, folder, false)?;
         let work = WorkDir::new()?;
         let file = work.path().join("form.json");
-        std::fs::write(&file, serde_json::to_vec(&form).map_err(|e| e.to_string())?)
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+        self.write_viewer_form(&file)?;
+        let item = self.cloud_upload_project(c, folder, false)?;
         let project = self.cloud_client(c)?.publish_viewer(&item.id, &file)?;
         self.status = format!(
             "{} {} {}",

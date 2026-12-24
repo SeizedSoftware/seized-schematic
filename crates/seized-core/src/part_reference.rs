@@ -143,6 +143,21 @@ pub fn new_references(function: ObjectId, rows: &[Row]) -> Result<Vec<Change>, S
     Ok(out)
 }
 
+/// Gives item `id`, which `changes` insert, part `row` as its own: the item becomes a main
+/// function, for the lists.
+pub fn give(id: ObjectId, row: &Row, changes: &mut Vec<Change>) -> Result<(), String> {
+    for c in changes.iter_mut() {
+        if let Change::Insert(o) = c
+            && o.id == id
+        {
+            let main = Value::Bool(true);
+            o.props.insert_raw(crate::function::MAIN_KEY, 0, main);
+        }
+    }
+    changes.extend(new_references(id, std::slice::from_ref(row))?);
+    Ok(())
+}
+
 /// The references whose function `applied` removes (ADR-0065): they go with it, whichever
 /// command deleted it.
 pub fn orphaned(doc: &Document, applied: &[Change]) -> Vec<Change> {
@@ -294,7 +309,15 @@ pub fn copy_parts_into(
         .filter(|[n, v]| parts::find(central, n, v).is_some())
         .map(<(String, String)>::from)
         .collect();
-    for (number, variant) in wanted.iter().chain(&applicators).chain(&rails) {
+    // PART-023: the parts an assembly places separately, for their sizes and 3D macros.
+    let separate: Vec<(String, String)> = wanted
+        .iter()
+        .filter_map(|(n, v)| parts::find(central, n, v))
+        .flat_map(|p| crate::part_structure::placed_separately(central, p))
+        .map(|p| (Part(p).number().to_string(), Part(p).variant().to_string()))
+        .collect();
+    let named = applicators.iter().chain(&rails).chain(&separate);
+    for (number, variant) in wanted.iter().chain(named) {
         if done.contains(&(number.clone(), variant.clone())) {
             continue;
         }

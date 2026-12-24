@@ -182,6 +182,14 @@ const FLIP: Quat = Quat {
     z: 0.0,
 };
 
+/// Between a face and what stands on it: Z turned round, X kept.
+pub fn flip() -> Rigid {
+    Rigid {
+        translation: v3(0.0, 0.0, 0.0),
+        rotation: FLIP,
+    }
+}
+
 /// A rotation of `degrees` about Z.
 pub fn about_z(degrees: f64) -> Rigid {
     let h = degrees.to_radians() / 2.0;
@@ -199,13 +207,9 @@ pub fn about_z(degrees: f64) -> Rigid {
 /// The world transform of an item placed with its handle frame `handle` (item coordinates)
 /// on mounting frame `target` (world), turned `degrees` about the target's Z (ADR-0128).
 pub fn place(handle: &Rigid, target: &Rigid, degrees: f64) -> Rigid {
-    let flip = Rigid {
-        translation: v3(0.0, 0.0, 0.0),
-        rotation: FLIP,
-    };
     target
         .then_inner(&about_z(degrees))
-        .then_inner(&flip)
+        .then_inner(&flip())
         .then_inner(&handle.inverse())
 }
 
@@ -589,6 +593,14 @@ pub fn mounting_surface(
     frame: &Rigid,
     outline: &[(f64, f64)],
 ) -> Object {
+    outline_values(outline).into_iter().fold(
+        new(item, Kind::MountingSurface, name, frame),
+        |o, (k, v)| with(o, k, v),
+    )
+}
+
+/// What a mounting surface stores of `outline`, whose corner lies on its origin.
+fn outline_values(outline: &[(f64, f64)]) -> [(&'static str, Value); 3] {
     let (w, h) = outline
         .iter()
         .fold((0.0f64, 0.0f64), |(w, h), (x, y)| (w.max(*x), h.max(*y)));
@@ -598,11 +610,11 @@ pub fn mounting_surface(
         (HEIGHT_KEY, Value::Dec(h)),
         (OUTLINE_KEY, Value::Text(text.join(";"))),
     ]
-    .into_iter()
-    .fold(
-        new(item, Kind::MountingSurface, name, frame),
-        |o, (k, v)| with(o, k, v),
-    )
+}
+
+/// The changes giving mounting surface `id` the outline `outline`.
+pub(crate) fn set_outline(id: ObjectId, outline: &[(f64, f64)]) -> [Change; 3] {
+    outline_values(outline).map(|(k, v)| Change::set(id, k, v))
 }
 
 /// A surface's outline points in surface coordinates.
@@ -746,18 +758,7 @@ pub fn adjust_x_axis(o: &Object, a: Vec3, b: Vec3) -> Result<Vec<Change>, String
         .collect();
     let (frame, new_outline) = surface_frame(&corners, z, dir);
     let mut changes = p3::set_placement(o.id, &frame);
-    let (w, h) = new_outline
-        .iter()
-        .fold((0.0f64, 0.0f64), |(w, h), (x, y)| (w.max(*x), h.max(*y)));
-    let text: Vec<String> = new_outline
-        .iter()
-        .map(|(x, y)| format!("{x},{y}"))
-        .collect();
-    changes.extend([
-        Change::set(o.id, WIDTH_KEY, Value::Dec(w)),
-        Change::set(o.id, HEIGHT_KEY, Value::Dec(h)),
-        Change::set(o.id, OUTLINE_KEY, Value::Text(text.join(";"))),
-    ]);
+    changes.extend(set_outline(o.id, &new_outline));
     Ok(changes)
 }
 
@@ -864,16 +865,8 @@ pub fn resize_surface(doc: &Document, o: &Object, to: Limits) -> Result<Vec<Chan
         rotation: Quat::IDENTITY,
     };
     let field = crate::machining::field_rect(doc, o);
-    let outline: Vec<String> = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]
-        .iter()
-        .map(|(x, y)| format!("{x},{y}"))
-        .collect();
     let mut changes = p3::set_placement(o.id, &p3::placement(o).then_inner(&shift(dx, dy)));
-    changes.extend([
-        Change::set(o.id, WIDTH_KEY, Value::Dec(w)),
-        Change::set(o.id, HEIGHT_KEY, Value::Dec(h)),
-        Change::set(o.id, OUTLINE_KEY, Value::Text(outline.join(";"))),
-    ]);
+    changes.extend(set_outline(o.id, &[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)]));
     changes.extend(field.map(|(x, y, w, h)| set_field(o.id, x - dx, y - dy, w, h)));
     if (dx, dy) != (0.0, 0.0) {
         for on in doc.children(o.id) {
@@ -896,7 +889,12 @@ pub fn resize_field(o: &Object, to: Limits) -> Result<Change, String> {
 
 /// The surface's field size (P3D-027): position and size in surface coordinates.
 pub fn set_field(id: ObjectId, x: f64, y: f64, w: f64, h: f64) -> Change {
-    Change::set(id, FIELD_KEY, Value::Text(format!("{x},{y},{w},{h}")))
+    Change::set(id, FIELD_KEY, Value::Text(field_text(x, y, w, h)))
+}
+
+/// A field size as [`FIELD_KEY`] stores it.
+pub(crate) fn field_text(x: f64, y: f64, w: f64, h: f64) -> String {
+    format!("{x},{y},{w},{h}")
 }
 
 // --- Base points (P3D-032) -------------------------------------------------------------

@@ -173,7 +173,7 @@ pub struct Shown<'a, 'd> {
 
 /// Rails and busbars, dimensioned from end to end.
 fn long(o: &Object) -> bool {
-    Entry::of(o) == Entry::Rail || !o.text(crate::devices3d::BUSBAR_ROLE_KEY).is_empty()
+    Entry::of(o) == Entry::Rail || !o.text(crate::busbars3d::BUSBAR_ROLE_KEY).is_empty()
 }
 
 fn level(doc: &Document, o: &Object) -> u32 {

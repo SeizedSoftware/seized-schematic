@@ -51,12 +51,50 @@ pub struct Items3d {
 }
 
 impl AppState {
-    /// Attach (P3D-005): item `id` below `target` in a macro project, where it is.
-    pub fn attach_3d(&mut self, id: ObjectId, target: ObjectId) -> Result<(), String> {
-        let macro_project = seized_core::macro_box::is_macro_project(&self.settings);
-        let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = e3::attach(doc, id, target, macro_project)?;
+    /// Attach (P3D-005): items `ids` below `target`, an item or their layout space, in a macro
+    /// project, where they are.
+    pub fn attach_3d(&mut self, ids: &[ObjectId], target: ObjectId) -> Result<(), String> {
+        let changes = self.attached_3d(ids, target)?;
         self.commit_3d("Attach to selection", changes)
+    }
+
+    /// The changes [`Self::attach_3d`] makes; an item below another of `ids` comes with that.
+    pub(crate) fn attached_3d(
+        &self,
+        ids: &[ObjectId],
+        target: ObjectId,
+    ) -> Result<Vec<Change>, String> {
+        let macro_project = self.is_macro_project();
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let mut changes = Vec::new();
+        for id in ar::roots(doc, ids) {
+            changes.extend(e3::attach(doc, id, target, macro_project)?);
+        }
+        Ok(changes)
+    }
+
+    /// Create assembly (P3D-044): items `ids` below an assembly node, which is selected.
+    pub fn create_assembly(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let name = self.i18n.tr("Assembly").to_string();
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let (id, changes) =
+            seized_core::assembly3d::create(doc, ids, &name, self.is_macro_project())?;
+        self.commit_sizes_3d("Create assembly", changes)?;
+        self.selection3d = vec![id];
+        Ok(())
+    }
+
+    /// Break up assembly (P3D-044): the node goes, its items stay and are selected.
+    pub fn break_up_assembly(&mut self, id: ObjectId) -> Result<(), String> {
+        let doc = &self.session().ok_or("no project is open")?.doc;
+        let items = doc
+            .children(id)
+            .filter(|o| seized_core::placement3d::is_item(o));
+        let items: Vec<ObjectId> = items.map(|o| o.id).collect();
+        let changes = seized_core::assembly3d::break_up(doc, id)?;
+        self.commit_3d("Break up assembly", changes)?;
+        self.selection3d = items;
+        Ok(())
     }
 
     /// Output in mounting list (P3D-046) of placement `id`.
@@ -100,6 +138,9 @@ impl AppState {
         label: &str,
         changes: Vec<Change>,
     ) -> Result<(), String> {
+        if changes.is_empty() {
+            return Ok(());
+        }
         let label = self.i18n.tr(label).to_string();
         self.project
             .as_mut()
@@ -487,7 +528,7 @@ mod tests {
         );
         let rails = p3::items_in(doc, space)
             .into_iter()
-            .filter(|o| m3::length_kind(o).is_some())
+            .filter(|o| m3::varies_in_length(o))
             .count();
         assert_eq!(rails, 3);
         s.measure_3d(Pick::at(v3(0.0, 0.0, 0.0)), Pick::at(v3(30.0, 40.0, 0.0)));
@@ -521,20 +562,20 @@ mod tests {
             .unwrap()
             .id;
         // A schematic project keeps its structure.
-        let e = s.attach_3d(door, body).unwrap_err();
+        let e = s.attach_3d(&[door], body).unwrap_err();
         assert!(e.contains("macro projects"), "{e}");
         s.set_setting(
             seized_core::macro_box::PROJECT_TYPE_SETTING,
             seized_core::value::Value::Text(seized_core::macro_box::MACRO_PROJECT.into()),
         )
         .unwrap();
-        s.attach_3d(door, body).unwrap();
+        s.attach_3d(&[door], body).unwrap();
         assert_eq!(
             s.session().unwrap().doc.get(door).unwrap().parent,
             Some(body)
         );
         // Items stay in their layout space.
-        assert!(s.attach_3d(free, body).is_err());
+        assert!(s.attach_3d(&[free], body).is_err());
         s.flag_mounting_list(enc, true).unwrap();
         assert!(seized_core::mounting_list::flagged(
             s.session().unwrap().doc.get(enc).unwrap()

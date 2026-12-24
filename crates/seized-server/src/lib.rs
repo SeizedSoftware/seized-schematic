@@ -18,9 +18,11 @@ mod orders;
 mod pages;
 mod parts;
 mod production;
+mod program;
 mod revisions;
 mod schemes;
 pub mod service;
+mod shown;
 mod storage;
 mod tls;
 mod usage;
@@ -36,6 +38,7 @@ pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
 pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
+pub use program::{Run, beside, process};
 pub use storage::older_name;
 pub use tls::Https;
 pub use usage::reports as usage_reports;
@@ -52,7 +55,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::{
-    API, Account, ErrorBody, Folder, LINKS, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
+    API, Account, ErrorBody, Folder, LINK, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
     NewToken, Team, Token, TokenInfo,
 };
 use seized_core::cloud_access::{Op, Role, role_allows};
@@ -256,6 +259,8 @@ pub struct Shared {
     pub(crate) free_storage: u64,
     /// The AI services the assistant may use (ADR-0323).
     pub(crate) assistants: Vec<String>,
+    /// The command line program that draws projects (ADR-0304).
+    pub(crate) program: program::Program,
 }
 
 impl Shared {
@@ -308,6 +313,9 @@ pub struct Options {
     /// The AI services organizations may use for the assistant with keys of their own, as
     /// [`assistant_service`] checks them. Without any there is no assistant.
     pub assistants: Vec<String>,
+    /// The command line program that draws and generates projects (ADR-0304). None by default:
+    /// projects are then published by the desktop only.
+    pub program: Option<PathBuf>,
 }
 
 pub use assistant::service as assistant_service;
@@ -494,6 +502,7 @@ impl Default for Options {
             proxies: Vec::new(),
             free_storage: FREE_STORAGE,
             assistants: Vec::new(),
+            program: None,
         }
     }
 }
@@ -587,6 +596,7 @@ async fn me(State(s): State<AppState>, h: HeaderMap) -> Result<axum::Json<Me>, A
             account: who.account,
             organization: who.organization,
             organization_name: name,
+            manages: who.manages,
         }))
     })
     .await
@@ -895,9 +905,7 @@ async fn add_folder(
         if !role_allows(who.role, Op::ManageFolders) {
             return Err(forbidden("create folders"));
         }
-        if n.name.trim().is_empty() {
-            return Err(ApiError(StatusCode::BAD_REQUEST, "A name is needed".into()));
-        }
+        let name = storage::check_name(&n.name)?;
         if let Some(parent) = &n.parent
             && !storage::folder_exists(c, &who.organization, parent)?
         {
@@ -907,20 +915,20 @@ async fn add_folder(
         let taken: i64 = c
             .query_row(
                 "SELECT COUNT(*) FROM folders WHERE organization = ?1 AND parent IS ?2 AND name = ?3",
-                params![who.organization, n.parent, n.name.trim()],
+                params![who.organization, n.parent, name],
                 |r| r.get(0),
             )
             .map_err(internal)?;
         if taken > 0 {
             return Err(ApiError(
                 StatusCode::CONFLICT,
-                format!("A folder {} exists here", n.name.trim()),
+                format!("A folder {} exists here", name),
             ));
         }
         let id = uuid::Uuid::new_v4().to_string();
         c.execute(
             "INSERT INTO folders (id, organization, parent, name, owner) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, who.organization, n.parent, n.name.trim(), who.account.id],
+            params![id, who.organization, n.parent, name, who.account.id],
         )
         .map_err(internal)?;
         Ok((
@@ -928,7 +936,7 @@ async fn add_folder(
             axum::Json(Folder {
                 id,
                 parent: n.parent,
-                name: n.name.trim().to_string(),
+                name: name.to_string(),
                 owner: who.account.id,
             }),
         ))
@@ -947,16 +955,35 @@ pub fn router_with(dir: &Path, options: Options) -> Result<Router, String> {
 }
 
 fn shared(dir: &Path, options: Options) -> Result<AppState, String> {
-    let callback = callbacks::http_callback();
-    shared_with(dir, options, callback, accounts::openid::network())
+    let program = options.program.clone().map(program::process);
+    shared_with(
+        dir,
+        options,
+        Outside {
+            program,
+            ..Outside::default()
+        },
+    )
 }
 
-fn shared_with(
-    dir: &Path,
-    options: Options,
+/// What the server reaches outside itself; tests put their own in place.
+struct Outside {
     callback: Callback,
     web: Web,
-) -> Result<AppState, String> {
+    program: Option<Run>,
+}
+
+impl Default for Outside {
+    fn default() -> Outside {
+        Outside {
+            callback: callbacks::http_callback(),
+            web: accounts::openid::network(),
+            program: None,
+        }
+    }
+}
+
+fn shared_with(dir: &Path, options: Options, outside: Outside) -> Result<AppState, String> {
     Ok(Arc::new(Shared {
         dir: dir.to_path_buf(),
         db: Mutex::new(open(dir)?),
@@ -968,16 +995,17 @@ fn shared_with(
         mail: options.mail,
         results: options.results,
         callbacks: options.callbacks,
-        callback,
+        callback: outside.callback,
         url: options.url.trim_end_matches('/').to_string(),
         open: options.open,
         contact: options.contact,
-        web,
+        web: outside.web,
         known: Mutex::default(),
         turns: accounts::Turns::default(),
         proxies: options.proxies,
         free_storage: options.free_storage,
         assistants: options.assistants,
+        program: program::Program::new(outside.program),
     }))
 }
 
@@ -1174,14 +1202,31 @@ fn routes(shared: AppState) -> Router {
         )
         .route(
             &format!("{API}/items/{{id}}/publish"),
-            post(storage::publish),
+            get(storage::publish_progress).post(storage::publish),
+        )
+        .route(&format!("{API}/items/{{id}}/view"), get(storage::view))
+        .route(
+            &format!("{API}/items/{{id}}/move"),
+            post(storage::move_item),
+        )
+        .route(
+            &format!("{API}/items/{{id}}/invite"),
+            post(storage::sharing::invite),
         )
         .route(&format!("{API}/items/{{id}}/older"), post(storage::older))
         .route(
             &format!("{API}/items/{{id}}/shares"),
             get(storage::get_shares).put(storage::put_shares),
         )
-        .route(&format!("{API}{LINKS}/{{secret}}"), get(storage::link))
+        .route(&format!("{API}{LINK}"), get(storage::sharing::shown_link))
+        .route(
+            &format!("{API}{LINK}/view"),
+            get(storage::sharing::view_link),
+        )
+        .route(
+            &format!("{API}{LINK}/content"),
+            get(storage::sharing::link_content),
+        )
         .route(
             &format!("{API}/config-models"),
             get(models::list).post(models::create),
@@ -1208,6 +1253,21 @@ fn routes(shared: AppState) -> Router {
         .route(
             &format!("{API}/parts-databases/{{id}}/accessories"),
             put(parts::set_accessories),
+        )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/sheet"),
+            get(parts::sheet).put(parts::change_sheet),
+        )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/placements"),
+            get(parts::placements)
+                .post(parts::create_placement)
+                .put(parts::change_placement)
+                .delete(parts::delete_placement),
+        )
+        .route(
+            &format!("{API}/function-definitions"),
+            get(parts::definitions),
         )
         .route(&format!("{API}/library/elements"), post(library::create))
         .route(
@@ -1655,13 +1715,17 @@ impl InProcess {
 
     /// The server over data directory `dir` set up with `options`.
     pub fn with(dir: &Path, options: Options) -> Result<InProcess, String> {
+        InProcess::over(shared(dir, options)?)
+    }
+
+    fn over(state: AppState) -> Result<InProcess, String> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
         Ok(InProcess {
-            router: router_with(dir, options)?,
+            router: routes(state),
             rt,
         })
     }
@@ -1673,29 +1737,30 @@ impl InProcess {
         options: Options,
         callback: Callback,
     ) -> Result<InProcess, String> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(InProcess {
-            router: shared_with(dir, options, callback, accounts::openid::network()).map(routes)?,
-            rt,
-        })
+        let outside = Outside {
+            callback,
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
     }
 
     /// [`InProcess::with`], its sign-in providers (ADR-0302) answered by `web` instead of the
     /// network.
     pub fn with_web(dir: &Path, options: Options, web: Web) -> Result<InProcess, String> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(InProcess {
-            router: shared_with(dir, options, callbacks::http_callback(), web).map(routes)?,
-            rt,
-        })
+        let outside = Outside {
+            web,
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
+    }
+
+    /// [`InProcess::with`], with `run` in the place of the command line program (ADR-0304).
+    pub fn with_program(dir: &Path, options: Options, run: Run) -> Result<InProcess, String> {
+        let outside = Outside {
+            program: Some(run),
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
     }
 
     /// Request `method` of `path` as given with `headers` and `body`, as a browser sends it:
@@ -2044,6 +2109,87 @@ mod tests {
         }));
         assert!(broken.is_err());
         assert_eq!(server.send("GET", "/me", &token, None).unwrap().0, 200);
+    }
+
+    /// A file being sent: when the server reads it, its sender loses every role.
+    struct Demoting {
+        state: AppState,
+        content: std::io::Cursor<Vec<u8>>,
+    }
+
+    impl tokio::io::AsyncRead for Demoting {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            self.state
+                .db()
+                .execute("UPDATE account_roles SET role = 'User'", [])
+                .unwrap();
+            std::pin::Pin::new(&mut self.content).poll_read(cx, buf)
+        }
+    }
+
+    #[test]
+    fn a_right_lost_during_an_upload_is_lost_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, state, token) = server(tmp.path());
+        let send = |method: &str, path: &str, body: axum::body::Body| {
+            let request =
+                InProcess::request(method, path, &token, "application/json", body).unwrap();
+            let answer = server
+                .rt
+                .block_on(async { whole(server.call(request).await?).await });
+            let (status, body) = answer.unwrap();
+            (status, String::from_utf8_lossy(&body).into_owned(), body)
+        };
+        let created = |path: &str| {
+            let new = r#"{"name": "x", "description": ""}"#;
+            let (status, said, body) = send("POST", path, new.into());
+            assert_eq!(status, 201, "{said}");
+            let file: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let at = format!("{path}/{}/content", file["id"].as_str().unwrap());
+            let (status, _, content) = send("GET", &at, axum::body::Body::empty());
+            assert_eq!(status, 200);
+            (format!("{at}?base=1"), content)
+        };
+        let (parts, database) = created("/parts-databases");
+        let (models, model) = created("/config-models");
+        let roles = || {
+            let c = state.db();
+            let mut q = c
+                .prepare("SELECT account, product, role FROM account_roles")
+                .unwrap();
+            q.query_map([], |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]))
+                .unwrap()
+                .collect::<Result<Vec<[String; 3]>, _>>()
+                .unwrap()
+        };
+        let before = roles();
+        for (path, content) in [
+            ("/schemes/by-name/x/files/a.txt", b"a".to_vec()),
+            ("/library/documents/a.pdf", b"a".to_vec()),
+            (&parts, database),
+            (&models, model),
+        ] {
+            let file = Demoting {
+                state: state.clone(),
+                content: std::io::Cursor::new(content),
+            };
+            let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file));
+            let (status, said, _) = send("PUT", path, body);
+            assert_eq!(status, 403, "{path}: {said}");
+            for role in &before {
+                state
+                    .db()
+                    .execute(
+                        "UPDATE account_roles SET role = ?3 WHERE account = ?1 AND product = ?2",
+                        rusqlite::params_from_iter(role),
+                    )
+                    .unwrap();
+            }
+        }
     }
 
     /// The administration page keeps the administrator's token for the session on the origin

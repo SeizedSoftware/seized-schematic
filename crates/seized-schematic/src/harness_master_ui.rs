@@ -218,9 +218,8 @@ mod tests {
             )
             .unwrap();
         let file = tmp.path().join("macros").join("Body.sschlm");
-        s.macro3d_ui.file = file.display().to_string();
         s.open_layout_space(space).unwrap();
-        s.save_3d_macro(&[rail], Vec3::default()).unwrap();
+        crate::macro3d_ui::tests::save_as(&mut s, &[rail], &file, 'A', Vec3::default());
 
         s.create_harness_library(tmp.path(), "Lib", "").unwrap();
         let mut made = Vec::new();

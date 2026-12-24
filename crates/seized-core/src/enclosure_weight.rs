@@ -56,6 +56,13 @@ fn part_weight(doc: &Document, o: &Object) -> (f64, bool) {
     let rows = pr::rows(doc, p3::part_holder(doc, o).id);
     let each = rows.iter().map(|r| {
         let part = pr::stored(doc, &r.number, &r.variant)?;
+        // P3D-044: the items of an assembly are weighed on their own.
+        if let Some(left) = crate::assembly3d::supplements(doc, o, part) {
+            let each = left
+                .into_iter()
+                .map(|(p, n)| Some(weight_of(doc, p, &mut Vec::new())? * n as f64));
+            return each.sum();
+        }
         Some(weight_of(doc, part, &mut Vec::new())? * r.count.max(1) as f64)
     });
     each.fold((0.0, true), |(total, all), w| {
@@ -138,7 +145,9 @@ pub fn weight(doc: &Document, e: &Object) -> Weight {
         if crate::placement3d::part_of(doc, o).is_none() {
             continue;
         }
-        let length = m3::length_kind(o).and_then(|_| number(o, m3::LENGTH_KEY));
+        let length = m3::varies_in_length(o)
+            .then(|| number(o, m3::LENGTH_KEY))
+            .flatten();
         let w = match (length, weight_per_length(doc, o)) {
             (Some(l), Some(per)) => (per * l / 1000.0, true),
             _ => part_weight(doc, o),

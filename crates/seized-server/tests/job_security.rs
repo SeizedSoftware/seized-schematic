@@ -339,3 +339,52 @@ fn several_organizations_name_their_own_result_folders() {
     assert_eq!(served("Acme"), 200);
     assert_eq!(served("Globex"), 404, "another organization's");
 }
+
+/// The address may hold a key of the program that waits for the result.
+#[test]
+fn a_guest_does_not_see_where_a_result_goes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let token = seized_server::init(tmp.path(), "Acme", "a@example.com", "Ada")
+        .unwrap()
+        .secret;
+    let (server, admin, _) = calling(tmp.path(), &token, &["https://erp.example.com"]);
+    admin.register_worker(&registration()).unwrap();
+    let href = "https://erp.example.com/done?key=1";
+    let body = serde_json::json!({"callback": {"href": href}});
+    let job = admin.request_job("any.jmx", &body).unwrap().id;
+    for (role, seen) in [(Role::Guest, None), (Role::User, Some(href))] {
+        let account = admin
+            .add_account(&NewAccount {
+                email: format!("{}@example.com", role.label()),
+                name: role.label().into(),
+                role,
+            })
+            .unwrap();
+        let token = admin.token_for(&account.id, None).unwrap().secret;
+        let c = Client::with(server.clone(), &token);
+        assert_eq!(c.job(&job).unwrap().callback.as_deref(), seen);
+        assert_eq!(c.jobs().unwrap()[0].callback.as_deref(), seen);
+    }
+}
+
+#[test]
+fn one_client_does_not_fill_the_queue_without_a_sign_in() {
+    let s = server();
+    s.admin.register_worker(&registration()).unwrap();
+    let ask = |address: &str| {
+        s.server
+            .browse(
+                "GET",
+                "/jobs/request/any.jmx?a=1",
+                &[("x-forwarded-for", address)],
+                Vec::new(),
+            )
+            .unwrap()
+            .status
+    };
+    for _ in 0..300 {
+        assert_eq!(ask("192.0.2.1"), 200);
+    }
+    assert_eq!(ask("192.0.2.1"), 429);
+    assert_eq!(ask("192.0.2.2"), 200);
+}

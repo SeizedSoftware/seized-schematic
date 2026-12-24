@@ -35,6 +35,18 @@ Artikel werden aus derselben Datenbank ausgewählt, solange Sie unter **Artikela
 * **Eigene SQL-Server-Datenbank…** hat einen eigenen Server, eine eigene Anmeldung und eine eigene Datenbank.
 * **Datenbank der Artikelverwaltung verwenden** kehrt zu einer Datenbank für beides zurück.
 
+<a id="cloud-parts"></a>
+### Artikel über die Cloud teilen
+
+1. Öffnen Sie {cmd:data.cloud} und wählen Sie unter den Artikeldatenbanken eine Datenbank. Das Programm arbeitet mit einer lokalen Kopie davon.
+2. {cmd:parts.cloud_sync} vergleicht die Kopie mit der Cloud. Hat eine Seite etwas Neues, wählen Sie, welche erhalten bleibt. Das Programm fragt auch beim Start und beim Öffnen und Schließen der Artikelverwaltung.
+
+{cmd:parts.cloud_upload} bringt Artikel in die Cloud: die in der Artikelverwaltung ausgewählten, alle, oder eine ganze Artikeldatenbankdatei. Das Ziel ist eine neue oder eine vorhandene Cloud-Datenbank. Konstrukteure können auch in die Artikelbibliothek und in eine Sammlung hochladen und die Artikel gleich freigeben.
+
+Artikel mit Fehlern werden nicht hochgeladen: doppelte Artikel, fehlerhafte Eigenschaften oder dieselbe ERP/PDM-Nummer bei zwei Artikeln. Sie stehen in der Artikelverwaltung unter **Meldungen**.
+
+{cmd:data.cloud_delete_local} entfernt die lokalen Kopien der Cloud-Artikeldatenbanken und Cloud-Stammdaten.
+
 <a id="database-format"></a>
 ### Eine Datenbank einer älteren Version aktualisieren
 

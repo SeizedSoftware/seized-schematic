@@ -7,6 +7,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
 use seized_core::assistant::PROMPTS;
+use seized_core::cloud_access::{Op, Permission, Reach, Reaching, Role, allowed, role_allows};
 use seized_core::cloud_accounts::Product;
 
 use crate::AppState;
@@ -16,9 +17,13 @@ const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 
 /// The files, by address.
-const FILES: [(&str, &str, &str); 23] = [
+const FILES: [(&str, &str, &str); 38] = [
     ("/account/", HTML, include_str!("../web/account.html")),
     ("/assistant/", HTML, include_str!("../web/assistant.html")),
+    ("/data/", HTML, include_str!("../web/data.html")),
+    ("/data/parts/", HTML, include_str!("../web/parts.html")),
+    ("/data/schemes/", HTML, include_str!("../web/schemes.html")),
+    ("/shared/", HTML, include_str!("../web/shared.html")),
     ("/downloads", HTML, include_str!("../web/downloads.html")),
     ("/jobs/admin", HTML, include_str!("../web/jobs.html")),
     ("/viewer/", HTML, include_str!("../web/viewer.html")),
@@ -28,6 +33,17 @@ const FILES: [(&str, &str, &str); 23] = [
     ("/web/de.js", JS, include_str!("../web/de.js")),
     ("/web/account.js", JS, include_str!("../web/account.js")),
     ("/web/assistant.js", JS, include_str!("../web/assistant.js")),
+    ("/web/data.js", JS, include_str!("../web/data.js")),
+    (
+        "/web/data-pages.js",
+        JS,
+        include_str!("../web/data-pages.js"),
+    ),
+    ("/web/fields.js", JS, include_str!("../web/fields.js")),
+    ("/web/parts.js", JS, include_str!("../web/parts.js")),
+    ("/web/schemes.js", JS, include_str!("../web/schemes.js")),
+    ("/web/share.js", JS, include_str!("../web/share.js")),
+    ("/web/shared.js", JS, include_str!("../web/shared.js")),
     ("/web/downloads.js", JS, include_str!("../web/downloads.js")),
     ("/web/jobs.js", JS, include_str!("../web/jobs.js")),
     ("/viewer/viewer.css", CSS, include_str!("../web/viewer.css")),
@@ -48,15 +64,20 @@ const FILES: [(&str, &str, &str); 23] = [
     // Without the slash, relative links would lead beside the pages.
     ("/account", "/account/", ""),
     ("/assistant", "/assistant/", ""),
+    ("/data", "/data/", ""),
+    ("/data/parts", "/data/parts/", ""),
+    ("/data/schemes", "/data/schemes/", ""),
+    ("/shared", "/shared/", ""),
     ("/viewer", "/viewer/", ""),
     ("/", "/account/", ""),
 ];
 
-/// What the pages may do: run the server's scripts and ask the server, nothing else. What
+/// What the pages may do: run the server's scripts and ask the server, nothing else. A frame
+/// shows a file the page itself has read (a PDF). What
 /// people wrote or published can so never run, whatever it holds. The published drawings have
 /// styles of their own, so that styles stay open.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-     img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; \
+     img-src 'self' data: blob:; connect-src 'self'; frame-src blob:; manifest-src 'self'; worker-src 'self'; \
      form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 fn answer(kind: &'static str, body: impl Into<Body>) -> Response {
@@ -110,6 +131,50 @@ fn prompts() -> String {
     )
 }
 
+/// What each role and permission allows (CLD-028, CLD-029), for the pages of data management:
+/// they offer what the server will do, by its own rules.
+fn access() -> String {
+    let names = |may: &dyn Fn(Op) -> bool| -> Vec<Op> {
+        Op::ALL.into_iter().filter(|op| may(*op)).collect()
+    };
+    let mut by_role = serde_json::Map::new();
+    let mut by_permission = serde_json::Map::new();
+    for role in Role::ALL {
+        by_role.insert(
+            role.label().into(),
+            serde_json::json!(names(&|op| role_allows(role, op))),
+        );
+        let mut each = serde_json::Map::new();
+        for permission in [
+            None,
+            Some(Permission::View),
+            Some(Permission::Limited),
+            Some(Permission::Edit),
+        ] {
+            let reach = Reach {
+                owner: false,
+                grants: permission
+                    .map(|permission| Reaching {
+                        permission,
+                        until: None,
+                    })
+                    .into_iter()
+                    .collect(),
+            };
+            each.insert(
+                permission.map_or("None".into(), |p| format!("{p:?}")),
+                serde_json::json!(names(&|op| allowed(role, &reach, op, 0))),
+            );
+        }
+        by_permission.insert(role.label().into(), each.into());
+    }
+    format!(
+        "\"use strict\";\nconst ACCESS_BY_ROLE = {};\nconst ACCESS_BY_PERMISSION = {};\n",
+        serde_json::Value::from(by_role),
+        serde_json::Value::from(by_permission)
+    )
+}
+
 /// Whether `path` belongs to signing in or the assistant, which every server offers (ADR-0301), whatever else
 /// it exposes.
 fn of_accounts(path: &str) -> bool {
@@ -125,6 +190,7 @@ pub(crate) fn routes(accounts: bool) -> Router<AppState> {
     if accounts {
         router = router
             .route("/web/products.js", get(|| async { answer(JS, products()) }))
+            .route("/web/access.js", get(|| async { answer(JS, access()) }))
             .route("/web/prompts.js", get(|| async { answer(JS, prompts()) }));
     }
     for (path, kind, body) in FILES {
@@ -212,6 +278,15 @@ mod tests {
             include_str!("accounts/tokens.rs"),
             include_str!("accounts/two_factor.rs"),
             include_str!("assistant.rs"),
+            include_str!("program.rs"),
+            include_str!("parts.rs"),
+            include_str!("parts/sheet.rs"),
+            include_str!("revisions.rs"),
+            include_str!("schemes.rs"),
+            include_str!("storage.rs"),
+            include_str!("storage/sharing.rs"),
+            include_str!("storage/unpack.rs"),
+            include_str!("viewer.rs"),
         ];
         let call = r#"(?s)\b(?:bad|forbidden|not_found|refused|busy|Failed|Busy|Err|ok_or_else|ok_or|StatusCode::[A-Z_]+,)\s*\(?\s*(?:\|\|\s*)?(?:not_found|bad|forbidden)?\(?\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)+)""#;
         sources
