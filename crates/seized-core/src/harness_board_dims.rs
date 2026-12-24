@@ -18,7 +18,7 @@ use crate::command::Change;
 use crate::format::Choice;
 use crate::harness_display::{self as hdi, DisplaySet};
 use crate::harness_doc as hd;
-use crate::harness_drawing::shown_length;
+use crate::harness_drawing::{SymbolPoint, shown_length, symbol_points};
 use crate::harness_nailboard::{self as nb, Layout};
 use crate::harness_paths::{self as hpa, End};
 use crate::harness_spot::Spot;
@@ -44,21 +44,35 @@ pub const SPIDER_TEXTS_KEY: &str = "harness_spider.texts";
 pub const SPIDER_ENDS_KEY: &str = "harness_spider.ends";
 pub const LEG_LENGTH: f64 = 30.0;
 
-/// The dimension's geometry and value between control points `a` and `b` in `l`.
+/// Where `s` is in `l`: its node, how far beyond that it counts along the path, and the
+/// point itself.
+fn on(l: &Layout, points: &[SymbolPoint], s: Spot) -> Option<(usize, f64, Point)> {
+    match s {
+        Spot::Symbol { object, point } => points
+            .iter()
+            .find(|p| p.object == object && p.point == point)
+            .map(|p| (p.node, p.length, p.at)),
+        s => l.node_of(s).map(|n| (n, 0.0, l.point(n))),
+    }
+}
+
+/// The dimension's geometry and value between `a` and `b` in `l`.
 fn measured(
     l: &Layout,
+    points: &[SymbolPoint],
     a: Spot,
     b: Spot,
     offset: f64,
     width: &dyn Fn(ObjectId) -> f64,
 ) -> Result<(Dim, f64), String> {
-    let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
+    let (Some((na, la, mut pa)), Some((nb_, lb, mut pb))) = (on(l, points, a), on(l, points, b))
+    else {
         return Err("The control points are not on this board".into());
     };
-    let (mut len, _) = l
+    let (way, _) = l
         .way(na, nb_)
         .ok_or("The control points lie in different parts")?;
-    let (mut pa, mut pb) = (l.point(na), l.point(nb_));
+    let mut len = way + la + lb;
     // HDOC-032: from or to the edge of a part on the path, projected onto it. A cable
     // drawing's rows run to the right.
     let right = pb.x >= pa.x;
@@ -85,10 +99,18 @@ fn measured(
     ))
 }
 
-/// The left and right edges of the ties, clips, labels and special components on cable
-/// drawing `board` (HDOC-032), where they are on its sheet.
+/// Where dimensions of `board` can begin and end besides its control points, on its sheet: the
+/// symbols' own dimension points (HPRT-043), and on a cable drawing the left and right edges
+/// of the ties, clips, labels and special components (HDOC-032).
 pub fn edges(doc: &Document, board: &Object) -> Vec<(Spot, Point)> {
     let l = nb::layout(doc, board);
+    let points = symbol_points(doc, board, &l).into_iter().map(|p| {
+        let (object, point) = (p.object, p.point);
+        (Spot::Symbol { object, point }, p.at)
+    });
+    if !nb::is_cable_drawing(board) {
+        return points.collect();
+    }
     let set = hdi::active(doc, board);
     l.marks
         .iter()
@@ -97,12 +119,13 @@ pub fn edges(doc: &Document, board: &Object) -> Vec<(Spot, Point)> {
             let half = Point::new(crate::harness_drawing::mark_width(doc, *m, &set) / 2.0, 0.0);
             [(Spot::Left(*m), at - half), (Spot::Right(*m), at + half)]
         })
+        .chain(points)
         .collect()
 }
 
 /// Inner (HDOC-032: neighbouring control points, the value inside the bundle) or outer
 /// dimension (two points of one part, set off by `offset`) of nailboard `board` between
-/// control points `a` and `b`.
+/// `a` and `b`.
 pub fn dimension(
     doc: &Document,
     board: &Object,
@@ -122,19 +145,18 @@ pub fn dimension(
     let l = nb::layout(doc, board);
     let set = hdi::active(doc, board);
     if inner {
-        let (Some(na), Some(nb_)) = (l.node_of(a), l.node_of(b)) else {
-            return Err("The control points are not on this board".into());
-        };
+        let (na, nb_) = (l.node_of(a), l.node_of(b));
         if !l
             .segments
             .iter()
-            .any(|s| (s.a == na && s.b == nb_) || (s.a == nb_ && s.b == na))
+            .map(|s| [Some(s.a), Some(s.b)])
+            .any(|s| s == [na, nb_] || s == [nb_, na])
         {
             return Err("An inner dimension needs neighbouring control points".into());
         }
     }
     let offset = if inner { 0.0 } else { offset };
-    let (dim, len) = measured(&l, a, b, offset, &|m| {
+    let (dim, len) = measured(&l, &symbol_points(doc, board, &l), a, b, offset, &|m| {
         crate::harness_drawing::mark_width(doc, m, &set)
     })?;
     let (_, c) = crate::dimension::new_dimension(page, dim, settings);
@@ -167,10 +189,12 @@ pub fn dimension(
 /// left the board stays as it was.
 pub fn refresh_dimensions(
     doc: &Document,
+    board: &Object,
     page: ObjectId,
     l: &Layout,
     set: &DisplaySet,
 ) -> Vec<Change> {
+    let points = symbol_points(doc, board, l);
     let mut out = Vec::new();
     for e in crate::graphics::elements(doc, page) {
         let (Some(a), Some(b)) = (
@@ -180,7 +204,7 @@ pub fn refresh_dimensions(
             continue;
         };
         let offset = e.get(DIM_OFFSET_KEY).and_then(Value::as_dec).unwrap_or(0.0);
-        let Ok((dim, len)) = measured(l, a, b, offset, &|m| {
+        let Ok((dim, len)) = measured(l, &points, a, b, offset, &|m| {
             crate::harness_drawing::mark_width(doc, m, set)
         }) else {
             continue;

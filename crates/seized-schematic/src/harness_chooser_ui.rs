@@ -28,6 +28,13 @@ pub enum Purpose {
     CableEnd(ObjectId, EndSide),
     /// The item placed in the 3D window of an assembly or device (HLIB-053).
     Insert(ObjectId, InsertKind),
+    /// The wire symbol of the display configuration being edited (HPRT-039).
+    WireSymbol,
+    /// The symbol of the decoration being edited (HDOC-016).
+    Decoration,
+    /// The header, border, nail or symbol placed on a 2D document with a click, beside a
+    /// control point it is bound to when so chosen (HPRT-038, HDOC-029).
+    Drawing(ObjectId, bool),
 }
 
 impl Purpose {
@@ -38,12 +45,15 @@ impl Purpose {
             Purpose::Applicator(_) => "Add crimp applicators",
             Purpose::CableEnd(..) => "Choose the connectable object",
             Purpose::Insert(_, kind) => kind.label(),
+            Purpose::WireSymbol => "Choose the wire symbol",
+            Purpose::Decoration => "Choose the symbol",
+            Purpose::Drawing(..) => "Place 2D drawing",
         }
     }
 
     /// Whether only one part can be chosen.
     fn single(self) -> bool {
-        matches!(self, Purpose::CableEnd(..) | Purpose::Insert(..))
+        !matches!(self, Purpose::Link(..) | Purpose::Applicator(_))
     }
 
     /// Whether `o` may be chosen; an obsolete part never is (HPRT-004).
@@ -63,12 +73,26 @@ impl Purpose {
             }
             Purpose::Applicator(_) => t == ItemType::CrimpApplicator,
             Purpose::Insert(host, kind) => o.id != host && kind.allows(t),
+            Purpose::WireSymbol => t == ItemType::WireSymbol && drawn(doc, o),
+            Purpose::Decoration | Purpose::Drawing(..) => {
+                use ItemType::*;
+                let sheet = matches!(t, DrawingHeader | DrawingBorder);
+                let symbol = matches!(t, Part | ConnectorHousing | Backshell | Nail | Symbol2d);
+                (symbol || sheet && self != Purpose::Decoration) && drawn(doc, o)
+            }
             Purpose::CableEnd(cable, _) => doc
                 .get(cable)
                 .and_then(hl::item_type)
                 .is_some_and(|c| cm::may_carry(doc, c, o)),
         }
     }
+}
+
+/// Whether the 2D window of `o` has a drawing to place.
+fn drawn(doc: &Document, o: &Object) -> bool {
+    use seized_core::harness_window2d as w2;
+    w2::default_window(doc, o.id, w2::Use::Nailboard)
+        .is_some_and(|(w, _)| !seized_core::graphics::elements(doc, w.id).is_empty())
 }
 
 /// The open chooser.
@@ -135,9 +159,35 @@ impl AppState {
                 Purpose::CableEnd(cable, side) => {
                     self.set_cable_end(cable, side, Some((&number, &variant)))?;
                 }
+                Purpose::WireSymbol => self.set_display_symbol(&number, &variant, false)?,
+                Purpose::Decoration => self.set_display_symbol(&number, &variant, true)?,
+                Purpose::Drawing(board, bind) => {
+                    self.start_placing_drawing(board, &number, &variant, bind)?;
+                }
             }
         }
         Ok(())
+    }
+}
+
+impl AppState {
+    /// Opens the chooser over the project's own windows: what is chosen there comes from the
+    /// open harness library.
+    pub fn choose_part(&mut self, purpose: Purpose) -> Result<(), String> {
+        self.library_doc()?;
+        self.part_chooser = Some(Chooser::new(purpose));
+        Ok(())
+    }
+}
+
+/// The chooser [`AppState::choose_part`] opened.
+pub fn project_window(state: &mut AppState, ctx: &egui::Context) {
+    let mut chooser = state.part_chooser.take();
+    let (i, mut ask) = (state.i18n.clone(), None);
+    window(state, ctx, &i, &mut chooser, &mut ask);
+    state.part_chooser = chooser;
+    if let Some(Err(e)) = ask.map(|a: Ask| a(state)) {
+        state.report_error(e);
     }
 }
 

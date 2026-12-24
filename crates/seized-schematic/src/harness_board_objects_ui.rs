@@ -18,13 +18,11 @@ use seized_core::harness_callout::Style;
 use seized_core::harness_display as dc;
 use seized_core::harness_display_schema as schema;
 use seized_core::harness_doc as hd;
-use seized_core::harness_library::ItemType;
 use seized_core::harness_nailboard as nb;
 use seized_core::harness_spot::Spot;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::value::Value;
 
-use crate::harness_board_sheet_ui as sheet_ui;
 use crate::harness_board_tools::{BoardOptions, BoardTool};
 use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
@@ -33,7 +31,6 @@ use crate::tools::Tool;
 
 /// The window's part on `board`: what one frame of it needs.
 struct View<'a> {
-    state: &'a AppState,
     doc: &'a Document,
     board: &'a Object,
     page: ObjectId,
@@ -58,7 +55,6 @@ pub fn sections(
         return;
     };
     let v = View {
-        state,
         doc,
         board,
         page,
@@ -204,40 +200,14 @@ fn points(ui: &mut egui::Ui, v: &View<'_>, o: &mut BoardOptions, asks: &mut Vec<
         });
     }
     ui.horizontal_wrapped(|ui| {
-        let l = ui.label(i.tr("Part number"));
-        ui.add(egui::TextEdit::singleline(&mut o.part).desired_width(120.0))
-            .labelled_by(l.id);
-        ui.checkbox(&mut o.bind_part, i.tr("At a control point"));
-        // HDOC-029: any part by its number, or a symbol of the library from the list.
-        egui::ComboBox::from_id_salt("harness_board_symbols")
-            .selected_text(i.tr("2D symbols"))
-            .show_ui(ui, |ui| {
-                for t in [ItemType::Symbol2d, ItemType::Nail] {
-                    for x in sheet_ui::items(v.state, t) {
-                        if ui.button(sheet_ui::label(&x)).clicked() {
-                            o.part = x.0;
-                        }
-                    }
-                }
-            });
+        // HPRT-038, HDOC-029: drawing headers, borders, nails and symbols of the library.
         let bind = o.bind_part;
-        let number = o.part.trim().to_string();
-        let running = matches!(v.running, Some(BoardTool::PartSymbol { .. }));
-        let b = egui::Button::selectable(running, i.tr("Place part symbol")).frame(true);
-        if ui.add_enabled(!number.is_empty(), b).clicked() {
+        if ui.button(i.tr("Place 2D drawing…")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
-                if running {
-                    s.tools.cancel();
-                    return Ok(());
-                }
-                let part = s.bring_harness_item(&(number, String::new()))?;
-                s.start_board_tool(BoardTool::PartSymbol {
-                    part,
-                    bind,
-                    on: None,
-                })
+                s.choose_part(crate::harness_chooser_ui::Purpose::Drawing(board, bind))
             }));
         }
+        ui.checkbox(&mut o.bind_part, i.tr("At a control point"));
     });
     ui.horizontal_wrapped(|ui| {
         command(ui, v, BoardTool::EntitySymbol { of: None }, true, asks);
@@ -610,7 +580,13 @@ fn annotation(
         }
     });
     if let Some(mut f) = ui.data(|d| d.get_temp::<Formula>(pending)) {
-        let done = crate::formula_ui::editor(ui, i, v.doc, &mut f, Type::Text);
+        let done = crate::formula_ui::editor(
+            ui,
+            i,
+            seized_core::formula::Opener::Document,
+            &mut f,
+            Type::Text,
+        );
         match done {
             Some(ok) => {
                 ui.data_mut(|d| d.remove::<Formula>(pending));
@@ -647,9 +623,12 @@ fn style(ui: &mut egui::Ui, i: &I18n, bg: Background, s: &mut Style) {
         font: s.font,
         size: s.size,
         color: s.text_color,
+        bold: s.bold,
+        italic: s.italic,
     };
     if crate::harness_table_ui::text_style(ui, i, bg, "Font", &mut text) {
         (s.font, s.size, s.text_color) = (text.font, text.size, text.color);
+        (s.bold, s.italic) = (text.bold, text.italic);
     }
     number(ui, i, "Text angle", &mut s.angle, -360.0..=360.0, " °");
     ui.end_row();

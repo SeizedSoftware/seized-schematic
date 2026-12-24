@@ -331,10 +331,12 @@ pub fn page_editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
             overlay: &overlay,
             tracked: (&tracked, tracked_color),
             selected,
-            agent_marked,
+            marked: agent_marked,
             unit_of: &unit_of,
             along: &|e| state.drawn_along(id, e),
             pointed: &state.board_tree.pointed,
+            highlightable: &|_| true,
+            handles: true,
             window: view.window_from.zip(view.cursor_mm),
             base: facts
                 .coords

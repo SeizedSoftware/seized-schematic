@@ -107,6 +107,10 @@ Wählen Sie unter **Zeichnungsvorlage**, was eine Vorlage behält, und klicken S
 3. **Dekorationen** fügt neben jedem Objekt einer Art einen Text, einen Wert oder ein Symbol hinzu. Eine Formel kann festlegen, wann sie angezeigt wird.
 4. **Positionsnummern** gibt jeder Teileart eigene Nummern mit Text davor und danach.
 
+**Drahtsymbole** zeichnet für jede Ader ein Symbol der Bibliothek, in dem 2D-Pin, an den die Ader anschließt. **Aus Bibliothek wählen…** wählt es.
+
+**2D-Zeichnung platzieren…** im Nagelbrettfenster setzt ein Schriftfeld, einen Rahmen, einen Nagel oder ein Symbol der Bibliothek dorthin, wo Sie klicken. Seine Texte mit Formel folgen dem Dokument. Ist **An einem Kontrollpunkt** angehakt, wählen Sie zuerst einen Kontrollpunkt, und die Zeichnung bleibt neben ihm.
+
 Eine Zeichnung ändert sich, wenn Sie die Konfiguration im Nagelbrettfenster wählen und auf **Anwenden** klicken. Mit **Darstellungskonfiguration vermeiden** behalten die ausgewählten Objekte ihr eigenes Aussehen.
 
 <a id="harness-tables"></a>
@@ -155,6 +159,23 @@ Eine Bibliothek aus einer älteren Version wird beim Öffnen aktualisiert. Vorhe
 4. Setzen Sie die Pins, die Griffpunkte und die Führungspfade. **Pinzuordnung** verbindet die Pins einer Baugruppe mit den Pins der Teile darin.
 
 Umschalt+Klick rückt das Objekt unter der Maus in die Mitte der Ansicht. Alt+Klick listet alles auf, was unter der Maus liegt. **Auf Bereich zoomen** vergrößert einen Rahmen, den Sie zeichnen.
+
+<a id="harness-window2d"></a>
+### Ein Teil im 2D-Fenster zeichnen
+
+**2D-Fenster** oben auf der Seite des Teils zeigt die Zeichnungen, die in Nagelbrettern und Kabelzeichnungen für das Teil stehen. Ein Teil kann mehrere haben; die Schaltflächen mit Plus und Minus neben ihren Namen fügen eine hinzu oder entfernen eine. Links steht der Baum, rechts stehen die Befehle und die Eigenschaften der Auswahl.
+
+1. Wählen Sie eine Form, zum Beispiel **Rechteck**, und klicken Sie ihre Punkte an. Sie können die Werte auch in der Leiste unter der Zeichnung eingeben. Die rechte Maustaste beendet eine Folge von Punkten, die Leertaste ebenso, Esc verlässt den Befehl.
+2. Ziehen Sie ein Objekt, um es zu verschieben, oder eines seiner kleinen Quadrate, um seine Form zu ändern. **Drehen** unter der Zeichnung zeigt einen Ring; mit Strg dreht er in Schritten von 15°.
+3. **Anmerkung** setzt eine Notiz mit einer Linie zu einem Punkt. Beginnt die Linie an einer Ecke, folgt sie dieser Ecke.
+4. **Tabelle…** fragt zuerst nach den Zellen, dann nach zwei Ecken. Die Zellen können aus einer Textdatei oder einer XML-Datei kommen. Ein Doppelklick auf die Tabelle öffnet ihre Einstellungen wieder.
+5. **Zeichnung importieren** liest eine DXF- oder DWG-Datei; klicken Sie die Stelle für ihre linke untere Ecke an.
+
+**Symbolableitung…** erzeugt die Zeichnung aus dem 3D-Fenster. Drehen Sie das Teil links, bis es zeigt, was Sie wollen, wählen Sie die Linien und klicken Sie auf **Aktualisieren**, um das Symbol rechts zu sehen. **Ableiten** setzt es in das Fenster.
+
+Die Eigenschaften eines 2D-Pins sagen, ob er rund oder quadratisch ist, wie groß er ist, welche Farbe er hat und ob Nagelbretter ihn zeigen. Ein Doppelklick auf einen Text öffnet seine Formel; in einem Adersymbol geht das bei jedem Element. Eine Formel kann die Ader prüfen: **Ist eines von** vergleicht mit einer Liste wie `black; GN`, und **Text wählen** macht aus Ja und Nein zwei Texte.
+
+Rückgängig und Wiederholen wirken auf das Teil, solange sein Fenster offen ist.
 
 <a id="harness-library-search"></a>
 ### Teile in der Bibliothek finden

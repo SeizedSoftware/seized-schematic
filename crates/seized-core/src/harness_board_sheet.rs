@@ -252,30 +252,11 @@ pub fn draw(
     let l = Lies::of(o);
     let t = Transform::translate(pt(l.at.0, l.at.1) - r.min)
         .then(Transform::scale(l.scale, pt(l.at.0, l.at.1)));
-    let (cp, turn) = w2::connecting_point(w);
     let env = env(doc, board, o, format);
-    let Ok(placed) = w2::place(doc, w.id, page, cp, turn, &env) else {
-        return Vec::new();
-    };
-    let layers = crate::layers::Layers::of(doc);
-    // The copies come in the order of the window's elements that have a shape.
-    let from = crate::graphics::elements(doc, w.id)
+    w2::drawing(doc, w, page, &t, &env)
         .into_iter()
-        .filter(|e| crate::graphics::shape_of(e).is_some());
-    placed
-        .into_iter()
-        .zip(from)
-        .filter_map(|(c, e)| {
-            let Change::Insert(mut n) = c else {
-                return None;
-            };
-            for (k, v) in crate::text::transform_props(&n, layers.of_element(&n), &t) {
-                n.props.insert_raw(k, 0, v);
-            }
-            let shape = crate::graphics::shape_of(&n)?.transform(&t);
-            n.props
-                .insert_raw(crate::graphics::GEOMETRY_KEY, 0, Value::Shape(shape));
-            let id = e.id.to_string();
+        .map(|(e, mut n)| {
+            let id = e.to_string();
             if let Some((_, v)) = l.own.iter().find(|(k, _)| *k == id) {
                 n.props.insert_raw(
                     crate::text::CONTENT_KEY,
@@ -287,7 +268,7 @@ pub fn draw(
             n.props.remove(crate::formula::FORMULA_KEY, 0);
             n.props
                 .insert_raw(nb::OF_KEY, 0, Value::Text(o.id.to_string()));
-            Some(Change::Insert(n))
+            Change::Insert(n)
         })
         .collect()
 }

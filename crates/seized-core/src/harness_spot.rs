@@ -18,12 +18,19 @@ pub enum Spot {
     /// begin and end (HDOC-032).
     Left(ObjectId),
     Right(ObjectId),
+    /// A custom dimension point of a placed symbol (HPRT-043): the object, and the point in
+    /// its part.
+    Symbol {
+        object: ObjectId,
+        point: ObjectId,
+    },
 }
 
 impl Spot {
     pub fn id(self) -> ObjectId {
         match self {
             Spot::At(id) | Spot::End(id, _) | Spot::Left(id) | Spot::Right(id) => id,
+            Spot::Symbol { object, .. } => object,
         }
     }
 
@@ -35,7 +42,7 @@ impl Spot {
         }
     }
 
-    /// As stored: `id`, `id:a`, `id:b`, `id<` or `id>`.
+    /// As stored: `id`, `id:a`, `id:b`, `id<`, `id>` or `id/point`.
     pub fn parse(text: &str) -> Option<Spot> {
         let text = text.trim();
         if let Some(x) = text.strip_suffix(":a") {
@@ -49,6 +56,12 @@ impl Spot {
         }
         if let Some(x) = text.strip_suffix('>') {
             return Some(Spot::Right(ObjectId::parse(x)?));
+        }
+        if let Some((object, point)) = text.split_once('/') {
+            return Some(Spot::Symbol {
+                object: ObjectId::parse(object)?,
+                point: ObjectId::parse(point)?,
+            });
         }
         ObjectId::parse(text).map(Spot::At)
     }
@@ -68,6 +81,7 @@ impl fmt::Display for Spot {
             Spot::End(id, EndSide::B) => write!(f, "{id}:b"),
             Spot::Left(id) => write!(f, "{id}<"),
             Spot::Right(id) => write!(f, "{id}>"),
+            Spot::Symbol { object, point } => write!(f, "{object}/{point}"),
         }
     }
 }
@@ -85,6 +99,10 @@ mod tests {
             Spot::End(id, EndSide::B),
             Spot::Left(id),
             Spot::Right(id),
+            Spot::Symbol {
+                object: id,
+                point: ObjectId::new(),
+            },
         ] {
             assert_eq!(Spot::parse(&s.to_string()), Some(s));
         }

@@ -14,6 +14,7 @@ use seized_geom::{Point, Shape, Transform};
 use crate::command::Change;
 use crate::harness_board as hb;
 use crate::harness_doc as hd;
+use crate::harness_nailboard as nb;
 use crate::harness_spot::Spot;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -253,49 +254,33 @@ pub fn entity_symbols(doc: &Document, o: &Object) -> Vec<(String, ObjectId)> {
         .collect()
 }
 
-/// A part's symbol (HDOC-029) on `page` at `at`, its lower left corner there, bound to `cp`
-/// when given.
+/// A part's symbol (HDOC-029), a drawing header or a border on 2D document `board` at `at`,
+/// its lower left corner there, bound to `cp` when given. Its texts say what the document
+/// says now, and again at each Update.
 pub fn place_part_symbol(
     doc: &Document,
-    page: ObjectId,
-    part: ObjectId,
+    board: &Object,
+    part: &Object,
     at: Point,
     cp: Option<Spot>,
+    settings: &crate::settings::Settings,
 ) -> Result<Vec<Change>, String> {
-    let shapes = crate::harness_window2d::symbol_shapes(
-        doc,
-        part,
-        crate::harness_window2d::Use::Nailboard,
-        Point::new(0.0, 0.0),
-        0.0,
-    );
-    let lo = shapes
-        .iter()
-        .map(Shape::bounds)
-        .reduce(seized_geom::Rect::union)
-        .ok_or("The part has no 2D symbol")?
-        .min;
-    let t = Transform::translate(at - lo);
-    let mut ids = Vec::new();
-    let mut out = Vec::new();
-    for s in shapes {
-        let (id, c) = crate::graphics::new_element(page, s.transform(&t));
-        ids.push(id);
-        out.push(c);
-    }
+    let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
+    let format =
+        crate::value::DisplayFormat::from_settings(settings, crate::value::Lang::new("en"));
+    let env = crate::harness_drawing::formula_env(doc, board, None, Some(part), &format);
+    let mut out = crate::harness_window2d::place(doc, part.id, page, at, &env)?;
     if let Some(cp) = cp {
         let p = point_on_page(doc, page, cp).ok_or("The control point is not on this board")?;
-        for c in &mut out {
-            if let Change::Insert(o) = c {
-                let a = crate::graphics::shape_of(o).map_or(p, |s| s.bounds().min);
-                o.props
-                    .insert_raw(BOUND_KEY, 0, Value::Text(cp.to_string()));
-                o.props.insert_raw(OFFSET_KEYS[0], 0, Value::Dec(a.x - p.x));
-                o.props.insert_raw(OFFSET_KEYS[1], 0, Value::Dec(a.y - p.y));
-            }
+        for o in &mut out {
+            let a = anchor(o).unwrap_or(p);
+            o.props
+                .insert_raw(BOUND_KEY, 0, Value::Text(cp.to_string()));
+            o.props.insert_raw(OFFSET_KEYS[0], 0, Value::Dec(a.x - p.x));
+            o.props.insert_raw(OFFSET_KEYS[1], 0, Value::Dec(a.y - p.y));
         }
     }
-    Ok(out)
+    Ok(out.into_iter().map(Change::Insert).collect())
 }
 
 /// Where each point of `page` lies now, from the circles Update drew.
@@ -358,6 +343,13 @@ pub fn point_label(doc: &Document, s: Spot) -> String {
         Spot::End(path, crate::harness_paths::EndSide::B) => {
             format!("{} {}", name(path), count(path).len() + 1)
         }
+        Spot::Symbol { object, point } => {
+            let point = doc
+                .get(point)
+                .map(|p| p.text(crate::harness_points2d::NAME_KEY))
+                .unwrap_or_default();
+            format!("{}: {point}", name(object))
+        }
         Spot::Left(id) => format!("{} \u{2190}", name(id)),
         Spot::Right(id) => format!("{} \u{2192}", name(id)),
         Spot::At(id) => {
@@ -383,7 +375,6 @@ pub fn point_label(doc: &Document, s: Spot) -> String {
 mod tests {
     use super::*;
     use crate::command::apply_raw;
-    use crate::harness_nailboard as nb;
     use crate::harness_nailboard::tests::{document, workspace};
     use crate::harness_project::DocKind;
 
@@ -438,6 +429,61 @@ mod tests {
             Value::Dec(500.0),
         );
         update(doc, n);
+    }
+
+    #[test]
+    fn a_part_symbol_goes_where_it_is_clicked_and_follows_the_point_it_is_bound_to() {
+        // HDOC-029 AC: its lower left corner at the click, bound to a control point.
+        use crate::harness_window2d as hw;
+        let (mut doc, n, page, b) = board();
+        let root = doc
+            .of_class(crate::props::class::PROJECT)
+            .next()
+            .unwrap()
+            .id;
+        let mut add = |class: &str, parent: ObjectId| {
+            let mut o = Object::new(class);
+            o.parent = Some(parent);
+            let id = o.id;
+            doc.insert(o);
+            id
+        };
+        let store = add(crate::parts::DATABASE_CLASS, root);
+        let part = add(crate::parts::CLASS, store);
+        let (w, c) = hw::add_window(&doc, part);
+        apply_raw(&mut doc, vec![c]);
+        let settings =
+            crate::settings::Settings::new(crate::settings::SettingsRegistry::standard());
+        let place = |doc: &Document, at, cp| {
+            let (board, part) = (doc.get(n).unwrap(), doc.get(part).unwrap());
+            place_part_symbol(doc, board, part, at, cp, &settings)
+        };
+        let at = Point::new(-40.0, -30.0);
+        assert!(place(&doc, at, None).is_err());
+        let (_, c) = crate::graphics::new_element(
+            w,
+            Shape::rect(Point::new(7.0, 8.0), Point::new(17.0, 13.0)),
+        );
+        apply_raw(&mut doc, vec![c]);
+        let cp = Spot::At(
+            crate::harness_paths::control_points(&doc, b)
+                .last()
+                .unwrap()
+                .id,
+        );
+        let cs = place(&doc, at, Some(cp)).unwrap();
+        let Change::Insert(o) = &cs[0] else { panic!() };
+        let id = o.id;
+        apply_raw(&mut doc, cs);
+        assert!(anchor(doc.get(id).unwrap()).unwrap().approx_eq(at));
+        let before = at - point_on_page(&doc, page, cp).unwrap();
+        move_segment(&mut doc, b, n);
+        let now = point_on_page(&doc, page, cp).unwrap();
+        assert!(
+            anchor(doc.get(id).unwrap())
+                .unwrap()
+                .approx_eq(now + before)
+        );
     }
 
     fn distance_to_edge(doc: &Document, page: ObjectId, nail: ObjectId, cp: Spot) -> f64 {

@@ -191,19 +191,21 @@ choice_enum!(
 );
 
 /// The fills element `o` on `doc`'s pages may be given (PRE-053): fill patterns only for
-/// graphical elements on P&I pages; elsewhere, and for boxes and comments, no fill or a
-/// single colour. A pattern the element already has (pasted from a P&I page) stays shown,
+/// graphical elements on P&I pages and in the 2D windows of library parts (HPRT-039);
+/// elsewhere, and for boxes and comments, no fill or a single colour. A pattern the element already has (pasted from a P&I page) stays shown,
 /// but can only be removed.
 pub fn fill_choices(doc: &crate::object::Document, o: &crate::object::Object) -> Vec<Fill> {
-    let on_pid = o
+    let patterned = o
         .parent
         .and_then(|p| doc.get(p))
-        .filter(|p| p.class == crate::props::class::PAGE)
-        .is_some_and(|p| {
-            crate::page::PageRef(p).page_type() == crate::page::PageType::ProcessInstrumentation
+        .is_some_and(|p| match p.class.as_str() {
+            crate::props::class::PAGE => {
+                crate::page::PageRef(p).page_type() == crate::page::PageType::ProcessInstrumentation
+            }
+            c => c == crate::harness_window2d::WINDOW_CLASS,
         });
     let graphic = o.class == crate::props::class::GRAPHICAL_ELEMENT;
-    if on_pid && graphic {
+    if patterned && graphic {
         return Fill::ALL.to_vec();
     }
     let current = Fill::from_code(o.get(FILL_KEY).and_then(Value::as_int).unwrap_or(0));

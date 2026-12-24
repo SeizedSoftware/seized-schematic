@@ -167,6 +167,25 @@ impl AppState {
         self.harness_project_commit(label, changes)
     }
 
+    /// Hangs the 2D drawing of library part `number` (`variant`) on the cursor, over the page
+    /// of `board` (HPRT-038, HDOC-029), beside a control point it follows when `bind`: the
+    /// part is stored in the project first.
+    pub(crate) fn start_placing_drawing(
+        &mut self,
+        board: ObjectId,
+        number: &str,
+        variant: &str,
+        bind: bool,
+    ) -> Result<(), String> {
+        self.board_page(board)?;
+        let part = self.bring_harness_item(&(number.to_string(), variant.to_string()))?;
+        self.start_board_tool(crate::harness_board_tools::BoardTool::PartSymbol {
+            part,
+            bind,
+            on: None,
+        })
+    }
+
     /// Inner or outer dimension (HDOC-032) of nailboard `board` between control points `a`
     /// and `b`.
     pub fn board_dimension(
@@ -776,6 +795,71 @@ mod tests {
         s.select_board_elements(board, &[line]).unwrap();
         s.hide_selected_on_board(page).unwrap();
         assert!(hd::hidden(s.project_doc().unwrap().get(line).unwrap()));
+    }
+
+    #[test]
+    fn a_library_header_is_chosen_and_placed_with_a_click() {
+        // HPRT-038 AC: a header with a text bound to a document property is filled when it is
+        // placed, its lower left corner where the click was.
+        use seized_core::formula::{Formula, Scope, Step, Type};
+        use seized_core::harness_library::ItemType;
+        use seized_geom::pt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, board) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let purpose = crate::harness_chooser_ui::Purpose::Drawing(board, false);
+        // Without a library there is nothing to choose from.
+        assert!(s.choose_part(purpose).is_err());
+        s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+        let data = seized_core::harness_part::NewItem {
+            number: "HDR-1".into(),
+            category: "Drawing headers".into(),
+            ..Default::default()
+        };
+        let header = s
+            .create_harness_item(ItemType::DrawingHeader, &data)
+            .unwrap();
+        s.choose_part(purpose).unwrap();
+        let offered = |s: &AppState| s.part_chooser.as_ref().unwrap().offered(s);
+        // One without a drawing is not offered.
+        assert!(offered(&s).is_empty());
+        s.open_part_window2d(header).unwrap();
+        let frame = seized_geom::Shape::rect(pt(5.0, 5.0), pt(85.0, 25.0));
+        s.draw_window2d(vec![frame]).unwrap();
+        let text = s.add_window2d_text(pt(10.0, 10.0), "Title").unwrap();
+        let name = Formula {
+            steps: vec![
+                Step::Property {
+                    scope: Scope::Document,
+                    key: hpj::NAME_KEY.into(),
+                    name: "Name".into(),
+                    ty: Type::Text,
+                },
+                Step::Prefix("Drawing ".into()),
+            ],
+        };
+        s.set_window2d(text, seized_core::formula::FORMULA_KEY, name.to_value())
+            .unwrap();
+        s.harness_w2d = None;
+        assert_eq!(offered(&s), [header]);
+        s.refer_to_parts(purpose, &[header]).unwrap();
+        let page = s.board_page(board).unwrap();
+        s.pick_with(page, pt(300.0, 40.0), 1.0, false).unwrap();
+        let doc = s.project_doc().unwrap();
+        let named = doc.get(board).unwrap().text(hpj::NAME_KEY).to_string();
+        let lang = seized_core::value::Lang::new("en");
+        let placed = seized_core::graphics::elements(doc, page)
+            .into_iter()
+            .find(|o| o.get(seized_core::harness_window2d::SHOWN_KEY).is_some())
+            .unwrap();
+        assert_eq!(
+            seized_core::text::content_of(placed, &lang),
+            format!("Drawing {named}")
+        );
+        let at = seized_core::graphics::shape_of(placed)
+            .unwrap()
+            .bounds()
+            .min;
+        assert!((at - pt(305.0, 45.0)).length() < 1e-6, "{at:?}");
     }
 
     #[test]

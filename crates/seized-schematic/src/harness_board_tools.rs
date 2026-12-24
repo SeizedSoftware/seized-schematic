@@ -202,7 +202,6 @@ pub struct BoardOptions {
     pub gap: f64,
     pub gap_label: GapLabel,
     pub dimension_offset: f64,
-    pub part: String,
     pub bind_part: bool,
     /// The next annotation's text and look.
     pub annotation: Annotation,
@@ -218,7 +217,6 @@ impl Default for BoardOptions {
             gap: 20.0,
             gap_label: GapLabel::Shrinking,
             dimension_offset: 15.0,
-            part: String::new(),
             bind_part: true,
             annotation: Annotation::default(),
             entity_symbol: 0,
@@ -479,8 +477,10 @@ impl AppState {
                 }));
             }
             BoardTool::PartSymbol { part, on, .. } => {
-                self.board_bound(board, label, |d, page| {
-                    bb::place_part_symbol(d, page, part, p, on)
+                let settings = self.settings.clone();
+                self.board_step(board, label, |d, b| {
+                    let part = d.get(part).ok_or("The part is not in the project")?;
+                    bb::place_part_symbol(d, b, part, p, on, &settings)
                 })?;
             }
             BoardTool::EntitySymbol { of: None } => {
@@ -496,14 +496,16 @@ impl AppState {
                 return Ok(Some(BoardTool::EntitySymbol { of: Some(of) }));
             }
             BoardTool::EntitySymbol { of: Some(of) } => {
-                self.board_bound(board, label, |d, page| {
+                let settings = self.settings.clone();
+                self.board_step(board, label, |d, b| {
                     let e = d.get(of).ok_or("The object is gone")?;
                     let all = bb::entity_symbols(d, e);
                     let (_, part) = all
                         .get(o.entity_symbol)
                         .or(all.first())
                         .ok_or("The part has no 2D symbol")?;
-                    let l = nb::layout(d, d.get(board).ok_or("The nailboard is gone")?);
+                    let part = d.get(*part).ok_or("The part is not in the project")?;
+                    let l = nb::layout(d, b);
                     let node = l
                         .symbols
                         .iter()
@@ -511,7 +513,7 @@ impl AppState {
                         .map(|(_, n, _)| *n)
                         .or_else(|| l.node_of(of));
                     let on = node.and_then(|n| l.spots(n).first().copied());
-                    bb::place_part_symbol(d, page, *part, p, on)
+                    bb::place_part_symbol(d, b, part, p, on, &settings)
                 })?;
             }
             BoardTool::MoveSegment { far: None } => {
@@ -713,8 +715,8 @@ impl AppState {
         Ok(Some(t.fresh()))
     }
 
-    /// Where a dimension can begin: a point of the harness, and on a cable drawing the edges
-    /// of the parts on it (HDOC-032).
+    /// Where a dimension can begin: a point of the harness, a symbol's own
+    /// dimension point (HPRT-043), and on a cable drawing the edges of the parts on it.
     fn dimension_spot(
         &self,
         board: ObjectId,
@@ -724,14 +726,12 @@ impl AppState {
     ) -> Result<(Spot, Point), String> {
         let doc = self.project_doc()?;
         let b = doc.get(board).ok_or("The nailboard is gone")?;
-        if nb::is_cable_drawing(b) {
-            let near = bd::edges(doc, b)
-                .into_iter()
-                .filter(|(_, at)| at.distance(p) <= tol * CATCH)
-                .min_by(|x, y| x.1.distance(p).total_cmp(&y.1.distance(p)));
-            if let Some(found) = near {
-                return Ok(found);
-            }
+        let near = bd::edges(doc, b)
+            .into_iter()
+            .filter(|(_, at)| at.distance(p) <= tol * CATCH)
+            .min_by(|x, y| x.1.distance(p).total_cmp(&y.1.distance(p)));
+        if let Some(found) = near {
+            return Ok(found);
         }
         self.spot_at(page, p, tol)
     }
