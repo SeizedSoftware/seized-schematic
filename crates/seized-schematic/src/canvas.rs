@@ -375,7 +375,15 @@ impl CanvasView {
 
     /// `p` on the nearest grid point while snap to grid is on (GED-018).
     pub fn snapped(&self, p: Pos2) -> Pos2 {
-        let g = self.grid_mm;
+        self.snapped_to(p, self.grid_mm)
+    }
+
+    /// [`Self::snapped`] with a quarter of the grid (P3D-058: Shift, for fine positions).
+    pub fn snapped_finely(&self, p: Pos2) -> Pos2 {
+        self.snapped_to(p, self.grid_mm / 4.0)
+    }
+
+    fn snapped_to(&self, p: Pos2, g: f32) -> Pos2 {
         if self.snaps() && g > 0.0 {
             Pos2::new((p.x / g).round() * g, (p.y / g).round() * g)
         } else {

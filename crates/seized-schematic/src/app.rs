@@ -3061,7 +3061,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::net_ui::window(&mut self.state, &ctx);
         crate::preplanning_import_ui::windows(&mut self.state, &ctx);
         crate::list_import_ui::windows(&mut self.state, &ctx);
-        crate::model_view_ui::window(&mut self.state, &ctx);
+        crate::model_view_ui::windows(&mut self.state, &ctx);
         crate::drilling_frame_ui::window(&mut self.state, &ctx);
         crate::machining_ui::window(&mut self.state, &ctx);
         crate::copper_ui::place_window(&mut self.state, &ctx);
@@ -3222,6 +3222,7 @@ mod ui_tests {
     mod list_import;
     mod manual;
     mod manufacturing;
+    mod model_views;
     mod networks;
     mod panel_layout;
     mod pilot_cabinet;

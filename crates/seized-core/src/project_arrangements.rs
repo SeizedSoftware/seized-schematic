@@ -215,6 +215,7 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
         .chain(doc.of_class(crate::definition_point::CLASS))
         .chain(doc.of_class(crate::placeholder::CLASS))
         .chain(doc.of_class(crate::segment_graphics::CLASS))
+        .chain(doc.of_class(crate::model_view::CLASS))
         .chain(doc.of_class(crate::outline_page::POINT_CLASS))
         .chain(doc.of_class(crate::drilling_frame::CLASS))
         .filter(|o| !own_applies(o))
@@ -225,11 +226,13 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
 }
 
 /// What object `o`'s arrangements are bound to: its symbol variant, or the fixed subject of
-/// placeholder objects (ADR-0103), segment placements (PRE-036), part placements and
+/// placeholder objects (ADR-0103), segment placements (PRE-036), model views (P3D-051), part placements and
 /// mounting panels (ADR-0256).
 pub fn subject_of(doc: &Document, o: &Object) -> Option<SymbolRef> {
     if crate::placeholder::is(o) {
         Some(crate::placeholder::arrangement_subject())
+    } else if o.class == crate::model_view::CLASS {
+        Some(crate::model_view::arrangement_subject())
     } else if o.class == crate::outline_page::POINT_CLASS {
         Some(crate::outline_page::arrangement_subject())
     } else if crate::drilling_frame::is(o) {

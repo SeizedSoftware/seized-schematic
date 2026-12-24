@@ -75,6 +75,8 @@ pub struct Results {
     /// The Go to list: placed functions.
     pub go_to: Vec<ObjectId>,
     pub go_to_cursor: Option<usize>,
+    /// The 3D items the list was filled for: what is shown of a model view in it (P3D-049).
+    pub go_to_items: Vec<ObjectId>,
     /// The language multilingual hits show in (EDT-036); empty: as found.
     pub language: String,
 }
@@ -239,6 +241,7 @@ impl AppState {
             return Err("Select a function".into());
         }
         let list = seized_core::find::go_to_list(doc, id, which, &c, &order);
+        self.results.go_to_items = seized_core::find::device_items(doc, id, &c);
         self.results.go_to_cursor = list.iter().position(|x| *x == id);
         self.results.go_to = list;
         self.results.list = List::GoTo;
@@ -249,6 +252,7 @@ impl AppState {
     /// Shows the Go to list with `list`, standing on its first entry.
     pub fn show_go_to_list(&mut self, list: Vec<ObjectId>) {
         self.results.go_to_cursor = (!list.is_empty()).then_some(0);
+        self.results.go_to_items.clear();
         self.results.go_to = list;
         self.results.list = List::GoTo;
         self.results.open = true;
@@ -265,8 +269,27 @@ impl AppState {
         if !(0..len).contains(&next) {
             return Err("No more entries".into());
         }
-        self.results.go_to_cursor = Some(next as usize);
-        self.go_to_object(self.results.go_to[next as usize])
+        self.go_to_entry(next as usize)
+    }
+
+    /// Goes to entry `k` of the Go to list; of a model view, what shows the list's 3D items
+    /// is highlighted (P3D-049).
+    pub fn go_to_entry(&mut self, k: usize) -> Result<(), String> {
+        let id = *self.results.go_to.get(k).ok_or("No more entries")?;
+        self.results.go_to_cursor = Some(k);
+        self.go_to_object(id)?;
+        let items = &self.results.go_to_items;
+        let Some(doc) = self.session().map(|s| &s.doc) else {
+            return Ok(());
+        };
+        let is_view = doc
+            .get(id)
+            .is_some_and(|o| o.class == seized_core::model_view::CLASS);
+        if is_view && !items.is_empty() {
+            let shown = seized_core::model_view::representation(doc, id, items);
+            self.element_selection.ids = shown.into_iter().collect();
+        }
+        Ok(())
     }
 
     /// Goes to the counterpiece of function `id` (EDT-038): no list is filled.
@@ -873,6 +896,18 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 .and_then(|p| doc.get(p))
                 .map(|p| seized_core::page::PageRef(p).name().to_string())
                 .unwrap_or_default();
+            // P3D-049: a model view by its name.
+            if o.class == seized_core::model_view::CLASS {
+                return Some((
+                    *id,
+                    o.text(seized_core::model_view::NAME_KEY).to_string(),
+                    i.tr("Model view").to_string(),
+                    format!(
+                        "{page} ({})",
+                        i.tr(seized_core::PageType::PanelLayout.label())
+                    ),
+                ));
+            }
             // EDT-037: a report placeholder shows its text and its page's type.
             if o.class == seized_core::props::class::TEXT {
                 let text = o
@@ -921,11 +956,10 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                     }
                 });
         });
-    if let Some(k) = go {
-        state.results.go_to_cursor = Some(k);
-        if let Err(e) = state.go_to_function(rows[k].0) {
-            state.status = e;
-        }
+    if let Some(k) = go
+        && let Err(e) = state.go_to_entry(k)
+    {
+        state.status = e;
     }
 }
 
@@ -938,6 +972,8 @@ fn go_to_subject(o: &seized_core::object::Object) -> bool {
         || seized_core::segment_graphics::is(o)
         // EDT-038: a report entry stands for the object it was read from.
         || !o.text(seized_core::report::SOURCE_KEY).is_empty()
+        // P3D-049: what a model view shows, for its 3D item.
+        || !o.text(seized_core::model_view::ITEM_KEY).is_empty()
 }
 
 #[cfg(test)]
