@@ -6047,7 +6047,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.delete`
 
-Delete: Delete the selected 3D items with all mounted on them, and auxiliary lines
+Delete: Delete the selected 3D items with all mounted on them, auxiliary lines and mounting aids
 
 Channels: menus, command line, scripts. Shortcut: Delete (in the 3D view).
 
@@ -6120,6 +6120,12 @@ Channels: menus, command line, scripts.
 ## `view3d.line_up_bottom`
 
 Line up to the bottom: Close the gaps between the selected items towards the bottom one
+
+Channels: menus, command line, scripts.
+
+## `view3d.line_up_end`
+
+Line up against a rail end: Close up the selected items at one end of their rail
 
 Channels: menus, command line, scripts.
 
@@ -6269,7 +6275,7 @@ Channels: menus, command line, scripts.
 
 ## `view3d.rotate_90`
 
-Rotate by 90°: Turn the selected items, or the devices being placed, by a right angle
+Rotate by 90°: Turn the selected items, or the devices or the point in hand, by a right angle
 
 Channels: menus, command line, scripts. Shortcut: Ctrl+R (in the 3D view).
 

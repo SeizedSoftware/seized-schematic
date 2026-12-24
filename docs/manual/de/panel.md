@@ -86,7 +86,8 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 * Ecken, Mitten und Lochmitten werden gefangen, wenn die Maus in ihrer Nähe ist. **Am Raster fangen** fängt die Schnittpunkte eines Rasters auf der Fläche.
 * Strg und zwei Klicks ergeben den Punkt in der Mitte dazwischen.
 * Eine Tür vor der Platte stört nicht: Der Klick geht auf die Platte dahinter. **Direkt aktivieren** zeigt eine Fläche allein, von vorn und mit ihrem Raster.
-* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten.
+* {cmd:view3d.next_handle} wechselt den Bezugspunkt, an dem das Teil hängt. Auf einer Schiene werden Betriebsmittel in ihrer Mitte gehalten. Hat das 3D-Makro eines Betriebsmittels einen eigenen Bezugspunkt, kann es daran hängen: Wählen Sie über der Ansicht unter **Bezugspunkt** den Eintrag **Grafisches Makro**.
+* Lässt dieser Bezugspunkt nur bestimmte Montagepunkte zu, kommt das Betriebsmittel nur auf diese, und die Ansicht markiert sie. Schalten Sie über der Ansicht **Erweiterte Bezugspunktlogik** aus, um es frei zu platzieren.
 * Liegen mehrere Montageflächen an derselben Stelle, öffnet sich eine Liste. Wählen Sie mit den Pfeiltasten oder einem Klick eine aus, die Ansicht zeigt, wohin das Teil kommt, und drücken Sie die Eingabetaste oder doppelklicken Sie.
 * Statt zu klicken, können Sie einen Wert eingeben: X und Y auf der Fläche, `Winkel<Länge` oder eine Länge zur Maus hin. Nach dem ersten Punkt zählen X und Y von ihm aus.
 
@@ -121,11 +122,15 @@ Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelk
 | {cmd:view3d.align_horizontal} | Setzt die Mitten auf eine Linie |
 | {cmd:view3d.space_horizontal} | Macht die Lücken gleich groß |
 | {cmd:view3d.line_up_left} | Schließt die Lücken |
+| {cmd:view3d.line_up_end} | Schließt die Lücken und verschiebt die Reihe an das angeklickte Ende der Schiene. Rote Quadrate markieren die Enden |
 | {cmd:view3d.measure} | Misst zwischen zwei Punkten oder Kanten. Ein Fenster zeigt den kürzesten Abstand und die Koordinaten. **Parallel zur Montagefläche** misst auf der Fläche, die beide teilen, ohne die Höhe |
 | {cmd:view3d.auxiliary_line} | Zeichnet eine Linie, deren Enden und Schnittpunkte gefangen werden |
 | {cmd:view3d.parallel_line} | Zeichnet eine Linie parallel zu einer Kante oder einer anderen Linie durch den Punkt, den Sie wählen. Ein Klick wählt eine Linie aus. Ziehen Sie sie, oder verwenden Sie {cmd:view3d.move} und {cmd:view3d.duplicate} wie bei Teilen und {cmd:view3d.delete} zum Entfernen |
+| {cmd:view3d.mounting_point} | Legt einen Punkt fest, an dem Teile beim Platzieren einrasten. Die rote Linie zeigt seine X-Achse: {cmd:view3d.rotate_90} dreht sie um einen rechten Winkel, **Winkel** um jeden anderen. **Versatz X**, **Versatz Y** und **Versatz Z** rücken ihn vom angeklickten Ort weg. Bezugspunkte und Basispunkte werden genauso festgelegt. Solange {cmd:view.mounting_aids} sie anzeigt, wählen Sie einen mit einem Klick aus und ziehen, drehen oder löschen ihn wie ein Teil |
 | {cmd:view3d.surface_size} | Legt den nutzbaren Bereich einer Montagefläche fest. Klicken Sie auf die Fläche und ziehen Sie dann ihre Seiten, oder geben Sie ein, um wie viel eine Seite nach außen rückt. Was darauf steht, bleibt an seinem Ort. Die Leertaste beendet den Befehl |
 | {cmd:view3d.field_size} | Legt auf die gleiche Weise den Bereich einer Montagefläche fest, der bearbeitet wird. Ohne diese Angabe gilt die ganze Fläche |
+
+Ein Doppelklick auf einen Bezugspunkt im Bauraum-Navigator öffnet seine Eigenschaften, wie bei jeder Montagehilfe. Sie haben die Registerkarte **Logik des Bezugspunkts**. Schalten Sie **Alle Montagepunkte zulässig** aus und weisen Sie die Montagepunkte zu, auf die der Bezugspunkt darf. Die Liste links enthält die Punkte des Projekts. **Neu** fügt den Namen eines Punkts hinzu, den das Projekt noch nicht hat. Tun Sie das, bevor Sie das 3D-Makro speichern.
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 

@@ -14,12 +14,13 @@ use seized_core::placement3d as p3;
 use seized_core::routing3d as r3;
 use seized_core::view3d_settings as vs;
 use seized_geom::model3d::{Quat, Rigid};
+use seized_geom::pick3d::SnapKind;
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::i18n::I18n;
 use crate::pick3d_ui::{
     HOVER_COLOR, LINE_COLOR, Limits, PREVIEW_COLOR, Pick, REFUSED_COLOR, SNAP_COLOR, Want,
-    box_marks, line, surface_marks,
+    aid_marks, box_marks, line, surface_marks,
 };
 use crate::state::AppState;
 use crate::viewport3d::{Click, Mark3d, Only};
@@ -43,6 +44,7 @@ pub enum Command {
     Rotate,
     ChangeLength,
     Fit,
+    LineUpEnd,
     Unite,
     SaveMacro,
     AuxiliaryLine,
@@ -100,7 +102,7 @@ impl Command {
     fn has_offset(self, n: usize) -> bool {
         matches!(
             (self, n),
-            (Command::RoutingPath, _) | (Command::DefinePoint, 1)
+            (Command::RoutingPath | Command::Point(_), _) | (Command::DefinePoint, 1)
         )
     }
 
@@ -135,6 +137,7 @@ impl Command {
                 (Point, "Pick the new end"),
             ],
             Command::Fit => &[(Point, "Pick the point to end at")],
+            Command::LineUpEnd => &[(Point, "Pick an end of the rail")],
             Command::Unite | Command::SaveMacro => &[(Point, "Pick the handle")],
             Command::Measure => &[
                 (PointOrEdge, "Pick the first point or edge"),
@@ -227,7 +230,12 @@ impl Command {
     fn needs_selection(self) -> bool {
         matches!(
             self,
-            Command::Move | Command::Copy | Command::Rotate | Command::Fit | Command::Unite
+            Command::Move
+                | Command::Copy
+                | Command::Rotate
+                | Command::Fit
+                | Command::LineUpEnd
+                | Command::Unite
         )
     }
 
@@ -261,8 +269,8 @@ pub struct Running {
     devices: Vec<ObjectId>,
     /// The items it works on.
     items: Vec<ObjectId>,
-    /// The auxiliary lines moved or duplicated with them (P3D-039).
-    lines: Vec<ObjectId>,
+    /// The auxiliary lines and mounting aids moved, duplicated or turned with them.
+    aids: Vec<ObjectId>,
     held: Held,
     /// What the mouse is over.
     pub under: Option<Pick>,
@@ -282,9 +290,16 @@ pub struct Tools3d {
     pub arrangement: ar::Arrangement,
     /// Lines run along the axes of their surface only.
     pub free_angle: bool,
+    /// Extended handle logic is switched off: devices whose handle permits certain mounting
+    /// points only are placed freely as well (P3D-013).
+    pub free_handles: bool,
     /// Increments and numbers of lines of a new mounting grid (P3D-030).
     pub grid: GridUi,
-    /// Added to the points picked for routing paths and connection points (RTE-013, P3D-035).
+    /// How far a handle, mounting point or base point being defined is turned about the
+    /// direction out of its face, in degrees (P3D-029, P3D-032).
+    pub point_angle: f64,
+    /// Added to the points picked for routing paths, connection points and mounting aids
+    /// (RTE-013, P3D-035, P3D-032).
     pub offset: (f64, f64, f64),
     /// The designation of the next connection point; empty: the next free one.
     pub designation: String,
@@ -479,6 +494,13 @@ const COMMANDS: &[Entry] = &[
         "Make the selected rails and ducts end at a point",
         None,
         Command::Fit,
+    ),
+    (
+        "view3d.line_up_end",
+        "Line up against a rail end",
+        "Close up the selected items at one end of their rail",
+        None,
+        Command::LineUpEnd,
     ),
     (
         "view3d.auxiliary_line",
@@ -684,6 +706,7 @@ const MENUS: &[(&str, &[&str])] = &[
             "view3d.line_up_right",
             "view3d.line_up_top",
             "view3d.line_up_bottom",
+            "view3d.line_up_end",
             "view3d.align_on_grid",
         ],
     ),
@@ -810,6 +833,25 @@ fn straight(from: (f64, f64), (x, y): (f64, f64)) -> (f64, f64) {
     }
 }
 
+/// Aids `ids` carried along by `t`, as a preview.
+fn carried_marks(doc: &Document, ids: &[ObjectId], t: &Rigid) -> Vec<Mark3d> {
+    ids.iter()
+        .filter_map(|id| doc.get(*id))
+        .flat_map(|o| aid_marks(doc, o, t, PREVIEW_COLOR))
+        .collect()
+}
+
+/// The box around `points`; none without any.
+fn around(points: impl Iterator<Item = Vec3>) -> Option<(Vec3, Vec3)> {
+    points.fold(None, |b: Option<(Vec3, Vec3)>, p| {
+        let (lo, hi) = b.unwrap_or((p, p));
+        Some((
+            v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+            v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+        ))
+    })
+}
+
 /// The line picked with `edge`, moved so that the spot it was picked at lies at `to`
 /// (P3D-039).
 fn parallel(edge: &Pick, to: &Pick) -> Result<(Vec3, Vec3), String> {
@@ -824,8 +866,8 @@ impl AppState {
         self.mouse_space()
             .ok_or("Open a layout space in the layout space navigator")?;
         let moves = matches!(command, Command::Move | Command::Copy);
-        let lines = if moves {
-            self.selected_lines_3d()
+        let aids = if moves || command == Command::Rotate {
+            self.selected_aids_3d()
         } else {
             Vec::new()
         };
@@ -837,7 +879,7 @@ impl AppState {
             } else {
                 selected
             };
-            if items.is_empty() && lines.is_empty() {
+            if items.is_empty() && aids.is_empty() {
                 return Err("Select 3D items first".into());
             }
             items
@@ -858,6 +900,9 @@ impl AppState {
         } else {
             Vec::new()
         };
+        if command == Command::LineUpEnd && self.rail_ends(&items).is_none() {
+            return Err("Select items on a mounting rail or busbar".into());
+        }
         if matches!(command, Command::DefinePoint | Command::PointDirection) {
             self.view3d.show_points = true;
             self.view3d.show_directions = true;
@@ -868,7 +913,7 @@ impl AppState {
             .flatten();
         self.run_tool3d(command, items, devices, Held::Not);
         if let Some(r) = &mut self.tools3d.running {
-            r.lines = lines;
+            r.aids = aids;
             r.picks.extend(handle.map(Pick::at));
         }
         Ok(())
@@ -883,6 +928,7 @@ impl AppState {
     ) {
         self.tools3d.measured = None;
         self.tools3d.measure_hidden = false;
+        self.tools3d.free_handles = false;
         self.tools3d.typed.clear();
         self.tools3d.bodies = self.device_bodies(&devices);
         self.tools3d.running = Some(Running {
@@ -891,7 +937,7 @@ impl AppState {
             half: None,
             devices,
             items,
-            lines: Vec::new(),
+            aids: Vec::new(),
             held,
             under: None,
         });
@@ -930,8 +976,17 @@ impl AppState {
     /// What the mouse at `c` picks for the running command's step.
     fn under_mouse(&self, r: &Running, c: &Click) -> Option<Pick> {
         let (want, _) = *r.command.steps().get(r.picks.len())?;
-        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
         let doc = &self.session()?.doc;
+        if let Some(names) = self.permitted(r) {
+            let ray = c.ray();
+            let near = self.points_named(doc, &names).into_iter();
+            return near
+                .map(|p| (ray.beside(p.at), p))
+                .filter(|((_, beside), _)| *beside <= self.view3d.reach())
+                .min_by(|((_, a), _), ((_, b), _)| a.total_cmp(b))
+                .map(|(_, p)| p);
+        }
+        let mut p = self.pick_3d(want, c, &self.limits_3d(r))?;
         if want == Want::Drop && r.items.iter().any(|id| stands_free(doc, *id)) {
             // An enclosure is not hung on another one's panel: it stays on the ground.
             let at = self.pick_3d(Want::Ground, c, &self.limits_3d(r))?.at;
@@ -1214,17 +1269,52 @@ impl AppState {
     }
 
     /// The arrangement of what is placed on `surface`: on a rail, held by its middle.
-    fn arrangement_on(&self, doc: &Document, surface: ObjectId) -> ar::Arrangement {
+    fn arrangement_on(&self, doc: &Document, r: &Running, surface: ObjectId) -> ar::Arrangement {
         let mut a = self.tools3d.arrangement;
-        if doc
-            .get(surface)
-            .and_then(|s| ar::centre_line(doc, s))
-            .is_some()
+        a.graphical |= self.permitted(r).is_some();
+        if !a.graphical
+            && doc
+                .get(surface)
+                .and_then(|s| ar::centre_line(doc, s))
+                .is_some()
         {
             a.handle.row = 1;
             a.offset.1 = 0.0;
         }
         a
+    }
+
+    /// The mounting points the devices in hand may go to (P3D-028); none when they go
+    /// anywhere.
+    fn permitted(&self, r: &Running) -> Option<Vec<String>> {
+        if r.command != Command::Devices || self.tools3d.free_handles {
+            return None;
+        }
+        let body = self.tools3d.bodies.get(r.devices.first()?)?;
+        body.body.handle.as_ref()?.permitted.clone()
+    }
+
+    /// The mounting points called one of `names`, with the mounting surface each lies on.
+    fn points_named(&self, doc: &Document, names: &[String]) -> Vec<Pick> {
+        let bodies = self.view3d.picker.bodies.iter();
+        bodies
+            .flat_map(|b| lg::of_item(doc, b.id).into_iter().map(|o| (b.id, o)))
+            .filter(|(_, o)| lg::kind(o) == Some(Kind::MountingPoint))
+            .filter(|(_, o)| names.iter().any(|n| n == o.text(lg::NAME_KEY)))
+            .filter_map(|(item, o)| {
+                let w = lg::world(doc, o);
+                let normal = w.apply_direction(v3(0.0, 0.0, 1.0));
+                let surface = ar::surface_at(doc, item, w.translation, normal)?;
+                let on = lg::world(doc, surface).inverse().apply(w.translation);
+                Some(Pick {
+                    item: Some(item),
+                    surface: Some((surface.id, (on.x, on.y))),
+                    normal,
+                    snap: Some(SnapKind::Aid),
+                    ..Pick::at(w.translation)
+                })
+            })
+            .collect()
     }
 
     /// The devices the next click places, with their sizes.
@@ -1249,8 +1339,8 @@ impl AppState {
             .collect()
     }
 
-    /// Point `p` and the direction out of its face as a frame of item `item`.
-    fn frame_on(doc: &Document, item: ObjectId, p: &Pick) -> Option<Rigid> {
+    /// The axes of a point defined at `p`: Z out of its face, X turned by the angle chosen.
+    fn point_axes(&self, p: &Pick) -> Rigid {
         let z = p.normal.normalized();
         let side = if z.z.abs() > 0.9 {
             v3(1.0, 0.0, 0.0)
@@ -1258,8 +1348,8 @@ impl AppState {
             v3(0.0, 0.0, 1.0).cross(z)
         };
         let x = (side - z * side.dot(z)).normalized();
-        let world = Rigid::from_frame(p.at, x, z.cross(x), z);
-        Some(p3::world(doc, doc.get(item)?).inverse().then_inner(&world))
+        let axes = Rigid::from_frame(p.at, x, z.cross(x), z);
+        axes.then_inner(&lg::about_z(self.tools3d.point_angle))
     }
 
     /// Carries out command `r` with all its picks.
@@ -1278,7 +1368,7 @@ impl AppState {
                     .iter()
                     .map(|d| d.function)
                     .collect();
-                let a = self.arrangement_on(doc, surface);
+                let a = self.arrangement_on(doc, r, surface);
                 self.place_devices_3d(surface, &functions, at, &a, self.place_ui.dimensions)?;
                 self.mounting_nav
                     .selected
@@ -1334,16 +1424,16 @@ impl AppState {
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let (base, target) = self.drop_target(doc, r, &last).ok_or("Pick the target")?;
                 if r.command == Command::Move {
-                    self.move_3d(&r.items, &r.lines, base, target)?;
+                    self.move_3d(&r.items, &r.aids, base, target)?;
                 } else {
                     let total = self.edit3d_ui.total;
-                    self.duplicate_3d(&r.items, &r.lines, base, target, total)?;
+                    self.duplicate_3d(&r.items, &r.aids, base, target, total)?;
                 }
             }
             Command::Rotate => {
                 let edge = last.edge.ok_or("Pick an edge")?;
-                let (a, b) = self.axis_through(&r.items, edge)?;
-                self.rotate_3d(&r.items, a, b, self.edit3d_ui.angle)?;
+                let (a, b) = self.axis_through(&r.items, &r.aids, edge)?;
+                self.rotate_3d(&r.items, &r.aids, a, b, self.edit3d_ui.angle)?;
             }
             Command::ChangeLength => {
                 let id = item_of(&first)?;
@@ -1355,6 +1445,7 @@ impl AppState {
                 self.change_length_3d(id, length, near_start)?;
             }
             Command::Fit => self.fit_3d(&r.items, last.at)?,
+            Command::LineUpEnd => self.line_up_at_end(&r.items, last.at)?,
             Command::Unite => {
                 let doc = &self.session().ok_or("no project is open")?.doc;
                 let o = r.items.first().and_then(|id| doc.get(*id));
@@ -1396,7 +1487,10 @@ impl AppState {
             Command::Point(kind) => {
                 let item = item_of(&last)?;
                 let doc = &self.session().ok_or("no project is open")?.doc;
-                let frame = Self::frame_on(doc, item, &last).ok_or("Pick a point of an item")?;
+                let o = doc.get(item).ok_or("the item no longer exists")?;
+                let frame = p3::world(doc, o)
+                    .inverse()
+                    .then_inner(&self.point_axes(&last));
                 let name = self.logic_ui.base_point_name.clone();
                 if kind == Kind::BasePoint {
                     let w = self.add_base_point(item, &name, &frame, false)?;
@@ -1493,10 +1587,10 @@ impl AppState {
         match (r.command, surface, world) {
             (Command::Devices, Some(s), Some(w)) => {
                 let devices = self.next_devices(doc, r);
-                let sizes: Vec<(f64, f64)> = devices.iter().map(|d| (d.size.0, d.size.1)).collect();
+                let sizes: Vec<_> = devices.iter().map(d3::ToPlace::footprint).collect();
                 let at = p.surface.map_or((0.0, 0.0), |s| s.1);
                 let boxes: Vec<(Rigid, Vec3, Vec3)> =
-                    ar::row(&sizes, at, &self.arrangement_on(doc, s.id))
+                    ar::row(&sizes, at, &self.arrangement_on(doc, r, s.id))
                         .iter()
                         .zip(&devices)
                         .map(|(t, d)| {
@@ -1595,13 +1689,24 @@ impl AppState {
             (Command::Rotate, _, _) => {
                 let turned = p
                     .edge
-                    .and_then(|edge| self.axis_through(&r.items, edge).ok())
+                    .and_then(|edge| self.axis_through(&r.items, &r.aids, edge).ok())
                     .and_then(|(a, b)| e3::axis_rotation(a, b, self.edit3d_ui.angle).ok());
                 if let Some(turn) = turned {
                     out.extend(self.body_boxes(doc, &r.items).into_iter().flat_map(
                         |(t, lo, hi)| box_marks(&turn.then_inner(&t), lo, hi, PREVIEW_COLOR),
                     ));
+                    out.extend(carried_marks(doc, &r.aids, &turn));
                 }
+            }
+            (Command::Point(_), _, _) => {
+                let axes = self.point_axes(p);
+                let long = self.view3d.reach() * 4.0;
+                let ends = [
+                    (v3(long, 0.0, 0.0), REFUSED_COLOR),
+                    (v3(0.0, long, 0.0), PREVIEW_COLOR),
+                    (v3(0.0, 0.0, long), HOVER_COLOR),
+                ];
+                out.extend(ends.map(|(end, color)| line(vec![p.at, axes.apply(end)], color, 2.5)));
             }
             (Command::ParallelLine, _, _) => {
                 if let Some(Ok((a, b))) = first.map(|q| parallel(q, p)) {
@@ -1796,11 +1901,7 @@ impl AppState {
             &[]
         };
         let by = target.from(doc, base).unwrap_or_default();
-        let lines = r.lines.iter().filter_map(|id| doc.get(*id));
-        let lines = lines.map(|o| {
-            let (a, b) = e3::aux_ends(o);
-            line(vec![a + by, b + by], LINE_COLOR, 2.0)
-        });
+        let aids = carried_marks(doc, &r.aids, &e3::shift(by));
         let items = moved.into_iter().flat_map(|(id, parent, t)| {
             let world = |id: ObjectId| {
                 doc.get(id)
@@ -1817,15 +1918,31 @@ impl AppState {
                 .collect();
             self.placed_marks(doc, &boxes, Some(parent), without)
         });
-        items.chain(lines).collect()
+        items.chain(aids).collect()
     }
 
-    /// The axis items `ids` turn about when the line `edge` is picked for it (P3D-023):
-    /// along that line, through the middle of the box around them all.
-    fn axis_through(&self, ids: &[ObjectId], edge: (Vec3, Vec3)) -> Result<(Vec3, Vec3), String> {
-        let (lo, hi) = self
-            .bounds_3d(ids)
-            .ok_or("The selected items are not shown")?;
+    /// The axis items `ids` and aids `aids` turn about when the line `edge` is picked for it
+    /// (P3D-023): along that line, through the middle of the box around the items, without
+    /// any around the aids.
+    fn axis_through(
+        &self,
+        ids: &[ObjectId],
+        aids: &[ObjectId],
+        edge: (Vec3, Vec3),
+    ) -> Result<(Vec3, Vec3), String> {
+        let bounds = if ids.is_empty() {
+            let doc = &self.session().ok_or("no project is open")?.doc;
+            let shapes = aids
+                .iter()
+                .filter_map(|id| e3::aid_shape(doc, doc.get(*id)?));
+            around(shapes.flat_map(|s| match s {
+                e3::AidShape::Line(a, b) => vec![a, b],
+                e3::AidShape::Points(points) => points,
+            }))
+        } else {
+            self.bounds_3d(ids)
+        };
+        let (lo, hi) = bounds.ok_or("The selected items are not shown")?;
         let centre = (lo + hi) * 0.5;
         Ok((centre, centre + (edge.1 - edge.0)))
     }
@@ -1844,13 +1961,7 @@ impl AppState {
                         .map(|(x, y)| t.apply(v3(x, y, z)))
                 })
             });
-        corners.fold(None, |b: Option<(Vec3, Vec3)>, p| {
-            let (lo, hi) = b.unwrap_or((p, p));
-            Some((
-                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            ))
-        })
+        around(corners)
     }
 
     /// Go to (graphic) (P3D-004): the first of the 3D items `ids` in its layout space, with
@@ -1874,34 +1985,40 @@ impl AppState {
     }
 
     /// Rotate 90° (P3D-025): the selected items turned on their surface about the middle of
-    /// them all. While devices are being placed, the ones in hand turn.
+    /// them all. While devices are being placed or a point is being defined, that turns.
     pub fn rotate_quarter_3d(&mut self) -> Result<(), String> {
-        if self
-            .tools3d
-            .running
-            .as_ref()
-            .is_some_and(|r| r.command == Command::Devices)
-        {
-            let a = &mut self.tools3d.arrangement.angle;
+        let in_hand = match self.tools3d.running.as_ref().map(|r| r.command) {
+            Some(Command::Devices) => Some(&mut self.tools3d.arrangement.angle),
+            Some(Command::Point(_)) => Some(&mut self.tools3d.point_angle),
+            _ => None,
+        };
+        if let Some(a) = in_hand {
             *a = (*a + QUARTER) % 360.0;
             return Ok(());
         }
         let doc = &self.session().ok_or("no project is open")?.doc;
         let ids = to_move(doc, &self.selected_items_3d());
-        let o = ids.first().and_then(|id| doc.get(*id));
-        let axis = ar::carrier(doc, o.ok_or("Select 3D items first")?)
-            .map_or(v3(0.0, 0.0, 1.0), |s| {
-                lg::world(doc, s).apply_direction(v3(0.0, 0.0, 1.0))
-            });
-        let (a, b) = self.axis_through(&ids, (Vec3::default(), axis))?;
-        self.rotate_3d(&ids, a, b, QUARTER)
+        let aids = self.selected_aids_3d();
+        let first = |ids: &[ObjectId]| ids.first().and_then(|id| doc.get(*id));
+        // An aid alone turns about its own Z, a line about the layout space's.
+        let on = match first(&ids) {
+            Some(o) => ar::carrier(doc, o),
+            None => {
+                Some(first(&aids).ok_or("Select 3D items first")?).filter(|o| lg::kind(o).is_some())
+            }
+        };
+        let axis = on.map_or(v3(0.0, 0.0, 1.0), |o| {
+            lg::world(doc, o).apply_direction(v3(0.0, 0.0, 1.0))
+        });
+        let (a, b) = self.axis_through(&ids, &aids, (Vec3::default(), axis))?;
+        self.rotate_3d(&ids, &aids, a, b, QUARTER)
     }
 
     /// Deletes the selected items with all mounted on them.
     pub fn delete_selected_3d(&mut self) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut ids = to_move(doc, &self.selected_items_3d());
-        ids.extend(self.selected_lines_3d());
+        ids.extend(self.selected_aids_3d());
         if ids.is_empty() {
             return Err("Select 3D items first".into());
         }
@@ -1966,6 +2083,25 @@ impl AppState {
             r.under = listed.or(r.under);
             marks.extend(self.path_marks(r.command));
             marks.extend(self.axis_marks(&r));
+            if let (Some(names), Some(s)) = (self.permitted(&r), self.session()) {
+                let points = self.points_named(&s.doc, &names).into_iter();
+                marks.extend(points.map(|p| Mark3d::Point {
+                    at: p.at,
+                    color: SNAP_COLOR,
+                    filled: false,
+                }));
+            }
+            let ends = (r.command == Command::LineUpEnd).then(|| self.rail_ends(&r.items));
+            marks.extend(
+                ends.flatten()
+                    .into_iter()
+                    .flatten()
+                    .map(|at| Mark3d::Point {
+                        at,
+                        color: REFUSED_COLOR,
+                        filled: true,
+                    }),
+            );
             if let Some(s) = self.session().filter(|_| r.command.moves_sides()) {
                 marks.extend(self.side_marks(&s.doc, &r, r.under.as_ref()));
             }
@@ -2073,7 +2209,7 @@ impl AppState {
         let ray = d.from.ray();
         // As a click would: a line comes before the item behind it.
         let hit = self
-            .auxiliary_line_under(&ray)
+            .aid_under(&ray)
             .or_else(|| self.view3d.picker.face(&ray).map(|h| h.id));
         if d.done || !self.can_edit() || hit.is_none_or(|id| !self.selection3d.contains(&id)) {
             return;
@@ -2231,12 +2367,10 @@ impl AppState {
         if let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) {
             for o in s.doc.children(space).filter(|o| o.class == e3::AUX_CLASS) {
                 let (a, b) = e3::aux_ends(o);
-                let (color, width) = if self.selection3d.contains(&o.id) {
-                    (SNAP_COLOR, 3.0)
-                } else {
-                    (LINE_COLOR, 1.5)
-                };
-                out.push(line(vec![a, b], color, width));
+                out.push(line(vec![a, b], LINE_COLOR, 1.5));
+            }
+            for o in self.selection3d.iter().filter_map(|id| s.doc.get(*id)) {
+                out.extend(aid_marks(&s.doc, o, &Rigid::IDENTITY, SNAP_COLOR));
             }
         }
         // RTE-012: the designations, once the points are large enough to tell apart.
@@ -2630,14 +2764,39 @@ fn pattern_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
 fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Command) {
     match command {
         Command::Devices => {
+            let handle = state.handle_in_hand();
+            let restricted = handle.as_ref().is_some_and(|h| h.permitted.is_some());
+            if restricted {
+                let mut on = !state.tools3d.free_handles;
+                ui.checkbox(&mut on, i.tr("Extended handle logic"));
+                state.tools3d.free_handles = !on;
+            }
+            let fixed = restricted && !state.tools3d.free_handles;
             let a = &mut state.tools3d.arrangement;
-            egui::ComboBox::from_label(i.tr("Handle"))
-                .selected_text(i.tr(a.handle.label()))
-                .show_ui(ui, |ui| {
-                    for h in Handle::ALL {
-                        ui.selectable_value(&mut a.handle, h, i.tr(h.label()));
-                    }
-                });
+            const GRAPHICAL: &str = "Graphical macro";
+            let graphical = fixed || (a.graphical && handle.is_some());
+            let label = if graphical {
+                GRAPHICAL
+            } else {
+                a.handle.label()
+            };
+            ui.add_enabled_ui(!fixed, |ui| {
+                egui::ComboBox::from_label(i.tr("Handle"))
+                    .selected_text(i.tr(label))
+                    .show_ui(ui, |ui| {
+                        if handle.is_some()
+                            && ui.selectable_label(graphical, i.tr(GRAPHICAL)).clicked()
+                        {
+                            a.graphical = true;
+                        }
+                        for h in Handle::ALL {
+                            let on = !graphical && a.handle == h;
+                            if ui.selectable_label(on, i.tr(h.label())).clicked() {
+                                (a.handle, a.graphical) = (h, false);
+                            }
+                        }
+                    });
+            });
             egui::ComboBox::from_label(i.tr("Placing mode"))
                 .selected_text(i.tr(a.mode.label()))
                 .show_ui(ui, |ui| {
@@ -2743,6 +2902,8 @@ fn options_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, command: Comman
                     .desired_width(140.0),
             )
             .labelled_by(l.id);
+            number(ui, i, "Angle", &mut state.tools3d.point_angle, "°");
+            offset_fields(state, ui, i);
         }
         Command::MountingGrid => {
             let g = &mut state.tools3d.grid;
@@ -2831,7 +2992,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "view3d.delete",
             "Delete",
-            "Delete the selected 3D items with all mounted on them, and auxiliary lines",
+            "Delete the selected 3D items with all mounted on them, auxiliary lines and mounting aids",
             Some("Delete"),
             1,
             AppState::delete_selected_3d,
@@ -2839,7 +3000,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         (
             "view3d.rotate_90",
             "Rotate by 90°",
-            "Turn the selected items, or the devices being placed, by a right angle",
+            "Turn the selected items, or the devices or the point in hand, by a right angle",
             Some("Ctrl+R"),
             0,
             AppState::rotate_quarter_3d,
@@ -3030,6 +3191,12 @@ impl AppState {
         .unwrap_or_default()
     }
 
+    /// The handle the 3D macro of the device in hand defines.
+    fn handle_in_hand(&self) -> Option<d3::BodyHandle> {
+        let next = self.tools3d.running.as_ref()?.devices.first()?;
+        self.tools3d.bodies.get(next)?.body.handle.clone()
+    }
+
     fn next_handle_3d(&mut self) {
         let Some(r) = &self.tools3d.running else {
             return;
@@ -3039,8 +3206,15 @@ impl AppState {
             let k = LENGTH_HANDLES.iter().position(|x| x == h).unwrap_or(0);
             *h = LENGTH_HANDLES[(k + 1) % LENGTH_HANDLES.len()];
         } else {
-            let h = &mut self.tools3d.arrangement.handle;
-            *h = h.next();
+            // The handle of the 3D macro comes after the last of the nine.
+            let own = self.handle_in_hand().is_some();
+            let a = &mut self.tools3d.arrangement;
+            if own && !a.graphical && a.handle.next() == Handle::LOWER_LEFT {
+                a.graphical = true;
+            } else {
+                a.handle = a.handle.next();
+                a.graphical = false;
+            }
         }
     }
 

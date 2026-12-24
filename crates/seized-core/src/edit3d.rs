@@ -340,38 +340,116 @@ pub fn fit(
 pub fn auxiliary_line(space: ObjectId, a: Vec3, b: Vec3) -> Object {
     let mut o = Object::new(AUX_CLASS);
     o.parent = Some(space);
-    for (k, v) in AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]) {
-        o.props.insert_raw(k, 0, Value::Dec(v));
-    }
+    put_ends(&mut o, a, b);
     o
 }
 
-/// Moves auxiliary lines `ids` by `by` (P3D-039).
-pub fn move_lines(doc: &Document, ids: &[ObjectId], by: Vec3) -> Vec<Change> {
-    let lines = ids.iter().filter_map(|id| doc.get(*id));
-    lines
-        .flat_map(|o| {
-            let (a, b) = aux_ends(o);
-            let (a, b) = (a + by, b + by);
-            let values = AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]);
-            values.map(|(k, v)| Change::set(o.id, k, Value::Dec(v)))
-        })
-        .collect()
+fn put_ends(o: &mut Object, a: Vec3, b: Vec3) {
+    for (k, v) in AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]) {
+        o.props.insert_raw(k, 0, Value::Dec(v));
+    }
 }
 
-/// Copies of auxiliary lines `ids`, `total` of each in all, each `by` farther than the one
-/// before (P3D-039).
-pub fn copy_lines(doc: &Document, ids: &[ObjectId], by: Vec3, total: u32) -> Vec<Change> {
-    let lines = ids.iter().filter_map(|id| doc.get(*id));
-    lines
-        .filter_map(|o| Some((o.parent?, aux_ends(o))))
-        .flat_map(|(space, (a, b))| {
-            (1..total).map(move |k| {
-                let by = by * f64::from(k);
-                Change::Insert(auxiliary_line(space, a + by, b + by))
-            })
-        })
-        .collect()
+/// What an aid looks like in the layout space: a line, or the points it catches at.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AidShape {
+    Line(Vec3, Vec3),
+    Points(Vec<Vec3>),
+}
+
+/// The shape of `o` when it is an auxiliary line (P3D-039) or a handle, mounting point, line
+/// or grid, or base point (P3D-033): what is selected and edited by itself in the 3D view.
+pub fn aid_shape(doc: &Document, o: &Object) -> Option<AidShape> {
+    if o.class == AUX_CLASS {
+        let (a, b) = aux_ends(o);
+        return Some(AidShape::Line(a, b));
+    }
+    match lg::kind(o)? {
+        Kind::MountingLine => {
+            let end = |d| lg::along_line(doc, o, d).translation;
+            Some(AidShape::Line(end(0.0), end(f64::INFINITY)))
+        }
+        Kind::MountingGrid => {
+            let w = lg::world(doc, o);
+            let points = lg::grid_points(doc, o).into_iter();
+            let points = points.map(|(x, y)| w.apply(v3(x, y, 0.0)));
+            Some(AidShape::Points(points.collect()))
+        }
+        Kind::Handle | Kind::MountingPoint | Kind::BasePoint => {
+            Some(AidShape::Points(vec![lg::world(doc, o).translation]))
+        }
+        Kind::MountingSurface | Kind::PlacementArea => None,
+    }
+}
+
+/// Aid `o` carried along by `t`, a movement in the layout space. What it belongs to stays.
+fn carried(doc: &Document, o: &Object, t: &Rigid) -> Result<Object, String> {
+    let mut o = o.clone();
+    if o.class == AUX_CLASS {
+        let (a, b) = aux_ends(&o);
+        put_ends(&mut o, t.apply(a), t.apply(b));
+        return Ok(o);
+    }
+    let parent = lg::world(doc, &o).then_inner(&p3::placement(&o).inverse());
+    let mut at = parent
+        .inverse()
+        .then_inner(&t.then_inner(&lg::world(doc, &o)));
+    if lg::kind(&o) == Some(Kind::MountingGrid) {
+        let z = v3(0.0, 0.0, 1.0);
+        if (at.apply_direction(z) - z).length() > 1e-6 {
+            return Err("A mounting grid stays flat on its mounting surface".into());
+        }
+        at.translation.z = 0.0;
+    }
+    p3::put(&mut o, &at);
+    Ok(o)
+}
+
+/// Aids `ids` carried along by `t`, a movement in the layout space (P3D-033, P3D-039).
+pub fn carry_aids(doc: &Document, ids: &[ObjectId], t: &Rigid) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for o in ids.iter().filter_map(|id| doc.get(*id)) {
+        let new = carried(doc, o, t)?;
+        if o.class == AUX_CLASS {
+            let (a, b) = aux_ends(&new);
+            let values = AUX_KEYS.iter().zip([a.x, a.y, a.z, b.x, b.y, b.z]);
+            out.extend(values.map(|(k, v)| Change::set(o.id, k, Value::Dec(v))));
+        } else {
+            out.extend(p3::set_placement(o.id, &p3::placement(&new)));
+        }
+    }
+    Ok(out)
+}
+
+/// Copies of aids `ids`, `total` of each in all, each `by` farther than the one before.
+/// Handles and base points are one of their kind and stay single (P3D-033).
+pub fn copy_aids(
+    doc: &Document,
+    ids: &[ObjectId],
+    by: Vec3,
+    total: u32,
+) -> Result<Vec<Change>, String> {
+    let mut out = Vec::new();
+    for o in ids.iter().filter_map(|id| doc.get(*id)) {
+        if matches!(lg::kind(o), Some(Kind::Handle | Kind::BasePoint)) {
+            return Err("Handles and base points cannot be duplicated".into());
+        }
+        for k in 1..total {
+            let copy = doc.copy_subtree(o.id, o.parent);
+            for c in copy {
+                out.push(Change::Insert(carried(doc, &c, &shift(by * f64::from(k)))?));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The movement by `v`.
+pub fn shift(v: Vec3) -> Rigid {
+    Rigid {
+        translation: v,
+        rotation: Quat::IDENTITY,
+    }
 }
 
 /// The ends of auxiliary line `o`.
