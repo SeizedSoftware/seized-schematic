@@ -193,11 +193,20 @@ fn body_marks(body: &Body<ObjectId>) -> Vec<Mark3d> {
 
 /// Aid `o` as drawn when it is selected, or carried along by `t`.
 pub fn aid_marks(doc: &Document, o: &Object, t: &Rigid, color: Color32) -> Vec<Mark3d> {
+    if lg::kind(o) == Some(Kind::MountingGrid) {
+        // Its outline: a mark on every crossing would hide the panel below a fine grid.
+        let w = t.then_inner(&lg::world(doc, o));
+        let (x, y) = lg::grid_points(doc, o)
+            .into_iter()
+            .fold((0.0, 0.0), |(x, y): (f64, f64), p| (x.max(p.0), y.max(p.1)));
+        let corners = [(0.0, 0.0), (x, 0.0), (x, y), (0.0, y), (0.0, 0.0)];
+        let points = corners.map(|(x, y)| w.apply(v3(x, y, 0.0)));
+        return vec![line(points.into(), color, 3.0)];
+    }
     match e3::aid_shape(doc, o) {
         Some(e3::AidShape::Line(a, b)) => vec![line(vec![t.apply(a), t.apply(b)], color, 3.0)],
         Some(e3::AidShape::Points(points)) => points
             .into_iter()
-            .take(MAX_GRID_SNAPS)
             .map(|p| Mark3d::Point {
                 at: t.apply(p),
                 color,
