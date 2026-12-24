@@ -423,6 +423,63 @@ pub fn placement_tab(
     );
 }
 
+/// The function templates tab (P3D-045): what the part of 3D item `id` defines its device to
+/// consist of. They belong to the part and are changed there.
+pub fn templates_tab(
+    state: &AppState,
+    ui: &mut eframe::egui::Ui,
+    i: &crate::i18n::I18n,
+    id: ObjectId,
+) {
+    use seized_core::function_template as ft;
+    let part = state.session().and_then(|s| {
+        let part = p3::part_of(&s.doc, s.doc.get(id)?)?;
+        Some((&s.doc, part))
+    });
+    let Some((doc, part)) = part else {
+        ui.label(i.tr("The item has no part"));
+        return;
+    };
+    let templates = ft::templates(doc, part.id);
+    let format = state.display_format();
+    ui.label(part.text(seized_core::parts::NUMBER_KEY));
+    if templates.is_empty() {
+        ui.label(i.tr("The part has no function templates"));
+        return;
+    }
+    let columns = [
+        ("Function definition", ft::DEFINITION_KEY),
+        ("Connection point designation", ft::DESIGNATIONS_KEY),
+        ("Description", ft::DESCRIPTION_KEY),
+        ("Technical characteristics", ft::TECHNICAL_KEY),
+        ("PLC address", ft::PLC_ADDRESS_KEY),
+    ];
+    eframe::egui::Grid::new("function_templates3d")
+        .num_columns(columns.len())
+        .striped(true)
+        .show(ui, |ui| {
+            for (title, _) in columns {
+                ui.strong(i.tr(title));
+            }
+            ui.end_row();
+            for t in templates {
+                for (_, key) in columns {
+                    let text = match key {
+                        ft::DEFINITION_KEY => crate::function_definitions_ui::name(i, t.text(key)),
+                        _ => {
+                            let slots = t.props.iter().filter(|(k, _, _)| *k == key);
+                            let texts: Vec<String> =
+                                slots.map(|(_, _, v)| v.display(&format)).collect();
+                            texts.join(" ")
+                        }
+                    };
+                    ui.label(text);
+                }
+                ui.end_row();
+            }
+        });
+}
+
 /// The keys [`placement_tab`] and the format tab edit: the dialog holds them whatever its
 /// table shows.
 pub const ITEM_TAB_KEYS: [&str; 7] = [

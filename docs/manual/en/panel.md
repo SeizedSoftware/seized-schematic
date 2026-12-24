@@ -175,7 +175,7 @@ To replace an enclosure, right-click it in the layout space navigator and choose
 
 To exchange what stands on two mounting surfaces, choose {cmd:view3d.exchange_surfaces} and click the first one, or a device on it. It turns light green, its items darker green. Then click the other one, which is yellow. The view shows where everything goes before you click. Instead of clicking, press Tab to go through the mounting surfaces and the space bar to take the one shown. Shift+Tab goes back.
 
-The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
+The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure. **Display** says which properties the labels of the view show, and an arrangement saved there under a name can be used by every item with the same function definition. **Function templates** lists what the part defines its device to consist of.
 
 **Transparency (%)** in the properties of an item lets you see what is behind it. At 100 % the item is not drawn. **Mounting clearances** in the context menu of the layout space navigator shows the free space that parts need as see-through bodies, and the collision check keeps it free.
 

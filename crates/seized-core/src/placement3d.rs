@@ -97,6 +97,36 @@ pub fn is_item(o: &Object) -> bool {
         )
 }
 
+/// What the arrangements of 3D placements are bound to (DEV-040): their function definition,
+/// after this in the place of a symbol library.
+const ARRANGEMENT: &str = "<3D part placement> ";
+
+/// What the arrangements of 3D placement `o` are bound to.
+pub fn arrangement_subject(o: &Object) -> Option<crate::component::SymbolRef> {
+    is_item(o).then(|| crate::component::SymbolRef {
+        library: format!("{ARRANGEMENT}{}", o.text(function::DEFINITION_KEY)),
+        number: 0,
+        variant: crate::symbol::VariantName::A,
+    })
+}
+
+/// The function definition an arrangement bound to `library` is for, when it is one of 3D
+/// placements.
+pub fn arranged_definition(library: &str) -> Option<&str> {
+    library.strip_prefix(ARRANGEMENT)
+}
+
+/// The "Default setting" of 3D placement `o`: the properties its layout space labels items
+/// with (P3D-057).
+pub fn default_arrangement(doc: &Document, o: &Object) -> crate::arrangement::Arrangement {
+    layout_space_of(doc, o)
+        .and_then(|id| doc.get(id))
+        .map_or_else(
+            || crate::view_schemes::block(&[]),
+            crate::view_schemes::space_arrangement,
+        )
+}
+
 fn dec(o: &Object, key: &str, default: f64) -> f64 {
     match o.get(key) {
         Some(Value::Dec(x)) => *x,

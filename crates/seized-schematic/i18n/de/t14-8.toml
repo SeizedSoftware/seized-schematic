@@ -71,3 +71,7 @@
 "The mouse rested on this mounting surface and stays on it; choose another one" = "Die Maus hat auf dieser Montagefläche geruht und bleibt auf ihr; eine andere wählen"
 "Merge surfaces" = "Flächen zusammenführen"
 "{n} surfaces framed in yellow lie in the same plane. Merge them into one mounting surface?" = "{n} gelb umrahmte Flächen liegen in derselben Ebene. Zu einer Montagefläche zusammenführen?"
+"Entire layout space" = "Gesamter Bauraum"
+"Selected objects in the layout space" = "Ausgewählte Objekte im Bauraum"
+"The item has no part" = "Das Objekt hat keinen Artikel"
+"The part has no function templates" = "Der Artikel hat keine Funktionsschablonen"

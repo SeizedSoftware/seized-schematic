@@ -3401,6 +3401,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     );
     r.enabled_when("edit.reset_property_arrangement", |s| {
         s.selected_component().is_some()
+            || (s.mouse_space().is_some() && !s.selected_items_3d().is_empty())
     });
     r.register(
         def("insert.symbol", "Symbol…", "Insert a symbol", None),

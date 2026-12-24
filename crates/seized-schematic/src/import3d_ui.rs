@@ -278,13 +278,17 @@ impl AppState {
         // RTE-030: while a net is connected its placements show, hidden ones too.
         let net = self.net_highlights();
         let in_net = |id: ObjectId| net.as_ref().is_some_and(|n| n.contains_key(&id));
+        // PDAT-014: a layer that is not shown on screen hides its items here too.
+        let layers = seized_core::layers::Layers::of(&s.doc);
         let items: Vec<(ObjectId, String, Rigid, Highlight)> = p3::items_in(&s.doc, space)
             .into_iter()
             // DEV-058: fully transparent items are not drawn.
             .filter(|o| {
                 !o.text(p3::MODEL_KEY).is_empty()
                     && (in_net(o.id)
-                        || (m3::visible(o) && !seized_core::devices3d::hidden(&s.doc, o)))
+                        || (m3::visible(o)
+                            && layers.of_element(o).visible
+                            && !seized_core::devices3d::hidden(&s.doc, o)))
             })
             .filter(|o| {
                 in_net(o.id)

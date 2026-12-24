@@ -2459,3 +2459,100 @@ fn a_mounting_surface_is_selected_by_its_outline_while_the_aids_show() {
     h.state_mut().state.delete_selected_3d().unwrap();
     assert!(doc(&h).get(panel).is_none() && doc(&h).get(item).is_some());
 }
+
+#[test]
+fn an_item_has_a_property_arrangement_bound_to_its_definition_and_shows_its_templates() {
+    // P3D-045, DEV-040, DEV-053.
+    use seized_core::component as cp;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let first = rail(&mut h, panel, 200.0, (100.0, 400.0));
+    let second = rail(&mut h, panel, 500.0, (100.0, 400.0));
+    let shown = |h: &Checked, id| -> Vec<String> {
+        let a = cp::arrangements(doc(h), doc(h).get(id).unwrap()).unwrap();
+        a.shown.properties.into_iter().map(|p| p.property).collect()
+    };
+    // The default: what the layout space labels its items with.
+    let space = h.state().state.view3d.layout_space.unwrap();
+    let labels = seized_core::command::Change::set(
+        space,
+        seized_core::layout_space::LABELS_KEY,
+        Value::Text("item_description\npart_number".into()),
+    );
+    h.state_mut()
+        .state
+        .commit_3d("Labels", vec![labels])
+        .unwrap();
+    assert_eq!(shown(&h, first), ["item_description", "part_number"]);
+    h.state_mut().state.layout_space_properties(first);
+    h.run_steps(3);
+    h.get_by_label("Function templates").click();
+    h.run_steps(2);
+    assert!(h.query_by_label("The item has no part").is_some());
+    h.get_by_label("Display").click();
+    h.run_steps(2);
+    let Some(crate::state::Dialog::Component(d)) = h.state_mut().state.dialog.as_mut() else {
+        panic!("no properties");
+    };
+    let display = d.display.as_mut().unwrap();
+    display.arrangement.properties.truncate(1);
+    let (subject, one) = (
+        display.symbol.clone(),
+        display.arrangement.properties.clone(),
+    );
+    h.get_by_role_and_label(Role::Button, "OK").click();
+    h.run_steps(3);
+    assert_eq!(shown(&h, first), ["item_description"]);
+    assert_eq!(shown(&h, second).len(), 2);
+    // Reset, then one saved as the default for all rails, not for the panel.
+    h.state_mut().state.selection3d = vec![first];
+    h.state_mut()
+        .run("edit.reset_property_arrangement", &mut Default::default());
+    assert_eq!(shown(&h, first).len(), 2);
+    let root = h.state().state.project.as_ref().unwrap().root;
+    let save =
+        seized_core::project_arrangements::save(doc(&h), root, "Rails", &subject, &one, true);
+    h.state_mut()
+        .state
+        .commit_3d("Save", save.unwrap())
+        .unwrap();
+    let of_panel = doc(&h).get(panel).unwrap().parent.unwrap();
+    assert_eq!((shown(&h, first).len(), shown(&h, second).len()), (1, 1));
+    assert_eq!(shown(&h, of_panel).len(), 2);
+}
+
+#[test]
+fn a_layer_of_its_own_hides_items_of_the_layout_space() {
+    // PDAT-018: a whole layout space or what is selected there; PDAT-014: hidden with it.
+    use crate::layer_ui::Scope;
+    use seized_core::layers;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, panel) = with_panel(tmp.path());
+    let one = rail(&mut h, panel, 200.0, (100.0, 400.0));
+    let layer = h.state_mut().state.new_layer().unwrap();
+    let s = &mut h.state_mut().state;
+    s.selection3d = vec![one];
+    let to = |s: &mut crate::state::AppState, scope, from, to| s.reassign_layer(scope, from, to);
+    assert_eq!(
+        to(s, Scope::SpaceSelection, layers::GRAPHICS_3D, layer),
+        Ok(1)
+    );
+    s.set_layer(layer, layers::VISIBLE_KEY, Some(Value::Bool(false)))
+        .unwrap();
+    h.run_steps(3);
+    assert!(h.state().state.view3d.picker.body(one).is_none());
+    let s = &mut h.state_mut().state;
+    assert_eq!(to(s, Scope::Space, layer, layers::GRAPHICS_3D), Ok(1));
+    h.run_steps(3);
+    assert!(h.state().state.view3d.picker.body(one).is_some());
+    assert_eq!(
+        to(
+            &mut h.state_mut().state,
+            Scope::Space,
+            layers::GRAPHICS_3D,
+            layer
+        ),
+        Ok(2),
+        "the rail and its panel"
+    );
+}

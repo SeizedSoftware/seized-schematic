@@ -33,10 +33,21 @@ pub enum Scope {
     Page,
     /// The elements selected in the editor.
     Selection,
+    /// The layout space in the 3D view.
+    Space,
+    /// The items selected there.
+    SpaceSelection,
 }
 
 impl Scope {
-    pub const ALL: [Scope; 4] = [Scope::Found, Scope::Project, Scope::Page, Scope::Selection];
+    pub const ALL: [Scope; 6] = [
+        Scope::Found,
+        Scope::Project,
+        Scope::Page,
+        Scope::Selection,
+        Scope::Space,
+        Scope::SpaceSelection,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -44,6 +55,8 @@ impl Scope {
             Scope::Project => "Entire project",
             Scope::Page => "Entire page",
             Scope::Selection => "Selected objects on the page",
+            Scope::Space => "Entire layout space",
+            Scope::SpaceSelection => "Selected objects in the layout space",
         }
     }
 }
@@ -247,6 +260,11 @@ impl AppState {
                 doc.children(page).map(|o| o.id).collect()
             }
             Scope::Selection => self.element_selection.ids.iter().copied().collect(),
+            Scope::Space => {
+                let space = self.mouse_space().ok_or("no layout space is open")?;
+                doc.subtree(space)
+            }
+            Scope::SpaceSelection => self.selected_items_3d(),
         })
     }
 
@@ -339,7 +357,8 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
         egui::ComboBox::from_id_salt("layer_find_range")
             .selected_text(i.tr(state.layer_ui.find_range.label()))
             .show_ui(ui, |ui| {
-                for s in [Scope::Project, Scope::Page, Scope::Selection] {
+                // PDAT-019: everywhere but in the results themselves.
+                for s in Scope::ALL.into_iter().filter(|s| *s != Scope::Found) {
                     ui.selectable_value(&mut state.layer_ui.find_range, s, i.tr(s.label()));
                 }
             })

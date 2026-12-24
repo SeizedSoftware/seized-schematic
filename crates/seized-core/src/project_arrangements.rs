@@ -227,7 +227,7 @@ pub fn users(doc: &Document, n: &Named) -> Vec<ObjectId> {
 
 /// What object `o`'s arrangements are bound to: its symbol variant, or the fixed subject of
 /// placeholder objects (ADR-0103), segment placements (PRE-036), model views (P3D-051), part placements and
-/// mounting panels (ADR-0256).
+/// mounting panels (ADR-0256), or the function definition of a 3D placement (DEV-040).
 pub fn subject_of(doc: &Document, o: &Object) -> Option<SymbolRef> {
     if crate::placeholder::is(o) {
         Some(crate::placeholder::arrangement_subject())
@@ -240,7 +240,9 @@ pub fn subject_of(doc: &Document, o: &Object) -> Option<SymbolRef> {
     } else if crate::segment_graphics::is(o) {
         Some(crate::segment_graphics::arrangement_subject(doc, o))
     } else {
-        crate::panel_layout::arrangement_subject(o).or_else(|| SymbolRef::of(o))
+        crate::panel_layout::arrangement_subject(o)
+            .or_else(|| crate::placement3d::arrangement_subject(o))
+            .or_else(|| SymbolRef::of(o))
     }
 }
 

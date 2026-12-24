@@ -67,6 +67,8 @@ pub const TOP_NODES: [&str; 5] = [
 ];
 /// The layer of graphical elements without one.
 pub const GRAPHICS: i64 = 100;
+/// The layer of 3D placements without one.
+pub const GRAPHICS_3D: i64 = 500;
 /// The wallpaper layer: in the background by default (PDAT-016, GED-027).
 pub const WALLPAPER: i64 = 102;
 /// The layer of free texts without one (T2.15).
@@ -302,7 +304,7 @@ const STANDARD: [Standard; 42] = [
     std_layer(SPECIAL_PROJECT, "Special text.Project"),
     Standard {
         three_d: true,
-        ..std_layer(500, "3D graphic.General")
+        ..std_layer(GRAPHICS_3D, "3D graphic.General")
     },
 ];
 
@@ -691,6 +693,7 @@ fn default_layer(o: &Object) -> i64 {
         None if crate::path_text::is(o) => PATH_FUNCTION_TEXTS,
         None if o.class == crate::props::class::TEXT => TEXTS,
         None if o.class == crate::props::class::DIMENSION => DIMENSIONS,
+        None if crate::placement3d::is_item(o) => GRAPHICS_3D,
         None if o.class == crate::function::CLASS => SYMBOL_GRAPHIC,
         None if o.class == crate::connection_symbol::CLASS => CONNECTIONS,
         None if o.class == crate::definition_point::CLASS => DEFINITION_POINTS,
