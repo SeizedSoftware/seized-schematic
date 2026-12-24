@@ -326,7 +326,12 @@ mod tests {
         }
     }
 
-    /// A closed project `<dir>/<name>.ssch` with one page and a stored document.
+    fn model() -> seized_geom::model3d::Model {
+        use seized_geom::view3d::v3;
+        seized_geom::model3d::Model::cuboid(v3(0.0, 0.0, 0.0), v3(1.0, 2.0, 3.0))
+    }
+
+    /// A closed project `<dir>/<name>.ssch` with one page, a stored document and a 3D model.
     fn project(dir: &Path, name: &str) -> PathBuf {
         let mut p = create(dir, name, &env("anna")).unwrap();
         let spec = NewPage {
@@ -348,6 +353,7 @@ mod tests {
             b"%PDF",
         )
         .unwrap();
+        crate::models::store(&p.path, &model()).unwrap();
         p.path.clone()
     }
 
@@ -408,6 +414,9 @@ mod tests {
             fs::read(project_file::data_dir_of(&restored.path).join("documents/a.pdf")).unwrap(),
             b"%PDF"
         );
+        // Without its models a restored cabinet would show nothing but outlines.
+        let hash = crate::models::hash_of(&model().encode());
+        assert_eq!(crate::models::load(&restored.path, &hash).unwrap(), model());
         assert!(
             !project_file::data_dir_of(&restored.path)
                 .join(".package")
