@@ -907,11 +907,11 @@ pub(crate) mod tests {
                 s.dimension_pick(page, pt(x, y), 1.0, middle).unwrap();
             }
             let content = s.page_content(page).unwrap();
-            let labels = content.items.iter().filter_map(|it| match &it.shape {
+            let mut labels = content.items.iter().filter_map(|it| match &it.shape {
                 Shape::Dimension(d) => Some((d.points[0], it.dim.as_ref()?.0.labels[0].0.clone())),
                 _ => None,
             });
-            labels.last().unwrap()
+            labels.next_back().unwrap()
         };
         let from_middle = measure([
             (120.0, 120.0, true),
@@ -1208,7 +1208,7 @@ pub(crate) mod tests {
                     seized_core::trade::of_page(doc.get(page).unwrap()),
                     Some(seized_core::trade::Trade::Hydraulics)
                 );
-                let view = doc.children(page).find_map(|o| Settings::of(o)).unwrap();
+                let view = doc.children(page).find_map(Settings::of).unwrap();
                 assert_eq!((view.viewpoint, view.edge_width), (Viewpoint::Top, 0.7));
                 assert_eq!(view.description, "Panel");
                 assert_eq!(view.items.len(), 1);

@@ -774,6 +774,11 @@ fn selected_ui(state: &AppState, ui: &mut egui::Ui, i: &I18n, ed: &mut FormatEdi
                 options_summary(&p.options, i),
                 element_value(state, ed, e),
             ),
+            Element::Separator { text } if ed.folders && text == "\\" => (
+                i.tr("Directory separator").to_string(),
+                String::new(),
+                String::new(),
+            ),
             Element::Separator { text } => (
                 i.tr("Separator").to_string(),
                 format!("\"{}\"", escape(text)),

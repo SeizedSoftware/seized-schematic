@@ -321,9 +321,12 @@ impl AppState {
                 name: name(k),
                 shape: m.clone(),
             });
+            // The axes before the scene's own meshes only help in the 3D view.
+            let axes = s.view3d.axes().len();
             let aids = scene
                 .meshes
                 .iter()
+                .skip(axes)
                 .map(|m| u3d::Body::of_mesh(String::new(), m));
             Some(
                 items
@@ -542,6 +545,17 @@ mod tests {
         let (_, count) = s.export_pdf(&d).unwrap();
         assert_eq!(count, 3);
         assert_eq!(files(&out), [("all.pdf".to_string(), 1, 2)]);
+    }
+
+    #[test]
+    fn a_model_holds_the_items_by_name_and_no_axes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, [s1, _], _) = project(tmp.path());
+        let m = s.pdf_model(s1, MODELS_TERM).unwrap();
+        assert_eq!(m.bookmark, [MODELS_TERM, "S1"]);
+        let names: Vec<&str> = m.bodies.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].contains("MP1"), "{names:?}");
     }
 
     #[test]
