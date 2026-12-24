@@ -5509,6 +5509,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::tools3d_ui::register(&mut r);
     crate::routing3d_ui::register(&mut r);
     crate::routing3d_ui::register_routing(&mut r);
+    crate::routing_aids_ui::register(&mut r);
     crate::wiring3d_ui::register(&mut r);
     crate::wirefab_ui::register(&mut r);
     crate::standard_change_ui::register(&mut r);

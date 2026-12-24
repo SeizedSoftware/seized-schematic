@@ -622,7 +622,9 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
                     multi_same && group_of(*other).is_some() && group_of(*other) == group_of(o.id);
                 let allowed = doc.get(*other).is_some_and(|x| flag(x, ALLOW_SAME_KEY));
                 if !same_device && !allowed {
-                    out.push(Issue::new(o.id, n::TERMINAL_DUPLICATE, [name.clone()]));
+                    out.push(
+                        Issue::new(o.id, n::TERMINAL_DUPLICATE, [name.clone()]).with([*other]),
+                    );
                 }
             } else {
                 seen.push((d.to_string(), o.id));
@@ -641,11 +643,14 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
                 };
                 let name = designation(first).to_string();
                 if mains != 1 {
-                    out.push(Issue::new(
-                        first.id,
-                        n::TERMINAL_MAIN_COUNT,
-                        [name, s.key.clone(), mains.to_string()],
-                    ));
+                    out.push(
+                        Issue::new(
+                            first.id,
+                            n::TERMINAL_MAIN_COUNT,
+                            [name, s.key.clone(), mains.to_string()],
+                        )
+                        .with(g.iter().copied()),
+                    );
                 }
             }
         }

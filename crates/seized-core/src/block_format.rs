@@ -893,6 +893,28 @@ impl BlockFormat {
         s
     }
 
+    /// The properties the format reads for `o`, in order (MCP-007): the path it takes, the
+    /// objects it reaches and what they give.
+    pub fn sources(&self, ctx: &Context<'_>, o: &Object) -> Vec<Source> {
+        let elements = self.elements.iter().filter_map(|e| match e {
+            Element::Property(p) => Some(p),
+            _ => None,
+        });
+        elements
+            .map(|p| {
+                let (text, hidden) = self.property(ctx, o, p, false, &BTreeMap::new());
+                Source {
+                    path: p.path.iter().map(|l| String::from(*l)).collect(),
+                    objects: reached(ctx, o, &p.path).iter().map(|t| t.id).collect(),
+                    key: p.key.clone(),
+                    slot: p.slot,
+                    text,
+                    hidden,
+                }
+            })
+            .collect()
+    }
+
     /// This format with `slot` for the property elements naming none (TRM-016: a row's
     /// connection point).
     pub fn with_slot(&self, slot: u16) -> BlockFormat {
@@ -950,13 +972,7 @@ impl BlockFormat {
         previous_hidden: bool,
         form_tables: &BTreeMap<u16, Table>,
     ) -> (String, bool) {
-        let mut targets = vec![o];
-        for level in &p.path {
-            targets = targets
-                .into_iter()
-                .flat_map(|t| level.reach_all(ctx, t))
-                .collect();
-        }
+        let targets = reached(ctx, o, &p.path);
         let opts = &p.options;
         let raw = targets
             .iter()
@@ -1089,6 +1105,30 @@ fn pad(text: &str, opts: &Options) -> String {
     } else {
         text.to_string() + &fill
     }
+}
+
+/// What one property element of a format reads (MCP-007).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Source {
+    /// The navigation levels from the formatted object; none: the object itself.
+    pub path: Vec<String>,
+    /// The objects reached.
+    pub objects: Vec<crate::object::ObjectId>,
+    pub key: String,
+    pub slot: u16,
+    /// What it adds to the result; empty where hidden.
+    pub text: String,
+    pub hidden: bool,
+}
+
+/// The objects `path` leads to from `o`.
+fn reached<'a>(ctx: &Context<'a>, o: &'a Object, path: &[Level]) -> Vec<&'a Object> {
+    path.iter().fold(vec![o], |targets, level| {
+        targets
+            .into_iter()
+            .flat_map(|t| level.reach_all(ctx, t))
+            .collect()
+    })
 }
 
 /// The project property holding the format every object like `o` takes when it has none

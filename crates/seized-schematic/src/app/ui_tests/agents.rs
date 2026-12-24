@@ -190,3 +190,46 @@ fn a_program_without_a_window_to_ask_is_told_that_a_batch_runs() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn the_review_window_accepts_and_rejects_steps_since_a_chosen_checkpoint() {
+    // MCP-011: the user picks the checkpoint, and decides about the steps since one by one
+    // or all at once; the undo list shows the checkpoints between the steps.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    project_with_pages(&mut h, tmp.path(), &["1"]);
+    let page = h.state().state.selected_page.unwrap();
+    let bot = agent(&mut h);
+    call(&mut h, &bot, "checkpoint.set", json!({"name": "start"}));
+    for k in 1..=3 {
+        call(&mut h, &bot, "page.add_text", add_text(page, k));
+    }
+    call(&mut h, &bot, "checkpoint.set", json!({"name": "later"}));
+    call(&mut h, &bot, "page.add_text", add_text(page, 4));
+    h.run_steps(3);
+    // The newest checkpoint first: one step since.
+    h.get_by_label("Review agent changes").click();
+    h.run_steps(3);
+    assert_eq!(h.get_all_by_label("Reject").count(), 1);
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Since checkpoint")
+        .click();
+    h.run_steps(3);
+    h.get_by_label("start (bot)").click();
+    h.run_steps(3);
+    assert_eq!(h.get_all_by_label("Reject").count(), 4);
+    h.get_all_by_label("Reject").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(texts(&h, page).len(), 3, "the first step was taken back");
+    h.get_all_by_label("Accept").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.get_all_by_label("Reject").count(), 2);
+    h.get_by_label("Reject all").click();
+    h.run_steps(3);
+    assert_eq!(texts(&h, page).len(), 1);
+    h.get_by_label("No agent changes to review");
+    h.state_mut().state.agent_review = None;
+    h.state_mut().state.show_undo_list = true;
+    h.run_steps(3);
+    h.get_by_label("Checkpoint: start (bot)");
+    h.get_by_label("Checkpoint: later (bot)");
+}

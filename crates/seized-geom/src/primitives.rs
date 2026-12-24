@@ -435,6 +435,10 @@ impl Placement {
             triangles: m.triangles.clone(),
             color: m.color,
             vertex_colors: m.vertex_colors.clone(),
+            surface: m.surface.clone().map(|s| crate::texture::Surface {
+                frame: s.frame.compose(&self.inverse()),
+                ..s
+            }),
         }
     }
 }

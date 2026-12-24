@@ -1,7 +1,8 @@
 # ADR-0203: Checkpoints and review of agents' work
 
 **Status:** accepted (2026-12-02) · **Spec:** MCP-011 (T13.7) · **Builds on:** ADR-0196 (one call, one step),
-ADR-0197 (confirmation), ADR-0202 (diffs)
+ADR-0197 (confirmation), ADR-0202 (diffs) · **Amended by:** ADR-0300 (checkpoints saved with the project,
+rejecting with what builds on a step)
 
 ## Context
 

@@ -1,7 +1,8 @@
 # ADR-0198: Visual feedback for agents
 
 **Status:** accepted (2026-12-02) · **Spec:** MCP-006 (T13.8) · **Builds on:** ADR-0015 (raster export through the
-shared paint code), ADR-0194, ADR-0196 (highlighting agents' changes)
+shared paint code), ADR-0194, ADR-0196 (highlighting agents' changes) ·
+**Amended by:** ADR-0300 (exact boxes, more kinds numbered, 3D views and form pages, zoom)
 
 ## Context
 
@@ -37,4 +38,3 @@ be able to show the user what it means.
 ## Consequences
 
 * Agents get images without a window: the headless instance renders the same pixels.
-* A 3D view is not rendered for agents yet; form pages render as pages.

@@ -115,8 +115,8 @@ impl FileKind {
         match self {
             FileKind::Ribbon => ("TOML", &["toml"]),
             FileKind::Step => ("STEP", &["step", "stp"]),
-            FileKind::Model3d => ("3D model", &["step", "stp", "glb", "gltf", "stl", "obj"]),
-            FileKind::Model3dExport => ("3D model", &["step", "stp", "gltf", "stl", "obj", "wrl"]),
+            FileKind::Model3d => ("3D model", seized_io::mesh_formats::READ),
+            FileKind::Model3dExport => ("3D model", seized_io::mesh_formats::WRITTEN),
             FileKind::Html => ("HTML", &["html", "htm"]),
             FileKind::Svg => ("SVG image", &["svg"]),
             FileKind::SettingsPages => ("Settings", &["toml"]),

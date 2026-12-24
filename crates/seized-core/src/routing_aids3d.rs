@@ -40,6 +40,9 @@ pub const AT_KEY: &str = "accessory3d_at";
 /// Bundle diameter limits (RTE-007), mm.
 pub const MIN_DIAMETER_KEY: &str = "accessory3d_min_bundle_diameter";
 pub const MAX_DIAMETER_KEY: &str = "accessory3d_max_bundle_diameter";
+/// The same of an accessory's part, mm.
+pub const PART_MIN_BUNDLE_KEY: &str = "part.minimum_bundle_diameter";
+pub const PART_MAX_BUNDLE_KEY: &str = "part.maximum_bundle_diameter";
 
 /// How far a cut-out's path reaches out of its front and rear faces (mm, ADR-0133).
 pub const APPROACH: f64 = 10.0;
@@ -605,11 +608,14 @@ pub fn range_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::check::I
                 };
                 let b = Obb::new(&crate::placement3d::world(doc, item), lo, hi);
                 if b.overlaps(&range) && ctx.in_scope(item) {
-                    out.push(crate::check::Issue::new(
-                        item.id,
-                        crate::check::numbers::RANGE_INTRUSION,
-                        [crate::devices3d::label(doc, item), rid.to_string()],
-                    ));
+                    out.push(
+                        crate::check::Issue::new(
+                            item.id,
+                            crate::check::numbers::RANGE_INTRUSION,
+                            [crate::devices3d::label(doc, item), rid.to_string()],
+                        )
+                        .with([rid]),
+                    );
                 }
             }
         }

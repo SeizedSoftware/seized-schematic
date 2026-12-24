@@ -723,7 +723,7 @@ fn structure_root(doc: &seized_core::object::Document, name: &str) -> Result<Obj
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use crate::config_workbench_ui::CONNECTION_SETTING;
@@ -733,7 +733,7 @@ mod tests {
     use std::path::Path;
 
     /// A model: class L.Motor (top level, parameters A and B) with an instance P.M1.
-    fn model(s: &mut AppState, dir: &Path) -> (ObjectId, ObjectId, ObjectId) {
+    pub(crate) fn model(s: &mut AppState, dir: &Path) -> (ObjectId, ObjectId, ObjectId) {
         s.settings
             .set(CONNECTION_SETTING, Value::Text(String::new()))
             .unwrap();

@@ -171,6 +171,12 @@ pub fn iso_date(secs: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// `secs` as an ISO 8601 time `YYYY-MM-DDThh:mm:ssZ` (UTC), as other programs read it.
+pub fn iso(secs: i64) -> String {
+    let (y, m, d, h, min, s) = utc(secs);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")
+}
+
 /// The midnight (UTC) of date `YYYY-MM-DD`; none for anything else or an impossible date.
 pub fn parse_date(text: &str) -> Option<i64> {
     let mut it = text.trim().split('-');

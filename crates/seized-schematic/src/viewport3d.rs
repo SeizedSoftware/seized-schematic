@@ -73,8 +73,13 @@ pub struct Viewport3d {
     pub tracking: Option<ObjectId>,
     /// The items the last refused command would have made collide (P3D-037).
     pub collisions: Vec<ObjectId>,
-    /// Ducts coloured by their fill capacity (RTE-026).
-    pub show_fill: bool,
+    /// How full the ducts and paths of a layout space were when last asked, while shown
+    /// (RTE-026).
+    pub fill: Option<(ObjectId, Vec<seized_core::route_control3d::Fill>)>,
+    /// The routing path view (RTE-020): what wires may run through, all else see-through.
+    pub show_paths: bool,
+    /// The connection filter values the routing path view is limited to; empty: all.
+    pub path_filter: Vec<String>,
     /// Mounting clearances count as part of their items in the collision check (P3D-038).
     pub clearances: bool,
     /// The drilling view (P3D-011): placements at 50 % transparency, holes shown.
@@ -212,15 +217,15 @@ pub enum Highlight {
     None,
     Selected,
     Colliding,
-    /// Fill capacity (RTE-026): a duct's state while fill capacity is shown.
-    Fill(seized_core::route_control3d::FillState),
+    /// Wires may run through it, in the routing path view (RTE-020).
+    Path,
 }
 
 /// An item as the scene draws it: model hash, world transform and highlight.
 pub type ItemKey = (String, [u64; 7], Highlight);
 
 /// The key of mesh `m` drawn as-is (no stored model behind it): its positions' hash, its
-/// triangle count and its colour, so the scene is rebuilt when any of them changes.
+/// triangle count, its colour and its material, so the scene is rebuilt when any of them changes.
 pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -230,6 +235,9 @@ pub fn mesh_key(tag: &str, m: &Mesh) -> ItemKey {
     m.color.map(f32::to_bits).hash(&mut h);
     for c in &m.vertex_colors {
         c.map(f32::to_bits).hash(&mut h);
+    }
+    if let Some(s) = &m.surface {
+        s.hash_into(&mut h);
     }
     (
         tag.to_string(),
@@ -269,7 +277,9 @@ impl Default for Viewport3d {
             show_network: false,
             tracking: None,
             collisions: Vec::new(),
-            show_fill: false,
+            fill: None,
+            show_paths: false,
+            path_filter: Vec::new(),
             clearances: false,
             drilling_view: false,
             power_density: false,

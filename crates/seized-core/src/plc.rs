@@ -1402,14 +1402,11 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
     use crate::check::{Issue, numbers as n};
     let mut out = Vec::new();
     // The count of a key and the object to report: its second one, else its first.
-    fn count<K: Ord>(m: &mut BTreeMap<K, (usize, ObjectId)>, k: K, id: ObjectId) {
-        let e = m.entry(k).or_insert((0, id));
-        e.0 += 1;
-        if e.0 == 2 {
-            e.1 = id;
-        }
+    // Who shares what: reported at the second, with the others named.
+    fn count<K: Ord>(m: &mut BTreeMap<K, Vec<ObjectId>>, k: K, id: ObjectId) {
+        m.entry(k).or_default().push(id);
     }
-    let mut names: BTreeMap<String, (usize, ObjectId)> = BTreeMap::new();
+    let mut names: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
     for o in doc.of_class(function::CLASS).filter(|o| is_cpu(o)) {
         if card(doc, o, c).is_some_and(|m| m.id != o.id) {
             continue;
@@ -1429,19 +1426,22 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
             o.id,
         );
     }
-    for (name, (k, id)) in names {
-        if k > 1 {
-            out.push(Issue::new(
-                id,
-                n::PLC_CPU_NAME_SHARED,
-                [name, k.to_string()],
-            ));
+    for (name, ids) in names {
+        if let [_, second, ..] = ids[..] {
+            out.push(
+                Issue::new(
+                    second,
+                    n::PLC_CPU_NAME_SHARED,
+                    [name, ids.len().to_string()],
+                )
+                .with(ids),
+            );
         }
     }
     type Id = (String, String, String, i64);
-    let mut designations: BTreeMap<Id, (usize, ObjectId)> = BTreeMap::new();
-    let mut channels: BTreeMap<(String, String, String), (usize, ObjectId)> = BTreeMap::new();
-    let mut addresses: BTreeMap<(String, String), (usize, ObjectId)> = BTreeMap::new();
+    let mut designations: BTreeMap<Id, Vec<ObjectId>> = BTreeMap::new();
+    let mut channels: BTreeMap<(String, String, String), Vec<ObjectId>> = BTreeMap::new();
+    let mut addresses: BTreeMap<(String, String), Vec<ObjectId>> = BTreeMap::new();
     for o in doc.of_class(function::CLASS) {
         let Some(k) = kind(o) else {
             continue;
@@ -1479,39 +1479,48 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
             count(&mut addresses, (cpu, a.to_string()), o.id);
         }
     }
-    for ((dt, plug, d, _), (k, id)) in designations {
-        if k > 1 {
+    for ((dt, plug, d, _), ids) in designations {
+        if let [_, second, ..] = ids[..] {
             let point = if plug.is_empty() {
                 d
             } else {
                 format!("{plug}:{d}")
             };
-            out.push(Issue::new(
-                id,
-                n::PLC_POINT_SHARED,
-                [dt, point, k.to_string()],
-            ));
+            out.push(
+                Issue::new(
+                    second,
+                    n::PLC_POINT_SHARED,
+                    [dt, point, ids.len().to_string()],
+                )
+                .with(ids),
+            );
         }
     }
-    for ((dt, _, ch), (k, id)) in channels {
-        if k > 1 {
-            out.push(Issue::new(
-                id,
-                n::PLC_CHANNEL_SHARED,
-                [dt, ch, k.to_string()],
-            ));
+    for ((dt, _, ch), ids) in channels {
+        if let [_, second, ..] = ids[..] {
+            out.push(
+                Issue::new(
+                    second,
+                    n::PLC_CHANNEL_SHARED,
+                    [dt, ch, ids.len().to_string()],
+                )
+                .with(ids),
+            );
         }
     }
-    for ((cpu, a), (k, id)) in addresses {
-        if k > 1 {
-            out.push(Issue::new(
-                id,
-                n::PLC_ADDRESS_TWICE,
-                [cpu, a, k.to_string()],
-            ));
+    for ((cpu, a), ids) in addresses {
+        if let [_, second, ..] = ids[..] {
+            out.push(
+                Issue::new(
+                    second,
+                    n::PLC_ADDRESS_TWICE,
+                    [cpu, a, ids.len().to_string()],
+                )
+                .with(ids),
+            );
         }
     }
-    let mut masters: BTreeMap<String, (usize, ObjectId)> = BTreeMap::new();
+    let mut masters: BTreeMap<String, Vec<ObjectId>> = BTreeMap::new();
     for o in doc.of_class(function::CLASS) {
         if kind(o).is_some_and(Kind::is_bus_port)
             && flag(o, MASTER_KEY)
@@ -1520,9 +1529,11 @@ pub fn issues(doc: &Document, c: &Completion) -> Vec<crate::check::Issue> {
             count(&mut masters, o.text(LOGICAL_NETWORK_KEY).to_string(), o.id);
         }
     }
-    for (net, (k, id)) in masters {
-        if k > 1 {
-            out.push(Issue::new(id, n::PLC_NETWORK_MASTERS, [net, k.to_string()]));
+    for (net, ids) in masters {
+        if let [_, second, ..] = ids[..] {
+            out.push(
+                Issue::new(second, n::PLC_NETWORK_MASTERS, [net, ids.len().to_string()]).with(ids),
+            );
         }
     }
     out

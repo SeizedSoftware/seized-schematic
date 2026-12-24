@@ -10,7 +10,7 @@ use serde_json::{Value as J, json};
 
 use crate::actions::tests::{Checked, test_state};
 use crate::mcp::{ENABLED_SETTING, PROTOCOL, STDIO_SESSION, TOKENS_SETTING};
-use crate::mcp_stdio::serve_stdio;
+use crate::mcp_stdio::serve_text;
 use crate::state::AppState;
 use crate::web_config::Request;
 
@@ -23,9 +23,6 @@ trait Transport {
     fn send(&mut self, s: &mut AppState, msg: &J) -> Vec<J> {
         self.send_text(s, &msg.to_string())
     }
-
-    /// Whether a request still running can be cancelled before it ends.
-    fn cancels(&self) -> bool;
 
     /// Starts `msg`, steps its running work `steps` frames, then sends `then`; what came back.
     fn interleave(&mut self, s: &mut AppState, msg: &J, steps: usize, then: &J) -> Vec<J>;
@@ -96,10 +93,6 @@ impl Transport for Http {
         self.collect(s, &r)
     }
 
-    fn cancels(&self) -> bool {
-        true
-    }
-
     fn interleave(&mut self, s: &mut AppState, msg: &J, steps: usize, then: &J) -> Vec<J> {
         let r = s.handle_mcp_http(&self.request(&msg.to_string()));
         assert_eq!(r.status, 0, "running");
@@ -130,24 +123,11 @@ struct Stdio;
 
 impl Transport for Stdio {
     fn send_text(&mut self, s: &mut AppState, text: &str) -> Vec<J> {
-        let mut out = Vec::new();
-        serve_stdio(s, text.as_bytes(), &mut out).unwrap();
-        String::from_utf8(out)
-            .unwrap()
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect()
-    }
-
-    /// A stdio instance reads its next line once the running work ended.
-    fn cancels(&self) -> bool {
-        false
+        serve_text(s, text)
     }
 
     fn interleave(&mut self, s: &mut AppState, msg: &J, _: usize, then: &J) -> Vec<J> {
-        let mut out = self.send(s, msg);
-        out.extend(self.send(s, then));
-        out
+        serve_text(s, &format!("{msg}\n{then}"))
     }
 
     fn holds(&self) -> bool {
@@ -356,7 +336,18 @@ fn suite(t: &mut dyn Transport) {
         json!({"ids": [placed["id"]], "dx": 4, "dy": 0}),
     );
     run(s, t, "objects.delete", json!({"ids": [text["id"]]}));
+    let space = s.new_layout_space().unwrap();
+    run(
+        s,
+        t,
+        "view.render_3d",
+        json!({"space": space.0.to_string(), "width": 200, "height": 150}),
+    );
+    run(s, t, "checkpoint.set", json!({"name": "suite"}));
     run(s, t, "page.create", json!({"name": "9"}));
+    let review = run(s, t, "checkpoint.review", json!({"name": "suite"}));
+    assert_eq!(review["steps"][0]["decision"], "pending", "{review}");
+    run(s, t, "checkpoint.delete", json!({"name": "suite"}));
     run(s, t, "checks.run", json!({}));
     run(s, t, "changes.since", json!({}));
     run(s, t, "batch", json!({"calls": [{"name": "project.tree"}]}));
@@ -471,22 +462,17 @@ fn suite(t: &mut dyn Transport) {
     assert_eq!(progress[1]["params"]["progress"], 2);
     assert_eq!(answer(&out, 16)["result"]["structuredContent"]["calls"], 2);
 
-    // Cancellation: over HTTP a running request is cancelled; stdio reads the next line only
-    // once the work ended, so the cancellation of an answered request is ignored.
+    // Cancellation: a running request ends between two of its steps.
     let long = json!({"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "checks.run",
         "arguments": {}, "_meta": {"progressToken": "p17"}}});
     let cancel =
         json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 17}});
     let out = t.interleave(s, &long, 1, &cancel);
     let a = answer(&out, 17);
-    if t.cancels() {
-        assert_eq!(
-            a["result"]["structuredContent"]["error"], "cancelled",
-            "{who}: {a}"
-        );
-    } else {
-        assert_eq!(a["result"]["isError"], false, "{who}: {a}");
-    }
+    assert_eq!(
+        a["result"]["structuredContent"]["error"], "cancelled",
+        "{who}: {a}"
+    );
 
     // Elicitation: the user at the window is asked (the call is held); without a window the
     // client asks its own user (ADR-0298).
@@ -557,8 +543,9 @@ fn the_conformance_suite_passes_over_stdio() {
 }
 
 /// Replays recorded session `lines` (one request per line; `$name` strings are replaced by
-/// what an earlier line's `bind` took from its answer) through stdio, headless.
-fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
+/// what an earlier line's `bind` took from its answer) through `t`, each result checked
+/// against its tool's output schema.
+fn replay(t: &mut dyn Transport, s: &mut AppState, lines: &str) -> Vec<J> {
     let mut bound: std::collections::BTreeMap<String, J> = Default::default();
     fn fill(v: &J, bound: &std::collections::BTreeMap<String, J>) -> J {
         match v {
@@ -572,13 +559,14 @@ fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
         }
     }
     let mut answers = Vec::new();
+    let mut schemas: std::collections::BTreeMap<String, J> = Default::default();
     for line in lines
         .lines()
         .filter(|l| !l.trim().is_empty() && !l.starts_with("//"))
     {
         let step: J = serde_json::from_str(line).unwrap();
         let msg = fill(&step["send"], &bound);
-        let out = Stdio.send(s, &msg);
+        let out = t.send(s, &msg);
         let a = out
             .iter()
             .find(|m| m.get("id").is_some() && m["id"] == msg["id"])
@@ -588,6 +576,22 @@ fn replay(s: &mut AppState, lines: &str) -> Vec<J> {
             a["error"].is_null() && a["result"]["isError"] != true,
             "{line}: {a}"
         );
+        if std::env::var_os("SEIZED_SHOW").is_some() {
+            eprintln!("{line}\n  {a}\n");
+        }
+        if msg["method"] == "initialize" {
+            let list = answer(&t.send(s, &req(9_000, "tools/list", json!({}))), 9_000);
+            for tool in list["result"]["tools"].as_array().unwrap() {
+                let name = tool["name"].as_str().unwrap().to_string();
+                schemas.insert(name, tool["outputSchema"].clone());
+            }
+        }
+        if msg["method"] == "tools/call" {
+            let name = msg["params"]["name"].as_str().unwrap();
+            if let Err(e) = conforms(&schemas[name], &a["result"]["structuredContent"]) {
+                panic!("{} {name}: {e}", t.name());
+            }
+        }
         for (name, pointer) in step["bind"].as_object().into_iter().flatten() {
             let v = a
                 .pointer(pointer.as_str().unwrap())
@@ -642,6 +646,71 @@ fn summary(s: &AppState) -> J {
     json!({"pages": pages})
 }
 
+/// The wiring as a golden summary: the connections by their ends with colour and
+/// cross-section, the cables with how many connections they take, the parts in use with how
+/// many devices carry them, and the terminals.
+fn wiring(s: &AppState) -> J {
+    let doc = &s.session().unwrap().doc;
+    let c = s.completion();
+    let mut connections: Vec<J> = seized_core::connection::connections(doc)
+        .map(|x| {
+            json!([
+                crate::definition_point_ui::end_label(s, x.source()),
+                crate::definition_point_ui::end_label(s, x.target()),
+                x.0.text(seized_core::connection_data::COLOR_KEY),
+                seized_core::connection_data::cross_section_text(x.0),
+            ])
+        })
+        .collect();
+    connections.sort_by_key(J::to_string);
+    let cables: Vec<J> = seized_core::cable::cables(doc, &c)
+        .iter()
+        .map(|x| json!([x.dt, x.connections.len()]))
+        .collect();
+    let parts: Vec<J> = s.parts_resource().unwrap()["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| json!([p["number"], p["devices"].as_array().unwrap().len()]))
+        .collect();
+    let mut unplaced: Vec<String> = doc
+        .of_class(seized_core::function::CLASS)
+        .filter(|f| seized_core::find::page_of(doc, f).is_none())
+        .map(|f| {
+            let designation = f.text(seized_core::terminal::DESIGNATION_KEY);
+            format!(
+                "{}:{designation}",
+                seized_core::device_tag::shown(doc, f, &c)
+            )
+        })
+        .collect();
+    unplaced.sort();
+    json!({"connections": connections, "cables": cables, "parts": parts, "unplaced": unplaced})
+}
+
+/// Replays `session` through `t` and compares `got` of the project it built with its golden
+/// file.
+fn reproduces(
+    t: &mut dyn Transport,
+    s: &mut AppState,
+    (name, session): (&str, &str),
+    got: impl Fn(&AppState) -> J,
+) {
+    let answers = replay(t, s, session);
+    assert!(answers.len() > 5);
+    let got = got(s);
+    let golden = format!("{}/tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    if std::env::var_os("SEIZED_BLESS").is_some() {
+        std::fs::write(&golden, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+    }
+    let want: J = serde_json::from_str(
+        &std::fs::read_to_string(&golden)
+            .expect("run SEIZED_BLESS=1 cargo test -p seized-schematic the_recorded"),
+    )
+    .unwrap();
+    assert_eq!(got, want, "the replay differs from {golden}");
+}
+
 #[test]
 fn the_recorded_motor_starter_session_reproduces_its_golden_project() {
     // MCP-014 AC, part two: a recorded agent session replayed headless reproduces its golden
@@ -649,23 +718,54 @@ fn the_recorded_motor_starter_session_reproduces_its_golden_project() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut s, _) = server(tmp.path());
     let session = include_str!("../tests/sessions/motor-starter.jsonl");
-    let answers = replay(&mut s, session);
-    assert!(answers.len() > 5);
-    let got = summary(&s);
-    let golden = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/golden/motor-starter.json"
-    );
-    if std::env::var_os("SEIZED_BLESS").is_some() {
-        std::fs::write(golden, serde_json::to_string_pretty(&got).unwrap() + "\n").unwrap();
+    reproduces(&mut Stdio, &mut s, ("motor-starter", session), summary);
+}
+
+#[test]
+fn the_recorded_wired_cabinet_session_reproduces_its_golden_project() {
+    // MCP-005, MCP-014: macros, parts, cables, terminals, connections and numbering, over
+    // both transports.
+    let http: &mut dyn Transport = &mut Http {
+        token: "S",
+        session: None,
+    };
+    for t in [http, &mut Stdio] {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, page) = server(tmp.path());
+        crate::delivered_content::deliver(&mut s, tmp.path(), "Motor starter, direct on line");
+        let kind = seized_core::macros::Kind::Page;
+        let cover = seized_store::macro_file::path_of(&s.macros_dir, "Cover", kind);
+        let variant = seized_core::macros::Variant::new('A');
+        s.write_page_macro(&[page], &cover, "Cover", variant, false)
+            .unwrap();
+        reproduces(
+            t,
+            &mut s,
+            ("wired-cabinet", WIRED_CABINET),
+            |s| json!({"drawing": summary(s), "wiring": wiring(s)}),
+        );
     }
-    let want: J = serde_json::from_str(
-        &std::fs::read_to_string(golden)
-            .expect("run SEIZED_BLESS=1 cargo test -p seized-schematic recorded_motor_starter"),
-    )
-    .unwrap();
-    assert_eq!(
-        got, want,
-        "the replay differs from tests/golden/motor-starter.json"
-    );
+}
+
+const WIRED_CABINET: &str = include_str!("../tests/sessions/wired-cabinet.jsonl");
+
+#[test]
+fn every_tool_is_covered_by_the_suite_or_a_recorded_session() {
+    // MCP-014: a new tool comes with its conformance check. The configurator's tools need a
+    // model open and are checked against their schemas in `mcp/tests.rs` and below it.
+    let here = include_str!("mcp_conformance.rs");
+    let elsewhere = [
+        include_str!("mcp/tests.rs"),
+        include_str!("mcp/tests/model.rs"),
+    ];
+    let missing: Vec<&str> = crate::mcp_tools::curated()
+        .map(|t| t.name)
+        .filter(|n| {
+            let quoted = format!("\"{n}\"");
+            !here.contains(&quoted)
+                && !WIRED_CABINET.contains(&quoted)
+                && !(n.starts_with("config.") && elsewhere.iter().any(|t| t.contains(&quoted)))
+        })
+        .collect();
+    assert!(missing.is_empty(), "no conformance check: {missing:?}");
 }

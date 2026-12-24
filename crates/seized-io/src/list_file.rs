@@ -148,6 +148,21 @@ pub fn unzip(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 /// unpack to any size, and an archive comes from outside.
 const MAX_GROWTH: usize = 512 << 20;
 
+/// The contents of gzip file `bytes`, within the same limit.
+pub fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let room = bytes.len() + MAX_GROWTH;
+    let mut out = Vec::new();
+    flate2::read::MultiGzDecoder::new(bytes)
+        .take(room as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    if out.len() > room {
+        return Err("The compressed file unpacks to too much data".into());
+    }
+    Ok(out)
+}
+
 fn unzip_within(bytes: &[u8], mut room: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
     let u16_at = |k: usize| {
         bytes

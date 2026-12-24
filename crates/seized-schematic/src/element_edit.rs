@@ -439,10 +439,7 @@ impl AppState {
                 .amend_last(label, changes)
                 .map_err(|e| e.to_string())?;
         }
-        for b in reports {
-            self.update_report(*b)?;
-        }
-        Ok(())
+        self.update_reports(reports)
     }
 
     /// `elements` and the groups and blocks above them that copies take along: all of them

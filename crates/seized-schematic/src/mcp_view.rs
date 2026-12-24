@@ -1,7 +1,7 @@
 //! Visual feedback for agents (MCP-006, ADR-0198): a page or a region of it rendered to a
-//! PNG image by the shared output paint code, its devices boxed and numbered, the numbers
-//! mapped to object ids and device tags; moving elements; pointing the user's view at a
-//! page and highlighting objects there.
+//! PNG image by the shared output paint code, its devices, texts, graphics and connections
+//! boxed and numbered, the numbers mapped to object ids; moving elements; pointing the
+//! user's view at a page and at objects there.
 
 use std::collections::BTreeMap;
 
@@ -36,10 +36,10 @@ const DIGITS: [[u8; 5]; 10] = [
 ];
 
 /// An RGBA image being marked up.
-struct Canvas {
-    rgba: Vec<u8>,
-    w: u32,
-    h: u32,
+pub(crate) struct Canvas {
+    pub rgba: Vec<u8>,
+    pub w: u32,
+    pub h: u32,
 }
 
 impl Canvas {
@@ -60,7 +60,7 @@ impl Canvas {
     }
 
     /// A two-pixel outline.
-    fn frame(&mut self, x0: i64, y0: i64, x1: i64, y1: i64) {
+    pub fn frame(&mut self, x0: i64, y0: i64, x1: i64, y1: i64) {
         self.fill(x0, y0, x1, y0 + 2, MARK);
         self.fill(x0, y1 - 2, x1, y1, MARK);
         self.fill(x0, y0, x0 + 2, y1, MARK);
@@ -68,7 +68,7 @@ impl Canvas {
     }
 
     /// Number `n` on a white tag at the top left corner `(x, y)`, digits twice their size.
-    fn label(&mut self, x: i64, y: i64, n: usize) {
+    pub fn label(&mut self, x: i64, y: i64, n: usize) {
         let text = n.to_string();
         let width = text.len() as i64 * 8 + 2;
         self.fill(x, y, x + width, y + 12, [255, 255, 255, 255]);
@@ -86,7 +86,7 @@ impl Canvas {
     }
 
     /// Cuts out `(x, y, w, h)`, clipped to the image.
-    fn crop(self, x: u32, y: u32, w: u32, h: u32) -> Canvas {
+    pub fn crop(self, x: u32, y: u32, w: u32, h: u32) -> Canvas {
         let (x, y) = (x.min(self.w), y.min(self.h));
         let (w, h) = (w.min(self.w - x).max(1), h.min(self.h - y).max(1));
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -97,58 +97,58 @@ impl Canvas {
         Canvas { rgba, w, h }
     }
 
-    fn png(self) -> Result<Vec<u8>, String> {
+    pub fn png(self) -> Result<Vec<u8>, String> {
         let img = image::RgbaImage::from_raw(self.w, self.h, self.rgba)
             .ok_or("the image has the wrong size")?;
         seized_io::raster3d::png(&img)
     }
 }
 
-/// The mm a drawn item covers; a text's from its lines and size, either side of its
-/// insertion point, as its alignment is not resolved here.
-pub(crate) fn extent(it: &seized_io::scene::Item) -> Rect {
-    let b = it.shape.bounds();
-    let Some(t) = &it.text else {
-        return b;
-    };
-    let chars = t.lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as f64;
-    let (w, h) = (
-        chars * t.size * 0.7,
-        t.lines.len().max(1) as f64 * t.size * 1.5,
-    );
-    Rect::from_corners(
-        Point::new(t.at.x - w, t.at.y - h),
-        Point::new(t.at.x + w, t.at.y + h),
-    )
+/// What can be numbered on a page, by the name agents ask for it and get it under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Device,
+    Text,
+    Graphic,
+    Connection,
 }
 
-/// The gap (mm) that still joins two items into one group.
-const NEAR: f64 = 5.0;
+impl Kind {
+    const ALL: [Kind; 4] = [Kind::Device, Kind::Text, Kind::Graphic, Kind::Connection];
 
-/// The box of the group of `rects` the first one starts: what lies within [`NEAR`] of it, and
-/// of what joins it in turn. A device's symbol is drawn first; what is drawn for it far
-/// away (its contact image at the foot of the path) stays out.
-fn cluster(rects: &[Rect]) -> Rect {
-    let mut b = rects[0];
-    let mut taken = vec![false; rects.len()];
-    taken[0] = true;
-    loop {
-        let grown = Rect::from_corners(
-            Point::new(b.min.x - NEAR, b.min.y - NEAR),
-            Point::new(b.max.x + NEAR, b.max.y + NEAR),
-        );
-        let mut more = false;
-        for (k, r) in rects.iter().enumerate() {
-            if !taken[k] && grown.intersects(*r) {
-                taken[k] = true;
-                b = b.union(*r);
-                more = true;
-            }
-        }
-        if !more {
-            return b;
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Device => "devices",
+            Kind::Text => "texts",
+            Kind::Graphic => "graphics",
+            Kind::Connection => "connections",
         }
     }
+
+    /// The kinds an argument names; only the devices when it is not given.
+    fn asked(v: &J) -> Result<Vec<Kind>, String> {
+        let Some(names) = v.as_array() else {
+            return Ok(vec![Kind::Device]);
+        };
+        names
+            .iter()
+            .map(|n| {
+                Kind::ALL
+                    .into_iter()
+                    .find(|k| n == k.key())
+                    .ok_or_else(|| format!("{n} is nothing that can be numbered"))
+            })
+            .collect()
+    }
+}
+
+/// Something numbered on a page: what is told of it, and where it is, in page mm.
+struct Mark {
+    kind: Kind,
+    about: J,
+    /// Its box; a connection's is around its longest line.
+    at: Rect,
+    line: Option<(Point, Point)>,
 }
 
 /// A region of a page in mm (lower left corner, size), from the tool's arguments.
@@ -170,31 +170,101 @@ fn region(v: &J) -> Result<Option<Rect>, String> {
     )))
 }
 
+fn region_input(description: &str) -> J {
+    json!({
+        "type": "object",
+        "description": description,
+        "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
+        "required": ["x", "y", "width", "height"]
+    })
+}
+
 pub fn render_input() -> J {
     json!({
         "type": "object",
         "properties": {
             "page": {"type": "string"},
             "width": {"type": "integer", "minimum": 100, "maximum": MAX_WIDTH, "description": "Pixels; 1200 when not given"},
-            "region": {"type": "object", "description": "Only this part of the page, mm: x, y (lower left, y up), width, height",
-                "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "width": {"type": "number"}, "height": {"type": "number"}},
-                "required": ["x", "y", "width", "height"]},
-            "identifiers": {"type": "boolean", "description": "Box and number the devices; true when not given"}
+            "region": region_input("Only this part of the page, mm: x, y (lower left, y up), width, height"),
+            "identifiers": {"type": "array", "items": {"enum": Kind::ALL.map(Kind::key)}, "uniqueItems": true, "description": "What to box and number; only the devices when not given, nothing when empty"}
         },
         "required": ["page"]
     })
 }
 
 impl AppState {
+    /// What of the kinds `kinds` prepared page `p` shows, in the order one reads the page.
+    fn marks(
+        &mut self,
+        p: &crate::output_ui::Prepared,
+        page: ObjectId,
+        kinds: &[Kind],
+    ) -> Result<Vec<Mark>, String> {
+        // A device's box is around its symbol and texts; its contact image is drawn
+        // elsewhere on the page and stays out.
+        let mut boxes: BTreeMap<(Kind, ObjectId), Rect> = BTreeMap::new();
+        let drawn = self.page_extents(p)?;
+        let x = self.session().ok_or("No project is open")?;
+        for (it, r) in drawn.into_iter().filter(|(it, _)| !it.apart) {
+            // The frame, and lines drawn for the page itself, are no objects on it.
+            let Some(o) = x.doc.get(it.id).filter(|_| it.id != page) else {
+                continue;
+            };
+            let kind = if o.class == seized_core::function::CLASS {
+                Kind::Device
+            } else if it.text.is_some() {
+                Kind::Text
+            } else {
+                Kind::Graphic
+            };
+            if kinds.contains(&kind) {
+                boxes
+                    .entry((kind, it.id))
+                    .and_modify(|b| *b = b.union(r))
+                    .or_insert(r);
+            }
+        }
+        let mut marks: Vec<Mark> = boxes
+            .into_iter()
+            .map(|((kind, id), at)| Mark {
+                kind,
+                about: match kind {
+                    Kind::Text => json!({
+                        "id": id.0.to_string(),
+                        "text": p.content.items.iter().find(|it| it.id == id)
+                            .and_then(|it| it.text.as_ref()).map(|t| t.lines.join("\n")),
+                    }),
+                    _ => crate::mcp_build::named(self, id),
+                },
+                at,
+                line: None,
+            })
+            .collect();
+        if kinds.contains(&Kind::Connection) {
+            for (id, a, b) in crate::mcp_build::connection_lines(x, page) {
+                marks.push(Mark {
+                    kind: Kind::Connection,
+                    about: crate::mcp_build::connection_json(self, id),
+                    at: Rect::from_corners(a, b),
+                    line: Some((a, b)),
+                });
+            }
+        }
+        marks.sort_by(|a, b| {
+            (b.at.max.y.total_cmp(&a.at.max.y)).then(a.at.min.x.total_cmp(&b.at.min.x))
+        });
+        Ok(marks)
+    }
+
     /// Page `page` as a PNG image `width` pixels wide (MCP-006), only `region` of it when one
-    /// is given, its devices boxed and numbered when `identifiers`; with what the numbers
-    /// stand for and how pixels map to millimetres.
+    /// is given, what `kinds` names boxed and numbered; with what the numbers stand for and
+    /// how pixels map to millimetres.
     pub fn page_image(
         &mut self,
         page: ObjectId,
         width: u32,
         region: Option<Rect>,
-        identifiers: bool,
+        kinds: &[Kind],
     ) -> Result<(Vec<u8>, J), String> {
         let mut prepared = self.prepare_output(&[page], false)?;
         let p = prepared.pop().ok_or("The page is gone")?;
@@ -214,62 +284,40 @@ impl AppState {
         let (rgba, w, h) = self.page_rgba(&p, full)?;
         let k = f64::from(w) / w_mm;
         let to_px = |pt: Point| (pt.x * k, f64::from(h) - pt.y * k);
-        // The devices on the page, each with the box of what is drawn around its symbol.
-        let mut drawn: BTreeMap<ObjectId, Vec<Rect>> = BTreeMap::new();
-        for it in &p.content.items {
-            drawn.entry(it.id).or_default().push(extent(it));
-        }
-        let boxes: BTreeMap<ObjectId, Rect> = drawn
-            .into_iter()
-            .map(|(id, rects)| (id, cluster(&rects)))
-            .collect();
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let syntax = self.completion().syntax;
-        let mut devices: Vec<(ObjectId, String, Rect)> = boxes
-            .into_iter()
-            .filter_map(|(id, r)| {
-                let o = doc.get(id)?;
-                (o.class == seized_core::function::CLASS).then(|| {
-                    let tag = seized_core::function::Function(o).device_tag(&syntax);
-                    (id, tag, r)
-                })
-            })
-            .filter(|(_, _, r)| region.is_none_or(|g| g.intersects(*r)))
-            .collect();
-        // Numbered top to bottom, left to right, as one reads the page.
-        devices.sort_by(|a, b| {
-            b.2.max
-                .y
-                .total_cmp(&a.2.max.y)
-                .then(a.2.min.x.total_cmp(&b.2.min.x))
-        });
+        let marks = self.marks(&p, page, kinds)?;
         let mut canvas = Canvas { rgba, w, h };
         let (ox, oy) = match region {
             None => (0.0, 0.0),
             Some(r) => to_px(Point::new(r.min.x, r.max.y)),
         };
-        let mut marks = Vec::new();
-        for (n, (id, tag, r)) in devices.iter().enumerate() {
+        let mut told: BTreeMap<Kind, Vec<J>> = kinds.iter().map(|k| (*k, Vec::new())).collect();
+        let shown = marks
+            .into_iter()
+            .filter(|m| region.is_none_or(|g| g.intersects(m.at)));
+        for (n, m) in shown.enumerate() {
             let n = n + 1;
-            let (x0, y0) = to_px(Point::new(r.min.x, r.max.y));
-            let (x1, y1) = to_px(Point::new(r.max.x, r.min.y));
-            let (x0, y0, x1, y1) = (
-                x0.floor() - 3.0,
-                y0.floor() - 3.0,
-                x1.ceil() + 3.0,
-                y1.ceil() + 3.0,
-            );
-            if identifiers {
+            let mut about = m.about;
+            about["n"] = json!(n);
+            if let Some((a, b)) = m.line {
+                let (x, y) = to_px(Point::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+                canvas.label(x as i64 + 2, y as i64 - 6, n);
+                about["line_mm"] = json!([a.x, a.y, b.x, b.y]);
+                about["at_px"] = json!([x - ox, y - oy]);
+            } else {
+                let (x0, y0) = to_px(Point::new(m.at.min.x, m.at.max.y));
+                let (x1, y1) = to_px(Point::new(m.at.max.x, m.at.min.y));
+                let (x0, y0, x1, y1) = (
+                    x0.floor() - 3.0,
+                    y0.floor() - 3.0,
+                    x1.ceil() + 3.0,
+                    y1.ceil() + 3.0,
+                );
                 canvas.frame(x0 as i64, y0 as i64, x1 as i64, y1 as i64);
                 canvas.label(x0 as i64, y0 as i64 - 12, n);
+                about["box_px"] = json!([x0 - ox, y0 - oy, x1 - ox, y1 - oy]);
+                about["box_mm"] = json!([m.at.min.x, m.at.min.y, m.at.max.x, m.at.max.y]);
             }
-            marks.push(json!({
-                "n": n,
-                "id": id.0.to_string(),
-                "device_tag": tag,
-                "box_px": [x0 - ox, y0 - oy, x1 - ox, y1 - oy],
-                "box_mm": [r.min.x, r.min.y, r.max.x, r.max.y],
-            }));
+            told.entry(m.kind).or_default().push(about);
         }
         let canvas = match region {
             None => canvas,
@@ -286,17 +334,17 @@ impl AppState {
         let (iw, ih) = (canvas.w, canvas.h);
         let png = canvas.png()?;
         let origin = region.map_or(Point::new(0.0, h_mm), |r| Point::new(r.min.x, r.max.y));
-        Ok((
-            png,
-            json!({
-                "page": page.0.to_string(),
-                "width": iw,
-                "height": ih,
-                "px_per_mm": k,
-                "top_left_mm": [origin.x, origin.y],
-                "devices": marks,
-            }),
-        ))
+        let mut meta = json!({
+            "page": page.0.to_string(),
+            "width": iw,
+            "height": ih,
+            "px_per_mm": k,
+            "top_left_mm": [origin.x, origin.y],
+        });
+        for (kind, list) in told {
+            meta[kind.key()] = J::Array(list);
+        }
+        Ok((png, meta))
     }
 
     /// Moves elements `ids`, all on one page, by `d` mm as Move in the editor does.
@@ -318,26 +366,50 @@ impl AppState {
         self.transform_elements(page, &Transform::translate(d), false)
     }
 
-    /// Shows page `page` in the user's editor and highlights `ids` there for a while
-    /// (MCP-006: the agent points at what it means).
-    pub fn show_to_user(&mut self, page: ObjectId, ids: Vec<ObjectId>) {
+    /// Shows page `page` in the user's editor, zoomed to `region` or else to `ids`, and
+    /// highlights `ids` there for a while (MCP-006: the agent points at what it means). The
+    /// area it zoomed to; none when nothing of `ids` is drawn there.
+    pub fn show_to_user(
+        &mut self,
+        page: ObjectId,
+        ids: Vec<ObjectId>,
+        region: Option<Rect>,
+    ) -> Result<Option<Rect>, String> {
+        let area = match region {
+            None if !ids.is_empty() => {
+                let p = self.prepare_output(&[page], false)?;
+                let p = p.first().ok_or("The page is gone")?;
+                self.page_extents(p)?
+                    .into_iter()
+                    .filter(|(it, _)| ids.contains(&it.id) && !it.apart)
+                    .map(|(_, r)| r)
+                    .reduce(|a, b| a.union(b))
+                    .map(|r| {
+                        // Enough of what is around them to know where on the page they are.
+                        let m = 0.5 * r.width().max(r.height()).max(40.0);
+                        Rect::from_corners(
+                            Point::new(r.min.x - m, r.min.y - m),
+                            Point::new(r.max.x + m, r.max.y + m),
+                        )
+                    })
+            }
+            given => given,
+        };
         self.open_page(page);
+        self.zoom_request = area.map(|r| (page, r.min, r.max));
         if !ids.is_empty() {
             self.agent_marks = Some((ids, std::time::Instant::now()));
         }
+        Ok(area)
     }
 }
 
 pub fn render_page(s: &mut AppState, a: &J) -> Result<J, String> {
     let page = crate::mcp_edit::page_id(s, &a["page"])?;
     let width = u32::try_from(a["width"].as_u64().unwrap_or(1200)).unwrap_or(MAX_WIDTH);
-    let identifiers = a["identifiers"].as_bool().unwrap_or(true);
-    let (png, mut meta) = s.page_image(
-        page,
-        width.min(MAX_WIDTH),
-        region(&a["region"])?,
-        identifiers,
-    )?;
+    let kinds = Kind::asked(&a["identifiers"])?;
+    let (png, mut meta) =
+        s.page_image(page, width.min(MAX_WIDTH), region(&a["region"])?, &kinds)?;
     meta[IMAGE] = json!(seized_core::base64::encode(&png));
     Ok(meta)
 }
@@ -368,7 +440,7 @@ pub fn move_objects(s: &mut AppState, a: &J) -> Result<J, String> {
     Ok(json!({"changed": ids.len()}))
 }
 
-fn ids(v: &J) -> Result<Vec<ObjectId>, String> {
+pub(crate) fn ids(v: &J) -> Result<Vec<ObjectId>, String> {
     v.as_array()
         .ok_or("Give the ids as a list")?
         .iter()
@@ -385,7 +457,8 @@ pub fn show_input() -> J {
         "type": "object",
         "properties": {
             "page": {"type": "string"},
-            "ids": {"type": "array", "items": {"type": "string"}, "description": "Objects to highlight on it"}
+            "ids": {"type": "array", "items": {"type": "string"}, "description": "Objects to highlight on it; the view zooms to them"},
+            "region": region_input("Zoom to this part of the page instead, mm: x, y (lower left, y up), width, height")
         },
         "required": ["page"]
     })
@@ -398,6 +471,9 @@ pub fn show(s: &mut AppState, a: &J) -> Result<J, String> {
     } else {
         ids(&a["ids"])?
     };
-    s.show_to_user(page, marked);
-    Ok(json!({"shown": page.0.to_string()}))
+    let area = s.show_to_user(page, marked, region(&a["region"])?)?;
+    Ok(json!({
+        "shown": page.0.to_string(),
+        "zoomed_to_mm": area.map(|r| [r.min.x, r.min.y, r.max.x, r.max.y]),
+    }))
 }

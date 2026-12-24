@@ -5,12 +5,12 @@
 //! [`part21`] reads the file's records, [`structure`] what surrounds the geometry,
 //! [`shape`] builds [`curve`]s and [`surface`]s from their entities and [`face`] meshes them.
 
-mod curve;
-mod face;
-mod part21;
+pub(crate) mod curve;
+pub(crate) mod face;
+pub(crate) mod part21;
 mod shape;
-mod structure;
-mod surface;
+pub(crate) mod structure;
+pub(crate) mod surface;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 

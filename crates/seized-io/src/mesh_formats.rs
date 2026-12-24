@@ -1,33 +1,50 @@
 //! Mesh exchange formats for library windows and harness 3D documents (T10.22, ADR-0161;
-//! spec HLIB-055, HPRJ-041, HPRJ-042): binary STL out and STL (binary or ASCII), Wavefront OBJ
-//! and glTF 2.0 in, each read into one tree of nodes; and the formats refused by name.
+//! spec HLIB-055, HPRJ-041, HPRJ-042), each read into one tree of nodes and written from
+//! solids by the file's extension: STL, Wavefront OBJ and glTF 2.0 here, the others in modules
+//! of their own; and the formats refused by name.
+
+pub(crate) mod build;
+mod collada;
+mod dxf3d;
+#[cfg(test)]
+mod tests;
+mod three_ds;
+mod three_mf;
+mod vrml;
 
 use std::fmt::Write as _;
 
 use seized_core::export3d::{ModelNode, Solid};
 use seized_geom::view3d::{Vec3, v3};
 
-/// The formats the spec names that Seized Schematic does not read or write: no public
-/// specification, or no reader without a large native dependency (ADR-0161).
+use build::Mat;
+
+/// The extensions of the files `read` takes and `write` makes, the preferred ones first.
+pub const READ: &[&str] = &[
+    "step", "stp", "stpz", "igs", "iges", "ifc", "ifczip", "3mf", "glb", "gltf", "stl", "obj",
+    "wrl", "vrml", "dae", "3ds", "dxf",
+];
+pub const WRITTEN: &[&str] = &[
+    "step", "stp", "stpz", "3mf", "igs", "iges", "gltf", "stl", "obj", "wrl",
+];
+
+/// The formats the spec names that Seized Schematic does not read or write (ADR-0161): their
+/// makers keep them to themselves, or nothing here could check what is read or written.
 const REFUSED: &[(&str, &str)] = &[
-    ("3mf", "3MF"),
     ("sab", "ACIS"),
     ("sat", "ACIS"),
-    ("igs", "IGES"),
-    ("iges", "IGES"),
+    ("asat", "ACIS"),
     ("jt", "JT"),
     ("x_t", "Parasolid"),
     ("x_b", "Parasolid"),
     ("prc", "PRC"),
     ("u3d", "Universal 3D"),
     ("dwg", "AutoCAD 3D"),
-    ("3ds", "3D Studio"),
     ("ipt", "Inventor"),
     ("iam", "Inventor"),
     ("catpart", "CATIA"),
     ("catproduct", "CATIA"),
     ("3dxml", "CATIA 3DXML"),
-    ("dae", "Collada"),
     ("prt", "Creo / NX"),
     ("asm", "Creo"),
     ("rvt", "Revit"),
@@ -36,9 +53,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("psm", "Solid Edge"),
     ("sldprt", "SolidWorks"),
     ("sldasm", "SolidWorks"),
-    ("ifc", "IFC (import)"),
     ("stpx", "STEP/XML"),
-    ("stpz", "compressed STEP"),
 ];
 
 /// The message refusing a file of extension `ext`, if it is one of the refused formats.
@@ -46,8 +61,7 @@ pub fn refused(ext: &str) -> Option<String> {
     let e = ext.trim_start_matches('.').to_ascii_lowercase();
     REFUSED.iter().find(|(x, _)| *x == e).map(|(_, f)| {
         format!(
-            "{f} files are not supported: the format has no public specification Seized \
-             Schematic can read or write"
+            "{f} files are not supported. Export the model as STEP in the program it comes from"
         )
     })
 }
@@ -93,7 +107,7 @@ pub fn obj(name: &str, solids: &[Solid]) -> String {
     out
 }
 
-fn file_node(name: &str, children: Vec<ModelNode>) -> ModelNode {
+pub(crate) fn file_node(name: &str, children: Vec<ModelNode>) -> ModelNode {
     ModelNode {
         name: name.to_string(),
         children,
@@ -223,26 +237,14 @@ pub fn read_obj(name: &str, text: &str) -> Result<ModelNode, String> {
     Ok(file_node(name, children))
 }
 
-/// A glTF node's transform as a column-major 4 × 4 matrix.
-type Mat = [f64; 16];
-
 /// A glTF mesh's triangles in file coordinates: positions and index triples.
 type Triangles = (Vec<Vec3>, Vec<[u32; 3]>);
 
-/// From glTF's metres, y upwards, to the project's millimetres, z upwards.
-const FROM_GLTF: Mat = [
+/// From the metres, y upwards, that glTF and VRML prescribe to the project's millimetres, z
+/// upwards.
+const FROM_METRES: Mat = [
     1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1000.0, 0.0, 0.0, -1000.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
-
-fn mat_mul(a: &Mat, b: &Mat) -> Mat {
-    let mut m = [0.0; 16];
-    for c in 0..4 {
-        for r in 0..4 {
-            m[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
-        }
-    }
-    m
-}
 
 fn node_matrix(n: &serde_json::Value) -> Mat {
     if let Some(m) = n["matrix"].as_array().filter(|m| m.len() == 16) {
@@ -291,14 +293,6 @@ fn node_matrix(n: &serde_json::Value) -> Mat {
         t[2],
         1.0,
     ]
-}
-
-fn apply(m: &Mat, p: Vec3) -> Vec3 {
-    v3(
-        m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12],
-        m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13],
-        m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14],
-    )
 }
 
 /// glTF 2.0 (HLIB-055, HPRJ-042), as `.gltf` JSON with embedded buffers or binary `.glb`:
@@ -394,7 +388,7 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
                         .map(|b| f64::from(f32::from_le_bytes(b.try_into().expect("4"))))
                         .unwrap_or(0.0)
                 };
-                pos.push(apply(at, v3(f(0), f(1), f(2))));
+                pos.push(build::apply(at, v3(f(0), f(1), f(2))));
             }
             let idx: Vec<u32> = match p["indices"].as_u64() {
                 Some(i) => {
@@ -436,7 +430,7 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
             return Err("The glTF node tree is too deep".into());
         }
         let n = &json["nodes"][k];
-        let at = mat_mul(parent, &node_matrix(n));
+        let at = build::mul(parent, &node_matrix(n));
         let mut node = ModelNode {
             name: n["name"].as_str().unwrap_or("").to_string(),
             ..ModelNode::default()
@@ -486,7 +480,7 @@ pub fn read_gltf(name: &str, bytes: &[u8]) -> Result<ModelNode, String> {
         .unwrap_or_default();
     let children = roots
         .into_iter()
-        .map(|k| walk(&json, k, &FROM_GLTF, 0, &mesh))
+        .map(|k| walk(&json, k, &FROM_METRES, 0, &mesh))
         .collect::<Result<Vec<_>, _>>()?;
     let file = file_node(name, children);
     if file.parts().is_empty() {
@@ -570,20 +564,64 @@ pub fn read(path: &std::path::Path) -> Result<(ModelNode, Vec<String>), String> 
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let node = match ext.as_str() {
-        "stl" => read_stl(&name, &bytes),
-        "obj" => read_obj(&name, &String::from_utf8_lossy(&bytes)),
-        "gltf" | "glb" => read_gltf(&name, &bytes),
-        "stp" | "step" => return read_step(&name, &String::from_utf8_lossy(&bytes)),
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    let whole = |node| (node, Vec::new());
+    let (node, missing) = match ext.as_str() {
+        "stl" => read_stl(&name, &bytes).map(whole),
+        "obj" => read_obj(&name, &text(&bytes)).map(whole),
+        "gltf" | "glb" => read_gltf(&name, &bytes).map(whole),
+        "3mf" => three_mf::read(&name, &bytes).map(whole),
+        "3ds" => three_ds::read(&name, &bytes).map(whole),
+        "dxf" => dxf3d::read(&name, &bytes),
+        "dae" => collada::read(&name, &text(&bytes)).map(whole),
+        "wrl" | "vrml" => vrml::read(&name, &text(&unpacked(bytes, &["wrl"])?)),
+        "stp" | "step" => read_step(&name, &text(&bytes)),
+        "stpz" => read_step(&name, &text(&unpacked(bytes, &["stp", "step", "p21"])?)),
+        "ifc" => crate::ifc_import::read(&name, &text(&bytes)),
+        "ifczip" => crate::ifc_import::read(&name, &text(&unpacked(bytes, &["ifc"])?)),
+        "igs" | "iges" => crate::iges::read(&name, &text(&bytes)),
         other => Err(format!(
             "{other} files are not 3D models Seized Schematic reads"
         )),
     }?;
-    Ok((node, Vec::new()))
+    if node.parts().is_empty() {
+        return Err(match missing.first() {
+            Some(why) => format!("The file holds no bodies that can be read: {why}"),
+            None => "The file holds no bodies".into(),
+        });
+    }
+    Ok((node, missing))
+}
+
+/// The file with one of `extensions` packed in `bytes` with ZIP, or the one packed with gzip;
+/// `bytes` themselves when they are not packed.
+fn unpacked(bytes: Vec<u8>, extensions: &[&str]) -> Result<Vec<u8>, String> {
+    if bytes.starts_with(b"PK") {
+        return crate::list_file::unzip(&bytes)?
+            .into_iter()
+            .find(|(n, _)| {
+                let n = n.to_ascii_lowercase();
+                extensions.iter().any(|e| n.ends_with(&format!(".{e}")))
+            })
+            .map(|(_, b)| b)
+            .ok_or_else(|| format!("The archive holds no {} file", extensions[0]));
+    }
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        return crate::list_file::gunzip(&bytes);
+    }
+    Ok(bytes)
+}
+
+/// Seconds since 1970 (UTC).
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
 }
 
 /// Writes `solids` to a 3D model file by its extension (HLIB-055, HPRJ-041): STEP (in
-/// protocol `ap`), glTF, binary STL, OBJ, or VRML with its ID side file.
+/// protocol `ap`), also compressed, 3MF, IGES, glTF, binary STL, OBJ, or VRML with its ID
+/// side file.
 pub fn write(
     path: &std::path::Path,
     name: &str,
@@ -608,6 +646,15 @@ pub fn write(
             path,
             crate::export3d::step(name, solids, &[], ap).as_bytes(),
         ),
+        "stpz" => {
+            // The one file inside has the archive's name (CAx-IF, STEP file compression).
+            let inner = path.with_extension("stp");
+            let inner = inner.file_name().unwrap_or_default().to_string_lossy();
+            let step = crate::export3d::step(name, solids, &[], ap);
+            put(path, &crate::list_file::zip(&[(&inner, step.into_bytes())]))
+        }
+        "3mf" => put(path, &three_mf::write(name, solids)),
+        "igs" | "iges" => put(path, crate::iges::write(name, solids, now()).as_bytes()),
         "gltf" => put(path, crate::export3d::gltf(name, solids).as_bytes()),
         "stl" => put(path, &stl(name, solids)),
         "obj" => put(path, obj(name, solids).as_bytes()),
@@ -617,176 +664,8 @@ pub fn write(
             put(path, wrl.as_bytes())
         }
         other => Err(format!(
-            "{other} is not a 3D format Seized Schematic writes: use STEP, glTF, STL, OBJ or VRML"
+            "{other} is not a 3D format Seized Schematic writes: use STEP, 3MF, glTF, IGES, \
+             STL, OBJ or VRML"
         )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cube() -> Solid {
-        let m =
-            seized_geom::view3d::Mesh::cuboid(v3(0.0, 0.0, 0.0), v3(10.0, 20.0, 30.0), [1.0; 4]);
-        Solid {
-            item: None,
-            name: "Body 1".into(),
-            device_tag: String::new(),
-            part: String::new(),
-            enclosure: false,
-            positions: m.positions,
-            triangles: m.triangles,
-        }
-    }
-
-    fn bounds(n: &ModelNode) -> (Vec3, Vec3) {
-        let ps: Vec<Vec3> = n.parts().iter().flat_map(|p| p.positions.clone()).collect();
-        ps.iter().fold((ps[0], ps[0]), |(lo, hi), p| {
-            (
-                v3(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
-                v3(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
-            )
-        })
-    }
-
-    #[test]
-    fn stl_obj_and_gltf_round_trip_and_stl_has_no_tree() {
-        let s = [cube()];
-        // T10.22 AC: an STL import has no tree structure.
-        let n = read_stl("Box", &stl("Box", &s)).unwrap();
-        assert_eq!(n.children.len(), 1);
-        assert!(n.children[0].children.is_empty());
-        assert_eq!(n.parts()[0].triangles.len(), 12);
-        assert_eq!(bounds(&n).1, v3(10.0, 20.0, 30.0));
-        let ascii = "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n";
-        assert_eq!(
-            read_stl("A", ascii.as_bytes()).unwrap().parts()[0]
-                .triangles
-                .len(),
-            1
-        );
-        // OBJ keeps its objects.
-        let n = read_obj("Box", &obj("Box", &[cube(), cube()])).unwrap();
-        assert_eq!(n.children.len(), 2);
-        assert_eq!(n.children[0].name, "Body_1");
-        let quad = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1\n";
-        assert_eq!(read_obj("Q", quad).unwrap().parts()[0].triangles.len(), 2);
-        assert!(read_obj("Q", "f 1 2 3\n").is_err());
-        // glTF from ADR-0143's writer, with a node translation and extras.
-        let text = crate::export3d::gltf("Box", &s);
-        let n = read_gltf("Box", text.as_bytes()).unwrap();
-        assert_eq!(n.parts().len(), 1);
-        assert_eq!(bounds(&n).1, v3(10.0, 20.0, 30.0));
-        let mut j: serde_json::Value = serde_json::from_str(&text).unwrap();
-        // A node of another program: metres, y upwards.
-        let node = j["nodes"][0].as_object_mut().unwrap();
-        node.remove("matrix");
-        j["nodes"][0]["translation"] = serde_json::json!([0.0, 2.0, 0.0]);
-        j["nodes"][0]["extras"] = serde_json::json!({"Supplier": "ACME"});
-        let n = read_gltf("Box", j.to_string().as_bytes()).unwrap();
-        assert_eq!(bounds(&n).0, v3(0.0, -30000.0, 2000.0));
-        assert_eq!(bounds(&n).1, v3(10000.0, 0.0, 22000.0));
-        assert_eq!(
-            n.children[0].props,
-            vec![("Supplier".to_string(), "ACME".to_string())]
-        );
-        j["buffers"][0]["uri"] = serde_json::json!("box.bin");
-        assert!(read_gltf("Box", j.to_string().as_bytes()).is_err());
-    }
-
-    #[test]
-    fn files_are_written_by_extension_and_read_back() {
-        let tmp = tempfile::tempdir().unwrap();
-        for ext in ["step", "gltf", "obj"] {
-            let p = tmp.path().join(format!("box.{ext}"));
-            write(
-                &p,
-                "Box",
-                &[cube(), cube()],
-                seized_core::export3d::StepVersion::Ap242,
-            )
-            .unwrap();
-            let (n, missing) = read(&p).unwrap();
-            assert!(missing.is_empty(), "{missing:?}");
-            assert_eq!(n.parts().len(), 2, "{ext}");
-        }
-        // STL has no structure: one part.
-        let p = tmp.path().join("box.stl");
-        write(
-            &p,
-            "Box",
-            &[cube(), cube()],
-            seized_core::export3d::StepVersion::Ap242,
-        )
-        .unwrap();
-        assert_eq!(read(&p).unwrap().0.parts().len(), 1);
-        let p = tmp.path().join("box.wrl");
-        write(
-            &p,
-            "Box",
-            &[cube()],
-            seized_core::export3d::StepVersion::Ap242,
-        )
-        .unwrap();
-        assert!(p.with_extension("wri").exists());
-        assert!(
-            write(
-                &tmp.path().join("box.jt"),
-                "Box",
-                &[cube()],
-                Default::default()
-            )
-            .is_err()
-        );
-        assert!(write(&tmp.path().join("box.stl"), "Box", &[], Default::default()).is_err());
-    }
-
-    #[test]
-    fn a_step_assembly_keeps_its_structure_and_custom_properties() {
-        let text = include_str!("../tests/data/step/assembly.step");
-        // A custom property of the first part, as CAD systems write one.
-        let part = text
-            .lines()
-            .rfind(|l| l.contains("PRODUCT_DEFINITION('"))
-            .and_then(|l| l.split('=').next())
-            .unwrap()
-            .trim();
-        let added = format!(
-            "#900001=PROPERTY_DEFINITION('user defined attribute','',{part});\n\
-             #900002=DESCRIPTIVE_REPRESENTATION_ITEM('Material','PA66');\n\
-             #900003=REPRESENTATION('',(#900002),$);\n\
-             #900004=PROPERTY_DEFINITION_REPRESENTATION(#900001,#900003);\nENDSEC;\nEND-ISO"
-        );
-        let text = text.replacen("ENDSEC;\nEND-ISO", &added, 1);
-        let (file, missing) = read_step("asm", &text).unwrap();
-        assert!(missing.is_empty(), "{missing:?}");
-        fn list(n: &ModelNode, depth: usize, out: &mut Vec<(usize, String, usize)>) {
-            out.push((depth, n.name.clone(), n.props.len()));
-            for c in &n.children {
-                list(c, depth + 1, out);
-            }
-        }
-        let mut out = Vec::new();
-        list(&file, 0, &mut out);
-        let row = |d: usize, n: &str, p: usize| (d, n.to_string(), p);
-        assert_eq!(
-            out,
-            [
-                row(0, "asm", 0),
-                row(1, "Rail assembly", 0),
-                row(2, "Pin", 1),
-                row(2, "Pin", 1)
-            ]
-        );
-        let pin = &file.children[0].children[0];
-        assert_eq!(pin.props, [("Material".to_string(), "PA66".to_string())]);
-    }
-
-    #[test]
-    fn proprietary_formats_are_refused_by_name() {
-        let m = refused("SLDPRT").unwrap();
-        assert!(m.contains("SolidWorks") && m.contains("no public specification"));
-        assert!(refused("stl").is_none());
     }
 }
