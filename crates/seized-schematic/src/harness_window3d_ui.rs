@@ -529,7 +529,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     let i = state.i18n.clone();
     state.sync_view3d();
     state.set_label_font(ui.ctx());
-    state.view3d.ui(ui, &state.settings, &i);
+    state.view3d_ui(ui, &i);
     if state.open_window3d_part().is_some() {
         state.window3d_mouse(ui.ctx());
     }

@@ -352,21 +352,12 @@ pub(crate) fn terminal_strips(ctx: &Context) -> Vec<Found> {
     out
 }
 
-pub(crate) fn part_of<'a>(doc: &'a Document, o: &Object) -> Option<&'a Object> {
-    let (n, v) = if o.class == hd::PLACEMENT_CLASS {
-        (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY))
-    } else {
-        (o.text(hpa::PART_KEY), o.text(hpa::VARIANT_KEY))
-    };
-    crate::part_reference::stored(doc, n, v)
-}
-
 /// Obsolete parts (HWS-040): placed objects of a part whose status is obsolete.
 pub(crate) fn obsolete_parts(ctx: &Context) -> Vec<Found> {
     ctx.doc
         .children(ctx.document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS)
-        .filter(|o| part_of(ctx.doc, o).is_some_and(crate::harness_part::obsolete))
+        .filter(|o| hd::stored_part(ctx.doc, o).is_some_and(crate::harness_part::obsolete))
         .map(|o| found(o, &[]))
         .collect()
 }
@@ -406,7 +397,9 @@ pub(crate) fn prototypes_in_use(ctx: &Context) -> Vec<Found> {
     ctx.doc
         .children(ctx.document)
         .filter(|o| o.class == hd::PLACEMENT_CLASS || o.class == hd::PATH_CLASS)
-        .filter(|o| part_of(ctx.doc, o).is_some_and(crate::harness_prototypes::is_prototype))
+        .filter(|o| {
+            hd::stored_part(ctx.doc, o).is_some_and(crate::harness_prototypes::is_prototype)
+        })
         .map(|o| found(o, &[]))
         .collect()
 }

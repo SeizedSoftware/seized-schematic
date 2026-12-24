@@ -1781,6 +1781,24 @@ impl PropertyRegistry {
                     )
                     .category("Advanced"),
                 );
+                self.define(
+                    c,
+                    PropertyDef::new(
+                        crate::harness_doc::SUPPLIER_KEY,
+                        "Supplier",
+                        ValueType::Text,
+                    )
+                    .category("Advanced"),
+                );
+                self.define(
+                    c,
+                    PropertyDef::new(
+                        crate::harness_project::FREE_KEY,
+                        "Free properties",
+                        ValueType::Text,
+                    )
+                    .internal(),
+                );
             }
             self.define(
                 crate::harness_project::DOCUMENT_CLASS,

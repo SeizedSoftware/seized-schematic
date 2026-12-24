@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_library::{self as hl, ItemType};
-use seized_core::harness_paths::{self as hpa, End, PathKind};
+use seized_core::harness_paths::{End, PathKind};
 use seized_core::harness_pins as pn;
 use seized_core::harness_prefs::PROTOTYPE_SHOW_SETTING;
 use seized_core::harness_project_prefs::PROTOTYPES_SETTING;
@@ -543,14 +543,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
             let Some(o) = state.selection3d.first().and_then(|id| doc.get(*id)) else {
                 return;
             };
-            let number = if o.class == hd::PLACEMENT_CLASS {
-                o.text(hd::PART_KEY)
-            } else {
-                o.text(hpa::PART_KEY)
-            };
-            let Some(part) = seized_core::part_reference::stored(doc, number, "")
-                .filter(|p| pt::is_prototype(p))
-            else {
+            let number = hd::part_of(o).0;
+            let Some(part) = hd::stored_part(doc, o).filter(|p| pt::is_prototype(p)) else {
                 return;
             };
             let id = o.id;

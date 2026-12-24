@@ -9,9 +9,10 @@ use seized_core::harness_doc as hd;
 use seized_core::harness_protection as pr;
 use seized_core::harness_route_class as rc;
 use seized_core::harness_routing::{self as hr, Scope, Segment};
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 use seized_geom::view3d::Vec3;
 
+use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
 /// What the clicks of a routing command in progress collect.
@@ -386,8 +387,14 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
         }
     });
     // HPRJ-058: the selected path's electrical classes and, on an organizer, its filter.
-    if let Some(id) = path {
-        classes_section(ui, state, id, &mut msg);
+    let mut asks: Vec<Ask> = Vec::new();
+    if let Some(o) = path.and_then(|id| state.project_doc().ok()?.get(id)) {
+        egui::CollapsingHeader::new(i.tr("Electrical classes"))
+            .id_salt("harness_route_classes")
+            .show(ui, |ui| classes_section(ui, state, o, &mut asks));
+    }
+    for ask in asks {
+        msg = ask(state).err();
     }
     if let Some(m) = msg
         && let Some(p) = &mut state.harness_panel
@@ -396,37 +403,24 @@ fn routing_bar(ui: &mut egui::Ui, state: &mut AppState) {
     }
 }
 
-/// The electrical classes of path `id` and, for a bundle or cable, its routing filter
-/// (HPRJ-058), edited as comma-separated lists.
-fn classes_section(
-    ui: &mut egui::Ui,
-    state: &mut AppState,
-    id: ObjectId,
-    msg: &mut Option<String>,
-) {
-    let i = state.i18n.clone();
-    let Some(doc) = state.session().map(|s| &s.doc) else {
-        return;
-    };
-    let Some(o) = doc.get(id) else { return };
-    let document = state.open_harness_document_id();
-    let own = o
-        .text(rc::CLASSES_KEY)
-        .lines()
-        .collect::<Vec<_>>()
-        .join(", ");
-    let all = rc::classes(doc, o).join(", ");
-    let organizer = hr::is_organizer(o.text(hd::PATH_KIND_KEY));
-    let (mode, listed) = rc::filter(o);
+/// The electrical classes of path `o` and, on an organizer, its routing filter (HPRJ-058),
+/// edited as comma-separated lists.
+pub fn classes_section(ui: &mut egui::Ui, state: &AppState, o: &Object, asks: &mut Vec<Ask>) {
+    let i = &state.i18n;
+    let Ok(doc) = state.project_doc() else { return };
+    let id = o.id;
     // HDOC-069: the project's default classes, then those in use.
     let mut known = seized_core::harness_project_prefs::electrical_classes(&state.settings);
-    for c in document.map(|d| rc::known(doc, d)).unwrap_or_default() {
+    for c in o.parent.map(|d| rc::known(doc, d)).unwrap_or_default() {
         if !known.iter().any(|k| k.eq_ignore_ascii_case(&c)) {
             known.push(c);
         }
     }
-    let offer = |ui: &mut egui::Ui, text: &mut String, salt: &str| {
-        ui.push_id(salt, |ui| {
+    // A list as typed, or with a class ticked in the menu beside it.
+    let list = |ui: &mut egui::Ui, label: &str, mut text: String| {
+        ui.horizontal(|ui| {
+            let l = ui.label(i.tr(label));
+            let mut changed = crate::widgets::kept_line(ui, (id, label), &l, &mut text);
             ui.add_enabled_ui(!known.is_empty(), |ui| {
                 ui.menu_button("⏷", |ui| {
                     for c in &known {
@@ -440,57 +434,47 @@ fn classes_section(
                             if has {
                                 all.push(c);
                             }
-                            *text = all.join(", ");
+                            text = all.join(", ");
+                            changed = true;
                         }
                     }
                 })
                 .response
                 .accessible_name(i.tr("Choose electrical classes"));
             });
-        });
+            changed.then_some(text)
+        })
+        .inner
     };
-    let salt = egui::Id::unique(("harness_classes", id));
-    let mut own_text = ui
-        .data_mut(|d| d.get_temp::<String>(salt.with("own")))
-        .unwrap_or(own);
-    let mut filter_text = ui
-        .data_mut(|d| d.get_temp::<String>(salt.with("filter")))
-        .unwrap_or_else(|| listed.join(", "));
-    let mut new_mode = mode;
-    egui::CollapsingHeader::new(i.tr("Electrical classes"))
-        .id_salt(salt)
-        .show(ui, |ui| {
-            ui.label(format!("{}: {all}", i.tr("Classes")));
-            ui.horizontal(|ui| {
-                ui.label(i.tr("Added to this path"));
-                ui.text_edit_singleline(&mut own_text);
-                offer(ui, &mut own_text, "own");
-                if ui.button(i.tr("Set")).clicked() {
-                    let t = own_text.clone();
-                    *msg = state.set_harness_classes(id, &t).err();
-                }
-            });
-            if organizer {
-                ui.horizontal(|ui| {
-                    for m in rc::Mode::ALL {
-                        ui.radio_value(&mut new_mode, m, i.tr(m.label()));
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(i.tr("Routing filter"));
-                    ui.text_edit_singleline(&mut filter_text);
-                    offer(ui, &mut filter_text, "filter");
-                    if ui.button(i.tr("Set")).clicked() || new_mode != mode {
-                        let t = filter_text.clone();
-                        *msg = state.set_harness_class_filter(id, new_mode, &t).err();
-                    }
-                });
-            }
-        });
-    ui.data_mut(|d| {
-        d.insert_temp(salt.with("own"), own_text);
-        d.insert_temp(salt.with("filter"), filter_text);
+    ui.label(format!(
+        "{}: {}",
+        i.tr("Classes"),
+        rc::classes(doc, o).join(", ")
+    ));
+    let own = o.text(rc::CLASSES_KEY).lines().collect::<Vec<_>>();
+    if let Some(t) = list(ui, "Added to this path", own.join(", ")) {
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_harness_classes(id, &t)
+        }));
+    }
+    if !hr::is_organizer(o.text(hd::PATH_KIND_KEY)) {
+        return;
+    }
+    let (mode, listed) = rc::filter(o);
+    let listed = listed.join(", ");
+    let mut to = mode;
+    ui.horizontal(|ui| {
+        for m in rc::Mode::ALL {
+            ui.radio_value(&mut to, m, i.tr(m.label()));
+        }
     });
+    let typed = list(ui, "Routing filter", listed.clone());
+    if to != mode || typed.is_some() {
+        let t = typed.unwrap_or(listed);
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.set_harness_class_filter(id, to, &t)
+        }));
+    }
 }
 
 #[cfg(test)]

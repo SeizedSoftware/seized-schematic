@@ -484,7 +484,7 @@ impl Item {
 
 /// The item type of object `o`: its own, else its part's.
 pub fn type_of(doc: &Document, o: &Object) -> Option<ItemType> {
-    let (number, variant) = part_of(o);
+    let (number, variant) = hd::part_of(o);
     hd::item_type(o).or_else(|| {
         crate::part_reference::stored(doc, number, variant)
             .and_then(hl::item_type)
@@ -494,23 +494,6 @@ pub fn type_of(doc: &Document, o: &Object) -> Option<ItemType> {
                 _ => None,
             })
     })
-}
-
-/// The part number and variant of an object of any kind the hub lists.
-pub fn part_of(o: &Object) -> (&str, &str) {
-    let (n, v) = part_keys(&o.class);
-    (o.text(n), o.text(v))
-}
-
-/// Where an object of `class` keeps its part number and variant.
-pub fn part_keys(class: &str) -> (&'static str, &'static str) {
-    match class {
-        hd::PATH_CLASS => (hpa::PART_KEY, hpa::VARIANT_KEY),
-        at::CLASS => (at::PART_KEY, at::VARIANT_KEY),
-        ac::CLASS => (ac::PART_KEY, ac::VARIANT_KEY),
-        pt::CLASS => (pt::PART_KEY, pt::VARIANT_KEY),
-        _ => (hd::PART_KEY, hd::VARIANT_KEY),
-    }
 }
 
 /// The item type of an accessory: the project's part, else what its classification maps to.
@@ -1093,7 +1076,7 @@ impl<'a> Items<'a> {
     ) {
         let key = self.free(item_key(o));
         let label = match o.text(hd::NAME_KEY) {
-            "" => part_of(o).0.to_string(),
+            "" => hd::part_of(o).0.to_string(),
             n => n.to_string(),
         };
         self.out.push(Item {

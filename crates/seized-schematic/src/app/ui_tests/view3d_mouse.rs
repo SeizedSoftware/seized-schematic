@@ -84,10 +84,17 @@ pub(super) fn point(h: &mut Checked, p: Vec3) -> egui::Pos2 {
 
 /// Clicks where the view shows scene point `p`, holding `modifiers`.
 pub(super) fn click_with(h: &mut Checked, p: Vec3, modifiers: egui::Modifiers) {
+    let at = point(h, p);
+    click_at(h, at, modifiers);
+}
+
+/// Clicks at `at` of the window.
+pub(super) fn click_at(h: &mut Checked, at: egui::Pos2, modifiers: egui::Modifiers) {
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.step();
     h.input_mut()
         .events
         .push(egui::Event::ModifiersChanged(modifiers));
-    let at = point(h, p);
     button(h, at, true, modifiers);
     button(h, at, false, modifiers);
     h.input_mut()

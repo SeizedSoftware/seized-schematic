@@ -7,6 +7,7 @@ use std::sync::Arc;
 use eframe::egui;
 use seized_core::object::ObjectId;
 use seized_core::settings::Settings;
+use seized_core::value::Value;
 use seized_core::view3d_settings as vs;
 use seized_geom::drawn::Placed;
 use seized_geom::pick3d::{Picker, Ray};
@@ -16,6 +17,7 @@ use seized_geom::view3d::{
 
 use crate::i18n::I18n;
 use crate::render3d::{Frame3d, Scene};
+use crate::state::AppState;
 
 /// The mouse buttons the viewport navigates with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +102,8 @@ pub struct Viewport3d {
     /// The navigation cube turns to the nearest orientation, Shift to the exact one
     /// (HPRJ-024: harness documents).
     pub nearest_cube: bool,
+    /// Shift+click on the home button: the view as it is is to be the home view (HPRJ-024).
+    keep_home: bool,
     /// The last click on the scene, until a document's selection takes it (HPRJ-080).
     pub clicked: Option<Click>,
     /// The last click with the right button, until a command that is ended with it takes it
@@ -340,6 +344,7 @@ impl Default for Viewport3d {
             power_density: false,
             air: Default::default(),
             nearest_cube: false,
+            keep_home: false,
             clicked: None,
             secondary: None,
             pivot: None,
@@ -624,9 +629,40 @@ pub fn background(s: &Settings) -> [[f32; 4]; 2] {
 
 /// The home view (P3D-009).
 pub fn home_view(s: &Settings) -> View {
-    Viewpoint::from_code(&s.text(vs::HOME_VIEW_SETTING))
-        .unwrap_or_default()
-        .view()
+    let code = s.text(vs::HOME_VIEW_SETTING);
+    if code == vs::OWN_HOME
+        && let Some(own) = vs::own_home_view(s)
+    {
+        return own;
+    }
+    Viewpoint::from_code(&code).unwrap_or_default().view()
+}
+
+impl AppState {
+    /// Draws the 3D view, and does what its home button asked for.
+    pub(crate) fn view3d_ui(&mut self, ui: &mut egui::Ui, i: &I18n) -> egui::Response {
+        let resp = self.view3d.ui(ui, &self.settings, i);
+        if std::mem::take(&mut self.view3d.keep_home)
+            && let Err(e) = self.keep_home_view()
+        {
+            self.status = e;
+        }
+        resp
+    }
+
+    /// Makes the 3D view as it is turned the home view: the viewpoint it stands at, or a view
+    /// of the user's own (HPRJ-024).
+    pub fn keep_home_view(&mut self) -> Result<(), String> {
+        let v = self.view3d.camera.view;
+        let code = match Viewpoint::ALL.into_iter().find(|p| p.view() == v) {
+            Some(p) => p.code(),
+            None => {
+                self.set_setting(vs::OWN_HOME_SETTING, Value::Text(vs::view_text(v)))?;
+                vs::OWN_HOME
+            }
+        };
+        self.set_setting(vs::HOME_VIEW_SETTING, Value::Text(code.into()))
+    }
 }
 
 /// The axis colour of a cube face (P3D-009: red X, green Y, blue Z), shaded.
@@ -1196,9 +1232,13 @@ impl Viewport3d {
             ui,
             egui::pos2(c.x, cube_rect.bottom() + size * 0.16),
             "Home",
-            "Home view",
+            "Home view; with Shift the view as it is becomes the home view",
         ) {
-            self.go_to(home_view(settings), animate);
+            if ui.input(|i| i.modifiers.shift) {
+                self.keep_home = true;
+            } else {
+                self.go_to(home_view(settings), animate);
+            }
         }
     }
 
@@ -1272,7 +1312,6 @@ impl crate::state::AppState {
 
 pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppState>) {
     use seized_core::action::{ActionDef, KeyScope};
-    use seized_core::value::Value;
     r.register(
         ActionDef::new("view.view3d", "3D view", "Show or hide the 3D view"),
         |s, _| {
@@ -1348,19 +1387,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<crate::state::AppSta
             "Make the current viewpoint of the 3D view the home view",
             Some("Ctrl+Home"),
         ),
-        |s, _| {
-            let v = s.view3d.camera.view;
-            let p = Viewpoint::ALL
-                .into_iter()
-                .find(|p| p.view() == v)
-                .ok_or_else(|| {
-                    crate::actions::fail(
-                        "Only an orthogonal or isometric viewpoint can be the home view".into(),
-                    )
-                })?;
-            s.set_setting(vs::HOME_VIEW_SETTING, Value::Text(p.code().into()))
-                .map_err(crate::actions::fail)
-        },
+        |s, _| s.keep_home_view().map_err(crate::actions::fail),
     );
     for (id, label, steps) in [
         ("view3d.zoom_in", "Zoom in", 1.0),
@@ -1486,6 +1513,17 @@ mod tests {
         reg.execute(&mut s, "view3d.nw", &mut c).unwrap();
         reg.execute(&mut s, "view3d.home", &mut c).unwrap();
         assert_eq!(s.view3d.camera.view, Viewpoint::Front.view());
+        // HPRJ-024: any other view can be the user's own home view too.
+        let own = View {
+            azimuth: 12.5,
+            elevation: -30.0,
+            roll: 4.0,
+        };
+        s.view3d.go_to(own, false);
+        reg.execute(&mut s, "view3d.set_home", &mut c).unwrap();
+        reg.execute(&mut s, "view3d.nw", &mut c).unwrap();
+        reg.execute(&mut s, "view3d.home", &mut c).unwrap();
+        assert_eq!(s.view3d.camera.view, own);
         let scale = s.view3d.camera.scale;
         reg.execute(&mut s, "view3d.zoom_in", &mut c).unwrap();
         assert!(s.view3d.camera.scale < scale);

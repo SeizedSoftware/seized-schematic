@@ -5,7 +5,7 @@
 
 use eframe::egui;
 use seized_core::harness_options as op;
-use seized_core::object::ObjectId;
+use seized_core::object::{Document, Object, ObjectId};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
@@ -158,21 +158,19 @@ pub fn document_panel(
             });
     }
     ui.data_mut(|m| m.insert_temp(id, draft));
-    // HPRJ-021: the selected electrical object's options.
-    let Some(o) = state
-        .selection3d
-        .first()
-        .and_then(|id| doc.get(*id))
-        .filter(|o| {
-            [
-                seized_core::harness_doc::PLACEMENT_CLASS,
-                seized_core::harness_doc::PATH_CLASS,
-            ]
-            .contains(&o.class.as_str())
-        })
-    else {
+}
+
+/// The electrical options of object `o` (HPRJ-021), one box for each the project has.
+pub fn object_options(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    o: &Object,
+    asks: &mut Vec<Ask>,
+) {
+    if op::options(doc).is_empty() {
         return;
-    };
+    }
     let mine = op::object_options(o);
     let oid = o.id;
     ui.horizontal_wrapped(|ui| {

@@ -363,7 +363,8 @@ pub fn copy_parts_into(
         }
         // ADR-0154, ADR-0155, ADR-0160, HWS-003: its harness pins (with a grouped pin's
         // members), cable content tree, external numbers and 3D window, so a placed harness
-        // part has its pins, content, geometry and mounting points without the library.
+        // part has its pins, content, geometry and mounting points without the library;
+        // HPRJ-034: its documents and its accessories and alternatives to choose from.
         let mut queue: Vec<(ObjectId, ObjectId)> = vec![(part.id, copy_id)];
         let mut renamed = std::collections::HashMap::new();
         let first = out.len();
@@ -374,6 +375,8 @@ pub fn copy_parts_into(
                     || c.class == crate::harness_cable_map::MAP_CLASS
                     || c.class == crate::harness_part::NUMBER_CLASS
                     || c.class == crate::harness_window3d::CLASS
+                    || c.class == crate::harness_part_extras::DOCUMENT_CLASS
+                    || c.class == crate::harness_part_extras::LINK_CLASS
             }) {
                 let mut c = Object::new(&child.class);
                 c.parent = Some(to);

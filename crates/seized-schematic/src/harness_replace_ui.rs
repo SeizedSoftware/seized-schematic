@@ -7,18 +7,29 @@
 use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_replace::{self as rp, Updated};
+use seized_core::object::ObjectId;
 
 use crate::state::AppState;
 
 impl AppState {
     /// Replace (HPRJ-063): the selected objects by the navigator's part, all or none.
     pub fn replace_harness_selection(&mut self) -> Result<(), String> {
-        let document = self.required_harness_document()?;
         let ids = self.selection3d.clone();
         if ids.is_empty() {
             return Err("Select what to replace".into());
         }
         let (n, v) = self.store_navigator_part()?;
+        self.replace_harness_objects(&ids, &n, &v)
+    }
+
+    /// Objects `ids` by part `n` (`v`) of the project, all or none.
+    pub fn replace_harness_objects(
+        &mut self,
+        ids: &[ObjectId],
+        n: &str,
+        v: &str,
+    ) -> Result<(), String> {
+        let document = self.required_harness_document()?;
         let doc = self.project_doc()?;
         let kinds: Vec<Option<seized_core::harness_library::ItemType>> = ids
             .iter()
@@ -28,12 +39,12 @@ impl AppState {
         if kinds.windows(2).any(|w| w[0] != w[1]) {
             return Err("Replace objects of one kind at a time".into());
         }
-        let part = seized_core::part_reference::stored(doc, &n, &v)
+        let part = seized_core::part_reference::stored(doc, n, v)
             .ok_or("The part is not in the project")?
             .clone();
         let mut work = doc.clone();
         let mut changes = Vec::new();
-        for id in &ids {
+        for id in ids {
             let cs = match rp::replace(&work, document, *id, &part) {
                 Ok(cs) => cs,
                 Err(needs) => {
@@ -42,7 +53,11 @@ impl AppState {
                         .map_or("", |o| o.text(hd::NAME_KEY))
                         .to_string();
                     let e = format!("Data mismatch for {of}: {n} needs {}", needs.join(", "));
-                    self.harness_mismatch = Some(DataMismatch { of, part: n, needs });
+                    self.harness_mismatch = Some(DataMismatch {
+                        of,
+                        part: n.into(),
+                        needs,
+                    });
                     return Err(e);
                 }
             };

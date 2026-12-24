@@ -960,10 +960,20 @@ impl SettingsRegistry {
                 "3D",
                 Choice(&[
                     "top", "bottom", "left", "right", "front", "rear", "sw", "se", "ne", "nw",
+                    crate::view3d_settings::OWN_HOME,
                 ]),
                 t("sw"),
                 "Home view",
                 "The view the cube's home button and the home view shortcut select",
+            ),
+            def(
+                crate::view3d_settings::OWN_HOME_SETTING,
+                Layer::User,
+                "3D",
+                Text,
+                t(""),
+                "Own home view",
+                "Azimuth, elevation and roll in degrees, for the home view that is your own; Shift+click on the home button keeps the view as it is",
             ),
             def(
                 "user.gui.language",

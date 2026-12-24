@@ -159,21 +159,7 @@ impl AppState {
     /// Opens an attached document with the program of its type (HPRT-007): an embedded one
     /// from a copy in the temporary folder, a web link in the browser.
     pub fn open_part_document(&self, id: ObjectId) -> Result<(), String> {
-        let d = self.library_doc()?.get(id).ok_or("No such document")?;
-        let path = match DocKind::of(d.text(px::DOC_KIND_KEY)).unwrap_or(DocKind::Linked) {
-            DocKind::Web => {
-                let url = d.text(px::DOC_PATH_KEY).trim();
-                // Only a web address goes to the browser: a library from someone else must
-                // not start a program through a made-up address.
-                if !(url.starts_with("https://") || url.starts_with("http://")) {
-                    return Err(format!("{url} is no web address"));
-                }
-                std::path::PathBuf::from(url)
-            }
-            DocKind::Linked => std::path::PathBuf::from(d.text(px::DOC_PATH_KEY)),
-            DocKind::Embedded => px::unpack_document(d, &std::env::temp_dir())?,
-        };
-        crate::session::open_with_system(&path)
+        open_document_of(self.library_doc()?, id)
     }
 
     /// Sets a link's flag.
@@ -185,6 +171,29 @@ impl AppState {
     ) -> Result<(), String> {
         self.library_commit("Accessory", vec![Change::set(id, key, value)])
     }
+}
+
+/// Opens attached document `id` of `doc`: a linked file or an attached copy with the system's
+/// program, a web link in the browser.
+pub(crate) fn open_document_of(
+    doc: &seized_core::object::Document,
+    id: ObjectId,
+) -> Result<(), String> {
+    let d = doc.get(id).ok_or("No such document")?;
+    let path = match DocKind::of(d.text(px::DOC_KIND_KEY)).unwrap_or(DocKind::Linked) {
+        DocKind::Web => {
+            let url = d.text(px::DOC_PATH_KEY).trim();
+            // Only a web address goes to the browser: a library from someone else must
+            // not start a program through a made-up address.
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err(format!("{url} is no web address"));
+            }
+            std::path::PathBuf::from(url)
+        }
+        DocKind::Linked => std::path::PathBuf::from(d.text(px::DOC_PATH_KEY)),
+        DocKind::Embedded => px::unpack_document(d, &std::env::temp_dir())?,
+    };
+    crate::session::open_with_system(&path)
 }
 
 /// What attached document `d` is listed as: its name in the library, else its path or link.

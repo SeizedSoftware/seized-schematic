@@ -538,9 +538,9 @@ impl Numbers {
             };
             // A row of several variants numbers each of them.
             for o in &e.objects {
-                let part = doc.get(*o).map(cells::part_of).unwrap_or_default();
-                if part.0 == e.part.0 {
-                    out.push((part, text.clone()));
+                let (number, variant) = doc.get(*o).map(hd::part_of).unwrap_or_default();
+                if number == e.part.0 {
+                    out.push(((number.into(), variant.into()), text.clone()));
                 }
             }
             out.push((e.part.clone(), text));
@@ -608,13 +608,8 @@ pub fn set_header_field(
     Ok(redraw(doc, board, g, &spec))
 }
 
-fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    let (n, v) = cells::part_of(o);
-    crate::part_reference::stored(doc, &n, &v)
-}
-
 fn pins_of<'d>(doc: &'d Document, p: &Object) -> Vec<&'d Object> {
-    stored(doc, p)
+    hd::stored_part(doc, p)
         .map(|part| pn::top_pins(doc, part.id))
         .unwrap_or_default()
 }
@@ -652,7 +647,7 @@ fn pin_rows(doc: &Document, p: &Object, lonely_pins: bool, lonely_wires: bool) -
     };
     let pins = pins_of(doc, p);
     let mut out = Vec::new();
-    if let Some(part) = stored(doc, p) {
+    if let Some(part) = hd::stored_part(doc, p) {
         for pin in &pins {
             let mut own = cells::pin_cells(doc, p, part, pin);
             own.retain(|(k, _)| *k != "wire");
@@ -743,7 +738,7 @@ fn accessory_rows(doc: &Document, board: &Object, on: &[String]) -> Vec<Entry> {
 /// assembly or device by its two flags, its own (prefer its symbol) and its parts' (break
 /// up); for any other part its own.
 pub fn part_accessories(doc: &Document, p: &Object) -> Vec<Entry> {
-    let part = stored(doc, p);
+    let part = hd::stored_part(doc, p);
     let (own, inside) = match part.filter(|part| types::is_assembly(part)) {
         Some(part) => (prefers_symbol(part), types::breaks_up(part)),
         None => (true, false),
@@ -772,7 +767,7 @@ pub fn prefers_symbol(p: &Object) -> bool {
 /// How protection `o` is drawn, as the legend's sample.
 fn sample_of(doc: &Document, set: &crate::harness_display::DisplaySet, o: &Object) -> String {
     let own = || {
-        let part = stored(doc, o)?;
+        let part = hd::stored_part(doc, o)?;
         let c = part.text(crate::harness_special::COLOR_KEY);
         crate::connection_data::rgba(c).map(|c| {
             i64::from(crate::color::nearest_index(
@@ -1705,7 +1700,7 @@ pub(crate) mod tests {
     fn unconnected_pins_and_wires_show_by_their_flags() {
         // HDOC-023: connectable object tables.
         let (mut doc, n, _, [x1, ..]) = board();
-        let part = stored(&doc, doc.get(x1).unwrap()).unwrap().id;
+        let part = hd::stored_part(&doc, doc.get(x1).unwrap()).unwrap().id;
         let mut pin = Object::new(pn::PIN_CLASS);
         pin.parent = Some(part);
         pin.props

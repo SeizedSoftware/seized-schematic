@@ -391,7 +391,8 @@ impl Entry {
     /// The entry of object `o` with the part it uses, and its length when it has one.
     pub fn of(doc: &Document, kind: RowKind, o: &Object) -> Entry {
         let mut e = Entry::new(kind, Some(o.id));
-        e.part = part_of(o);
+        let (number, variant) = hd::part_of(o);
+        e.part = (number.to_string(), variant.to_string());
         e.length = match o.class.as_str() {
             hd::PATH_CLASS => Some(hr::length(doc, o)),
             pr::CLASS | pr::SHRINK_CLASS => protection_length(doc, o).map(|l| rounded(doc, l)),
@@ -406,23 +407,6 @@ impl Entry {
     }
 }
 
-/// The part number and variant object `o` uses, whatever it is.
-pub fn part_of(o: &Object) -> (String, String) {
-    let keys = match o.class.as_str() {
-        hd::PLACEMENT_CLASS => (hd::PART_KEY, hd::VARIANT_KEY),
-        hd::PATH_CLASS => (hpa::PART_KEY, hpa::VARIANT_KEY),
-        at::CLASS => (at::PART_KEY, at::VARIANT_KEY),
-        // Shrink tubing keeps its part where the other protections do.
-        pr::CLASS | pr::SHRINK_CLASS => (pr::PART_KEY, pr::VARIANT_KEY),
-        crate::harness_accessories::CLASS => (
-            crate::harness_accessories::PART_KEY,
-            crate::harness_accessories::VARIANT_KEY,
-        ),
-        _ => return Default::default(),
-    };
-    (o.text(keys.0).to_string(), o.text(keys.1).to_string())
-}
-
 /// The length of protection `o`, mm: shrink tubing's own, else the way it covers, for a
 /// braided sleeve with its correction (HPRT-036).
 pub fn protection_length(doc: &Document, o: &Object) -> Option<f64> {
@@ -433,8 +417,7 @@ pub fn protection_length(doc: &Document, o: &Object) -> Option<f64> {
         .iter()
         .filter_map(|s| Some(hr::span(doc, doc.get(s.organizer)?, s.index)))
         .sum();
-    let (n, v) = part_of(o);
-    Some(match crate::part_reference::stored(doc, &n, &v) {
+    Some(match hd::stored_part(doc, o) {
         Some(p) if hl::item_type(p) == Some(ItemType::BraidedSleeve) => {
             let bundle = pr::bundles(o)
                 .iter()
@@ -493,6 +476,11 @@ pub fn cell(doc: &Document, e: &Entry, key: &str) -> String {
         return v.clone();
     }
     let object = e.object.and_then(|id| doc.get(id));
+    // HPRJ-034: the supplier preferred for this one object, whatever its part's is.
+    let preferred = object.map_or("", |o| o.text(hd::SUPPLIER_KEY));
+    if key == "supplier" && !preferred.is_empty() {
+        return preferred.into();
+    }
     let part = crate::part_reference::stored(doc, &e.part.0, &e.part.1);
     object
         .and_then(|o| object_cell(doc, o, part, key))
@@ -789,10 +777,7 @@ fn applicator_cell(applicator: &Object, key: &str) -> Option<String> {
 
 fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<String> {
     let c = end(doc, o, side);
-    let object_part = || {
-        let (n, v) = part_of(c.object?);
-        crate::part_reference::stored(doc, &n, &v)
-    };
+    let object_part = || hd::stored_part(doc, c.object?);
     let on = |kind| {
         attached(
             doc,
@@ -810,11 +795,11 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
     Some(match key {
         "object" => c.name(),
         "object_structureless" => structureless(&c.name()).to_string(),
-        "object_part_number" => part_of(c.object?).0,
+        "object_part_number" => hd::part_of(c.object?).0.to_string(),
         "object_erp_number" => part_data(doc, object_part()?, "erp_number")?,
         "object_internal_number" => part_data(doc, object_part()?, "internal_number")?,
         "object_manufacturer" => part_data(doc, object_part()?, "manufacturer")?,
-        "object_supplier" => part_data(doc, object_part()?, "supplier")?,
+        "object_supplier" => hd::supplier(doc, c.object?),
         "displayed_device_tag" => structureless(&c.name()).to_string(),
         "full_device_tag" => full_tag(doc, c.object?),
         "pin" => c.pin_name(),
@@ -824,9 +809,9 @@ fn end_cell(doc: &Document, o: &Object, side: EndSide, key: &str) -> Option<Stri
         "connection_point" => pin(pn::CP_KEY)?,
         "function_text" => text(c.object?, FUNCTION_TEXT_KEY),
         "terminal" => pin(pn::TERMINAL_KEY)?,
-        "wire_terminal" => part_of(terminal()?).0,
-        "wire_terminal_variant" => part_of(terminal()?).1,
-        "cavity_seal" => part_of(on(at::Kind::Seal)?).0,
+        "wire_terminal" => hd::part_of(terminal()?).0.to_string(),
+        "wire_terminal_variant" => hd::part_of(terminal()?).1.to_string(),
+        "cavity_seal" => hd::part_of(on(at::Kind::Seal)?).0.to_string(),
         "contact_index" => pin(pn::INDEX_KEY)?,
         "device_position" => text(c.object?, crate::harness_terminal_strips::POSITION_KEY),
         _ => return crimp(key),
@@ -916,11 +901,9 @@ pub fn pin_cells(
             )
         })
     });
-    let number_of = |a: Option<&Object>| a.map(|a| part_of(a).0).unwrap_or_default();
-    let terminal_part = terminal.and_then(|t| {
-        let (n, v) = part_of(t);
-        crate::part_reference::stored(doc, &n, &v)
-    });
+    let number_of =
+        |a: Option<&Object>| a.map(|a| hd::part_of(a).0.to_string()).unwrap_or_default();
+    let terminal_part = terminal.and_then(|t| hd::stored_part(doc, t));
     let of_terminal = |k: &str| terminal_part.map(|p| text(p, k)).unwrap_or_default();
     let range = |a: &str, b: &str| {
         let (a, b) = (of_terminal(a), of_terminal(b));

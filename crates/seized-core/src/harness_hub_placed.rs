@@ -9,7 +9,7 @@ use crate::harness_doc as hd;
 use crate::harness_exchange::{FileConnection, FileEnd};
 use crate::harness_exchange_parts::FilePart;
 use crate::harness_groups as hg;
-use crate::harness_hub::{classified_type, part_of, source_key};
+use crate::harness_hub::{classified_type, source_key};
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_paths::{self as hpa, End, EndSide};
 use crate::harness_pins as pn;
@@ -55,7 +55,7 @@ impl<'a> Placed<'a> {
                 x.keyed.entry((class, key)).or_insert(o);
                 x.made.entry(key).or_insert(o);
             } else if class != hd::PATH_CLASS {
-                x.own.entry(part_of(o)).or_default().push(o);
+                x.own.entry(hd::part_of(o)).or_default().push(o);
             }
             match class {
                 hd::PLACEMENT_CLASS => {
@@ -134,7 +134,7 @@ impl<'a> Placed<'a> {
             return Vec::new();
         }
         self.parts
-            .get(&part_of(p))
+            .get(&hd::part_of(p))
             .map_or(Vec::new(), |part| pn::pins(self.doc, part.id))
     }
 
@@ -213,7 +213,7 @@ impl<'a> Placed<'a> {
 
     /// Whether `o` holds a part other than `number`/`variant`; a rapid prototype stands for any.
     pub fn other_part(&self, o: &Object, (number, variant): (&str, &str)) -> bool {
-        let of = part_of(o);
+        let of = hd::part_of(o);
         let prototype = self
             .parts
             .get(&of)

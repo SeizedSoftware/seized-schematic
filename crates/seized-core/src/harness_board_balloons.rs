@@ -19,7 +19,7 @@ use crate::harness_display::DisplaySet;
 use crate::harness_drawing_layout::Layout;
 use crate::harness_nailboard as nb;
 use crate::harness_protection as pr;
-use crate::harness_report_cells::{self as cells, Entry};
+use crate::harness_report_cells::Entry;
 use crate::harness_report_types as types;
 use crate::harness_reports::RowKind;
 use crate::object::{Document, Object, ObjectId};
@@ -39,11 +39,6 @@ struct Group {
     number: String,
     /// The accessories' numbers and how many of each.
     accessories: Vec<(String, usize)>,
-}
-
-fn stored<'d>(doc: &'d Document, o: &Object) -> Option<&'d Object> {
-    let (n, v) = cells::part_of(o);
-    crate::part_reference::stored(doc, &n, &v)
 }
 
 /// What a balloon can point at on the drawing laid out as `l`, each once: the symbols, the
@@ -113,7 +108,8 @@ fn groups(
             .collect()
     };
     let number = of(&Entry::of(doc, RowKind::Main, o));
-    let part = stored(doc, o).filter(|p| crate::harness_report_types::is_assembly(p));
+    let part = crate::harness_doc::stored_part(doc, o)
+        .filter(|p| crate::harness_report_types::is_assembly(p));
     let Some(part) = part else {
         return vec![Group {
             at,

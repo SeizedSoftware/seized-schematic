@@ -594,13 +594,6 @@ mod tests {
         }
     }
 
-    /// Texts that still tell the user a feature comes later, by file: the harness portions of
-    /// Phase 14 build them (T14.23). This list only shrinks.
-    const PROMISES: [(&str, &str); 1] = [(
-        "harness_workspace_ui.rs",
-        "Filled by later tasks of phase 10.",
-    )];
-
     #[test]
     fn no_text_gives_a_development_phase_as_its_reason() {
         // T14.3: phases are finished one by one, and a refusal naming one outlives it.
@@ -647,13 +640,7 @@ mod tests {
                 }
             }
         }
-        found.sort();
-        let mut known: Vec<(String, String)> = PROMISES
-            .iter()
-            .map(|(f, t)| (f.to_string(), t.to_string()))
-            .collect();
-        known.sort();
-        assert_eq!(found, known);
+        assert_eq!(found, Vec::new());
     }
 
     #[test]

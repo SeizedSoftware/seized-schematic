@@ -99,6 +99,10 @@ Above the view are the handles and what your clicks aim at.
 * While you place a part, R turns it and G holds it by its next point.
 * The right button finishes what you draw. Otherwise it opens the commands of the object under it.
 
+The document panel beside the view has the tree and the **Properties** of the selection. Type a position or an angle there and the object goes to it, unless it is **Anchored**. **Alternative parts** with **Replace** puts another part of the same kind in its place. **Supplier** is whom this one object is ordered from. **Routing** says through what a wire may be led. The documents and properties of the library part are below. **Quick actions** above the tree shows or puts away the buttons of the rows.
+
+The home button under the navigation cube goes to the home view. With Shift it keeps the view as it is for that.
+
 To place a cable, choose **Place cable** and its part, then draw it. When it ends in the open, its levels follow: jackets, twisted groups and wires.
 
 1. The window names the level and the end whose turn it is. Click points for its way, then the pin it goes to.
