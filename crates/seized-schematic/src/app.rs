@@ -2727,6 +2727,9 @@ impl eframe::App for SeizedSchematicApp {
         {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
+        if self.state.poll_resource_edits() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
         if self.state.close_now() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -3026,6 +3029,7 @@ impl eframe::App for SeizedSchematicApp {
         crate::panel_layout_nav::windows(&mut self.state, &ctx);
         crate::collision3d_ui::window(&mut self.state, &ctx);
         crate::devices3d_ui::window(&mut self.state, &ctx);
+        crate::layout_copy_ui::window(&mut self.state, &ctx);
         crate::exchange3d_ui::window(&mut self.state, &ctx);
         crate::legend_ui::window(&mut self.state, &ctx);
         crate::interconnect_ui::window(&mut self.state, &ctx);

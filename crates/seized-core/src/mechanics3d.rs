@@ -450,6 +450,37 @@ pub fn enclosure(
     Ok((enclosure_id, panel, changes))
 }
 
+/// The mounting surfaces that `door`, the door of an [`enclosure`], still lacks (ECM-055,
+/// ECM-057): its outside, seen from the front, and its inside, seen from the rear. Only what is
+/// to carry something gets them: the pointer looks through a door without surfaces, to the
+/// panel behind it (P3D-012).
+pub fn door_surfaces(doc: &Document, door: &Object) -> Vec<Change> {
+    let has_surfaces = doc
+        .children(door.id)
+        .any(|o| lg::kind(o) == Some(lg::Kind::MountingSurface));
+    if door.text(crate::function::DEFINITION_KEY) != DOOR_DEFINITION || has_surfaces {
+        return Vec::new();
+    }
+    let size: Vec<f64> = door
+        .parent
+        .and_then(|e| doc.get(e))
+        .map(|e| e.text(ENCLOSURE_SIZE_KEY))
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    let &[w, _, h] = size.as_slice() else {
+        return Vec::new();
+    };
+    let outline = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+    let up = v3(0.0, 0.0, 1.0);
+    let outside = face(v3(0.0, -WALL, 0.0), v3(1.0, 0.0, 0.0), up);
+    let inside = face(v3(w, 0.0, 0.0), v3(-1.0, 0.0, 0.0), up);
+    [("Outside", outside), ("Inside", inside)]
+        .map(|(name, at)| Change::Insert(lg::mounting_surface(door.id, name, &at, &outline)))
+        .into()
+}
+
 /// The kinds of length-variable items (P3D-016).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LengthKind {

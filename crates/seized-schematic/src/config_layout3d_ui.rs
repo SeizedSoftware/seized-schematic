@@ -3,11 +3,14 @@
 //! configurator project's layout space components, each exported as a 3D macro when it
 //! names a path.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use seized_core::action::{ActionDef, ActionError, Channels, Param};
 use seized_core::command::Change;
+use seized_core::config_component as cc;
 use seized_core::config_layout3d::{self as l3, Class3d};
+use seized_core::config_layout3d_gen::{self as generator, MacroFile, Sources};
 use seized_core::config_model as cm;
 use seized_core::layout_space;
 use seized_core::object::ObjectId;
@@ -15,6 +18,7 @@ use seized_core::value::Value;
 use seized_geom::model3d::Rigid;
 
 use crate::config_generate_ui::CONFIG_PAGE_KEY;
+use crate::macro3d_ui::DeviceBody;
 use crate::state::AppState;
 
 /// The component this module logs as (ECA-032).
@@ -59,7 +63,7 @@ impl AppState {
             let name = cdoc.get(*c).map(cm::name).unwrap_or_default().to_string();
             let description = l3::export_of(&cdoc, *c)
                 .map_err(|e| format!("{}: {e}", cm::absolute_name(&cdoc, *c)))?
-                .map(|e| e.description)
+                .map(|e| self.in_source_language(&e.description))
                 .unwrap_or_default();
             let (id, ch) = layout_space::create(&work, proot, &name, &description)?;
             let mark = Change::set(
@@ -74,6 +78,18 @@ impl AppState {
         self.progress.expect(1);
         self.place_layout3d(&cdoc, &s)?;
         self.progress.step("layout3d")
+    }
+
+    /// Description `d`, one text or a `lang@text;` list, in the project's source language, or
+    /// in the first language it has.
+    fn in_source_language(&self, d: &str) -> String {
+        let lang = self.source_lang();
+        let all = crate::config_generate_ui::localized(d, &lang);
+        all.get(&lang, &lang)
+            .or_else(|| all.0.values().next().map(String::as_str))
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     }
 
     /// The contents of the generated layout spaces (ADR-0186, T11.40): every component of
@@ -108,39 +124,73 @@ impl AppState {
             stored.push((hash.clone(), m.clone()));
             Ok(hash)
         };
-        // ECM-064: 3D macros by path (relative to the macro folder), their models copied
-        // into the project.
-        let mut macro_models: Vec<(String, seized_geom::model3d::Model)> = Vec::new();
-        let mut macros =
-            |name: &str, letter: char| -> Result<Vec<seized_core::object::Object>, String> {
-                let file = self.model_resource(name)?;
-                let loaded = seized_store::macro_file::load(&file, letter)?;
-                if loaded.variant.representation != Some(seized_core::macro3d::representation()) {
-                    return Err(format!("{} is no 3D macro", file.display()));
+        // The parts database is opened only for a model that names parts.
+        let named = s.all().into_iter().any(|c| {
+            cdoc.get(c)
+                .and_then(|o| cc::class_named(cdoc, o.text(cc::OF_KEY)))
+                .is_some_and(|k| {
+                    cc::parameters(cdoc, k)
+                        .into_iter()
+                        .any(|p| cc::param_type(cdoc, p) == "PartNumber")
+                })
+        });
+        let parts = if named {
+            match self.config_parts_db() {
+                Ok(d) => Some(d.clone()),
+                Err(e) => {
+                    self.log_config(
+                        LOG_COMPONENT,
+                        seized_core::config_log::Severity::Warning,
+                        &e,
+                        None,
+                    );
+                    None
                 }
-                for hash in seized_core::placement3d::models(&loaded.objects) {
-                    if seized_store::models::load(&path, &hash).is_err() {
-                        let m = seized_store::macro_file::model(&file, &hash)?;
-                        seized_store::models::store(&path, &m)?;
-                        macro_models.push((hash, m));
-                    }
+            }
+        } else {
+            None
+        };
+        // ECM-064: 3D macros by path (relative to the macro folder) or by part, their models
+        // copied into the project.
+        let mut read: HashMap<(PathBuf, Option<char>), DeviceBody> = HashMap::new();
+        let mut macros = |file: MacroFile<'_>, letter: Option<char>| {
+            let at = match file {
+                MacroFile::Component(name) => (self.model_resource(name)?, letter),
+                MacroFile::Part(m) => {
+                    let (path, preset) = self.macro_location(m);
+                    (path, letter.or(preset))
                 }
-                Ok(loaded.objects)
             };
+            if let Some(b) = read.get(&at) {
+                return Ok((b.body.clone(), b.size));
+            }
+            let b = crate::macro3d_ui::read_body(&at.0, at.1)?;
+            for (_, m) in &b.models {
+                seized_store::models::store(&path, m)?;
+            }
+            let out = (b.body.clone(), b.size);
+            read.insert(at, b);
+            Ok(out)
+        };
         let variant_param = self
             .model_var("config_model.variant_parameter")
             .trim()
             .to_string();
-        let g = seized_core::config_layout3d_gen::generate(
+        let g = generator::generate(
             cdoc,
             s,
             self.project_doc()?,
             &spaces,
-            (&variant_param, &mut macros),
+            Sources {
+                variant_param: &variant_param,
+                parts: parts.as_ref(),
+                syntax: &self.completion().syntax,
+                macros: &mut macros,
+            },
             &mut store,
         );
-        for (hash, m) in macro_models {
-            self.models3d.insert(hash, std::sync::Arc::new(m));
+        for (hash, m) in read.into_values().flat_map(|b| b.models) {
+            self.models3d.insert(hash, m);
         }
         for (hash, m) in stored {
             self.models3d.insert(hash, std::sync::Arc::new(m));
@@ -153,10 +203,37 @@ impl AppState {
                 None,
             );
         }
-        if g.changes.is_empty() {
-            return Ok(());
+        if !g.changes.is_empty() {
+            self.harness_project_commit("Generate the 3D layout", g.changes)?;
         }
-        self.harness_project_commit("Generate the 3D layout", g.changes)
+        // ECM-014: the properties each component sets on what it became.
+        let names = self.schematic_names();
+        for c in s.all() {
+            let Some(id) = g.placed.get(&c).map(generator::Placed::id) else {
+                continue;
+            };
+            let (mut props, mut messages) =
+                seized_core::config_discipline::properties(cdoc, s, c, &names);
+            if let Some(k) = l3::class_of(cdoc, c)
+                && !k.indexed_properties()
+                && props.iter().any(|(_, slot, _)| *slot > 0)
+            {
+                props.retain(|(_, slot, _)| *slot == 0);
+                messages.push(format!("A {} has no indexed properties", k.name()));
+            }
+            if !props.is_empty() {
+                messages.extend(self.set_generated_properties(id, &props)?);
+            }
+            for m in messages {
+                self.log_config(
+                    LOG_COMPONENT,
+                    seized_core::config_log::Severity::Warning,
+                    &format!("{}: {m}", cm::absolute_name(cdoc, c)),
+                    Some(c),
+                );
+            }
+        }
+        Ok(())
     }
 
     /// The generated layout spaces of configurator project `project` whose component names an
@@ -205,12 +282,31 @@ impl AppState {
             if let Some(dir) = path.parent() {
                 std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
             }
+            if !e.variables.is_empty() {
+                let items: Vec<ObjectId> = self
+                    .project_doc()?
+                    .children(space)
+                    .filter(|o| seized_core::placement3d::is_item(o))
+                    .map(|o| o.id)
+                    .collect();
+                for id in items {
+                    for m in self.set_generated_properties(id, &e.variables)? {
+                        self.log_config(
+                            LOG_COMPONENT,
+                            seized_core::config_log::Severity::Warning,
+                            &format!("{label}: {m}"),
+                            Some(c),
+                        );
+                    }
+                }
+            }
+            let description = self.in_source_language(&e.description);
             self.write_3d_macro(
                 space,
                 &[],
                 &path,
                 &Rigid::IDENTITY,
-                (e.variant, &e.description),
+                (e.variant, &description),
                 true,
             )?;
             written.push(path);
@@ -293,9 +389,12 @@ pub(crate) mod tests {
             (space, l3::EXPORT_PATH, "String", ""),
             (space, l3::EXPORT_DESCRIPTION, "String", ""),
             (space, l3::EXPORT_VARIANT, "String", ""),
+            (space, l3::EXPORT_VARIABLES, "PropertyMap", ""),
             (space, "S", "Socket", "Enclosure"),
             (cab, "P", "Plug", "Enclosure"),
             (cab, "Size", "Dimension", ""),
+            (cab, "Part", "PartNumber", ""),
+            (cab, "Prop_supplementary_field", "IndexedPropertyMap", ""),
         ] {
             let mut work = doc.clone();
             seized_core::command::apply_raw(&mut work, cs.clone());
@@ -322,7 +421,28 @@ pub(crate) mod tests {
             ]),
         )
         .unwrap();
-        s.config_commit("size", vec![size]).unwrap();
+        let list =
+            |v: &[&str]| cc::Datum::List(v.iter().map(|t| cc::Datum::Str((*t).into())).collect());
+        let fields = cc::set_value(
+            doc,
+            enclosure,
+            "Prop_supplementary_field",
+            &list(&["a", "b"]),
+        );
+        let part = cc::set_value(doc, enclosure, "Part", &cc::Datum::Str("CAB".into()));
+        let exported = cc::Datum::Map(
+            cc::MapKind::Map,
+            vec![(
+                cc::Datum::Str("supplementary_field".into()),
+                cc::Datum::Map(
+                    cc::MapKind::Map,
+                    vec![(cc::Datum::Int(3), cc::Datum::Str("exported".into()))],
+                ),
+            )],
+        );
+        let exported = cc::set_value(doc, left, l3::EXPORT_VARIABLES, &exported);
+        let values = vec![size, fields.unwrap(), part.unwrap(), exported.unwrap()];
+        s.config_commit("size", values).unwrap();
         (p, left)
     }
 
@@ -333,6 +453,18 @@ pub(crate) mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
         let (p, left) = two_spaces(&mut s, tmp.path());
+        // Its part, in the open parts database.
+        s.create_parts_database(&tmp.path().join("Parts")).unwrap();
+        s.parts_database().unwrap();
+        let db = &mut s.parts.as_mut().unwrap().session;
+        let db_root = db
+            .doc
+            .of_class(seized_core::parts::DATABASE_CLASS)
+            .next()
+            .unwrap()
+            .id;
+        let (_, c) = seized_core::parts::new_part(&db.doc, db_root, "CAB", "").unwrap();
+        db.commit("part", vec![c]).unwrap();
         let file = tmp.path().join("out").join("Cabinet.sschlm");
         s.set_config_value(left, l3::EXPORT_PATH, file.to_str().unwrap())
             .unwrap();
@@ -371,7 +503,32 @@ pub(crate) mod tests {
             .map(|e| e.unwrap().path())
             .collect();
         assert_eq!(exported, std::slice::from_ref(&file));
-        assert!(seized_store::macro_file::load(&file, 'B').is_ok());
+        let macro_b = seized_store::macro_file::load(&file, 'B').unwrap();
+        assert_eq!(
+            macro_b.variant.description, "Schrank",
+            "the source language"
+        );
+        let top = macro_b
+            .objects
+            .iter()
+            .find(|o| seized_core::placement3d::is_item(o))
+            .unwrap();
+        let field = |slot: u16| match top.props.get("supplementary_field", slot) {
+            Some(Value::MlText(m)) => m.0.values().next().cloned().unwrap_or_default(),
+            Some(Value::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(
+            [field(1), field(2), field(3)],
+            ["a", "b", "exported"],
+            "the enclosure's own and the export's"
+        );
+        assert!(
+            macro_b
+                .objects
+                .iter()
+                .any(|o| o.text(seized_core::part_reference::NUMBER_KEY) == "CAB")
+        );
         assert!(seized_store::macro_file::load(&file, 'A').is_err());
     }
 }

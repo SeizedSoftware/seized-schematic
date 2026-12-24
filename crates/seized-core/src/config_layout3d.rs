@@ -22,6 +22,7 @@ pub const ANGLE_UNIT_KEY: &str = "config_model.layout3d_angle_unit";
 pub const EXPORT_PATH: &str = "ExportMacroPath";
 pub const EXPORT_DESCRIPTION: &str = "ExportMacroDescription";
 pub const EXPORT_VARIANT: &str = "ExportMacroVariant";
+pub const EXPORT_VARIABLES: &str = "ExportMacroVariables";
 /// The parameter ordering siblings (ECM-052).
 pub const POSITION: &str = "Position";
 
@@ -431,41 +432,6 @@ pub fn place(base: &Rigid, dest: &Rigid, handle: &Rigid, m: &Mate) -> Rigid {
     frame.then_inner(&t).then_inner(&r).then_inner(&h)
 }
 
-/// Indexed properties of a component of 3D class `k` (ECM-014): a list gives indices 1, 2, …
-/// (empty entries explicit, so a null keeps its index), a map whole-number indices from 1.
-pub fn indexed_properties(k: Class3d, d: &Datum) -> Result<Vec<(u32, String)>, String> {
-    if *d == Datum::Null {
-        return Ok(Vec::new());
-    }
-    if !k.indexed_properties() {
-        return Err(format!("A {} has no indexed properties", k.name()));
-    }
-    match d {
-        Datum::List(l) => Ok(l
-            .iter()
-            .zip(1u32..)
-            .filter_map(|(v, i)| text(v).map(|t| (i, t)))
-            .collect()),
-        Datum::Map(_, m) => {
-            let mut out = Vec::new();
-            for (key, v) in entries(m) {
-                let i: u32 = key
-                    .trim()
-                    .parse()
-                    .ok()
-                    .filter(|i| *i >= 1)
-                    .ok_or_else(|| format!("{key} is no index: they start at 1"))?;
-                if let Some(t) = text(v) {
-                    out.push((i, t));
-                }
-            }
-            out.sort_by_key(|(i, _)| *i);
-            Ok(out)
-        }
-        other => Err(format!("{other:?} is no indexed property map")),
-    }
-}
-
 /// The macro variant a variant parameter's value selects (ECM-053): a letter that variant, a
 /// number n the n-th (1 is A), no value the default A.
 pub fn macro_variant(d: &Datum) -> Result<char, String> {
@@ -634,31 +600,40 @@ pub fn structure(doc: &Document, root: ObjectId) -> Structure {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Export {
     pub path: String,
+    /// One text, or a `lang@text;` list.
     pub description: String,
     pub variant: char,
+    /// Properties the macro's topmost items get: key, slot, text.
+    pub variables: Vec<(String, u16, String)>,
 }
 
-/// The export of layout space component `id`, if it has a path (ECM-055): the description
-/// is the first text of a `lang@text;` list.
+/// The export of layout space component `id`, if it has a path (ECM-055).
 pub fn export_of(doc: &Document, id: ObjectId) -> Result<Option<Export>, String> {
     let v = |n: &str| cc::value(doc, id, n).ok().unwrap_or(Datum::Null);
     let Some(path) = text(&v(EXPORT_PATH)) else {
         return Ok(None);
     };
-    let description = text(&v(EXPORT_DESCRIPTION))
-        .map(|d| {
-            let first = d.split(';').next().unwrap_or_default();
-            first
-                .split_once('@')
-                .map_or(first, |(_, t)| t)
-                .trim()
-                .to_string()
-        })
-        .unwrap_or_default();
     Ok(Some(Export {
         path: path.trim().to_string(),
-        description,
+        description: match v(EXPORT_DESCRIPTION) {
+            // A description map, by language.
+            Datum::Map(_, m) => m
+                .iter()
+                .filter_map(|(k, v)| Some(format!("{}@{};", text(k)?, text(v)?)))
+                .collect(),
+            d => text(&d).unwrap_or_default(),
+        },
         variant: macro_variant(&v(EXPORT_VARIANT))?,
+        variables: match v(EXPORT_VARIABLES) {
+            Datum::Null => Vec::new(),
+            Datum::Map(_, m) => crate::config_discipline::slots(
+                doc,
+                m.into_iter()
+                    .filter_map(|(k, v)| text(&k).map(|k| (k, v)))
+                    .collect(),
+            )?,
+            other => return Err(format!("{EXPORT_VARIABLES}: {other:?} is no map")),
+        },
     }))
 }
 
@@ -912,19 +887,8 @@ mod tests {
 
     #[test]
     fn indexed_properties_macro_variants_and_types() {
-        let l = Datum::List(vec![
-            Datum::Str("a".into()),
-            Datum::Null,
-            Datum::Str("c".into()),
-        ]);
-        assert_eq!(
-            indexed_properties(Class3d::Device, &l),
-            Ok(vec![(1, "a".into()), (3, "c".into())])
-        );
-        assert!(indexed_properties(Class3d::Plane, &l).is_err());
-        assert!(
-            indexed_properties(Class3d::Device, &map(&[("0", Datum::Str("x".into()))])).is_err()
-        );
+        assert!(Class3d::Device.indexed_properties());
+        assert!(!Class3d::Plane.indexed_properties());
         // ECM-053 AC: 'B' loads variant B, nothing the default.
         assert_eq!(macro_variant(&Datum::Str("B".into())), Ok('B'));
         assert_eq!(macro_variant(&Datum::Null), Ok('A'));

@@ -314,20 +314,16 @@ mod tests {
             m3::panel_size(doc.get(free).unwrap()),
             Some((400.0, 500.0, 2.0))
         );
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit(
-                "t",
-                vec![Change::set(
-                    free,
-                    m3::TRANSPARENCY_KEY,
-                    seized_core::value::Value::Int(100),
-                )],
-            )
-            .unwrap();
-        s.sync_view3d();
-        assert_eq!(s.view3d.scene.models.len(), 0);
+        let mut drawn = |percent| {
+            let t = seized_core::value::Value::Int(percent);
+            let c = vec![Change::set(free, m3::TRANSPARENCY_KEY, t)];
+            s.commit_3d("t", c).unwrap();
+            s.sync_view3d();
+            let models = s.view3d.scene.models.iter();
+            models.map(|m| m.color[3]).collect::<Vec<f32>>()
+        };
+        assert_eq!(drawn(0), [1.0]);
+        assert_eq!(drawn(25), [0.75], "in part it shows through");
+        assert_eq!(drawn(100), [0.0; 0]);
     }
 }

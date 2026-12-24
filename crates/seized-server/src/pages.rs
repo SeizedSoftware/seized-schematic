@@ -1,0 +1,267 @@
+//! The pages for the browser (ADR-0147, ADR-0199, ADR-0228, ADR-0303), compiled in: files of
+//! `web/` without any dependency, served with a policy under which only they run as scripts.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use axum::routing::get;
+use seized_core::cloud_accounts::Product;
+
+use crate::AppState;
+
+const HTML: &str = "text/html; charset=utf-8";
+const JS: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+/// The files, by address.
+const FILES: [(&str, &str, &str); 20] = [
+    ("/account/", HTML, include_str!("../web/account.html")),
+    ("/downloads", HTML, include_str!("../web/downloads.html")),
+    ("/jobs/admin", HTML, include_str!("../web/jobs.html")),
+    ("/viewer/", HTML, include_str!("../web/viewer.html")),
+    ("/web/shell.css", CSS, include_str!("../web/shell.css")),
+    ("/web/pages.css", CSS, include_str!("../web/pages.css")),
+    ("/web/shell.js", JS, include_str!("../web/shell.js")),
+    ("/web/de.js", JS, include_str!("../web/de.js")),
+    ("/web/account.js", JS, include_str!("../web/account.js")),
+    ("/web/downloads.js", JS, include_str!("../web/downloads.js")),
+    ("/web/jobs.js", JS, include_str!("../web/jobs.js")),
+    ("/viewer/viewer.css", CSS, include_str!("../web/viewer.css")),
+    ("/viewer/viewer.js", JS, include_str!("../web/viewer.js")),
+    ("/viewer/markup.js", JS, include_str!("../web/markup.js")),
+    // Below /viewer/, because a service worker answers only for what lies beside it.
+    ("/viewer/sw.js", JS, include_str!("../web/sw.js")),
+    (
+        "/viewer/model3d.js",
+        JS,
+        include_str!("../../seized-io/web/model3d.js"),
+    ),
+    (
+        "/viewer/manifest.json",
+        "application/manifest+json",
+        include_str!("../web/manifest.json"),
+    ),
+    // Without the slash, relative links would lead beside the pages.
+    ("/account", "/account/", ""),
+    ("/viewer", "/viewer/", ""),
+    ("/", "/account/", ""),
+];
+
+/// What the pages may do: run the server's scripts and ask the server, nothing else. What
+/// people wrote or published can so never run, whatever it holds. The published drawings have
+/// styles of their own, so that styles stay open.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; \
+     form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+fn answer(kind: &'static str, body: impl Into<Body>) -> Response {
+    let mut r = Response::new(body.into());
+    let headers: [(HeaderName, &str); 5] = [
+        (header::CONTENT_TYPE, kind),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::CONTENT_SECURITY_POLICY, POLICY),
+        // An invitation's secret is in the address until the page has read it.
+        (header::REFERRER_POLICY, "no-referrer"),
+        // After an upgrade the pages and their scripts belong together.
+        (header::CACHE_CONTROL, "no-cache"),
+    ];
+    for (name, value) in headers {
+        r.headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    r
+}
+
+fn redirect(to: &'static str) -> Response {
+    let mut r = Response::new(Body::empty());
+    *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
+    r.headers_mut()
+        .insert(header::LOCATION, HeaderValue::from_static(to));
+    r
+}
+
+/// The products and the roles each has, for the pages.
+fn products() -> String {
+    let list: Vec<serde_json::Value> = Product::ALL
+        .iter()
+        .map(|p| {
+            let roles: Vec<&str> = p.roles().iter().map(|r| r.label()).collect();
+            serde_json::json!({"key": p.key(), "label": p.label(), "roles": roles,
+                "company": p.company_only()})
+        })
+        .collect();
+    format!(
+        "\"use strict\";\nconst PRODUCTS = {};\n",
+        serde_json::Value::from(list)
+    )
+}
+
+/// Whether `path` belongs to signing in, which every server offers (ADR-0301), whatever else
+/// it exposes.
+fn of_accounts(path: &str) -> bool {
+    path == "/" || path.starts_with("/account") || path.starts_with("/web/")
+}
+
+/// The pages for signing in, or the others.
+pub(crate) fn routes(accounts: bool) -> Router<AppState> {
+    let mut router = Router::new();
+    if accounts {
+        router = router.route("/web/products.js", get(|| async { answer(JS, products()) }));
+    }
+    for (path, kind, body) in FILES {
+        if of_accounts(path) != accounts {
+            continue;
+        }
+        router = router.route(
+            path,
+            get(move || async move {
+                if kind.starts_with('/') {
+                    redirect(kind)
+                } else {
+                    answer(kind, body)
+                }
+            }),
+        );
+    }
+    router
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use regex::Regex;
+    use seized_core::cloud_accounts::{Product, ProductRole};
+
+    use super::{FILES, HTML, JS};
+
+    const DE: &str = include_str!("../web/de.js");
+
+    /// The text of a JavaScript string literal.
+    fn unquoted(s: &str) -> String {
+        s.replace("\\\"", "\"").replace("\\\\", "\\")
+    }
+
+    fn all(pattern: &str, text: &str) -> BTreeSet<String> {
+        Regex::new(pattern)
+            .unwrap()
+            .captures_iter(text)
+            .map(|c| unquoted(&c[1]))
+            .collect()
+    }
+
+    fn known() -> BTreeSet<String> {
+        all(r#"(?m)^  "((?:[^"\\]|\\.)+)": "#, DE)
+    }
+
+    /// The texts of the pages, each marked with `T`, `L` or `t9n` where it stands.
+    fn shown() -> BTreeSet<String> {
+        let scripts: String = FILES
+            .iter()
+            .filter(|(p, kind, _)| *kind == JS && !p.ends_with("/de.js"))
+            .map(|(_, _, body)| *body)
+            .collect();
+        let mut texts = all(r#"\b(?:T|L|t9n)\(\s*"((?:[^"\\]|\\.)+)""#, &scripts);
+        // `cond ? "a" : "b"` inside a call names two.
+        for c in Regex::new(r#"\bT\([^()]*\? "([^"]+)"\s*: "([^"]+)""#)
+            .unwrap()
+            .captures_iter(&scripts)
+        {
+            texts.extend([c[1].to_string(), c[2].to_string()]);
+        }
+        texts.extend(Product::ALL.iter().map(|p| p.label().to_string()));
+        texts.extend(ProductRole::ALL.iter().map(|r| r.label().to_string()));
+        texts
+    }
+
+    /// The messages the account pages can get: what the accounts answer with.
+    fn messages() -> BTreeSet<String> {
+        let sources = [
+            include_str!("accounts.rs"),
+            include_str!("accounts/credentials.rs"),
+            include_str!("accounts/devices.rs"),
+            include_str!("accounts/directory.rs"),
+            include_str!("accounts/identity.rs"),
+            include_str!("accounts/members.rs"),
+            include_str!("accounts/notices.rs"),
+            include_str!("accounts/openid.rs"),
+            include_str!("accounts/organizations.rs"),
+            include_str!("accounts/teams.rs"),
+            include_str!("accounts/tokens.rs"),
+            include_str!("accounts/two_factor.rs"),
+        ];
+        let call = r#"(?s)\b(?:bad|forbidden|not_found|refused|busy|Err|ok_or_else|ok_or|StatusCode::[A-Z_]+,)\s*\(?\s*(?:\|\|\s*)?(?:not_found|bad|forbidden)?\(?\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)+)""#;
+        sources
+            .iter()
+            .flat_map(|s| {
+                let code = s.split("#[cfg(test)]").next().unwrap_or(s);
+                // A long text goes on in the next line.
+                let code = Regex::new(r"\\\n\s*").unwrap().replace_all(code, "");
+                all(call, &code)
+            })
+            .map(|m| {
+                let holes = Regex::new(r"\{[^}]*\}").unwrap();
+                holes.replace_all(&m, "{}").into_owned()
+            })
+            .collect()
+    }
+
+    /// Said to the operator at the command line, never to a page.
+    const OPERATOR: [&str; 9] = [
+        "A customer number is needed",
+        "A provider's key has lower-case letters, digits and dashes",
+        "The client id and the client secret are needed",
+        "The issuer's address is needed",
+        "There is a company organization {}",
+        "There is no company organization {}",
+        "There is no provider {}",
+        "{} has customer number {}",
+        "{} is no https address",
+    ];
+
+    #[test]
+    fn every_text_of_the_pages_is_there_in_german() {
+        let known = known();
+        let used: BTreeSet<_> = shown().union(&messages()).cloned().collect();
+        let missing: Vec<_> = used
+            .iter()
+            .filter(|t| !known.contains(*t) && !OPERATOR.contains(&t.as_str()))
+            .collect();
+        let double = Regex::new(r#"(?m)^  "((?:[^"\\]|\\.)+)": "#)
+            .unwrap()
+            .captures_iter(DE)
+            .count()
+            - known.len();
+        assert_eq!(double, 0, "texts that are twice in web/de.js");
+        assert!(missing.is_empty(), "missing in web/de.js: {missing:#?}");
+    }
+
+    #[test]
+    fn no_page_has_a_script_or_style_in_itself() {
+        // The policy would keep a script from running, and a style goes past the dark look.
+        let inline =
+            Regex::new(r"(?i)<script(?: [^>]*)?>[^<]|<style|\son[a-z]+=|\sstyle=").unwrap();
+        for (path, kind, body) in FILES {
+            assert!(kind != HTML || !inline.is_match(body), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_viewer_keeps_everything_it_consists_of() {
+        let page = include_str!("../web/viewer.html");
+        let worker = include_str!("../web/sw.js");
+        for part in all(r##"(?:src|href)="([^"#]+)""##, page) {
+            let path = if part.starts_with('/') {
+                part
+            } else {
+                format!("/viewer/{part}")
+            };
+            if path == "/account/" {
+                continue;
+            }
+            assert!(FILES.iter().any(|(p, ..)| *p == path), "{path}");
+            assert!(worker.contains(&format!("\"{path}\"")), "{path}");
+        }
+    }
+}

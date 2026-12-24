@@ -21,7 +21,13 @@ pub enum Kind {
     },
     /// One of the texts given.
     Choice(&'static [&'static str]),
+    /// A password: stored encrypted with this installation's key, never shown, and left out
+    /// of an export, where nobody else could read it.
+    Secret,
 }
+
+/// What stands before a password typed in the editor and not encrypted yet.
+pub const TYPED: &str = "typed:";
 
 /// A model variable: its key on the model root, where the editor's tree shows it, its
 /// label, kind and default, and whether it is obsolete (kept for older models, ECA-035).
@@ -47,6 +53,9 @@ pub const EXPLICIT_VARIANTS_KEY: &str = "config_model.explicit_variants";
 /// The tokens around a replace variable's name in the blocks of a new PLC discipline.
 pub const PLC_REPLACE_START_KEY: &str = "config_model.plc_replace_start";
 pub const PLC_REPLACE_END_KEY: &str = "config_model.plc_replace_end";
+
+/// The password of the parts database's user (ECA-043).
+pub const PARTS_PASSWORD_KEY: &str = "config_model.parts_db_password";
 
 /// The obsolete default office version of new spreadsheet data sources (ECA-035).
 pub const OFFICE_VERSION_KEY: &str = "config_model.office_version";
@@ -96,6 +105,14 @@ pub const VARIABLES: &[ModelVariable] = &[
         "InstanceName",
         "Instance name parameter",
         "A parameter of the schematic naming the generated project when the generation names none (ECA-037)",
+    ),
+    var(
+        "config_model.discipline_name_parameter",
+        "Disciplines",
+        Kind::Text,
+        "",
+        "Name parameter in discipline structures",
+        "The parameter whose value names the folders and files a text discipline generates; a component without it, or with an empty value, gives its own name (ECM-035)",
     ),
     var(
         "config_model.sort_parameter",
@@ -178,12 +195,20 @@ pub const VARIABLES: &[ModelVariable] = &[
         "The configurator's macro folder: relative to the resource root and the macros folder, or absolute (ECA-045)",
     ),
     var(
+        "config_model.write_macro_structure",
+        "Disciplines/ECAD",
+        Kind::Bool,
+        "false",
+        "Write the macro structure",
+        "Reading a macro creates a parameter with its structure: its variants, socket and plug texts, variables and value sets (ECA-042)",
+    ),
+    var(
         "config_model.macro_structure_parameter",
         "Disciplines/ECAD",
         Kind::Text,
-        "",
+        "MacroStructure",
         "Macro structure parameter",
-        "When named, a parameter of this name receives a macro's structure as a list (ECA-042)",
+        "The parameter that receives a macro's structure as a list (ECA-042)",
     ),
     var(
         "config_model.property_prefix",
@@ -208,6 +233,38 @@ pub const VARIABLES: &[ModelVariable] = &[
         "Variant",
         "Variant parameter",
         "The parameter choosing a window macro's variant letter (ECA-041)",
+    ),
+    var(
+        "config_model.representation_parameter",
+        "Disciplines/ECAD/Schematic generation",
+        Kind::Text,
+        "RepresentationType",
+        "Representation type parameter",
+        "The parameter choosing a window macro's representation type (ECA-041)",
+    ),
+    var(
+        "config_model.representation_types",
+        "Disciplines/ECAD/Schematic generation",
+        Kind::Text,
+        crate::config_macro::DEFAULT_TYPE_NAMES,
+        "Representation type names",
+        "Comma-separated names for multi-line, single-line, pair cross-reference, overview, graphic, panel layout, flow chart, multi-line fluid, topology, functional, planning and function overview fluid (ECA-041)",
+    ),
+    var(
+        "config_model.variant_enumeration",
+        "Disciplines/ECAD/Schematic generation",
+        Kind::Choice(&["", "Alphanumeric", "Numeric", "Mixed"]),
+        "",
+        "Macro variant enumeration",
+        "How the variant parameter writes a macro's variants: as letters, as numbers from 1, or either; empty: as letters (ECA-038)",
+    ),
+    var(
+        "config_model.page_number_parameter",
+        "Disciplines/ECAD/Schematic generation",
+        Kind::Text,
+        "PageNumber",
+        "Page number parameter",
+        "The parameter giving a page its number, and a chapter the number its pages begin at (ECM-040, ECM-042)",
     ),
     var(
         "config_model.null_replacement",
@@ -463,7 +520,15 @@ pub const VARIABLES: &[ModelVariable] = &[
         Kind::Text,
         "",
         "Parts database user",
-        "The SQL user; the password comes from SEIZED_PARTS_DB_PASSWORD, never from the model (ECA-043)",
+        "The SQL user; empty: the Windows login (ECA-043)",
+    ),
+    var(
+        PARTS_PASSWORD_KEY,
+        "Disciplines/ECAD/Parts database",
+        Kind::Secret,
+        "",
+        "Parts database password",
+        "The SQL user's password, encrypted with this installation's key; the environment variable SEIZED_PARTS_DB_PASSWORD wins over it (ECA-043)",
     ),
     var(
         "config_model.io_direction_parameter",
@@ -615,6 +680,10 @@ impl ModelVariable {
         let t = text.trim();
         match self.kind {
             Kind::Text => Ok(Value::Text(t.to_string())),
+            Kind::Secret if t.starts_with(TYPED) => {
+                Err(format!("{}: the password is not encrypted", self.label))
+            }
+            Kind::Secret => Ok(Value::Text(t.to_string())),
             Kind::Bool => match t.to_lowercase().as_str() {
                 "true" => Ok(Value::Bool(true)),
                 "false" | "" => Ok(Value::Bool(false)),
@@ -681,6 +750,10 @@ pub fn set(doc: &Document, values: &BTreeMap<String, String>) -> Result<Vec<Chan
 
 /// The `.mdv` file of `values` (ECA-033): a JSON document of variable keys and texts.
 pub fn export(values: &BTreeMap<String, String>) -> String {
+    let values: BTreeMap<&String, &String> = values
+        .iter()
+        .filter(|(k, _)| variable(k).is_none_or(|v| v.kind != Kind::Secret))
+        .collect();
     let doc = serde_json::json!({
         "format": "seized-model-variables",
         "version": 1,
@@ -724,7 +797,8 @@ pub fn imported(
         .map(|v| {
             let value = match imported.get(v.key) {
                 Some(t) => t.clone(),
-                None if reset_others => v.default.to_string(),
+                // No file holds a password, so none says that it goes.
+                None if reset_others && v.kind != Kind::Secret => v.default.to_string(),
                 None => current
                     .get(v.key)
                     .cloned()

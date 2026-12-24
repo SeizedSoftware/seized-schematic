@@ -184,6 +184,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     egui::Window::new(i.tr("Choose the macro variant"))
         .collapsible(false)
         .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             for (l, description) in &variants {
                 ui.radio_value(&mut letter, *l, format!("{l}  {description}"));

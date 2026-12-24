@@ -2859,8 +2859,7 @@ impl AppState {
     }
 
     /// What keeps items and cut-outs away: the locked areas (P3D-020, P3D-021) of the surface
-    /// worked on, of all surfaces while the mounting aids show, and the mounting clearances
-    /// (P3D-038) of the selected items while they count.
+    /// worked on, of all surfaces while the mounting aids show.
     fn keep_out_marks(&self) -> Vec<Mark3d> {
         let (Some(space), Some(s)) = (self.view3d.layout_space, self.session()) else {
             return Vec::new();
@@ -2910,16 +2909,6 @@ impl AppState {
                 });
                 points.push(points[0]);
                 out.push(line(points, color, 1.5));
-            }
-        }
-        if self.view3d.clearances {
-            for o in self.selection3d.iter().filter_map(|id| doc.get(*id)) {
-                if c3::clearances(doc, o).is_some()
-                    && let Some(b) = self.item_bounds(doc, o)
-                {
-                    let (lo, hi) = c3::with_clearance(doc, o, b);
-                    out.extend(box_marks(&p3::world(doc, o), lo, hi, REFUSED_COLOR));
-                }
             }
         }
         out

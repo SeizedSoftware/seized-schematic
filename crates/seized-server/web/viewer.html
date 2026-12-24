@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  The web project viewer (T9.14, T9.15; ADR-0147, ADR-0152; spec CLD-070 ... CLD-082). No
+  dependencies: the pages are SVG the desktop program published, markups (markup.js) are drawn
+  over them, and the 3D area (model3d.js) draws the published glTF with WebGL. viewer.js fills
+  the page.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seized Schematic</title>
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="/web/shell.css">
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header><a class="brand" href="/account/#home">Seized Schematic</a>
+  <div id="tools"></div><span id="state"></span><div id="shell"></div></header>
+<nav id="side"></nav>
+<main id="main">
+  <div id="markup-tools"></div>
+  <div id="page"></div>
+  <div id="model">
+    <canvas class="view"></canvas>
+    <canvas class="cube" width="240" height="240"></canvas>
+    <div class="bar" id="model-tools"></div>
+  </div>
+</main>
+<div id="entry"></div>
+<dialog id="markup-dialog"></dialog>
+<script src="/web/de.js"></script>
+<script src="/web/shell.js"></script>
+<script src="model3d.js"></script>
+<script src="markup.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>

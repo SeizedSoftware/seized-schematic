@@ -78,7 +78,7 @@ Double-click a placed part or a mounting panel.
 A legend numbers the parts on a panel and lists them. {cmd:insert.window_legends} hangs the legend of each panel of the page on the cursor, one after the other: click where it goes. The report type for enclosure legends puts it on its own page. {cmd:insert.cut_out_legends} does the same for the drilling views of the page: their legend lists each cut-out with its position and size. {cmd:edit.legend_items} changes order and numbers; for a layout space, its [navigator](glossary.md#navigator) has the same command.
 
 <a id="panel-3d"></a>
-<!-- help: panel:Layout spaces; panel:3D mounting layout; Device dimensions -->
+<!-- help: panel:Layout spaces; panel:Layout space views; panel:3D mounting layout; Device dimensions -->
 ### Build a cabinet in 3D
 
 1. Open {cmd:data.layout_spaces_navigator} and create a layout space.
@@ -103,11 +103,22 @@ The preview shows where a click places. If a part can be mounted in several ways
 <a id="views-3d"></a>
 ### Save a view of a cabinet
 
-1. Open {cmd:data.layout_spaces_navigator} and unfold **Layout space views**.
+1. Open {cmd:view.layout_space_views}. The panel shows the views of the layout space that is open, and can fly out from the margin of the window like any other panel.
 2. Turn the 3D view as you want it, hide what is in the way, click one of the ten tiles, and click **Add current view**. A double click on an empty tile does the same.
 3. Type a name for it.
 
 Each tile shows a picture of its view. **Use view** or a double click on the tile brings it back. **Viewing angle** and **Visibility** set whether it changes the direction, what is hidden, or both. Each tile can have a key of its own in the settings of the shortcuts.
+
+<a id="copy-layout-space"></a>
+<!-- help: Paste layout spaces -->
+### Copy layout spaces
+
+1. In {cmd:data.layout_spaces_navigator}, click a layout space with the right mouse button and choose **Copy** or **Cut**. To take several, click them with Ctrl first.
+2. Click **Paste layout spaces…** in the navigator of this project or of another one.
+3. Check the table. Each line has a source and what it becomes. **Automatic layout space name** numbers the copies on from the highest number; without it you type the names. Without **Overwrite** a name that exists is refused.
+4. Change the structure identifiers where the copy belongs to another part of the plant. Devices that had the identifier of their layout space get the new one. **Reset** brings back the identifiers of the source.
+
+Saved views are not copied.
 
 <a id="edit-3d"></a>
 <!-- help: #view3d_measurement; Update part placement; #enclosure_part; Choose the macro variant -->
@@ -149,6 +160,8 @@ To replace an enclosure, right-click it in the layout space navigator and choose
 To exchange what stands on two mounting surfaces, choose {cmd:view3d.exchange_surfaces} and click the first one, or a device on it. It turns light green, its items darker green. Then click the other one, which is yellow. The view shows where everything goes before you click. Instead of clicking, press Tab to go through the mounting surfaces and the space bar to take the one shown. Shift+Tab goes back.
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
+
+**Transparency (%)** in the properties of an item lets you see what is behind it. At 100 % the item is not drawn. **Mounting clearances** in the context menu of the layout space navigator shows the free space that parts need as see-through bodies, and the collision check keeps it free.
 
 The colours of the 3D view are in the settings, on the page **3D**.
 

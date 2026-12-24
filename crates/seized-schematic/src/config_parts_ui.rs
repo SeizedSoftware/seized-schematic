@@ -11,32 +11,70 @@ use seized_core::config_component::{self as cc, Datum};
 use seized_core::config_model as cm;
 use seized_core::config_parts as cp;
 use seized_core::object::ObjectId;
+use seized_store::sql_server::{Login, Server};
 
 use crate::state::AppState;
 
 /// The name of the bundled macro project template (ECA-044): the program's own defaults.
 pub const BUNDLED_TEMPLATE: &str = "IEC_bsc";
 
+/// The environment variable with the password of the parts database's user (ECA-043).
+const PASSWORD_VARIABLE: &str = "SEIZED_PARTS_DB_PASSWORD";
+
+/// The parameters a fragment gives the macro box it is drawn in (ECU-055): the name, the
+/// variant and the representation type of the macro made of the box, and whether the
+/// placeholder's place is the macro's insertion point.
+const BOX_NAME: &str = "MacroBoxName";
+const BOX_VARIANT: &str = "MacroVariant";
+const BOX_REPRESENTATION: &str = "MacroRepresentationType";
+const BOX_INSERTION_POINT: &str = "MacroInsertionPoint";
+
 fn variable(s: &AppState, k: &str) -> String {
     s.model_var(&format!("config_model.{k}")).trim().to_string()
 }
 
 impl AppState {
-    /// The parts database the configurator reads (ECA-043): the application's own when the
-    /// server, catalog and user are empty; another is not opened from here yet.
-    pub fn config_parts_db(&self) -> Result<&seized_core::object::Document, String> {
-        let server = variable(self, "parts_db_server");
-        let catalog = variable(self, "parts_db_catalog");
-        if !server.is_empty() || !catalog.is_empty() {
-            return Err(format!(
-                "The parts database {server}/{catalog} is opened through Parts management; \
-                 with the server and catalog empty the configurator uses the open one"
-            ));
+    /// The parts database the configurator reads (ECA-043): the one on the SQL Server of the
+    /// model variables, kept open until they name another, or the application's own when
+    /// server and catalog are empty.
+    pub fn config_parts_db(&mut self) -> Result<&seized_core::object::Document, String> {
+        let (server, catalog) = (
+            variable(self, "parts_db_server"),
+            variable(self, "parts_db_catalog"),
+        );
+        if server.is_empty() && catalog.is_empty() {
+            return self.parts_database().map(|p| &p.session.doc);
         }
-        self.parts
-            .as_ref()
-            .map(|p| &p.session.doc)
-            .ok_or_else(|| "No parts database is open".into())
+        if server.is_empty() || catalog.is_empty() {
+            return Err("The parts database needs a server and a catalog".into());
+        }
+        let user = variable(self, "parts_db_user");
+        let password = match self.config_env(PASSWORD_VARIABLE) {
+            Some(p) => p,
+            None => seized_core::config_secret::open(
+                self.config_env(seized_core::config_secret::KEY_VARIABLE)
+                    .as_deref(),
+                &self.model_var(seized_core::config_model_vars::PARTS_PASSWORD_KEY),
+            )?,
+        };
+        let server = Server {
+            server,
+            catalog,
+            login: if user.is_empty() {
+                Login::Integrated
+            } else {
+                Login::Server
+            },
+            user,
+            password,
+            ..Server::default()
+        };
+        let w = self.workbench()?;
+        if w.parts.as_ref().is_none_or(|(s, _)| *s != server) {
+            let (db, _) = seized_store::sql_server::open_parts(&server)?;
+            w.parts = Some((server, db));
+        }
+        Ok(&w.parts.as_ref().expect("opened above").1.session.doc)
     }
 
     /// The parts mapping file (ECU-049).
@@ -150,7 +188,7 @@ impl AppState {
 
     /// Generate parts archive (ECU-054): a ZIP holding the part description and the part
     /// image below the company code, each under its path shortened below `partxml` and
-    /// `pictures`, written into `target` (relative to the model folder) as `<project>.zip`.
+    /// `pictures`, written into `target` (relative to the project's output folder) as `<project>.zip`.
     /// Empty paths and code come from the schematic's parameters the preferences name.
     pub fn generate_parts_archive(
         &mut self,
@@ -203,24 +241,32 @@ impl AppState {
             .map(cm::name)
             .unwrap_or_default()
             .to_string();
-        self.write_archive(target, &format!("{name}.zip"), &files)
+        self.write_archive(project, target, &format!("{name}.zip"), &files)
     }
 
-    /// The ZIP of `files` written as `name` into `target`, relative to the model folder.
+    /// Folder `target` of `project`: absolute, or below the project's output folder, where a
+    /// web client finds what it may download (ECU-054).
+    fn project_target(&self, project: ObjectId, target: &str) -> PathBuf {
+        let name = self
+            .config_doc()
+            .and_then(|d| d.get(project))
+            .map(cm::name)
+            .unwrap_or_default();
+        self.config_base_dir()
+            .join("output")
+            .join(name)
+            .join(target.trim())
+    }
+
+    /// The ZIP of `files` written as `name` into `target` of `project`.
     fn write_archive(
         &mut self,
+        project: ObjectId,
         target: &str,
         name: &str,
         files: &[(String, Vec<u8>)],
     ) -> Result<PathBuf, String> {
-        let dir = {
-            let t = PathBuf::from(target.trim());
-            if t.is_absolute() {
-                t
-            } else {
-                self.config_base_dir().join(t)
-            }
-        };
+        let dir = self.project_target(project, target);
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let refs: Vec<(&str, Vec<u8>)> =
             files.iter().map(|(n, b)| (n.as_str(), b.clone())).collect();
@@ -232,8 +278,10 @@ impl AppState {
     }
 
     /// Generate macro and parts archive (ECU-055, ECA-044): the schematic of `project`, which
-    /// must have exactly one page, generated, its page saved as a page macro and packed with a
-    /// part description built from the part-attributes parameter into `<part number>.zip`.
+    /// must have exactly one page, generated, and packed with a part description built from
+    /// the part-attributes parameter and the picture into `<part number>.zip`. The macro is
+    /// what the page's macro boxes that a fragment names hold, a window macro per name with
+    /// its variants, else the page as a page macro.
     /// The macro project template may only be the bundled one.
     pub fn generate_macro_archive(
         &mut self,
@@ -245,6 +293,13 @@ impl AppState {
             return Err(format!(
                 "Archives are generated on the bundled template {BUNDLED_TEMPLATE}, not {template}"
             ));
+        }
+        let keeps = |k: &str| self.settings.bool(&format!("user.configurator.{k}"));
+        if keeps("keep_window_macro_boxes") && keeps("keep_symbol_macro_boxes") {
+            return Err(
+                "For an archive keep the macro boxes of window macros or of symbol macros, not both"
+                    .into(),
+            );
         }
         let plan = self.schematic_plan(project)?;
         if plan.pages.len() != 1 {
@@ -292,22 +347,53 @@ impl AppState {
             .join(format!("seized-archive-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
         std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
-        self.generate_schematic_project(project, None, crate::config_generate_ui::Reuse::Fresh)?;
-        let pages: Vec<ObjectId> = {
-            let pdoc = self.project_doc()?;
-            pdoc.of_class(seized_core::props::class::PAGE)
-                .map(|p| p.id)
-                .collect()
-        };
-        let macro_file = scratch.join(format!("{macro_name}.sschpm"));
-        self.write_page_macro(
-            &pages,
-            &macro_file,
-            &macro_name,
-            seized_core::macros::Variant::new('A'),
-            false,
-        )
-        .map_err(|e| e.to_string())?;
+        let done = self.generate_schematic_project(
+            project,
+            None,
+            crate::config_generate_ui::Reuse::Fresh,
+        )?;
+        // The project template may bring pages of its own; they are no part of the macro.
+        let page = self
+            .project_doc()?
+            .of_class(seized_core::props::class::PAGE)
+            .find(|p| {
+                !p.text(crate::config_generate_ui::CONFIG_PAGE_KEY)
+                    .is_empty()
+            })
+            .map(|p| p.id)
+            .ok_or_else(|| done.messages.join("\n"))?;
+        let mut macros = self.boxed_macros(&plan, page, &scratch)?;
+        if macros.is_empty() {
+            let file = scratch.join(format!("{macro_name}.sschpm"));
+            self.write_page_macro(
+                &[page],
+                &file,
+                &macro_name,
+                seized_core::macros::Variant::new('A'),
+                false,
+            )
+            .map_err(|e| e.to_string())?;
+            macros.push(file);
+        }
+        let mut files = Vec::new();
+        for m in &macros {
+            let name = m
+                .strip_prefix(&scratch)
+                .unwrap_or(m)
+                .iter()
+                .map(|p| p.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            let content = std::fs::read(m).map_err(|e| format!("{}: {e}", m.display()))?;
+            files.push((format!("macros/{name}"), content));
+        }
+        let mut attrs = attrs;
+        for (at, content) in self.archive_pictures(&doc, d)? {
+            if !attrs.iter().any(|(k, _)| k == "picture") {
+                attrs.push(("picture".into(), at.clone()));
+            }
+            files.push((format!("pictures/{at}"), content));
+        }
         let mut part = seized_core::parts_exchange::Element::new("part");
         part.attrs = attrs;
         let pkg = seized_core::parts_exchange::Element {
@@ -315,23 +401,199 @@ impl AppState {
             attrs: Vec::new(),
             children: vec![part],
         };
-        let files = vec![
-            (
-                format!("macros/{macro_name}.sschpm"),
-                std::fs::read(&macro_file).map_err(|e| e.to_string())?,
-            ),
-            (
-                format!("partxml/{number}.xml"),
-                seized_store::parts_xml::to_xml(&pkg).into_bytes(),
-            ),
-        ];
+        files.push((
+            format!("partxml/{number}.xml"),
+            seized_store::parts_xml::to_xml(&pkg).into_bytes(),
+        ));
         let _ = std::fs::remove_dir_all(&scratch);
-        self.write_archive(target, &format!("{number}.zip"), &files)
+        self.write_archive(project, target, &format!("{number}.zip"), &files)
+    }
+
+    /// The macros of the boxes on `page` that a component of `plan` names (ECU-055), written
+    /// below `dir`: the component's values go to the box its placeholder lies in.
+    fn boxed_macros(
+        &mut self,
+        plan: &seized_core::config_discipline::Plan,
+        page: ObjectId,
+        dir: &std::path::Path,
+    ) -> Result<Vec<PathBuf>, String> {
+        use seized_core::macro_box as mb;
+        let cdoc = self.config_doc().ok_or("Choose a model file")?.clone();
+        let mut out: Vec<PathBuf> = Vec::new();
+        let placed: Vec<_> = plan
+            .pages
+            .iter()
+            .flat_map(|p| {
+                std::iter::once(&p.placed).chain(p.fragments().into_iter().map(|f| &f.placed))
+            })
+            .collect();
+        for p in placed {
+            let value = |k: &str| {
+                p.values
+                    .iter()
+                    .find(|(n, _)| n == k)
+                    .map(|(_, v)| v.trim().to_string())
+                    .filter(|v| !v.is_empty())
+            };
+            let Some(name) = value(BOX_NAME) else {
+                continue;
+            };
+            let label = cm::absolute_name(&cdoc, p.component);
+            let letter = value(BOX_VARIANT)
+                .unwrap_or_else(|| "A".into())
+                .chars()
+                .next()
+                .filter(|l| seized_core::macros::LETTERS.contains(l))
+                .ok_or_else(|| format!("{label}: {BOX_VARIANT} is a letter from A to Z"))?;
+            let representation = value(BOX_REPRESENTATION)
+                .map(|r| {
+                    self.macro_naming()
+                        .type_code(&r)
+                        .ok_or_else(|| format!("{label}: {r} is no representation type"))
+                })
+                .transpose()?;
+            let doc = self.project_doc()?;
+            let holder = doc
+                .children(page)
+                .find(|o| {
+                    seized_core::placeholder::is(o)
+                        && o.text(crate::config_generate_ui::CONFIG_PAGE_KEY) == label
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    format!(
+                        "{label}: its macro has no placeholder object, or the preferences delete it"
+                    )
+                })?;
+            let b = mb::on_page(doc, page)
+                .into_iter()
+                .find(|b| mb::members(doc, b).contains(&holder.id))
+                .cloned()
+                .ok_or_else(|| {
+                    format!("{label}: its placeholder lies in no macro box; keep the macro boxes")
+                })?;
+            let mut elements: Vec<_> = mb::members(doc, &b)
+                .into_iter()
+                .filter_map(|id| doc.get(id).cloned())
+                .collect();
+            // Its place is the insertion point, else the corner of the box.
+            let point = value(BOX_INSERTION_POINT)
+                .is_some_and(|v| ["true", "1"].contains(&v.to_lowercase().as_str()));
+            let handle = point
+                .then(|| seized_core::boxes::anchor(&holder))
+                .flatten()
+                .or_else(|| mb::default_handle(&b))
+                .ok_or_else(|| format!("{label}: its macro box has no outline"))?;
+            elements.push(b);
+            // `\\` parts folders in names from Windows; none may lead out of the archive.
+            let relative: PathBuf = name.split(['/', '\\']).collect();
+            if !relative
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                return Err(format!("{label}: {name} is no macro name"));
+            }
+            let kind = seized_core::macros::Kind::Window;
+            let file = dir.join(&relative).with_added_extension(kind.extension());
+            let variant = seized_core::macros::Variant {
+                representation,
+                ..seized_core::macros::Variant::new(letter)
+            };
+            let short = relative
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            self.write_macro(page, &elements, &file, &short, kind, variant, handle, false)
+                .map_err(|e| format!("{label}: {e}"))?;
+            if !out.contains(&file) {
+                out.push(file);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The pictures of the archive (ECU-055): the schematic's picture parameter is a file, or
+    /// a map with `src`, a file or a folder, and `dest`, the folder below the images they go
+    /// into. A relative source lies in the image folders.
+    fn archive_pictures(
+        &self,
+        doc: &seized_core::object::Document,
+        diagram: ObjectId,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let p = variable(self, "picture_parameter");
+        if !cc::has_parameter(doc, diagram, &p) {
+            return Ok(Vec::new());
+        }
+        let text = |d: &Datum| {
+            seized_core::config_discipline::text_of(doc, d)
+                .trim()
+                .to_string()
+        };
+        let (src, dest) = match cc::value(doc, diagram, &p)? {
+            Datum::Null => return Ok(Vec::new()),
+            Datum::Map(_, m) => {
+                let of = |k: &str| {
+                    m.iter()
+                        .find(|(x, _)| text(x) == k)
+                        .map(|(_, v)| text(v))
+                        .unwrap_or_default()
+                };
+                (of("src"), Some(of("dest")))
+            }
+            d => (text(&d), None),
+        };
+        if src.is_empty() {
+            return Ok(Vec::new());
+        }
+        let at = self.image_folders().file(&src);
+        let mut files: Vec<PathBuf> = if at.is_dir() {
+            std::fs::read_dir(&at)
+                .map_err(|e| format!("{}: {e}", at.display()))?
+                .filter_map(|e| Some(e.ok()?.path()))
+                .filter(|p| p.is_file())
+                .collect()
+        } else {
+            vec![at]
+        };
+        files.sort();
+        files
+            .into_iter()
+            .map(|f| {
+                let name = f
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let to = match &dest {
+                    Some(d) => {
+                        // An absolute folder keeps what lies below its picture folder.
+                        let d = if PathBuf::from(d).is_absolute() {
+                            cp::shortened(d, "picture")
+                        } else {
+                            d.replace('\\', "/")
+                        };
+                        let d = d.trim_matches('/');
+                        if d.split('/').any(|p| p == "..") {
+                            return Err(format!("{d} leads out of the image folder"));
+                        }
+                        if d.is_empty() {
+                            name
+                        } else {
+                            format!("{d}/{name}")
+                        }
+                    }
+                    None => cp::shortened(&f.to_string_lossy(), "picture"),
+                };
+                let content = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+                Ok((to, content))
+            })
+            .collect()
     }
 
     /// Generate instruction XML and macros (ECU-056): the schematic's pages and fragments
-    /// with their macro files and values, the macros copied beside; into `target` (relative
-    /// to the model folder), else the user's temporary `EcExport` folder.
+    /// with their macro files and values, the macros copied beside; into `target` (below the
+    /// project's output folder), else the user's temporary `EcExport` folder. Where a project
+    /// of the name is already, further ones go into numbered subfolders, and so do further
+    /// macros of one name.
     pub fn generate_instructions(
         &mut self,
         project: ObjectId,
@@ -342,22 +604,41 @@ impl AppState {
         let dir = if target.trim().is_empty() {
             self.config_temp_dir().join("EcExport")
         } else {
-            let t = PathBuf::from(target.trim());
-            if t.is_absolute() {
-                t
-            } else {
-                self.config_base_dir().join(t)
-            }
+            self.project_target(project, target)
         };
+        let name = doc
+            .get(project)
+            .map(cm::name)
+            .unwrap_or_default()
+            .to_string();
+        let dir = std::iter::once(dir.clone())
+            .chain((1..).map(|n: u32| dir.join(n.to_string())))
+            .find(|d| !d.join(format!("{name}.xml")).exists())
+            .expect("a free number");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let mut entries = Vec::new();
-        let copy = |s: &AppState, component: ObjectId, resource: &str| -> Result<String, String> {
+        let mut copied: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut copy = |s: &AppState, component: ObjectId, resource: &str| {
             let src = s.resource_file(component, resource)?;
-            let name = src
-                .file_name()
-                .map_or_else(|| "macro".into(), |n| n.to_string_lossy().into_owned());
-            std::fs::copy(&src, dir.join(&name)).map_err(|e| format!("{}: {e}", src.display()))?;
-            Ok(name)
+            let bytes = std::fs::read(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+            let name =
+                std::path::Path::new(resource.rsplit(['/', '\\']).next().unwrap_or(resource))
+                    .file_name()
+                    .map_or_else(|| "macro".into(), |n| n.to_string_lossy().into_owned());
+            // Another macro of this name from another folder keeps its own content.
+            let free = std::iter::once(name.clone())
+                .chain((1..).map(|n: u32| format!("{n}/{name}")))
+                .find(|n| copied.iter().all(|(c, b)| c != n || *b == bytes))
+                .expect("a free number");
+            if !copied.iter().any(|(c, _)| *c == free) {
+                let to = dir.join(&free);
+                if let Some(d) = to.parent() {
+                    std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+                }
+                std::fs::write(&to, &bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+                copied.push((free.clone(), bytes));
+            }
+            Ok::<String, String>(free)
         };
         for (k, p) in plan.pages.iter().enumerate() {
             let page_name = (k + 1).to_string();
@@ -369,24 +650,17 @@ impl AppState {
                 macro_file: file,
                 values: p.placed.values.clone(),
             });
-            for socket in &p.sockets {
-                for f in &socket.fragments {
-                    let file = copy(self, f.placed.component, &f.placed.resource)?;
-                    entries.push(cp::Instruction {
-                        component: cm::absolute_name(&doc, f.placed.component),
-                        kind: "fragment",
-                        page: page_name.clone(),
-                        macro_file: file,
-                        values: f.placed.values.clone(),
-                    });
-                }
+            for f in p.fragments() {
+                let file = copy(self, f.placed.component, &f.placed.resource)?;
+                entries.push(cp::Instruction {
+                    component: cm::absolute_name(&doc, f.placed.component),
+                    kind: "fragment",
+                    page: page_name.clone(),
+                    macro_file: file,
+                    values: f.placed.values.clone(),
+                });
             }
         }
-        let name = doc
-            .get(project)
-            .map(cm::name)
-            .unwrap_or_default()
-            .to_string();
         let out = dir.join(format!("{name}.xml"));
         std::fs::write(&out, cp::instruction_xml(&name, &entries))
             .map_err(|e| format!("{}: {e}", out.display()))?;
@@ -422,7 +696,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         Param::required("Project", "The project, or one of its components"),
         Param::optional(
             "Target",
-            "The folder, relative to the model or absolute",
+            "The folder, below the project's output folder or absolute",
             "archives",
         ),
         Param::optional(
@@ -445,7 +719,7 @@ pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
         Param::required("Project", "The project, or one of its components"),
         Param::optional(
             "Target",
-            "The folder, relative to the model or absolute",
+            "The folder, below the project's output folder or absolute",
             "archives",
         ),
     ];
@@ -668,10 +942,25 @@ mod tests {
             shown.contains("SIE.1") && shown.contains("SIE.3") && !shown.contains("PXC"),
             "{shown}"
         );
-        // ECA-043: a parts database named in the variables is not opened from here.
+        // ECA-043: the variables name another one, which has to be complete; its password is
+        // stored encrypted and leaves with no export.
         s.set_model_variable("config_model.parts_db_server", "srv")
             .unwrap();
-        assert!(s.config_parts_db().is_err());
+        assert!(s.config_parts_db().unwrap_err().contains("catalog"));
+        let key = seized_core::config_model_vars::PARTS_PASSWORD_KEY;
+        s.set_model_variable(key, "typed:tiger").unwrap();
+        let sealed = s.model_var(key);
+        assert!(!sealed.is_empty() && !sealed.contains("tiger"), "{sealed}");
+        let k = s.config_key().unwrap();
+        assert_eq!(
+            seized_core::config_secret::open(Some(&k), &sealed).as_deref(),
+            Ok("tiger")
+        );
+        let f = tmp.path().join("v.mdv");
+        s.export_model_variables(&f).unwrap();
+        assert!(!std::fs::read_to_string(&f).unwrap().contains(key));
+        s.import_model_variables(&f).unwrap();
+        assert_eq!(s.model_var(key), sealed);
     }
 
     #[test]
@@ -700,7 +989,14 @@ mod tests {
                 "archives",
             )
             .unwrap();
-        assert_eq!(out, tmp.path().join("archives").join("P.zip"));
+        assert_eq!(
+            out,
+            tmp.path()
+                .join("output")
+                .join("P")
+                .join("archives")
+                .join("P.zip")
+        );
         let bytes = std::fs::read(&out).unwrap();
         let text = String::from_utf8_lossy(&bytes);
         assert!(
@@ -722,8 +1018,18 @@ mod tests {
                 .unwrap_err()
                 .contains("bundled")
         );
+        let own = tmp.path().join("temp");
+        s.settings
+            .set(
+                seized_core::config_prefs::TEMP_FOLDER_SETTING,
+                Value::Text(own.display().to_string()),
+            )
+            .unwrap();
         let x = s.generate_instructions(p, "").unwrap();
-        assert!(x.starts_with(std::env::temp_dir().join("EcExport")));
+        assert_eq!(x, own.join("EcExport").join("P.xml"));
+        // ECU-056: a further project of the name goes into a numbered subfolder.
+        let again = s.generate_instructions(p, "").unwrap();
+        assert_eq!(again, own.join("EcExport").join("1").join("P.xml"));
         assert!(
             std::fs::read_to_string(&x)
                 .unwrap()

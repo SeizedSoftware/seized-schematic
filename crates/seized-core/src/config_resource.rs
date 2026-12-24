@@ -27,6 +27,10 @@ pub struct Offered {
     pub ty: String,
     pub default: String,
     pub comment: String,
+    /// The only values it may take (ECM-043); empty: any.
+    pub choices: Vec<String>,
+    /// What a PLC resource makes of it (ADR-0193).
+    pub kind: Option<crate::config_plc::Kind>,
 }
 
 /// What a resource offers (ECM-010): its parameters, by name, a description, and a
@@ -59,6 +63,7 @@ pub fn macro_interface(doc: &Document) -> Result<Interface, String> {
     }
     let mut params: BTreeMap<String, String> = BTreeMap::new();
     let mut details: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut choices: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut structure = Vec::new();
     let mut description = String::new();
     for v in &variants {
@@ -74,6 +79,18 @@ pub fn macro_interface(doc: &Document) -> Result<Interface, String> {
         for o in &loaded.objects {
             if o.class == crate::placeholder::CLASS {
                 let d = crate::placeholder::Data::of(o);
+                // ECM-043: `#<Name>` takes a whole value set, which parameter Name chooses.
+                if let Some(n) = crate::config_macro::value_set_parameter(o) {
+                    params.entry(n.to_string()).or_insert("String".into());
+                    let offered = choices.entry(n.to_string()).or_default();
+                    for s in &d.sets {
+                        if !offered.contains(&s.name) {
+                            offered.push(s.name.clone());
+                        }
+                    }
+                    sets.extend(d.sets.iter().map(|s| text(&s.name)));
+                    continue;
+                }
                 for var in &d.variables {
                     params
                         .entry(var.name.clone())
@@ -121,12 +138,18 @@ pub fn macro_interface(doc: &Document) -> Result<Interface, String> {
         parameters: params
             .into_iter()
             .map(|(name, ty)| {
-                let (default, comment) = details.remove(&name).unwrap_or_default();
+                let (mut default, comment) = details.remove(&name).unwrap_or_default();
+                let choices = choices.remove(&name).unwrap_or_default();
+                if default.is_empty() {
+                    default = choices.first().cloned().unwrap_or_default();
+                }
                 Offered {
                     name,
                     ty,
                     default,
                     comment,
+                    choices,
+                    kind: None,
                 }
             })
             .collect(),
@@ -163,6 +186,8 @@ pub fn text_tokens(text: &str) -> Vec<Offered> {
                 },
                 default: default.trim().to_string(),
                 comment: comment.trim().to_string(),
+                choices: Vec::new(),
+                kind: None,
             });
         }
     }
@@ -195,23 +220,43 @@ pub fn fill_tokens(text: &str, value: impl Fn(&str) -> Option<String>) -> Option
     any.then_some(out)
 }
 
-/// The interface of a text resource: its parameter sequences (ADR-0180) as their types.
-pub fn text_interface(text: &str, parser: &crate::config_text_discipline::Parser) -> Interface {
-    let mut params: BTreeMap<String, String> = BTreeMap::new();
+/// The interface of a text resource (ECM-036): its parameter sequences as their types
+/// (String if none), defaults and comments, the first of each name; in a PLC discipline the
+/// type slot gives the variable kind first (ADR-0193).
+pub fn text_interface(
+    text: &str,
+    parser: &crate::config_text_discipline::Parser,
+    plc: bool,
+) -> Interface {
+    let mut parameters: Vec<Offered> = Vec::new();
     for s in crate::config_text_discipline::sequences(text, parser) {
-        params
-            .entry(s.name)
-            .or_insert_with(|| s.ty.unwrap_or_else(|| "String".into()));
+        if parameters.iter().any(|p| p.name == s.name) {
+            continue;
+        }
+        let (kind, ty) = if plc {
+            let (k, t) = crate::config_plc::split_type(s.ty.as_deref());
+            (Some(k), t)
+        } else {
+            (None, s.ty)
+        };
+        // A quoted text default is the text: the quotes mark it, as in a formula.
+        let default = s.default.unwrap_or_default();
+        let default = default
+            .strip_prefix('\'')
+            .and_then(|x| x.strip_suffix('\''))
+            .unwrap_or(&default)
+            .to_string();
+        parameters.push(Offered {
+            name: s.name,
+            ty: ty.unwrap_or_else(|| "String".into()),
+            default,
+            comment: s.comment.unwrap_or_default(),
+            kind,
+            ..Offered::default()
+        });
     }
     Interface {
-        parameters: params
-            .into_iter()
-            .map(|(name, ty)| Offered {
-                name,
-                ty,
-                ..Offered::default()
-            })
-            .collect(),
+        parameters,
         ..Interface::default()
     }
 }
@@ -292,6 +337,15 @@ fn unit(w: &mut Work, name: &str, create: bool) -> Result<Option<ObjectId>, Stri
     Ok(Some(cur))
 }
 
+/// Parameter `id`'s selection values become those its resource offers (ECM-043).
+fn set_choices(id: ObjectId, choices: &[String]) -> Change {
+    Change::set(
+        id,
+        pd::RESOURCE_SELECTION_KEY,
+        Value::Text(choices.join("\n")),
+    )
+}
+
 /// The changes giving class `class` parameter `p` (ECA-036): attached to the definition of
 /// its name in the global unit, else in the discipline unit, else to one created there when
 /// allowed, else a parameter of the class itself; marked as coming from the resource.
@@ -334,7 +388,31 @@ fn add_offered(w: &mut Work, class: ObjectId, p: &Offered, res: &Resolution) -> 
         c,
         Change::set(id, FROM_RESOURCE_KEY, Value::Bool(true)),
     ]);
+    if !p.choices.is_empty() {
+        w.apply(vec![set_choices(id, &p.choices)]);
+    }
+    if let Some(k) = p.kind {
+        w.apply(vec![crate::config_plc::set_kind(id, k)]);
+    }
     Ok(())
+}
+
+/// The parameters the sequences of `text` name and class `class` lacks (ECM-036), resolved as
+/// `res` says: created in its unit when it names one, else on the class.
+pub fn parameters_from_text(
+    doc: &Document,
+    class: ObjectId,
+    text: &str,
+    parser: &crate::config_text_discipline::Parser,
+    plc: bool,
+    res: &Resolution,
+) -> Result<Vec<Change>, String> {
+    doc.get(class)
+        .filter(|o| o.class == cc::CLASS_CLASS)
+        .ok_or("Parameters are created on a class")?;
+    let mut w = Work::new(doc);
+    adopt(&mut w, class, &text_interface(text, parser, plc), res)?;
+    Ok(w.changes)
 }
 
 /// Class `class` given interface `iface`'s parameters (ECM-009, ECA-036) and, when asked,
@@ -542,12 +620,17 @@ pub struct Diff {
     /// Parameters from the resource it no longer offers.
     pub removed: Vec<String>,
     pub unchanged: Vec<String>,
+    /// Parameters whose selection values the resource offers differently (ECM-043).
+    pub choices: Vec<(String, Vec<String>)>,
     pub description: (String, String),
 }
 
 impl Diff {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.removed.is_empty() && self.description.0 == self.description.1
+        self.added.is_empty()
+            && self.removed.is_empty()
+            && self.choices.is_empty()
+            && self.description.0 == self.description.1
     }
 }
 
@@ -583,6 +666,11 @@ pub fn diff(doc: &Document, class: ObjectId, iface: &Interface) -> Result<Diff, 
     }
     for p in &iface.parameters {
         if all.contains(&p.name) {
+            if own_parameters(doc, class).iter().any(|o| {
+                cm::name(o) == p.name && o.text(pd::RESOURCE_SELECTION_KEY) != p.choices.join("\n")
+            }) {
+                d.choices.push((p.name.clone(), p.choices.clone()));
+            }
             d.unchanged.push(p.name.clone());
         } else {
             d.added.push(p.clone());
@@ -613,6 +701,15 @@ pub fn apply(doc: &Document, d: &Diff, res: &Resolution) -> Result<Work, String>
     }
     for p in &d.added {
         add_offered(&mut w, d.class, p, res)?;
+    }
+    for (n, choices) in &d.choices {
+        if let Some(id) = own_parameters(&w.doc, d.class)
+            .into_iter()
+            .find(|p| cm::name(p) == n)
+            .map(|p| p.id)
+        {
+            w.apply(vec![set_choices(id, choices)]);
+        }
     }
     if d.description.0 != d.description.1 {
         w.apply(vec![Change::set(
@@ -1050,6 +1147,7 @@ mod tests {
                     ty: "Integer".into(),
                     default: "3".into(),
                     comment: "How many".into(),
+                    ..Offered::default()
                 },
                 Offered {
                     name: "Plain".into(),

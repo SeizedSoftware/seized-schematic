@@ -266,18 +266,24 @@ pub(crate) async fn search(
     Query(q): Query<SearchQuery>,
 ) -> Result<axum::Json<Vec<Hit>>, ApiError> {
     let dir = s.dir.clone();
-    with(s, h, move |c, who| {
+    let file = with(s, h, move |c, who| {
         let p = project(c, &who, &id, Op::OpenInViewer)?;
         let number = match q.version {
             Some(n) => n,
             None => p.current().ok_or_else(|| not_found("No version"))?.number,
         };
         let sha = version_sha(c, &id, number)?;
-        let text = std::fs::read_to_string(blob(&dir, &sha)).map_err(internal)?;
+        std::fs::File::open(blob(&dir, &sha)).map_err(internal)
+    })
+    .await?;
+    // Beside the database: a large project takes a while to read.
+    tokio::task::spawn_blocking(move || {
+        let text = std::io::read_to_string(file).map_err(internal)?;
         let form: Form = serde_json::from_str(&text).map_err(internal)?;
         Ok(axum::Json(seized_core::viewer::search(&form, &q.q)))
     })
     .await
+    .map_err(internal)?
 }
 
 /// `DELETE /viewer/projects/{id}/versions/{n}` (CLD-076): the version and its markups; the
@@ -355,64 +361,4 @@ pub(crate) async fn cube() -> axum::Json<
     )>,
 > {
     axum::Json(seized_core::markup::cube())
-}
-
-fn asset(body: &'static str, kind: &'static str) -> Response {
-    let mut r = Response::new(Body::from(body));
-    r.headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
-    r.headers_mut().insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    r
-}
-
-/// `GET /viewer/`: the viewer application, compiled in (ADR-0147).
-pub(crate) async fn app() -> Response {
-    let mut r = asset(
-        include_str!("../viewer/index.html"),
-        "text/html; charset=utf-8",
-    );
-    // The page runs only its own script and talks only to this server.
-    r.headers_mut().insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; script-src 'unsafe-inline' 'self'; style-src 'unsafe-inline'; img-src 'self' data:",
-        ),
-    );
-    r
-}
-
-/// `GET /viewer`: to the application's folder, where its relative links resolve.
-pub(crate) async fn app_redirect() -> Response {
-    let mut r = Response::new(Body::empty());
-    *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
-    r.headers_mut()
-        .insert(header::LOCATION, HeaderValue::from_static("/viewer/"));
-    r
-}
-
-pub(crate) async fn service_worker() -> Response {
-    asset(include_str!("../viewer/sw.js"), "text/javascript")
-}
-
-/// `GET /viewer/model3d.js`: the 3D area (ADR-0152).
-pub(crate) async fn model3d_script() -> Response {
-    asset(
-        include_str!("../../seized-io/web/model3d.js"),
-        "text/javascript",
-    )
-}
-
-/// `GET /viewer/markup.js`: the markups (ADR-0152).
-pub(crate) async fn markup_script() -> Response {
-    asset(include_str!("../viewer/markup.js"), "text/javascript")
-}
-
-pub(crate) async fn manifest() -> Response {
-    asset(
-        include_str!("../viewer/manifest.json"),
-        "application/manifest+json",
-    )
 }

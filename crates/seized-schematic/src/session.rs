@@ -330,21 +330,24 @@ pub fn report(checks: &[Check]) -> String {
 /// Opens `path` in the application the system associates with it (RPT-014: the converted
 /// log), without the main window.
 pub fn open_with_system(path: &Path) -> Result<(), String> {
-    let mut cmd = if cfg!(target_os = "windows") {
+    let opener = if cfg!(target_os = "windows") {
+        "rundll32"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut cmd = std::process::Command::new(opener);
+    if cfg!(target_os = "windows") {
         // Not through `cmd /C start`: it would run what follows an `&` in a web address or a
         // file name.
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-    } else {
-        std::process::Command::new("xdg-open")
-    };
+        cmd.arg("url.dll,FileProtocolHandler");
+    }
     cmd.arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("{}: {e}", path.display()))
+        // What is missing is the opener, not the file.
+        .map_err(|e| format!("{opener} {}: {e}", path.display()))
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ pub struct DeviceBody {
     pub body: Arc<seized_core::devices3d::Body>,
     /// The box around it, from the surface it stands on.
     pub size: (f64, f64, f64),
-    models: Vec<(String, Arc<Model>)>,
+    pub(crate) models: Vec<(String, Arc<Model>)>,
 }
 
 /// A 3D macro variant as stored: its letter, its objects and the models they name.

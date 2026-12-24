@@ -43,6 +43,15 @@ pub const NAMES_KEY: &str = "config_text_discipline.names_define_sockets";
 pub const LABEL_KEY: &str = "config_text_discipline.label";
 /// Whether it is a PLC discipline (ADR-0193).
 pub const PLC_KEY: &str = "config_text_discipline.plc";
+/// The unit, by absolute name, where parameters named by resources are created (ECM-036).
+pub const UNIT_KEY: &str = "config_text_discipline.unit";
+/// All contents in one file instead of one per resource (ECM-037).
+pub const SINGLE_FILE_KEY: &str = "config_text_discipline.single_file";
+/// New resources are stored in the model (ECM-037).
+pub const INTERNAL_KEY: &str = "config_text_discipline.internal";
+/// The image and the name shown for the root of its structure (ECM-037).
+pub const ICON_KEY: &str = "config_text_discipline.icon";
+pub const ROOT_LABEL_KEY: &str = "config_text_discipline.root_label";
 
 /// A parser configuration (ECM-036): the tokens of a parameter sequence.
 pub const PARSER_CLASS: &str = "config_text_parser";
@@ -195,65 +204,6 @@ pub fn sequences(text: &str, p: &Parser) -> Vec<Sequence> {
     out
 }
 
-/// The parameters the sequences of `text` name and class `class` lacks, created with the
-/// sequence's type (String if none), default and comment (ECM-036); in a PLC discipline the
-/// type slot gives the variable kind first (ADR-0193).
-pub fn missing_parameters(
-    doc: &Document,
-    class: ObjectId,
-    text: &str,
-    p: &Parser,
-    plc: bool,
-) -> Result<Vec<Change>, String> {
-    let c = doc
-        .get(class)
-        .filter(|o| o.class == cc::CLASS_CLASS)
-        .ok_or("Parameters are created on a class")?;
-    let have: Vec<String> = cc::parameters(doc, c)
-        .iter()
-        .map(|p| cm::name(p).to_string())
-        .collect();
-    let mut work = doc.clone();
-    let mut out = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for s in sequences(text, p) {
-        if have.contains(&s.name) || seen.contains(&s.name) {
-            continue;
-        }
-        seen.push(s.name.clone());
-        let (kind, ty) = if plc {
-            let (k, t) = crate::config_plc::split_type(s.ty.as_deref());
-            (Some(k), t)
-        } else {
-            (None, s.ty.clone())
-        };
-        let ty = ty.unwrap_or_else(|| "String".into());
-        // A quoted text default is the text: the quotes mark it, as in a formula.
-        let default = s
-            .default
-            .as_deref()
-            .map(|d| {
-                d.strip_prefix('\'')
-                    .and_then(|x| x.strip_suffix('\''))
-                    .unwrap_or(d)
-            })
-            .unwrap_or("");
-        let (id, ch) = cc::add_parameter(
-            &work,
-            class,
-            &s.name,
-            &ty,
-            s.comment.as_deref().unwrap_or(""),
-            default,
-        )?;
-        let mut cs = vec![ch];
-        cs.extend(kind.map(|k| crate::config_plc::set_kind(id, k)));
-        apply_raw(&mut work, cs.clone());
-        out.extend(cs);
-    }
-    Ok(out)
-}
-
 /// A text discipline's settings (ECM-037).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Discipline {
@@ -265,6 +215,13 @@ pub struct Discipline {
     pub parser: Parser,
     /// A PLC discipline (ADR-0193): its sequences declare variable kinds.
     pub plc: bool,
+    pub unit: String,
+    pub single_file: bool,
+    pub internal: bool,
+    /// What menus call it.
+    pub label: String,
+    pub icon: String,
+    pub root_label: String,
 }
 
 /// Whether class `c` is a text discipline's component: a text module, or a PLC discipline's
@@ -281,6 +238,11 @@ pub fn discipline(doc: &Document, name: &str) -> Option<Discipline> {
     let parser = crate::config_action::named(doc, o.text(PARSER_KEY))
         .map(Parser::of)
         .unwrap_or_default();
+    let on = |k: &str| o.get(k).and_then(Value::as_bool) == Some(true);
+    let or_name = |k: &str| match o.text(k) {
+        "" => cm::name(o).to_string(),
+        t => t.to_string(),
+    };
     Some(Discipline {
         id: o.id,
         name: cm::name(o).to_string(),
@@ -288,8 +250,22 @@ pub fn discipline(doc: &Document, name: &str) -> Option<Discipline> {
         folder: o.text(FOLDER_KEY).to_string(),
         names_define_sockets: o.get(NAMES_KEY).and_then(Value::as_bool) != Some(false),
         parser,
-        plc: o.get(PLC_KEY).and_then(Value::as_bool) == Some(true),
+        plc: on(PLC_KEY),
+        unit: o.text(UNIT_KEY).to_string(),
+        single_file: on(SINGLE_FILE_KEY),
+        internal: on(INTERNAL_KEY),
+        label: or_name(LABEL_KEY),
+        icon: o.text(ICON_KEY).to_string(),
+        root_label: or_name(ROOT_LABEL_KEY),
     })
+}
+
+/// The text discipline class `c` belongs to.
+pub fn discipline_of(doc: &Document, c: &Object) -> Option<Discipline> {
+    disciplines(doc)
+        .into_iter()
+        .filter_map(|n| discipline(doc, &n))
+        .find(|d| cc::is_a(doc, c, &d.top))
 }
 
 /// The text disciplines of the model, by name.
@@ -308,8 +284,16 @@ pub const GENERATE_CODE: &str = "textdiscipline.generate_code";
 pub const OPEN_INTERNAL: &str = "textdiscipline.open_internal";
 pub const OPEN_OS: &str = "textdiscipline.open_os";
 
+/// The commands of a discipline: what their names end with and what they run.
+const COMMANDS: [(&str, &str); 4] = [
+    ("GenerateStructure", GENERATE_STRUCTURE),
+    ("GenerateCode", GENERATE_CODE),
+    ("Open", OPEN_INTERNAL),
+    ("OpenWithSystem", OPEN_OS),
+];
+
 /// A new text discipline `name` in library `lib` (ECM-037): its configuration, parser
-/// configuration, root and top-level classes, and the actions generating the structure, the
+/// configuration, root and top-level classes, its commands, and the actions generating the structure, the
 /// code, and both with the result opened; each named after the discipline. A PLC discipline
 /// (ADR-0193) has function blocks for components and the replace tokens `M8B_`/`_M8E`.
 pub fn create(doc: &Document, lib: ObjectId, name: &str, plc: bool) -> Result<Vec<Change>, String> {
@@ -389,19 +373,37 @@ pub fn create(doc: &Document, lib: ObjectId, name: &str, plc: bool) -> Result<Ve
         conf.props.insert_raw(k, 0, v);
     }
     push(&mut work, vec![Change::Insert(conf)], &mut out);
-    // ECM-037: three actions on the mechatronic components, editable suggestions.
+    // ECM-037: the discipline's own commands, which its actions call.
+    let command_name = |suffix: &str| format!("{name}{suffix}Command");
+    for (suffix, native) in COMMANDS {
+        use crate::config_method as me;
+        let (c, ch) = me::add_command(&work, lib, &command_name(suffix))?;
+        push(&mut work, vec![ch], &mut out);
+        let (m, ch) = me::add_method(&work, c, me::EXECUTE, me::Language::Native)?;
+        push(&mut work, vec![ch], &mut out);
+        let draft = me::MethodDraft {
+            name: me::EXECUTE.into(),
+            language: me::Language::Native.key().into(),
+            arguments: "Project: String\nDiscipline: String".into(),
+            native: native.into(),
+            ..me::MethodDraft::default()
+        };
+        let cs = me::set_method(&work, m, &draft)?;
+        push(&mut work, cs, &mut out);
+    }
+    // Three actions on the mechatronic components, editable suggestions.
     let project = "=project().name()".to_string();
     for (suffix, label, calls) in [
         (
             "GenerateStructure",
             "Generate structure",
-            vec![GENERATE_STRUCTURE],
+            vec!["GenerateStructure"],
         ),
-        ("GenerateCode", "Generate code", vec![GENERATE_CODE]),
+        ("GenerateCode", "Generate code", vec!["GenerateCode"]),
         (
             "GenerateAndOpen",
             "Generate structure and code, open",
-            vec![GENERATE_STRUCTURE, GENERATE_CODE, OPEN_INTERNAL],
+            vec!["GenerateStructure", "GenerateCode", "Open"],
         ),
     ] {
         let (a, c) = crate::config_action::add_action(
@@ -417,7 +419,7 @@ pub fn create(doc: &Document, lib: ObjectId, name: &str, plc: bool) -> Result<Ve
             let c = crate::config_action::add_call(
                 &work,
                 a,
-                command,
+                &format!("{lib_name}.{}", command_name(command)),
                 &[project.clone(), name.to_string()],
             )?;
             push(&mut work, vec![c], &mut out);
@@ -585,7 +587,14 @@ pub fn rejected(doc: &Document, s: &Structure, d: &Discipline) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: PathBuf,
-    pub text: String,
+    /// A file passed through may be no text (a picture beside a page).
+    pub content: Vec<u8>,
+}
+
+impl File {
+    pub fn text(&self) -> std::borrow::Cow<'_, str> {
+        String::from_utf8_lossy(&self.content)
+    }
 }
 
 /// What generating a discipline's code gives (ECM-035, ECM-038).
@@ -597,28 +606,73 @@ pub struct Generated {
     pub messages: Vec<String>,
 }
 
+/// Reads the resource of the class given, by the path it names.
+pub type Read<'r> = dyn FnMut(ObjectId, &str) -> Result<Vec<u8>, String> + 'r;
+
 /// The generator of one structure: templates compiled once per resource (ADR-0180).
 struct Generator<'r> {
-    read: &'r mut dyn FnMut(&str) -> Result<String, String>,
+    read: &'r mut Read<'r>,
     parser: Parser,
-    compiled: HashMap<String, std::rc::Rc<crate::config_text::Template>>,
+    /// The parameter naming folders and files, empty for the component's name (ECM-035).
+    name_parameter: String,
+    compiled: HashMap<ObjectId, std::rc::Rc<crate::config_text::Template>>,
+    /// The file each component's text went into.
+    placed: HashMap<ObjectId, PathBuf>,
+}
+
+/// The class giving component `id` its resource, with the path it names.
+fn resource(doc: &Document, id: ObjectId) -> Option<(ObjectId, String)> {
+    let c = cc::class_named(doc, doc.get(id)?.text(cc::OF_KEY))?;
+    cc::ancestors(doc, c).into_iter().find_map(|a| {
+        let r = a.text(crate::config_discipline::RESOURCE_KEY).trim();
+        (!r.is_empty()).then(|| (a.id, r.to_string()))
+    })
+}
+
+/// `name` as one part of a path: what separates folders or is refused by a file system
+/// becomes `_`.
+fn file_name(name: &str) -> String {
+    let t: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || r#"/\:*?"<>|"#.contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if t.chars().all(|c| c == '.') {
+        "_".repeat(t.len().max(1))
+    } else {
+        t
+    }
 }
 
 impl Generator<'_> {
     /// The text of component `id`: its resource with the parameter sequences replaced by
     /// its values, then run as a template whose `content` is a child's text.
-    fn expand(&mut self, ctx: &mut Context<'_>, id: ObjectId) -> Result<String, String> {
+    fn expand(
+        &mut self,
+        ctx: &mut Context<'_>,
+        id: ObjectId,
+        file: &std::path::Path,
+    ) -> Result<String, String> {
         let doc = ctx.doc;
         let label = cm::absolute_name(doc, id);
-        let resource = crate::config_discipline::resource(doc, id)
-            .ok_or_else(|| format!("{label}: its class references no file"))?;
-        if !self.compiled.contains_key(&resource) {
-            let raw = (self.read)(&resource).map_err(|e| format!("{label}: {e}"))?;
-            let t = crate::config_text::compile(&raw).map_err(|e| format!("{resource}: {e}"))?;
-            self.compiled.insert(resource.clone(), std::rc::Rc::new(t));
+        let (class, path) =
+            resource(doc, id).ok_or_else(|| format!("{label}: its class references no file"))?;
+        self.placed.insert(id, file.to_path_buf());
+        if !self.compiled.contains_key(&class) {
+            let raw = (self.read)(class, &path).map_err(|e| format!("{label}: {e}"))?;
+            let raw = String::from_utf8(raw).map_err(|_| format!("{path} is no text"))?;
+            let t = crate::config_text::compile(&raw).map_err(|e| format!("{path}: {e}"))?;
+            self.compiled.insert(class, std::rc::Rc::new(t));
         }
-        let template = std::rc::Rc::clone(&self.compiled[&resource]);
-        let text = template.render_with(ctx, id, &mut |ctx, child| self.expand(ctx, child))?;
+        let template = std::rc::Rc::clone(&self.compiled[&class]);
+        let text =
+            template.render_with(ctx, id, &mut |ctx, child| self.expand(ctx, child, file))?;
         // ECM-036: the sequences take the component's values.
         let mut out = String::with_capacity(text.len());
         let mut at = 0;
@@ -632,6 +686,25 @@ impl Generator<'_> {
         }
         out.push_str(&text[at..]);
         Ok(out)
+    }
+
+    /// The name of component `id` in the output, without an extension: the value of the name
+    /// parameter when it has one that is not empty (ECM-035).
+    fn named(&self, ctx: &mut Context<'_>, id: ObjectId) -> Result<Option<String>, String> {
+        let doc = ctx.doc;
+        let p = self.name_parameter.trim();
+        let has = !p.is_empty()
+            && doc
+                .get(id)
+                .and_then(|o| cc::class_named(doc, o.text(cc::OF_KEY)))
+                .is_some_and(|c| cc::parameters(doc, c).iter().any(|x| cm::name(x) == p));
+        if !has {
+            return Ok(None);
+        }
+        let v = ctx
+            .parameter(id, p)
+            .map_err(|e| format!("{}.{p}: {e}", cm::absolute_name(doc, id)))?;
+        Ok(Some(crate::config_discipline::text_of(doc, &v)).filter(|t| !t.trim().is_empty()))
     }
 
     /// The output of component `id` and those below it, into folder `dir`.
@@ -650,40 +723,52 @@ impl Generator<'_> {
         else {
             return;
         };
-        let name = doc.get(id).map(cm::name).unwrap_or_default().to_string();
-        let resource = crate::config_discipline::resource(doc, id).unwrap_or_default();
-        let extension = std::path::Path::new(&resource)
+        let given = match self.named(ctx, id) {
+            Ok(n) => n,
+            Err(e) => {
+                out.messages.push(e);
+                None
+            }
+        };
+        let name = || {
+            file_name(
+                given
+                    .as_deref()
+                    .unwrap_or_else(|| doc.get(id).map(cm::name).unwrap_or_default()),
+            )
+        };
+        let (class, path) = resource(doc, id).unwrap_or((c.id, String::new()));
+        // The model may come from another system: both separators part folders.
+        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let extension = std::path::Path::new(file)
             .extension()
             .map(|e| format!(".{}", e.to_string_lossy()))
             .unwrap_or_default();
-        match output_of(doc, c) {
+        let (path, content) = match output_of(doc, c) {
             Output::Folder => {
-                let sub = dir.join(&name);
+                let sub = dir.join(name());
                 out.folders.push(sub.clone());
                 for k in s.children(id) {
                     self.write(ctx, s, *k, &sub, out);
                 }
+                return;
             }
-            Output::File => match (self.read)(&resource) {
-                Ok(text) => out.files.push(File {
-                    path: dir.join(
-                        std::path::Path::new(&resource)
-                            .file_name()
-                            .map_or_else(|| name.clone().into(), PathBuf::from),
-                    ),
-                    text,
-                }),
-                Err(e) => out
-                    .messages
-                    .push(format!("{}: {e}", cm::absolute_name(doc, id))),
-            },
-            Output::Template => match self.expand(ctx, id) {
-                Ok(text) => out.files.push(File {
-                    path: dir.join(format!("{name}{extension}")),
-                    text,
-                }),
-                Err(e) => out.messages.push(e),
-            },
+            Output::File => {
+                let to = if given.is_some() || file.is_empty() {
+                    dir.join(format!("{}{extension}", name()))
+                } else {
+                    dir.join(file)
+                };
+                self.placed.insert(id, to.clone());
+                let content = (self.read)(class, &path)
+                    .map_err(|e| format!("{}: {e}", cm::absolute_name(doc, id)));
+                (to, content)
+            }
+            Output::Template => {
+                let to = dir.join(format!("{}{extension}", name()));
+                let text = self.expand(ctx, id, &to).map(String::into_bytes);
+                (to, text)
+            }
             // A fragment's text goes into the template that loops over it.
             Output::Fragment => {
                 if s.parent(id).is_none() {
@@ -692,24 +777,145 @@ impl Generator<'_> {
                         cm::absolute_name(doc, id)
                     ));
                 }
+                return;
             }
+        };
+        match content {
+            Ok(_) if out.files.iter().any(|f| f.path == path) => out.messages.push(format!(
+                "{}: another component writes {} already",
+                cm::absolute_name(doc, id),
+                path.display()
+            )),
+            Ok(content) => out.files.push(File { path, content }),
+            Err(e) => out.messages.push(e),
         }
     }
 }
 
+/// Marks around a component's id where a link to it goes (ECM-037): characters no document
+/// uses, replaced once every file's place is known.
+const LINK: (char, char) = ('\u{E0F0}', '\u{E0F1}');
+
+/// The text `link()` gives in a template (ECM-037): replaced by the way from the file it
+/// stands in to the place of component `c`.
+pub fn link_mark(c: ObjectId) -> String {
+    format!("{}{c}{}", LINK.0, LINK.1)
+}
+
+/// The anchor of component `c` in a document: its absolute name in letters every format
+/// takes for one.
+pub fn anchor(doc: &Document, c: ObjectId) -> String {
+    cm::absolute_name(doc, c)
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// The way from file `from` to file `to`, both relative to the same folder, as a link writes
+/// it; empty when they are one.
+fn way(from: &std::path::Path, to: &std::path::Path) -> String {
+    if from == to {
+        return String::new();
+    }
+    let parts = |p: &std::path::Path| -> Vec<String> {
+        p.iter().map(|x| x.to_string_lossy().into_owned()).collect()
+    };
+    let (f, t) = (parts(from), parts(to));
+    let common = f
+        .iter()
+        .zip(&t)
+        .take(f.len().saturating_sub(1))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = f.len().saturating_sub(1) - common;
+    std::iter::repeat_n("..".to_string(), up)
+        .chain(t[common..].iter().map(|p| {
+            // What ends a path in a link, or is no part of one.
+            p.replace('%', "%25")
+                .replace(' ', "%20")
+                .replace('#', "%23")
+                .replace('?', "%3F")
+        }))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// The links of `out` resolved: to a component of the discipline, or to the first one
+/// belonging to a mechatronic component.
+fn resolve_links(
+    doc: &Document,
+    s: &Structure,
+    placed: &HashMap<ObjectId, PathBuf>,
+    single: bool,
+    out: &mut Generated,
+) {
+    let target = |c: ObjectId| {
+        let own = |c: ObjectId| placed.get(&c).map(|p| (c, p.clone()));
+        own(c).or_else(|| {
+            s.all()
+                .into_iter()
+                .filter(|m| cc::parent_component(doc, *m) == Some(c))
+                .find_map(own)
+        })
+    };
+    for f in &mut out.files {
+        let Ok(text) = std::str::from_utf8(&f.content) else {
+            continue;
+        };
+        if !text.contains(LINK.0) {
+            continue;
+        }
+        let mut done = String::with_capacity(text.len());
+        for (k, piece) in text.split(LINK.0).enumerate() {
+            let Some((id, rest)) = (k > 0).then(|| piece.split_once(LINK.1)).flatten() else {
+                done.push_str(piece);
+                continue;
+            };
+            match ObjectId::parse(id).and_then(|c| {
+                target(c).ok_or(c).map_or_else(
+                    |c| {
+                        out.messages.push(format!(
+                            "{}: no document holds {}, which it links to",
+                            f.path.display(),
+                            cm::absolute_name(doc, c)
+                        ));
+                        None
+                    },
+                    Some,
+                )
+            }) {
+                Some((c, to)) => {
+                    if !single {
+                        done.push_str(&way(&f.path, &to));
+                    }
+                    done.push('#');
+                    done.push_str(&anchor(doc, c));
+                }
+                None => done.push('#'),
+            }
+            done.push_str(rest);
+        }
+        f.content = done.into_bytes();
+    }
+}
+
 /// The files of structure `s` (ECM-035): each root written into the discipline's folder;
-/// `read` gives a resource's text by its name, and `ctx` evaluates the formulas (with `s` as
-/// its discipline structure).
-pub fn generate(
+/// `read` gives a class's resource, `ctx` evaluates the formulas (with `s` as its discipline
+/// structure), and folders and files are named by the parameter `name_parameter` where a
+/// component has it. With one file for all, its name is the discipline's.
+pub fn generate<'r>(
     ctx: &mut Context<'_>,
     s: &Structure,
     d: &Discipline,
-    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    name_parameter: &str,
+    read: &'r mut Read<'r>,
 ) -> Generated {
     let mut g = Generator {
         read,
         parser: d.parser.clone(),
+        name_parameter: name_parameter.to_string(),
         compiled: HashMap::new(),
+        placed: HashMap::new(),
     };
     let mut out = Generated {
         messages: s.messages.clone(),
@@ -717,6 +923,26 @@ pub fn generate(
     };
     for r in &s.roots {
         g.write(ctx, s, *r, std::path::Path::new(""), &mut out);
+    }
+    resolve_links(ctx.doc, s, &g.placed, d.single_file, &mut out);
+    if d.single_file && !out.files.is_empty() {
+        let extension = out.files[0]
+            .path
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
+        let mut content = Vec::new();
+        for f in &out.files {
+            if content.last().is_some_and(|b| *b != b'\n') {
+                content.push(b'\n');
+            }
+            content.extend(&f.content);
+        }
+        out.folders.clear();
+        out.files = vec![File {
+            path: format!("{}{extension}", file_name(&d.name)).into(),
+            content,
+        }];
     }
     out
 }
@@ -802,14 +1028,14 @@ mod tests {
         }
     }
 
-    fn resources(files: &[(&str, &str)]) -> impl FnMut(&str) -> Result<String, String> {
+    fn resources(files: &[(&str, &str)]) -> impl FnMut(ObjectId, &str) -> Result<Vec<u8>, String> {
         let map: HashMap<String, String> = files
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect();
-        move |r: &str| {
+        move |_, r: &str| {
             map.get(r)
-                .cloned()
+                .map(|t| t.clone().into_bytes())
                 .ok_or_else(|| format!("{r}: no such file"))
         }
     }
@@ -818,7 +1044,7 @@ mod tests {
         let d = discipline(doc, name).unwrap();
         let s = structure(doc, root, &d);
         let mut ctx = Context::new(doc).in_structure(&s);
-        generate(&mut ctx, &s, &d, &mut resources(files))
+        generate(&mut ctx, &s, &d, "Label", &mut resources(files))
     }
 
     #[test]
@@ -837,6 +1063,13 @@ mod tests {
                 named(&format!("L.Report{a}")).as_deref(),
                 Some(crate::config_action::ACTION_CLASS)
             );
+        }
+        for (suffix, native) in COMMANDS {
+            let c =
+                crate::config_method::command_named(&m.doc, &format!("L.Report{suffix}Command"))
+                    .unwrap();
+            let e = crate::config_method::command_method(&m.doc, c.id).unwrap();
+            assert_eq!(e.text(crate::config_method::NATIVE_KEY), native);
         }
         let top = cc::class_named(&m.doc, "L.ReportComponent").unwrap();
         assert!(
@@ -878,8 +1111,17 @@ mod tests {
         assert_eq!(s.len(), 5, "{s:?}");
         assert_eq!(&text[s[0].start..s[0].end], "#{Integer:N=3}");
         assert_eq!(s[1].comment.as_deref(), Some("Installation site"));
-        let cs = missing_parameters(&m.doc, line, text, &Parser::default(), false).unwrap();
-        assert_eq!(cs.len(), 3, "N once, Location, Plain; Existing kept");
+        let cs = crate::config_resource::parameters_from_text(
+            &m.doc,
+            line,
+            text,
+            &Parser::default(),
+            false,
+            &Default::default(),
+        )
+        .unwrap();
+        let new = cs.iter().filter(|c| matches!(c, Change::Insert(_)));
+        assert_eq!(new.count(), 3, "N once, Location, Plain; Existing kept");
         m.apply(cs);
         let c = cc::class_named(&m.doc, "L.Line").unwrap();
         let p = |n: &str| {
@@ -994,13 +1236,21 @@ mod tests {
             set_output(c, Output::Fragment),
             crate::config_discipline::set_resource(c, &file),
         ]);
-        let cs = missing_parameters(&m.doc, c, &src, &d.parser, true).unwrap();
+        let cs = crate::config_resource::parameters_from_text(
+            &m.doc,
+            c,
+            &src,
+            &d.parser,
+            true,
+            &Default::default(),
+        )
+        .unwrap();
         m.apply(cs);
         (file, src)
     }
 
     fn texts(g: &Generated) -> String {
-        g.files.iter().map(|f| f.text.as_str()).collect()
+        g.files.iter().map(|f| f.text().into_owned()).collect()
     }
 
     #[test]
@@ -1253,7 +1503,15 @@ mod tests {
                 set_output(c, out),
                 crate::config_discipline::set_resource(c, r),
             ]);
-            let cs = missing_parameters(&m.doc, c, src, &d.parser, true).unwrap();
+            let cs = crate::config_resource::parameters_from_text(
+                &m.doc,
+                c,
+                src,
+                &d.parser,
+                true,
+                &Default::default(),
+            )
+            .unwrap();
             m.apply(cs);
         }
         m.apply(vec![Change::set(
@@ -1291,7 +1549,7 @@ mod tests {
         assert!(g.messages.is_empty(), "{:?}", g.messages);
         assert_eq!(g.files.len(), 1);
         assert_eq!(
-            g.files[0].text,
+            g.files[0].text(),
             "FUNCTION_BLOCK \"Station\"\n\
              VAR_INPUT\n  Auto : BOOL := FALSE;\nEND_VAR\n\
              VAR\n  XAxis : \"Axis\";\n  YAxis : \"Axis\";\nEND_VAR\n\
@@ -1334,7 +1592,7 @@ mod tests {
         assert_eq!(g.files.len(), 1);
         assert_eq!(g.files[0].path, PathBuf::from("Out/Doc.txt"));
         assert_eq!(
-            g.files[0].text,
+            g.files[0].text(),
             "Parts of Feeder\n== Actuators ==\n1. V1\n2. V2\n== Sensors ==\n1. B1\n"
         );
     }
@@ -1377,7 +1635,7 @@ mod tests {
         let (doc, root) = tutorial(false);
         let g = run(&doc, root, "Report", TUTORIAL);
         assert_eq!(
-            g.files[0].text,
+            g.files[0].text(),
             "Parts of Feeder\n== Actuators ==\n1. B1\n2. V1\n3. V2\n== Sensors ==\n"
         );
         // A plug no socket takes is a message, and the line still goes somewhere.
@@ -1387,7 +1645,7 @@ mod tests {
         apply_raw(&mut doc, vec![c]);
         let g = run(&doc, root, "Report", TUTORIAL);
         assert_eq!(g.messages.len(), 1, "{:?}", g.messages);
-        assert!(g.files[0].text.contains("V1"));
+        assert!(g.files[0].text().contains("V1"));
         // A missing resource is a message.
         let g = run(&doc, root, "Report", &TUTORIAL[..1]);
         assert!(
@@ -1434,7 +1692,119 @@ mod tests {
             let rows: String = (1..=stations)
                 .map(|k| format!("<tr><td>{k}</td><td>S{k}</td></tr>\n"))
                 .collect();
-            assert_eq!(g.files[0].text, format!("<table>\n{rows}</table>\n"));
+            assert_eq!(g.files[0].text(), format!("<table>\n{rows}</table>\n"));
         }
+    }
+
+    #[test]
+    fn names_links_and_one_file_for_all() {
+        // ECM-035: the name parameter names folders and files, a file passed through keeps
+        // its extension and its bytes. ECM-037: links lead to the referenced component's
+        // document, and one file can take all contents.
+        let mut m = M::new();
+        let cs = create(&m.doc, m.lib, "Site", false).unwrap();
+        m.apply(cs);
+        let folder = m.class("Dir", "L.SiteComponent", &["Page", "Picture"], true);
+        m.apply(vec![set_output(folder, Output::Folder)]);
+        m.param(folder, "Label", "String", "Station 1/A");
+        let text = |m: &mut M, n: &str, out: Output, resource: &str, below: &[&str]| {
+            let id = m.class(n, "L.SiteComponent", below, false);
+            m.apply(vec![
+                set_output(id, out),
+                crate::config_discipline::set_resource(id, resource),
+            ]);
+            id
+        };
+        let page = text(&mut m, "Page", Output::Template, "page.html", &["Entry"]);
+        m.param(page, "Text", "String", "");
+        text(&mut m, "Entry", Output::Fragment, "entry.html", &[]);
+        let picture = text(&mut m, "Picture", Output::File, "art/logo.png", &[]);
+        m.param(picture, "Label", "String", "Sign");
+        let valve = m.class("Valve", cc::MECHATRONIC, &[], true);
+        m.install(valve, "Entry", "L.Entry", &[]);
+        let machine = m.class("Machine", cc::MECHATRONIC, &["Valve"], true);
+        m.install(machine, "Out", "L.Dir", &[]);
+        m.install(
+            machine,
+            "Index",
+            "L.Page",
+            &[("Text", "=mc.mos('L.Valve').first.link()")],
+        );
+        m.install(machine, "Logo", "L.Picture", &[]);
+        let root = m.project();
+        let k = m.instance(root, "L.Machine", "M");
+        m.instance(k, "L.Valve", "V1");
+        let png: &[u8] = &[0x89, b'P', 0xff, 0];
+        let files = |_: ObjectId, r: &str| match r {
+            "page.html" => {
+                Ok(b"<a href='#{Text}'>(*{LOOP:dos}*)(*{content}*)(*{END_LOOP}*)".to_vec())
+            }
+            "entry.html" => Ok(b"<p id='(*{anchor}*)'>".to_vec()),
+            "art/logo.png" => Ok(png.to_vec()),
+            r => Err(format!("{r}: no such file")),
+        };
+        let run = |doc: &Document| {
+            let d = discipline(doc, "Site").unwrap();
+            let s = structure(doc, root, &d);
+            let mut ctx = Context::new(doc).in_structure(&s);
+            generate(&mut ctx, &s, &d, "Label", &mut { files })
+        };
+        let g = run(&m.doc);
+        assert!(g.messages.is_empty(), "{:?}", g.messages);
+        assert_eq!(g.folders, [PathBuf::from("Station 1_A")]);
+        let of = |n: &str| {
+            let p = PathBuf::from("Station 1_A").join(n);
+            g.files.iter().find(|f| f.path == p).unwrap()
+        };
+        assert_eq!(of("Sign.png").content, png);
+        assert_eq!(
+            of("Index.html").text(),
+            "<a href='#P-M-V1-Entry'><p id='P-M-V1-Entry'>"
+        );
+        let conf = discipline(&m.doc, "Site").unwrap().id;
+        m.apply(vec![Change::set(conf, SINGLE_FILE_KEY, Value::Bool(true))]);
+        let g = run(&m.doc);
+        assert_eq!(g.files.len(), 1);
+        assert!(g.folders.is_empty());
+        assert_eq!(g.files[0].path.file_stem().unwrap(), "Site");
+
+        let p = std::path::Path::new;
+        assert_eq!(way(p("a/b.html"), p("a/c d.html")), "c%20d.html");
+        assert_eq!(way(p("a/b.html"), p("c/d.html")), "../c/d.html");
+        assert_eq!(way(p("b.html"), p("b.html")), "");
+        assert_eq!(file_name(".."), "__");
+    }
+
+    #[test]
+    fn a_discipline_creates_parameters_in_its_unit() {
+        // ECM-036, ECM-037: the parameter unit takes the definitions.
+        let mut m = M::new();
+        let cs = create(&m.doc, m.lib, "Report", false).unwrap();
+        m.apply(cs);
+        let line = m.text("Line", Output::Fragment, "line.txt", &[]);
+        let res = crate::config_resource::Resolution {
+            discipline_unit: "L.TextParameters".into(),
+            create_parameters: true,
+            create_units: true,
+            ..Default::default()
+        };
+        let cs = crate::config_resource::parameters_from_text(
+            &m.doc,
+            line,
+            "#{Integer:N=3//Count}",
+            &Parser::default(),
+            false,
+            &res,
+        )
+        .unwrap();
+        m.apply(cs);
+        assert!(crate::config_param_def::named(&m.doc, "L.TextParameters.N").is_some());
+        let c = cc::class_named(&m.doc, "L.Line").unwrap();
+        let p = cc::parameters(&m.doc, c)
+            .into_iter()
+            .find(|p| cm::name(p) == "N")
+            .unwrap();
+        assert_eq!(cc::param_type(&m.doc, p), "Integer");
+        assert_eq!(p.text(cc::FORMULA_KEY), "3");
     }
 }

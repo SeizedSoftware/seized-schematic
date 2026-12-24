@@ -97,6 +97,7 @@
 "config.model_variables" = { kind = "tabler", from = "variable" }
 "config.abort_on_error" = { kind = "own", from = "a warning triangle" }
 "config.create_instance" = { kind = "own", from = "a class block giving a placed component, with a plus" }
+"config.open_component" = { kind = "own", from = "a page with a symbol leading back to a class block" }
 "config.new_project" = { kind = "own", from = "a folder with a plus" }
 "config.clear_values" = { kind = "own", from = "lines of values with a cross" }
 "config.update_variants" = { kind = "own", from = "two blocks with refresh arrows" }
@@ -598,6 +599,7 @@
 "insert.connected_functions" = { kind = "own", from = "device + connected devices" }
 "data.segment_template_navigator" = { kind = "own", from = "segment + dashed template box" }
 "data.pipings_navigator" = { kind = "own", from = "bent pipe + flange" }
+"view.layout_space_views" = { kind = "own", from = "a box in a picture frame" }
 "data.layout_spaces_navigator" = { kind = "own", from = "box over floor plane" }
 "layout_space.import_design_space" = { kind = "own", from = "a cube in a frame with an incoming arrow" }
 "layout_space.import_step" = { kind = "own", from = "box with incoming arrow" }

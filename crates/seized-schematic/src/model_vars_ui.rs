@@ -56,6 +56,11 @@ impl ModelVarsDialog {
     }
 }
 
+/// Whether variable `key` is a password.
+fn secret(key: &str) -> bool {
+    mv::variable(key).is_some_and(|v| v.kind == Kind::Secret)
+}
+
 fn write(path: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
     std::fs::write(path, mv::export(values)).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -72,8 +77,14 @@ impl AppState {
 
     /// Sets the model variables of `values` (key → text) through the unit of work.
     pub fn set_model_variables(&mut self, values: &BTreeMap<String, String>) -> Result<(), String> {
+        let mut values = values.clone();
+        for (_, v) in values.iter_mut().filter(|(k, _)| secret(k)) {
+            if let Some(typed) = v.strip_prefix(mv::TYPED) {
+                *v = seized_core::config_secret::seal(&self.config_key()?, typed)?;
+            }
+        }
         let doc = self.config_doc().ok_or("Choose a model file")?;
-        let cs = mv::set(doc, values)?;
+        let cs = mv::set(doc, &values)?;
         self.config_commit("Model variables", cs)
     }
 
@@ -108,7 +119,9 @@ impl AppState {
     pub fn import_model_variables(&mut self, path: &Path) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let file = mv::read(&text)?;
-        self.set_model_variables(&mv::imported(&BTreeMap::new(), &file, true))?;
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let values = mv::imported(&mv::all(doc), &file, true);
+        self.set_model_variables(&values)?;
         self.save_model()
     }
 }
@@ -124,6 +137,28 @@ fn value_ui(
     match v.kind {
         Kind::Text => {
             ui.text_edit_singleline(value).labelled_by(label);
+        }
+        Kind::Secret => {
+            // What is stored is not shown; typing replaces it.
+            let mut typed = value
+                .strip_prefix(mv::TYPED)
+                .unwrap_or_default()
+                .to_string();
+            let hint = if value.is_empty() { "" } else { i.tr("Stored") };
+            let r = ui
+                .add(
+                    egui::TextEdit::singleline(&mut typed)
+                        .password(true)
+                        .hint_text(hint),
+                )
+                .labelled_by(label);
+            if r.changed() {
+                *value = if typed.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}{typed}", mv::TYPED)
+                };
+            }
         }
         Kind::Bool => {
             let mut on = value == "true";

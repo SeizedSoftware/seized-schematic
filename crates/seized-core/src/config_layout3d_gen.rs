@@ -8,24 +8,51 @@
 //! boxes or 3D macros.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::command::{Change, apply_raw};
 use crate::config_component::{self as cc, Datum};
 use crate::config_discipline::Structure;
 use crate::config_layout3d::{self as l3, AngleUnit, Class3d, Mate};
 use crate::config_model as cm;
-use crate::devices3d::{self as d3, Busbars};
+use crate::devices3d::{self as d3, Body, Busbars};
 use crate::drilling::{self, Cutout, DrillType, Subtype};
+use crate::identifier::{Block, DEVICE_BLOCKS, Syntax};
 use crate::logic3d::{self as lg, Kind};
 use crate::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind, Store};
 use crate::object::{Document, Object, ObjectId};
+use crate::part_macro::{self, MacroRef};
+use crate::part_reference as pr;
+use crate::parts;
 use crate::placement3d as p3;
+use crate::value::Value;
 use seized_geom::model3d::{Model, Quat, Rigid};
 use seized_geom::view3d::v3;
 
-/// Loads variant `letter` of the 3D macro file `path`: its objects, parents before children,
-/// their models stored in the project already.
-pub type Macros<'a> = dyn FnMut(&str, char) -> Result<Vec<Object>, String> + 'a;
+/// Where a 3D macro is named: by a component's parameter, or by its part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum MacroFile<'a> {
+    Component(&'a str),
+    Part(&'a MacroRef),
+}
+
+/// A 3D macro's body and the size of the box around it along its axes.
+pub type Sized3d = (Arc<Body>, (f64, f64, f64));
+
+/// Loads a variant (the file's first without a letter) of a 3D macro, its models stored in
+/// the project already, with the size of the box around it.
+pub type Macros<'a> = dyn FnMut(MacroFile<'_>, Option<char>) -> Result<Sized3d, String> + 'a;
+
+/// What the generator takes from outside the two models.
+pub struct Sources<'a> {
+    /// The parameter choosing a 3D macro's variant.
+    pub variant_param: &'a str,
+    /// The parts database (ECM-056, ECM-060).
+    pub parts: Option<&'a Document>,
+    /// How device tags are written.
+    pub syntax: &'a Syntax,
+    pub macros: &'a mut Macros<'a>,
+}
 
 /// What a component became in the schematic project.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,9 +83,14 @@ pub enum Placed {
         id: ObjectId,
         poles: Vec<(String, ObjectId)>,
         holders: Vec<f64>,
+        /// A bar's width.
+        width: f64,
     },
-    /// An area or a cut-out.
-    On(ObjectId),
+    /// An area or a cut-out, with its handles: other objects are placed by them.
+    On {
+        id: ObjectId,
+        handles: Vec<(String, Rigid)>,
+    },
 }
 
 impl Placed {
@@ -66,8 +98,21 @@ impl Placed {
         match self {
             Placed::Item { handles, .. }
             | Placed::Surface { handles, .. }
-            | Placed::Rail { handles, .. } => handles,
+            | Placed::Rail { handles, .. }
+            | Placed::On { handles, .. } => handles,
             _ => &[],
+        }
+    }
+
+    /// The object it is in the schematic project.
+    pub fn id(&self) -> ObjectId {
+        match self {
+            Placed::Space(id)
+            | Placed::Item { id, .. }
+            | Placed::Surface { id, .. }
+            | Placed::Rail { id, .. }
+            | Placed::Busbar { id, .. }
+            | Placed::On { id, .. } => *id,
         }
     }
 }
@@ -98,13 +143,45 @@ pub fn enclosure_handles(w: f64, d: f64) -> Vec<(String, (f64, f64))> {
 }
 
 /// A device's own handles (ADR-0186, ECM-054, ECM-063) for a box `w` × `h`: C its reference
-/// point (bottom left of its back), M4 the middle of its left edge, M2 of its right edge.
+/// point (bottom left of its back), and the middles of its edges clockwise from the top: M1
+/// top, M2 right, M3 bottom, M4 left.
 pub fn device_handles(w: f64, h: f64) -> Vec<(String, Rigid)> {
     vec![
         ("C".into(), at(0.0, 0.0, 0.0)),
-        ("M4".into(), at(0.0, h / 2.0, 0.0)),
+        ("M1".into(), at(w / 2.0, h, 0.0)),
         ("M2".into(), at(w, h / 2.0, 0.0)),
+        ("M3".into(), at(w / 2.0, 0.0, 0.0)),
+        ("M4".into(), at(0.0, h / 2.0, 0.0)),
     ]
+}
+
+/// The handles of 3D macro `body` of `size` on what it stands on (ECM-064): the mounting
+/// points, handles and base points it names, then those of the box around it, C being where
+/// the macro itself is held.
+fn body_handles(body: &Body, size: (f64, f64, f64)) -> Vec<(String, Rigid)> {
+    let mut alone = Document::new();
+    for o in &body.elements {
+        alone.insert(o.clone());
+    }
+    let mut out: Vec<(String, Rigid)> = body
+        .elements
+        .iter()
+        .filter(|o| {
+            matches!(
+                lg::kind(o),
+                Some(Kind::MountingPoint | Kind::Handle | Kind::BasePoint)
+            ) && !o.text(lg::NAME_KEY).is_empty()
+        })
+        .map(|o| (o.text(lg::NAME_KEY).to_string(), lg::world(&alone, o)))
+        .collect();
+    let corner = at(body.corner.0, body.corner.1, 0.0);
+    out.push(("C".into(), Rigid::IDENTITY));
+    out.extend(
+        device_handles(size.0, size.1)
+            .into_iter()
+            .map(|(n, f)| (n, corner.then_inner(&f))),
+    );
+    out
 }
 
 /// A rail's or duct's corners on the surface (ECM-061): V1 bottom left, V2 bottom right, V3
@@ -198,12 +275,34 @@ fn map_number(d: &Datum, keys: &[&str]) -> Result<Option<f64>, String> {
     Ok(None)
 }
 
+/// A map's text entry `k` (any case), if present.
+fn map_text(d: &Datum, k: &str) -> Option<String> {
+    let Datum::Map(_, m) = d else {
+        return None;
+    };
+    m.iter().find_map(|(key, v)| match key {
+        Datum::Str(s) if s.eq_ignore_ascii_case(k) => text_of(v),
+        _ => None,
+    })
+}
+
+/// The drilling pattern a cut-out's `SupplementaryMap` names (ECM-059), when it is of type 8.
+fn pattern_name(d: &Datum) -> Result<Option<String>, String> {
+    if map_number(d, &["type"])? != Some(8.0) {
+        return Ok(None);
+    }
+    map_text(d, "pattern")
+        .map(Some)
+        .ok_or_else(|| "A cut-out of type 8 names its drilling pattern".into())
+}
+
 /// A cut-out's shape from its `SupplementaryMap` (ECM-059): `type` 1 drill hole (`diameter`
 /// or `width`), 2 threaded hole (`diameter`), 3 rectangle (`width`, `height`, optionally
 /// `radius` or `chamfer`), 4 slotted hole (`length`, `height`), 5 hexagon and 6 octagon
-/// (`edge`), 7 user-defined (`file`); 8, a drilling pattern, is refused (KNOWN-GAPS).
+/// (`edge`), 7 user-defined (`file`). Type 8, a drilling pattern, is several cut-outs: see
+/// [`pattern_name`].
 pub fn cutout_shape(d: &Datum) -> Result<(DrillType, Subtype, [f64; 3], String), String> {
-    let Datum::Map(_, m) = d else {
+    if !matches!(d, Datum::Map(..)) {
         return Err("A cut-out needs its SupplementaryMap with its type".into());
     };
     let num = |k: &str| -> Result<f64, String> { Ok(map_number(d, &[k])?.unwrap_or(0.0)) };
@@ -253,16 +352,9 @@ pub fn cutout_shape(d: &Datum) -> Result<(DrillType, Subtype, [f64; 3], String),
             [num("edge")?, 0.0, 0.0],
         ),
         7 => {
-            let file = m
-                .iter()
-                .find_map(|(k, v)| match k {
-                    Datum::Str(s) if s.eq_ignore_ascii_case("file") => text_of(v),
-                    _ => None,
-                })
-                .unwrap_or_default();
+            let file = map_text(d, "file").unwrap_or_default();
             return Ok((DrillType::Outline, Subtype::Square, [0.0; 3], file));
         }
-        8 => return Err("Drilling-pattern cut-outs (type 8) are not generated yet".into()),
         other => return Err(format!("{other} is no cut-out type: 1 to 8")),
     };
     Ok((kind, sub, dims, String::new()))
@@ -337,6 +429,9 @@ struct State {
     /// busbar's poles the next part starts.
     rail_next: HashMap<ObjectId, Rigid>,
     bus_next: HashMap<ObjectId, f64>,
+    /// The holders modelled as components on a busbar system: start and width along the bars
+    /// (ECM-065).
+    bus_holders: HashMap<ObjectId, Vec<(f64, f64)>>,
 }
 
 impl State {
@@ -349,7 +444,9 @@ impl State {
                 self.placed
                     .keys()
                     .copied()
-                    .find(|k| doc.get(*k).is_some_and(|o| cm::name(o) == t))
+                    .filter(|k| doc.get(*k).is_some_and(|o| cm::name(o) == t))
+                    // The same one at every run when several have the name.
+                    .min()
             })
             .or_else(|| self.ids.get(t).copied())
     }
@@ -387,50 +484,278 @@ impl State {
 }
 
 /// Generates the 3D layout of structure `s` (of configurator model `cdoc`) into schematic
-/// project `sdoc`, whose layout spaces for the layout space components are `spaces`; the
-/// parameter named `variant_param` selects 3D macros' variants, `macros` loads them.
+/// project `sdoc`, whose layout spaces for the layout space components are `spaces`. The parts
+/// the components name are copied into the project first.
 pub fn generate(
     cdoc: &Document,
     s: &Structure,
     sdoc: &Document,
     spaces: &HashMap<ObjectId, ObjectId>,
-    (variant_param, macros): (&str, &mut Macros<'_>),
+    from: Sources<'_>,
     store: &mut Store<'_>,
 ) -> Generated {
+    let Sources {
+        variant_param,
+        parts,
+        syntax,
+        macros,
+    } = from;
     let cx = Inputs {
         cdoc,
         s,
         spaces,
         unit: l3::angle_unit(cdoc),
         variant_param,
+        syntax,
     };
     let mut work = sdoc.clone();
     let mut st = State::default();
     let mut out = Generated::default();
-    for c in s.all() {
-        let Some(k) = l3::class_of(cdoc, c) else {
-            continue;
-        };
-        let label = cm::absolute_name(cdoc, c);
-        match place_one(&cx, &work, &mut st, (c, k), macros, store) {
-            Ok((p, cs)) => {
-                apply_raw(&mut work, cs.clone());
-                out.changes.extend(cs);
-                if let Ok(Some(marker)) = typed(cdoc, c, &["MateMarker"]).map(|d| text_of(&d)) {
-                    st.markers.insert(marker, c);
-                }
-                if k == Class3d::Plane
-                    && let Ok(Some(id)) = typed(cdoc, c, &["Id"]).map(|d| text_of(&d))
-                {
-                    st.ids.insert(id, c);
-                }
-                st.placed.insert(c, p);
+    take_parts(&cx, parts, &mut work, &mut out);
+    // In structure order, but one placed relative to a component further on waits for it, and
+    // what it carries waits with it. When nothing moves any more the rest is tried as it is:
+    // each says then what it misses.
+    let mut waiting = s.all();
+    let mut last = false;
+    while !waiting.is_empty() {
+        let mut later: Vec<ObjectId> = Vec::new();
+        let before = waiting.len();
+        for c in waiting {
+            let Some(k) = l3::class_of(cdoc, c) else {
+                continue;
+            };
+            let missing = || {
+                s.parent(c).is_some_and(|p| later.contains(&p))
+                    || mate_of(&cx, c).ok().flatten().is_some_and(|m| {
+                        m.dest
+                            .target
+                            .as_deref()
+                            .is_some_and(|t| st.target(cdoc, t).is_none())
+                    })
+            };
+            if !last && missing() {
+                later.push(c);
+                continue;
             }
-            Err(e) => out.messages.push(format!("{label}: {e}")),
+            let label = cm::absolute_name(cdoc, c);
+            match place_one(&cx, &work, &mut st, (c, k), macros, store) {
+                Ok((p, cs)) => {
+                    apply_raw(&mut work, cs.clone());
+                    out.changes.extend(cs);
+                    if let Ok(Some(marker)) = typed(cdoc, c, &["MateMarker"]).map(|d| text_of(&d)) {
+                        st.markers.insert(marker, c);
+                    }
+                    if k == Class3d::Plane
+                        && let Ok(Some(id)) = typed(cdoc, c, &["Id"]).map(|d| text_of(&d))
+                    {
+                        st.ids.insert(id, c);
+                    }
+                    st.placed.insert(c, p);
+                }
+                Err(e) => out.messages.push(format!("{label}: {e}")),
+            }
         }
+        last = later.len() == before;
+        waiting = later;
     }
     out.placed = st.placed;
     out
+}
+
+/// The mate placing component `c`, if it has one.
+fn mate_of(cx: &Inputs<'_>, c: ObjectId) -> Result<Option<Mate>, String> {
+    l3::mate(&typed(cx.cdoc, c, &["MateMap", "Mate"])?, cx.unit)
+}
+
+/// The part component `c` names (ECM-053): its number and variant.
+fn part_named(cdoc: &Document, c: ObjectId) -> Result<Option<(String, String)>, String> {
+    let Some(number) = text_of(&typed(cdoc, c, &["PartNumber"])?) else {
+        return Ok(None);
+    };
+    let variant = text_of(&typed(cdoc, c, &["ArticleVariant"])?).unwrap_or_default();
+    Ok(Some((number, variant)))
+}
+
+/// The parts and drilling patterns the components of the structure name, copied from parts
+/// database `central` into the project where it does not have them; a message for each that
+/// neither has.
+fn take_parts(
+    cx: &Inputs<'_>,
+    central: Option<&Document>,
+    work: &mut Document,
+    out: &mut Generated,
+) {
+    let mut wanted: Vec<(String, String)> = Vec::new();
+    let mut patterns: Vec<String> = Vec::new();
+    for c in cx.s.all() {
+        let label = || cm::absolute_name(cx.cdoc, c);
+        // A value that cannot be calculated is reported where the component is placed.
+        if let Ok(Some((number, variant))) = part_named(cx.cdoc, c)
+            && pr::stored(work, &number, &variant).is_none()
+            && !wanted.contains(&(number.clone(), variant.clone()))
+        {
+            // Without a parts database one message about that is enough: the caller's.
+            let Some(central) = central else { continue };
+            if parts::find(central, &number, &variant).is_some() {
+                wanted.push((number, variant));
+            } else {
+                out.messages.push(
+                    format!("{}: there is no part {number} {variant}", label())
+                        .trim()
+                        .into(),
+                );
+            }
+        }
+        if l3::class_of(cx.cdoc, c) == Some(Class3d::Cutout)
+            && let Ok(d) = typed(cx.cdoc, c, &["SupplementaryMap"])
+            && let Ok(Some(p)) = pattern_name(&d)
+            && drilling::pattern(work, &p).is_none()
+            && !patterns.contains(&p)
+        {
+            patterns.push(p);
+        }
+    }
+    if wanted.is_empty() && patterns.is_empty() {
+        return;
+    }
+    let Some(central) = central else { return };
+    match pr::store_parts(work, central, &wanted) {
+        Ok(cs) => {
+            apply_raw(work, cs.clone());
+            out.changes.extend(cs);
+        }
+        Err(e) => out.messages.push(e),
+    }
+    let Some(store) = pr::store(work).map(|o| o.id) else {
+        return;
+    };
+    for p in patterns {
+        // A copied part may have brought it.
+        if drilling::pattern(work, &p).is_some() {
+            continue;
+        }
+        if let Some(o) = drilling::pattern(central, &p) {
+            let cs: Vec<Change> = central
+                .copy_subtree(o.id, Some(store))
+                .into_iter()
+                .map(Change::Insert)
+                .collect();
+            apply_raw(work, cs.clone());
+            out.changes.extend(cs);
+        }
+    }
+}
+
+/// What a component looks like: its 3D macro, or its part's, with the box around it, and its
+/// part's size.
+struct Shape {
+    body: Option<Sized3d>,
+    /// Width, height and depth.
+    part: Option<(f64, f64, f64)>,
+}
+
+/// The shape of component `c` (ECM-056, ECM-060): the macro it names itself wins over its
+/// part's; a part's 2D macro is none.
+fn shape(
+    cx: &Inputs<'_>,
+    work: &Document,
+    c: ObjectId,
+    macros: &mut Macros<'_>,
+) -> Result<Shape, String> {
+    let part = part_named(cx.cdoc, c)?.and_then(|(n, v)| pr::stored(work, &n, &v));
+    let chosen = cc::value(cx.cdoc, c, cx.variant_param).unwrap_or(Datum::Null);
+    let body = if let Some(path) = text_of(&typed(cx.cdoc, c, &["Macro3D"])?) {
+        let letter = l3::macro_variant(&chosen)?;
+        Some(macros(MacroFile::Component(&path), Some(letter))?)
+    } else if let Some(m) = part.and_then(part_macro::graphical).filter(|m| {
+        crate::macros::Kind::of_path(std::path::Path::new(&m.file))
+            == Some(crate::macros::Kind::Layout3d)
+    }) {
+        // The component's own choice of a variant wins over the part's preset.
+        let letter = (chosen != Datum::Null)
+            .then(|| l3::macro_variant(&chosen))
+            .transpose()?;
+        Some(macros(MacroFile::Part(&m), letter)?)
+    } else {
+        None
+    };
+    Ok(Shape {
+        body,
+        part: part.and_then(d3::all_dimensions),
+    })
+}
+
+/// What item `id`, placed by the changes `cs`, is besides its shape: its name, its device tag,
+/// its part (unless the device of its tag has parts already) and the drilling pattern used.
+fn identity(
+    cx: &Inputs<'_>,
+    work: &Document,
+    c: ObjectId,
+    id: ObjectId,
+    cs: &mut Vec<Change>,
+) -> Result<(), String> {
+    let cdoc = cx.cdoc;
+    let tag = text_of(&typed(cdoc, c, &["DeviceTag"])?);
+    let name = tag
+        .clone()
+        .unwrap_or_else(|| cdoc.get(c).map(cm::name).unwrap_or_default().to_string());
+    let mut own = vec![Change::set(id, p3::NAME_KEY, Value::Text(name))];
+    if let Some(tag) = &tag {
+        // Written without signs, it is the device's own name.
+        let blocks = cx
+            .syntax
+            .parse_tag(tag, &DEVICE_BLOCKS)
+            .map(|n| n.blocks)
+            .unwrap_or_else(|_| vec![(Block::Device, tag.clone())]);
+        own.extend(
+            blocks
+                .into_iter()
+                .map(|(b, v)| Change::set(id, b.key(), Value::Text(v))),
+        );
+    }
+    let mut after = work.clone();
+    apply_raw(&mut after, cs.clone());
+    apply_raw(&mut after, own.clone());
+    if let Some((number, variant)) = part_named(cdoc, c)?
+        && let Some(part) = pr::stored(work, &number, &variant)
+    {
+        if let Some(t) = pr::main_template(work, part) {
+            let definition = t.text(crate::function_template::DEFINITION_KEY);
+            own.push(Change::set(
+                id,
+                crate::function::DEFINITION_KEY,
+                Value::Text(definition.into()),
+            ));
+        }
+        let item = after.get(id).ok_or("The placed item is gone")?;
+        if pr::references(&after, p3::part_holder(&after, item).id).is_empty() {
+            own.push(Change::set(
+                id,
+                crate::function::MAIN_KEY,
+                Value::Bool(true),
+            ));
+            own.extend(pr::new_references(id, &[pr::Row::new(&number, &variant)])?);
+        }
+        if let Some(wanted) = text_of(&typed(cdoc, c, &["DrillingPatternVariant"])?) {
+            let used = drilling::REFS
+                .of(work, part.id)
+                .into_iter()
+                .map(|r| r.text(drilling::REF_NAME_KEY))
+                .find(|n| {
+                    *n == wanted
+                        || drilling::pattern(work, n)
+                            .is_some_and(|p| p.text(drilling::VARIANT_KEY) == wanted)
+                })
+                .ok_or_else(|| format!("Part {number} has no drilling pattern variant {wanted}"))?;
+            own.push(Change::set(
+                id,
+                drilling::USED_PATTERN_KEY,
+                Value::Text(used.into()),
+            ));
+        }
+    }
+    cs.extend(own);
+    Ok(())
 }
 
 /// The placed thing of the nearest discipline ancestor of `c` that `pick` accepts.
@@ -459,6 +784,7 @@ struct Inputs<'a> {
     spaces: &'a HashMap<ObjectId, ObjectId>,
     unit: AngleUnit,
     variant_param: &'a str,
+    syntax: &'a Syntax,
 }
 
 /// What a part sits on (ECM-060 to ECM-065).
@@ -471,7 +797,9 @@ enum Carrier {
     Busbar {
         bus: ObjectId,
         poles: Vec<(String, ObjectId)>,
-        holders: Vec<f64>,
+        /// Start and width along the bars, in order.
+        holders: Vec<(f64, f64)>,
+        width: f64,
     },
 }
 
@@ -493,7 +821,7 @@ fn place_one(
     } = *cx;
     let name = cdoc.get(c).map(cm::name).unwrap_or_default().to_string();
     let dims = l3::dimension(k, &typed(cdoc, c, &["DimensionMap", "Dimension"])?, unit)?;
-    let mate = l3::mate(&typed(cdoc, c, &["MateMap", "Mate"])?, unit)?;
+    let mate = mate_of(cx, c)?;
     let coordinate = l3::coordinate(&typed(cdoc, c, &["CoordinateMap", "Coordinate"])?)?;
     let placed = &st.placed;
     let parent_item = || {
@@ -525,17 +853,34 @@ fn place_one(
         }
         Class3d::Enclosure => {
             let space = space().ok_or("It lies in no layout space")?;
-            let (Some(h), Some(w), Some(d)) = (dims.height, dims.width, dims.depth) else {
-                return Err("An enclosure needs its Dimension: height, width and depth".into());
+            let shape = shape(cx, work, c, macros)?;
+            // The base it stands on, from the macro's handle; its size wins over the part's.
+            let (corner, (w, d, h)) = match &shape.body {
+                Some((b, size)) => (b.corner, *size),
+                None => {
+                    let (pw, ph, pd) = shape.part.unzip3();
+                    let (Some(w), Some(h), Some(d)) =
+                        (dims.width.or(pw), dims.height.or(ph), dims.depth.or(pd))
+                    else {
+                        return Err(
+                            "An enclosure needs its Dimension (height, width and depth), a part with them or a 3D macro".into(),
+                        );
+                    };
+                    ((0.0, 0.0), (w, d, h))
+                }
             };
-            let handles = enclosure_handles(w, d);
+            let handles: Vec<(String, Rigid)> = enclosure_handles(w, d)
+                .into_iter()
+                .map(|(n, (x, y))| (n, at(corner.0 + x, corner.1 + y, 0.0)))
+                .collect();
             let t = match &mate {
-                None => Rigid::IDENTITY,
+                None => at(-corner.0, -corner.1, 0.0),
                 Some(m) => {
                     let src = m.src.as_deref().unwrap_or("C1");
-                    let (_, (x, y)) = handles
+                    let handle = handles
                         .iter()
                         .find(|(n, _)| n.eq_ignore_ascii_case(src) && !n.starts_with("CUB"))
+                        .map(|(_, f)| *f)
                         .ok_or_else(|| format!("An enclosure is placed by C1 to C4, not {src}"))?;
                     let parent_handles = s
                         .parent(c)
@@ -543,25 +888,41 @@ fn place_one(
                         .map(|p| p.handles().to_vec())
                         .unwrap_or_default();
                     let dest = st.destination(cdoc, m, &parent_handles, "")?;
-                    l3::place(&Rigid::IDENTITY, &dest, &at(*x, *y, 0.0), m)
+                    l3::place(&Rigid::IDENTITY, &dest, &handle, m)
                 }
             };
-            let (id, panel, mut cs) =
-                m3::enclosure(work, space, &t, (w, d, h), EnclosureType::Component, store)?;
+            let (id, panel, mut cs) = match &shape.body {
+                Some((body, _)) => {
+                    let to = t.then_inner(&at(corner.0, corner.1, 0.0));
+                    let (id, cs) = d3::place_body(work, space, body, &to)?;
+                    // One stored with its contents may have its mounting panel in it.
+                    let panel = cs.iter().find_map(|ch| match ch {
+                        Change::Insert(o)
+                            if o.text(crate::function::DEFINITION_KEY)
+                                == m3::MOUNTING_PANEL_DEFINITION =>
+                        {
+                            Some(o.id)
+                        }
+                        _ => None,
+                    });
+                    (id, panel, cs)
+                }
+                None => {
+                    let kind = EnclosureType::Component;
+                    let (id, panel, cs) = m3::enclosure(work, space, &t, (w, d, h), kind, store)?;
+                    (id, Some(panel), cs)
+                }
+            };
+            identity(cx, work, c, id, &mut cs)?;
             let world = handles
                 .into_iter()
-                .map(|(n, (x, y))| (n, t.then_inner(&at(x, y, 0.0))))
+                .map(|(n, f)| (n, t.then_inner(&f)))
                 .collect();
-            cs.push(Change::set(
-                id,
-                p3::NAME_KEY,
-                crate::value::Value::Text(name),
-            ));
             (
                 Placed::Item {
                     id,
                     handles: world,
-                    panel: Some(panel),
+                    panel,
                     front: None,
                 },
                 cs,
@@ -570,23 +931,17 @@ fn place_one(
         Class3d::EnclosurePart => {
             let (enclosure, _) = parent_item().ok_or("It belongs to no placed enclosure")?;
             let id_value = text_of(&typed(cdoc, c, &["Id"])?).unwrap_or(name);
-            let part = work
-                .children(enclosure)
-                .filter(|o| p3::is_item(o))
+            let part = items_below(work, enclosure)
+                .into_iter()
                 .find(|o| o.text(p3::NAME_KEY).eq_ignore_ascii_case(&id_value))
-                .map(|o| o.id)
                 .ok_or_else(|| format!("The enclosure has no part {id_value}"))?;
-            (item(part), Vec::new())
+            (item(part.id), m3::door_surfaces(work, part))
         }
         Class3d::MountingPanel | Class3d::FreeMountingPanel => match parent_item() {
             Some((_, Some(panel))) if k == Class3d::MountingPanel => (item(panel), Vec::new()),
             _ => {
                 let space = space().ok_or("It lies in no enclosure and no layout space")?;
-                let (Some(h), Some(w), Some(d)) = (dims.height, dims.width, dims.depth) else {
-                    return Err(
-                        "A free mounting panel needs its Dimension: height, width and depth".into(),
-                    );
-                };
+                let shape = shape(cx, work, c, macros)?;
                 let t = match (&mate, coordinate) {
                     (Some(m), _) => {
                         let dest = st.destination(cdoc, m, &[], "")?;
@@ -595,7 +950,21 @@ fn place_one(
                     (None, Some((x, y))) => at(x, 0.0, y),
                     (None, None) => Rigid::IDENTITY,
                 };
-                let (id, cs) = m3::mounting_panel(work, &[], space, &t, (w, h, d), store)?;
+                let (id, mut cs) = if let Some((body, _)) = &shape.body {
+                    let to = t.then_inner(&at(body.corner.0, body.corner.1, 0.0));
+                    d3::place_body(work, space, body, &to)?
+                } else {
+                    let (pw, ph, pd) = shape.part.unzip3();
+                    let (Some(w), Some(h), Some(d)) =
+                        (dims.width.or(pw), dims.height.or(ph), dims.depth.or(pd))
+                    else {
+                        return Err(
+                            "A free mounting panel needs its Dimension (height, width and depth), a part with them or a 3D macro".into(),
+                        );
+                    };
+                    m3::mounting_panel(work, &[], space, &t, (w, h, d), store)?
+                };
+                identity(cx, work, c, id, &mut cs)?;
                 (
                     Placed::Item {
                         id,
@@ -647,35 +1016,89 @@ fn place_one(
             let (Some(h), Some(w)) = (dims.height, dims.width) else {
                 return Err("An area needs its Dimension: height and width".into());
             };
-            let (x, y) = coordinate.unwrap_or((0.0, 0.0));
+            let surface = logic_world(work, sobj);
+            let own = device_handles(w, h);
+            let to = on_surface(
+                (cdoc, st),
+                &surface,
+                &own,
+                (&mate, coordinate, dims.angle.unwrap_or(0.0)),
+            )?;
+            // A locked area lies along its surface.
+            let quarter = to.angle.rem_euclid(90.0);
+            if quarter.min(90.0 - quarter) > 1e-6 {
+                return Err("An area is turned by quarter turns only".into());
+            }
+            let ((x, y), (x2, y2)) = crate::arrange3d::rect_of(&to.local, (w, h));
             let kind = supplementary_type(&typed(cdoc, c, &["SupplementaryMap"])?)?;
             let o = match kind {
-                2 => drilling::restricted_area(sobj, x, y, w, h)?,
-                _ => crate::collision3d::locked_area(sobj, x, y, w, h)?,
+                2 => drilling::restricted_area(sobj, x, y, x2 - x, y2 - y)?,
+                _ => crate::collision3d::locked_area(sobj, x, y, x2 - x, y2 - y)?,
             };
-            (Placed::On(o.id), vec![Change::Insert(o)])
+            (
+                Placed::On {
+                    id: o.id,
+                    handles: to.world_of(own),
+                },
+                vec![Change::Insert(o)],
+            )
         }
         Class3d::Cutout => {
             let sid = plane()?;
             let sobj = work.get(sid).ok_or("The surface is gone")?;
-            let (kind, subtype, dimensions, outline) =
-                cutout_shape(&typed(cdoc, c, &["SupplementaryMap"])?)?;
-            let (at_xy, angle) = match (&mate, coordinate) {
-                (Some(m), _) => ((m.offset.0, m.offset.1), m.angles.2),
-                (None, Some(p)) => (p, dims.angle.unwrap_or(0.0)),
-                (None, None) => ((0.0, 0.0), dims.angle.unwrap_or(0.0)),
+            let own = vec![("C".to_string(), Rigid::IDENTITY)];
+            let to = on_surface(
+                (cdoc, st),
+                &logic_world(work, sobj),
+                &own,
+                (&mate, coordinate, dims.angle.unwrap_or(0.0)),
+            )?;
+            let spec = typed(cdoc, c, &["SupplementaryMap"])?;
+            let shapes: Vec<Cutout> = match pattern_name(&spec)? {
+                Some(name) => {
+                    let p = drilling::pattern(work, &name)
+                        .ok_or_else(|| format!("There is no drilling pattern {name}"))?;
+                    let holes = drilling::holes(work, p, (0.0, 0.0), None);
+                    if holes.is_empty() {
+                        return Err(format!("Drilling pattern {name} has no cut-outs"));
+                    }
+                    holes
+                }
+                None => {
+                    let (kind, subtype, dimensions, outline) = cutout_shape(&spec)?;
+                    vec![Cutout {
+                        kind,
+                        subtype,
+                        at: (0.0, 0.0),
+                        angle: 0.0,
+                        dimensions,
+                        outline,
+                        always: false,
+                    }]
+                }
             };
-            let cut = Cutout {
-                kind,
-                subtype,
-                at: at_xy,
-                angle,
-                dimensions,
-                outline,
-                always: false,
-            };
-            let o = drilling::insert(work, sobj, &cut)?;
-            (Placed::On(o.id), vec![Change::Insert(o)])
+            let mut cs = Vec::new();
+            for cut in shapes {
+                let p = to.local.apply(v3(cut.at.0, cut.at.1, 0.0));
+                let cut = Cutout {
+                    at: (p.x, p.y),
+                    // A round hole has no angle.
+                    angle: if cut.kind.turns() {
+                        cut.angle + to.angle
+                    } else {
+                        0.0
+                    },
+                    ..cut
+                };
+                cs.push(drilling::insert(work, sobj, &cut)?);
+            }
+            (
+                Placed::On {
+                    id: cs[0].id,
+                    handles: to.world_of(own),
+                },
+                cs.into_iter().map(Change::Insert).collect(),
+            )
         }
         Class3d::MountingRail | Class3d::WireDuct => {
             let sid = plane()?;
@@ -689,8 +1112,11 @@ fn place_one(
             } else {
                 (LengthKind::WireDuct, (30.0, 40.0))
             };
-            let width = named_number(cdoc, c, "Width").unwrap_or(dw);
-            let height = named_number(cdoc, c, "Height").unwrap_or(dh);
+            // A part by the meter is measured like a device: its height across the rail, its
+            // depth off the surface.
+            let (_, ph, pd) = shape(cx, work, c, macros)?.part.unzip3();
+            let width = named_number(cdoc, c, "Width").or(ph).unwrap_or(dw);
+            let height = named_number(cdoc, c, "Height").or(pd).unwrap_or(dh);
             let own = rail_handles(length, width);
             let angle = dims.angle.unwrap_or(0.0);
             let world = match (&mate, coordinate) {
@@ -726,11 +1152,7 @@ fn place_one(
                 .map(|(n, f)| (n, world.then_inner(&f)))
                 .collect();
             let mut cs = cs;
-            cs.push(Change::set(
-                id,
-                p3::NAME_KEY,
-                crate::value::Value::Text(name),
-            ));
+            identity(cx, work, c, id, &mut cs)?;
             (Placed::Rail { id, top, handles }, cs)
         }
         Class3d::BusBarSystem => {
@@ -741,9 +1163,15 @@ fn place_one(
                 .ok_or("A busbar system needs its Dimension: its length")?;
             let spec = typed(cdoc, c, &["SupplementaryMap"])?;
             let count = map_number(&spec, &["holders", "holdercount", "count"])?.unwrap_or(2.0);
-            if count < 2.0 || count.fract() != 0.0 {
+            // None: the holders are components on it (ECM-065).
+            if count != 0.0 && (count < 2.0 || count.fract() != 0.0) {
                 return Err("A busbar system has at least two holders".into());
             }
+            let bars = map_number(&spec, &["bars"])?.unwrap_or(3.0);
+            if !(2.0..=12.0).contains(&bars) || bars.fract() != 0.0 {
+                return Err("A busbar system has 2 to 12 bars".into());
+            }
+            let (_, ph, pd) = shape(cx, work, c, macros)?.part.unzip3();
             let half = d3::SUPPORT_WIDTH / 2.0;
             let first = map_number(&spec, &["startoffset"])?.unwrap_or(half);
             let last = length + map_number(&spec, &["endoffset"])?.unwrap_or(-half);
@@ -752,13 +1180,13 @@ fn place_one(
                 .map(|i| first + (last - first) * f64::from(i) / f64::from(n - 1) - half)
                 .collect();
             let b = Busbars {
-                poles: 3,
+                poles: bars as u32,
                 length,
-                spacing: 60.0,
-                profile: (12.0, 5.0),
+                spacing: map_number(&spec, &["spacing"])?.unwrap_or(60.0),
+                profile: (ph.unwrap_or(12.0), pd.unwrap_or(5.0)),
                 support_height: 30.0,
             };
-            let start = coordinate.unwrap_or((0.0, 0.0));
+            let start = (coordinate.unwrap_or((0.0, 0.0)), dims.angle.unwrap_or(0.0));
             let (id, mut cs) = d3::busbar_system_with(sobj, start, &b, &holders, store)?;
             let poles: Vec<(String, ObjectId)> = cs
                 .iter()
@@ -772,14 +1200,91 @@ fn place_one(
                         .map(|s| (o.text(p3::NAME_KEY).to_string(), s))
                 })
                 .collect();
-            cs.push(Change::set(
-                id,
-                p3::NAME_KEY,
-                crate::value::Value::Text(name),
-            ));
-            (Placed::Busbar { id, poles, holders }, cs)
+            identity(cx, work, c, id, &mut cs)?;
+            (
+                Placed::Busbar {
+                    id,
+                    poles,
+                    holders,
+                    width: b.profile.0,
+                },
+                cs,
+            )
         }
         Class3d::Device => place_device(cx, work, st, c, (&mate, coordinate), macros, store)?,
+    })
+}
+
+/// Whether an optional size is known, by width, height and depth.
+trait Unzip3 {
+    fn unzip3(self) -> (Option<f64>, Option<f64>, Option<f64>);
+}
+
+impl Unzip3 for Option<(f64, f64, f64)> {
+    fn unzip3(self) -> (Option<f64>, Option<f64>, Option<f64>) {
+        (self.map(|s| s.0), self.map(|s| s.1), self.map(|s| s.2))
+    }
+}
+
+/// The items below item `id`, nearest first.
+fn items_below(doc: &Document, id: ObjectId) -> Vec<&Object> {
+    let mut out: Vec<&Object> = doc.children(id).filter(|o| p3::is_item(o)).collect();
+    let mut k = 0;
+    while let Some(o) = out.get(k) {
+        out.extend(doc.children(o.id).filter(|o| p3::is_item(o)));
+        k += 1;
+    }
+    out
+}
+
+/// Where an area or a cut-out lies on its surface.
+struct OnSurface {
+    world: Rigid,
+    /// In the surface's coordinates.
+    local: Rigid,
+    /// Its rotation about the surface's normal.
+    angle: f64,
+}
+
+impl OnSurface {
+    fn world_of(&self, own: Vec<(String, Rigid)>) -> Vec<(String, Rigid)> {
+        own.into_iter()
+            .map(|(n, f)| (n, self.world.then_inner(&f)))
+            .collect()
+    }
+}
+
+/// An object with handles `own` placed flat on `surface` (ECM-058, ECM-059): by its mate, onto
+/// the surface's origin or a handle of another placed object, projected onto the surface;
+/// else at its coordinate, turned by `angle`.
+fn on_surface(
+    (cdoc, st): (&Document, &State),
+    surface: &Rigid,
+    own: &[(String, Rigid)],
+    (mate, coordinate, angle): (&Option<Mate>, Option<(f64, f64)>, f64),
+) -> Result<OnSurface, String> {
+    let world = match mate {
+        Some(m) => {
+            let src = m.src.as_deref().unwrap_or("C");
+            let handle = *find(own, src).ok_or_else(|| format!("It has no handle {src}"))?;
+            let dest = st.destination(cdoc, m, &[("V1".to_string(), *surface)], "V1")?;
+            l3::place(surface, &dest, &handle, m)
+        }
+        None => {
+            let (x, y) = coordinate.unwrap_or((0.0, 0.0));
+            surface
+                .then_inner(&at(x, y, 0.0))
+                .then_inner(&about_z(angle))
+        }
+    };
+    let local = surface.inverse().then_inner(&world);
+    let x = local.apply_direction(v3(1.0, 0.0, 0.0));
+    let angle = x.y.atan2(x.x).to_degrees();
+    let flat = at(local.translation.x, local.translation.y, 0.0).then_inner(&about_z(angle));
+    Ok(OnSurface {
+        world: surface.then_inner(&flat),
+        local: flat,
+        angle,
     })
 }
 
@@ -819,8 +1324,6 @@ fn place_device(
     store: &mut Store<'_>,
 ) -> Result<(Placed, Vec<Change>), String> {
     let cdoc = cx.cdoc;
-    let name = text_of(&typed(cdoc, c, &["DeviceTag"])?)
-        .unwrap_or_else(|| cdoc.get(c).map(cm::name).unwrap_or_default().to_string());
     // What it sits on: the nearest carrier up the structure.
     let carrier = ancestor(cx.s, &st.placed, c, |pc, p| match p {
         Placed::Surface { id, .. } => Some(Carrier::Surface(*id)),
@@ -828,47 +1331,68 @@ fn place_device(
             rail: pc,
             top: *top,
         }),
-        Placed::Busbar { poles, holders, .. } => Some(Carrier::Busbar {
-            bus: pc,
-            poles: poles.clone(),
-            holders: holders.clone(),
-        }),
+        Placed::Busbar {
+            poles,
+            holders,
+            width,
+            ..
+        } => {
+            let mut all: Vec<(f64, f64)> =
+                holders.iter().map(|x| (*x, d3::SUPPORT_WIDTH)).collect();
+            all.extend(st.bus_holders.get(&pc).into_iter().flatten());
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            Some(Carrier::Busbar {
+                bus: pc,
+                poles: poles.clone(),
+                holders: all,
+                width: *width,
+            })
+        }
         Placed::Item { front: Some(f), .. } => Some(Carrier::Surface(*f)),
         _ => None,
     })
     .ok_or("It lies on no plane, rail or busbar")?;
+    let bar = text_of(&typed(cdoc, c, &["BusBarId"])?);
+    // ECM-065: a plus sign makes it a holder of the system.
+    let is_holder = bar.as_deref().is_some_and(|b| b.starts_with('+'));
     let sid = match &carrier {
         Carrier::Surface(s) => *s,
         Carrier::Rail { top, .. } => *top,
-        Carrier::Busbar { poles, .. } => {
-            let wanted = text_of(&typed(cdoc, c, &["BusBarId"])?);
-            match &wanted {
-                Some(w) => poles
-                    .iter()
-                    .find(|(n, _)| n.eq_ignore_ascii_case(w.trim_start_matches('+')))
-                    .map(|(_, s)| *s)
-                    .ok_or_else(|| format!("The busbar system has no bar {w}"))?,
-                None => poles
-                    .first()
-                    .map(|(_, s)| *s)
-                    .ok_or("The busbar system has no bars")?,
-            }
-        }
+        Carrier::Busbar { poles, .. } => match bar.as_deref().map(|b| b.trim_start_matches('+')) {
+            Some(w) if !w.is_empty() => poles
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(w))
+                .map(|(_, s)| *s)
+                .ok_or_else(|| format!("The busbar system has no bar {w}"))?,
+            _ => poles
+                .first()
+                .map(|(_, s)| *s)
+                .ok_or("The busbar system has no bars")?,
+        },
     };
     let sobj = work.get(sid).ok_or("The surface is gone")?;
     let surface = logic_world(work, sobj);
-    // Its size: a macro's is its own.
-    let macro_path = text_of(&typed(cdoc, c, &["Macro3D"])?);
-    let (w, h, d) = (
-        named_number(cdoc, c, "Width").unwrap_or(20.0),
-        named_number(cdoc, c, "Height").unwrap_or(50.0),
-        named_number(cdoc, c, "Depth").unwrap_or(50.0),
-    );
-    let own = device_handles(w, h);
+    // Its size: a macro's is its own; else what the component says, else its part.
+    let shape = shape(cx, work, c, macros)?;
+    let (w, h, d) = match &shape.body {
+        Some((_, size)) => *size,
+        None => {
+            let (pw, ph, pd) = shape.part.unzip3();
+            (
+                named_number(cdoc, c, "Width").or(pw).unwrap_or(20.0),
+                named_number(cdoc, c, "Height").or(ph).unwrap_or(50.0),
+                named_number(cdoc, c, "Depth").or(pd).unwrap_or(50.0),
+            )
+        }
+    };
+    let (own, corner) = match &shape.body {
+        Some((b, size)) => (body_handles(b, *size), at(b.corner.0, b.corner.1, 0.0)),
+        None => (device_handles(w, h), Rigid::IDENTITY),
+    };
     let handle = |n: &str| {
         find(&own, n)
             .copied()
-            .ok_or_else(|| format!("A device is placed by C, M4 or M2, not {n}"))
+            .ok_or_else(|| format!("The device has no handle {n}"))
     };
     let grid = grid_placement(&typed(cdoc, c, &["Grid"])?)?;
     let world = if let Some(GridPlacement {
@@ -883,8 +1407,8 @@ fn place_device(
             .find(|o| lg::kind(o) == Some(Kind::MountingGrid) && o.text(lg::NAME_KEY) == gname)
             .ok_or_else(|| format!("Its surface has no mounting grid {gname}"))?;
         let dec = |k: &str| match g.get(k) {
-            Some(crate::value::Value::Dec(x)) => *x,
-            Some(crate::value::Value::Int(i)) => *i as f64,
+            Some(Value::Dec(x)) => *x,
+            Some(Value::Int(i)) => *i as f64,
             _ => 0.0,
         };
         let (dx, dy) = (dec(lg::GRID_DX_KEY), dec(lg::GRID_DY_KEY));
@@ -898,7 +1422,10 @@ fn place_device(
             ..Mate::default()
         };
         l3::place(&surface, &cell, &h, &m)
-    } else if let Some(m) = mate {
+    } else if let Some(m) = mate
+        .as_ref()
+        .filter(|_| !matches!(carrier, Carrier::Busbar { .. }))
+    {
         let (defaults, src, dest) = match &carrier {
             Carrier::Rail { rail, .. } => (
                 st.rail_next
@@ -932,22 +1459,44 @@ fn place_device(
                 };
                 dest.then_inner(&handle("M4")?.inverse())
             }
-            (Carrier::Busbar { bus, holders, .. }, given) => {
-                let bar_width = 12.0;
-                let mut x =
-                    match given {
-                        Some((x, _)) => x,
-                        None => st.bus_next.get(bus).copied().unwrap_or_else(|| {
-                            holders.first().map_or(0.0, |h| h + d3::SUPPORT_WIDTH)
-                        }),
-                    };
+            (
+                Carrier::Busbar {
+                    bus,
+                    holders,
+                    width,
+                    ..
+                },
+                given,
+            ) => {
+                let next = st
+                    .bus_next
+                    .get(bus)
+                    .copied()
+                    .unwrap_or_else(|| holders.first().map_or(0.0, |(x, w)| x + w));
+                let mut x = given.map_or(next, |(x, _)| x);
                 // Past a holder it would overlap, the part goes on flush after it.
-                for hx in holders {
-                    if x < hx + d3::SUPPORT_WIDTH && x + w > *hx {
-                        x = hx + d3::SUPPORT_WIDTH;
+                if !is_holder {
+                    for (hx, hw) in holders {
+                        if x < hx + hw && x + w > *hx {
+                            x = hx + hw;
+                        }
                     }
                 }
-                surface.then_inner(&at(x, bar_width / 2.0 - h / 2.0, 0.0))
+                if is_holder {
+                    st.bus_holders.entry(*bus).or_default().push((x, w));
+                } else {
+                    st.bus_next.insert(*bus, x + w);
+                }
+                let line = at(x, width / 2.0 - h / 2.0, 0.0);
+                // An offset moves this part alone; what it is mated to is the line.
+                let moved = match mate {
+                    Some(m) => {
+                        let zero = Rigid::IDENTITY;
+                        line.then_inner(&l3::place(&zero, &zero, &zero, m))
+                    }
+                    None => line,
+                };
+                surface.then_inner(&moved).then_inner(&corner.inverse())
             }
             (Carrier::Surface(_), Some((x, y))) => surface.then_inner(&at(x, y, 0.0)),
             (Carrier::Surface(_), None) => surface,
@@ -955,47 +1504,18 @@ fn place_device(
     };
     let local = surface.inverse().then_inner(&world);
     // ECM-058: nothing is placed in a locked area.
-    if crate::collision3d::in_locked_area(
-        work,
-        sid,
-        (local.translation.x, local.translation.y),
-        (w, h),
-    ) {
+    let (lo, hi) = crate::arrange3d::rect_of(&local.then_inner(&corner), (w, h));
+    if crate::collision3d::in_locked_area(work, sid, lo, (hi.0 - lo.0, hi.1 - lo.1)) {
         return Err("It would lie in a locked area of its surface".into());
     }
     let parent = sobj.parent.ok_or("The surface is on no item")?;
-    let (id, mut cs, mut handles) = match macro_path {
-        Some(path) => {
-            let variant =
-                l3::macro_variant(&cc::value(cdoc, c, cx.variant_param).unwrap_or(Datum::Null))?;
-            let objects = macros(&path, variant)?;
-            let (ids, cs) =
-                crate::macro3d::place_at(work, &objects, sobj, &local, (&path, variant))?;
-            let id = *ids.first().ok_or("The macro has no items")?;
-            // Its named mounting points and handles are handles too (ECM-064).
-            let mut tmp = work.clone();
-            apply_raw(&mut tmp, cs.clone());
-            let named: Vec<(String, Rigid)> = cs
-                .iter()
-                .filter_map(|ch| match ch {
-                    Change::Insert(o)
-                        if matches!(
-                            lg::kind(o),
-                            Some(Kind::MountingPoint | Kind::Handle | Kind::BasePoint)
-                        ) && !o.text(lg::NAME_KEY).is_empty() =>
-                    {
-                        Some((o.text(lg::NAME_KEY).to_string(), lg::world(&tmp, o)))
-                    }
-                    _ => None,
-                })
-                .collect();
-            (id, cs, named)
-        }
+    let frame = p3::placement(sobj).then_inner(&local);
+    let (id, mut cs) = match &shape.body {
+        Some((body, _)) => d3::place_body(work, parent, body, &frame.then_inner(&corner))?,
         None => {
             let model = Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, d));
             let hash = store(&model)?;
-            let rel = p3::placement(sobj).then_inner(&local);
-            let o = p3::new_item(parent, &name, &hash, &rel, "");
+            let o = p3::new_item(parent, "", &hash, &frame, "");
             let id = o.id;
             let mut cs = vec![Change::Insert(o)];
             cs.extend(
@@ -1003,26 +1523,19 @@ fn place_device(
                     .into_iter()
                     .map(Change::Insert),
             );
-            (id, cs, Vec::new())
+            (id, cs)
         }
     };
-    cs.push(Change::set(
-        id,
-        p3::NAME_KEY,
-        crate::value::Value::Text(name),
-    ));
-    handles.extend(own.into_iter().map(|(n, f)| (n, world.then_inner(&f))));
+    identity(cx, work, c, id, &mut cs)?;
+    let handles: Vec<(String, Rigid)> = own
+        .into_iter()
+        .map(|(n, f)| (n, world.then_inner(&f)))
+        .collect();
     // The next part in line goes after this one.
-    match &carrier {
-        Carrier::Rail { rail, .. } => {
-            if let Some(m2) = find(&handles, "M2") {
-                st.rail_next.insert(*rail, *m2);
-            }
-        }
-        Carrier::Busbar { bus, .. } => {
-            st.bus_next.insert(*bus, local.translation.x + w);
-        }
-        Carrier::Surface(_) => {}
+    if let Carrier::Rail { rail, .. } = &carrier
+        && let Some(m2) = find(&handles, "M2")
+    {
+        st.rail_next.insert(*rail, *m2);
     }
     let front = inserted_surface(&cs, id, "Front");
     Ok((
@@ -1269,13 +1782,18 @@ mod tests {
             n += 1;
             Ok(format!("m{n}"))
         };
-        let mut macros = |_: &str, _: char| -> Result<Vec<Object>, String> { Err("none".into()) };
+        let mut macros = |_: MacroFile<'_>, _: Option<char>| Err("none".to_string());
         let g = generate(
             &doc,
             &structure,
             &sdoc,
             &HashMap::from([(space, ls)]),
-            ("MacroVariant", &mut macros),
+            Sources {
+                variant_param: "MacroVariant",
+                parts: None,
+                syntax: &Syntax::default(),
+                macros: &mut macros,
+            },
             &mut store,
         );
         assert_eq!(g.messages.len(), 1, "{:?}", g.messages);
@@ -1312,7 +1830,7 @@ mod tests {
             "on the panel, by its front surface"
         );
         assert!(!g.placed.contains_key(&blocked));
-        let Placed::On(w) = g.placed[&cut] else {
+        let Placed::On { id: w, .. } = g.placed[&cut] else {
             panic!()
         };
         let (c, _) = drilling::cutout_of(sdoc.get(w).unwrap()).unwrap();
@@ -1626,19 +2144,28 @@ mod tests {
             vec![Change::set(
                 door.id,
                 lg::NAME_KEY,
-                crate::value::Value::Text("Door".into()),
+                Value::Text("Door".into()),
             )],
         );
         let front = surface_of(&sdoc, front_panel);
         let grid = lg::mounting_grid(&front, "MGR1", (0.0, 0.0), (5.0, 5.0), (10, 40)).unwrap();
         apply_raw(&mut sdoc, vec![Change::Insert(grid)]);
-        let mut macros = |path: &str, letter: char| -> Result<Vec<Object>, String> {
-            assert_eq!((path, letter), ("switch.sschlm", 'A'));
+        let mut macros = |file: MacroFile<'_>, letter: Option<char>| {
+            assert_eq!(
+                (file, letter),
+                (MacroFile::Component("switch.sschlm"), Some('A'))
+            );
             let mut body =
                 p3::new_item(ObjectId::new(), "Switch", "m-switch", &Rigid::IDENTITY, "");
             body.parent = None;
             let shaft = lg::new(body.id, Kind::MountingPoint, "SHAFT", &at(10.0, 25.0, 40.0));
-            Ok(vec![body, shaft])
+            let body = Body {
+                elements: vec![body, shaft],
+                corner: (0.0, 0.0),
+                handle: None,
+                source: ("switch".into(), 'A'),
+            };
+            Ok((Arc::new(body), (20.0, 50.0, 40.0)))
         };
         let structure = l3::structure(&doc, root);
         let g = generate(
@@ -1646,7 +2173,12 @@ mod tests {
             &structure,
             &sdoc,
             &HashMap::from([(space, ls)]),
-            ("MacroVariant", &mut macros),
+            Sources {
+                variant_param: "MacroVariant",
+                parts: None,
+                syntax: &Syntax::default(),
+                macros: &mut macros,
+            },
             &mut store,
         );
         assert!(g.messages.is_empty(), "{:?}", g.messages);
@@ -1728,6 +2260,382 @@ mod tests {
             sdoc.get(id_of(knob)).unwrap().parent,
             Some(door_panel),
             "on the door's panel"
+        );
+    }
+
+    /// A model of 3D classes with every parameter each class of the generator reads.
+    struct Bench {
+        doc: Document,
+        root: ObjectId,
+    }
+
+    impl Bench {
+        fn new() -> Bench {
+            let mut doc = Document::new();
+            doc.insert(cm::new_model());
+            let references = ["Base".into(), l3::LIBRARY.into()];
+            let (lib, cs) =
+                cm::add_assembly(&doc, AssemblyKind::Library, "L", &references).unwrap();
+            apply_raw(&mut doc, cs);
+            for k in Class3d::ALL {
+                let (id, c) = cc::add_class(&doc, lib, k.name(), &k.system_type(), &[]).unwrap();
+                apply_raw(&mut doc, vec![c]);
+                let below: Vec<String> = Class3d::ALL.map(|k| k.name().to_string()).to_vec();
+                apply_raw(&mut doc, cc::set_levels(id, &below, true));
+                for (n, ty) in [
+                    ("S", "Socket"),
+                    ("P", "Plug"),
+                    ("Size", "DimensionMap"),
+                    ("At", "Coordinate"),
+                    ("Mate", "MateMap"),
+                    ("Marker", "MateMarker"),
+                    ("Macro", "Macro3D"),
+                    ("Part", "PartNumber"),
+                    ("Variant", "ArticleVariant"),
+                    ("Holes", "DrillingPatternVariant"),
+                    ("Tag", "DeviceTag"),
+                    ("Id", "Id"),
+                    ("Bar", "BusBarId"),
+                    ("Spec", "SupplementaryMap"),
+                    ("Width", "Real"),
+                    (l3::POSITION, "Integer"),
+                ] {
+                    let (_, c) = cc::add_parameter(&doc, id, n, ty, "", "").unwrap();
+                    apply_raw(&mut doc, vec![c]);
+                }
+            }
+            let (p, cs) =
+                cm::add_assembly(&doc, AssemblyKind::Project, "P", &["L".into()]).unwrap();
+            apply_raw(&mut doc, cs);
+            let root = cm::mechatronic_root_of(&doc, p).unwrap();
+            Bench { doc, root }
+        }
+
+        fn put(
+            &mut self,
+            k: Class3d,
+            parent: ObjectId,
+            name: &str,
+            values: &[(&str, Datum)],
+        ) -> ObjectId {
+            let of = format!("L.{}", k.name());
+            let (id, cs) = cc::instantiate(&self.doc, parent, &of, name, None).unwrap();
+            apply_raw(&mut self.doc, cs);
+            for (k, v) in values {
+                let c = cc::set_value(&self.doc, id, k, v).unwrap();
+                apply_raw(&mut self.doc, vec![c]);
+            }
+            id
+        }
+
+        /// What the model gives in a new project whose layout space is that of `space`.
+        fn generate(
+            &self,
+            space: ObjectId,
+            parts: &Document,
+            macros: &mut Macros<'_>,
+        ) -> (Document, Generated) {
+            let mut sdoc = Document::new();
+            let sroot = Object::new("project");
+            let id = sroot.id;
+            sdoc.insert(sroot);
+            let (ls, ch) = crate::layout_space::create(&sdoc, id, "LS", "").unwrap();
+            apply_raw(&mut sdoc, vec![ch]);
+            let mut store = |_: &Model| -> Result<String, String> { Ok("m".into()) };
+            let g = generate(
+                &self.doc,
+                &l3::structure(&self.doc, self.root),
+                &sdoc,
+                &HashMap::from([(space, ls)]),
+                Sources {
+                    variant_param: "MacroVariant",
+                    parts: Some(parts),
+                    syntax: &Syntax::default(),
+                    macros,
+                },
+                &mut store,
+            );
+            apply_raw(&mut sdoc, g.changes.clone());
+            (sdoc, g)
+        }
+    }
+
+    /// A parts database: each part's number, width, height and depth, and pattern "P4" of two
+    /// holes, 0/0 and 40/0, which part "PLATE" has as its variant "V4".
+    fn database(rows: &[(&str, f64, f64, f64)]) -> Document {
+        let mut doc = Document::new();
+        let root = parts::new_database("C");
+        let root_id = root.id;
+        doc.insert(root);
+        let (p, c) = drilling::new_pattern(&doc, root_id);
+        apply_raw(&mut doc, vec![c]);
+        let mut named = vec![
+            Change::set(p, drilling::NAME_KEY, Value::Text("P4".into())),
+            Change::set(p, drilling::VARIANT_KEY, Value::Text("V4".into())),
+        ];
+        for x in [0.0, 40.0] {
+            let (_, c) = drilling::ITEMS.add(
+                &doc,
+                p,
+                &[
+                    (drilling::DRILL_TYPE_KEY, Value::Int(0)),
+                    (drilling::DIMENSION_KEYS[0], Value::Dec(5.0)),
+                    (drilling::X_KEY, Value::Dec(x)),
+                ],
+            );
+            named.push(c);
+        }
+        apply_raw(&mut doc, named);
+        for (n, w, h, d) in rows {
+            let (part, c) = parts::new_part(&doc, root_id, n, "").unwrap();
+            apply_raw(&mut doc, vec![c]);
+            apply_raw(
+                &mut doc,
+                vec![
+                    Change::set(part, crate::part_data::WIDTH_KEY, Value::Dec(*w)),
+                    Change::set(part, crate::part_data::HEIGHT_KEY, Value::Dec(*h)),
+                    Change::set(part, d3::PART_DEPTH_KEY, Value::Dec(*d)),
+                ],
+            );
+            if *n == "PLATE" {
+                let name = Value::Text("P4".into());
+                let (_, c) = drilling::REFS.add(&doc, part, &[(drilling::REF_NAME_KEY, name)]);
+                apply_raw(&mut doc, vec![c]);
+            }
+        }
+        doc
+    }
+
+    fn text(t: &str) -> Datum {
+        Datum::Str(t.into())
+    }
+
+    fn xy(x: i32, y: i32) -> Datum {
+        Datum::List(vec![Datum::Int(x), Datum::Int(y)])
+    }
+
+    fn no_macros(_: MacroFile<'_>, _: Option<char>) -> Result<Sized3d, String> {
+        Err("none".into())
+    }
+
+    #[test]
+    fn sizes_references_and_patterns_come_from_the_parts_database() {
+        // ECM-053, ECM-056, ECM-057, ECM-059, ECM-060.
+        let mut b = Bench::new();
+        let space = b.put(Class3d::LayoutSpace, b.root, "LS", &[]);
+        let cab = b.put(
+            Class3d::Enclosure,
+            space,
+            "Cab",
+            &[("Part", text("CAB")), ("Tag", text("=A+S1-U1"))],
+        );
+        let part = b.put(
+            Class3d::EnclosurePart,
+            cab,
+            "Front",
+            &[("Id", text("Door"))],
+        );
+        let outside = b.put(Class3d::Plane, part, "Out", &[("Id", text("Outside"))]);
+        let inside = b.put(Class3d::Plane, part, "In", &[("Id", text("Inside"))]);
+        let k1 = b.put(
+            Class3d::Device,
+            outside,
+            "K1",
+            &[
+                ("Part", text("PLATE")),
+                ("Holes", text("V4")),
+                ("At", xy(100, 200)),
+                ("Marker", text("K")),
+                ("Tag", text("K1")),
+            ],
+        );
+        // Its missing part is named, and it stands where it was put all the same.
+        let k2 = b.put(
+            Class3d::Device,
+            inside,
+            "K2",
+            &[("Part", text("GONE")), ("At", xy(50, 60))],
+        );
+        // The pattern's holes from the middle of K1's right edge, 10 further on, turned.
+        let cut = b.put(
+            Class3d::Cutout,
+            outside,
+            "Cut",
+            &[
+                (
+                    "Spec",
+                    map(&[("type", Datum::Int(8)), ("pattern", text("P4"))]),
+                ),
+                (
+                    "Mate",
+                    map(&[
+                        ("src", text("C")),
+                        ("dest", text("K:M2")),
+                        ("dx", Datum::Int(10)),
+                        ("angle", Datum::Int(90)),
+                    ]),
+                ),
+            ],
+        );
+        let db = database(&[("CAB", 800.0, 2000.0, 600.0), ("PLATE", 60.0, 80.0, 90.0)]);
+        let (sdoc, g) = b.generate(space, &db, &mut no_macros);
+        assert_eq!(g.messages.len(), 1, "{:?}", g.messages);
+        assert!(g.messages[0].contains("K2") && g.messages[0].contains("GONE"));
+        let object = |c: ObjectId| sdoc.get(g.placed[&c].id()).unwrap();
+        // The cabinet has its part's size, its part and its whole tag.
+        let u1 = object(cab);
+        assert_eq!(pr::references(&sdoc, u1.id).len(), 1);
+        assert_eq!(u1.text(Block::Device.key()), "U1");
+        assert_eq!(u1.text(Block::LocationDesignation.key()), "S1");
+        // K1 on the door's outside, facing the front, with the size of its part.
+        let w = p3::world(&sdoc, object(k1));
+        let front = w.apply_direction(v3(0.0, 0.0, 1.0));
+        assert!((front.y + 1.0).abs() < 1e-9, "{front:?}");
+        let across = w
+            .inverse()
+            .apply(find(g.placed[&k1].handles(), "M2").unwrap().translation);
+        assert!((across.x - 60.0).abs() < 1e-9 && (across.y - 40.0).abs() < 1e-9);
+        assert_eq!(object(k1).text(drilling::USED_PATTERN_KEY), "P4");
+        let back = p3::world(&sdoc, object(k2)).apply_direction(v3(0.0, 0.0, 1.0));
+        assert!((back.y - 1.0).abs() < 1e-9, "{back:?}");
+        // The two holes, one above the other.
+        let surface = object(cut).parent.unwrap();
+        let mut at: Vec<(f64, f64)> = sdoc
+            .children(surface)
+            .chain(sdoc.children(object(outside).id))
+            .filter_map(drilling::cutout_of)
+            .map(|(c, _)| {
+                (
+                    (c.at.0 * 10.0).round() / 10.0,
+                    (c.at.1 * 10.0).round() / 10.0,
+                )
+            })
+            .collect();
+        at.sort_by(|a, b| a.1.total_cmp(&b.1));
+        at.dedup();
+        assert_eq!(at, [(170.0, 240.0), (170.0, 280.0)]);
+    }
+
+    #[test]
+    fn busbar_holders_can_be_components() {
+        // ECM-062, ECM-065: no holders of its own; those registered with `+` line the others
+        // up, and an offset moves one part only.
+        let mut b = Bench::new();
+        let space = b.put(Class3d::LayoutSpace, b.root, "LS", &[]);
+        let size = map(&[
+            ("height", Datum::Int(1000)),
+            ("width", Datum::Int(800)),
+            ("depth", Datum::Int(3)),
+        ]);
+        let panel = b.put(Class3d::MountingPanel, space, "MP", &[("Size", size)]);
+        let plane = b.put(Class3d::Plane, panel, "Front", &[]);
+        let bus = b.put(
+            Class3d::BusBarSystem,
+            plane,
+            "BB",
+            &[
+                ("At", xy(100, 100)),
+                (
+                    "Size",
+                    map(&[("length", Datum::Int(500)), ("angle", Datum::Int(90))]),
+                ),
+                (
+                    "Spec",
+                    map(&[("holders", Datum::Int(0)), ("bars", Datum::Int(4))]),
+                ),
+            ],
+        );
+        let mut on_bus = |n: &str, pos: i32, width: f64, more: &[(&str, Datum)]| {
+            let mut v = vec![
+                (l3::POSITION, Datum::Int(pos)),
+                ("Width", Datum::Real(width)),
+            ];
+            v.extend_from_slice(more);
+            b.put(Class3d::Device, bus, n, &v)
+        };
+        let holder = |x: i32| [("Bar", text("+L1")), ("At", xy(x, 0))];
+        on_bus("H1", 1, 20.0, &holder(0));
+        on_bus("H2", 2, 20.0, &holder(100));
+        let a = on_bus("A1", 3, 45.0, &[]);
+        let moved = on_bus("A2", 4, 20.0, &[("Mate", map(&[("dy", Datum::Int(7))]))]);
+        let after = on_bus("A3", 5, 45.0, &[]);
+        let (sdoc, g) = b.generate(space, &database(&[]), &mut no_macros);
+        assert!(g.messages.is_empty(), "{:?}", g.messages);
+        let Placed::Busbar {
+            id, poles, holders, ..
+        } = &g.placed[&bus]
+        else {
+            panic!("{:?}", g.placed[&bus]);
+        };
+        assert_eq!((poles.len(), holders.len()), (4, 0));
+        assert!(
+            !sdoc
+                .children(*id)
+                .any(|o| o.text(d3::BUSBAR_ROLE_KEY) == "support")
+        );
+        let line = lg::world(&sdoc, sdoc.get(poles[0].1).unwrap());
+        let up = line.apply_direction(v3(1.0, 0.0, 0.0));
+        assert!((up.y - 1.0).abs() < 1e-9, "turned upright: {up:?}");
+        let along = |c: ObjectId| {
+            let w = p3::world(&sdoc, sdoc.get(g.placed[&c].id()).unwrap());
+            let p = line.inverse().apply(w.apply(v3(0.0, 0.0, 0.0)));
+            ((p.x * 10.0).round() / 10.0, (p.y * 10.0).round() / 10.0)
+        };
+        let (x, y) = along(a);
+        assert_eq!(x, 20.0);
+        assert_eq!(along(moved), (65.0, y + 7.0));
+        // 85 to 130 would run into the second holder.
+        assert_eq!(along(after), (120.0, y));
+    }
+
+    #[test]
+    fn a_stored_cabinet_brings_its_panel_and_a_part_its_macro() {
+        // ECM-056: a pre-populated enclosure from a 3D macro; ECM-057: its own panel is used.
+        let mut b = Bench::new();
+        let space = b.put(Class3d::LayoutSpace, b.root, "LS", &[]);
+        let cab = b.put(
+            Class3d::Enclosure,
+            space,
+            "Cab",
+            &[("Macro", text("cab.sschlm"))],
+        );
+        let panel = b.put(Class3d::MountingPanel, cab, "MP", &[]);
+        let plane = b.put(Class3d::Plane, panel, "Front", &[]);
+        let k1 = b.put(Class3d::Device, plane, "K1", &[("At", xy(10, 20))]);
+        let mut stored = Document::new();
+        let sroot = Object::new("project");
+        let sroot_id = sroot.id;
+        stored.insert(sroot);
+        let (ls, ch) = crate::layout_space::create(&stored, sroot_id, "LS", "").unwrap();
+        apply_raw(&mut stored, vec![ch]);
+        let mut store = |_: &Model| -> Result<String, String> { Ok("m".into()) };
+        let (top, _, cs) = m3::enclosure(
+            &stored,
+            ls,
+            &at(500.0, 0.0, 0.0),
+            (600.0, 300.0, 800.0),
+            EnclosureType::Component,
+            &mut store,
+        )
+        .unwrap();
+        apply_raw(&mut stored, cs);
+        let elements = crate::macro3d::elements(&stored, &[top], &Rigid::IDENTITY).unwrap();
+        let body = Arc::new(Body {
+            elements,
+            corner: (500.0, 0.0),
+            handle: None,
+            source: ("cab".into(), 'A'),
+        });
+        let mut macros =
+            |_: MacroFile<'_>, _: Option<char>| Ok((body.clone(), (600.0, 300.0, 800.0)));
+        let (sdoc, g) = b.generate(space, &database(&[]), &mut macros);
+        assert!(g.messages.is_empty(), "{:?}", g.messages);
+        // Its corner, not the macro's handle, at the origin.
+        let w = p3::world(&sdoc, sdoc.get(g.placed[&cab].id()).unwrap()).apply(v3(0.0, 0.0, 0.0));
+        assert!(w.x.abs() < 1e-9, "{w:?}");
+        assert_eq!(
+            sdoc.get(g.placed[&k1].id()).unwrap().parent,
+            Some(g.placed[&panel].id())
         );
     }
 }

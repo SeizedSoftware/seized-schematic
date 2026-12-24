@@ -251,7 +251,8 @@ pub(crate) fn expected(c: &Connection, email: &str) -> Result<bool, ApiError> {
 /// tokens made for them end: from now on nobody but this person acts in their name.
 pub(crate) fn adopt(c: &Connection, identity: &str, email: &str) -> Result<(), ApiError> {
     c.execute(
-        "UPDATE accounts SET identity = ?1
+        "UPDATE accounts SET identity = ?1,
+             name = COALESCE((SELECT NULLIF(name, email) FROM identities WHERE id = ?1), name)
          WHERE email = ?2 COLLATE NOCASE AND identity IS NULL AND state = 'joined'
            AND directory IS NULL
            AND organization NOT IN

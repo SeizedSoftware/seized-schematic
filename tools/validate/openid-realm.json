@@ -1,0 +1,25 @@
+{
+  "realm": "seized",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "seized-server",
+      "secret": "only-for-tests",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://127.0.0.1:8650/api/v1/identity/external/callback"]
+    }
+  ],
+  "users": [
+    {
+      "username": "ada",
+      "email": "ada@example.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Ada",
+      "lastName": "Berg",
+      "credentials": [{ "type": "password", "value": "only-for-tests", "temporary": false }]
+    }
+  ]
+}

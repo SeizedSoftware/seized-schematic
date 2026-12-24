@@ -69,6 +69,8 @@ pub enum Tab {
     LayoutSpace(ObjectId),
     /// The layout space navigator (P3D-001).
     LayoutSpaces,
+    /// The open layout space's saved views (P3D-010).
+    LayoutViews,
     /// The 3D mounting layout navigator: devices to place (P3D-006).
     MountingLayout3d,
     /// The wiring manager (RTE-006).
@@ -100,7 +102,7 @@ impl Tab {
     pub const ALL: [Tab; 3] = [Tab::Pages, Tab::Editor, Tab::Properties];
 
     /// One tab of every title: the windows rights are given on (PART-043).
-    pub const PANELS: [Tab; 41] = [
+    pub const PANELS: [Tab; 42] = [
         Tab::Pages,
         Tab::Properties,
         Tab::Editor,
@@ -129,6 +131,7 @@ impl Tab {
         Tab::Comments,
         Tab::View3d,
         Tab::LayoutSpaces,
+        Tab::LayoutViews,
         Tab::MountingLayout3d,
         Tab::WiringManager,
         Tab::ConfigLibraries,
@@ -202,6 +205,7 @@ impl Tab {
             Tab::Comments => "💬",
             Tab::View3d => "🎥",
             Tab::LayoutSpaces => "🏠",
+            Tab::LayoutViews => "📷",
             Tab::MountingLayout3d => "📦",
             Tab::WiringManager => "🔨",
             Tab::ConfigLibraries => "📚",
@@ -251,6 +255,7 @@ impl Tab {
             Tab::Comments => "Comments",
             Tab::View3d | Tab::LayoutSpace(_) => "3D view",
             Tab::LayoutSpaces => "Layout spaces",
+            Tab::LayoutViews => "Layout space views",
             Tab::MountingLayout3d => "3D mounting layout",
             Tab::WiringManager => "Wiring manager",
             Tab::ConfigLibraries => "Library catalog",
@@ -715,6 +720,7 @@ impl Tab {
             Tab::Comments => Some("comments"),
             Tab::View3d => Some("view3d"),
             Tab::LayoutSpaces => Some("layout_spaces"),
+            Tab::LayoutViews => Some("layout_views"),
             Tab::MountingLayout3d => Some("mounting_layout_3d"),
             Tab::WiringManager => Some("wiring_manager"),
             Tab::ConfigLibraries => Some("config_libraries"),
@@ -783,6 +789,7 @@ pub fn flyouts_from_text(text: &str) -> Flyouts {
         Tab::Comments,
         Tab::View3d,
         Tab::LayoutSpaces,
+        Tab::LayoutViews,
         Tab::MountingLayout3d,
         Tab::WiringManager,
         Tab::ConfigLibraries,
