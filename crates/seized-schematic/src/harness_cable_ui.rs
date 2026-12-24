@@ -281,7 +281,7 @@ fn node_ui(
         .header_response
         .interact(egui::Sense::click_and_drag());
     title.dnd_set_drag_payload(DraggedNode(id));
-    if let Some(n) = title.dnd_release_payload::<DraggedNode>()
+    if let Some(n) = crate::widgets::dropped::<DraggedNode>(&title)
         && n.0 != id
     {
         let n = n.0;

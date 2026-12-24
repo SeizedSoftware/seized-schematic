@@ -1008,6 +1008,7 @@ fn page_row(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId, text: &str, c
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
     // Dropped on a page: into that page's structure (worked out only while hovered).
+    drop_segments(state, &resp, Some(id));
     if resp.dnd_hover_payload::<DraggedPages>().is_some()
         && let Some(p) = state.session().and_then(|s| s.doc.get(id)).map(PageRef)
     {
@@ -1228,6 +1229,7 @@ fn tree(state: &mut AppState, ui: &mut egui::Ui, cache: &NavCache) {
                             select_pages(state, &pages);
                             state.nav.cursor_group = Some(path.clone());
                         }
+                        drop_segments(state, &r, None);
                         drop_target(state, &r, assign, label);
                     });
                 }
@@ -1304,13 +1306,35 @@ fn drop_target(state: &mut AppState, r: &egui::Response, assign: &[(Block, Strin
     };
     r.ctx.set_cursor_icon(cursor);
     state.drag_hint = Some(hint);
-    if allowed && let Some(dragged) = r.dnd_release_payload::<DraggedPages>() {
+    if allowed && let Some(dragged) = crate::widgets::dropped::<DraggedPages>(r) {
         let result = if copy {
             state.copy_pages_to(&dragged.0, assign)
         } else {
             state.move_pages_to(&dragged.0, assign)
         };
         if let Err(e) = result {
+            state.status = e;
+        }
+    }
+}
+
+/// Segments dropped on the page navigator (PRE-025): their macros go on `page` while it has
+/// room, else on new pages.
+fn drop_segments(state: &mut AppState, r: &egui::Response, page: Option<ObjectId>) {
+    use crate::segment_nav_ui::DraggedSegments;
+    if r.dnd_hover_payload::<DraggedSegments>().is_some() {
+        r.ctx.set_cursor_icon(egui::CursorIcon::Copy);
+        state.drag_hint = Some(state.i18n.tr("Generate new page from macro").to_string());
+    }
+    if let Some(d) = crate::widgets::dropped::<DraggedSegments>(r) {
+        // A link stands for its segment; templates and PLC addresses have no macro.
+        let objects: Vec<ObjectId> = d
+            .items
+            .iter()
+            .filter(|i| i.part.is_none())
+            .map(|i| i.segment)
+            .collect();
+        if let Err(e) = state.generate_from_macros(&objects, page) {
             state.status = e;
         }
     }

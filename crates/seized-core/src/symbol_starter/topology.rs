@@ -109,6 +109,7 @@ pub(crate) fn symbol(
         default_arrangements: Default::default(),
         block_formats: Vec::new(),
         connection: None,
+        pct_type: None,
         topology: Some(k),
         variants: [(VariantName::A, a)].into_iter().collect(),
     }

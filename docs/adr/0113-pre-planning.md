@@ -182,8 +182,14 @@ What exists:
     * Invalid: None, for an ambiguous definition or designation.
   * Applying creates, sets and deletes in one step, whatever the dialog's filters show. Created segments are marked
     `automatically_generated = import`.
+  * *Tables of a workbook (T14.22).* Its sheets, its named ranges, and per filtered sheet the rows the filter shows.
+  * *Object IDs (T14.22).* A property "Object ID" at level 0 finds a segment anywhere in the project; the levels below
+    are found by designation. An unknown ID is invalid, never new, and such an import deletes nothing: the source
+    does not claim to be complete.
+  * *Segment templates (T14.22).* An assigned template gives its own data. Its subordinate segments come with the
+    option, or with the next *Update segments*, which therefore treats imported segments like generated ones.
 * **Actions (API-054).** `ImportPrePlanningData` takes:
-  * the file, scheme, sheet, delimiter, header flag and target designation;
+  * the file, scheme, sheet or named range, delimiter, header flag and target designation;
   * skip errors, overwrite and update-only.
 
   `UpdateDetailEngineering` takes the five options and refuses the three unsupported ones.

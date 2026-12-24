@@ -224,6 +224,7 @@ pub fn representations_on(t: crate::PageType) -> &'static [crate::function::Repr
         P::FluidSchematic => &[R::FluidPower, R::MultiLine],
         P::SchematicSingleLine => &[R::SingleLine],
         P::ProcessInstrumentation => &[R::PAndI],
+        P::PrePlanning => &[R::PrePlanning],
         P::Overview => &[R::Overview],
         P::Topology => &[R::Topology],
         _ => &[],

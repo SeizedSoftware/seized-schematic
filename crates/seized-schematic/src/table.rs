@@ -463,7 +463,7 @@ pub fn show(
                                     from: d,
                                 });
                             }
-                            if let Some(p) = resp.dnd_release_payload::<HeaderDrag>()
+                            if let Some(p) = crate::widgets::dropped::<HeaderDrag>(&resp)
                                 && p.table == id
                                 && p.from != d
                             {

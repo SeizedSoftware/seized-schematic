@@ -399,6 +399,7 @@ pub fn label(o: &Object, form_type: &str) -> Option<String> {
                     format!("property/value to graphic [{n}]")
                 }
                 Some(crate::form::GraphicSource::Symbol) => "symbol graphic".to_string(),
+                Some(crate::form::GraphicSource::PartMacro) => "macro of the part".to_string(),
                 None => props.join(", "),
             };
             Some(format!("<{element}: {shown}>"))
