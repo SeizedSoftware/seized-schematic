@@ -284,7 +284,7 @@ pub(crate) fn effect(def: &ActionDef) -> Effect {
 const INTEGERS: &str = "\
 COLORDEPTH COLORID CONNECTIONPOINTS Circuit GROUP_1 IMAGEWIDTH Increment NUMBER Percent
 PropertyIndex propertyIndex RECREPEAT STARTVALUE STARTVALUE_1 STEPVALUE STEPVALUE_1 Start
-SymbolId TASKREPEAT VariantId steps variant";
+TASKREPEAT steps variant";
 
 /// Parameters that hold a number.
 const NUMBERS: &str = "\
@@ -533,15 +533,12 @@ mod tests {
         for a in LEAVES.split_whitespace() {
             assert!(s.actions.get(a).is_some(), "{a}");
         }
-        for p in [INTEGERS, NUMBERS, FLAGS, OBJECTS]
+        let unused: Vec<&str> = [INTEGERS, NUMBERS, FLAGS, OBJECTS]
             .into_iter()
             .flat_map(str::split_whitespace)
-        {
-            assert!(
-                defs.iter().any(|d| d.params.iter().any(|q| q.name == p)),
-                "no action has parameter {p}"
-            );
-        }
+            .filter(|p| !defs.iter().any(|d| d.params.iter().any(|q| q.name == *p)))
+            .collect();
+        assert!(unused.is_empty(), "no action has {unused:?}");
     }
 
     #[test]
