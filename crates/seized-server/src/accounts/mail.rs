@@ -3,6 +3,7 @@
 //! removed from it when they are sent.
 
 use rusqlite::{Connection, OptionalExtension, params};
+use seized_core::markup::Status;
 
 use crate::{ApiError, internal};
 
@@ -49,6 +50,15 @@ pub(crate) enum Text<'a> {
         person: &'a str,
         project: &'a str,
         number: i64,
+        link: &'a str,
+    },
+    /// A red-lining came to `status` (CLD-079, CLD-080).
+    Redlining {
+        person: &'a str,
+        project: &'a str,
+        description: &'a str,
+        status: Status,
+        comment: &'a str,
         link: &'a str,
     },
     /// Somebody joined with the serial and customer number (CLD-020).
@@ -214,6 +224,35 @@ impl Text<'_> {
                     anchor(link),
                 ],
             ),
+            (Text::Redlining { person, project, description, status, comment, link }, _) => {
+                let label = match (status, german) {
+                    (Status::Draft, true) => "Entwurf",
+                    (Status::Review, true) => "Prüfung",
+                    (Status::Approved, true) => "Genehmigt",
+                    (Status::Done, true) => "Erledigt",
+                    (Status::Rejected, true) => "Abgelehnt",
+                    (s, false) => s.label(),
+                };
+                // Its subject is one line, whatever was written.
+                let title: String = description.lines().next().unwrap_or("").chars().take(80).collect();
+                let (subject, first) = if german {
+                    (
+                        format!("Red-Lining „{title}“: {label}"),
+                        format!("{} hat das Red-Lining „{}“ in {} auf „{label}“ gesetzt.", e(person), e(description), e(project)),
+                    )
+                } else {
+                    (
+                        format!("Red-lining \"{title}\": {label}"),
+                        format!("{} set the red-lining \"{}\" in {} to {label}.", e(person), e(description), e(project)),
+                    )
+                };
+                let mut text = vec![first];
+                if !comment.is_empty() {
+                    text.push(e(comment));
+                }
+                text.push(anchor(link));
+                (subject, text)
+            }
             (Text::Joined { person, organization }, false) => (
                 format!("New member in {organization}"),
                 vec![format!("{} joined {} with its serial and customer number.", e(person), e(organization))],
@@ -223,6 +262,16 @@ impl Text<'_> {
                 vec![format!("{} ist {} mit Serien- und Kundennummer beigetreten.", e(person), e(organization))],
             ),
         }
+    }
+}
+
+impl Text<'_> {
+    /// The subject and the HTML in `language`.
+    pub(crate) fn compose(&self, language: &str) -> (String, String) {
+        let (subject, paragraphs) = self.render(language == "de");
+        let body = paragraphs.iter().map(|p| format!("<p>{p}</p>")).collect();
+        // A name with a line break must not add a header to the mail.
+        (subject.replace(['\r', '\n'], " "), body)
     }
 }
 
@@ -250,10 +299,7 @@ pub(crate) fn send(
     if waiting >= MOST {
         return Err(super::busy());
     }
-    let (subject, paragraphs) = text.render(language == "de");
-    let body: String = paragraphs.iter().map(|p| format!("<p>{p}</p>")).collect();
-    // A name with a line break must not add a header to the mail.
-    let subject = subject.replace(['\r', '\n'], " ");
+    let (subject, body) = text.compose(language);
     crate::markups::queue_mail(c, PERSONAL, "", to, &subject, &body).map_err(internal)?;
     let id = c.last_insert_rowid();
     if matches!(text, Text::Code(_)) {

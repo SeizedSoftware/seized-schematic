@@ -134,6 +134,8 @@ const GUESTS: &str = "
     DELETE /viewer/projects/{id}/versions/{number}/redlinings/{mid}
     POST /viewer/projects/{id}/versions/{number}/redlinings/{mid}/status
     POST /viewer/projects/{id}/versions/{number}/redlinings/{mid}/read
+    GET /viewer/projects/{id}/versions/{number}/redlinings/{mid}/attachments/{file}
+    PUT /viewer/projects/{id}/versions/{number}/redlinings/{mid}/attachments/{file}
     POST /viewer/projects/{id}/versions/{number}/greenlinings
     PUT /viewer/projects/{id}/versions/{number}/greenlinings/{mid}
     DELETE /viewer/projects/{id}/versions/{number}/greenlinings/{mid}
@@ -175,6 +177,12 @@ const USERS: &str = "
     GET /production/workflow
     POST /production/sign_in
     GET /library/elements/{id}/document
+    GET /library/elements/{id}/sheet
+    GET /library/elements/{id}/history
+    GET /library/properties
+    GET /library/fields
+    GET /library/portal
+    DELETE /library/filters
     POST /library/search
     GET /library/collections
     GET /library/settings
@@ -188,6 +196,13 @@ const USERS: &str = "
     GET /downloads/files/{name}
     POST /catalog/search
     GET /catalog/parts/{id}
+    GET /catalog/filters
+    GET /catalog/named
+    GET /catalog/dxf
+    GET /catalog/commercial
+    GET /catalog/parts/{id}/graphics
+    GET /catalog/selectors
+    POST /catalog/selectors/{id}
     GET /catalog/parts/{id}/package
     GET /catalog/parts/{id}/macro
     GET /catalog/parts/{id}/dxf
@@ -234,6 +249,12 @@ const DESIGNERS: &str = "
     DELETE /parts-databases/{id}/placements
     POST /library/elements
     PUT /library/elements/{id}
+    PUT /library/elements/{id}/sheet
+    GET /library/elements/{id}/unreleased
+    POST /library/properties
+    POST /library/packages
+    GET /library/catalog/{id}
+    POST /library/catalog/{id}
     DELETE /library/elements/{id}
     POST /library/elements/{id}/release
     POST /library/elements/{id}/discard
@@ -266,6 +287,7 @@ const MANAGERS: &str = "
     GET /assistant/settings
     PUT /assistant/settings
     GET /organization/policy
+    GET /organization/storage
     PUT /organization/policy
     GET /organization/teams
     POST /organization/teams
@@ -503,6 +525,10 @@ const QUERIES: &[(&str, &str)] = &[
     ("DELETE /parts-databases/{id}/parts", "number=x"),
     ("GET /parts-databases/{id}/sheet", "number=x"),
     ("DELETE /parts-databases/{id}/placements", "name=x"),
+    ("DELETE /library/filters", "name=x"),
+    ("GET /catalog/named", "parts=x"),
+    ("GET /catalog/dxf", "parts=x"),
+    ("GET /catalog/commercial", "parts=x"),
     ("GET /viewer/projects/{id}/search", "q=x"),
     ("GET /organization/directory/users", "q=x"),
     ("GET /organization/directory/groups", "q=x"),

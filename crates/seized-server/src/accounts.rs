@@ -916,7 +916,7 @@ mod tests {
                 .count()
         };
         for t in tables {
-            // `collect` and `stored_bytes`; the purge of an organization.
+            // `collect` and `KEPT`; the purge of an organization.
             assert!(named(include_str!("storage.rs"), &t) >= 2, "{t}");
             assert!(
                 named(include_str!("accounts/organizations.rs"), &t) >= 1,

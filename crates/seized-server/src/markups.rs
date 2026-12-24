@@ -11,7 +11,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::Subject;
-use seized_core::cloud_access::{Op, Role, allowed};
+use seized_core::cloud_access::{self as access, Op, Role, allowed};
 use seized_core::cloud_accounts::{Product, ProductRole};
 use seized_core::markup::{
     self, DeleteAll, Event, Greenlining, GreenliningEdit, Markups, NewGreenlining, NewRedlining,
@@ -19,8 +19,11 @@ use seized_core::markup::{
     TemplateText, Viewer,
 };
 
-use crate::storage::{bad, checked, not_found, reach};
+use crate::accounts::mail;
+use crate::storage::{bad, checked, collect, not_found, reach};
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
+
+pub(crate) mod attachments;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS viewer_markups (
@@ -50,6 +53,8 @@ CREATE TABLE IF NOT EXISTS mail_outbox (
 /// The columns the job mails added to the outbox (T11.57, ADR-0152 amendment): the sender
 /// and the HTML body; an outbox of an older data directory gains them.
 pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
+    c.execute_batch(attachments::SCHEMA)
+        .map_err(|e| e.to_string())?;
     crate::add_columns(
         c,
         "mail_outbox",
@@ -90,6 +95,7 @@ const GREEN: &str = "green";
 /// permission on it.
 struct Project {
     id: String,
+    name: String,
     item: String,
     owner: String,
     permission: Option<seized_core::cloud_access::Permission>,
@@ -113,11 +119,11 @@ fn project(
     id: &str,
     version: Option<i64>,
 ) -> Result<Project, ApiError> {
-    let item: String = c
+    let (item, name): (String, String) = c
         .query_row(
-            "SELECT item FROM viewer_projects WHERE id = ?1 AND organization = ?2",
+            "SELECT item, name FROM viewer_projects WHERE id = ?1 AND organization = ?2",
             params![id, who.organization],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(internal)?
@@ -139,9 +145,20 @@ fn project(
             .optional()
             .map_err(internal)?;
         found.ok_or_else(|| not_found("No such version"))?;
+        let newest: i64 = c
+            .query_row(
+                "SELECT MAX(number) FROM viewer_versions WHERE project = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        if n < newest && !crate::viewer::sees_older(c, who, &item) {
+            return Err(not_found("No such version"));
+        }
     }
     Ok(Project {
         id: id.to_string(),
+        name,
         item,
         owner: it.owner,
         permission: it.permission,
@@ -372,39 +389,59 @@ fn queue_mails(
     c: &Connection,
     who: &Caller,
     p: &Project,
+    version: i64,
     r: &Redlining,
     to: Status,
+    url: &str,
 ) -> Result<(), ApiError> {
     let notify = if to == Status::Review {
         project_recipients(c, &p.id)?
     } else {
         Vec::new()
     };
-    let t = now();
-    for m in markup::mails(r, to, &who.account.id, &p.owner, &notify) {
-        let email: Option<String> = c
+    let link = format!(
+        "{url}/viewer/#item={}&version={version}&redlining={}",
+        p.item, r.id
+    );
+    for account in markup::recipients(r, to, &who.account.id, &p.owner, &notify) {
+        let member: Option<(String, Option<String>)> = c
             .query_row(
-                "SELECT email FROM accounts
+                "SELECT email, identity FROM accounts
                  WHERE id = ?1 AND organization = ?2 AND state = 'joined'",
-                params![m.to, who.organization],
-                |row| row.get(0),
+                params![account, who.organization],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(internal)?;
-        // A member who left gets no mail, nor one who may no longer see the project.
-        let role = crate::accounts::role_in(c, &m.to, Product::Viewer)?.map(|r| r.access());
-        let (Some(email), Some(role)) = (email, role) else {
+        // A member who left gets no mail, nor one who may not see the red-lining: the project is
+        // no longer shared with them, or only to view (CLD-078).
+        let role = crate::accounts::role_in(c, account, Product::Viewer)?.map(|r| r.access());
+        let (Some((email, identity)), Some(role)) = (member, role) else {
             continue;
         };
-        if !has_project(c, &p.item, &p.owner, &m.to, role)? {
+        let reach = reach(c, &p.item, &p.owner, account)?;
+        let v = Viewer {
+            account,
+            role,
+            permission: access::effective(role, &reach, now()),
+        };
+        if !allowed(role, &reach, Op::OpenInViewer, now()) || !markup::sees_redlining(&v, r) {
             continue;
         }
-        c.execute(
-            "INSERT INTO mail_outbox (organization, recipient, subject, created)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![who.organization, email, m.subject, t],
-        )
-        .map_err(internal)?;
+        let language = match identity {
+            Some(i) => crate::accounts::identity::language(c, &i)?,
+            None => String::new(),
+        };
+        let (subject, body) = mail::Text::Redlining {
+            person: &who.account.name,
+            project: &p.name,
+            description: &r.description,
+            status: to,
+            comment: r.history.last().map_or("", |e| e.comment.as_str()),
+            link: &link,
+        }
+        .compose(&language);
+        queue_mail(c, &who.organization, "", &email, &subject, &body).map_err(internal)?;
     }
     Ok(())
 }
@@ -481,6 +518,7 @@ pub(crate) async fn create_redlining(
             assignee: new.assignee,
             notify: new.notify,
         };
+        attachments::check(c, &r)?;
         insert(c, &p, n, RED, &r.id, &me, &r)?;
         // The creator has read their own.
         c.execute(
@@ -502,6 +540,7 @@ pub(crate) async fn edit_redlining(
     UrlPath((id, n, mid)): One,
     axum::Json(e): axum::Json<RedliningEdit>,
 ) -> Result<axum::Json<Redlining>, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, Some(n))?;
         let mut r = redlining(c, &p, n, &mid)?;
@@ -530,7 +569,9 @@ pub(crate) async fn edit_redlining(
             return Err(bad(problem));
         }
         check_recipients(c, &who, &p, r.notify.iter().chain(&r.assignee).cloned())?;
+        attachments::check(c, &r)?;
         save(c, &r.id, &r)?;
+        attachments::tidy(c, &dir, &r)?;
         let alive = members(c, &who.organization)?;
         Ok(axum::Json(shown(c, r, &alive)?))
     })
@@ -544,6 +585,7 @@ pub(crate) async fn set_status(
     UrlPath((id, n, mid)): One,
     axum::Json(change): axum::Json<StatusChange>,
 ) -> Result<axum::Json<Redlining>, ApiError> {
+    let url = s.url.clone();
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, Some(n))?;
         let mut r = redlining(c, &p, n, &mid)?;
@@ -565,7 +607,7 @@ pub(crate) async fn set_status(
             comment: change.comment,
         });
         save(c, &r.id, &r)?;
-        queue_mails(c, &who, &p, &r, change.status)?;
+        queue_mails(c, &who, &p, n, &r, change.status, &url)?;
         let alive = members(c, &who.organization)?;
         Ok(axum::Json(shown(c, r, &alive)?))
     })
@@ -632,6 +674,7 @@ pub(crate) async fn delete_redlining(
     h: HeaderMap,
     UrlPath((id, n, mid)): One,
 ) -> Result<StatusCode, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, Some(n))?;
         let r = redlining(c, &p, n, &mid)?;
@@ -644,8 +687,10 @@ pub(crate) async fn delete_redlining(
                 "delete this red-lining: only its creator, in Draft",
             ));
         }
+        let files = attachments::files(c, "m.id = ?1", &[&mid])?;
         c.execute("DELETE FROM viewer_markups WHERE id = ?1", params![mid])
             .map_err(internal)?;
+        files.iter().try_for_each(|sha| collect(c, &dir, sha))?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -754,11 +799,17 @@ pub(crate) async fn delete_all(
     UrlPath((id, n)): Version,
     axum::Json(what): axum::Json<DeleteAll>,
 ) -> Result<axum::Json<usize>, ApiError> {
+    let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, Some(n))?;
         if !markup::may_delete_all(&p.viewer(&who)) {
             return Err(forbidden("delete all markups"));
         }
+        let files = if what.redlinings {
+            attachments::files(c, "m.project = ?1 AND m.version = ?2", &[&p.id, &n])?
+        } else {
+            Vec::new()
+        };
         let mut gone = 0;
         for (on, kind) in [(what.redlinings, RED), (what.greenlinings, GREEN)] {
             if on {
@@ -771,6 +822,7 @@ pub(crate) async fn delete_all(
                     .map_err(internal)?;
             }
         }
+        files.iter().try_for_each(|sha| collect(c, &dir, sha))?;
         Ok(axum::Json(gone))
     })
     .await

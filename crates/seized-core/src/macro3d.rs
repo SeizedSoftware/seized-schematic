@@ -254,6 +254,32 @@ pub(crate) fn place_in(
     (out_ids, clones.into_iter().map(Change::Insert).collect())
 }
 
+/// The solids of a variant's `objects` as loaded, relative to its handle (CLD-042: a part's
+/// macro looked at without a project).
+pub fn solids(
+    name: &str,
+    objects: &[Object],
+    models: &crate::model_view::Models<'_>,
+) -> Result<Vec<crate::export3d::Solid>, String> {
+    let root = Object::new(crate::props::class::PROJECT);
+    let root_id = root.id;
+    let mut session =
+        crate::command::Session::new(Document::new(), crate::props::PropertyRegistry::standard());
+    let mut commit = |changes| session.commit_system("macro", changes);
+    commit(vec![Change::Insert(root)]).map_err(|e| e.to_string())?;
+    let (space, change) = crate::layout_space::create(&Document::new(), root_id, name, "")?;
+    commit(vec![change]).map_err(|e| e.to_string())?;
+    let (_, changes) = place_in(
+        &Document::new(),
+        objects,
+        space,
+        &Rigid::IDENTITY,
+        (name, 'A'),
+    );
+    commit(changes).map_err(|e| e.to_string())?;
+    Ok(crate::export3d::solids(&session.doc, space, models, 3))
+}
+
 /// The properties of a layout space that say what its 3D macro is (P3D-044), written when
 /// it is saved or generated: `name`, variant, description, version and source project.
 pub mod space {

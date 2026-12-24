@@ -15,7 +15,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use seized_core::cloud::{
-    CatalogPage, CatalogPart, CatalogSearch, Feedback, PartRequest, PartRequestRow, PortalAccess,
+    Answers, CatalogFilters, CatalogPage, CatalogPart, CatalogSearch, Feedback, Narrowed,
+    PartRequest, PartRequestRow, PortalAccess, Selector,
 };
 use seized_core::cloud::{
     Collection, CollectionEdit, Duplicate, ElementContent, LibraryElement, LibrarySearch,
@@ -951,6 +952,28 @@ impl Client {
         )
     }
 
+    /// The user-defined properties of the library's parts, as a parts package (CLD-067).
+    pub fn library_properties(&self) -> Result<String, String> {
+        let (status, body) =
+            self.transport
+                .send("GET", "/library/properties", &self.token, None)?;
+        if status != 200 {
+            return Self::answer((status, body));
+        }
+        String::from_utf8(body).map_err(|e| format!("The server's answer is not understood: {e}"))
+    }
+
+    /// Adds the property definitions of parts package `package` to the library; one of a name
+    /// it has stays as it is.
+    pub fn add_library_properties(&self, package: &str) -> Result<(), String> {
+        Self::done(self.transport.send(
+            "POST",
+            "/library/properties",
+            &self.token,
+            Some(package.as_bytes().to_vec()),
+        )?)
+    }
+
     pub fn library_settings(&self) -> Result<LibrarySettings, String> {
         self.get("/library/settings")
     }
@@ -983,6 +1006,21 @@ impl Client {
         a: &PortalAccess,
     ) -> Result<PortalAccess, String> {
         self.put(&format!("/accounts/{}/portal", segment(account)), a)
+    }
+
+    /// What the catalog's filters offer (CLD-042).
+    pub fn catalog_filters(&self) -> Result<CatalogFilters, String> {
+        self.get("/catalog/filters")
+    }
+
+    /// The manufacturers' selection aids and configurators (CLD-043).
+    pub fn catalog_selectors(&self) -> Result<Vec<Selector>, String> {
+        self.get("/catalog/selectors")
+    }
+
+    /// The parts selection aid `id` leads to with `answers` (CLD-043).
+    pub fn narrow_catalog(&self, id: &str, answers: &Answers) -> Result<Narrowed, String> {
+        self.post(&format!("/catalog/selectors/{}", segment(id)), answers)
     }
 
     /// Searches the catalog (CLD-042).

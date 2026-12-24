@@ -253,7 +253,7 @@ pub(crate) async fn view_link(
         let (item, _) = linked(c, &h)?;
         let kind = shown_as(&item)?;
         let f = std::fs::File::open(blob(&dir, &item.sha256)).map_err(internal)?;
-        Ok(send_shown(f, &item, kind))
+        Ok(send_shown(f, item.size, &item.name, kind))
     })
     .await
 }

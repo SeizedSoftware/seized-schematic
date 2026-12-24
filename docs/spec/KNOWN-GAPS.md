@@ -8,7 +8,6 @@ named here (`T14.n`) are those of [`../plan/phase-14.md`](../plan/phase-14.md); 
 
 | Where | What is condensed | Portion |
 |---|---|---|
-| CLD-028, CLD-029, CLD-071 | Permission and role matrices of data management and web viewer | T14.31 |
 | SYS-001…016 | OS / database / partner-version matrices given as structure plus representative versions | T14.5 |
 
 ## 2. Stubs (thin detail or placeholder)
@@ -20,7 +19,6 @@ None left. P3D-059 (viewer mode) is built as a read-only session; see its row in
 | Where | Issue | Portion |
 |---|---|---|
 | PART-030, PART-036 | The VDMA 66413 import: the spec names the format and its mapping dialog but not the file's structure (elements, identifiers, value names); the import needs the published schema or a sample file before it can be written | T14.35 |
-| CLD (permissions) | Cell-level detail of matrices to be re-checked | T14.31 |
 
 ## 4. Generated / generic content
 
@@ -51,7 +49,7 @@ something is missing.
 | T14.3 | API-001 · API-033 · API-049 · API-055 · AUTO-045 · AUTO-046 · AUTO-047 · AUTO-049 · AUTO-055 |
 | T14.23 | HPRJ-032 · HPRJ-065 · HPRJ-078 |
 | T14.25 | HLIB-016 · HLIB-048 · HLIB-060 · HPRT-012 · HPRT-013 · HPRT-017 · HPRT-038 |
-| T14.31 | CLD-051 · CLD-070 · CLD-078 |
+| T14.31 | CLD-051 |
 
 ## 8. Implementation decisions that deviate from the spec
 

@@ -411,6 +411,9 @@ pub struct LibraryElement {
     /// The part variant; empty for other kinds.
     pub variant: String,
     pub state: ElementState,
+    /// Its version: "1.0" the first release, "1.1" the draft after it (CLD-067).
+    #[serde(default)]
+    pub version: String,
     pub content: ElementContent,
     /// Valid, or why not (CLD-064).
     pub problems: Vec<String>,
@@ -517,11 +520,14 @@ pub struct SavedFilter {
 }
 
 /// A member's library settings (CLD-060).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibrarySettings {
     /// The decimal separator is a comma.
     pub comma: bool,
     pub places: u8,
+    /// The part properties the lists of the browser show beside the number, by key.
+    #[serde(default)]
+    pub columns: Vec<String>,
 }
 
 impl Default for LibrarySettings {
@@ -529,6 +535,7 @@ impl Default for LibrarySettings {
         LibrarySettings {
             comma: false,
             places: 2,
+            columns: Vec::new(),
         }
     }
 }
@@ -542,16 +549,20 @@ pub enum DataType {
     Graphics2d,
     Graphics3d,
     Dxf,
+    ConnectionPoints,
+    DrillingPattern,
 }
 
 impl DataType {
-    pub const ALL: [DataType; 6] = [
+    pub const ALL: [DataType; 8] = [
         DataType::CommercialData,
         DataType::FunctionTemplate,
         DataType::LogicMacro,
         DataType::Graphics2d,
         DataType::Graphics3d,
         DataType::Dxf,
+        DataType::ConnectionPoints,
+        DataType::DrillingPattern,
     ];
 
     pub fn label(self) -> &'static str {
@@ -562,6 +573,8 @@ impl DataType {
             DataType::Graphics2d => "2D graphics",
             DataType::Graphics3d => "3D graphics",
             DataType::Dxf => "DXF",
+            DataType::ConnectionPoints => "Connection point pattern",
+            DataType::DrillingPattern => "Drilling pattern",
         }
     }
 }
@@ -584,6 +597,74 @@ pub struct CatalogPart {
     pub data_sheet: Option<String>,
     /// The accessory parts the package names, by number.
     pub accessories: Vec<String>,
+    /// The manufacturer's catalog it is in.
+    #[serde(default)]
+    pub catalog: String,
+    /// Its classes in standard classifications, such as "ECLASS 27-37-10-03".
+    #[serde(default)]
+    pub classes: Vec<String>,
+}
+
+/// What the portal's filters offer: every value the catalog has, in order (CLD-042).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogFilters {
+    pub manufacturers: Vec<String>,
+    pub product_groups: Vec<String>,
+    pub catalogs: Vec<String>,
+    pub classes: Vec<String>,
+}
+
+/// A manufacturer's way to a part (CLD-043).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selector {
+    pub id: String,
+    pub manufacturer: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub way: SelectorWay,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SelectorWay {
+    /// Narrows the manufacturer's parts by the values of these part properties, in this
+    /// order: the name of each question and its property.
+    Guide(Vec<Criterion>),
+    /// A page of the manufacturer's: `{part}` in its address stands for the part number to
+    /// configure, `{return}` for where it goes with the result.
+    Configurator(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Criterion {
+    pub name: String,
+    pub property: String,
+}
+
+/// What was answered in a guide, by property.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answers {
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, String>,
+    /// From 0.
+    #[serde(default)]
+    pub page: usize,
+}
+
+/// Where a guide is after some answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Narrowed {
+    /// The questions with the values that still lead to parts.
+    pub questions: Vec<Question>,
+    pub total: usize,
+    pub rows: Vec<CatalogPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub name: String,
+    pub property: String,
+    pub values: Vec<String>,
 }
 
 /// A catalog search (CLD-042).
@@ -596,6 +677,11 @@ pub struct CatalogSearch {
     pub manufacturer: String,
     #[serde(default)]
     pub product_group: String,
+    #[serde(default)]
+    pub catalog: String,
+    /// A class of a standard classification.
+    #[serde(default)]
+    pub class: String,
     /// Parts carrying every one of these.
     #[serde(default)]
     pub data_types: Vec<DataType>,

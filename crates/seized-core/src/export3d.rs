@@ -122,6 +122,17 @@ pub struct Solid {
     pub enclosure: bool,
     pub positions: Vec<Vec3>,
     pub triangles: Vec<[u32; 3]>,
+    /// The faces with a colour of their own.
+    pub colors: Vec<FaceColor>,
+}
+
+/// Triangles `first..first + count` of a solid in a colour (RGBA) their part's file gives them
+/// (ADR-0241).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FaceColor {
+    pub first: u32,
+    pub count: u32,
+    pub rgba: [u8; 4],
 }
 
 impl Solid {
@@ -279,6 +290,7 @@ pub(crate) fn named(
         enclosure: is_enclosure(o),
         positions,
         triangles,
+        colors: Vec::new(),
     }
 }
 
@@ -289,14 +301,22 @@ pub(crate) fn solid_of(
     models: &Models<'_>,
     detail: u8,
 ) -> Option<Solid> {
-    let mesh = if detail >= 3 {
-        let m = models(o)?.transformed(&p3::world(doc, o));
-        (m.positions, m.triangles)
-    } else {
+    if detail < 3 {
         let (lo, hi) = world_box(doc, o, models)?;
-        cuboid(lo, hi)
-    };
-    Some(named(doc, o, mesh))
+        return Some(named(doc, o, cuboid(lo, hi)));
+    }
+    let m = models(o)?.transformed(&p3::world(doc, o));
+    let colors = m.faces.iter().filter_map(|f| {
+        Some(FaceColor {
+            first: f.first,
+            count: f.count,
+            rgba: f.color?,
+        })
+    });
+    Some(Solid {
+        colors: colors.collect(),
+        ..named(doc, o, (m.positions, m.triangles))
+    })
 }
 
 /// One cuboid around all of `solids` (P3D-047, degree 1).

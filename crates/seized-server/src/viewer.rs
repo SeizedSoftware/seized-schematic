@@ -16,6 +16,7 @@ use seized_core::cloud_accounts::NoticeKind;
 use seized_core::viewer::{Form, Hit, Tier, Version, ViewerProject};
 use serde::Deserialize;
 
+use crate::markups::attachments;
 use crate::storage::{
     Incoming, bad, blob, checked, collect, not_found, receive_up_to, send_blob, sharing,
 };
@@ -98,12 +99,30 @@ fn project(c: &Connection, who: &Caller, id: &str, op: Op) -> Result<ViewerProje
             e
         }
     })?;
+    let mut versions = versions(c, id)?;
+    if !sees_older(c, who, &item) {
+        versions.truncate(1);
+    }
     Ok(ViewerProject {
         id: id.to_string(),
         item,
         name,
-        versions: versions(c, id)?,
+        versions,
     })
+}
+
+/// Whether `who` sees the older versions of project `item` (CLD-071): not a guest, and not who may
+/// only view it.
+pub(crate) fn sees_older(c: &Connection, who: &Caller, item: &str) -> bool {
+    checked(c, who, item, Op::ViewFolderName).is_ok()
+}
+
+/// The contents of version `number` of `p`, which has the versions the caller sees.
+fn seen_sha(c: &Connection, p: &ViewerProject, number: i64) -> Result<String, ApiError> {
+    if !p.versions.iter().any(|v| v.number == number) {
+        return Err(not_found("No such version"));
+    }
+    version_sha(c, &p.id, number)
 }
 
 /// `GET /viewer/projects`: the projects the caller sees (CLD-071).
@@ -268,8 +287,8 @@ pub(crate) async fn form(
 ) -> Result<Response, ApiError> {
     let dir = s.dir.clone();
     let f = with(s, h, move |c, who| {
-        project(c, &who, &id, Op::OpenInViewer)?;
-        let sha = version_sha(c, &id, number)?;
+        let p = project(c, &who, &id, Op::OpenInViewer)?;
+        let sha = seen_sha(c, &p, number)?;
         std::fs::File::open(blob(&dir, &sha)).map_err(internal)
     })
     .await?;
@@ -287,10 +306,12 @@ pub(crate) struct SearchQuery {
     q: String,
     #[serde(default)]
     version: Option<i64>,
+    #[serde(default)]
+    language: String,
 }
 
-/// `GET /viewer/projects/{id}/search?q=…[&version=n]` (CLD-072): the current version unless
-/// one is named.
+/// `GET /viewer/projects/{id}/search?q=…[&version=n][&language=…]` (CLD-072): the current
+/// version unless one is named, in the languages it was published in unless one is.
 pub(crate) async fn search(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -304,7 +325,7 @@ pub(crate) async fn search(
             Some(n) => n,
             None => p.current().ok_or_else(|| not_found("No version"))?.number,
         };
-        let sha = version_sha(c, &id, number)?;
+        let sha = seen_sha(c, &p, number)?;
         std::fs::File::open(blob(&dir, &sha)).map_err(internal)
     })
     .await?;
@@ -312,7 +333,11 @@ pub(crate) async fn search(
     tokio::task::spawn_blocking(move || {
         let text = std::io::read_to_string(file).map_err(internal)?;
         let form: Form = serde_json::from_str(&text).map_err(internal)?;
-        Ok(axum::Json(seized_core::viewer::search(&form, &q.q)))
+        Ok(axum::Json(seized_core::viewer::search(
+            &form,
+            &q.q,
+            &q.language,
+        )))
     })
     .await
     .map_err(internal)?
@@ -328,13 +353,15 @@ pub(crate) async fn delete_version(
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         project(c, &who, &id, Op::Delete)?;
-        let sha = version_sha(c, &id, number)?;
+        let mut files =
+            attachments::files(c, "m.project = ?1 AND m.version = ?2", &[&id, &number])?;
+        files.push(version_sha(c, &id, number)?);
         c.execute(
             "DELETE FROM viewer_versions WHERE project = ?1 AND number = ?2",
             params![id, number],
         )
         .map_err(internal)?;
-        collect(c, &dir, &sha)?;
+        files.iter().try_for_each(|sha| collect(c, &dir, sha))?;
         project(c, &who, &id, Op::OpenInViewer).map(axum::Json)
     })
     .await
@@ -350,11 +377,10 @@ pub(crate) async fn delete_project(
     let dir = s.dir.clone();
     with(s, h, move |c, who| {
         let p = project(c, &who, &id, Op::Delete)?;
-        let shas: Vec<String> = p
-            .versions
-            .iter()
-            .filter_map(|v| version_sha(c, &id, v.number).ok())
-            .collect();
+        let mut files = attachments::files(c, "m.project = ?1", &[&id])?;
+        for v in &p.versions {
+            files.push(version_sha(c, &id, v.number)?);
+        }
         c.execute("DELETE FROM viewer_projects WHERE id = ?1", params![id])
             .map_err(internal)?;
         c.execute(
@@ -362,9 +388,7 @@ pub(crate) async fn delete_project(
             params![p.item],
         )
         .map_err(internal)?;
-        for sha in shas {
-            collect(c, &dir, &sha)?;
-        }
+        files.iter().try_for_each(|sha| collect(c, &dir, sha))?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

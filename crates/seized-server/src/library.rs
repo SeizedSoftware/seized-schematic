@@ -4,6 +4,9 @@
 //! Every read goes through [`seen`]: a Designer sees an element's draft when there is one, a
 //! User sees the release only, and an element never released is hidden from Users.
 
+pub(crate) mod editing;
+pub(crate) mod import;
+
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,10 +19,11 @@ use seized_core::cloud::{
 };
 use seized_core::cloud_access::Role;
 use seized_core::cloud_library as rules;
-use seized_core::props::PropertyRegistry;
 
 use crate::storage::{bad, blob, collect, not_found, receive, send_blob};
 use crate::{ApiError, AppState, Caller, forbidden, internal, now, with};
+
+use editing::Known;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS library_elements (
@@ -38,11 +42,27 @@ CREATE TABLE IF NOT EXISTS library_collection_parts (
     part TEXT NOT NULL, PRIMARY KEY (collection, part));
 CREATE TABLE IF NOT EXISTS library_settings (
     account TEXT PRIMARY KEY REFERENCES accounts(id), comma INTEGER NOT NULL,
-    places INTEGER NOT NULL);
+    places INTEGER NOT NULL, columns TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS library_versions (
+    element TEXT NOT NULL REFERENCES library_elements(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL, released INTEGER NOT NULL, author TEXT NOT NULL,
+    PRIMARY KEY (element, number));
+CREATE TABLE IF NOT EXISTS library_properties (
+    organization TEXT NOT NULL REFERENCES organizations(id), name TEXT NOT NULL,
+    definition TEXT NOT NULL, PRIMARY KEY (organization, name));
 CREATE TABLE IF NOT EXISTS library_filters (
     account TEXT NOT NULL REFERENCES accounts(id), name TEXT NOT NULL, search TEXT NOT NULL,
     PRIMARY KEY (account, name));
 ";
+
+/// The columns the browser pages added (T14.31).
+pub(crate) fn upgrade(c: &Connection) -> Result<(), String> {
+    crate::add_columns(
+        c,
+        "library_settings",
+        &[("columns", "TEXT NOT NULL DEFAULT '[]'")],
+    )
+}
 
 /// Library Designers are the data-management Designers and Admins (ADR-0150).
 fn designer(who: &Caller) -> bool {
@@ -89,10 +109,15 @@ struct Stored {
     modified: i64,
     author: String,
     released_at: Option<i64>,
+    /// How often it was released.
+    releases: i64,
 }
 
+/// An element released before releases were counted had one.
 const COLUMNS: &str =
-    "id, kind, key, variant, draft, released, problems, created, modified, author, released_at";
+    "id, kind, key, variant, draft, released, problems, created, modified, author, released_at,
+     MAX(released IS NOT NULL, COALESCE((SELECT MAX(number) FROM library_versions
+         WHERE element = library_elements.id), 0))";
 
 fn json<T: serde::de::DeserializeOwned>(text: Option<String>) -> Option<T> {
     text.and_then(|t| serde_json::from_str(&t).ok())
@@ -111,6 +136,7 @@ fn stored(r: &rusqlite::Row<'_>) -> rusqlite::Result<Stored> {
         modified: r.get(8)?,
         author: r.get(9)?,
         released_at: r.get(10)?,
+        releases: r.get(11)?,
     })
 }
 
@@ -133,6 +159,7 @@ fn seen_as(drafts: bool, s: &Stored) -> Option<LibraryElement> {
         key: s.key.clone(),
         variant: s.variant.clone(),
         state,
+        version: rules::version(s.releases, state == ElementState::Draft),
         content,
         // What is wrong with a draft is told to whoever sees the draft.
         problems: match state {
@@ -181,31 +208,6 @@ fn current(s: &Stored) -> Option<&ElementContent> {
     s.draft.as_ref().or(s.released.as_ref())
 }
 
-/// Checks `content` for `kind` and returns its problems (ADR-0150): refused outright when it
-/// breaks an accessory rule.
-fn check(
-    c: &Connection,
-    org: &str,
-    kind: ElementKind,
-    key: &str,
-    content: &ElementContent,
-) -> Result<Vec<String>, ApiError> {
-    let elements = all(c, org)?;
-    if let Some(why) = rules::refusal(kind, content, |e| {
-        part(&elements, e)
-            .and_then(current)
-            .map(rules::is_accessory)
-    }) {
-        return Err(bad(why));
-    }
-    Ok(rules::problems(
-        kind,
-        key,
-        content,
-        &PropertyRegistry::standard(),
-    ))
-}
-
 fn text(v: &impl serde::Serialize) -> Result<String, ApiError> {
     serde_json::to_string(v).map_err(internal)
 }
@@ -215,8 +217,9 @@ fn write_draft(
     who: &Caller,
     s: &Stored,
     content: &ElementContent,
+    known: &mut Known,
 ) -> Result<(), ApiError> {
-    let problems = check(c, &who.organization, s.kind, &s.key, content)?;
+    let problems = known.check(s.kind, &s.key, &s.variant, content)?;
     c.execute(
         "UPDATE library_elements SET draft = ?2, problems = ?3, modified = ?4, author = ?5
          WHERE id = ?1",
@@ -239,8 +242,9 @@ fn insert(
     key: &str,
     variant: &str,
     content: &ElementContent,
+    known: &mut Known,
 ) -> Result<String, ApiError> {
-    let problems = check(c, &who.organization, kind, key, content)?;
+    let problems = known.check(kind, key, variant, content)?;
     let id = uuid::Uuid::new_v4().to_string();
     let t = now();
     c.execute(
@@ -306,7 +310,15 @@ pub(crate) async fn create(
             document: None,
             ..n.content
         };
-        let id = insert(c, &who, n.kind, &key, &variant, &content)?;
+        let id = insert(
+            c,
+            &who,
+            n.kind,
+            &key,
+            &variant,
+            &content,
+            &mut Known::load(c, &who.organization)?,
+        )?;
         Ok((StatusCode::CREATED, view(c, &who, &id)?))
     })
     .await
@@ -327,7 +339,13 @@ pub(crate) async fn edit(
             document: current(&e).and_then(|c| c.document.clone()),
             ..content
         };
-        write_draft(c, &who, &e, &content)?;
+        write_draft(
+            c,
+            &who,
+            &e,
+            &content,
+            &mut Known::load(c, &who.organization)?,
+        )?;
         view(c, &who, &id)
     })
     .await
@@ -358,6 +376,11 @@ fn release_one(c: &Connection, who: &Caller, s: &Stored) -> Result<(), ApiError>
         "UPDATE library_elements SET released = ?2, draft = NULL, released_at = ?3,
          modified = ?3, author = ?4 WHERE id = ?1",
         params![s.id, text(draft)?, now(), who.account.id],
+    )
+    .map_err(internal)?;
+    c.execute(
+        "INSERT INTO library_versions (element, number, released, author) VALUES (?1, ?2, ?3, ?4)",
+        params![s.id, s.releases + 1, now(), who.account.id],
     )
     .map_err(internal)?;
     Ok(())
@@ -469,7 +492,7 @@ pub(crate) async fn duplicate(
         let e = element(c, &who, &id)?;
         let content = current(&e).cloned().unwrap_or_default();
         let (key, variant) = key_and_variant(e.kind, &d.key, &e.variant)?;
-        let new = insert(c, &who, e.kind, &key, &variant, &content)?;
+        let new = insert(c, &who, e.kind, &key, &variant, &content, &mut Known::load(c, &who.organization)?)?;
         if d.keep_collections && e.kind == ElementKind::Part {
             for k in collections_holding(c, &who.organization, &e.key)? {
                 c.execute(
@@ -557,7 +580,13 @@ pub(crate) async fn upload_document(
             Some(e) => {
                 let mut content = current(&e).cloned().unwrap_or_default();
                 content.document = Some(sha.clone());
-                write_draft(c, &who, &e, &content)?;
+                write_draft(
+                    c,
+                    &who,
+                    &e,
+                    &content,
+                    &mut Known::load(c, &who.organization)?,
+                )?;
                 collect_document(c, &dir, e.draft.as_ref())?;
                 e.id
             }
@@ -571,6 +600,7 @@ pub(crate) async fn upload_document(
                     document: Some(sha.clone()),
                     ..Default::default()
                 },
+                &mut Known::load(c, &who.organization)?,
             )?,
         };
         view(c, &who, &id)
@@ -656,13 +686,13 @@ pub(crate) async fn list_collections(
     with(s, h, |c, who| collections_seen(c, &who).map(axum::Json)).await
 }
 
-fn write_collection(c: &Connection, id: &str, e: &CollectionEdit) -> Result<(), ApiError> {
+fn write_collection(c: &Connection, id: &str, parts: &[String]) -> Result<(), ApiError> {
     c.execute(
         "DELETE FROM library_collection_parts WHERE collection = ?1",
         params![id],
     )
     .map_err(internal)?;
-    for p in &e.parts {
+    for p in parts {
         c.execute(
             "INSERT OR IGNORE INTO library_collection_parts (collection, part) VALUES (?1, ?2)",
             params![id, p.trim()],
@@ -679,6 +709,23 @@ fn collection_named(c: &Connection, who: &Caller, id: &str) -> Result<Collection
         .ok_or_else(|| not_found("No such collection"))
 }
 
+fn make_collection(
+    c: &Connection,
+    who: &Caller,
+    e: &CollectionEdit,
+) -> Result<Collection, ApiError> {
+    let name = crate::storage::check_name(&e.name)?.to_string();
+    let id = uuid::Uuid::new_v4().to_string();
+    c.execute(
+        "INSERT INTO library_collections (id, organization, name, description, shared)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, who.organization, name, e.description.trim(), e.shared],
+    )
+    .map_err(|_| ApiError(StatusCode::CONFLICT, format!("A collection {name} exists")))?;
+    write_collection(c, &id, &e.parts)?;
+    collection_named(c, who, &id)
+}
+
 /// `POST /library/collections` (CLD-066).
 pub(crate) async fn create_collection(
     State(s): State<AppState>,
@@ -687,18 +734,9 @@ pub(crate) async fn create_collection(
 ) -> Result<(StatusCode, axum::Json<Collection>), ApiError> {
     with(s, h, move |c, who| {
         must_design(&who, "create collections")?;
-        let name = crate::storage::check_name(&e.name)?.to_string();
-        let id = uuid::Uuid::new_v4().to_string();
-        c.execute(
-            "INSERT INTO library_collections (id, organization, name, description, shared)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, who.organization, name, e.description.trim(), e.shared],
-        )
-        .map_err(|_| ApiError(StatusCode::CONFLICT, format!("A collection {name} exists")))?;
-        write_collection(c, &id, &e)?;
         Ok((
             StatusCode::CREATED,
-            axum::Json(collection_named(c, &who, &id)?),
+            axum::Json(make_collection(c, &who, &e)?),
         ))
     })
     .await
@@ -721,7 +759,7 @@ pub(crate) async fn edit_collection(
             params![id, name, e.description.trim(), e.shared],
         )
         .map_err(|_| ApiError(StatusCode::CONFLICT, format!("A collection {name} exists")))?;
-        write_collection(c, &id, &e)?;
+        write_collection(c, &id, &e.parts)?;
         collection_named(c, &who, &id).map(axum::Json)
     })
     .await
@@ -833,12 +871,13 @@ pub(crate) async fn get_settings(
     with(s, h, |c, who| {
         Ok(axum::Json(
             c.query_row(
-                "SELECT comma, places FROM library_settings WHERE account = ?1",
+                "SELECT comma, places, columns FROM library_settings WHERE account = ?1",
                 params![who.account.id],
                 |r| {
                     Ok(LibrarySettings {
                         comma: r.get::<_, i64>(0)? != 0,
                         places: u8::try_from(r.get::<_, i64>(1)?).unwrap_or(2),
+                        columns: json(Some(r.get(2)?)).unwrap_or_default(),
                     })
                 },
             )
@@ -860,10 +899,18 @@ pub(crate) async fn put_settings(
         if v.places > 6 {
             return Err(bad("At most six decimal places"));
         }
+        if v.columns.len() > 20 {
+            return Err(bad("At most twenty columns"));
+        }
         c.execute(
-            "INSERT INTO library_settings (account, comma, places) VALUES (?1, ?2, ?3)
-             ON CONFLICT (account) DO UPDATE SET comma = ?2, places = ?3",
-            params![who.account.id, v.comma, i64::from(v.places)],
+            "INSERT INTO library_settings (account, comma, places, columns) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (account) DO UPDATE SET comma = ?2, places = ?3, columns = ?4",
+            params![
+                who.account.id,
+                v.comma,
+                i64::from(v.places),
+                text(&v.columns)?
+            ],
         )
         .map_err(internal)?;
         Ok(axum::Json(v))
@@ -910,6 +957,28 @@ pub(crate) async fn put_filter(
             "INSERT INTO library_filters (account, name, search) VALUES (?1, ?2, ?3)
              ON CONFLICT (account, name) DO UPDATE SET search = ?3",
             params![who.account.id, name, text(&f.search)?],
+        )
+        .map_err(internal)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct FilterName {
+    name: String,
+}
+
+/// `DELETE /library/filters?name=…`.
+pub(crate) async fn delete_filter(
+    State(s): State<AppState>,
+    h: HeaderMap,
+    axum::extract::Query(f): axum::extract::Query<FilterName>,
+) -> Result<StatusCode, ApiError> {
+    with(s, h, move |c, who| {
+        c.execute(
+            "DELETE FROM library_filters WHERE account = ?1 AND name = ?2",
+            params![who.account.id, f.name],
         )
         .map_err(internal)?;
         Ok(StatusCode::NO_CONTENT)

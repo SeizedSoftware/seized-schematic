@@ -6730,6 +6730,12 @@ Channels: menus, command line, scripts, ribbon customization.
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `view.web_viewer`
+
+Show in web viewer: Show the open project as published last, with its red-linings, and set their status
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `view.workspaces`
 
 Workspaces…: Save, select and manage window layouts

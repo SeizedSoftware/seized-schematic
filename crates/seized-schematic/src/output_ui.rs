@@ -46,6 +46,37 @@ impl Prepared {
     }
 }
 
+/// Each component's area on page `p`: its symbol graphics, its texts left out.
+pub(crate) fn component_areas(
+    doc: &seized_core::object::Document,
+    p: &Prepared,
+) -> Vec<(ObjectId, seized_geom::Point, seized_geom::Point)> {
+    use seized_geom::pt;
+    let mut areas: Vec<(ObjectId, seized_geom::Point, seized_geom::Point)> = Vec::new();
+    let mut at: HashMap<ObjectId, usize> = HashMap::new();
+    for it in p.content.items.iter().filter(|it| it.text.is_none()) {
+        if doc
+            .get(it.id)
+            .is_none_or(|o| o.class != seized_core::function::CLASS)
+        {
+            continue;
+        }
+        let b = it.shape.bounds();
+        match at.get(&it.id) {
+            Some(&k) => {
+                let (_, lo, hi) = &mut areas[k];
+                *lo = pt(lo.x.min(b.min.x), lo.y.min(b.min.y));
+                *hi = pt(hi.x.max(b.max.x), hi.y.max(b.max.y));
+            }
+            None => {
+                at.insert(it.id, areas.len());
+                areas.push((it.id, b.min, b.max));
+            }
+        }
+    }
+    areas
+}
+
 impl AppState {
     /// Path variables of the open project: the program's, and its folder (`PROJECT`) and
     /// documents folder (`DOC`).
@@ -321,30 +352,8 @@ impl AppState {
             let o = doc.get(id)?;
             Some((o.parent?, seized_core::boxes::anchor(o)?))
         };
-        // A component's area on each page: its symbol graphics, its texts left out.
-        let page_areas: Vec<Vec<(ObjectId, Point, Point)>> = prepared
-            .iter()
-            .map(|p| {
-                let mut areas: Vec<(ObjectId, Point, Point)> = Vec::new();
-                for it in p.content.items.iter().filter(|it| it.text.is_none()) {
-                    if doc
-                        .get(it.id)
-                        .is_none_or(|o| o.class != seized_core::function::CLASS)
-                    {
-                        continue;
-                    }
-                    let b = it.shape.bounds();
-                    match areas.iter_mut().find(|(id, _, _)| *id == it.id) {
-                        Some((_, lo, hi)) => {
-                            *lo = pt(lo.x.min(b.min.x), lo.y.min(b.min.y));
-                            *hi = pt(hi.x.max(b.max.x), hi.y.max(b.max.y));
-                        }
-                        None => areas.push((it.id, b.min, b.max)),
-                    }
-                }
-                areas
-            })
-            .collect();
+        let page_areas: Vec<Vec<(ObjectId, Point, Point)>> =
+            prepared.iter().map(|p| component_areas(doc, p)).collect();
         // The red frame around a target (PAGE-043): its area, or a small square around its
         // anchor when it draws nothing.
         let frame = |id: ObjectId, at: Point| -> (Point, Point) {

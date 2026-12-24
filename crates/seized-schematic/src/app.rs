@@ -3139,6 +3139,7 @@ impl SeizedSchematicApp {
         } else {
             crate::catalog_ui::window(&mut self.state, &ctx);
         }
+        crate::viewer_window::window(&mut self.state, &ctx);
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::library_sync_ui::controller(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);

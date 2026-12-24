@@ -30,6 +30,17 @@ pub struct Element {
     /// A text's words, an attachment's name.
     #[serde(default)]
     pub text: String,
+    /// The file an attachment stands for, by its id; none in one that is a name only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<String>,
+}
+
+/// A file attached to a red-lining (CLD-078).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
 }
 
 /// A red-lining's status (CLD-079).
@@ -160,18 +171,16 @@ pub fn may_edit(v: &Viewer<'_>, r: &Redlining) -> bool {
     r.creator == v.account && r.status == Status::Draft
 }
 
-/// A mail a status change sends (CLD-079, CLD-080).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Mail {
-    pub to: String,
-    pub subject: String,
-}
-
-/// The mails setting `r` to `to` sends (CLD-079, CLD-080): entering Review mails the project's
-/// owner, the project's notifiers (`notifiers`, blocked members already left out), the
+/// Whom setting `r` to `to` mails (CLD-079, CLD-080): entering Review mails the project's owner, the project's notifiers (`notifiers`, blocked members already left out), the
 /// red-lining's own recipients and its assignee; Rejected mails its creator. Each member once,
 /// never the one who changed it.
-pub fn mails(r: &Redlining, to: Status, by: &str, owner: &str, notifiers: &[String]) -> Vec<Mail> {
+pub fn recipients<'a>(
+    r: &'a Redlining,
+    to: Status,
+    by: &str,
+    owner: &'a str,
+    notifiers: &'a [String],
+) -> Vec<&'a str> {
     let mut recipients: Vec<&str> = match to {
         Status::Review => std::iter::once(owner)
             .chain(notifiers.iter().map(String::as_str))
@@ -189,12 +198,6 @@ pub fn mails(r: &Redlining, to: Status, by: &str, owner: &str, notifiers: &[Stri
         new
     });
     recipients
-        .into_iter()
-        .map(|a| Mail {
-            to: a.to_string(),
-            subject: format!("Red-lining \"{}\" is {}", r.description, to.label()),
-        })
-        .collect()
 }
 
 /// The largest team that may be a notification target (CLD-080).
@@ -557,6 +560,7 @@ mod tests {
             page: 0,
             points,
             text: String::new(),
+            attachment: None,
         };
         assert!(problems("ok", &[line(vec![(0.0, 0.0), (1.0, 1.0)])]).is_none());
         assert!(problems("ok", &[line(vec![(0.0, 0.0)])]).is_some());
@@ -570,20 +574,13 @@ mod tests {
         r.assignee = Some("carl".into());
         r.notify = vec!["dora".into(), "owner".into()];
         // CLD-079 AC: rejecting sends one mail to the creator.
-        let rejected = mails(&r, Status::Rejected, "owner", "owner", &[]);
-        assert_eq!(rejected.len(), 1);
-        assert_eq!(rejected[0].to, "ada");
+        let rejected = recipients(&r, Status::Rejected, "owner", "owner", &[]);
+        assert_eq!(rejected, ["ada"]);
         // Review: owner, notifiers, own recipients and assignee, each once, not the changer.
-        let review = mails(
-            &r,
-            Status::Review,
-            "ada",
-            "owner",
-            &["erin".into(), "dora".into()],
-        );
-        let to: Vec<&str> = review.iter().map(|m| m.to.as_str()).collect();
-        assert_eq!(to, vec!["owner", "erin", "dora", "carl"]);
-        assert!(mails(&r, Status::Done, "ada", "owner", &[]).is_empty());
+        let notifiers = ["erin".into(), "dora".into()];
+        let to = recipients(&r, Status::Review, "ada", "owner", &notifiers);
+        assert_eq!(to, ["owner", "erin", "dora", "carl"]);
+        assert!(recipients(&r, Status::Done, "ada", "owner", &[]).is_empty());
         // CLD-080 AC: a team of 101 members cannot be a notification target.
         assert!(team_may_be_notified(100) && !team_may_be_notified(101));
     }

@@ -6,7 +6,6 @@
 (() => {
   const { T, L, h, json, attempt, button } = Shell;
   const main = document.getElementById("main");
-  const PROJECT = ".sschbak";
   let me = null, folders = [], items = [], names = {}, here = null, chosen = null;
 
   const role = () => me.account.role || "Guest";
@@ -123,7 +122,7 @@
 
   async function sendFiles(files) {
     const list = [...files];
-    const projects = list.filter((f) => f.name.toLowerCase().endsWith(PROJECT));
+    const projects = list.filter((f) => f.name.toLowerCase().endsWith(Share.PROJECT));
     const known = (f) => items.find((i) => i.folder === here && i.name === f.name
       && isProject(i) === projects.includes(f));
     const replaced = list.filter(known);
@@ -168,17 +167,8 @@
 
   // ---- Projects and files ----
 
-  /** Publishes `item` and waits until the server has drawn it (CLD-033). */
   async function publish(item) {
-    const path = "/items/" + item.id + "/publish";
-    await attempt(() => Shell.task(T("Publish {}", item.name), (async () => {
-      let state = await json("POST", path);
-      while (state === "Running") {
-        await new Promise((done) => setTimeout(done, 1500));
-        state = await json("GET", path);
-      }
-      if (state.Failed) throw new Error(Shell.said(state.Failed));
-    })()));
+    await attempt(() => Share.publish(item));
     await attempt(load);
   }
 

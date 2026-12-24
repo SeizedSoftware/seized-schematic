@@ -34,7 +34,7 @@ fn form(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
             svg: "<svg/>".into(),
             texts: vec!["-K1".into()],
         }],
-        models: Vec::new(),
+        ..Form::default()
     };
     let path = dir.join(name);
     std::fs::write(&path, serde_json::to_string(&f).unwrap()).unwrap();
@@ -47,6 +47,7 @@ fn rect() -> Vec<Element> {
         page: 0,
         points: vec![(10.0, 10.0), (40.0, 30.0)],
         text: String::new(),
+        attachment: None,
     }]
 }
 
@@ -171,15 +172,15 @@ fn mails_go_to_members_who_are_still_there() {
 }
 
 #[test]
-fn a_member_the_project_is_no_longer_shared_with_gets_no_mail() {
+fn whoever_may_not_see_a_redlining_gets_no_mail_about_it() {
     let w = World::new();
     let (bob, _) = w.member("bob@example.com", Role::Designer);
-    let shared = [(Subject::Account(bob.id.clone()), Permission::Edit)];
-    w.share(&shared);
+    let shared = |p| [(Subject::Account(bob.id.clone()), p)];
+    w.share(&shared(Permission::Edit));
     let new = NewRedlining {
         description: "Wrong cable".into(),
         elements: rect(),
-        assignee: Some(bob.id),
+        assignee: Some(bob.id.clone()),
         ..NewRedlining::default()
     };
     let r = w.admin.create_redlining(&w.project, 1, &new).unwrap();
@@ -196,7 +197,11 @@ fn a_member_the_project_is_no_longer_shared_with_gets_no_mail() {
     };
     w.share(&[]);
     assert_eq!(to_bob(Status::Review), 0);
-    w.share(&shared);
+    // CLD-078: who may only view sees those of others not at all.
+    w.share(&shared(Permission::View));
+    to_bob(Status::Rejected);
+    assert_eq!(to_bob(Status::Review), 0);
+    w.share(&shared(Permission::Limited));
     to_bob(Status::Rejected);
     assert_eq!(to_bob(Status::Review), 1);
 }

@@ -86,7 +86,13 @@ Wer die Benutzer verwaltet, kann für eine Adresse auch **In die Organisation ei
 <a id="publish"></a>
 ### Ein Projekt im Webbrowser zeigen
 
-{cmd:file.publish_viewer} lädt die Seiten des offenen Projekts hoch. Ein gespeichertes Projekt wird auch im Browser veröffentlicht: Wählen Sie es in der **Datenverwaltung**, und klicken Sie auf **Veröffentlichen**. Der Server zeichnet dann seine Seiten, was eine Weile dauert. Ein Projekt, das erneut veröffentlicht wird, bekommt eine neue Version, und alle, mit denen es geteilt ist, eine Mail. Andere öffnen sie im Browser, folgen den Sprüngen zwischen Betriebsmitteln, suchen und kommentieren. Die Kommentare bleiben im Viewer. Um Kommentare ins Projekt zu holen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
+{cmd:file.publish_viewer} lädt die Seiten und 3D-Aufbauten des geöffneten Projekts hoch. Im Browser veröffentlichen Sie ein gespeichertes Projekt: Wählen Sie es in der **Datenverwaltung** und klicken Sie auf **Veröffentlichen**. Oder fügen Sie ein Archiv im Viewer selbst hinzu, mit Projekt hinzufügen… oder Neue Version…. Der Server zeichnet dann die Seiten, was eine Weile dauert. Ein erneut veröffentlichtes Projekt bekommt eine neue Version, und alle, mit denen es geteilt ist, erhalten eine E-Mail. Die älteren Versionen bleiben in der Liste oben.
+
+Andere öffnen das Projekt im Browser, suchen und sehen sich die 3D-Aufbauten an. Ein Klick auf ein Betriebsmittel rahmt es ein und nennt die Seiten, auf denen es steht (Umschalt+R). Ein in mehrere Sprachen übersetztes Projekt lässt sich in jeder davon lesen. Ein Klick auf ein 3D-Objekt markiert es und zeigt seinen Namen. Wenn etwas nicht stimmt, zeichnen sie ein Red-Lining: Wählen Sie den roten Stift und ein Werkzeug, zeichnen Sie auf der Seite, und beschreiben Sie es. Eine Datei hängen Sie mit dem Werkzeug für Anhänge an. Beim Status Prüfung erhält der Eigentümer des Projekts eine E-Mail mit einem Link, bei Abgelehnt der Ersteller.
+
+{cmd:view.web_viewer} zeigt das veröffentlichte Projekt mit seinen Red-Linings in einem Fenster des Programms. Dort lesen Sie sie, öffnen Anhänge und setzen den Status. Gezeichnet wird im Browser: Klicken Sie auf **Im Browser öffnen**. Wo das System im Fenster keine Webseiten zeigen kann, steht dort ein Link. Beim ersten Mal melden Sie sich im Fenster an.
+
+Die Red-Linings bleiben im Viewer. Um Kommentare ins Projekt zu bringen, verwenden Sie ein PDF, siehe [Kommentare](pages.md#comments).
 
 <a id="account"></a>
 ### Ihr Konto im Browser
@@ -105,6 +111,20 @@ Wer die Benutzer verwaltet, kann für eine Adresse auch **In die Organisation ei
 * **Als Artikeldatenbank verwenden** macht eine Datenbank auf dem Server zu Ihrer [Artikeldatenbank](parts.md). Eine Kopie liegt auf Ihrem Rechner, sodass Sie ohne Netz arbeiten können. Das Programm meldet, wenn der Server neuere Daten hat oder Ihre Kopie Änderungen zum Hochladen.
 * {cmd:data.cloud_master_data} vergleicht Symbolbibliotheken, Formulare, [Schemata](glossary.md#scheme) und andere Stammdaten mit dem Server. Wählen Sie je Eintrag, ob herunter- oder hochgeladen wird.
 * **Bibliotheks-Sammlungen** enthalten die Artikel, die Konstrukteure Ihrer Organisation freigegeben haben. Als Artikeldatenbank verwendet ist eine Sammlung schreibgeschützt. Sie wird nur aktualisiert, wenn Sie es verlangen.
+
+<a id="library"></a>
+### Die Artikel der Organisation in der Bibliothek führen
+
+Öffnen Sie **Teilebibliothek** auf der Startseite des Servers. Konstrukteure ändern sie, alle anderen sehen, was freigegeben ist.
+
+1. Legen Sie einen Artikel an oder holen Sie Artikel herein: aus einem Artikelpaket oder aus dem Katalogportal. Eine Suche ab fünf Zeichen zeigt auch, was der Katalog hat. Vor einem Import nennt die Seite die Werte, die er ersetzt.
+2. Prüfen Sie die als ungültig markierten Artikel. Jeder nennt, was nicht stimmt, zum Beispiel eine unbekannte Einheit.
+3. Geben Sie die Artikel frei. Verweist ein Artikel auf nicht freigegebene, nennt die Seite sie, und Sie können alle zusammen freigeben. Wer einen freigegebenen Artikel bearbeitet, macht einen Entwurf, und die anderen behalten die letzte Freigabe bis zur nächsten.
+4. Nehmen Sie Artikel in eine Sammlung auf und teilen Sie sie mit allen Benutzern.
+
+Zubehörlisten, Zubehörplatzierungen und Dokumente haben eigene Register und werden genauso freigegeben. In den Einstellungen wählen Sie das Dezimaltrennzeichen und welche Eigenschaften die Artikelliste zeigt.
+
+Um im Programm mit einer Sammlung zu arbeiten, öffnen Sie {cmd:data.cloud} und klicken neben ihr auf **Als Artikeldatenbank verwenden**. Wählen Sie das Verzeichnisschema, das die Makros ihrer Artikel aufnimmt. Ein gleichnamiges Makro wird dort überschrieben, deshalb können Sie auch ein neues Schema mit eigenen Verzeichnissen anlegen lassen.
 
 <a id="migrate"></a>
 ### Eine Bibliothekssammlung in eine Artikeldatenbank übernehmen

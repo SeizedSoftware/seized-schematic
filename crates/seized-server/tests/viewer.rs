@@ -36,7 +36,7 @@ fn form(dir: &std::path::Path, name: &str, texts: &[&str]) -> std::path::PathBuf
                 texts: vec!["-K1".into()],
             },
         ],
-        models: Vec::new(),
+        ..Form::default()
     };
     let path = dir.join(name);
     std::fs::write(&path, serde_json::to_string(&f).unwrap()).unwrap();

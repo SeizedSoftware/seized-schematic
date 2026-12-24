@@ -2471,6 +2471,8 @@ pub struct FrameView {
     pub path_texts: seized_core::plot_frame::PathTexts,
     /// Title block texts: lower-left corner and height (mm at 1:1), text.
     pub fields: Vec<(Point, f64, String)>,
+    /// Not drawn: what stands on the page is shown by itself.
+    pub hidden: bool,
 }
 
 /// The frame of page `p`. Title block fields show properties as they are displayed now
@@ -2535,6 +2537,7 @@ pub fn frame_view(
         scale: p.scale(),
         size_mm: p.sheet_mm(doc),
         fields,
+        hidden: false,
     }
 }
 

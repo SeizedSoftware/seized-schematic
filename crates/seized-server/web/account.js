@@ -266,9 +266,9 @@ const ABOUT = {
   DataManagement: L("Projects and files of the organization, in folders"),
   Documentation: L("Machine documentation, in the desktop program"),
   Viewer: L("Published projects with markups, in the browser"),
-  Library: L("The organization's own parts, in the desktop program"),
-  Portal: L("Parts of the manufacturers, in the desktop program"),
-  PartRequests: L("Ask for parts that are missing, in the desktop program"),
+  Library: L("The organization's own parts"),
+  Portal: L("Find parts of the manufacturers and their data"),
+  PartRequests: L("Ask for parts the catalog lacks"),
   Signing: L("Create access tokens for the signing service"),
   Typicals: L("Configure projects from typicals, in the desktop program"),
 };
@@ -677,7 +677,7 @@ function usersPage(section) {
   const parts = [["", L("Users")], ["teams", L("Teams")], ["templates", L("Role templates")],
     ["settings", L("Organization settings")]];
   const company = Shell.organization().kind === "Company";
-  const body = { teams: teamsView, templates: templatesView, settings: policyView, directory: usersView }[section] || usersView;
+  const body = { teams: teamsView, templates: templatesView, settings: settingsView, directory: usersView }[section] || usersView;
   return body().then((content) => {
     show(h("h1", {}, T("User management")), h("nav", { className: "tabs" }, parts
       .filter(([k]) => company || k !== "teams")
@@ -1022,6 +1022,16 @@ async function templatesView() {
       }
     }), "danger"))))];
 }
+
+/** What the organization keeps on the server, in all and by product (CLD-060). */
+async function storageView() {
+  const s = await json("GET", "/organization/storage");
+  return card(T("Storage"), h("p", {}, s.limit ? T("{} of {} in use", Shell.size(s.total), Shell.size(s.limit)) : T("{} in use", Shell.size(s.total))),
+    Shell.facts(s.products.map(([key, bytes]) => [T(PRODUCTS.find((p) => p.key === key).label), Shell.size(bytes)])),
+    h("p", { className: "muted" }, T("Drafts count too, so this can be more than a member sees.")));
+}
+
+const settingsView = async () => h("div", {}, await Promise.all([policyView(), storageView()]));
 
 async function policyView() {
   const p = await json("GET", "/organization/policy");

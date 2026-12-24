@@ -352,7 +352,8 @@ const Shell = (() => {
       };
       d.append(h("h2", {}, title), ...[fill(close)].flat(Infinity).filter(Boolean));
       if (!once) {
-        const actions = [...d.querySelectorAll(".actions")].at(-1) || d.appendChild(h("div", { className: "actions" }));
+        // Not into a part of the dialog, which may draw itself again.
+        const actions = [...d.querySelectorAll(":scope > .actions, :scope > form > .actions")].at(-1) || d.appendChild(h("div", { className: "actions" }));
         actions.append(button(cancel || T("Cancel"), () => close(null)));
       }
       d.addEventListener("cancel", (e) => {
@@ -441,9 +442,9 @@ const Shell = (() => {
   }
 
   /** Where to go after signing in: one of the server's own pages only. */
-  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/downloads", "/jobs/admin", "/assistant/"];
+  const PAGES = ["/viewer/", "/data/", "/data/parts/", "/data/schemes/", "/library/", "/catalog/", "/downloads", "/jobs/admin", "/assistant/"];
   function remember() {
-    if (PAGES.includes(location.pathname)) keep("next", location.pathname);
+    if (PAGES.includes(location.pathname)) keep("next", location.pathname + location.hash);
   }
 
   /** Keeps `value` for this tab; none forgets it. */
@@ -512,7 +513,7 @@ const Shell = (() => {
   function next() {
     const to = kept("next");
     keep("next", "");
-    return PAGES.includes(to) ? to : null;
+    return PAGES.includes(to.split("#")[0]) ? to : null;
   }
 
   pick(null);

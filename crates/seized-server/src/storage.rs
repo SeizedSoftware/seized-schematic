@@ -5,6 +5,7 @@
 //! are hashed, downloads are streamed from the blob. The database lock is held only for the
 //! checks and the bookkeeping around a transfer, never during one.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use axum::body::Body;
@@ -20,7 +21,8 @@ use seized_core::cloud::{
 use seized_core::cloud_access::{
     External, Op, Permission, Reach, Reaching, allowed, effective, may_reshare, role_allows,
 };
-use seized_core::cloud_accounts::OrganizationKind;
+use seized_core::cloud_accounts::{OrganizationKind, Product};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
@@ -268,6 +270,7 @@ pub(crate) fn collect(c: &Connection, dir: &Path, sha: &str) -> Result<(), ApiEr
                   + (SELECT COUNT(*) FROM scheme_files WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM catalog_parts WHERE macro = ?1 OR dxf = ?1)
                   + (SELECT COUNT(*) FROM viewer_versions WHERE sha256 = ?1)
+                  + (SELECT COUNT(*) FROM viewer_attachments WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM order_models WHERE sha256 = ?1)
                   + (SELECT COUNT(*) FROM library_elements
                      WHERE instr(coalesce(draft, ''), ?1) > 0
@@ -387,7 +390,7 @@ pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Resu
     if crate::accounts::organizations::kind(c, org)? == OrganizationKind::Company {
         return Ok(u64::MAX);
     }
-    let left = s.free_storage.saturating_sub(stored_bytes(c, &s.dir, org)?);
+    let left = s.free_storage.saturating_sub(stored(c, &s.dir, org)?.total);
     if left < needed {
         return Err(ApiError(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -397,28 +400,45 @@ pub(crate) fn room(c: &Connection, s: &AppState, org: &str, needed: u64) -> Resu
     Ok(left)
 }
 
-/// The bytes of all files and orders organization `org` keeps here.
-fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> {
-    let files: Vec<Option<String>> = c
-        .prepare(
-            "SELECT sha256 FROM items WHERE organization = ?1
-             UNION SELECT sha256 FROM parts_databases WHERE organization = ?1
-             UNION SELECT sha256 FROM config_models WHERE organization = ?1
-             UNION SELECT sha256 FROM order_models WHERE organization = ?1
-             UNION SELECT f.sha256 FROM scheme_files f JOIN schemes s ON s.id = f.scheme
-                 WHERE s.organization = ?1
-             UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p
-                 ON p.id = v.project WHERE p.organization = ?1
-             UNION SELECT json_extract(draft, '$.document') FROM library_elements
-                 WHERE organization = ?1
-             UNION SELECT json_extract(released, '$.document') FROM library_elements
-                 WHERE organization = ?1",
-        )
-        .and_then(|mut q| {
-            q.query_map(params![org], |r| r.get(0))?
-                .collect::<Result<_, _>>()
-        })
-        .map_err(internal)?;
+/// The files an organization keeps here, by the product they belong to.
+const KEPT: [(Product, &str); 5] = [
+    (
+        Product::DataManagement,
+        "SELECT sha256 FROM items WHERE organization = ?1
+         UNION SELECT sha256 FROM parts_databases WHERE organization = ?1
+         UNION SELECT f.sha256 FROM scheme_files f JOIN schemes s ON s.id = f.scheme
+             WHERE s.organization = ?1",
+    ),
+    (
+        Product::Library,
+        "SELECT json_extract(draft, '$.document') FROM library_elements WHERE organization = ?1
+         UNION SELECT json_extract(released, '$.document') FROM library_elements
+             WHERE organization = ?1",
+    ),
+    (
+        Product::Viewer,
+        "SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.organization = ?1
+         UNION SELECT a.sha256 FROM viewer_attachments a
+             JOIN viewer_markups m ON m.id = a.markup
+             JOIN viewer_projects p ON p.id = m.project
+             WHERE p.organization = ?1",
+    ),
+    (
+        Product::Typicals,
+        "SELECT sha256 FROM config_models WHERE organization = ?1",
+    ),
+    (
+        Product::Worker,
+        "SELECT sha256 FROM order_models WHERE organization = ?1",
+    ),
+];
+
+/// The bytes of the files and orders organization `org` keeps here, in all and by product. A
+/// file two products keep counts for each, but once in all.
+fn stored(c: &Connection, dir: &Path, org: &str) -> Result<StorageUse, ApiError> {
+    let mut sizes: HashMap<String, u64> = HashMap::new();
+    let mut products = Vec::new();
     let orders: i64 = c
         .query_row(
             "SELECT coalesce(SUM(length(CAST(body AS BLOB))), 0) FROM orders WHERE organization = ?1",
@@ -426,13 +446,58 @@ fn stored_bytes(c: &Connection, dir: &Path, org: &str) -> Result<u64, ApiError> 
             |r| r.get(0),
         )
         .map_err(internal)?;
-    let files: u64 = files
-        .iter()
-        .flatten()
-        .filter_map(|sha| std::fs::metadata(blob(dir, sha)).ok())
-        .map(|m| m.len())
-        .sum();
-    Ok(files + orders.unsigned_abs())
+    let orders = orders.unsigned_abs();
+    for (product, sql) in KEPT {
+        let files: Vec<Option<String>> = c
+            .prepare(sql)
+            .and_then(|mut q| {
+                q.query_map(params![org], |r| r.get(0))?
+                    .collect::<Result<_, _>>()
+            })
+            .map_err(internal)?;
+        let mut bytes = 0;
+        for sha in files.into_iter().flatten() {
+            let size = std::fs::metadata(blob(dir, &sha)).map_or(0, |m| m.len());
+            sizes.insert(sha, size);
+            bytes += size;
+        }
+        if product == Product::Worker {
+            bytes += orders;
+        }
+        products.push((product, bytes));
+    }
+    Ok(StorageUse {
+        total: sizes.values().sum::<u64>() + orders,
+        limit: None,
+        products,
+    })
+}
+
+/// What an organization keeps here (CLD-060), in bytes.
+#[derive(Debug, Serialize)]
+pub(crate) struct StorageUse {
+    total: u64,
+    /// The most it may keep; without one for a company organization.
+    limit: Option<u64>,
+    products: Vec<(Product, u64)>,
+}
+
+/// `GET /organization/storage`: drafts and releases count, so the figures can be more than a
+/// member sees.
+pub(crate) async fn usage(
+    State(s): State<AppState>,
+    h: HeaderMap,
+) -> Result<axum::Json<StorageUse>, ApiError> {
+    let (dir, whole) = (s.dir.clone(), s.free_storage);
+    with(s, h, move |c, who| {
+        who.must_manage()?;
+        let kind = crate::accounts::organizations::kind(c, &who.organization)?;
+        Ok(axum::Json(StorageUse {
+            limit: (kind != OrganizationKind::Company).then_some(whole),
+            ..stored(c, &dir, &who.organization)?
+        }))
+    })
+    .await
 }
 
 /// Streams `body` into a new temporary file, hashing it; refused with 413 past what the caller
@@ -763,7 +828,7 @@ pub(crate) async fn view(
         Ok((f, item, kind))
     })
     .await?;
-    Ok(send_shown(file, &item, kind))
+    Ok(send_shown(file, item.size, &item.name, kind))
 }
 
 /// The type a browser shows `item` as, refused for what it cannot show.
@@ -779,8 +844,16 @@ fn shown_as(item: &Item) -> Result<&'static str, ApiError> {
     })
 }
 
-fn send_shown(file: std::fs::File, item: &Item, kind: &'static str) -> Response {
-    let mut r = send_blob(file, item.size, &item.name, true);
+/// File `name` that somebody uploaded: shown by the browser where it can, else to save.
+pub(crate) fn send_stored(file: std::fs::File, size: u64, name: &str) -> Response {
+    match crate::shown::kind_of(name) {
+        Some(kind) => send_shown(file, size, name, kind),
+        None => send_blob(file, size, name, false),
+    }
+}
+
+fn send_shown(file: std::fs::File, size: u64, name: &str, kind: &'static str) -> Response {
+    let mut r = send_blob(file, size, name, true);
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
     // What somebody uploaded runs nothing, opened by itself as well.
@@ -849,11 +922,16 @@ fn remove_item(c: &Connection, dir: &Path, item: &Item) -> Result<(), ApiError> 
     files.iter().try_for_each(|sha| collect(c, dir, sha))
 }
 
-/// The hashes of the files that belong to `item`: its content and its published versions.
+/// The hashes of the files that belong to `item`: its content, its published versions and what
+/// is attached to their red-linings.
 fn files_of(c: &Connection, item: &Item) -> Result<Vec<String>, ApiError> {
     c.prepare(
         "SELECT sha256 FROM items WHERE id = ?1
          UNION SELECT v.sha256 FROM viewer_versions v JOIN viewer_projects p ON p.id = v.project
+             WHERE p.item = ?1
+         UNION SELECT a.sha256 FROM viewer_attachments a
+             JOIN viewer_markups m ON m.id = a.markup
+             JOIN viewer_projects p ON p.id = m.project
              WHERE p.item = ?1",
     )
     .and_then(|mut q| q.query_map(params![item.id], |r| r.get(0))?.collect())

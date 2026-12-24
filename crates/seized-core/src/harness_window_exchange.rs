@@ -154,6 +154,7 @@ pub fn solids(doc: &Document, part: ObjectId) -> Vec<Solid> {
             enclosure: false,
             positions: b.mesh.positions,
             triangles: b.mesh.triangles,
+            colors: Vec::new(),
         })
         .collect()
 }

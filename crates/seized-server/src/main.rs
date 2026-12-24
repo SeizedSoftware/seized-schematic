@@ -21,7 +21,9 @@
 //! seized-server synchronizer run --config DIR
 //! seized-server synchronizer install --config DIR [--name NAME] [--user USER]
 //! seized-server synchronizer uninstall --config DIR [--name NAME]
-//! seized-server catalog --data DIR --package FILE [--extras FILE]
+//! seized-server catalog --data DIR --package FILE [--extras FILE] [--program FILE|none]
+//! seized-server catalog --data DIR --selectors FILE | --manufacturer NAME --contact ADDRESS
+//! seized-server catalog --data DIR --messages | --request ID --status TEXT
 //! seized-server downloads --data DIR --from FOLDER
 //! seized-server tier --data DIR --org NAME demo|free
 //! seized-server mails --data DIR [--relay "COMMAND ARGS" [--from ADDRESS]]
@@ -149,17 +151,23 @@ fn serve_options(args: &[String]) -> Result<(String, seized_server::Options), St
         assistants: values(args, "--assistant")
             .map(seized_server::assistant_service)
             .collect::<Result<_, _>>()?,
-        program: match arg(args, "--program").as_deref() {
-            Some("none") => None,
-            Some(file) if std::path::Path::new(file).is_file() => {
-                Some(std::path::absolute(file).map_err(|e| format!("{file}: {e}"))?)
-            }
-            Some(file) => return Err(format!("--program {file} is no file")),
-            None => seized_server::beside(),
-        },
+        program: program(args)?,
         ..Default::default()
     };
     Ok((addr, options))
+}
+
+/// The command line program that draws and generates projects (ADR-0304): the one `--program`
+/// names, none for `none`, else the one beside the server.
+fn program(args: &[String]) -> Result<Option<std::path::PathBuf>, String> {
+    match arg(args, "--program").as_deref() {
+        Some("none") => Ok(None),
+        Some(file) if std::path::Path::new(file).is_file() => std::path::absolute(file)
+            .map(Some)
+            .map_err(|e| format!("{file}: {e}")),
+        Some(file) => Err(format!("--program {file} is no file")),
+        None => Ok(seized_server::beside()),
+    }
 }
 
 /// `args` without option `name` and its value.
@@ -393,6 +401,34 @@ fn main() {
                 }
             })
         }
+        (Some("catalog"), Some(dir)) if arg(&args, "--selectors").is_some() => {
+            let f = arg(&args, "--selectors").unwrap_or_default();
+            std::fs::read_to_string(&f)
+                .map_err(|e| format!("{f}: {e}"))
+                .and_then(|t| serde_json::from_str(&t).map_err(|e| format!("{f}: {e}")))
+                .and_then(|list: Vec<_>| seized_server::load_selectors(&dir, &list))
+                .map(|n| println!("{n} selector(s) loaded"))
+        }
+        (Some("catalog"), Some(dir)) if arg(&args, "--contact").is_some() => {
+            let Some(name) = arg(&args, "--manufacturer") else {
+                eprintln!("seized-server catalog --contact needs --manufacturer");
+                std::process::exit(2);
+            };
+            let contact = arg(&args, "--contact").unwrap_or_default();
+            seized_server::set_catalog_contact(&dir, &name, &contact)
+        }
+        (Some("catalog"), Some(dir)) if arg(&args, "--request").is_some() => {
+            let id = arg(&args, "--request").unwrap_or_default();
+            let status = arg(&args, "--status").unwrap_or_default();
+            seized_server::set_request_status(&dir, &id, &status)
+        }
+        (Some("catalog"), Some(dir)) if args.iter().any(|a| a == "--messages") => {
+            seized_server::catalog_messages(&dir).map(|lines| {
+                for l in lines {
+                    println!("{l}");
+                }
+            })
+        }
         (Some("catalog"), Some(dir)) => {
             let Some(package) = arg(&args, "--package") else {
                 eprintln!("seized-server catalog needs --package");
@@ -407,11 +443,18 @@ fn main() {
                             .map_err(|e| format!("{f}: {e}"))
                     }),
             };
+            let program = match program(&args) {
+                Ok(p) => p.map(seized_server::process),
+                Err(e) => {
+                    eprintln!("seized-server: {e}");
+                    std::process::exit(2);
+                }
+            };
             extras
                 .and_then(|extras| {
                     let text =
                         std::fs::read_to_string(&package).map_err(|e| format!("{package}: {e}"))?;
-                    seized_server::load_catalog(&dir, &text, &extras)
+                    seized_server::load_catalog(&dir, &text, &extras, program.as_ref())
                 })
                 .map(|n| println!("{n} catalog part(s) loaded"))
         }
@@ -468,7 +511,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]... [--program FILE|none] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server usage --data DIR\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]\n{}",
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results [ORG=]DIR]... [--callback URL]... [--url URL] [--registration open|invited] [--contact ADDRESS] [--mail-relay COMMAND] [--proxy ADDRESS]... [--free-storage MB] [--assistant URL]... [--program FILE|none] [--https-addr ADDR --key-store FILE [--key-store-password-file FILE]]\n       seized-server company --data DIR --org NAME --customer NUMBER | --rename NAME | --main-administrator EMAIL | --disconnect-directory | --delete\n       seized-server provider --data DIR --key KEY --kind entra|google|openid --name NAME --client ID --secret-file FILE [--issuer URL] [--directory URL] | --remove KEY\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE] [--program FILE|none] | --selectors FILE | --manufacturer NAME --contact ADDRESS | --messages | --request ID --status TEXT\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server usage --data DIR\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]\n{}",
                 seats_command::USAGE.replacen("usage:", "      ", 1)
             );
             std::process::exit(2);

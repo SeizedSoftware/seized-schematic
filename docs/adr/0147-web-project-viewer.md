@@ -86,3 +86,17 @@ in the browser. Weighed against what exists, that is the wrong cost:
 The viewer is signed in to with the account and shares its frame with the server's other pages
 ([ADR-0303](0303-pages-in-the-browser.md)). Its scripts are files, so that nothing in a published drawing runs. Offline,
 it shows the projects kept in this browser; before, a missing connection was answered with the page itself.
+
+## Amendment (2026-12-24, T14.31)
+
+* **Publishing from the browser**: the server has the project drawn by the command line program
+  ([ADR-0304](0304-the-server-runs-the-program.md)). A version can also be added, shared and deleted at the viewer
+  itself. Everybody the project is shared with gets a mail about a new version.
+* **The form has the devices** with the areas they take on the pages. The viewer lists them, frames the chosen one and
+  names the pages it is on, and a click on a device in the drawing chooses it.
+* **The form has the project's other languages**: for each, the pages that differ from the published ones. The search
+  goes through the pages in the chosen language. An older form has neither, and is shown as before.
+* **The desktop shows the viewer in a window** (`seized-webview`), without drawing tools and offline copies, which are
+  the browser's (CLD-070). Where the system has no web view, the window has a link.
+* **Demo tier**: an organization gets its sample project by publishing it before the operator sets the tier. Sharing with
+  teams is in every tier, because no function depends on a licence (SYS-017).

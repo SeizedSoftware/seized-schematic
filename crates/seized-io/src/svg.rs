@@ -39,21 +39,47 @@ impl<'r, R: Resources> Writer<'r, R> {
     /// `page` as SVG, in millimetres with y down as SVG has it.
     pub fn page(&mut self, page: &Page<'_>, o: &DrawOptions) -> SvgPage {
         let (w, h) = page.frame.size_mm;
+        self.draw(page, o, (0.0, 0.0, w, h))
+    }
+
+    /// What is on `page`, on paper `edge` mm wider all round; the whole page when it is empty.
+    pub fn drawing(&mut self, page: &Page<'_>, edge: f64, o: &DrawOptions) -> SvgPage {
+        let fonts = crate::output::page_fonts(page, &self.builtin, &mut self.loaded, self.res);
+        let covered = crate::output::extents(page, &self.builtin, &fonts, o)
+            .into_iter()
+            .map(|(_, r)| (r.min.x, r.min.y, r.max.x, r.max.y))
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)));
+        let Some((left, bottom, right, top)) = covered else {
+            return self.page(page, o);
+        };
+        let area = (
+            left - edge,
+            page.frame.size_mm.1 - top - edge,
+            right - left + 2.0 * edge,
+            top - bottom + 2.0 * edge,
+        );
+        self.draw(page, o, area)
+    }
+
+    /// The part of `page` from (x, y), down from the upper left corner, `w` by `h` large.
+    fn draw(
+        &mut self,
+        page: &Page<'_>,
+        o: &DrawOptions,
+        (x, y, w, h): (f64, f64, f64, f64),
+    ) -> SvgPage {
         let fonts = crate::output::page_fonts(page, &self.builtin, &mut self.loaded, self.res);
         let mut s = SvgSurface {
             out: String::new(),
-            height: h,
+            height: page.frame.size_mm.1,
             builtin: &self.builtin,
             texts: Vec::new(),
         };
         crate::output::draw_page(&mut s, page, &fonts, o, &mut Vec::new());
+        let [x, y, w, h] = [x, y, w, h].map(num);
         let svg = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" width=\"{}mm\" height=\"{}mm\">\
-             <rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>{}</svg>",
-            num(w),
-            num(h),
-            num(w),
-            num(h),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{x} {y} {w} {h}\" width=\"{w}mm\" height=\"{h}mm\">\
+             <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>{}</svg>",
             s.out
         );
         SvgPage {

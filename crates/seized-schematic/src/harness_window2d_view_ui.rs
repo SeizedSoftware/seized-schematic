@@ -310,6 +310,7 @@ fn sheet(size: (f64, f64)) -> seized_io::scene::FrameView {
         rows: Vec::new(),
         path_texts,
         fields: Vec::new(),
+        hidden: false,
     }
 }
 

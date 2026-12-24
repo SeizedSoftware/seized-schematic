@@ -6,31 +6,10 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
 
-use people::{Browser, Server, id};
+use people::{Browser, Server, backup, id};
 use seized_core::cloud::API;
 use seized_server::{InProcess, Options, Run};
 use serde_json::{Value, json};
-
-/// A project backup with a document, an image and a file that belongs to neither.
-fn backup(dir: &Path) -> Vec<u8> {
-    let path = dir.join("made.sschbak");
-    let mut db = seized_store::ProjectDb::create(&path).unwrap();
-    for (name, data) in [
-        (
-            ".package/backup.toml",
-            "project = \"Plant\"\nsubdirectory = \"\"\ndescription = \"\"\ncreated_by = \"Ada\"\ncreated_at = 0\n",
-        ),
-        ("documents/pumps/manual.pdf", "%PDF"),
-        ("images/logo.png", "png"),
-        ("models/cabinet.step", "step"),
-    ] {
-        db.add_basic_file(name, data.as_bytes()).unwrap();
-    }
-    drop(db);
-    let bytes = std::fs::read(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
-    bytes
-}
 
 const PAGE: (&str, &str) = ("seized-page", "1");
 
@@ -385,8 +364,13 @@ fn a_project_is_published_from_the_browser_and_a_new_version_is_mailed() {
     ended(&o.designer, &path);
     assert_eq!(told(&o.s), ["g@example.com", "u@example.com"]);
     // CLD-074 AC: the first version stays.
-    let versions = o.guest.get("/viewer/projects")[0]["versions"].clone();
-    assert_eq!(versions.as_array().unwrap().len(), 2);
+    let versions = |b: &Browser| {
+        let p = b.get("/viewer/projects");
+        p[0]["versions"].as_array().unwrap().len()
+    };
+    assert_eq!(versions(&o.designer), 2);
+    // CLD-071: a guest who may only view sees the current one.
+    assert_eq!(versions(&o.guest), 1);
     // What fails says why, and leaves the versions as they are.
     let mut broken = archive;
     broken.extend(b"broken");

@@ -6,7 +6,8 @@
 
 const CACHE = "seized-viewer-app";
 const PARTS = ["/viewer/", "/viewer/viewer.css", "/viewer/viewer.js", "/viewer/manifest.json", "/viewer/model3d.js",
-  "/viewer/markup.js", "/web/shell.css", "/web/shell.js", "/web/de.js", "/api/v1/viewer/cube",
+  "/viewer/markup.js", "/viewer/icon.svg", "/web/shell.css", "/web/pages.css", "/web/shell.js", "/web/de.js",
+  "/web/access.js", "/web/share.js", "/api/v1/viewer/cube",
   "/api/v1/viewer/shortcuts"];
 
 self.addEventListener("install", (e) => {

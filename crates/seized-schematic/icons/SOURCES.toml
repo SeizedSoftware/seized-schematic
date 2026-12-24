@@ -456,6 +456,7 @@
 "view.net_tracking" = { kind = "own", from = "junction in a frame" }
 "view.synchronize_selection" = { kind = "own", from = "synchronize-selection" }
 "view.system_messages" = { kind = "tabler", from = "alert-triangle" }
+"view.web_viewer" = { kind = "own", from = "a screen with an eye" }
 "view.workspaces" = { kind = "tabler", from = "layout-grid" }
 "view.zoom_in" = { kind = "tabler", from = "zoom-in" }
 "view.zoom_out" = { kind = "tabler", from = "zoom-out" }

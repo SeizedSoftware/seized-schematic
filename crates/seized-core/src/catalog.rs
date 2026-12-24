@@ -149,6 +149,24 @@ pub fn commercial_csv(parts: &[CatalogPart]) -> String {
     out
 }
 
+/// The address to open configurator `url` at (CLD-043): with the part to configure, empty when
+/// it begins with key figures, and where it returns to.
+pub fn configurator_address(url: &str, part: &str, back: &str) -> String {
+    let coded = |t: &str| {
+        t.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                    char::from(b).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect::<String>()
+    };
+    url.replace("{part}", &coded(part))
+        .replace("{return}", &coded(back))
+}
+
 /// The request a failed search offers (CLD-050): the typed term as the part number, the
 /// operators taken off.
 pub fn request_from_search(query: &str) -> PartRequest {
@@ -164,6 +182,15 @@ pub fn request_from_search(query: &str) -> PartRequest {
     }
 }
 
+/// What feedback can be about (CLD-049).
+pub const FEEDBACK_KINDS: [&str; 5] = [
+    "Wrong data",
+    "Missing data",
+    "Wrong graphics or macro",
+    "Question",
+    "Other",
+];
+
 /// Whether feedback may be submitted (CLD-049): with consent and something to say.
 pub fn can_submit(f: &Feedback) -> bool {
     f.consent && !f.kind.trim().is_empty()
@@ -172,6 +199,18 @@ pub fn can_submit(f: &Feedback) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_configurator_is_opened_with_the_part_and_the_way_back() {
+        assert_eq!(
+            configurator_address(
+                "https://acme.example/c?p={part}&back={return}",
+                "A/1 b",
+                "https://s.example/catalog/#configured="
+            ),
+            "https://acme.example/c?p=A%2F1%20b&back=https%3A%2F%2Fs.example%2Fcatalog%2F%23configured%3D"
+        );
+    }
 
     fn part(number: &str, designation: &str) -> CatalogPart {
         CatalogPart {
@@ -187,6 +226,8 @@ mod tests {
             conformant: false,
             data_sheet: None,
             accessories: Vec::new(),
+            catalog: String::new(),
+            classes: Vec::new(),
         }
     }
 

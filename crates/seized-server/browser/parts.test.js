@@ -9,7 +9,7 @@ const dialog = (page) => page.locator("dialog[open]");
 const row = (page, name) => page.locator(".list button", { hasText: name }).first();
 
 test("parts are created and edited tab by tab", async ({ server, page, context }) => {
-  await server.company(context, "Acme", "ada@example.com");
+  await server.company(context, "Parts", "pia@example.com");
   await page.goto(server.url + "/data/parts/");
   await page.getByRole("button", { name: "New database…" }).click();
   await dialog(page).getByLabel("Name").fill("Company");

@@ -124,12 +124,17 @@ A manufacturer's BMEcat catalog describes its articles with ECLASS classes and p
 Values are converted to the unit the part property has, for example cm to mm. Articles without a number are left out, and the messages say what did not fit.
 
 <a id="catalog"></a>
-<!-- help: Parts catalog portal; #catalog_feedback; Request a part -->
+<!-- help: #catalog_portal; #catalog_feedback; #catalog_request -->
 ### Get parts from a catalog
 
-1. Choose {cmd:parts.catalog} and search by number, manufacturer or product group.
-2. Tick the parts and choose **Import**, or **Insert macro** to place a macro on the page.
-3. If a part is missing, **Request this part…** sends a request.
+1. Choose {cmd:parts.catalog} and search for a number or a word. `+fuse` must occur, `-blue` must not. **Filter** narrows by manufacturer, product group, catalog, classification and kind of data.
+2. Choose **Insert part** to import a part and place it on the open page, or **Insert macro** to place its macro only.
+3. To take several parts, tick them, choose **Add to download list**, and then **Import** in the list.
+4. If a part is missing, **Request this part…** sends a request. Everybody in your organization sees what becomes of it.
+
+**Selectors** holds what the manufacturers offer: a selection aid asks for values and shows the parts that have them. A name with an arrow is a configurator. It opens on the manufacturer's page in your browser, and the parts you configure there come into your download list once you confirm them.
+
+The same catalog is on the start page of the server, for a look in the browser: with the pictures of a part in 2D and 3D, its drawings as DXF, and the list of requests.
 
 The portal needs a connection to a catalog server, set in the settings.
 
