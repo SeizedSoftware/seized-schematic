@@ -257,7 +257,9 @@ fn a_part_in_hand_is_seen_turned_and_put_on_a_face() {
     assert!(near(position(&h, id), v3(5.0, 5.0, 30.0)));
     // The right button puts the part away; Ctrl adds to the selection.
     right_click(&mut h, v3(-90.0, -90.0, 0.0));
-    assert!(!h.state().state.harness_navigator.as_ref().unwrap().armed);
+    // The parts list, back again, would lie over the view.
+    let list = h.state_mut().state.harness_navigator.take();
+    assert!(!list.unwrap().armed);
     click(&mut h, v3(-90.0, -90.0, 0.0));
     click(&mut h, v3(-8.0, -8.0, 30.0));
     click_with(&mut h, v3(12.0, 12.0, 40.0), egui::Modifiers::COMMAND);

@@ -62,13 +62,15 @@ Placed items are grey. The context menu excludes an item, marks it for deletion 
 Under **Schematic platform properties** the document panel shows the values the schematic gives a selected object. They can stand in labels and property tags.
 
 <a id="harness-3d"></a>
-<!-- help: #harness_document_panel; #harness_part_navigator; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
+<!-- help: #harness_document_panel; #harness_part_navigator; #harness_part_placing; #harness_draw_path; #harness_accessories_dialog; #harness_connections_editor; #harness_auto_place -->
 ### Design the harness in 3D
 
 1. Open a workspace or a workdesk.
-2. {cmd:harness.part_navigator}: find a part and click its position.
+2. {cmd:harness.part_navigator}: find a part and click its position. A double-click on the part puts it on the object you selected before, where that has a mounting point for it. The arrow keys go through several mounting points and Enter takes one. While the view waits for your click, only the placing options stay open. Switch **Place by click** off to see the list again.
 3. {cmd:harness.draw_bundle}: draw the bundle from connector to connector. {cmd:harness.draw_wire} draws a wire between two pins.
 4. {cmd:harness.wire_harness_create} makes a harness of the connected objects.
+
+The navigator lists the parts of the library chosen in its toolbar. The category tree narrows the list down. Under **Query** set the number of pins, hide kinds of pins and parts, and add conditions, which must all hold. **Start query** runs it and **Stop active query** shows every part again. The right pane shows the part's picture, properties and documents. The same list opens wherever a library part is asked for.
 
 Above the view are the handles and what your clicks aim at.
 

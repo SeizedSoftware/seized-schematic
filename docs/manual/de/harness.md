@@ -62,9 +62,11 @@ Unter **Schaltplaneigenschaften** zeigt das Dokumentfenster die Werte, die der S
 ### Den Kabelbaum in 3D entwerfen
 
 1. Öffnen Sie einen Arbeitsraum oder einen Arbeitstisch.
-2. {cmd:harness.part_navigator}: Suchen Sie ein Teil und klicken Sie auf seine Position.
+2. {cmd:harness.part_navigator}: Suchen Sie ein Teil und klicken Sie auf seine Position. Ein Doppelklick auf das Teil setzt es auf das vorher ausgewählte Objekt, wenn dieses einen Befestigungspunkt dafür hat. Die Pfeiltasten gehen durch mehrere Befestigungspunkte, die Eingabetaste nimmt einen. Solange die Ansicht auf Ihren Klick wartet, bleiben nur die Optionen zum Platzieren offen. Schalten Sie **Per Klick platzieren** aus, um die Liste wieder zu sehen.
 3. {cmd:harness.draw_bundle}: Zeichnen Sie das Bündel von Stecker zu Stecker. {cmd:harness.draw_wire} zeichnet einen Draht zwischen zwei Kontakten.
 4. {cmd:harness.wire_harness_create} macht aus den verbundenen Objekten einen Kabelbaum.
+
+Der Navigator listet die Teile der Bibliothek, die in seiner Symbolleiste gewählt ist. Der Kategoriebaum grenzt die Liste ein. Unter **Abfrage** geben Sie die Anzahl der Pins an, blenden Arten von Pins und Teilen aus und fügen Bedingungen hinzu, die alle gelten müssen. **Abfrage starten** führt sie aus, **Aktive Abfrage beenden** zeigt wieder alle Teile. Rechts stehen Bild, Eigenschaften und Dokumente des Teils. Dieselbe Liste öffnet sich überall, wo ein Bibliotheksteil gefragt ist.
 
 Über der Ansicht stehen die Griffe und das, worauf Ihre Klicks zielen.
 

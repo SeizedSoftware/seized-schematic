@@ -8,14 +8,13 @@ use seized_core::harness_library::{self as hl, ItemType};
 use seized_core::harness_part_extras::LinkKind;
 use seized_core::harness_part_logic::InsertKind;
 use seized_core::harness_paths::EndSide;
-use seized_core::harness_queries as hq;
 use seized_core::object::{Document, Object, ObjectId};
-use seized_core::parts::{self, Part};
+use seized_core::parts::Part;
 
+use crate::harness_finder_ui::{Finder, Offer};
 use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
 use crate::state::AppState;
-use crate::widgets::text_field;
 
 /// What the parts are chosen for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,14 +55,11 @@ impl Purpose {
         !matches!(self, Purpose::Link(..) | Purpose::Applicator(_))
     }
 
-    /// Whether `o` may be chosen; an obsolete part never is (HPRT-004).
+    /// Whether `o` may be chosen.
     fn offers(self, doc: &Document, o: &Object) -> bool {
         let Some(t) = hl::item_type(o) else {
             return false;
         };
-        if seized_core::harness_part::status(o) == seized_core::harness_part::Status::Obsolete {
-            return false;
-        }
         match self {
             Purpose::Link(owner, LinkKind::Alternative) => {
                 o.id != owner && doc.get(owner).and_then(hl::item_type) == Some(t)
@@ -99,11 +95,8 @@ fn drawn(doc: &Document, o: &Object) -> bool {
 #[derive(Debug, Default)]
 pub struct Chooser {
     pub purpose: Option<Purpose>,
-    pub find: String,
-    pub tag: String,
-    pub category: Option<String>,
+    pub finder: Finder,
     pub chosen: Vec<ObjectId>,
-    preview: crate::harness_preview_ui::Cache,
 }
 
 impl Chooser {
@@ -115,29 +108,16 @@ impl Chooser {
     }
 
     /// The parts offered now, by part number.
+    #[cfg(test)]
     pub fn offered(&self, state: &AppState) -> Vec<ObjectId> {
-        let (Ok(doc), Some(purpose)) = (state.library_doc(), self.purpose) else {
+        let Some(purpose) = self.purpose else {
             return Vec::new();
         };
-        let found = (!self.find.trim().is_empty())
-            .then(|| hq::quick_search(doc, &self.find, &state.library_format()));
-        let mut out: Vec<&Object> = doc
-            .of_class(parts::CLASS)
-            .filter(|o| purpose.offers(doc, o))
-            .filter(|o| found.as_ref().is_none_or(|f| f.contains(&o.id)))
-            .filter(|o| {
-                self.category
-                    .as_ref()
-                    .is_none_or(|c| o.text(hl::CATEGORY_KEY) == c)
-            })
-            .collect();
-        out.sort_by_key(|o| (Part(o).number(), Part(o).variant()));
-        let ids: Vec<ObjectId> = out.iter().map(|o| o.id).collect();
-        if self.tag.is_empty() {
-            ids
-        } else {
-            hq::with_tag(doc, &ids, &self.tag)
-        }
+        let offer = Offer {
+            takes: &|d, o| purpose.offers(d, o),
+            selected: &|_| false,
+        };
+        self.finder.found(state, &offer)
     }
 }
 
@@ -205,21 +185,13 @@ pub fn window(
     let Some(purpose) = c.purpose else { return };
     let mut open = true;
     let mut ok = false;
+    let mut asks: Vec<Ask> = Vec::new();
     egui::Window::new(i.tr("Component navigator"))
         .id(egui::Id::unique("harness_part_chooser"))
         .open(&mut open)
-        .default_size([620.0, 420.0])
+        .default_size([860.0, 520.0])
         .show(ctx, |ui| {
             ui.strong(i.tr(purpose.title()));
-            filters(state, ui, i, &mut c);
-            ui.separator();
-            egui::Panel::right("harness_chooser_preview")
-                .default_size(180.0)
-                .show(ui, |ui| {
-                    if let Some(id) = c.chosen.last() {
-                        crate::harness_preview_ui::show(state, ui, &mut c.preview, *id, 170.0);
-                    }
-                });
             egui::Panel::bottom("harness_chooser_buttons").show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ok = ui
@@ -228,9 +200,32 @@ pub fn window(
                 });
             });
             egui::CentralPanel::default().show(ui, |ui| {
-                ok |= list(state, ui, i, &mut c, purpose.single());
+                let chosen = c.chosen.clone();
+                let offer = Offer {
+                    takes: &|d, o| purpose.offers(d, o),
+                    selected: &|o| chosen.contains(&o.id),
+                };
+                let Some(p) =
+                    crate::harness_finder_ui::show(state, ui, i, &mut c.finder, &offer, &mut asks)
+                else {
+                    return;
+                };
+                let several = !purpose.single() && ui.input(|k| k.modifiers.command);
+                if !several {
+                    c.chosen = vec![p.id];
+                } else if c.chosen.contains(&p.id) {
+                    c.chosen.retain(|x| *x != p.id);
+                } else {
+                    c.chosen.push(p.id);
+                }
+                ok |= p.double;
             });
         });
+    for a in asks {
+        if let Err(e) = a(state) {
+            state.report_error(e);
+        }
+    }
     if ok && !c.chosen.is_empty() {
         let ids = c.chosen;
         *ask = Some(Box::new(move |s: &mut AppState| {
@@ -239,82 +234,6 @@ pub fn window(
     } else if open {
         *chooser = Some(c);
     }
-}
-
-fn filters(state: &AppState, ui: &mut egui::Ui, i: &I18n, c: &mut Chooser) {
-    let Ok(doc) = state.library_doc() else { return };
-    ui.horizontal_wrapped(|ui| {
-        let l = ui.label(i.tr("Search"));
-        ui.add(text_field(&mut c.find, 140.0)).labelled_by(l.id);
-        egui::ComboBox::from_id_salt("harness_chooser_category")
-            .selected_text(c.category.as_deref().unwrap_or(i.tr("All categories")))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut c.category, None, i.tr("All categories"));
-                for k in hl::categories(doc) {
-                    ui.selectable_value(&mut c.category, Some(k.key()), k.key());
-                }
-            })
-            .response
-            .accessible_name(i.tr("Category"));
-        egui::ComboBox::from_id_salt("harness_chooser_tag")
-            .selected_text(if c.tag.is_empty() {
-                i.tr("Tag").to_string()
-            } else {
-                c.tag.clone()
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut c.tag, String::new(), i.tr("(none)"));
-                for t in hq::tags(doc) {
-                    ui.selectable_value(&mut c.tag, t.clone(), t);
-                }
-            })
-            .response
-            .accessible_name(i.tr("Tag"));
-    });
-}
-
-/// The parts offered; whether one was chosen with a double click.
-fn list(state: &AppState, ui: &mut egui::Ui, i: &I18n, c: &mut Chooser, single: bool) -> bool {
-    let Ok(doc) = state.library_doc() else {
-        return false;
-    };
-    let ids = c.offered(state);
-    c.chosen.retain(|id| ids.contains(id));
-    if ids.is_empty() {
-        ui.weak(i.tr("The library has no part to choose here."));
-    }
-    let fmt = state.library_format();
-    let mut done = false;
-    egui::ScrollArea::both()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Grid::new("harness_chooser_list")
-                .striped(true)
-                .show(ui, |ui| {
-                    for id in ids {
-                        let Some(o) = doc.get(id) else { continue };
-                        let r = ui.selectable_label(c.chosen.contains(&id), Part(o).label());
-                        if r.clicked() {
-                            if single || !ui.input(|k| k.modifiers.command) {
-                                c.chosen = vec![id];
-                            } else if c.chosen.contains(&id) {
-                                c.chosen.retain(|x| *x != id);
-                            } else {
-                                c.chosen.push(id);
-                            }
-                        }
-                        done |= r.double_clicked();
-                        ui.label(hl::item_type(o).map_or("", |t| i.tr(t.label())));
-                        ui.label(seized_core::harness_library_ops::cell(
-                            o,
-                            "part.description",
-                            &fmt,
-                        ));
-                        ui.end_row();
-                    }
-                });
-        });
-    done
 }
 
 #[cfg(test)]
@@ -349,7 +268,7 @@ mod tests {
         assert_eq!(c.offered(&s), [tool]);
         let mut c = Chooser::new(Purpose::CableEnd(cable, EndSide::A));
         assert_eq!(c.offered(&s), [a, b]);
-        c.find = "c-2".into();
+        c.finder.query.search = "c-2".into();
         assert_eq!(c.offered(&s), [b]);
         s.refer_to_parts(c.purpose.unwrap(), &[b]).unwrap();
         s.refer_to_parts(Purpose::Applicator(terminal), &[tool])

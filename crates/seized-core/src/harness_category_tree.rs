@@ -134,6 +134,40 @@ pub fn parts_at(doc: &Document, place: &[(Level, String)]) -> Vec<ObjectId> {
     out.into_iter().map(|o| o.id).collect()
 }
 
+/// Whether part `o` lies at `place` or below it.
+pub fn holds(place: &[(Level, String)], o: &Object) -> bool {
+    place.iter().all(|(l, v)| {
+        let mine = l.of(o);
+        mine == *v
+            || *l == Level::Type
+                && mine
+                    .strip_prefix(v.as_str())
+                    .is_some_and(|r| r.starts_with('/'))
+    })
+}
+
+/// The nodes seen where those of the keys `closed` are closed.
+pub fn open_nodes<'n>(
+    closed: &std::collections::BTreeSet<String>,
+    nodes: &'n [Node],
+) -> Vec<&'n Node> {
+    let mut hidden_below = usize::MAX;
+    nodes
+        .iter()
+        .filter(|n| {
+            if n.depth > hidden_below {
+                return false;
+            }
+            hidden_below = if closed.contains(&n.key()) {
+                n.depth
+            } else {
+                usize::MAX
+            };
+            true
+        })
+        .collect()
+}
+
 /// The tree of a library with categories `cats`, by `levels`. At the top every category
 /// shows, below another level only those the parts there need.
 pub fn nodes(doc: &Document, cats: &[Category], levels: &[Level]) -> Vec<Node> {

@@ -502,6 +502,15 @@ impl AppState {
         self.harness_prototype = None;
     }
 
+    /// Whether a command waits for a click in the view.
+    pub(crate) fn harness_clicks_wait(&self) -> bool {
+        self.harness_waits_for_points()
+            || self.harness_reshape.is_some()
+            || self.harness_attaching.is_some()
+            || self.harness_points.is_some()
+            || self.harness_reconnect.is_some()
+    }
+
     /// Ends the commands that wait for clicks one after the other. `true` when one did.
     fn end_harness_clicks(&mut self) -> bool {
         self.harness_reshape.take().is_some()
