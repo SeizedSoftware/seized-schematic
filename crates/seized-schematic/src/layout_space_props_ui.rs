@@ -112,7 +112,7 @@ impl AppState {
                 id: d.id,
                 key: key.into(),
                 slot: 0,
-                value: (!v.is_empty()).then(|| Value::Text(v)),
+                value: (!v.is_empty()).then_some(Value::Text(v)),
             })
             .collect();
         if d.macros.is_some() {

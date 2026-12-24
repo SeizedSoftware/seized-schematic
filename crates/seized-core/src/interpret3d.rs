@@ -496,9 +496,8 @@ mod tests {
         let tpl_panel = panel_of(&s, tpl[0]);
         let surface = |s: &Session, item: ObjectId| {
             let all = lg::of_item(&s.doc, item).into_iter();
-            all.cloned()
-                .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
-                .unwrap()
+            let mut surfaces = all.filter(|o| lg::kind(o) == Some(Kind::MountingSurface));
+            surfaces.next().cloned().unwrap()
         };
         let from = surface(&s, tpl_panel);
         let grid = lg::mounting_grid(&from, "G", (0.0, 0.0), (25.0, 25.0), (11, 0)).unwrap();
