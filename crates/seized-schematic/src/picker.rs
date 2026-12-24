@@ -68,6 +68,7 @@ pub enum FileKind {
     BillOfMaterials,
     /// A spreadsheet template (RPT-042).
     Workbook,
+    Ifc,
     /// A system message log file (RPT-014).
     SystemLog,
     /// A table: a workbook or CSV (P3D-047: IFC property sets).
@@ -162,6 +163,7 @@ impl FileKind {
             FileKind::DeviceList => ("Device list", &["xml", "csv", "txt"]),
             FileKind::BillOfMaterials => ("Bill of materials", &["xlsx", "csv"]),
             FileKind::Workbook => ("Workbook", &["xlsx", "xlsm"]),
+            FileKind::Ifc => ("IFC", &["ifc"]),
             FileKind::SystemLog => ("System message log", &["db"]),
             FileKind::Table => ("Table", &["xlsx", "xlsm", "csv"]),
             FileKind::TextTable => ("Text file", &["txt", "csv"]),

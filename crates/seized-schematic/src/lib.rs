@@ -80,6 +80,7 @@ mod crash;
 mod curves;
 mod customize_ui;
 mod data_actions;
+mod data_source_ui;
 mod definition_point_ui;
 mod delivered_content;
 mod device_insert_ui;

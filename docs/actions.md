@@ -462,7 +462,12 @@ Channels: menus, command line, scripts.
 | `FILE` | The data source | no |  |  |
 | `SCHEME` | The field assignment scheme | yes | Default |  |
 | `DELIMITER` | The separator of a text source | yes | ; |  |
-| `HEADER` | 1: the first row holds the column names | yes | 1 |  |
+| `TABLE` | The sheet or named range of a workbook; empty: the first sheet | yes |  |  |
+| `HEADER` | 1: a row holds the column names; 0: they are named by number | yes | 1 |  |
+| `NAMEROW` | The row with the column names | yes | 1 |  |
+| `HEADERROWS` | How many rows stand above the data; empty: up to the names | yes |  |  |
+| `INTERNAL` | What a wiring list calls the internal side of a terminal | yes | Internal |  |
+| `EXTERNAL` | What a wiring list calls the external side of a terminal | yes | External |  |
 | `DELETEADDITIONAL` | 1: project items the list lacks are deleted | yes | 0 |  |
 
 ## `ImportDeviceList`
@@ -477,7 +482,12 @@ Channels: menus, command line, scripts.
 | `FILE` | The data source | no |  |  |
 | `SCHEME` | The field assignment scheme | yes | Default |  |
 | `DELIMITER` | The separator of a text source | yes | ; |  |
-| `HEADER` | 1: the first row holds the column names | yes | 1 |  |
+| `TABLE` | The sheet or named range of a workbook; empty: the first sheet | yes |  |  |
+| `HEADER` | 1: a row holds the column names; 0: they are named by number | yes | 1 |  |
+| `NAMEROW` | The row with the column names | yes | 1 |  |
+| `HEADERROWS` | How many rows stand above the data; empty: up to the names | yes |  |  |
+| `INTERNAL` | What a wiring list calls the internal side of a terminal | yes | Internal |  |
+| `EXTERNAL` | What a wiring list calls the external side of a terminal | yes | External |  |
 | `DELETEADDITIONAL` | 1: project items the list lacks are deleted | yes | 0 |  |
 
 ## `ImportPartsFromEdit`

@@ -11,104 +11,12 @@ use seized_core::segment_import as si;
 use seized_core::segments as sg;
 use seized_core::sync::{Action, Status};
 use seized_core::value::Value;
-use seized_io::list_file::TableKind;
 
+use crate::data_source_ui::{Form, Source, source_rows};
 use crate::filter_ui::NavList;
 use crate::i18n::I18n;
 use crate::numbering_ui::{scheme_action, scheme_toolbar};
-use crate::picker::FileKind;
 use crate::state::AppState;
-
-/// The separator of a text source (PRE-037): blank, tab or any other single character.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Separator {
-    Blank,
-    Tab,
-    Character,
-}
-
-/// A table of a workbook: what it is and its name.
-type TableName = (TableKind, String);
-
-/// Where the data comes from (PRE-037).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Source {
-    /// A delimited text; a workbook otherwise.
-    text: bool,
-    pub file: String,
-    /// The workbook's table; none: its first sheet.
-    table: Option<TableName>,
-    separator: Separator,
-    character: String,
-    /// The first row holds the column names; always so in a text.
-    header: bool,
-    /// The file's tables as last read: of a text, one without a name.
-    read: Vec<(TableKind, String, Vec<Vec<String>>)>,
-}
-
-impl Source {
-    fn new(file: &str) -> Source {
-        Source {
-            text: !is_workbook(file),
-            file: file.to_string(),
-            table: None,
-            separator: Separator::Character,
-            character: ";".into(),
-            header: true,
-            read: Vec::new(),
-        }
-    }
-
-    fn read_file(&mut self) -> Result<(), String> {
-        self.read.clear();
-        let file = self.file.trim();
-        if file.is_empty() {
-            return Err("Choose the data source".into());
-        }
-        let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-        self.read = if self.text {
-            let sep = match self.separator {
-                Separator::Blank => ' ',
-                Separator::Tab => '\t',
-                Separator::Character => self.character.chars().next().unwrap_or(';'),
-            };
-            let rows = si::read_text(&String::from_utf8_lossy(&bytes), sep);
-            vec![(TableKind::Sheet, String::new(), rows)]
-        } else {
-            seized_io::list_file::read_xlsx_tables(&bytes)?
-        };
-        if self.chosen().is_none() {
-            self.table = None;
-        }
-        Ok(())
-    }
-
-    fn chosen(&self) -> Option<&(TableKind, String, Vec<Vec<String>>)> {
-        match &self.table {
-            Some((k, n)) if !self.text => self.read.iter().find(|t| (&t.0, &t.1) == (k, n)),
-            _ => self.read.first(),
-        }
-    }
-
-    fn rows(&self) -> &[Vec<String>] {
-        self.chosen().map_or(&[], |t| &t.2)
-    }
-
-    fn has_header(&self) -> bool {
-        self.text || self.header
-    }
-
-    /// The external fields found.
-    fn fields(&self) -> Vec<String> {
-        si::field_names(self.rows(), self.has_header())
-    }
-}
-
-fn is_workbook(file: &str) -> bool {
-    std::path::Path::new(file.trim())
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("xlsx") || e.eq_ignore_ascii_case("xlsm"))
-}
 
 /// The field assignment window over the import dialog (PRE-037): the schemes as edited.
 #[derive(Debug, Clone, PartialEq)]
@@ -137,6 +45,8 @@ pub struct Synchronisation {
 pub struct ImportDialog {
     pub target: ObjectId,
     pub source: Source,
+    /// The first row holds the column names; always so in a text.
+    pub header: bool,
     pub scheme: Option<String>,
     pub options: si::Options,
     pub skip_errors: bool,
@@ -145,30 +55,22 @@ pub struct ImportDialog {
     error: Option<String>,
 }
 
+impl ImportDialog {
+    fn has_header(&self) -> bool {
+        self.source.form == Form::Text || self.header
+    }
+
+    /// The external fields found.
+    fn fields(&self) -> Vec<String> {
+        si::field_names(self.source.rows(), self.has_header())
+    }
+}
+
 fn valid_scheme(s: &si::Scheme) -> Result<(), String> {
     s.problem().map_or(Ok(()), Err)
 }
 
 impl AppState {
-    /// The table of `file` (MFG-034): a spreadsheet's first sheet, or a delimited text.
-    pub(crate) fn import_table(
-        &self,
-        file: &str,
-        separator: &str,
-    ) -> Result<Vec<Vec<String>>, String> {
-        let path = std::path::Path::new(file.trim());
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if is_workbook(file) {
-            return seized_io::list_file::read_xlsx(&bytes);
-        }
-        let sep = match separator {
-            "" | "tab" | "\\t" => '\t',
-            "blank" | " " => ' ',
-            s => s.chars().next().unwrap_or('\t'),
-        };
-        Ok(si::read_text(&String::from_utf8_lossy(&bytes), sep))
-    }
-
     fn import_schemes(&self) -> Schemes<si::Scheme> {
         read_schemes(&self.settings.text(si::SCHEMES_SETTING))
     }
@@ -180,7 +82,7 @@ impl AppState {
         scheme: &si::Scheme,
     ) -> Result<Synchronisation, String> {
         valid_scheme(scheme)?;
-        let records = si::records(d.source.rows(), d.source.has_header(), scheme);
+        let records = si::records(d.source.rows(), d.has_header(), scheme);
         let doc = &self.session().ok_or("no project is open")?.doc;
         let mut properties: Vec<String> = Vec::new();
         for f in scheme.fields.iter().filter(|f| !f.property.is_empty()) {
@@ -225,9 +127,10 @@ impl AppState {
         self.segment_import = Some(ImportDialog {
             target: self.structure_at(target),
             source: Source {
-                text: false,
+                form: Form::Workbook,
                 ..Source::new("")
             },
+            header: true,
             scheme: scheme.or_else(|| schemes.into_keys().next()),
             options: si::Options::default(),
             skip_errors: true,
@@ -309,25 +212,18 @@ impl AppState {
             }
         };
         let mut source = Source::new(c.get("FILE").unwrap_or(""));
-        source.header = flag(c, "HEADER", "0");
-        (source.separator, source.character) = match c.get("DELIMITER").unwrap_or(";") {
-            "" | "tab" | "\\t" => (Separator::Tab, String::new()),
-            "blank" | " " => (Separator::Blank, String::new()),
-            d => (Separator::Character, d.to_string()),
-        };
+        source.separate_by(c.get("DELIMITER").unwrap_or(";"));
         source.read_file().map_err(fail)?;
         let table = c.get("TABLE").unwrap_or("").trim().to_string();
-        if !table.is_empty() && !source.text {
-            let mut named = source.read.iter().filter(|t| t.1 == table);
-            let filtered = flag(c, "FILTERED", "0");
-            let found = named.find(|t| (t.0 == TableKind::Filter) == filtered);
-            let (kind, name, _) =
-                found.ok_or_else(|| ActionError::InvalidArgument(format!("No table {table}")))?;
-            source.table = Some((*kind, name.clone()));
+        if !table.is_empty() && source.form == Form::Workbook {
+            source
+                .choose_table(&table, flag(c, "FILTERED", "0"))
+                .map_err(ActionError::InvalidArgument)?;
         }
         let d = ImportDialog {
             target,
             source,
+            header: flag(c, "HEADER", "0"),
             scheme: Some(name),
             options: si::Options {
                 overwrite: flag(c, "OVERWRITE", "1"),
@@ -394,15 +290,6 @@ pub(crate) fn action_name(a: Action) -> &'static str {
     }
 }
 
-/// A table of a workbook as the dialog lists it.
-fn table_title(i: &I18n, kind: TableKind, name: &str) -> String {
-    match kind {
-        TableKind::Sheet => name.to_string(),
-        TableKind::Range => format!("{name} ({})", i.tr("Named range")),
-        TableKind::Filter => format!("{name} ({})", i.tr("Filtered rows")),
-    }
-}
-
 /// The import's windows (PRE-037): the dialog, and over it the field assignment or the
 /// synchronisation.
 pub fn windows(state: &mut AppState, ctx: &egui::Context) {
@@ -412,7 +299,7 @@ pub fn windows(state: &mut AppState, ctx: &egui::Context) {
     };
     let mut open = true;
     if let Some(mut a) = d.assignment.take() {
-        match assignment_window(state, ctx, &i, &d.source.fields(), &mut a) {
+        match assignment_window(state, ctx, &i, &d.fields(), &mut a) {
             Some(true) => {
                 d.error = state.keep_import_schemes(&mut d.scheme, a).err();
             }
@@ -462,7 +349,18 @@ fn import_window(
         .default_width(560.0)
         .show(ctx, |ui| {
             egui::Grid::new("pp_import").num_columns(2).show(ui, |ui| {
-                reread = source_rows(state, ui, i, &mut d.source);
+                reread = source_rows(state, ui, i, &mut d.source, &[Form::Workbook, Form::Text]);
+                ui.label("");
+                let text = d.source.form == Form::Text;
+                let mut header = d.has_header();
+                ui.add_enabled(
+                    !text,
+                    egui::Checkbox::new(&mut header, i.tr("Column names in header row")),
+                );
+                if !text {
+                    d.header = header;
+                }
+                ui.end_row();
                 let l = ui.label(i.tr("Target segment"));
                 let shown = targets.iter().find(|(id, _)| *id == d.target);
                 egui::ComboBox::from_id_salt("pp_target")
@@ -560,82 +458,6 @@ fn import_window(
 fn scheme_of(schemes: &Schemes<si::Scheme>, name: Option<&str>) -> si::Scheme {
     let found = name.and_then(|n| schemes.get(n));
     found.map(|s| s.value.clone()).unwrap_or_default()
-}
-
-/// The data source's rows of the dialog; true when the file must be read again.
-fn source_rows(state: &AppState, ui: &mut egui::Ui, i: &I18n, s: &mut Source) -> bool {
-    let before = (s.text, s.file.clone(), s.separator, s.character.clone());
-    ui.label(i.tr("Data source type"));
-    ui.horizontal(|ui| {
-        ui.radio_value(&mut s.text, false, i.tr("Excel"));
-        ui.radio_value(&mut s.text, true, i.tr("Text file"));
-    });
-    ui.end_row();
-    let l = ui.label(i.tr("Data source"));
-    ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut s.file).desired_width(300.0))
-            .labelled_by(l.id);
-        let b = ui.button("…");
-        if crate::widgets::name_control(b, i.tr("Choose the data source")).clicked() {
-            let kind = if s.text {
-                FileKind::TextTable
-            } else {
-                FileKind::Workbook
-            };
-            let old = std::path::Path::new(&s.file).parent();
-            let at = old.filter(|p| p.is_dir()).unwrap_or(&state.projects_dir);
-            if let Some(p) = state.picker.open_file(at, kind) {
-                s.file = p.display().to_string();
-            }
-        }
-    });
-    ui.end_row();
-    if s.text {
-        ui.label(i.tr("Separator"));
-        ui.horizontal(|ui| {
-            for (v, n) in [
-                (Separator::Blank, "Blank"),
-                (Separator::Tab, "Tab"),
-                (Separator::Character, "Other character"),
-            ] {
-                ui.radio_value(&mut s.separator, v, i.tr(n));
-            }
-            let field = egui::TextEdit::singleline(&mut s.character)
-                .char_limit(1)
-                .desired_width(24.0);
-            let on = s.separator == Separator::Character;
-            let r = ui.add_enabled(on, field);
-            crate::widgets::name_control(r, i.tr("Separator"));
-        });
-    } else {
-        let l = ui.label(i.tr("Table"));
-        let shown = s.chosen().map(|t| table_title(i, t.0, &t.1));
-        let mut table = s.table.clone();
-        egui::ComboBox::from_id_salt("pp_table")
-            .width(300.0)
-            .selected_text(shown.unwrap_or_default())
-            .show_ui(ui, |ui| {
-                for (k, n, _) in &s.read {
-                    let title = table_title(i, *k, n);
-                    ui.selectable_value(&mut table, Some((*k, n.clone())), title);
-                }
-            })
-            .response
-            .labelled_by(l.id);
-        s.table = table;
-    }
-    ui.end_row();
-    ui.label("");
-    let mut header = s.has_header();
-    ui.add_enabled(
-        !s.text,
-        egui::Checkbox::new(&mut header, i.tr("Column names in header row")),
-    );
-    if !s.text {
-        s.header = header;
-    }
-    ui.end_row();
-    before != (s.text, s.file.clone(), s.separator, s.character.clone())
 }
 
 /// The Field assignment window; `Some(true)` on OK, `Some(false)` on Cancel.
