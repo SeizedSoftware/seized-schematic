@@ -437,7 +437,7 @@ pub enum GoTo {
 
 /// The 3D items of the device of `id` (P3D-049), itself included. An element of a model view
 /// stands for the item it shows.
-pub fn device_items(doc: &Document, id: ObjectId, c: &DtCompletion) -> Vec<ObjectId> {
+pub fn device_items(doc: &Document, id: ObjectId, c: &crate::device_tag::Completion) -> Vec<ObjectId> {
     let item = doc.get(id).and_then(|o| crate::model_view::item_of(doc, o));
     crate::function::device_of(doc, item.unwrap_or(id), c)
         .into_iter()

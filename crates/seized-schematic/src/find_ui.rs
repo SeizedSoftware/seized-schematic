@@ -896,6 +896,15 @@ fn go_to_list_ui(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
                 .and_then(|p| doc.get(p))
                 .map(|p| seized_core::page::PageRef(p).name().to_string())
                 .unwrap_or_default();
+            // P3D-049: a model view by its name.
+            if o.class == seized_core::model_view::CLASS {
+                return Some((
+                    *id,
+                    o.text(seized_core::model_view::NAME_KEY).to_string(),
+                    i.tr("Model view").to_string(),
+                    format!("{page} ({})", i.tr(seized_core::PageType::PanelLayout.label())),
+                ));
+            }
             // EDT-037: a report placeholder shows its text and its page's type.
             if o.class == seized_core::props::class::TEXT {
                 let text = o

@@ -23,10 +23,9 @@ mod manager;
 mod objects;
 mod schemes;
 
-pub use dialog::{Target, ViewDialog};
+pub use dialog::ViewDialog;
 pub use manager::Manager;
 pub use objects::{Objects, Purpose};
-pub use schemes::SchemesDialog;
 
 /// The open windows of model views.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1038,7 +1037,11 @@ mod tests {
         let count = |s: &AppState| mv::generated(&s.session().unwrap().doc, view).len();
         let all = count(&s);
         assert!(all > 0);
-        s.move_model_view_label(view, panel, (4.0, 0.0)).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let texts = mv::representation(doc, view, &[panel]);
+        s.element_selection.page = Some(page);
+        s.element_selection.ids = texts.into_iter().collect();
+        s.move_view_texts(page, &[panel], pt(4.0, 0.0)).unwrap();
         let o = s.session().unwrap().doc.get(view).unwrap().clone();
         assert_eq!(Settings::of(&o).unwrap().moved, [(panel, (4.0, 0.0))]);
         s.reset_model_view_labels(view, &[panel]).unwrap();
