@@ -96,3 +96,66 @@ fn an_anchored_object_keeps_its_button_in_the_tree() {
     press(&mut h, "Anchored");
     assert!(!hm::anchored(doc(&h).get(a).unwrap()));
 }
+
+#[test]
+fn objects_go_into_the_box_and_the_complex_entity_chosen_in_the_tree() {
+    use seized_core::harness_boxes as bx;
+    use seized_core::harness_complex as cx;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, ws) = workspace(tmp.path());
+    let (a, b) = (connector(&mut h, ws, -60.0), connector(&mut h, ws, 60.0));
+    let s = &mut h.state_mut().state;
+    s.create_harness_box(bx::Kind::Device).unwrap();
+    let second = s.create_harness_box(bx::Kind::Device).unwrap();
+    s.harness_panel.as_mut().unwrap().tab = Tab::Tree;
+    let ends = [a, b].map(|p| {
+        let is = |r: &Row| match r {
+            Row::Pin { placement, pin } if *placement == p => Some(End::Pin {
+                placement: p,
+                pin: *pin,
+            }),
+            _ => None,
+        };
+        rows(&h, ws).iter().find_map(is).unwrap()
+    });
+    let s = &mut h.state_mut().state;
+    // Two boxes: the one meant is clicked in the tree; another row leaves the command be.
+    s.selection3d = vec![a];
+    s.add_to_harness_group(crate::harness_add_to_ui::Group::Box)
+        .unwrap();
+    h.run_steps(3);
+    let other = ht::label(doc(&h), Row::Object(b));
+    press(&mut h, &other);
+    assert!(h.state().state.harness_adding.is_some());
+    press(&mut h, "DB2");
+    assert!(h.state().state.harness_adding.is_none());
+    assert_eq!(bx::members(doc(&h), ws, second), [a]);
+    // One complex entity: straight into it, asked about the wire that ends there.
+    let s = &mut h.state_mut().state;
+    let e = s.create_harness_entity(&[], cx::Naming::Index).unwrap();
+    s.start_harness_path(hpa::PathKind::Wire).unwrap();
+    for end in ends {
+        s.harness_path_end(end).unwrap();
+    }
+    let wire = doc(&h)
+        .children(ws)
+        .find(|o| o.class == hd::PATH_CLASS)
+        .unwrap()
+        .id;
+    let s = &mut h.state_mut().state;
+    s.selection3d = vec![a];
+    s.add_to_harness_group(crate::harness_add_to_ui::Group::Entity)
+        .unwrap();
+    h.run_steps(3);
+    let label = ht::label(doc(&h), Row::Object(wire));
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, &label)
+        .click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    let mut members = cx::members(doc(&h).get(e).unwrap());
+    members.sort();
+    let mut all = vec![a, b, wire];
+    all.sort();
+    assert_eq!(members, all, "the wire brought its other end");
+}

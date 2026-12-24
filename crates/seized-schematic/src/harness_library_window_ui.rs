@@ -3,8 +3,6 @@
 //! panel, and one tab for each open part. The dialogs it opens are in
 //! `harness_library_view_ui`; what a part's tab shows is in `harness_library_ui`.
 
-use std::collections::BTreeSet;
-
 use eframe::egui;
 use seized_core::harness_category_tree as ct;
 use seized_core::harness_library::{self as hl, Category, ItemType};
@@ -417,25 +415,6 @@ fn library_page(
     });
 }
 
-/// The rows of `nodes` no collapsed node hides.
-fn shown<'n>(collapsed: &BTreeSet<String>, nodes: &'n [ct::Node]) -> Vec<&'n ct::Node> {
-    let mut hidden_below = usize::MAX;
-    nodes
-        .iter()
-        .filter(|n| {
-            if n.depth > hidden_below {
-                return false;
-            }
-            hidden_below = if collapsed.contains(&n.key()) {
-                n.depth
-            } else {
-                usize::MAX
-            };
-            true
-        })
-        .collect()
-}
-
 /// The keys of the category tree (HLIB-033): `+` and `-` open and close the selected node,
 /// `*` opens it with everything below, `/` closes all.
 fn tree_keys(ui: &egui::Ui, w: &mut LibraryWindow, nodes: &[ct::Node]) {
@@ -496,7 +475,7 @@ fn categories(
         }));
     }
     let mut wizard = None;
-    for n in shown(&w.collapsed, &nodes) {
+    for n in ct::open_nodes(&w.collapsed, &nodes) {
         let key = n.key();
         ui.horizontal(|ui| {
             ui.add_space(n.depth as f32 * 14.0);

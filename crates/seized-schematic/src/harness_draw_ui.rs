@@ -51,6 +51,10 @@ pub struct Drawing {
     pub offset: f64,
     /// The angle of the next segment to the one before it, when it is held to one.
     pub angle: Option<f64>,
+    /// The object the cable carries at its end B is placed first (HWS-004).
+    pub second_first: bool,
+    /// The next click places the other object: the cable goes straight there.
+    pub last: bool,
 }
 
 /// The levels of a cable just placed on their way to pins of their own (HWS-003).
@@ -104,6 +108,8 @@ impl AppState {
             levelling: false,
             offset: 0.0,
             angle: None,
+            second_first: false,
+            last: false,
         });
         Ok(())
     }
@@ -203,6 +209,13 @@ impl AppState {
         }
         d.levelling = false;
         d.angle = None;
+        if std::mem::take(&mut d.last) {
+            let r = self.finish_harness_path(None);
+            if let (Err(_), Some(d)) = (&r, &mut self.harness_drawing) {
+                d.draft.points.pop();
+            }
+            return r.map(drop);
+        }
         Ok(())
     }
 
@@ -244,7 +257,39 @@ impl AppState {
             d.draft.start = Some(e);
             return Ok(None);
         }
+        if let Some(at) = self.harness_leads_through(e) {
+            self.harness_path_point(at)?;
+            return Ok(None);
+        }
         self.finish_harness_path(Some(e)).map(Some)
+    }
+
+    /// Where a ribbon cable runs through pin `e` (HWS-005): an inline ribbon grouped pin.
+    fn harness_leads_through(&self, e: End) -> Option<[f64; 3]> {
+        use seized_core::harness_pins as pn;
+        let d = self.harness_drawing.as_ref()?;
+        let End::Pin { pin, .. } = e else { return None };
+        let doc = self.project_doc().ok()?;
+        let p = doc.get(pin)?;
+        let inline = p.get(pn::INLINE_KEY).and_then(Value::as_bool) == Some(true);
+        let through = d.draft.kind == PathKind::Cable
+            && d.levels.is_none()
+            && pn::kind(p) == pn::PinKind::RibbonGrouped;
+        (inline && through)
+            .then(|| hpa::end_position(doc, e))
+            .flatten()
+    }
+
+    /// The names of the objects the cable being drawn carries at its two ends (HWS-004).
+    fn carried_harness_objects(&self, d: &Drawing) -> Option<[String; 2]> {
+        use seized_core::harness_cable_map::end_object;
+        if d.draft.kind != PathKind::Cable || d.levels.is_some() || d.empty {
+            return None;
+        }
+        let lib = self.harness_part_source(d.from).ok()?;
+        let c = seized_core::parts::find(lib, d.part.0.trim(), d.part.1.trim())?;
+        let name = |side| end_object(c, side).map(|(n, _)| n);
+        Some([name(EndSide::A)?, name(EndSide::B)?])
     }
 
     /// Finish (HWS-022): the path ends at `end`, or for a bundle at its last point.
@@ -312,16 +357,18 @@ impl AppState {
             });
             let (id, made) = if carries && !d.empty {
                 // HPRT-022, HWS-004: with its mapped objects at its two ends.
-                let at = |e: End| hpa::end_position(doc, e).ok_or("The end has no place");
-                let (id, _, made) = seized_core::harness_cable_map::place_mapped(
-                    doc,
-                    document,
-                    n,
-                    v,
-                    at(start)?,
-                    &d.draft.points,
-                    at(end)?,
-                )?;
+                let way = seized_core::harness_cable_map::Way {
+                    start,
+                    points: &d.draft.points,
+                    end,
+                    first: if d.second_first {
+                        EndSide::B
+                    } else {
+                        EndSide::A
+                    },
+                };
+                let (id, _, made) =
+                    seized_core::harness_cable_map::place_mapped(doc, document, n, v, &way)?;
                 (id, made)
             } else {
                 seized_core::harness_cable_place::place(
@@ -531,6 +578,24 @@ impl AppState {
         })
     }
 
+    /// Strips end `side` of cable level `id` by the length typed (HWS-003); empty as the
+    /// document has it.
+    pub fn set_harness_level_stripping(
+        &mut self,
+        id: ObjectId,
+        side: EndSide,
+        text: &str,
+    ) -> Result<(), String> {
+        let v = match text.trim() {
+            "" => None,
+            t => Some(length(t).ok_or("Stripping length: not a number")?),
+        };
+        self.harness_path_commit("Stripping length", |doc| {
+            let o = doc.get(id).ok_or("No such cable")?;
+            seized_core::harness_cable_place::set_stripped(o, side, v).map(|c| vec![c])
+        })
+    }
+
     /// Sets bundle `id`'s diameter, which the document remembers (HPRJ-035).
     pub fn set_harness_bundle_diameter(&mut self, id: ObjectId, text: &str) -> Result<(), String> {
         let v = length(text).ok_or("Diameter: not a number")?;
@@ -724,6 +789,21 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     ui.add(egui::TextEdit::singleline(&mut d.part.1).desired_width(30.0));
                     if d.draft.kind == PathKind::Cable {
                         ui.checkbox(&mut d.empty, i.tr("Empty cable"));
+                    }
+                });
+            }
+            if let Some([a, b]) = state.carried_harness_objects(&d) {
+                ui.horizontal(|ui| {
+                    if d.draft.start.is_none() {
+                        ui.label(i.tr("Place first"));
+                        ui.selectable_value(&mut d.second_first, false, a);
+                        ui.selectable_value(&mut d.second_first, true, b);
+                    } else {
+                        let other = if d.second_first { a } else { b };
+                        ui.label(i.tr("Place now"));
+                        ui.toggle_value(&mut d.last, other).on_hover_text(
+                            i.tr("The next click places it; the cable goes straight there"),
+                        );
                     }
                 });
             }
@@ -1014,6 +1094,30 @@ pub fn path_section(
                 }
                 ui.end_row();
             }
+        });
+    }
+    if o.text(hd::PATH_KIND_KEY) == PathKind::Cable.key() {
+        // HWS-003: how far each end is stripped; empty as the document has it.
+        egui::Grid::new("harness_level_ends").show(ui, |ui| {
+            ui.label("");
+            ui.strong(i.tr("End A"));
+            ui.strong(i.tr("End B"));
+            ui.end_row();
+            ui.label(i.tr("Stripping length"));
+            for side in [EndSide::A, EndSide::B] {
+                let mut t = seized_core::harness_cable_place::stripped(o, side)
+                    .map_or(String::new(), |v| v.to_string());
+                let on_pin = matches!(hpa::end(o, side), End::Pin { .. });
+                if crate::widgets::kept(ui, (id, "level", side.index()), &mut t, |ui, t| {
+                    ui.add_enabled(on_pin, egui::TextEdit::singleline(t).desired_width(60.0))
+                        .on_disabled_hover_text(i.tr("Drag the end to where the level is stripped"))
+                }) {
+                    asks.push(Box::new(move |s: &mut AppState| {
+                        s.set_harness_level_stripping(id, side, &t)
+                    }));
+                }
+            }
+            ui.end_row();
         });
     }
     // HWS-024: the next click in the 3D view adds a control point to this path.

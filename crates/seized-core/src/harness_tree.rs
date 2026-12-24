@@ -150,6 +150,7 @@ pub fn tree(doc: &Document, document: ObjectId) -> Vec<Group> {
                 hpa::AUX_PIN_CLASS,
                 bx::CLASS,
                 crate::harness_terminal_strips::CLASS,
+                crate::harness_background::CLASS,
                 hp::CLASS,
                 ha::CLASS,
                 at::CLASS,
@@ -358,9 +359,13 @@ fn named(doc: &Document, id: ObjectId) -> String {
         let k = points.iter().position(|c| c.id == id).unwrap_or(0) + 1;
         return format!("{}.{k}", path.text(hd::NAME_KEY));
     }
+    let tag = crate::harness_terminal_strips::designation(doc, o);
+    if !tag.is_empty() {
+        return tag;
+    }
     [
-        hd::NAME_KEY,
         hp::NAME_KEY,
+        crate::harness_background::NAME_KEY,
         ha::PART_KEY,
         at::PART_KEY,
         crate::harness_auxiliary::TEXT_KEY,

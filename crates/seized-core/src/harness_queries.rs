@@ -101,6 +101,18 @@ pub struct Condition {
     pub linked: bool,
 }
 
+impl Default for Condition {
+    /// A new row: the part number contains.
+    fn default() -> Self {
+        Condition {
+            key: parts::NUMBER_KEY.into(),
+            op: Op::Contains,
+            value: String::new(),
+            linked: false,
+        }
+    }
+}
+
 /// A stored query (HLIB-036).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Query {
@@ -270,6 +282,18 @@ fn by_number<'a>(doc: &'a Document, n: &str) -> Option<&'a Object> {
         .find(|p| parts::Part(p).number() == n)
 }
 
+/// Whether part `o` meets condition `c`, itself or by a part it links to.
+pub fn met(doc: &Document, o: &Object, c: &Condition, fmt: &DisplayFormat) -> bool {
+    if c.linked {
+        linked_numbers(doc, o)
+            .iter()
+            .filter_map(|n| by_number(doc, n))
+            .any(|l| meets(l, c, fmt))
+    } else {
+        meets(o, c, fmt)
+    }
+}
+
 /// The parts of library `doc` answering query `q` (HLIB-036), by part number.
 pub fn run(doc: &Document, q: &Query, fmt: &DisplayFormat) -> Vec<ObjectId> {
     let mut out: Vec<&Object> = doc
@@ -281,16 +305,7 @@ pub fn run(doc: &Document, q: &Query, fmt: &DisplayFormat) -> Vec<ObjectId> {
             if !q.types.is_empty() && !q.types.iter().any(|k| k == t.key()) {
                 return false;
             }
-            q.conditions.iter().all(|c| {
-                if c.linked {
-                    linked_numbers(doc, o)
-                        .iter()
-                        .filter_map(|n| by_number(doc, n))
-                        .any(|l| meets(l, c, fmt))
-                } else {
-                    meets(o, c, fmt)
-                }
-            })
+            q.conditions.iter().all(|c| met(doc, o, c, fmt))
         })
         .collect();
     out.sort_by(|a, b| parts::Part(a).number().cmp(parts::Part(b).number()));

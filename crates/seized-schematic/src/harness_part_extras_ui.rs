@@ -187,6 +187,15 @@ impl AppState {
     }
 }
 
+/// What attached document `d` is listed as: its name in the library, else its path or link.
+pub fn document_name(d: &seized_core::object::Object) -> &str {
+    if d.text(px::DOC_KIND_KEY) == DocKind::Embedded.key() {
+        d.text(px::DOC_NAME_KEY)
+    } else {
+        d.text(px::DOC_PATH_KEY)
+    }
+}
+
 /// A checkbox for yes/no property `key` of link `r`.
 fn link_flag(
     ui: &mut egui::Ui,
@@ -462,12 +471,7 @@ pub fn sections(
         let f = &mut w.extras;
         for d in px::documents(doc, part) {
             ui.horizontal(|ui| {
-                let kind = DocKind::of(d.text(px::DOC_KIND_KEY)).unwrap_or(DocKind::Linked);
-                let shown = if kind == DocKind::Embedded {
-                    d.text(px::DOC_NAME_KEY)
-                } else {
-                    d.text(px::DOC_PATH_KEY)
-                };
+                let shown = document_name(d);
                 let id = d.id;
                 if ui
                     .selectable_label(false, shown)
@@ -477,7 +481,7 @@ pub fn sections(
                     *ask = Some(Box::new(move |s: &mut AppState| s.open_part_document(id)));
                 }
                 ui.weak(d.text(px::DOC_DESCRIPTION_KEY));
-                if kind == DocKind::Embedded {
+                if d.text(px::DOC_KIND_KEY) == DocKind::Embedded.key() {
                     ui.weak(i.tr("attached"));
                 }
                 if ui.small_button(i.tr("Remove")).clicked() {

@@ -146,6 +146,9 @@ impl AppState {
         if self.harness_attaching.is_some() {
             return self.attach_harness_to(crate::harness_attach_ui::Target::row(row));
         }
+        if self.harness_adding.is_some() {
+            return self.add_harness_to_row(row.object());
+        }
         if self.harness_points.is_some()
             && let Ok(doc) = self.project_doc()
             && doc

@@ -11,6 +11,7 @@ use seized_core::harness_paths as hpa;
 use seized_core::harness_project_prefs as pp;
 use seized_core::harness_workdesk as wd;
 use seized_core::object::{Document, Object, ObjectId};
+use seized_core::value::Value;
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::harness_visibility_ui::Look;
@@ -19,17 +20,26 @@ use crate::viewport3d::{Mark3d, screen};
 
 /// How far the grid goes beyond what lies on the workdesk (mm); an empty one shows this much
 /// on every side of its origin.
+/// Screen points in a millimetre at 96 dots per inch.
+const POINTS_PER_MM: f64 = 96.0 / 25.4;
 const MARGIN: f64 = 500.0;
 /// The most lines a grid has in a direction; a finer one shows every tenth.
 const MOST_LINES: f64 = 200.0;
-/// How far an active dimension stands off its segment without a space of its own (mm).
-const STAND_OFF: f64 = 12.0;
 
 fn line(points: Vec<Vec3>, color: egui::Color32) -> Mark3d {
     Mark3d::Line {
         points,
         color,
         width: 1.0,
+    }
+}
+
+/// How many circles of `grid` are drawn.
+fn circles(grid: &wd::Radial) -> usize {
+    if grid.relative {
+        grid.circles.max(1.0) as usize
+    } else {
+        10
     }
 }
 
@@ -66,8 +76,7 @@ impl AppState {
             pp::ANNOTATION_FONT_SETTING,
             pp::ANNOTATION_SIZE_SETTING,
         );
-        let dimension =
-            self.project_font(ctx, pp::DIMENSION_FONT_SETTING, pp::DIMENSION_SIZE_SETTING);
+        let dimension = self.dimension_font(ctx, document);
         let Ok(doc) = self.project_doc() else {
             return Vec::new();
         };
@@ -75,7 +84,7 @@ impl AppState {
         if let Some(o) = doc.get(document).filter(|_| wd::is_workdesk(doc, document)) {
             out.extend(self.workdesk_grid(doc, o));
             out.extend(self.radial_grid(doc, o));
-            out.extend(self.dimension_marks(doc, dimension));
+            out.extend(self.dimension_marks(doc, o, &dimension));
         }
         out.extend(self.length_marks(doc, document, annotation));
         out
@@ -83,12 +92,23 @@ impl AppState {
 
     /// The font and size two settings name, the program's own where it is not installed.
     fn project_font(&mut self, ctx: &egui::Context, font: &str, size: &str) -> egui::FontId {
-        let name = self.settings.text(font);
-        let family = (!name.is_empty())
-            .then(|| self.fonts.family(ctx, &name, false, false))
+        let (name, size) = (self.settings.text(font), self.settings.int(size));
+        self.styled_font(ctx, &name, size, false, false)
+    }
+
+    fn styled_font(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        size: i64,
+        bold: bool,
+        italic: bool,
+    ) -> egui::FontId {
+        let family = (!name.is_empty() || bold || italic)
+            .then(|| self.fonts.family(ctx, name, bold, italic))
             .flatten()
             .map_or(egui::FontFamily::Proportional, |(f, _)| f);
-        egui::FontId::new(self.settings.int(size) as f32, family)
+        egui::FontId::new(size as f32, family)
     }
 
     /// The global grid under what lies on workdesk `o` (HPRJ-038, HDOC-070).
@@ -127,31 +147,35 @@ impl AppState {
         out
     }
 
-    /// The radial grid the next typed polar point lands on (HPRJ-038, HDOC-070).
+    /// The radial grid of workdesk `o`: about the path point being bent (HWS-032), else the
+    /// one the next typed polar point lands on (HPRJ-038, HDOC-070).
     fn radial_grid(&self, doc: &Document, o: &Object) -> Vec<Mark3d> {
-        let Some(d) = self
-            .harness_drawing
-            .as_ref()
-            .filter(|d| d.coords == wd::Coords::Polar)
-        else {
-            return Vec::new();
-        };
-        let start = d.draft.start.and_then(|e| hpa::end_position(doc, e));
-        let previous = d.draft.points.last().copied().or(start);
         let grid = wd::radial(doc, o.id);
-        let spacing = grid.spacing(start.unwrap_or([0.0; 3]), previous.unwrap_or([0.0; 3]));
+        let (centre, spacing) = if let Some((at, reach)) = self.harness_bend_centre() {
+            // The neighbour lies on the outermost circle but one.
+            (at, reach / (circles(&grid) - 1).max(1) as f64)
+        } else {
+            let Some(d) = self
+                .harness_drawing
+                .as_ref()
+                .filter(|d| d.coords == wd::Coords::Polar)
+            else {
+                return Vec::new();
+            };
+            let start = d.draft.start.and_then(|e| hpa::end_position(doc, e));
+            let previous = d.draft.points.last().copied().or(start);
+            let spacing = grid.spacing(start.unwrap_or([0.0; 3]), previous.unwrap_or([0.0; 3]));
+            let [x, y, z] = match d.measure {
+                wd::Measure::Relative => previous.unwrap_or([0.0; 3]),
+                wd::Measure::Absolute => [0.0; 3],
+            };
+            (v3(x, y, z), spacing)
+        };
         if spacing <= 1e-9 {
             return Vec::new();
         }
-        let [x, y, z] = match d.measure {
-            wd::Measure::Relative => previous.unwrap_or([0.0; 3]),
-            wd::Measure::Absolute => [0.0; 3],
-        };
-        let circles = if grid.relative {
-            grid.circles.max(1.0) as usize
-        } else {
-            10
-        };
+        let Vec3 { x, y, z } = centre;
+        let circles = circles(&grid);
         let reach = spacing * circles as f64;
         let on = |r: f64, degrees: f64| {
             let (s, c) = degrees.to_radians().sin_cos();
@@ -183,45 +207,64 @@ impl AppState {
         out
     }
 
-    /// The active dimensions of the selected path of a workdesk (HWS-036).
-    fn dimension_marks(&self, doc: &Document, font: egui::FontId) -> Vec<Mark3d> {
-        let Some(o) = self
-            .selection3d
-            .first()
-            .and_then(|id| doc.get(*id))
-            .filter(|o| o.class == hd::PATH_CLASS)
-        else {
-            return Vec::new();
-        };
-        let color = crate::viewport3d::color32(&self.settings.text(pp::DIMENSION_COLOR_SETTING));
-        let points = hpa::points(doc, o);
+    /// The active dimensions of the selected path of workdesk `o` (HWS-036), the chosen one
+    /// bright.
+    fn dimension_marks(&self, doc: &Document, o: &Object, font: &egui::FontId) -> Vec<Mark3d> {
+        let normal = color(
+            self,
+            o,
+            wd::DIMENSION_COLOR_KEY,
+            pp::DIMENSION_COLOR_SETTING,
+        )
+        .unwrap_or(egui::Color32::GRAY);
+        let width = o
+            .get(wd::DIMENSION_THICKNESS_KEY)
+            .and_then(Value::as_dec)
+            .filter(|t| *t > 0.0)
+            .map_or(1.0, |mm| (mm * POINTS_PER_MM) as f32);
+        let chosen = self.chosen_harness_dimension().map(|(d, _)| d.segment);
         let mut out = Vec::new();
-        for (d, text) in self.harness_dimensions(o.id) {
-            let (Some(a), Some(b)) = (points.get(d.segment), points.get(d.segment + 1)) else {
-                continue;
-            };
-            let along = b.at - a.at;
-            let flat = (along.x.powi(2) + along.y.powi(2)).sqrt();
-            // A segment standing on the workdesk has no side; it takes the X axis's.
-            let side = if flat > 1e-9 {
-                v3(-along.y / flat, along.x / flat, 0.0)
+        for d in self.drawn_harness_dimensions(doc) {
+            let color = if chosen == Some(d.dimension.segment) {
+                crate::handles3d::HOVER
             } else {
-                v3(0.0, 1.0, 0.0)
+                normal
             };
-            let off = if d.space > 0.0 { d.space } else { STAND_OFF };
-            let by = side * if d.flipped { -off } else { off };
-            let (p, q) = (a.at + by, b.at + by);
-            out.push(line(vec![a.at, p], color));
-            out.push(line(vec![b.at, q], color));
-            out.push(line(vec![p, q], color));
+            let ([a, b], [p, q]) = (d.points, d.line);
+            out.extend(
+                [vec![a, p], vec![b, q], vec![p, q]].map(|points| Mark3d::Line {
+                    points,
+                    color,
+                    width,
+                }),
+            );
             out.push(Mark3d::Label {
                 at: (p + q) * 0.5,
-                text,
+                text: d.text,
                 font: font.clone(),
                 color,
             });
         }
         out
+    }
+
+    /// The font of workdesk `o`'s active dimensions: its own choices over the project's.
+    fn dimension_font(&mut self, ctx: &egui::Context, document: ObjectId) -> egui::FontId {
+        let o = self.project_doc().ok().and_then(|d| d.get(document));
+        let own = |k: &str| o.map(|o| o.text(k).to_string()).filter(|t| !t.is_empty());
+        let on = |k: &str| o.and_then(|o| o.get(k)).and_then(Value::as_bool) == Some(true);
+        let (name, bold, italic) = (
+            own(wd::DIMENSION_FONT_KEY),
+            on(wd::DIMENSION_BOLD_KEY),
+            on(wd::DIMENSION_ITALIC_KEY),
+        );
+        let size = o
+            .and_then(|o| o.get(wd::DIMENSION_SIZE_KEY))
+            .and_then(Value::as_int)
+            .filter(|n| *n > 0)
+            .unwrap_or_else(|| self.settings.int(pp::DIMENSION_SIZE_SETTING));
+        let name = name.unwrap_or_else(|| self.settings.text(pp::DIMENSION_FONT_SETTING));
+        self.styled_font(ctx, &name, size, bold, italic)
     }
 
     /// The lengths beside the paths the settings say (HPRJ-074, HDOC-069).

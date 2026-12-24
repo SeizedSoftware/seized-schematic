@@ -1885,6 +1885,7 @@ impl PropertyRegistry {
                 PropertyDef::new(bg::ROTATION_KEY, "Rotation (°)", ValueType::Dec),
                 PropertyDef::new(bg::WIDTH_KEY, "Width (mm)", ValueType::Dec),
                 PropertyDef::new(bg::HEIGHT_KEY, "Height (mm)", ValueType::Dec),
+                PropertyDef::new(bg::SCALE_KEY, "Scale factor", ValueType::Dec),
                 PropertyDef::new(bg::RATIO_KEY, "Aspect ratio", ValueType::Dec).internal(),
                 PropertyDef::new(bg::NATURAL_WIDTH_KEY, "Own width", ValueType::Dec).internal(),
                 PropertyDef::new(bg::LOCKED_KEY, "Keep aspect ratio", ValueType::Bool),
@@ -1931,6 +1932,41 @@ impl PropertyRegistry {
                     wd::RADIAL_LINE_COLOR_KEY,
                     "Radial grid line colour",
                     ValueType::Text,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_SELECTABLE_KEY,
+                    "Active dimensions selectable",
+                    ValueType::Bool,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_THICKNESS_KEY,
+                    "Active dimension line thickness (mm)",
+                    ValueType::Dec,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_COLOR_KEY,
+                    "Active dimension colour",
+                    ValueType::Text,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_FONT_KEY,
+                    "Active dimension font",
+                    ValueType::Text,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_SIZE_KEY,
+                    "Active dimension font size",
+                    ValueType::Int,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_BOLD_KEY,
+                    "Active dimensions bold",
+                    ValueType::Bool,
+                ),
+                PropertyDef::new(
+                    wd::DIMENSION_ITALIC_KEY,
+                    "Active dimensions italic",
+                    ValueType::Bool,
                 ),
             ] {
                 self.define(
@@ -2926,6 +2962,11 @@ impl PropertyRegistry {
                 );
             }
             self.define(
+                ts::CLASS,
+                PropertyDef::new(ts::SORTING_KEY, "Part sorting", ValueType::Text)
+                    .category("General"),
+            );
+            self.define(
                 hd::PLACEMENT_CLASS,
                 PropertyDef::new(ts::STRIP_KEY, "Terminal strip", ValueType::Text).internal(),
             );
@@ -2957,6 +2998,10 @@ impl PropertyRegistry {
             self.define(
                 bx::CLASS,
                 PropertyDef::new(bx::KIND_KEY, "Box type", ValueType::Text).internal(),
+            );
+            self.define(
+                bx::CLASS,
+                PropertyDef::new(bx::SOURCE_KEY, "Schematic item", ValueType::Text).internal(),
             );
             for c in [bx::CLASS, hd::PLACEMENT_CLASS] {
                 self.define(
@@ -6142,6 +6187,11 @@ impl PropertyRegistry {
                 (source_def(), "Image file"),
                 (
                     PropertyDef::new(im::KEEP_ASPECT_KEY, "Keep aspect ratio", Bool),
+                    "Image file",
+                ),
+                (
+                    PropertyDef::new(im::BORDER_COLOR_KEY, "Border colour", Int)
+                        .editor(Editor::Color),
                     "Image file",
                 ),
                 (

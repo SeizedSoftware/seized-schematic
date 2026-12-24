@@ -2774,7 +2774,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.copy`
 
-Copy: Copy the selected elements or pages
+Copy: Copy the selected elements, pages or harness objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+C.
 
@@ -3156,7 +3156,7 @@ Channels: menus, command line, scripts, ribbon customization.
 
 ## `edit.paste`
 
-Paste: Insert the copied elements at the cursor, or the copied pages
+Paste: Insert the copied elements at the cursor, the copied pages or harness objects
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+V.
 
@@ -3667,6 +3667,12 @@ Attach graphically: Attach the wire terminal or accessory chosen in the part nav
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `harness.bend_segment`
+
+Bend path segment: Turn the rest of a path about one of its points on the workdesk's radial grid
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.cable_drawing_create`
 
 Create cable drawing: Derive a cable drawing from the cable units of the open workspace or workdesk
@@ -3730,6 +3736,18 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+P (
 ## `harness.hub`
 
 Integration hub: Show the schematic data of the harness project and place it
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.import_drawing`
+
+Import drawing: Lay a DXF or DWG drawing behind the open 3D document
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.import_image`
+
+Import image: Lay a picture behind the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization.
 

@@ -123,6 +123,16 @@ impl AppState {
         self.harness_project_commit("Deactivate wire", cs)
     }
 
+    /// Release cable end (HWS-004): end `side` of cable `cable` off the object it is bound to.
+    pub fn release_harness_cable_end(
+        &mut self,
+        cable: ObjectId,
+        side: EndSide,
+    ) -> Result<(), String> {
+        let cs = seized_core::harness_cable_map::release(self.project_doc()?, cable, side)?;
+        self.harness_project_commit("Release cable end", cs)
+    }
+
     /// Connect or Disconnect shield (HPRJ-026) at the ends `sides`.
     pub fn connect_harness_shield(
         &mut self,

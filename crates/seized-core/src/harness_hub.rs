@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::harness_accessories as ac;
 use crate::harness_attached as at;
+use crate::harness_boxes as bx;
 use crate::harness_cable_place as hcp;
 use crate::harness_cable_units as cu;
 use crate::harness_doc as hd;
@@ -50,6 +51,7 @@ pub fn source_key_of(class: &str) -> Option<&'static str> {
         at::CLASS => ATTACHED_SOURCE_KEY,
         ac::CLASS => ACCESSORY_SOURCE_KEY,
         pt::CLASS => PROTECTION_SOURCE_KEY,
+        bx::CLASS => bx::SOURCE_KEY,
         _ => return None,
     })
 }
@@ -541,6 +543,16 @@ pub fn function_type(f: &FileFunction) -> Option<ItemType> {
     hl::implied(g, p, s)
 }
 
+/// The box source function `f` is, if it is one (HWS-031).
+pub fn box_kind(f: &FileFunction) -> Option<bx::Kind> {
+    use crate::function_definitions::ReportRole;
+    match role_of(&f.definition)? {
+        ReportRole::DeviceBox => Some(bx::Kind::Device),
+        ReportRole::PlcBox => Some(bx::Kind::Plc),
+        _ => None,
+    }
+}
+
 /// Whether item type `t` is a cable.
 pub fn is_cable(t: ItemType) -> bool {
     matches!(
@@ -679,7 +691,10 @@ impl<'a> Items<'a> {
             let object = if cable {
                 self.placed.of_class(hd::PATH_CLASS, &key)
             } else {
-                self.placed.placement(&key)
+                // A box stands for its main part, which has no item of its own (HWS-031).
+                self.placed
+                    .placement(&key)
+                    .or_else(|| self.placed.of_class(bx::CLASS, &key))
             };
             let state = match object {
                 None => State::Ready,
@@ -1001,6 +1016,8 @@ impl<'a> Items<'a> {
             if key.is_empty()
                 || self.keys.contains_key(key)
                 || placed_with_cable(self.doc, &self.keys, o)
+                // A box's main part goes with the box.
+                || !o.text(bx::MAIN_OF_KEY).is_empty()
             {
                 continue;
             }
@@ -1029,6 +1046,8 @@ impl<'a> Items<'a> {
         let listed: HashSet<ObjectId> = self.out.iter().filter_map(|i| i.object).collect();
         for o in self.doc.children(self.document) {
             if source_key_of(&o.class).is_none()
+                // The schematic learns nothing of a box made here.
+                || o.class == bx::CLASS
                 || !source_key(o).is_empty()
                 || listed.contains(&o.id)
                 || ObjectId::parse(o.text(hcp::CABLE_KEY)).is_some()

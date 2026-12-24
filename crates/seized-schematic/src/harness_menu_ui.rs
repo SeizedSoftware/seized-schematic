@@ -192,16 +192,30 @@ fn cable_items(
     o: &Object,
     asks: &mut Vec<Ask>,
 ) -> bool {
+    use seized_core::harness_cable_map as cm;
     use seized_core::harness_cable_place as cp;
-    use seized_core::harness_paths::EndSide;
+    use seized_core::harness_paths::{self as hpa, End, EndSide};
     let Ok(doc) = state.project_doc() else {
         return false;
     };
     let id = o.id;
-    if o.class != hd::PATH_CLASS || o.text(cp::CABLE_KEY).is_empty() {
+    if o.class != hd::PATH_CLASS {
         return false;
     }
     let items: Vec<(&str, Ask)> = match cp::shield(doc, o) {
+        // HWS-004: a cable's ends come off the objects they are bound to.
+        _ if cm::has_cable_ends(o) => [
+            ("Release cable start", EndSide::A),
+            ("Release cable end", EndSide::B),
+        ]
+        .into_iter()
+        .filter(|(_, side)| matches!(hpa::end(o, *side), End::Pin { .. }))
+        .map(|(label, side)| {
+            let ask: Ask = Box::new(move |s: &mut AppState| s.release_harness_cable_end(id, side));
+            (label, ask)
+        })
+        .collect(),
+        _ if o.text(cp::CABLE_KEY).is_empty() => Vec::new(),
         Some(true) => [("Connect shield", true), ("Disconnect shield", false)]
             .into_iter()
             .map(|(label, on)| {
@@ -241,6 +255,7 @@ fn group_items(
     o: &Object,
     asks: &mut Vec<Ask>,
 ) -> bool {
+    use crate::harness_add_to_ui::Group;
     use seized_core::{harness_cable_units as cu, harness_terminal_strips as ts};
     let (Ok(doc), Some(document)) = (state.project_doc(), state.open_harness_document_id()) else {
         return false;
@@ -292,31 +307,29 @@ fn group_items(
             }),
         );
     }
-    if hd::item_type(o) == Some(seized_core::harness_library::ItemType::Terminal) {
-        if ObjectId::parse(o.text(ts::STRIP_KEY)).is_some() {
+    if hd::item_type(o) == Some(seized_core::harness_library::ItemType::Terminal)
+        && ObjectId::parse(o.text(ts::STRIP_KEY)).is_some()
+    {
+        item(
+            ui,
+            i.tr("Remove from terminal strip"),
+            Box::new(move |s| {
+                s.harness_menu_on(id);
+                let ids = s.selection3d.clone();
+                s.remove_from_harness_strip(&ids)
+            }),
+        );
+    }
+    for g in Group::ALL {
+        if g.takes(o) && !g.targets(doc, document, &[id]).is_empty() {
             item(
                 ui,
-                i.tr("Remove from terminal strip"),
+                i.tr(g.label()),
                 Box::new(move |s| {
                     s.harness_menu_on(id);
-                    let ids = s.selection3d.clone();
-                    s.remove_from_harness_strip(&ids)
+                    s.add_to_harness_group(g)
                 }),
             );
-        } else {
-            for t in ts::strips(doc, document) {
-                let label = format!("{} {}", i.tr("Add to terminal strip"), t.text(hd::NAME_KEY));
-                let t = t.id;
-                item(
-                    ui,
-                    &label,
-                    Box::new(move |s| {
-                        s.harness_menu_on(id);
-                        let ids = s.selection3d.clone();
-                        s.add_to_harness_strip(t, &ids)
-                    }),
-                );
-            }
         }
     }
     any

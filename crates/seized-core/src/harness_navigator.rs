@@ -11,35 +11,19 @@ use seized_geom::primitives::Placement;
 use seized_geom::view3d::{Vec3, v3};
 
 use crate::command::Change;
+use crate::harness_category_tree::Place;
 use crate::harness_doc as hd;
 use crate::harness_library::{self as hl, ItemType};
 use crate::harness_manipulate as hm;
 use crate::harness_part as hp;
 use crate::harness_pins as pn;
+use crate::harness_queries::Condition;
 use crate::object::{Document, Object, ObjectId};
 use crate::parts;
 use crate::value::Value;
 
 /// A part's tags, one per line (HPRJ-028: the Tags drop-down).
 pub const TAGS_KEY: &str = "part.harness_tags";
-
-/// How a condition compares (HPRT-011: the operators depend on the property).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Op {
-    Equals,
-    NotEquals,
-    Contains,
-    Greater,
-    Less,
-}
-
-/// One row of the conditions table.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Condition {
-    pub key: String,
-    pub op: Op,
-    pub value: String,
-}
 
 /// The pin types of the Connector type buttons (HPRT-011).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,7 +39,8 @@ pub struct Query {
     /// Matches part number, description and designation.
     pub search: String,
     pub tag: String,
-    pub category: Option<String>,
+    /// The node of the category tree whose parts are shown, those below it included.
+    pub place: Place,
     pub pins: Option<usize>,
     /// The connectable object type groups clicked off (all shown when empty).
     pub hidden_connectable: BTreeSet<String>,
@@ -85,26 +70,6 @@ fn pin_types(doc: &Document, part: ObjectId) -> Vec<PinType> {
     out
 }
 
-fn compare(have: &str, op: Op, want: &str) -> bool {
-    let num = |s: &str| {
-        s.trim()
-            .replace(',', ".")
-            .split_whitespace()
-            .next()
-            .and_then(|x| x.parse::<f64>().ok())
-    };
-    match op {
-        Op::Equals => match (num(have), num(want)) {
-            (Some(a), Some(b)) => (a - b).abs() < 1e-9,
-            _ => have.eq_ignore_ascii_case(want.trim()),
-        },
-        Op::NotEquals => !compare(have, Op::Equals, want),
-        Op::Contains => have.to_lowercase().contains(&want.trim().to_lowercase()),
-        Op::Greater => matches!((num(have), num(want)), (Some(a), Some(b)) if a > b),
-        Op::Less => matches!((num(have), num(want)), (Some(a), Some(b)) if a < b),
-    }
-}
-
 /// Whether part `o` of library `doc` answers `q`; `fmt` shows values as the conditions read
 /// them.
 pub fn matches(doc: &Document, o: &Object, q: &Query, fmt: &crate::value::DisplayFormat) -> bool {
@@ -119,11 +84,8 @@ pub fn matches(doc: &Document, o: &Object, q: &Query, fmt: &crate::value::Displa
     if !q.types.is_empty() && !q.types.contains(&t) {
         return false;
     }
-    if let Some(c) = &q.category {
-        let mine = o.text(hl::CATEGORY_KEY);
-        if mine != c && !mine.starts_with(&format!("{c}/")) {
-            return false;
-        }
+    if !crate::harness_category_tree::holds(&q.place, o) {
+        return false;
     }
     let shown = |key: &str| o.get(key).map(|v| v.display(fmt)).unwrap_or_default();
     let s = q.search.trim().to_lowercase();
@@ -169,7 +131,7 @@ pub fn matches(doc: &Document, o: &Object, q: &Query, fmt: &crate::value::Displa
     }
     q.conditions
         .iter()
-        .all(|c| compare(&shown(&c.key), c.op, &c.value))
+        .all(|c| crate::harness_queries::met(doc, o, c, fmt))
 }
 
 /// The parts of library `doc` answering `q`, by part number and variant.
@@ -487,6 +449,7 @@ pub fn placed_pin_name_by(
 mod tests {
     use super::*;
     use crate::command::Session;
+    use crate::harness_category_tree::Level;
 
     fn library() -> (Session, ObjectId) {
         crate::harness_part::test_library::library_named(&[
@@ -546,7 +509,8 @@ mod tests {
             pins: Some(4),
             conditions: vec![Condition {
                 key: "part.color".into(),
-                op: Op::Equals,
+                op: crate::harness_queries::Op::Equals,
+                linked: false,
                 value: "black".into(),
             }],
             ..Query::default()
@@ -576,7 +540,7 @@ mod tests {
         // Search and category.
         let q = Query {
             search: "c-6".into(),
-            category: Some("Connectors".into()),
+            place: vec![(Level::Type, "Connectors".into())],
             ..Query::default()
         };
         assert_eq!(run(&s.doc, &q, &fmt).len(), 1);

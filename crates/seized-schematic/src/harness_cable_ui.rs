@@ -761,5 +761,52 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![other]
         );
+        // The second connector first, then the other with a click and no points between.
+        s.start_harness_path(PathKind::Cable).unwrap();
+        let d = s.harness_drawing.as_mut().unwrap();
+        d.part = ("PF-1".into(), String::new());
+        d.second_first = true;
+        s.harness_path_point([0.0, 600.0, 0.0]).unwrap();
+        s.harness_drawing.as_mut().unwrap().last = true;
+        s.harness_path_point([400.0, 600.0, 0.0]).unwrap();
+        assert!(s.harness_drawing.is_none(), "every wire is mapped");
+        let doc = &s.session().unwrap().doc;
+        let cable = doc.get(s.selection3d[0]).unwrap();
+        let start = |side| {
+            let e = seized_core::harness_paths::end(cable, side);
+            seized_core::harness_paths::end_position(doc, e).unwrap()[0]
+        };
+        assert_eq!((start(EndSide::A), start(EndSide::B)), (400.0, 0.0));
+        // HWS-005: a cable runs through an inline ribbon grouped pin, it does not end there.
+        let l = s.harness_library.as_mut().unwrap();
+        let data = hp::NewItem {
+            number: "R-1".into(),
+            category: "Connectors".into(),
+            ..hp::NewItem::default()
+        };
+        let (doc, root) = (&l.db.session.doc, l.db.root);
+        let (part, c) = hp::new_item(doc, root, ItemType::Connector, &data).unwrap();
+        l.db.session.commit("new", vec![c]).unwrap();
+        let inline = Some(([10.0, 1.0, 5.0], true));
+        let (_, g) = seized_core::harness_pins::add_group(&l.db.session.doc, part, inline).unwrap();
+        l.db.session.commit("group", g).unwrap();
+        let p = seized_core::harness_pins::add_table_pins(&l.db.session.doc, part, 2).unwrap();
+        l.db.session.commit("pins", p).unwrap();
+        let from = crate::harness_place_ui::Source::Library;
+        let at = At::Free([0.0, 900.0, 0.0]);
+        let other = s.place_harness_part(ws, from, "R-1", "", at).unwrap();
+        let doc = &s.session().unwrap().doc;
+        let o = doc.get(other).unwrap();
+        let part = seized_core::part_reference::stored(doc, "R-1", "").unwrap();
+        let pin = seized_core::harness_pins::top_pins(doc, part.id)[0].id;
+        let through = seized_core::harness_paths::pin_position(doc, o, doc.get(pin).unwrap());
+        s.start_harness_path(PathKind::Cable).unwrap();
+        s.harness_path_point([0.0; 3]).unwrap();
+        let e = seized_core::harness_paths::End::Pin {
+            placement: other,
+            pin,
+        };
+        assert_eq!(s.harness_path_end(e), Ok(None));
+        assert_eq!(s.harness_drawing.as_ref().unwrap().draft.points, [through]);
     }
 }

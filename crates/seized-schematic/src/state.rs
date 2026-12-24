@@ -754,6 +754,10 @@ pub struct AppState {
     pub harness_auto_place: Option<crate::harness_attached_ui::AutoPlace>,
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
+    /// The drawing or image waiting for its place (HPRJ-047, HPRJ-048).
+    pub harness_background_placing: Option<crate::harness_background_ui::Placing>,
+    /// Bend path segment (HWS-032).
+    pub harness_bend: Option<crate::harness_bend_ui::Bend>,
     /// Reconnect in progress (HPRJ-073).
     pub harness_reconnect: Option<crate::harness_reconnect_ui::Reconnect>,
     /// Add to cable unit waiting for its objects (HWS-033).
@@ -772,6 +776,10 @@ pub struct AppState {
     pub harness_attaching: Option<crate::harness_attach_ui::Attaching>,
     /// The command waiting for points of paths (HPRJ-077).
     pub harness_points: Option<crate::harness_points_ui::PointClicks>,
+    /// Objects waiting for the box, complex entity or strip they go into (HWS-031).
+    pub harness_adding: Option<crate::harness_add_to_ui::Adding>,
+    /// Objects going into a complex entity with what is related to them (HWS-034).
+    pub harness_relating: Option<crate::harness_add_to_ui::Relating>,
     /// A complex entity copied, to paste into any open 3D document (HWS-034).
     pub harness_entity_clipboard: Option<seized_core::harness_complex::Fragment>,
     /// The routing command taking clicks in the 3D view (HPRJ-054 … HPRJ-056).
@@ -1539,6 +1547,8 @@ impl AppState {
             },
             harness_route_clicks: None,
             harness_connections_editor: None,
+            harness_background_placing: None,
+            harness_bend: None,
             harness_reconnect: None,
             harness_prototype: None,
             harness_mismatch: None,
@@ -1548,6 +1558,8 @@ impl AppState {
             harness_reshape: None,
             harness_attaching: None,
             harness_points: None,
+            harness_adding: None,
+            harness_relating: None,
             harness_entity_clipboard: None,
             harness_accessory_dialog: None,
             harness_auto_place: None,

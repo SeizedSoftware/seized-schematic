@@ -693,7 +693,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
 }
 
-fn lib_name(connection: &str) -> String {
+pub(crate) fn lib_name(connection: &str) -> String {
     Path::new(connection)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
