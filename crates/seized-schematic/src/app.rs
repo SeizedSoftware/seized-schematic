@@ -2768,10 +2768,14 @@ impl eframe::App for SeizedSchematicApp {
         // element points, switching area corners; GED-005, GED-023). egui picks a focus
         // direction from Tab when the pass begins and hands focus to the next widget as
         // widgets are laid out, so the direction is withdrawn before any widget is.
-        if self.state.canvas.has_keys
+        // In the 3D view it goes through the mounting surfaces to exchange (P3D-042).
+        let held = ctx.input(|i| i.modifiers);
+        let tab_taken = self.state.canvas.has_keys && !held.any()
+            || self.state.exchanges_surfaces() && !held.command && !held.alt;
+        if tab_taken
             && self.state.dialog.is_none()
             && ctx.memory(|m| m.focused().is_none())
-            && ctx.input(|i| i.key_pressed(egui::Key::Tab) && !i.modifiers.any())
+            && ctx.input(|i| i.key_pressed(egui::Key::Tab))
         {
             ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }

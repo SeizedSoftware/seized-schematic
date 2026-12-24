@@ -8,6 +8,7 @@ use seized_core::object::ObjectId;
 use seized_core::placement3d as p3;
 use seized_core::value::Value;
 use seized_core::view3d_settings as vs;
+use seized_geom::model3d::{Quat, Rigid};
 use seized_geom::view3d::{Vec3, Viewpoint, v3};
 
 use crate::tools3d_ui::Command;
@@ -156,6 +157,41 @@ pub(super) fn with_panel(dir: &std::path::Path) -> (Checked, ObjectId) {
     look(&mut h, Viewpoint::Top);
     let surface = surface(&h, "MP1");
     (h, surface)
+}
+
+/// Devices K1 and K2, 30 × 80 × 60, placed from `at` on `surface`, `distance` apart.
+fn two_devices(h: &mut Checked, surface: ObjectId, at: (f64, f64), distance: f64) -> Vec<ObjectId> {
+    use seized_core::{command::Change, function, identifier::Block, object::Object};
+    let s = &mut h.state_mut().state;
+    let project = s.project.as_mut().unwrap();
+    let mut functions = Vec::new();
+    for tag in ["K1", "K2"] {
+        let mut f = Object::new(function::CLASS);
+        f.parent = Some(project.root);
+        for (key, text) in [
+            (Block::Device.key(), tag),
+            (
+                function::DEFINITION_KEY,
+                seized_core::panel_layout::PLACEMENT,
+            ),
+        ] {
+            f.props.insert_raw(key, 0, Value::Text(text.into()));
+        }
+        functions.push(f.id);
+        project
+            .session
+            .commit_system("f", vec![Change::Insert(f)])
+            .unwrap();
+    }
+    let a = ar::Arrangement {
+        distance,
+        ..Default::default()
+    };
+    let placed = s
+        .place_devices_3d(surface, &functions, at, &a, |_| (30.0, 80.0, 60.0))
+        .unwrap();
+    h.run_steps(3);
+    placed
 }
 
 fn rail(h: &mut Checked, surface: ObjectId, y: f64, (from, to): (f64, f64)) -> ObjectId {
@@ -1239,50 +1275,17 @@ fn mounting_aids_are_selected_moved_turned_and_deleted_while_they_show() {
 #[test]
 fn devices_are_lined_up_against_the_end_of_their_rail() {
     // P3D-036.
-    use seized_core::object::Object;
     let tmp = tempfile::tempdir().unwrap();
     let (mut h, panel) = with_panel(tmp.path());
     let id = rail(&mut h, panel, 400.0, (100.0, 500.0));
-    let s = &mut h.state_mut().state;
-    let doc_ = &s.session().unwrap().doc;
-    let on_rail = seized_core::logic3d::of_item(doc_, id)
+    let on_rail = seized_core::logic3d::of_item(doc(&h), id)
         .into_iter()
         .find(|o| {
             seized_core::logic3d::kind(o) == Some(seized_core::logic3d::Kind::MountingSurface)
         })
         .unwrap()
         .id;
-    let project = s.project.as_mut().unwrap();
-    let mut functions = Vec::new();
-    for tag in ["K1", "K2"] {
-        let mut f = Object::new(seized_core::function::CLASS);
-        f.parent = Some(project.root);
-        for (key, text) in [
-            (seized_core::identifier::Block::Device.key(), tag),
-            (
-                seized_core::function::DEFINITION_KEY,
-                seized_core::panel_layout::PLACEMENT,
-            ),
-        ] {
-            f.props.insert_raw(key, 0, Value::Text(text.into()));
-        }
-        functions.push(f.id);
-        let insert = vec![seized_core::command::Change::Insert(f)];
-        project.session.commit_system("f", insert).unwrap();
-    }
-    let a = ar::Arrangement {
-        distance: 40.0,
-        ..Default::default()
-    };
-    let size = (30.0, 80.0, 60.0);
-    s.place_devices_3d(on_rail, &functions, (100.0, 0.0), &a, |_| size)
-        .unwrap();
-    h.run_steps(3);
-    let placed: Vec<ObjectId> = doc(&h)
-        .children(id)
-        .filter(|o| p3::is_item(o))
-        .map(|o| o.id)
-        .collect();
+    let placed = two_devices(&mut h, on_rail, (100.0, 0.0), 40.0);
     assert_eq!(placed.len(), 2);
     h.state_mut().state.select_3d(&placed, false);
     command(&mut h, "Align", "Line up against a rail end");
@@ -1799,4 +1802,84 @@ fn numbers_typed_over_the_view_go_into_an_input_box_beside_the_mouse() {
     point(&mut h, over);
     typed(&mut h, "5");
     assert_eq!(input(&h).unwrap().text, "5");
+}
+
+#[test]
+fn mounting_surfaces_are_chosen_with_tab_and_exchanged() {
+    // P3D-042 AC: two panels' surfaces with the Tab preview, the devices are swapped.
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, first) = with_panel(tmp.path());
+    let ids = two_devices(&mut h, first, (100.0, 600.0), 40.0);
+    let panel1 = doc(&h).get(first).unwrap().parent.unwrap();
+    let s = &mut h.state_mut().state;
+    let space = s.view3d.layout_space.unwrap();
+    let far = Rigid {
+        translation: v3(1000.0, 0.0, 0.0),
+        rotation: Quat::IDENTITY,
+    };
+    let panel2 = s
+        .place_free_panel_at(space, &far, (600.0, 800.0, 3.0))
+        .unwrap();
+    h.run_steps(3);
+    let panels = |h: &Checked| -> Vec<Option<ObjectId>> {
+        ids.iter()
+            .map(|id| doc(h).get(*id).unwrap().parent)
+            .collect()
+    };
+    let world = |h: &Checked, id| p3::world(doc(h), doc(h).get(id).unwrap()).translation;
+    let before = world(&h, ids[0]);
+    look(&mut h, Viewpoint::SouthWest);
+    command(&mut h, "Mounting aids", "Exchange mounting surface");
+    let over = on(&h, first, (400.0, 300.0));
+    point(&mut h, over);
+    let previewed = |h: &Checked| {
+        let id = h.state().state.tools3d.previewed;
+        id.and_then(|id| doc(h).get(id).unwrap().parent)
+    };
+    // The devices' fronts are passed over: two surfaces, round and back.
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        seen.push(previewed(&h).expect("a surface previewed"));
+    }
+    assert_eq!(seen[0], seen[2]);
+    assert_eq!(
+        seen[..2].iter().collect::<std::collections::HashSet<_>>(),
+        [panel1, panel2].iter().collect()
+    );
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(previewed(&h), Some(seen[1]));
+    assert_eq!(h.ctx.memory(|m| m.focused()), None, "Tab stays in the view");
+    while previewed(&h) != Some(panel1) {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    assert_eq!(previewed(&h), Some(panel2), "not with itself");
+    assert_eq!(panels(&h), [Some(panel1); 2], "a preview only");
+    h.key_press(egui::Key::Space);
+    h.run_steps(4);
+    assert_eq!(panels(&h), [Some(panel2); 2], "{}", h.state().state.status);
+    let by = world(&h, ids[0]) - before;
+    assert!((by - v3(1000.0, 0.0, 0.0)).length() < 1e-6, "{by:?}");
+
+    // With clicks: on a device it means the surface the device stands on.
+    command(&mut h, "Mounting aids", "Exchange mounting surface");
+    let device = {
+        let body = h.state().state.view3d.picker.body(ids[0]).unwrap();
+        let (lo, hi) = body.bounds().unwrap();
+        body.at
+            .apply(v3((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0, hi.z))
+    };
+    click(&mut h, device);
+    let picks = &h.state().state.tools3d.running.as_ref().unwrap().picks;
+    let surface = picks[0].surface.unwrap().0;
+    assert_eq!(doc(&h).get(surface).unwrap().parent, Some(panel2));
+    click_on(&mut h, first, (400.0, 300.0));
+    assert_eq!(panels(&h), [Some(panel1); 2], "{}", h.state().state.status);
 }

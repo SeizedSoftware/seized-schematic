@@ -140,6 +140,8 @@ Um mehrere Bauräume gleichzeitig zu sehen, klicken Sie einen im Bauraum-Navigat
 
 Um ein Gehäuse zu ersetzen, klicken Sie es im Bauraum-Navigator mit der rechten Maustaste an und wählen **Artikel austauschen…**. Wählen Sie den neuen Artikel und, wenn sein 3D-Makro mehrere hat, die Variante. Was im Gehäuse montiert ist, bleibt an der gleichen Stelle der gleichen Platte. Was im neuen Gehäuse keine Montagefläche hat, steht unter **Falsch platziert**, bis Sie es auf eine Fläche verschieben. Zubehör bleibt, wenn auch der neue Artikel es nennt. Lücken zu den Gehäusen daneben schließen Sie von Hand.
 
+Um zu tauschen, was auf zwei Montageflächen steht, wählen Sie {cmd:view3d.exchange_surfaces} und klicken auf die erste oder auf ein Betriebsmittel darauf. Sie wird hellgrün, ihre Elemente werden dunkler grün. Klicken Sie dann auf die andere, sie ist gelb. Die Ansicht zeigt schon vor dem Klick, wohin alles kommt. Statt zu klicken, können Sie mit der Tabulatortaste durch die Montageflächen gehen und mit der Leertaste die gezeigte nehmen. Umschalt+Tab geht zurück.
+
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
 
 Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.

@@ -6,11 +6,22 @@ use eframe::egui;
 use seized_core::collision3d as c3;
 use seized_core::command::Change;
 use seized_core::identifier::{Block, DEVICE_BLOCKS};
+use seized_core::logic3d as lg;
+use seized_core::mechanics3d as m3;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::placement3d as p3;
-use seized_geom::view3d::Vec3;
+use seized_geom::view3d::{Vec3, v3};
 
+use crate::pick3d_ui::{Pick, box_marks, surface_marks};
 use crate::state::AppState;
+use crate::tools3d_ui::{Command, Running, has_structure};
+use crate::viewport3d::Mark3d;
+
+/// The surface exchanged first and what stands on it, and the second one with its items
+/// (P3D-042).
+const SOURCE_COLOR: egui::Color32 = egui::Color32::from_rgb(120, 225, 120);
+const SOURCE_ITEMS_COLOR: egui::Color32 = egui::Color32::from_rgb(50, 170, 70);
+const TARGET_COLOR: egui::Color32 = egui::Color32::from_rgb(240, 205, 0);
 
 impl AppState {
     /// The local bounds of item `o` (ADR-0123): its loaded model's, else its stored
@@ -155,6 +166,118 @@ impl AppState {
         let changes = c3::exchange_surfaces(doc, a, b)?;
         self.commit_3d("Exchange mounting surface", changes)
     }
+
+    /// The mounting surfaces Tab goes through while `r` exchanges two of them: all what stands
+    /// on `first` can be exchanged with. The fronts of devices are left to the mouse.
+    fn exchangeable(&self, first: Option<ObjectId>) -> Vec<ObjectId> {
+        let Some((space, s)) = self.mouse_space().zip(self.session()) else {
+            return Vec::new();
+        };
+        crate::devices3d_ui::surfaces(&s.doc, space)
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| below_device(&s.doc, *id) == *id)
+            .filter(|id| first.is_none_or(|a| c3::exchanged(&s.doc, a, *id).is_ok()))
+            .collect()
+    }
+
+    /// Tab, or with Shift `back`: the next surface the running exchange is previewed with.
+    fn next_exchange(&mut self, r: &Running, back: bool) {
+        let first = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        let ids = self.exchangeable(first);
+        let at = |id: ObjectId| ids.iter().position(|i| *i == id);
+        let next = match self.tools3d.previewed.and_then(at) {
+            Some(n) if back => (n + ids.len() - 1) % ids.len(),
+            Some(n) => (n + 1) % ids.len(),
+            None if back => ids.len().saturating_sub(1),
+            None => 0,
+        };
+        self.tools3d.previewed = ids.get(next).copied();
+        if ids.is_empty() {
+            self.status = self.i18n.tr("There is nothing to pick here").to_string();
+        }
+    }
+
+    /// Whether the mouse is over the view while surfaces are exchanged: Tab is the view's.
+    pub(crate) fn exchanges_surfaces(&self) -> bool {
+        let running = self.tools3d.running.as_ref();
+        self.view3d.hovered && running.is_some_and(|r| r.command == Command::Exchange)
+    }
+
+    /// The keys of a running exchange (P3D-042): Tab goes through the mounting surfaces, the
+    /// space bar takes the one previewed.
+    pub(crate) fn exchange_keys(&mut self, ui: &egui::Ui) {
+        let running = self.tools3d.running.clone();
+        let Some(r) = running.filter(|r| r.command == Command::Exchange) else {
+            return;
+        };
+        let (tab, back, space) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::Tab),
+                i.modifiers.shift,
+                i.key_pressed(egui::Key::Space),
+            )
+        });
+        if tab {
+            self.next_exchange(&r, back);
+        }
+        if let Some(p) = self.previewed_surface().filter(|_| space) {
+            self.tool3d_pick(p);
+        }
+    }
+
+    /// The middle of the mounting surface chosen with Tab.
+    pub(crate) fn previewed_surface(&self) -> Option<Pick> {
+        let doc = &self.session()?.doc;
+        let s = doc.get(self.tools3d.previewed?)?;
+        let (w, h) = seized_core::arrange3d::size_of(s);
+        let at = (w / 2.0, h / 2.0);
+        Some(Pick {
+            item: s.parent,
+            surface: Some((s.id, at)),
+            ..Pick::at(lg::world(doc, s).apply(v3(at.0, at.1, 0.0)))
+        })
+    }
+
+    /// The marks of an exchange with surface `under` picked next: the first surface light
+    /// green with its items in a darker green, the second one and its items yellow, and
+    /// where all of them go.
+    pub(crate) fn exchange_marks(
+        &self,
+        doc: &Document,
+        r: &Running,
+        under: ObjectId,
+    ) -> Vec<Mark3d> {
+        let first = r.picks.first().and_then(|p| p.surface).map(|s| s.0);
+        let mut out = Vec::new();
+        let chosen = [
+            (first.unwrap_or(under), SOURCE_COLOR, SOURCE_ITEMS_COLOR),
+            (under, TARGET_COLOR, TARGET_COLOR),
+        ];
+        for (id, color, items) in chosen.into_iter().take(1 + usize::from(first.is_some())) {
+            let Some(s) = doc.get(id) else { continue };
+            out.extend(surface_marks(doc, s, color));
+            let on: Vec<ObjectId> = seized_core::arrange3d::standing_on(doc, s)
+                .into_iter()
+                .collect();
+            let boxes = self.body_boxes(doc, &on).into_iter();
+            out.extend(boxes.flat_map(|(t, lo, hi)| box_marks(&t, lo, hi, items)));
+        }
+        if let Some(moved) = first.and_then(|a| c3::exchanged(doc, a, under).ok()) {
+            let ids: Vec<ObjectId> = moved.iter().map(|m| m.0).collect();
+            out.extend(self.relocated_marks(doc, moved, &ids));
+        }
+        out
+    }
+}
+
+/// The mounting surface a click on `surface` means in an exchange (P3D-042): of a device the
+/// one it stands on.
+pub(crate) fn below_device(doc: &Document, surface: ObjectId) -> ObjectId {
+    let item = doc.get(surface).and_then(|s| doc.get(s.parent?));
+    item.filter(|o| m3::length_kind(o).is_none() && !has_structure(doc, &[o.id]))
+        .and_then(|o| seized_core::arrange3d::carrier(doc, o))
+        .map_or(surface, |s| s.id)
 }
 
 /// The question before Update part placement (P3D-041).

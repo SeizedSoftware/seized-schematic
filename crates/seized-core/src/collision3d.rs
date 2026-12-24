@@ -410,30 +410,49 @@ pub fn items_on(doc: &Document, surface: &Object) -> Vec<ObjectId> {
         .collect()
 }
 
-/// Exchange mounting surface (P3D-042): the items on surfaces `a` and `b` swapped, each
-/// keeping its place relative to its surface.
-pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec<Change>, String> {
-    let (sa, sb) = (
-        doc.get(a)
-            .filter(|o| lg::kind(o) == Some(Kind::MountingSurface)),
-        doc.get(b)
-            .filter(|o| lg::kind(o) == Some(Kind::MountingSurface)),
-    );
-    let (Some(sa), Some(sb)) = (sa, sb) else {
+/// Exchange mounting surface (P3D-042): where the items on surfaces `a` and `b` stand once
+/// swapped, each keeping its place relative to its surface: the superior item and the
+/// placement on it.
+pub fn exchanged(
+    doc: &Document,
+    a: ObjectId,
+    b: ObjectId,
+) -> Result<Vec<(ObjectId, ObjectId, Rigid)>, String> {
+    let surface = |id: ObjectId| {
+        let o = doc.get(id);
+        o.filter(|o| lg::kind(o) == Some(Kind::MountingSurface))
+    };
+    let (Some(sa), Some(sb)) = (surface(a).filter(|_| a != b), surface(b)) else {
         return Err("Pick two mounting surfaces".into());
     };
-    let (fa, fb) = (p3::placement(sa), p3::placement(sb));
-    let mut changes = Vec::new();
-    for (from, to, items) in [
-        (fa, (fb, sb.parent), items_on(doc, sa)),
-        (fb, (fa, sa.parent), items_on(doc, sb)),
-    ] {
-        for id in items {
+    let mut out = Vec::new();
+    for (from, to) in [(sa, sb), (sb, sa)] {
+        let parent = to.parent.ok_or("Pick two mounting surfaces")?;
+        for id in items_on(doc, from) {
             let o = doc.get(id).ok_or("the item no longer exists")?;
-            let relative = from.inverse().then_inner(&p3::placement(o));
-            changes.push(Change::SetParent { id, parent: to.1 });
-            changes.extend(p3::set_placement(id, &to.0.then_inner(&relative)));
+            // Of two surfaces in one plane it stands on one only.
+            if crate::arrange3d::carrier(doc, o).is_none_or(|c| c.id != from.id) {
+                continue;
+            }
+            if doc.subtree(id).contains(&to.id) {
+                return Err("One of the mounting surfaces stands on the other".into());
+            }
+            let relative = p3::placement(from).inverse().then_inner(&p3::placement(o));
+            out.push((id, parent, p3::placement(to).then_inner(&relative)));
         }
+    }
+    Ok(out)
+}
+
+/// The changes that swap what stands on surfaces `a` and `b`.
+pub fn exchange_surfaces(doc: &Document, a: ObjectId, b: ObjectId) -> Result<Vec<Change>, String> {
+    let mut changes = Vec::new();
+    for (id, parent, at) in exchanged(doc, a, b)? {
+        changes.push(Change::SetParent {
+            id,
+            parent: Some(parent),
+        });
+        changes.extend(p3::set_placement(id, &at));
     }
     Ok(changes)
 }
@@ -730,6 +749,14 @@ mod tests {
             (after - before - v3(1000.0, 0.0, 0.0)).length() < 1e-9,
             "{after:?}"
         );
+        // The device has a mounting surface on its front: not to be put on itself.
+        let front = lg::of_item(&p.s.doc, dev)
+            .into_iter()
+            .find(|o| lg::kind(o) == Some(Kind::MountingSurface))
+            .unwrap()
+            .id;
+        assert!(exchange_surfaces(&p.s.doc, surface2, front).is_err());
+        assert!(exchange_surfaces(&p.s.doc, surface2, surface2).is_err());
         // Legend items from 10.
         let dev2 = device(&mut p, "-K2", (200.0, 100.0));
         p.s.commit(

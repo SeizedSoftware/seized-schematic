@@ -342,6 +342,8 @@ pub struct Tools3d {
     /// The input box with the value typed for the current step, and where the mouse was last.
     pub input: Option<crate::coord_input::InputBox>,
     input_at: Option<egui::Pos2>,
+    /// The mounting surface chosen with Tab for an exchange (P3D-042).
+    pub(crate) previewed: Option<ObjectId>,
     /// The Alt+click list: the items at a spot, and where on the screen.
     pub list: Option<(Vec<ObjectId>, egui::Pos2)>,
     /// The list to choose from where several mounting surfaces were clicked (P3D-018).
@@ -1005,7 +1007,7 @@ fn to_move(doc: &Document, ids: &[ObjectId]) -> Vec<ObjectId> {
 }
 
 /// Whether item `id` stands in the layout space itself and stays there when it is moved.
-fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
+pub(crate) fn has_structure(doc: &Document, ids: &[ObjectId]) -> bool {
     ids.iter().filter_map(|id| doc.get(*id)).any(|o| {
         let d = o.text(seized_core::function::DEFINITION_KEY);
         d == m3::ENCLOSURE_DEFINITION || d == m3::MOUNTING_PANEL_DEFINITION
@@ -1227,6 +1229,7 @@ impl AppState {
         self.tools3d.asking = None;
         self.tools3d.coinciding = None;
         self.tools3d.input = None;
+        self.tools3d.previewed = None;
         self.wiring_cancelled();
     }
 
@@ -1293,6 +1296,15 @@ impl AppState {
                 surface: None,
                 ..p
             };
+        }
+        if let Some((s, _)) = p.surface.filter(|_| r.command == Command::Exchange) {
+            // On a device: the spot of the surface below it.
+            let below = doc.get(crate::collision3d_ui::below_device(doc, s))?;
+            let w = lg::world(doc, below);
+            let at = w.inverse().apply(p.at);
+            p.item = below.parent;
+            p.surface = Some((below.id, (at.x, at.y)));
+            p.at = w.apply(v3(at.x, at.y, 0.0));
         }
         if let (Command::Length(_), Some((_, from)), Some((s, at))) = (
             r.command,
@@ -1372,6 +1384,7 @@ impl AppState {
             return;
         }
         r.picks.push(p);
+        self.tools3d.previewed = None;
         if r.command.moves_sides() {
             // A side dragged is put down, the command goes on.
             r.held = Held::Not;
@@ -2090,6 +2103,7 @@ impl AppState {
             (Command::Move | Command::Copy, _, _) if first.is_some() => {
                 out.extend(self.moved_marks(doc, r, p));
             }
+            (Command::Exchange, Some(s), _) => out.extend(self.exchange_marks(doc, r, s.id)),
             (Command::Rotate, _, _) => {
                 let turned = p
                     .edge
@@ -2280,7 +2294,7 @@ impl AppState {
     }
 
     /// The boxes of the drawn items `ids` and of all mounted on them.
-    fn body_boxes(&self, doc: &Document, ids: &[ObjectId]) -> Vec<(Rigid, Vec3, Vec3)> {
+    pub(crate) fn body_boxes(&self, doc: &Document, ids: &[ObjectId]) -> Vec<(Rigid, Vec3, Vec3)> {
         ids.iter()
             .flat_map(|id| doc.subtree(*id))
             .filter_map(|id| self.view3d.picker.body(id))
@@ -2303,6 +2317,18 @@ impl AppState {
         };
         let by = target.from(doc, base).unwrap_or_default();
         let aids = carried_marks(doc, &r.aids, &e3::shift(by));
+        let mut out = self.relocated_marks(doc, moved, without);
+        out.extend(aids);
+        out
+    }
+
+    /// Items at new places: each with its superior item and the placement on it.
+    pub(crate) fn relocated_marks(
+        &self,
+        doc: &Document,
+        moved: Vec<(ObjectId, ObjectId, Rigid)>,
+        without: &[ObjectId],
+    ) -> Vec<Mark3d> {
         let items = moved.into_iter().flat_map(|(id, parent, t)| {
             let world = |id: ObjectId| {
                 doc.get(id)
@@ -2319,7 +2345,7 @@ impl AppState {
                 .collect();
             self.placed_marks(doc, &boxes, Some(parent), without)
         });
-        items.chain(aids).collect()
+        items.collect()
     }
 
     /// The axis items `ids` and aids `aids` turn about when the line `edge` is picked for it
@@ -2435,6 +2461,7 @@ impl AppState {
         self.refresh_wiring();
         if !typing && resp.hovered() {
             self.wiring_keys(ui);
+            self.exchange_keys(ui);
         }
         if self.tools3d.running.is_some()
             && !typing
@@ -2488,6 +2515,7 @@ impl AppState {
             }
             let listed = self.tools3d.coinciding.as_ref();
             let listed = listed.map(|l| l.picks[l.chosen]);
+            let listed = listed.or(self.previewed_surface());
             r.under = listed.or(r.under);
             if let (Some(aid), Some(s)) = (r.under.and_then(|p| p.aid), self.session())
                 && let Some(o) = s.doc.get(aid)
