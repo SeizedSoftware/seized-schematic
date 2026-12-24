@@ -42,6 +42,13 @@ fn plant(dir: &Path, line: &[&str]) -> Checked {
     s
 }
 
+/// The same with `/ServerPort`, which takes the usual range only: see [`free_port`].
+fn plant_on(dir: &Path, port: u16) -> Checked {
+    let mut s = plant(dir, &["/ServerPort:50000"]);
+    assert_eq!(s.remote_options.port.replace(port), Some(50000));
+    s
+}
+
 fn enable(s: &mut AppState) {
     s.settings.set(ENABLED_SETTING, Value::Bool(true)).unwrap();
     s.poll_remote();
@@ -81,13 +88,14 @@ fn pages(s: &AppState) -> usize {
     s.page_index().unwrap().order().len()
 }
 
-/// A free port of the usual range, away from the ones other tests take.
+/// A free port below the usual range. That one is also where the system takes the port of every
+/// connection a test opens, and one of those would hold it before the program listens.
 fn free_port() -> u16 {
     use std::sync::atomic::{AtomicU16, Ordering};
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
         let n = NEXT.fetch_add(1, Ordering::SeqCst);
-        let port = 50000 + (std::process::id() % 1000) as u16 * 10 + n;
+        let port = 20000 + (std::process::id() % 1000) as u16 * 10 + n;
         if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
             return port;
         }
@@ -99,7 +107,7 @@ fn off_by_default_and_a_call_is_refused_until_enabled() {
     // UI-052 AC. `/ServerPort` alone switches nothing on; `/NoRemoting` keeps it off.
     let tmp = tempfile::tempdir().unwrap();
     let port = free_port();
-    let mut s = plant(tmp.path(), &[&format!("/ServerPort:{port}")]);
+    let mut s = plant_on(tmp.path(), port);
     let connect = move || {
         seized_remote::Client::connect(
             &format!("http://127.0.0.1:{port}"),
@@ -137,7 +145,7 @@ fn a_client_finds_the_instance_runs_actions_and_gets_a_callback() {
     // parameter; one asynchronously with its callback; disconnect.
     let tmp = tempfile::tempdir().unwrap();
     let port = free_port();
-    let mut s = plant(tmp.path(), &[&format!("/ServerPort:{port}")]);
+    let mut s = plant_on(tmp.path(), port);
     enable(&mut s);
     let project = s.project.as_ref().unwrap().path.display().to_string();
     let servers = registry::announced(s.remote_dir.as_ref().unwrap());
