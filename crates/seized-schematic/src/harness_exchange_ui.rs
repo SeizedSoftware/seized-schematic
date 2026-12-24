@@ -151,12 +151,8 @@ impl AppState {
             .chars()
             .map(|c| if "\\/:*?\"<>|".contains(c) { '_' } else { c })
             .collect();
-        let folder = match kind {
-            FileKind::Html => self.harness_dir(seized_core::harness_prefs::HTML_DIR_SETTING),
-            _ => self.projects_dir.clone(),
-        };
         self.picker
-            .save_file(&folder, &format!("{name}.{ext}"), kind)
+            .save_file(&self.projects_dir, &format!("{name}.{ext}"), kind)
     }
 
     /// Asks where to save harness document `document` in one of its formats, and saves it.
@@ -167,7 +163,6 @@ impl AppState {
             .map(|o| o.text(seized_core::harness_project::NAME_KEY).to_string())
             .unwrap_or_default();
         let ext = match kind {
-            FileKind::Html => "html",
             FileKind::Image => "png",
             _ => "step",
         };
@@ -175,7 +170,6 @@ impl AppState {
             return Ok(());
         };
         match kind {
-            FileKind::Html => self.export_harness_html(document, &f),
             FileKind::Image => self.export_view_image(&f),
             _ => self.export_harness_document(document, &f),
         }
@@ -202,24 +196,24 @@ impl AppState {
             .get(document)
             .map(|o| o.text(seized_core::harness_project::NAME_KEY).to_string())
             .unwrap_or_default();
-        let solids = self.document_solids(document)?;
+        let solids = self.document_solids(doc, document);
         mesh_formats::write(path, &name, &solids, &self.write_options())
     }
 
     /// What an export of harness document `document` holds: its exportable parts, and its
     /// paths as the settings ask (HDOC-067).
-    fn document_solids(
+    pub(crate) fn document_solids(
         &self,
+        doc: &seized_core::object::Document,
         document: ObjectId,
-    ) -> Result<Vec<seized_core::export3d::Solid>, String> {
+    ) -> Vec<seized_core::export3d::Solid> {
         let off = hx::not_exported(&self.settings.text(hx::NOT_EXPORTED_SETTING));
-        let doc = &self.session().ok_or("No project is open")?.doc;
         let mut out = hx::solids(doc, document, &off, &|h| self.model_by_hash(h));
         let paths = self.settings.text(xp::PATHS_SETTING);
         if paths != xp::PATHS[2] {
             out.extend(hx::path_solids(doc, document, paths == xp::PATHS[0]));
         }
-        Ok(out)
+        out
     }
 
     /// Whether the selected object of the open 3D window keeps the file it came from.
@@ -247,63 +241,6 @@ impl AppState {
             return Ok(());
         };
         std::fs::write(&f, bytes).map_err(|e| format!("{}: {e}", f.display()))
-    }
-
-    /// Export to an HTML file (HPRJ-051): harness 3D document `document` as one offline page,
-    /// its exportable parts with their properties and the viewer's renderer.
-    pub fn export_harness_html(
-        &mut self,
-        document: ObjectId,
-        path: &std::path::Path,
-    ) -> Result<(), String> {
-        let doc = &self.session().ok_or("No project is open")?.doc;
-        let name = doc
-            .get(document)
-            .map(|o| o.text(seized_core::harness_project::NAME_KEY).to_string())
-            .unwrap_or_default();
-        let solids = self.document_solids(document)?;
-        let gltf = seized_io::export3d::gltf(&name, &solids, false);
-        let mut seen = std::collections::BTreeSet::new();
-        let props: Vec<seized_io::html3d::Properties> = solids
-            .iter()
-            .filter_map(|s| s.item)
-            .filter(|id| seen.insert(*id))
-            .filter_map(|id| doc.get(id))
-            .map(|o| {
-                let hd = seized_core::harness_doc::item_type(o);
-                seized_io::html3d::Properties {
-                    name: o.text(seized_core::harness_doc::NAME_KEY).to_string(),
-                    rows: vec![
-                        (
-                            "Part number".into(),
-                            o.text(seized_core::harness_doc::PART_KEY).to_string(),
-                        ),
-                        (
-                            "Variant".into(),
-                            o.text(seized_core::harness_doc::VARIANT_KEY).to_string(),
-                        ),
-                        (
-                            "Type".into(),
-                            hd.map(|t| t.label().to_string()).unwrap_or_default(),
-                        ),
-                        (
-                            "Wire harness".into(),
-                            seized_core::harness_groups::harness_of(doc, o)
-                                .and_then(|h| doc.get(h))
-                                .map(|h| h.text(seized_core::harness_doc::NAME_KEY).to_string())
-                                .unwrap_or_default(),
-                        ),
-                    ],
-                }
-            })
-            .collect();
-        let canvas = self.settings.text(xp::HTML_ENGINE_SETTING) == xp::HTML_ENGINES[1];
-        let cube = serde_json::to_value(seized_core::markup::cube()).map_err(|e| e.to_string())?;
-        std::fs::write(
-            path,
-            seized_io::html3d::page(&name, &gltf, &props, &cube, canvas),
-        )
-        .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Export image (HPRJ-050): the 3D view as it is, its size, camera and background, as a
@@ -490,18 +427,22 @@ pub fn document_exchange(
     asks: &mut Vec<Ask>,
 ) {
     egui::CollapsingHeader::new(i.tr("3D model")).show(ui, |ui| {
-        // HPRJ-050, HPRJ-051: also the view as a picture, the document as one HTML file.
+        // HPRJ-050, HPRJ-051: also the view as a picture, and the dialog for an HTML file.
         ui.horizontal_wrapped(|ui| {
             for (label, kind) in [
                 ("Export …", FileKind::Model3dExport),
                 ("Export image …", FileKind::Image),
-                ("Export to HTML file …", FileKind::Html),
             ] {
                 if ui.button(i.tr(label)).clicked() {
                     asks.push(Box::new(move |s: &mut AppState| {
                         s.export_document_dialog(document, kind)
                     }));
                 }
+            }
+            if ui.button(i.tr("Export to HTML file …")).clicked() {
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.start_harness_html(&[document])
+                }));
             }
             if ui.button(i.tr("Import …")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
@@ -666,7 +607,8 @@ mod tests {
         let img = image::load_from_memory(&std::fs::read(&png).unwrap()).unwrap();
         assert_eq!((img.width(), img.height()), (64, 48));
         let html = tmp.path().join("ws.html");
-        s.export_harness_html(ws, &html).unwrap();
+        s.export_harness_html(&[ws], Default::default(), &html)
+            .unwrap();
         let text = std::fs::read_to_string(&html).unwrap();
         let name = s
             .session()

@@ -3171,6 +3171,8 @@ impl SeizedSchematicApp {
         crate::harness_library_window_ui::window(&mut self.state, &ctx);
         crate::library_sync_ui::controller(&mut self.state, &ctx);
         crate::harness_project_ui::window(&mut self.state, &ctx);
+        crate::harness_html_ui::window(&mut self.state, &ctx);
+        crate::harness_instructions_ui::window(&mut self.state, &ctx);
         crate::harness_files_ui::restore_window(&mut self.state, &ctx);
         crate::harness_doc_import_ui::window(&mut self.state, &ctx);
         crate::harness_workspace_ui::window(&mut self.state, &ctx);
@@ -3313,6 +3315,8 @@ mod ui_tests {
     mod harness_attach;
     mod harness_connector;
     mod harness_drawing_style;
+    mod harness_html;
+    mod harness_instructions;
     mod harness_keys;
     mod harness_library;
     mod harness_measure;

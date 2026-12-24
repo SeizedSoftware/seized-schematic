@@ -7,10 +7,13 @@
 //! The scene state is kept in the same forms as saved views (HPRJ-066): the camera text, id
 //! lists and the cutting planes' copy, through the functions saved views use.
 
+use std::collections::BTreeMap;
+
 use seized_geom::view3d::Camera;
 
 use crate::command::Change;
 use crate::harness_cutting as hc;
+use crate::harness_doc as hd;
 use crate::object::{Document, Object, ObjectId};
 use crate::saved_views3d as sv;
 use crate::value::Value;
@@ -71,19 +74,20 @@ fn next_order(doc: &Document, parent: ObjectId, class: &str) -> i64 {
         .map_or(0, |o| order(o) + 1)
 }
 
-/// Add scenario: `name` (a free `Scenario n` when empty) at the end of `document`'s list.
-pub fn add_scenario(doc: &Document, document: ObjectId, name: &str) -> (ObjectId, Change) {
-    let name = match name.trim() {
+/// `name`, or without one the first free `kind n` in `list`.
+fn named(kind: &str, name: &str, list: &[&Object]) -> String {
+    match name.trim() {
         "" => (1..)
-            .map(|n| format!("Scenario {n}"))
-            .find(|c| {
-                !scenarios(doc, document)
-                    .iter()
-                    .any(|s| s.text(NAME_KEY) == c)
-            })
+            .map(|n| format!("{kind} {n}"))
+            .find(|c| !list.iter().any(|s| s.text(NAME_KEY) == c))
             .expect("a free name"),
         n => n.to_string(),
-    };
+    }
+}
+
+/// Add scenario: `name` (a free `Scenario n` when empty) at the end of `document`'s list.
+pub fn add_scenario(doc: &Document, document: ObjectId, name: &str) -> (ObjectId, Change) {
+    let name = named("Scenario", name, &scenarios(doc, document));
     let mut o = Object::new(SCENARIO_CLASS);
     o.parent = Some(document);
     o.props.insert_raw(NAME_KEY, 0, Value::Text(name));
@@ -116,7 +120,7 @@ fn scene(doc: &Document, document: ObjectId, camera: &Camera) -> Vec<(&'static s
     ]
 }
 
-/// Add step: `short` at the end of `scenario`, keeping the scene as it is now with `camera`.
+/// Add step: `short` (a free `Step n` when empty) at the end of `scenario`, keeping the scene as it is now with `camera`.
 pub fn add_step(
     doc: &Document,
     scenario: ObjectId,
@@ -128,10 +132,10 @@ pub fn add_step(
         .filter(|o| o.class == SCENARIO_CLASS)
         .and_then(|o| o.parent)
         .ok_or("No such scenario")?;
+    let short = named("Step", short, &steps(doc, scenario));
     let mut o = Object::new(STEP_CLASS);
     o.parent = Some(scenario);
-    o.props
-        .insert_raw(NAME_KEY, 0, Value::Text(short.trim().to_string()));
+    o.props.insert_raw(NAME_KEY, 0, Value::Text(short));
     o.props.insert_raw(
         ORDER_KEY,
         0,
@@ -158,7 +162,8 @@ pub fn replace_view(doc: &Document, step: &Object, camera: &Camera) -> Vec<Chang
         .collect()
 }
 
-fn uses(step: &Object, k: usize) -> bool {
+/// Whether applying `step` restores part `k` of its scene ([`USE_KEYS`]).
+pub fn uses(step: &Object, k: usize) -> bool {
     step.get(USE_KEYS[k]).and_then(Value::as_bool) != Some(false)
 }
 
@@ -197,6 +202,23 @@ pub fn apply(doc: &Document, step: &Object) -> Vec<Change> {
     out
 }
 
+/// The document as it is seen in the step `step` of its scenario: the steps up to it applied
+/// one after the other, because a step leaves alone what its toggles switch off.
+pub fn seen_in(doc: &Document, step: ObjectId) -> Document {
+    let mut out = doc.clone();
+    let Some(scenario) = doc.get(step).and_then(|s| s.parent) else {
+        return out;
+    };
+    for s in steps(doc, scenario) {
+        let cs = apply(&out, s);
+        crate::command::apply_raw(&mut out, cs);
+        if s.id == step {
+            break;
+        }
+    }
+    out
+}
+
 /// Mark as finished, or not.
 pub fn set_done(id: ObjectId, done: bool) -> Change {
     Change::set(id, DONE_KEY, Value::Bool(done))
@@ -210,26 +232,151 @@ pub fn reset(doc: &Document, scenario: ObjectId) -> Vec<Change> {
         .collect()
 }
 
-/// Moves `id` (a scenario or a step) one place up or down among its siblings.
-pub fn shift(doc: &Document, id: ObjectId, up: bool) -> Vec<Change> {
-    let Some(o) = doc.get(id) else {
+/// Puts `ids`, scenarios or steps of one list, in their order before the `place`th of the
+/// list as it is now; at its end when there are not as many.
+pub fn arrange(doc: &Document, ids: &[ObjectId], place: usize) -> Vec<Change> {
+    let Some((parent, class)) = ids
+        .first()
+        .and_then(|id| doc.get(*id))
+        .and_then(|o| Some((o.parent?, &o.class)))
+    else {
         return Vec::new();
     };
-    let Some(parent) = o.parent else {
-        return Vec::new();
+    let list = sorted(doc, parent, class);
+    let (before, after) = list.split_at(place.min(list.len()));
+    let stays = |o: &&&Object| !ids.contains(&o.id);
+    let moved = list.iter().filter(|o| ids.contains(&o.id));
+    (before.iter().filter(stays))
+        .chain(moved)
+        .chain(after.iter().filter(stays))
+        .enumerate()
+        .filter(|(k, o)| order(o) != *k as i64)
+        .map(|(k, o)| Change::set(o.id, ORDER_KEY, Value::Int(k as i64)))
+        .collect()
+}
+
+/// Copied scenarios with their steps, or copied steps. It holds all it needs of the document
+/// it was taken from, so that it can be pasted when that one is closed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clip {
+    from: ObjectId,
+    of_steps: bool,
+    /// The scenarios (none for steps alone) and the steps under each.
+    items: Vec<(Option<Object>, Vec<Object>)>,
+    /// The names of the objects the steps hide or highlight.
+    names: BTreeMap<ObjectId, String>,
+}
+
+impl Clip {
+    /// Whether steps were copied, which go into a scenario; else scenarios.
+    pub fn is_steps(&self) -> bool {
+        self.of_steps
+    }
+}
+
+/// Copy: `ids`, all scenarios or all steps of `document`, in the order of their list.
+pub fn copy(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Option<Clip> {
+    let chosen = |v: Vec<&Object>| -> Vec<Object> {
+        let of = v.into_iter().filter(|o| ids.contains(&o.id));
+        of.cloned().collect()
     };
-    let list = sorted(doc, parent, &o.class);
-    let Some(k) = list.iter().position(|x| x.id == id) else {
-        return Vec::new();
+    let all = scenarios(doc, document);
+    let whole = chosen(all.clone());
+    let of_steps = whole.is_empty();
+    let items: Vec<(Option<Object>, Vec<Object>)> = if of_steps {
+        let steps = all.iter().flat_map(|s| chosen(steps(doc, s.id))).collect();
+        vec![(None, steps)]
+    } else {
+        whole
+            .into_iter()
+            .map(|s| {
+                let of = steps(doc, s.id).into_iter().cloned().collect();
+                (Some(s), of)
+            })
+            .collect()
     };
-    let other = if up { k.checked_sub(1) } else { Some(k + 1) };
-    let Some(other) = other.and_then(|j| list.get(j)) else {
-        return Vec::new();
+    if of_steps && items[0].1.is_empty() {
+        return None;
+    }
+    let names = items
+        .iter()
+        .flat_map(|(_, steps)| steps)
+        .flat_map(|s| [HIDDEN_KEY, HIGHLIGHTED_KEY].map(|k| sv::parse_ids(s.text(k))))
+        .flatten()
+        .filter_map(|id| Some((id, doc.get(id)?.text(hd::NAME_KEY).to_string())))
+        .collect();
+    Some(Clip {
+        from: document,
+        of_steps,
+        items,
+        names,
+    })
+}
+
+/// Paste: `clip` at the end of `document`'s scenarios, or of `scenario`'s steps. Objects the
+/// steps hide or highlight are found by their names in another document; what it does not
+/// have is left out. Copies are not done yet.
+pub fn paste(
+    doc: &Document,
+    document: ObjectId,
+    scenario: Option<ObjectId>,
+    clip: &Clip,
+) -> Result<(Vec<ObjectId>, Vec<Change>), String> {
+    let here: BTreeMap<&str, ObjectId> = doc
+        .children(document)
+        .map(|o| (o.text(hd::NAME_KEY), o.id))
+        .filter(|(name, _)| !name.is_empty())
+        .collect();
+    let found = |id: ObjectId| {
+        let same = document == clip.from && doc.get(id).is_some();
+        same.then_some(id)
+            .or_else(|| here.get(clip.names.get(&id)?.as_str()).copied())
     };
-    vec![
-        Change::set(id, ORDER_KEY, Value::Int(order(other))),
-        Change::set(other.id, ORDER_KEY, Value::Int(order(o))),
-    ]
+    let step = |s: &Object, scenario: ObjectId, place: i64| {
+        let mut o = s.clone();
+        o.id = ObjectId::new();
+        o.parent = Some(scenario);
+        for k in [HIDDEN_KEY, HIGHLIGHTED_KEY] {
+            let ids: Vec<ObjectId> = sv::parse_ids(s.text(k))
+                .into_iter()
+                .filter_map(found)
+                .collect();
+            o.props.insert_raw(k, 0, Value::Text(sv::ids_text(&ids)));
+        }
+        o.props.insert_raw(ORDER_KEY, 0, Value::Int(place));
+        o.props.insert_raw(DONE_KEY, 0, Value::Bool(false));
+        o
+    };
+    let (mut ids, mut changes) = (Vec::new(), Vec::new());
+    let mut place = next_order(doc, document, SCENARIO_CLASS);
+    for (sc, steps) in &clip.items {
+        let (parent, first) = match sc {
+            Some(sc) => {
+                let mut o = sc.clone();
+                o.id = ObjectId::new();
+                o.parent = Some(document);
+                o.props.insert_raw(ORDER_KEY, 0, Value::Int(place));
+                o.props.insert_raw(DONE_KEY, 0, Value::Bool(false));
+                place += 1;
+                let id = o.id;
+                ids.push(id);
+                changes.push(Change::Insert(o));
+                (id, 0)
+            }
+            None => {
+                let id = scenario.ok_or("Open a scenario to paste steps into")?;
+                (id, next_order(doc, id, STEP_CLASS))
+            }
+        };
+        for (k, s) in steps.iter().enumerate() {
+            let o = step(s, parent, first + k as i64);
+            if sc.is_none() {
+                ids.push(o.id);
+            }
+            changes.push(Change::Insert(o));
+        }
+    }
+    Ok((ids, changes))
 }
 
 #[cfg(test)]
@@ -290,11 +437,79 @@ mod tests {
         assert!(!crate::harness_doc::hidden(doc.get(x1).unwrap()));
         apply_raw(&mut doc, vec![set_done(s1, true)]);
         assert_eq!(progress(&doc, sc), (1, 2));
-        let cs = shift(&doc, s2, true);
+        let cs = arrange(&doc, &[s2], 0);
         apply_raw(&mut doc, cs);
         assert_eq!(steps(&doc, sc)[0].id, s2);
         let cs = reset(&doc, sc);
         apply_raw(&mut doc, cs);
         assert_eq!(progress(&doc, sc), (0, 2));
+    }
+
+    /// A document named `name` with a hidden connector X1 and the step `Fit` that hides it.
+    fn with_step(doc: &mut Document) -> [ObjectId; 4] {
+        let d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        let ws = d.id;
+        doc.insert(d);
+        let t = crate::harness_library::ItemType::Connector;
+        let (x1, c) = hd::new_placement(ws, "C", "", t, "X1", [0.0; 3]);
+        apply_raw(doc, vec![c]);
+        let hide = Change::set(x1, hd::HIDDEN_KEY, Value::Bool(true));
+        apply_raw(doc, vec![hide]);
+        let (sc, c) = add_scenario(doc, ws, "Assembly");
+        apply_raw(doc, vec![c]);
+        let (step, c) = add_step(doc, sc, "Fit", &Camera::default()).unwrap();
+        apply_raw(doc, vec![c, set_done(step, true)]);
+        [ws, x1, sc, step]
+    }
+
+    #[test]
+    fn copies_find_the_objects_of_the_other_document_by_name() {
+        // HPRJ-068: copy and paste, also across documents and projects.
+        let (mut one, mut other) = (Document::new(), Document::new());
+        let [ws, x1, sc, step] = with_step(&mut one);
+        let [ws2, y1, sc2, _] = with_step(&mut other);
+        let clip = copy(&one, ws, &[sc]).unwrap();
+        assert!(!clip.is_steps());
+        let (ids, cs) = paste(&other, ws2, None, &clip).unwrap();
+        apply_raw(&mut other, cs);
+        assert_eq!(scenarios(&other, ws2)[1].id, ids[0]);
+        assert_eq!(progress(&other, ids[0]), (0, 1));
+        let hidden = |doc: &Document, sc| sv::parse_ids(steps(doc, sc)[0].text(HIDDEN_KEY));
+        assert_eq!(hidden(&other, ids[0]), [y1]);
+        // In its own document a step keeps its own objects.
+        let clip = copy(&one, ws, &[step]).unwrap();
+        assert!(clip.is_steps() && paste(&one, ws, None, &clip).is_err());
+        let (ids, cs) = paste(&one, ws, Some(sc), &clip).unwrap();
+        apply_raw(&mut one, cs);
+        assert_eq!(steps(&one, sc)[1].id, ids[0]);
+        assert_eq!(hidden(&one, sc), [x1]);
+        // What the other document lacks is left out.
+        let gone = Change::set(y1, hd::NAME_KEY, Value::Text("Y9".into()));
+        apply_raw(&mut other, vec![gone]);
+        let (_, cs) = paste(&other, ws2, Some(sc2), &clip).unwrap();
+        apply_raw(&mut other, cs);
+        assert_eq!(steps(&other, sc2)[1].text(HIDDEN_KEY), "");
+    }
+
+    #[test]
+    fn several_steps_are_moved_together_in_their_order() {
+        let mut doc = Document::new();
+        let [_, _, sc, a] = with_step(&mut doc);
+        let mut ids = vec![a];
+        for n in ["b", "c", "d"] {
+            let (id, c) = add_step(&doc, sc, n, &Camera::default()).unwrap();
+            apply_raw(&mut doc, vec![c]);
+            ids.push(id);
+        }
+        let list =
+            |doc: &Document| -> Vec<ObjectId> { steps(doc, sc).iter().map(|s| s.id).collect() };
+        let cs = arrange(&doc, &[ids[3], ids[1]], 0);
+        apply_raw(&mut doc, cs);
+        assert_eq!(list(&doc), [ids[1], ids[3], ids[0], ids[2]]);
+        let cs = arrange(&doc, &[ids[1]], 9);
+        apply_raw(&mut doc, cs);
+        assert_eq!(list(&doc), [ids[3], ids[0], ids[2], ids[1]]);
+        // Dropped where it is, nothing changes.
+        assert!(arrange(&doc, &[ids[0]], 1).is_empty());
     }
 }

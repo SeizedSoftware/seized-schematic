@@ -5347,6 +5347,7 @@ dependencies = [
  "roxmltree 0.21.2",
  "seized-core",
  "seized-geom",
+ "serde",
  "serde_json",
  "sha2",
  "skrifa 0.42.1",

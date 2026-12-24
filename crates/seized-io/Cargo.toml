@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 seized-core.workspace = true
 seized-geom.workspace = true
+# The data of exported HTML files (HPRJ-051).
+serde = { version = "1.0.229", features = ["derive"] }
 # QR codes on pages (GED-047): the encoder, and Shift JIS for Japanese content.
 qrcodegen = "1.8.0"
 # PLC configuration files (PLC-043): reading AutomationML.

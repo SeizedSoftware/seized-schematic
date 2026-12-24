@@ -261,6 +261,7 @@ pub mod harness_report_types;
 pub mod harness_reports;
 pub mod harness_revisions;
 pub mod harness_ribbon;
+pub mod harness_rich;
 pub mod harness_route_class;
 pub mod harness_routing;
 #[cfg(any(test, feature = "samples"))]

@@ -331,7 +331,8 @@ pub fn replace_cable(
     if let Some(d) = work.get(made).and_then(|m| m.get(hpa::DIAMETER_KEY)) {
         out.push(Change::set(cable, hpa::DIAMETER_KEY, d.clone()));
     }
-    let mut kept: Vec<ObjectId> = Vec::new();
+    let branches: Vec<ObjectId> = crate::harness_ribbon::branches(doc, document, cable).collect();
+    let mut kept = branches.clone();
     for f in &fresh {
         let mut n = (*f).clone();
         crate::object::remap_ids(&mut n, &to_old);
@@ -347,11 +348,17 @@ pub fn replace_cable(
                     hcp::NODE_KEY,
                     Value::Text(f.text(hcp::NODE_KEY).into()),
                 ));
-                out.push(Change::set(
-                    w.id,
-                    crate::harness_routing::ROUTED_KEY,
-                    Value::Text(n.text(crate::harness_routing::ROUTED_KEY).into()),
-                ));
+                // A wire in a branch of a ribbon cable stays in it.
+                let branched = crate::harness_routing::routed(w)
+                    .last()
+                    .is_some_and(|s| branches.contains(&s.organizer));
+                if !branched {
+                    out.push(Change::set(
+                        w.id,
+                        crate::harness_routing::ROUTED_KEY,
+                        Value::Text(n.text(crate::harness_routing::ROUTED_KEY).into()),
+                    ));
+                }
             }
             None => out.push(Change::Insert(n)),
         }

@@ -72,31 +72,39 @@ pub fn latent(o: &Object) -> bool {
     o.get(LATENT_KEY).and_then(Value::as_bool) == Some(true)
 }
 
+/// The path whose end `side` cable content `o` ends with: its cable, or the branch of a ribbon
+/// cable it leaves along (HWS-005).
+fn carrier<'d>(doc: &'d Document, o: &Object, side: EndSide) -> Option<&'d Object> {
+    let cable = cable_of(o)?;
+    let branch = hr::routed(o)
+        .last()
+        .filter(|_| side == EndSide::B)
+        .and_then(|s| doc.get(s.organizer))
+        .filter(|b| !b.text(crate::harness_ribbon::BRANCH_OF_KEY).is_empty());
+    branch.or_else(|| doc.get(cable))
+}
+
 /// The change putting the ends `sides` of cable content `o` where its cable ends (HWS-003): on
 /// the cable's grouped pin, to be assigned in the connections editor, or free beside it.
 pub fn follow_cable(doc: &Document, o: &Object, sides: &[EndSide]) -> Vec<Change> {
-    let Some(cable) = ObjectId::parse(o.text(CABLE_KEY)).and_then(|c| doc.get(c)) else {
-        return Vec::new();
-    };
     sides
         .iter()
-        .flat_map(|side| hpa::end_changes(o.id, *side, hpa::end(cable, *side)))
+        .filter_map(|side| Some((*side, carrier(doc, o, *side)?)))
+        .flat_map(|(side, c)| hpa::end_changes(o.id, side, hpa::end(c, side)))
         .collect()
 }
 
 /// Disconnect (HPRJ-026, HWS-004): the ends `sides` of cable content `o` off their pins, free
 /// where the cable ends.
 pub fn free(doc: &Document, o: &Object, sides: &[EndSide]) -> Result<Vec<Change>, String> {
-    let cable = ObjectId::parse(o.text(CABLE_KEY))
-        .and_then(|c| doc.get(c))
-        .ok_or("Only a cable's wires and shields are taken off their pins")?;
-    Ok(sides
-        .iter()
-        .flat_map(|side| {
-            let at = hpa::end_position(doc, hpa::end(cable, *side)).unwrap_or([0.0; 3]);
-            hpa::end_changes(o.id, *side, End::Free(at))
-        })
-        .collect())
+    let mut out = Vec::new();
+    for side in sides {
+        let c = carrier(doc, o, *side)
+            .ok_or("Only a cable's wires and shields are taken off their pins")?;
+        let at = hpa::end_position(doc, hpa::end(c, *side)).unwrap_or([0.0; 3]);
+        out.extend(hpa::end_changes(o.id, *side, End::Free(at)));
+    }
+    Ok(out)
 }
 
 /// Activate wire (HWS-006): latent wire `o` becomes an ordinary one, its ends where the

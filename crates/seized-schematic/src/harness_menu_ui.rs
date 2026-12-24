@@ -122,19 +122,12 @@ pub fn menu(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, asks: &
     // HWS-053: one more on a rapid prototype; the document panel adds several.
     let doc = state.project_doc().ok();
     let part = doc.and_then(|d| hd::stored_part(d, o));
-    if part.is_some_and(seized_core::harness_prototypes::is_prototype) {
-        use seized_core::harness_paths::PathKind;
-        if o.class == hd::PLACEMENT_CLASS {
-            item(ui, true, "Add pin", |s| {
-                let id = *s.selection3d.first().ok_or("Nothing is selected")?;
-                s.add_harness_prototype_pins(id, 1)
-            });
-        } else if o.text(hd::PATH_KIND_KEY) == PathKind::Cable.key() {
-            item(ui, true, "Add wire", |s| {
-                let id = *s.selection3d.first().ok_or("Nothing is selected")?;
-                s.add_harness_prototype_wires(id, 1)
-            });
-        }
+    let prototype = part.is_some_and(seized_core::harness_prototypes::is_prototype);
+    if prototype && o.class == hd::PLACEMENT_CLASS {
+        item(ui, true, "Add pin", |s| {
+            let id = *s.selection3d.first().ok_or("Nothing is selected")?;
+            s.add_harness_prototype_pins(id, 1)
+        });
     }
     if seized_core::harness_path_parts::sits(o) {
         item(ui, true, "Remove special component from bundle", |s| {
@@ -142,6 +135,9 @@ pub fn menu(state: &AppState, ui: &mut egui::Ui, i: &I18n, id: ObjectId, asks: &
         });
     }
     item(ui, true, "Delete", |s| s.delete_harness_selection());
+    if prototype && o.class == hd::PATH_CLASS {
+        crate::harness_prototypes_ui::add_wires(state, ui, i, o, i.tr("Add wire"), 1, asks);
+    }
     ui.separator();
     if cable_items(state, ui, i, o, asks) | group_items(state, ui, i, o, asks) {
         ui.separator();

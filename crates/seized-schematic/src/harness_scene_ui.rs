@@ -219,6 +219,33 @@ impl AppState {
         drawn.into_iter().map(|d| d.mesh).collect()
     }
 
+    /// Document `document` of `doc`, a state of the open project, with what is highlighted
+    /// in it and nothing selected (HPRJ-068).
+    pub(crate) fn harness_meshes_in(&mut self, doc: Document, document: ObjectId) -> Vec<Mesh> {
+        let Some(p) = self.project.as_mut() else {
+            return Vec::new();
+        };
+        // The drawing reads the project's document: the state stands in for it meanwhile.
+        let now = std::mem::replace(&mut p.session.doc, doc);
+        let stamp = Stamp {
+            document,
+            revision: 0,
+            looks: Looks {
+                isolated: None,
+                interactive: false,
+                selected: Vec::new(),
+                ..self.harness_looks(document)
+            },
+            hide_points: true,
+            hide_auxiliary: false,
+        };
+        let drawn = self.harness_drawn(&stamp);
+        if let Some(p) = self.project.as_mut() {
+            p.session.doc = now;
+        }
+        drawn.into_iter().map(|d| d.mesh).collect()
+    }
+
     /// Every mesh of the scene, backgrounds first, under everything else.
     fn harness_drawn(&mut self, stamp: &Stamp) -> Vec<Drawn> {
         let document = stamp.document;

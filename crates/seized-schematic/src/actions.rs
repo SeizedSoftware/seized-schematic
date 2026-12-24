@@ -5683,6 +5683,8 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     crate::model_vars_ui::register(&mut r);
     crate::mcp::register(&mut r);
     crate::remote::register(&mut r);
+    crate::harness_html_ui::register(&mut r);
+    crate::harness_instructions_ui::register(&mut r);
     crate::harness_hub_ui::register(&mut r);
     crate::harness_group_ui::register(&mut r);
     crate::harness_nailboard_ui::register(&mut r);

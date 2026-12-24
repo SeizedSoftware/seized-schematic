@@ -83,18 +83,21 @@ pub fn view_changes(view: &Object) -> Vec<Change> {
         .unwrap_or_default()
 }
 
+/// The switch and the planes of copy `copy` ([`view_copy`]'s text).
+pub fn copied(copy: &str) -> Option<(bool, Vec<Plane>)> {
+    let copy = serde_json::from_str::<serde_json::Value>(copy).ok()?;
+    let on = copy.get("on").and_then(serde_json::Value::as_bool) == Some(true);
+    let planes = copy.get("planes").cloned();
+    let planes = planes.and_then(|p| serde_json::from_value(p).ok());
+    Some((on, planes.unwrap_or_default()))
+}
+
 /// The changes giving `document` the planes and switch of copy `copy` ([`view_copy`]'s
 /// text); none for a text that is no copy.
 pub fn restore(document: ObjectId, copy: &str) -> Vec<Change> {
-    let Ok(copy) = serde_json::from_str::<serde_json::Value>(copy) else {
+    let Some((on, planes)) = copied(copy) else {
         return Vec::new();
     };
-    let on = copy.get("on").and_then(serde_json::Value::as_bool) == Some(true);
-    let planes: Vec<Plane> = copy
-        .get("planes")
-        .cloned()
-        .and_then(|p| serde_json::from_value(p).ok())
-        .unwrap_or_default();
     vec![
         Change::set(document, ON_KEY, Value::Bool(on)),
         store(document, PLANES_KEY, &planes),

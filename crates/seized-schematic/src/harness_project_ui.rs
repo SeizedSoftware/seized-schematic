@@ -10,7 +10,7 @@ use eframe::egui;
 use seized_core::command::Change;
 use seized_core::harness_doc_files as hdf;
 use seized_core::harness_prefs::{
-    self as prefs, HTML_DIR_SETTING, PROJECT_TEMPLATES_DIR_SETTING, TEMPLATES_DIR_SETTING,
+    self as prefs, PROJECT_TEMPLATES_DIR_SETTING, TEMPLATES_DIR_SETTING,
 };
 use seized_core::harness_project::{self as hpj, Command, DocKind, Node};
 use seized_core::harness_project_prefs::TEMPLATE_FREE_SETTING;
@@ -439,13 +439,7 @@ impl AppState {
                 self.save_harness_template(&to, with_free)
             }
             // HPRJ-051
-            (Node::Document(id), Command::HtmlExport) => {
-                let doc = self.project_doc()?;
-                let name = doc.get(*id).map_or("", |o| o.text(hpj::NAME_KEY));
-                let name = format!("{name}.html");
-                let to = self.harness_file_to_save(HTML_DIR_SETTING, &name, FileKind::Html);
-                to.map_or(Ok(()), |to| self.export_harness_html(*id, &to))
-            }
+            (Node::Document(id), Command::HtmlExport) => self.start_harness_html(&[*id]),
             (Node::Group(v, _), Command::Import) => {
                 let start = self.projects_dir.clone();
                 let Some(f) = self.picker.open_file(&start, FileKind::HarnessDocument) else {

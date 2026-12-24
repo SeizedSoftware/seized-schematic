@@ -232,7 +232,7 @@ impl Run<'_> {
             .iter()
             .map(|w| w.id)
             .collect();
-        let cs = crate::harness_prototypes::add_wires(&self.work, self.document, cable, 1)?;
+        let cs = crate::harness_prototypes::add_wires(&self.work, self.document, cable, None, 1)?;
         self.apply(cs);
         let made = hcp::content(&self.work, self.document, cable)
             .into_iter()
