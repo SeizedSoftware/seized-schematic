@@ -872,12 +872,18 @@ fn mount_and_wire(h: &mut Checked) {
             .chain(&strips)
             .any(|t| t.strip_prefix("=M1+CAB") == Some(tag))
     };
-    let rows = h.state().state.wiring_rows();
+    let mut rows = h.state_mut().state.wiring_rows();
+    // Of "-Q1:2" the device alone.
+    for r in &mut rows {
+        for end in [&mut r.source, &mut r.target] {
+            end.truncate(end.find(':').unwrap_or(end.len()));
+        }
+    }
     let shown: Vec<String> = rows
         .iter()
         .map(|r| {
             format!(
-                "{} > {}: {:?} {:?} {}",
+                "{} > {}: {:?} {:?} {:?}",
                 r.source, r.target, r.status, r.length, r.message
             )
         })

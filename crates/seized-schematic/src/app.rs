@@ -3003,6 +3003,7 @@ mod ui_tests {
     mod standard_change;
     mod translation;
     mod view3d_mouse;
+    mod wiring_tools;
 
     /// Double-clicks `text`, apart from the clicks before: a third at once would make a
     /// triple-click.

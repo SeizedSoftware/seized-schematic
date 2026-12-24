@@ -2024,6 +2024,7 @@ impl AppState {
             }
         }
         self.point_tooltip(resp);
+        marks.extend(self.marked_routes());
         if self.view3d.overlay != marks {
             self.view3d.overlay = marks;
             ui.ctx().request_repaint();

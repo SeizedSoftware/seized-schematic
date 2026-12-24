@@ -29,8 +29,6 @@ pub struct AidsUi {
     /// Align curve run tangentially (RTE-015): the edge's direction, and Shift.
     pub edge: (f64, f64, f64),
     pub reverse: bool,
-    /// Connection filter values, comma-separated (RTE-018).
-    pub filter: String,
     /// Routing connection (RTE-022): its ends as `DT:point`.
     pub source: String,
     pub target: String,
@@ -50,7 +48,6 @@ impl Default for AidsUi {
             at: (0.0, 0.0, 0.0),
             edge: (0.0, 0.0, 1.0),
             reverse: false,
-            filter: String::new(),
             source: String::new(),
             target: String::new(),
             segment: 1,
@@ -179,7 +176,7 @@ impl AppState {
                     .map(|p| p.source)
                     .ok_or("The layout space has no routing path or curve")?;
                 let label = if kind == "tie" { "Tie" } else { "Protection" };
-                self.insert_aid(label, ra::binding(space, kind, &[host], ui.limits)?)
+                self.insert_aid(label, ra::binding(space, kind, &[host], &[at], ui.limits)?)
                     .map(|_| ())
             }
             AidAsk::AddPoint(curve) => {
@@ -220,25 +217,8 @@ impl AppState {
                     .map_err(|e| e.to_string())
             }
             AidAsk::Filter(target) => {
-                let ids = match target {
-                    Some(id) => vec![id],
-                    None => self.selection3d.clone(),
-                };
-                if ids.is_empty() {
-                    return Err("Select ducts or items, or pick a routing aid".into());
-                }
-                let value = seized_core::value::Value::Text(ui.filter.trim().to_string());
-                let changes = ids
-                    .into_iter()
-                    .map(|id| Change::set(id, seized_core::route3d::FILTER_KEY, value.clone()))
-                    .collect();
-                let label = self.i18n.tr("Connection filter").to_string();
-                self.project
-                    .as_mut()
-                    .ok_or("no project is open")?
-                    .session
-                    .commit(&label, changes)
-                    .map_err(|e| e.to_string())
+                let ids = target.map_or_else(|| self.selection3d.clone(), |id| vec![id]);
+                self.open_connection_filter(ids)
             }
             AidAsk::Entry => {
                 let doc = &self.session().ok_or("no project is open")?.doc;
@@ -264,14 +244,22 @@ impl AppState {
                 if tags.is_empty() {
                     return Err("Select the devices whose connections enter there".into());
                 }
-                let changes: Vec<Change> = seized_core::connection::connections(doc)
-                    .filter(|k| {
-                        k.source()
-                            .and_then(|e| doc.get(e.function))
-                            .is_some_and(|f| tags.contains(&f.text(key)))
-                    })
-                    .map(|k| seized_core::route_control3d::set_entry(k.0.id, Some(entry)))
-                    .collect();
+                let at_device = |end: Option<seized_core::connection::End>| {
+                    end.and_then(|e| doc.get(e.function))
+                        .is_some_and(|f| tags.contains(&f.text(key)))
+                };
+                let mut changes = Vec::new();
+                for k in seized_core::connection::connections(doc) {
+                    for (target, end) in [(false, k.source()), (true, k.target())] {
+                        if at_device(end) {
+                            changes.push(seized_core::route_control3d::set_entry(
+                                k.0.id,
+                                target,
+                                Some(entry),
+                            ));
+                        }
+                    }
+                }
                 let label = self
                     .i18n
                     .tr("Entry point into routing path network")
@@ -294,7 +282,7 @@ impl AppState {
                     seized_core::route_control3d::insert_connection(&s.doc, a, b, &s.connections)?;
                 let id = o.id;
                 self.insert_aid("Routing connection", o)?;
-                self.route_connections_3d(&[id]).map(|_| ())
+                self.route_3d(Some(&[id])).map(|_| ())
             }
             AidAsk::ToggleFill => {
                 self.view3d.show_fill = !self.view3d.show_fill;
@@ -376,7 +364,7 @@ impl AppState {
     fn reroute_free(&mut self, shape: ObjectId) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
         match seized_core::free_route3d::connection_of(doc, shape) {
-            Some(k) => self.route_connections_3d(&[k]).map(|_| ()),
+            Some(k) => self.route_3d(Some(&[k])).map(|_| ()),
             None => Ok(()),
         }
     }
@@ -515,16 +503,12 @@ pub fn section(
         });
         ui.separator();
         // RTE-018, RTE-023, RTE-022, RTE-026.
-        ui.horizontal(|ui| {
-            ui.label(i.tr("Connection filter"));
-            ui.add(egui::TextEdit::singleline(&mut a.filter).desired_width(120.0));
-            if ui
-                .add_enabled(edit, egui::Button::new(i.tr("Filter the selection")))
-                .clicked()
-            {
-                ask = Some(AidAsk::Filter(None));
-            }
-        });
+        if ui
+            .add_enabled(edit, egui::Button::new(i.tr("Connection filter")))
+            .clicked()
+        {
+            ask = Some(AidAsk::Filter(None));
+        }
         ui.horizontal(|ui| {
             if ui
                 .add_enabled(
@@ -746,8 +730,15 @@ mod tests {
         assert!(s.run_aid(AidAsk::InsertConnection).is_err());
         // RTE-018: the selected duct filtered.
         s.selection3d = vec![duct];
-        s.aids_ui.filter = "Red".into();
+        s.settings
+            .set_override(
+                seized_core::routing::FILTER_VALUES_SETTING,
+                seized_core::value::Value::Text("Red;Blue".into()),
+            )
+            .unwrap();
         s.run_aid(AidAsk::Filter(None)).unwrap();
+        s.topology_nav.filter.as_mut().unwrap().edit.values[0].1 = true;
+        s.apply_connection_filter().unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
             doc.get(duct)

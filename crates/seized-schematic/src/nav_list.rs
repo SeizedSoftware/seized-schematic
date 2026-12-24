@@ -70,6 +70,44 @@ impl List<'_> {
         own: impl Fn(ObjectId, usize) -> String,
         mut first: impl FnMut(&mut egui::Ui, ObjectId, String),
     ) -> ListOut {
+        let cell = |ui: &mut egui::Ui, id, c: usize, text: &str| {
+            if c == 0 {
+                first(ui, id, text.to_string());
+            } else {
+                ui.label(text);
+            }
+        };
+        self.draw(state, ui, i, mode, rows, about, own, cell)
+    }
+
+    /// [`List::show`] with every cell carrying its row: `cell(ui, id, column, text)` draws
+    /// it, the configured columns' too.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_cells(
+        &self,
+        state: &AppState,
+        ui: &mut egui::Ui,
+        i: &I18n,
+        mode: &ListMode,
+        rows: &[ObjectId],
+        own: impl Fn(ObjectId, usize) -> String,
+        cell: impl FnMut(&mut egui::Ui, ObjectId, usize, &str),
+    ) -> ListOut {
+        self.draw(state, ui, i, mode, rows, |id| vec![id], own, cell)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw(
+        &self,
+        state: &AppState,
+        ui: &mut egui::Ui,
+        i: &I18n,
+        mode: &ListMode,
+        rows: &[ObjectId],
+        about: impl Fn(ObjectId) -> Vec<ObjectId>,
+        own: impl Fn(ObjectId, usize) -> String,
+        mut cell: impl FnMut(&mut egui::Ui, ObjectId, usize, &str),
+    ) -> ListOut {
         let mut memory = state.table_memory(self.id);
         let extra = memory.extra.clone();
         let (Some(s), Some(ctx)) = (state.session(), state.derived()) else {
@@ -121,7 +159,7 @@ impl List<'_> {
             },
             |ui, r, c| {
                 let row = order[r];
-                let text = cells[row][c].clone();
+                let text = cells[row][c].as_str();
                 if c == 0 {
                     let revision = about[row]
                         .iter()
@@ -135,13 +173,13 @@ impl List<'_> {
                             if let Some(r) = &revision {
                                 crate::icons::badge(ui, crate::icons::ui::REVISION, r);
                             }
-                            first(ui, rows[row], text);
+                            cell(ui, rows[row], c, text);
                         });
                     } else {
-                        first(ui, rows[row], text);
+                        cell(ui, rows[row], c, text);
                     }
                 } else {
-                    ui.label(text);
+                    cell(ui, rows[row], c, text);
                 }
             },
         );

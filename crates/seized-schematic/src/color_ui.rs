@@ -62,6 +62,44 @@ pub fn swatch(
     response.on_hover_text(format!("{index}: RGB {r}, {g}, {b}"))
 }
 
+/// The first `count` colours, `per_row` in a row, to choose one of; true when one is chosen.
+fn palette(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    (count, per_row): (u16, u16),
+    bg: Background,
+    chosen: &mut u8,
+) -> bool {
+    let mut clicked = false;
+    egui::Grid::new("palette")
+        .spacing(egui::vec2(2.0, 2.0))
+        .show(ui, |ui| {
+            for n in 0..count {
+                let index = n as u8;
+                let name = format!("{} {index}", i.tr("Colour"));
+                if swatch(ui, index, bg, index == *chosen, &name).clicked() {
+                    *chosen = index;
+                    clicked = true;
+                }
+                if (n + 1) % per_row == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+    clicked
+}
+
+/// A swatch of colour `chosen` on white, named `name`, that opens the whole palette.
+pub fn palette_button(ui: &mut egui::Ui, i: &I18n, chosen: &mut u8, name: &str) {
+    let bg = Background::White;
+    let button = swatch(ui, *chosen, bg, false, name);
+    egui::Popup::menu(&button).show(|ui| {
+        if palette(ui, i, (256, 16), bg, chosen) {
+            ui.close();
+        }
+    });
+}
+
 /// The dialog's contents; true when it closes.
 pub fn color_dialog_ui(
     state: &mut AppState,
@@ -71,20 +109,7 @@ pub fn color_dialog_ui(
 ) -> bool {
     let bg = Background::from_key(&state.settings.text("user.graphics.background"));
     let (count, per_row) = if d.expanded { (256u16, 16) } else { (32, 8) };
-    egui::Grid::new("palette")
-        .spacing(egui::vec2(2.0, 2.0))
-        .show(ui, |ui| {
-            for n in 0..count {
-                let index = n as u8;
-                let name = format!("{} {index}", i.tr("Colour"));
-                if swatch(ui, index, bg, index == d.chosen, &name).clicked() {
-                    d.chosen = index;
-                }
-                if (n + 1) % per_row == 0 {
-                    ui.end_row();
-                }
-            }
-        });
+    palette(ui, i, (count, per_row), bg, &mut d.chosen);
     ui.horizontal(|ui| {
         ui.label(format!("{}: {}", i.tr("Colour"), d.chosen));
         let toggle = if d.expanded {

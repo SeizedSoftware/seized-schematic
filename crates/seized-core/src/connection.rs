@@ -49,6 +49,9 @@ pub const UPDATE_PROJECT_SETTING: &str = "user.connections.update_whole_project"
 /// The connection definition points a placed connection was resolved from, as ids separated
 /// by spaces (T4.7: the potential update resolves it again without its course).
 pub const DEFINITION_POINTS_KEY: &str = "connection_definition_point_ids";
+/// The mechanical feedthroughs a connection passes (CON-014), in order, separated by spaces:
+/// each a function's id and its two points, `id:1:2`.
+pub const FEEDTHROUGHS_KEY: &str = "connection_feedthrough_ids";
 /// On a page: the fingerprint of the content its connections were last produced from
 /// (ADR-0037); absent while it has nothing to connect.
 pub const FINGERPRINT_KEY: &str = "connection_fingerprint";
@@ -1271,6 +1274,28 @@ fn logic_decides(a: SourceTarget, b: SourceTarget) -> Option<bool> {
     }
 }
 
+/// A mechanical feedthrough (CON-014): two points of a function a connection passes between
+/// without being attached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Feedthrough {
+    pub function: ObjectId,
+    pub points: (usize, usize),
+}
+
+/// The mechanical feedthroughs connection `k` passes (CON-014), in order.
+pub fn feedthroughs(k: &Object) -> Vec<Feedthrough> {
+    k.text(FEEDTHROUGHS_KEY)
+        .split_whitespace()
+        .filter_map(|t| {
+            let mut parts = t.split(':');
+            Some(Feedthrough {
+                function: ObjectId::parse(parts.next()?)?,
+                points: (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?),
+            })
+        })
+        .collect()
+}
+
 /// A connection as the update wants it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wanted {
@@ -1294,6 +1319,8 @@ pub struct Wanted {
     pub layer: Option<ObjectId>,
     /// The net definition point whose daisy chains make it (CON-045).
     pub net: Option<ObjectId>,
+    /// The mechanical feedthroughs it passes (CON-014).
+    pub feedthroughs: Vec<Feedthrough>,
 }
 
 /// The representation a connection between `ends` on a page of type `page` takes when it
@@ -1515,6 +1542,7 @@ fn ending_at_interruptions(
                 definition: None,
                 layer: None,
                 net: None,
+                feedthroughs: Vec::new(),
             }
         })
         .collect()
@@ -1561,6 +1589,7 @@ fn joined(doc: &Document, ha: &Half, hb: &Half, options: &Options) -> Option<Wan
         definition: None,
         layer: None,
         net: None,
+        feedthroughs: Vec::new(),
     })
 }
 
@@ -1732,6 +1761,7 @@ fn chained(
             by_key.insert(pair(*a, *b), out.len());
             out.push(Wanted {
                 net: Some(*ndp),
+                feedthroughs: Vec::new(),
                 ..w
             });
         }
@@ -1768,6 +1798,7 @@ fn bus_links(doc: &Document, pages: &BTreeSet<ObjectId>, out: &mut Vec<Wanted>) 
             definition: Some(crate::jumper::INTERNAL_CONNECTION),
             layer: None,
             net: None,
+            feedthroughs: Vec::new(),
         });
     }
 }
@@ -1858,6 +1889,7 @@ fn jumpers(
             definition: Some(definition),
             layer,
             net: None,
+            feedthroughs: Vec::new(),
         });
     }
 }
@@ -1970,22 +2002,33 @@ pub fn continuous_pairs(o: &Object) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Joins the connections meeting at a continuing pair of a splicer's points into one
-/// continuous connection between their outer ends (CON-013), repeatedly, so a chain of
-/// splicers gives one connection. Pages, courses and definition points are both parts'.
+/// Joins the connections meeting at a continuing pair of a splicer's points, or at the two
+/// points of a mechanical feedthrough (CON-014), into one continuous connection between
+/// their outer ends (CON-013), repeatedly, so a chain of splicers gives one connection.
+/// Pages, courses and definition points are both parts'.
 fn continuous(doc: &Document, mut out: Vec<Wanted>, options: &Options) -> Vec<Wanted> {
-    let splicers: Vec<(ObjectId, Vec<(usize, usize)>)> = doc
+    // Whether the function is a mechanical feedthrough, last.
+    type Splicer = (ObjectId, Vec<(usize, usize)>, bool);
+    let mut splicers: Vec<Splicer> = doc
         .of_class(function::CLASS)
         .filter(|o| !o.text(CONTINUOUS_KEY).is_empty())
-        .map(|o| (o.id, continuous_pairs(o)))
+        .map(|o| (o.id, continuous_pairs(o), false))
         .collect();
+    let ends: BTreeSet<ObjectId> = out
+        .iter()
+        .flat_map(|w| [w.source.function, w.target.function])
+        .collect();
+    splicers.extend(ends.into_iter().filter_map(|id| {
+        let pairs = Function(doc.get(id)?).feedthroughs();
+        (!pairs.is_empty()).then_some((id, pairs, true))
+    }));
     if splicers.is_empty() {
         return out;
     }
     let other = |w: &Wanted, e: End| if w.source == e { w.target } else { w.source };
     loop {
         let mut merged = false;
-        'search: for (f, pairs) in &splicers {
+        'search: for (f, pairs, feedthrough) in &splicers {
             for (p, q) in pairs {
                 let (ep, eq) = (
                     End {
@@ -2019,10 +2062,14 @@ fn continuous(doc: &Document, mut out: Vec<Wanted>, options: &Options) -> Vec<Wa
                 let w = Wanted {
                     source: s,
                     target: t,
-                    kind: if a.kind == PointKind::Undefined {
-                        b.kind
-                    } else {
-                        a.kind
+                    // What passes a feedthrough is what its outer ends make it.
+                    kind: match (*feedthrough, a.kind) {
+                        (true, _) => match point_kind(doc, s) {
+                            PointKind::Undefined => point_kind(doc, t),
+                            k => k,
+                        },
+                        (false, PointKind::Undefined) => b.kind,
+                        (false, k) => k,
                     },
                     representation: a.representation,
                     pages,
@@ -2042,6 +2089,16 @@ fn continuous(doc: &Document, mut out: Vec<Wanted>, options: &Options) -> Vec<Wa
                     definition: None,
                     layer: None,
                     net: None,
+                    feedthroughs: a
+                        .feedthroughs
+                        .iter()
+                        .copied()
+                        .chain(feedthrough.then_some(Feedthrough {
+                            function: *f,
+                            points: (*p, *q),
+                        }))
+                        .chain(b.feedthroughs.iter().copied())
+                        .collect(),
                 };
                 let (hi, lo) = (i.max(j), i.min(j));
                 out.remove(hi);
@@ -2147,6 +2204,7 @@ fn derive_page(
                 definition: None,
                 layer: None,
                 net: None,
+                feedthroughs: Vec::new(),
             }
         })
         .collect()
@@ -2315,6 +2373,19 @@ fn derived_props(
     out.insert(
         DEFINITION_POINTS_KEY,
         (!w.definition_points.is_empty()).then(|| Value::Text(pages_text(&w.definition_points))),
+    );
+    out.insert(
+        FEEDTHROUGHS_KEY,
+        (!w.feedthroughs.is_empty()).then(|| {
+            let text = |f: &Feedthrough| format!("{}:{}:{}", f.function, f.points.0, f.points.1);
+            Value::Text(
+                w.feedthroughs
+                    .iter()
+                    .map(text)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        }),
     );
     out.insert(
         crate::cable::ASSOCIATION_KEY,
@@ -2670,6 +2741,11 @@ fn connection_fingerprint(doc: &Document, page: ObjectId) -> Option<u64> {
         );
         h.int(logic.source_target.code());
         h.int(logic.kind.code());
+        // CON-014: which points a mechanical feedthrough joins.
+        if logic.kind == PointKind::MechanicalFeedthrough {
+            h.field(logic.transfer_to.as_bytes());
+            h.int(i64::from(logic.targets));
+        }
     }
     let breaks = crate::connection_symbol::break_points(doc, page);
     if junctions.is_empty() && breaks.is_empty() {

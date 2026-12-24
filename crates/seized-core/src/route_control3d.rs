@@ -3,7 +3,9 @@
 //! checks on inserted connections and mechanical feedthroughs.
 
 use crate::command::Change;
-use crate::connection::End;
+use crate::connection::{self, End};
+use crate::device_tag::Completion;
+use crate::function::Function;
 use crate::object::{Document, Object, ObjectId};
 use crate::routing3d as r3;
 use crate::value::Value;
@@ -26,6 +28,51 @@ pub fn insert_connection(
     let mut o = crate::unplaced::new_object(doc, Some(a), Some(b), None, options)?;
     o.props.insert_raw(INSERTED_KEY, 0, Value::Bool(true));
     Ok(o)
+}
+
+/// The function and point number that connection point `p` of placement `item` is (RTE-022),
+/// with the change naming the point. A device placed without one in the schematic is its own
+/// function, and gets the point as its next.
+pub fn end_at(
+    doc: &Document,
+    item: &Object,
+    p: &r3::Point,
+    c: &Completion,
+) -> Result<(End, Option<Change>), String> {
+    let key = Function(item).device_key(c);
+    if key.is_empty() {
+        return Err("Give the item a device tag first".into());
+    }
+    let named = |f: &Object| {
+        let count = Function(f).point_count().max(1);
+        (1..=count).find(|n| crate::routing::designation(f, *n) == p.designation)
+    };
+    let drawn = doc
+        .of_class(crate::function::CLASS)
+        .filter(|f| Function(f).device_key(c) == key)
+        .find_map(|f| Some((f.id, named(f)?)));
+    if let Some((function, point)) = drawn {
+        return Ok((End { function, point }, None));
+    }
+    let slot = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    let free = (1..)
+        .find(|n| {
+            let taken = item.props.get(crate::symbol::POINT_DESIGNATION, slot(*n));
+            taken.is_none()
+        })
+        .unwrap_or(1);
+    Ok((
+        End {
+            function: item.id,
+            point: free,
+        },
+        Some(Change::SetProp {
+            id: item.id,
+            key: crate::symbol::POINT_DESIGNATION.into(),
+            slot: slot(free),
+            value: Some(Value::Text(p.designation.clone())),
+        }),
+    ))
 }
 
 /// How full a duct or path is (RTE-026).
@@ -183,46 +230,25 @@ pub fn feedthrough_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::ch
         .of_class(crate::function::CLASS)
         .filter(|o| ctx.in_scope(o))
     {
-        let logic = crate::function::Function(f).logic();
-        let designation = |k: usize| {
-            f.props
-                .get(crate::symbol::POINT_DESIGNATION, k as u16)
-                .and_then(Value::as_text)
-                .unwrap_or("")
-                .to_string()
-        };
-        // The point of this function a transfer names (FUN-008), 1-based: exactly one
-        // reference, to a designation of the same plug.
-        let target = |text: &str| -> Option<usize> {
-            let refs = crate::point_logic::parse_refs(text, false).ok()?;
-            let [r] = &refs[..] else {
-                return None;
-            };
-            if r.plug.as_deref().is_some_and(|p| !p.is_empty()) {
-                return None;
-            }
-            (1..=logic.len()).find(|k| designation(*k) == r.designation)
-        };
+        let function = Function(f);
+        let logic = function.logic();
+        let valid = function.feedthroughs();
         for (i, p) in logic.iter().enumerate() {
             if p.kind != PointKind::MechanicalFeedthrough {
                 continue;
             }
             let k = i + 1;
-            let ok = p.targets == 1
-                && target(&p.transfer_to).is_some_and(|other| {
-                    other != k
-                        && logic[other - 1].kind == PointKind::MechanicalFeedthrough
-                        && target(&logic[other - 1].transfer_to) == Some(k)
-                });
+            let designation = crate::routing::designation(f, k);
+            let ok = valid.iter().any(|(a, b)| *a == k || *b == k);
             if !ok {
                 let dt = crate::device_tag::full(
                     &crate::device_tag::blocks_of(f),
                     &ctx.completion.syntax,
                 );
-                let name = if designation(k).is_empty() {
+                let name = if designation.is_empty() {
                     k.to_string()
                 } else {
-                    designation(k)
+                    designation
                 };
                 out.push(crate::check::Issue::new(
                     f.id,
@@ -235,17 +261,146 @@ pub fn feedthrough_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::ch
     out
 }
 
-/// The change flagging connection `id` to enter the network at `source` (RTE-023); none
-/// clears it.
-pub fn set_entry(id: ObjectId, source: Option<ObjectId>) -> Change {
-    match source {
-        Some(s) => Change::set(id, crate::route3d::ENTRY_KEY, Value::Text(s.to_string())),
-        None => Change::SetProp {
-            id,
-            key: crate::route3d::ENTRY_KEY.into(),
-            slot: 0,
-            value: None,
-        },
+/// A mechanical feedthrough placed in a layout space (CON-014): the routing path between
+/// the two points of its item's connection point pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Passage {
+    /// The placement led through, which the routing track names.
+    pub(crate) item: ObjectId,
+    pub(crate) points: [crate::route3d::EndPoint; 2],
+}
+
+/// Why a mechanical feedthrough cannot be passed in layout space (CON-014).
+enum Blocked {
+    /// Its device is not placed in the layout space of the connection's ends.
+    NotPlaced,
+    /// The item's connection point pattern lacks the point with this designation.
+    NoPoint(String),
+}
+
+fn passage(
+    doc: &Document,
+    f: connection::Feedthrough,
+    space: ObjectId,
+    c: &Completion,
+) -> Result<Passage, Blocked> {
+    let (item, _) = crate::route3d::placement_of(doc, f.function, c)
+        .filter(|(_, s)| *s == space)
+        .ok_or(Blocked::NotPlaced)?;
+    let function = doc.get(f.function).ok_or(Blocked::NotPlaced)?;
+    let point = |p: usize| {
+        let designation = crate::routing::designation(function, p);
+        let end = crate::route3d::end_point(doc, item, &designation, c);
+        match end.routing {
+            Some(_) => Ok(end),
+            None => Err(Blocked::NoPoint(designation)),
+        }
+    };
+    Ok(Passage {
+        item: item.id,
+        points: [point(f.points.0)?, point(f.points.1)?],
+    })
+}
+
+/// The mechanical feedthroughs connection `k` is led through in layout space `space`
+/// (CON-014), in order; those that cannot be are left out and reported by the check run.
+pub(crate) fn passages(
+    doc: &Document,
+    k: &Object,
+    space: ObjectId,
+    c: &Completion,
+) -> Vec<Passage> {
+    connection::feedthroughs(k)
+        .into_iter()
+        .filter_map(|f| passage(doc, f, space, c).ok())
+        .collect()
+}
+
+/// The layout space both ends of connection `k` are placed in.
+fn space_of(doc: &Document, k: &Object, c: &Completion) -> Option<ObjectId> {
+    let k = connection::ConnectionRef::of(k)?;
+    let (_, s) = crate::route3d::placement_of(doc, k.source()?.function, c)?;
+    let (_, t) = crate::route3d::placement_of(doc, k.target()?.function, c)?;
+    (s == t).then_some(s)
+}
+
+/// The devices whose mechanical feedthroughs connection `k` is led through in its layout
+/// space (CON-014).
+pub(crate) fn passed_devices(doc: &Document, k: &Object, c: &Completion) -> Vec<String> {
+    let Some(space) = space_of(doc, k, c) else {
+        return Vec::new();
+    };
+    passages(doc, k, space, c)
+        .iter()
+        .filter_map(|p| doc.get(p.item))
+        .map(|o| crate::devices3d::label(doc, o))
+        .collect()
+}
+
+/// Check rules 24011 to 24013 (CON-014): the mechanical feedthroughs multi-line connections
+/// pass in the schematic but cannot be led through in the layout space of their ends.
+pub fn passage_issues(ctx: &crate::check::CheckContext<'_>) -> Vec<crate::check::Issue> {
+    use crate::check::{Issue, numbers};
+    let (doc, c) = (ctx.doc, ctx.completion);
+    let tolerance = ctx.settings.dec(crate::routing3d::TOLERANCE_SETTING);
+    let mut networks = std::collections::BTreeMap::new();
+    let mut out = Vec::new();
+    for k in connection::connections(doc).filter(crate::route3d::routable) {
+        let through = connection::feedthroughs(k.0);
+        if through.is_empty() || !ctx.in_scope(k.0) {
+            continue;
+        }
+        let Some(space) = space_of(doc, k.0, c) else {
+            continue;
+        };
+        for f in through {
+            let name = || {
+                doc.get(f.function).map_or_else(String::new, |o| {
+                    crate::device_tag::full(&crate::device_tag::blocks_of(o), &c.syntax)
+                })
+            };
+            match passage(doc, f, space, c) {
+                Err(Blocked::NotPlaced) => out.push(Issue::new(
+                    f.function,
+                    numbers::FEEDTHROUGH_NOT_PLACED,
+                    [name()],
+                )),
+                Err(Blocked::NoPoint(p)) => out.push(Issue::new(
+                    f.function,
+                    numbers::FEEDTHROUGH_PATTERN,
+                    [name(), p],
+                )),
+                Ok(p) => {
+                    let net = networks
+                        .entry(space)
+                        .or_insert_with(|| crate::routing3d::network(doc, space, tolerance));
+                    let enters = |e: &crate::route3d::EndPoint| {
+                        crate::network_entry3d::nearest(net, e.position, None, None).is_some()
+                    };
+                    if !p.points.iter().all(enters) {
+                        out.push(Issue::new(f.function, numbers::FEEDTHROUGH_ENTRY, [name()]));
+                    }
+                }
+            }
+        }
+    }
+    out.dedup_by(|a, b| a == b);
+    out
+}
+
+/// The change flagging connection `id` to enter the network at `path` from its source, or
+/// with `target` from its target (RTE-023); none clears it.
+pub fn set_entry(id: ObjectId, target: bool, path: Option<ObjectId>) -> Change {
+    let key = if target {
+        crate::route3d::ENTRY_TARGET_KEY
+    } else {
+        crate::route3d::ENTRY_KEY
+    };
+    Change::SetProp {
+        id,
+        key: key.into(),
+        slot: 0,
+        value: path.map(|p| Value::Text(p.to_string())),
     }
 }
 
@@ -282,12 +437,12 @@ mod tests {
         s.commit_system("f", ch).unwrap();
         let set_logic = |s: &mut Session, k: usize, transfer: &str| {
             let o = s.doc.get(id).unwrap();
-            let mut logic = crate::function::Function(o).logic();
+            let mut logic = Function(o).logic();
             assert_eq!(logic.len(), 2);
             logic[k].kind = PointKind::MechanicalFeedthrough;
             logic[k].targets = 1;
             logic[k].transfer_to = transfer.into();
-            let ch = crate::function::logic_changes(crate::function::Function(o), &logic);
+            let ch = crate::function::logic_changes(Function(o), &logic);
             s.commit_system("logic", ch).unwrap();
         };
         let (completion, settings) = (

@@ -413,6 +413,8 @@ pub fn exchange(
                 }),
         );
     }
+    // What 3D routing keeps for each end turns round with it.
+    changes.extend(crate::route3d::exchange(doc, ids));
     Ok(changes)
 }
 
