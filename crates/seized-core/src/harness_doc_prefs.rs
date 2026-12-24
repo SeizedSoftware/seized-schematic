@@ -106,6 +106,8 @@ pub const AUX_COLOR_KEY: &str = "harness_document.aux_pin_color";
 pub const AUX_RADIUS_KEY: &str = "harness_document.aux_pin_radius";
 pub const CABLE_OFFSET_KEY: &str = "harness_document.cable_end_offset";
 
+/// A template of the document keeps its free properties (HPRJ-033).
+pub const TEMPLATE_FREE_KEY: &str = "harness_document.template_free_properties";
 pub const NAIL_SIZE_KEY: &str = "harness_document.nail_size";
 pub const NAIL_SYMBOL_KEY: &str = "harness_document.nail_symbol";
 pub const TYPE_PREFIX_KEY: &str = "harness_document.type_prefix";
@@ -387,6 +389,14 @@ pub const ALL: &[Pref] = &[
         "Smallest auxiliary pin radius",
         "An auxiliary pin grows with the wires on it",
         mm(1000.0, 2.0),
+    ),
+    pref(
+        TEMPLATE_FREE_KEY,
+        Docs::Space,
+        "Template",
+        "Save with free properties",
+        "A template made of this document keeps its free properties",
+        Kind::Bool(false),
     ),
     pref(
         NAIL_SIZE_KEY,

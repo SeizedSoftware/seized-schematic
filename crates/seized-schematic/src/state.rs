@@ -758,6 +758,11 @@ pub struct AppState {
     pub harness_auto_place: Option<crate::harness_attached_ui::AutoPlace>,
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
+    /// Restore backup and Delete project from history (HPRJ-012, HPRJ-011).
+    pub harness_restore: Option<crate::harness_files_ui::RestoreBackup>,
+    pub harness_delete: Option<crate::harness_files_ui::DeleteProject>,
+    /// The pictures of nodes without a preview image (HPRJ-017).
+    pub harness_pictures: crate::harness_properties_ui::Pictures,
     /// The drawing or image waiting for its place (HPRJ-047, HPRJ-048).
     pub harness_background_placing: Option<crate::harness_background_ui::Placing>,
     /// Bend path segment (HWS-032).
@@ -1553,6 +1558,9 @@ impl AppState {
             },
             harness_route_clicks: None,
             harness_connections_editor: None,
+            harness_restore: None,
+            harness_delete: None,
+            harness_pictures: Default::default(),
             harness_background_placing: None,
             harness_bend: None,
             harness_reconnect: None,

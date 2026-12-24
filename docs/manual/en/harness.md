@@ -32,12 +32,16 @@ Harness projects and libraries are files of their own, beside the schematic proj
 **Export…** writes the data of a harness for a harness program. **Import…** reads changes back and shows them for approval first, with a column for each property. **Only relevant columns** hides those without a change. An export takes the selected harnesses, or everything with **Apply to entire project**.
 
 <a id="new-harness"></a>
-<!-- help: New harness project; #harness_structure; #harness_project_files -->
+<!-- help: New harness project; #harness_structure; #harness_project_files; #harness_restore; #harness_delete -->
 ### Create a harness project
 
 * {cmd:harness.project_wizard} asks for name, folder and the number of variants.
 * {cmd:harness.project_from_schematic} creates one with the data of the open schematic.
-* {cmd:harness.project_structure} shows variants and documents. The context menu adds, copies and revises them. Project files such as data sheets can be attached there too.
+* {cmd:harness.project_structure} shows variants and documents. The context menu adds, copies and revises them. Project files such as data sheets can be attached there too. A sign marks each drawing and report that is out of date: **Update** on it or on a node above it fills it again.
+
+**Save as template** on the project keeps its options, configurations, active library and description for new projects. **File**, **New** lists these templates under **Harness projects**: double-click one and give the new project a name and a location. **Save as template** on a workspace or workdesk keeps its settings, and **Add from template** makes a new one with them.
+
+{cmd:harness.restore_backup} brings a project back under a new name, or over the old one with **Overwrite existing project**. To remove a project, right-click it under **File**, **Open** and choose **Delete project from history…**. Its files stay unless you tick **Delete project files**, and its backups stay unless you tick **Delete project backup files** too.
 
 For machine cabling choose **Cable assembly (machine cabling in cablespaces)** in the wizard. Such a project has cablespaces instead of workspaces and workdesks:
 
@@ -316,7 +320,7 @@ A filter is a list of conditions, joined by **And** or **Or**. A group in the li
 
 A report keeps its rows until you update it. When the project has changed since then, the report says **Out of date**: choose **Update** to fill it again. **Update** on a node of the project tree updates every report and drawing below it. An export writes the rows of the last update.
 
-**Project BOM IDs** gives each part of the project a number that stays the same in all reports. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
+**Project BOM IDs** gives each part of the project a number that stays the same in all reports. Tick **Use Project BOM ID in bill of material reports** there to show it in the parts lists. {cmd:harness.translation_editor} holds the texts of reports and drawings in other languages. To show a report or drawing in one of them, tick **User-defined translation** in its settings and choose the language.
 
 **Process to** hands a report to another program that you name in the settings for each type of report. You can go on working while it runs.
 

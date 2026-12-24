@@ -41,10 +41,19 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// Use Project BOM ID in bill of material reports (HPRJ-019).
+    pub fn set_harness_bom_in_reports(&mut self, on: bool) -> Result<(), String> {
+        let changes = bom::set_in_reports(self.project_doc()?, on)?;
+        self.harness_project_commit("Project BOM ID", changes)
+    }
+}
+
 /// What a click asks for, done after the window let go of the document.
 enum Ask {
     Pattern(String, String),
     Reset,
+    InReports(bool),
     Id(String, String, String),
 }
 
@@ -88,6 +97,11 @@ pub fn window(state: &mut AppState, ctx: &egui::Context, i: &crate::i18n::I18n, 
                     ask = Some(Ask::Reset);
                 }
             });
+            let mut on = bom::in_reports(doc);
+            let used = i.tr("Use Project BOM ID in bill of material reports");
+            if ui.checkbox(&mut on, used).changed() {
+                ask = Some(Ask::InReports(on));
+            }
             ui.separator();
             egui::ScrollArea::vertical()
                 .max_height(320.0)
@@ -126,6 +140,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context, i: &crate::i18n::I18n, 
             .map_err(|_| format!("{n} is no whole number"))
             .and_then(|n| state.set_harness_bom_pattern(&p, n)),
         Some(Ask::Reset) => state.reset_harness_bom(),
+        Some(Ask::InReports(on)) => state.set_harness_bom_in_reports(on),
         Some(Ask::Id(number, variant, id)) => state.set_harness_bom_id(&number, &variant, &id),
     };
     b.message = result.err();

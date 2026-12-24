@@ -115,6 +115,14 @@ pub enum FileKind {
     Html,
     /// A harness library export file (HLIB-009).
     HarnessLibrary,
+    /// A library connection (HPRJ-016).
+    HarnessConnection,
+    /// A workspace, workdesk or cablespace as a file (HPRJ-049).
+    HarnessDocument,
+    /// A template of a harness project (HPRJ-008).
+    HarnessProjectTemplate,
+    /// A project backup (HPRJ-012).
+    ProjectBackup,
     /// A text or CSV file of parts, its header or template file (HLIB-013).
     PartsText,
     /// A library of the project generator (BLD-006).
@@ -217,6 +225,13 @@ impl FileKind {
                 "Task filters",
                 &[seized_core::harness_tasks::FILTER_EXTENSION],
             ),
+            FileKind::HarnessConnection => ("Library connection", &["toml"]),
+            FileKind::HarnessDocument => ("3D document", &["json"]),
+            FileKind::HarnessProjectTemplate => (
+                "Project template",
+                &[seized_store::harness_files::TEMPLATE_EXT],
+            ),
+            FileKind::ProjectBackup => ("Project backup", &[seized_store::backup::BACKUP_EXT]),
             FileKind::HarnessLibrary => (
                 "Harness library export",
                 &[seized_core::harness_library_exchange::EXTENSION],

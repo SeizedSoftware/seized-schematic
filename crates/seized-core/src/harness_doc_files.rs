@@ -100,6 +100,79 @@ pub fn import(
     Ok((new_of(root.id).expect("the root is mapped"), out))
 }
 
+/// What a document has that is its own and no setting (HPRJ-033).
+const OWN_KEYS: &[&str] = &[
+    hpj::NAME_KEY,
+    hpj::CREATOR_KEY,
+    hpj::DESCRIPTION_KEY,
+    hpj::CREATED_KEY,
+    hpj::MODIFIED_KEY,
+    hpj::FILE_KEY,
+    hpj::PREVIEW_KEY,
+    hr::MADE_KEY,
+    crate::harness_preview::KEPT_KEY,
+    crate::harness_hub_views::EXCLUDED_KEY,
+    crate::harness_hub_views::MARKED_KEY,
+    crate::harness_hub_place::SETTINGS_KEY,
+    crate::harness_cutting::PLANES_KEY,
+    crate::harness_options::SELECTED_KEY,
+];
+
+/// Save as template (HPRJ-033): the settings of 3D document `document` with the filter its
+/// schematic platform view uses, and its free properties when it says so; nothing in it.
+pub fn template(doc: &Document, document: ObjectId) -> Result<DocumentFile, String> {
+    let mut f = export(doc, document)?;
+    f.objects.truncate(1);
+    f.parts.clear();
+    f.library.clear();
+    let d = doc.get(document).ok_or("No such document")?;
+    let mut o = d.clone();
+    for key in OWN_KEYS {
+        o.props.remove(key, 0);
+    }
+    if !crate::harness_doc_prefs::on(d, crate::harness_doc_prefs::TEMPLATE_FREE_KEY) {
+        o.props.remove(hpj::FREE_KEY, 0);
+    }
+    // A filter is the project's: the template takes it along as the document's own.
+    if let Some(filter) = crate::harness_hub_views::active(doc, document) {
+        for c in crate::harness_hub_views::use_unsaved(document, &filter) {
+            if let Change::SetProp { key, value, .. } = c
+                && let Some(v) = value
+            {
+                o.props.insert_raw(&key, 0, v);
+            }
+        }
+    }
+    f.objects = vec![Entry::of(&o)];
+    Ok(f)
+}
+
+/// The changes giving `made`, a new document of `kind`, the settings of template `f`.
+pub fn use_template(
+    made: ObjectId,
+    kind: DocKind,
+    f: &DocumentFile,
+) -> Result<Vec<Change>, String> {
+    if f.version > FORMAT_VERSION {
+        return Err("The document was written by a newer version".into());
+    }
+    if DocKind::of(&f.kind) != Some(kind) {
+        return Err("The template is of another kind of document".into());
+    }
+    let o = f.objects.first().ok_or("The file holds no document")?;
+    let o = o.object();
+    Ok(o.props
+        .iter()
+        .filter(|(k, ..)| *k != hpj::KIND_KEY && !OWN_KEYS.contains(k))
+        .map(|(k, slot, v)| Change::SetProp {
+            id: made,
+            key: k.into(),
+            slot,
+            value: Some(v.clone()),
+        })
+        .collect())
+}
+
 pub fn to_file(f: &DocumentFile) -> String {
     serde_json::to_string_pretty(f).expect("documents serialize")
 }
@@ -114,6 +187,65 @@ mod tests {
     use crate::command::apply_raw;
     use crate::harness_project::{Flavour, new_project};
     use crate::object::Object;
+
+    #[test]
+    fn a_template_carries_the_settings_and_the_filter_but_nothing_placed() {
+        // HPRJ-033 AC.
+        use crate::harness_doc_prefs as prefs;
+        let mut doc = Document::new();
+        doc.insert(Object::new(crate::props::class::PROJECT));
+        let c = new_project(&doc, &["V".to_string()], None, Flavour::Harness, "ada", 5).unwrap();
+        apply_raw(&mut doc, c);
+        let v = hpj::variants(&doc)[0].id;
+        let ws = hpj::documents(&doc, v, DocKind::Workspace)[0].id;
+        let mut p = Object::new(crate::harness_doc::PLACEMENT_CLASS);
+        p.parent = Some(ws);
+        let filter = crate::harness_hub_views::filters(&doc)[0].clone();
+        apply_raw(
+            &mut doc,
+            vec![
+                Change::Insert(p),
+                Change::set(ws, prefs::BUNDLE_COLOR_KEY, Value::Text("#112233".into())),
+                Change::set(
+                    ws,
+                    hpj::FREE_KEY,
+                    Value::Text("Customer\ttext\tACME".into()),
+                ),
+                crate::harness_hub_views::activate(ws, &filter.name),
+            ],
+        );
+        let f = from_file(&to_file(&template(&doc, ws).unwrap())).unwrap();
+        assert_eq!(f.objects.len(), 1);
+        let use_it = |doc: &mut Document, name: &str, f: &DocumentFile| {
+            let (new, c) = hpj::add_document(doc, v, DocKind::Workspace, name, "bob", 9).unwrap();
+            let mut cs = vec![c];
+            cs.extend(use_template(new, DocKind::Workspace, f).unwrap());
+            apply_raw(doc, cs);
+            doc.get(new).unwrap().clone()
+        };
+        let o = use_it(&mut doc, "A", &f);
+        assert_eq!(o.text(prefs::BUNDLE_COLOR_KEY), "#112233");
+        assert_eq!(o.text(hpj::CREATOR_KEY), "bob");
+        assert_eq!(o.text(hpj::FREE_KEY), "");
+        assert_eq!(
+            crate::harness_hub_views::active(&doc, o.id)
+                .unwrap()
+                .conditions,
+            filter.conditions
+        );
+        assert!(use_template(o.id, DocKind::Workdesk, &f).is_err());
+        // The document's setting keeps the free properties too.
+        apply_raw(
+            &mut doc,
+            vec![Change::set(ws, prefs::TEMPLATE_FREE_KEY, Value::Bool(true))],
+        );
+        let f = template(&doc, ws).unwrap();
+        assert!(
+            use_it(&mut doc, "B", &f)
+                .text(hpj::FREE_KEY)
+                .contains("ACME")
+        );
+    }
 
     #[test]
     fn an_exported_workspace_comes_back_with_an_index_and_its_own_objects() {

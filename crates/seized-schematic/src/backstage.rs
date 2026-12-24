@@ -520,7 +520,11 @@ impl SeizedSchematicApp {
         let from_basic = !p.basic.trim().is_empty();
         ui.add_enabled_ui(from_basic, |ui| p.stamp.ui(ui, &i));
         show_error(ui, &p.error);
-        if ui.button(i.tr("Create")).clicked() {
+        let create = ui.button(i.tr("Create")).clicked();
+        if self.harness_projects(ui) {
+            return true;
+        }
+        if create {
             let dir = PathBuf::from(&p.dir);
             let result = if from_basic {
                 p.stamp.options(&i).and_then(|options| {
@@ -540,6 +544,60 @@ impl SeizedSchematicApp {
             }
         }
         false
+    }
+
+    /// New harness projects (HPRJ-007): the empty one's wizard and the templates of their
+    /// folder. Returns true when the wizard was opened.
+    fn harness_projects(&mut self, ui: &mut egui::Ui) -> bool {
+        use seized_core::harness_prefs::PROJECT_TEMPLATES_DIR_SETTING as FOLDER;
+        let i = self.state.i18n.clone();
+        ui.add_space(16.0);
+        ui.separator();
+        ui.strong(i.tr("Harness projects"));
+        let mut start: Option<Option<PathBuf>> = None;
+        if ui.button(i.tr("New harness project…")).clicked() {
+            start = Some(None);
+        }
+        ui.add_space(6.0);
+        ui.label(i.tr("Project templates"));
+        let templates = self.state.harness_project_templates();
+        if templates.is_empty() {
+            ui.weak(i.tr("No templates in this folder"));
+        }
+        for t in templates {
+            let name = t
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
+            let r = ui
+                .selectable_label(false, name)
+                .on_hover_text(t.display().to_string());
+            r.context_menu(|ui| {
+                if ui.button(i.tr("New project from template")).clicked() {
+                    start = Some(Some(t.clone()));
+                    ui.close();
+                }
+            });
+            if r.double_clicked() {
+                start = Some(Some(t.clone()));
+            }
+        }
+        let folder = self.state.harness_dir(FOLDER);
+        if ui
+            .button(i.tr("Project templates folder…"))
+            .on_hover_text(folder.display().to_string())
+            .clicked()
+            && let Some(d) = self.state.picker.pick_folder(&folder)
+        {
+            let value = seized_core::value::Value::Text(d.display().to_string());
+            if let Err(e) = self.state.set_setting(FOLDER, value) {
+                self.state.report_error(e);
+            }
+        }
+        let Some(template) = start else { return false };
+        self.state.start_harness_project(template.as_deref());
+        true
     }
 
     /// Create-basic-project page (PRJ-008). Returns true when it was saved.
@@ -640,6 +698,7 @@ impl SeizedSchematicApp {
         ui.add_space(8.0);
         let mut open_now: Option<PathBuf> = None;
         let mut pin_toggle: Option<PathBuf> = None;
+        let mut delete: Option<PathBuf> = None;
         let pinned = self.state.recent.pinned.clone();
         let recent: Vec<_> = self
             .state
@@ -701,9 +760,27 @@ impl SeizedSchematicApp {
                         if resp.double_clicked() {
                             open_now = Some(p.clone());
                         }
+                        // HPRJ-011
+                        resp.context_menu(|ui| {
+                            if ui.button(i.tr("Open")).clicked() {
+                                open_now = Some(p.clone());
+                                ui.close();
+                            }
+                            if ui.button(i.tr("Delete project from history…")).clicked() {
+                                delete = Some(p.clone());
+                                ui.close();
+                            }
+                        });
                     });
                 }
             });
+        if let Some(project) = delete {
+            self.state.harness_delete = Some(crate::harness_files_ui::DeleteProject {
+                project,
+                ..Default::default()
+            });
+        }
+        crate::harness_files_ui::delete_window(&mut self.state, ui.ctx());
         ui.separator();
         if let Some((title, props)) = self.preview_for(path) {
             ui.label(RichText::new(title).strong());

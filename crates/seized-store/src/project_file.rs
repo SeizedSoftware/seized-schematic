@@ -176,6 +176,8 @@ pub struct LockInfo {
 
 #[derive(Debug)]
 pub enum ProjectError {
+    /// A folder that is not a harness project's own is not emptied (HPRJ-011).
+    NotAHarnessFolder(PathBuf),
     Exists(PathBuf),
     NotFound(PathBuf),
     InvalidName(String),
@@ -195,6 +197,9 @@ impl std::fmt::Display for ProjectError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ProjectError::Exists(p) => write!(f, "a project already exists at {}", p.display()),
+            ProjectError::NotAHarnessFolder(p) => {
+                write!(f, "{} is not a harness project's folder", p.display())
+            }
             ProjectError::NotFound(p) => write!(f, "project not found: {}", p.display()),
             ProjectError::InvalidName(n) => write!(f, "'{n}' is not a valid project name"),
             ProjectError::BadProjectFile(e) => write!(f, "invalid project file: {e}"),

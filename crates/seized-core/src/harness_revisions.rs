@@ -205,6 +205,67 @@ pub fn promote(doc: &Document, id: ObjectId) -> Result<(ObjectId, Vec<Change>), 
     Ok((ids[0], out))
 }
 
+/// Restore (HPRJ-018): document `id` as its latest revision has it. The document stays the
+/// same object, so drawings and hub links still name it; what it holds and its page are
+/// replaced by copies of the revision's. Its name and its revisions stay.
+pub fn restore(doc: &Document, id: ObjectId) -> Result<Vec<Change>, String> {
+    let d = doc.get(id).ok_or("No such document")?;
+    let revised = revisions(doc, id)
+        .last()
+        .and_then(|r| {
+            documents(doc, r.id)
+                .into_iter()
+                .find(|c| hpj::kind(c) == hpj::kind(d))
+        })
+        .ok_or("The document has no revision to restore")?;
+    let (ids, copies) = hpj::copy_nodes(
+        doc,
+        &[CopyOf {
+            id: revised.id,
+            parent: d.parent,
+            name: d.text(hpj::NAME_KEY).to_string(),
+        }],
+    );
+    let (copy, to_original) = (ids[0], [(ids[0].to_string(), id)].into());
+    let mut out = Vec::new();
+    for c in doc.children(id).filter(|c| c.class != CLASS) {
+        out.extend(crate::command::remove_subtree(doc, c.id));
+    }
+    if let Some(page) = hpj::page_of(doc, id) {
+        out.extend(crate::command::remove_subtree(doc, page));
+    }
+    for c in copies {
+        let Change::Insert(mut o) = c else { continue };
+        crate::object::remap_ids(&mut o, &to_original);
+        if o.id != copy {
+            if o.parent == Some(copy) {
+                o.parent = Some(id);
+            }
+            out.push(Change::Insert(o));
+            continue;
+        }
+        let set = |key: &str, slot: u16, value: Option<Value>| Change::SetProp {
+            id,
+            key: key.into(),
+            slot,
+            value,
+        };
+        out.extend(
+            d.props
+                .iter()
+                .filter(|(k, n, _)| *k != MADE_KEY && o.props.get(k, *n).is_none())
+                .map(|(k, n, _)| set(k, n, None)),
+        );
+        out.extend(
+            o.props
+                .iter()
+                .filter(|(k, n, v)| d.props.get(k, *n) != Some(*v))
+                .map(|(k, n, v)| set(k, n, Some(v.clone()))),
+        );
+    }
+    Ok(out)
+}
+
 /// ADR-0168: a revision is read-only. Refused are a property change on anything in a
 /// revision or on a revised drawing's page and its elements, and an insert below a revised
 /// document or such a page. Removals pass (deleting revisions, undoing), and so does an
@@ -246,6 +307,44 @@ pub fn guard(doc: &Document, changes: &[Change]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::command::apply_raw;
+
+    #[test]
+    fn restore_brings_a_document_back_to_its_latest_revision() {
+        // HPRJ-018: the document stays itself, with what its revision holds.
+        let (mut doc, n, _, ws, _) = board();
+        let (_, cs) = create(&doc, ws, "ada", 5).unwrap();
+        assert!(restore(&doc, n).is_err(), "a drawing without a revision");
+        apply_raw(&mut doc, cs);
+        let paths = |doc: &Document| {
+            let of = |o: &&Object| o.class == crate::harness_doc::PATH_CLASS;
+            doc.children(ws)
+                .filter(of)
+                .map(|o| o.id)
+                .collect::<Vec<_>>()
+        };
+        let before = paths(&doc);
+        assert!(!before.is_empty());
+        let name = doc.get(ws).unwrap().text(hpj::NAME_KEY).to_string();
+        let mut out: Vec<Change> = Vec::new();
+        for p in &before {
+            out.extend(crate::command::remove_subtree(&doc, *p));
+        }
+        out.push(Change::set(
+            ws,
+            hpj::DESCRIPTION_KEY,
+            Value::Text("spoilt".into()),
+        ));
+        apply_raw(&mut doc, out);
+        assert!(paths(&doc).is_empty());
+        let cs = restore(&doc, ws).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(paths(&doc).len(), before.len());
+        let d = doc.get(ws).unwrap();
+        assert_eq!(d.text(hpj::NAME_KEY), name);
+        assert_eq!(d.text(hpj::DESCRIPTION_KEY), "");
+        assert_eq!(revisions(&doc, ws).len(), 1);
+        assert_eq!(derived(&doc, ws).len(), 1);
+    }
 
     /// The nailboard of `harness_board`'s tests, with its workspace, in a variant.
     fn board() -> (Document, ObjectId, ObjectId, ObjectId, ObjectId) {

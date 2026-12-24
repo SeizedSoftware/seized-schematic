@@ -219,10 +219,19 @@ pub struct Deletion {
     pub backups: bool,
 }
 
+/// Whether `folder` is a harness project's own, with nothing else in it.
+pub fn is_project_folder(folder: &Path) -> bool {
+    folder.join(WARNING_FILE).is_file() && project_files(folder).is_ok_and(|p| !p.is_empty())
+}
+
 /// Deletes harness project folder `folder` as `d` says (HPRJ-011). Nobody may have it open.
+/// Any other folder is left alone: it may hold more than one project.
 pub fn delete(folder: &Path, d: Deletion, env: &dyn Environment) -> Result<()> {
     if !d.files {
         return Ok(());
+    }
+    if !is_project_folder(folder) {
+        return Err(ProjectError::NotAHarnessFolder(folder.to_path_buf()));
     }
     for p in project_files(folder)? {
         drop(crate::project_file::hold_closed(&p)?);
@@ -507,22 +516,24 @@ mod tests {
         drop(harness(tmp.path(), "P"));
         let backup = folder.join(format!("P.{BACKUP_EXT}"));
         fs::write(&backup, b"backup").unwrap();
+        // A folder that is not a harness project's own keeps its files.
+        let files = Deletion {
+            files: true,
+            backups: false,
+        };
+        fs::remove_file(folder.join(WARNING_FILE)).unwrap();
+        assert!(delete(&folder, files, &env()).is_err());
+        assert!(folder.join("P.ssch").exists());
+        fs::write(folder.join(WARNING_FILE), WARNING).unwrap();
         // Only from the history: nothing on disk changes.
         delete(&folder, Deletion::default(), &env()).unwrap();
         assert!(folder.join("P.ssch").exists());
         // T10.32 AC (HPRJ-011): the first box keeps the backups.
-        delete(
-            &folder,
-            Deletion {
-                files: true,
-                backups: false,
-            },
-            &env(),
-        )
-        .unwrap();
+        delete(&folder, files, &env()).unwrap();
         assert!(backup.exists());
         assert!(!folder.join("P.ssch").exists());
         // Both: the folder is gone.
+        drop(harness(tmp.path(), "P"));
         delete(
             &folder,
             Deletion {

@@ -1088,10 +1088,12 @@ pub(crate) mod tests {
         assert!(doc.get(rws).is_some());
         // Export and import: named with an index.
         let file = tmp.path().join("ws.json");
-        s.harness_structure.as_mut().unwrap().name = file.display().to_string();
+        s.picker = Box::new(crate::picker::NoPicker {
+            file: Some(file),
+            ..Default::default()
+        });
         s.run_harness_command(&Node::Document(ws), Command::Export)
             .unwrap();
-        s.harness_structure.as_mut().unwrap().name = file.display().to_string();
         s.run_harness_command(&Node::Group(v, DocKind::Workspace), Command::Import)
             .unwrap();
         let doc = &s.session().unwrap().doc;

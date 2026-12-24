@@ -96,9 +96,10 @@ pub struct CommandLine {
 
 /// Whether bare argument `arg` names a project file (by its extension).
 fn is_project_file(arg: &str) -> bool {
-    Path::new(arg)
-        .extension()
+    let path = Path::new(arg);
+    path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(seized_store::project_file::PROJECT_EXT))
+        || seized_store::harness_files::is_backup(path)
 }
 
 /// The document name a command-line document argument stands for: its file name (after

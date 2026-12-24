@@ -1507,6 +1507,7 @@ impl PropertyRegistry {
                 // Stamped by the program, shown read-only in the General info (HPRJ-020).
                 PropertyDef::new(hpj::CREATED_KEY, "Created", ValueType::DateTime).internal(),
                 PropertyDef::new(hpj::MODIFIED_KEY, "Last change", ValueType::DateTime).internal(),
+                PropertyDef::new(hpj::EDITOR_KEY, "Last changed by", ValueType::Text).internal(),
             ] {
                 self.define(c, d);
             }
@@ -2015,6 +2016,11 @@ impl PropertyRegistry {
                     bom::INITIAL_KEY,
                     "Project BOM ID initial value",
                     ValueType::Int,
+                ),
+                PropertyDef::new(
+                    bom::IN_REPORTS_KEY,
+                    "Project BOM ID in bill of material reports",
+                    ValueType::Bool,
                 ),
                 PropertyDef::new(bom::NEXT_KEY, "Next Project BOM ID", ValueType::Int).internal(),
                 PropertyDef::new(bom::LAST_KEY, "Last Project BOM ID", ValueType::Text).internal(),

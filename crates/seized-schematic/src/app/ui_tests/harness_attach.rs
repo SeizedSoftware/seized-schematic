@@ -136,6 +136,10 @@ fn a_tray_climbs_and_levels_out_and_a_duct_of_no_part_is_a_prototype() {
     let (mut h, ws) = workspace(tmp.path());
     look(&mut h, Viewpoint::Top);
     let s = &mut h.state_mut().state;
+    // The structure's windows would push the path's over the clicks.
+    s.harness_structure = None;
+    h.run_steps(2);
+    let s = &mut h.state_mut().state;
     s.start_harness_path(PathKind::Tray).unwrap();
     h.run_steps(2);
     for x in [-100.0, -50.0] {

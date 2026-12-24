@@ -427,7 +427,10 @@ pub(crate) mod tests {
     fn a_revision_entered_in_the_general_info_shows_in_a_header_text() {
         // T10.61 AC: a Revision value appears in a placed header.
         let (mut doc, n, page, _, _) = board();
-        apply_raw(&mut doc, hd::set_info(n, hd::REVISION_KEY, "B", 1));
+        apply_raw(
+            &mut doc,
+            vec![Change::set(n, hd::REVISION_KEY, Value::Text("B".into()))],
+        );
         let (_, c) = crate::text::new_text(
             page,
             Point::new(10.0, 10.0),
