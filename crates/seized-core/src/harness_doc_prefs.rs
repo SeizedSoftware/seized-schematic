@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn electrical_options_run_through_a_bundle_and_its_content_is_drawn() {
         // HDOC-073, HDOC-074.
-        use crate::harness_doc_exchange as hx;
+        use crate::harness_course::{Drawn, drawn as all};
         use crate::harness_options as op;
         let (mut doc, d) = space(DocKind::Workspace);
         let (near, _, w) = two_ways(&mut doc, d);
@@ -736,8 +736,9 @@ mod tests {
         assert_eq!(op::object_options(doc.get(w).unwrap()), names);
 
         let drawn = |doc: &Document| {
-            let o = doc.get(near).unwrap();
-            hx::true_content(doc, o, &hpa::evaluate(doc, o).polyline)
+            let mut v = all(doc, d, &|_| true);
+            v.retain(|x| x.within == Some(near));
+            v
         };
         assert!(drawn(&doc).is_empty());
         apply_raw(
@@ -746,12 +747,10 @@ mod tests {
         );
         let content = drawn(&doc);
         assert_eq!(content.len(), 1);
-        assert_eq!(content[0].0, w);
+        assert_eq!(content[0].path, w);
         // The wire is in the second half of the bundle only.
-        let least = |m: &seized_geom::view3d::Mesh| {
-            m.positions.iter().map(|p| p.x).fold(f64::MAX, f64::min)
-        };
-        assert!((least(&content[0].1) - 100.0).abs() < 1.0);
+        let least = |d: &Drawn| d.line.iter().map(|p| p.x).fold(f64::MAX, f64::min);
+        assert!((least(&content[0]) - 100.0).abs() < 1.0);
     }
 
     #[test]

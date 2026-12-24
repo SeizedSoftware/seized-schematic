@@ -3,11 +3,8 @@
 //! the nearest orientation, the document panel with its General info, tree view and object
 //! properties, and selection by click, Ctrl+click and the Alt+click list.
 
-use std::collections::BTreeSet;
-
 use eframe::egui;
-use seized_core::harness_doc::{self as hd, Category, Section};
-use seized_core::harness_prefs as prefs;
+use seized_core::harness_doc::{self as hd, Section};
 use seized_core::harness_project as hpj;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -29,10 +26,8 @@ pub enum Tab {
 pub struct Panel {
     pub document: Option<ObjectId>,
     pub tab: Tab,
-    /// Collapsed categories of the tree view.
-    pub collapsed: BTreeSet<Category>,
-    /// The selection the tree last followed.
-    tree_selection: Vec<ObjectId>,
+    /// The tree view: what is open and chosen in it (HPRJ-026).
+    pub tree: crate::harness_document_tree_ui::TreeView,
     /// The row under the mouse, highlighted in the scene (HPRJ-026).
     pub hovered: Option<ObjectId>,
     /// The Alt+click list: the objects at the spot and where to show it (HPRJ-080).
@@ -231,6 +226,9 @@ impl AppState {
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     // An armed part navigator takes the click for placing (HPRJ-062).
     if !state.take_harness_reconnect_click()
+        && !state.take_harness_reshape_click()
+        && !state.take_harness_attach_click()
+        && !state.take_harness_point_click()
         && !state.take_harness_measure_click()
         && !state.take_harness_place_click()
         && !state.take_hub_place_click()
@@ -458,178 +456,16 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         &mut asks,
                     );
                 }
-                Tab::Tree => {
-                    // HPRJ-026: + expands, - collapses, * expands all, / collapses all.
-                    // HPRJ-027: the tree view filter.
-                    let groups = seized_core::harness_search::filter_tree(
-                        doc,
-                        hd::tree(doc, document),
-                        &p.find.filter,
-                    );
-                    let names = doc.get(document).map(|d| {
-                        seized_core::harness_project_prefs::TreeNames::new(
-                            doc,
-                            d,
-                            &state.settings,
-                            state.display_format(),
-                        )
-                    });
-                    let (plus, minus, star, slash) = ui.input(|k| {
-                        (
-                            k.key_pressed(egui::Key::Plus),
-                            k.key_pressed(egui::Key::Minus),
-                            k.events
-                                .iter()
-                                .any(|e| matches!(e, egui::Event::Text(t) if t == "*")),
-                            k.key_pressed(egui::Key::Slash),
-                        )
-                    });
-                    let selected_cat = state
-                        .selection3d
-                        .first()
-                        .and_then(|id| doc.get(*id))
-                        .map(hd::category);
-                    if let Some(c) = selected_cat {
-                        if plus {
-                            p.collapsed.remove(&c);
-                        }
-                        if minus {
-                            p.collapsed.insert(c);
-                        }
-                    }
-                    // HDOC-061: what is selected in the view shows in the tree, unless the user
-                    // wants the tree left alone.
-                    if p.tree_selection != state.selection3d {
-                        p.tree_selection.clone_from(&state.selection3d);
-                        if let Some(c) = selected_cat
-                            && !state.settings.bool(prefs::KEEP_TREE_SETTING)
-                        {
-                            p.collapsed.remove(&c);
-                        }
-                    }
-                    if star {
-                        p.collapsed.clear();
-                    }
-                    if slash {
-                        p.collapsed.extend(groups.iter().map(|g| g.category));
-                    }
-                    p.hovered = None;
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .show(ui, |ui| {
-                            for g in &groups {
-                                let collapsed = p.collapsed.contains(&g.category);
-                                let head = format!(
-                                    "{} {} ({})",
-                                    if collapsed { "+" } else { "-" },
-                                    i.tr(g.category.label()),
-                                    g.rows.len()
-                                );
-                                if ui.selectable_label(false, head).clicked() {
-                                    if collapsed {
-                                        p.collapsed.remove(&g.category);
-                                    } else {
-                                        p.collapsed.insert(g.category);
-                                    }
-                                }
-                                if collapsed {
-                                    continue;
-                                }
-                                for id in &g.rows {
-                                    let Some(o) = doc.get(*id) else { continue };
-                                    let id = *id;
-                                    // HWS-031: a box's members under it.
-                                    let depth =
-                                        seized_core::harness_boxes::chain(doc, o).len() as f32;
-                                    let row = ui.horizontal(|ui| {
-                                        ui.add_space(14.0 + 14.0 * depth);
-                                        let hovered = ui.rect_contains_pointer(ui.max_rect());
-                                        let st = hd::row_state(o, hovered);
-                                        let mut text = egui::RichText::new(
-                                            names.as_ref().map_or(String::new(), |n| n.of(o)),
-                                        );
-                                        if st.greyed {
-                                            text = text.color(ui.visuals().weak_text_color());
-                                        }
-                                        let sel = state.selection3d.contains(&id);
-                                        if ui.selectable_label(sel, text).clicked()
-                                            && hd::selectable(o)
-                                        {
-                                            let ctrl = ui.input(|k| k.modifiers.command);
-                                            asks.push(Box::new(move |s: &mut AppState| {
-                                                if ctrl {
-                                                    if !s.selection3d.contains(&id) {
-                                                        s.selection3d.push(id);
-                                                    }
-                                                } else {
-                                                    s.selection3d = vec![id];
-                                                }
-                                                Ok(())
-                                            }));
-                                        }
-                                        for (shown, key, on, off) in [
-                                            (
-                                                st.show_hide_icon,
-                                                hd::HIDDEN_KEY,
-                                                i.tr("Show"),
-                                                i.tr("Hide"),
-                                            ),
-                                            (
-                                                st.selectable_icon,
-                                                hd::UNSELECTABLE_KEY,
-                                                i.tr("Selectable"),
-                                                i.tr("Not selectable"),
-                                            ),
-                                            (
-                                                st.highlight_icon,
-                                                hd::HIGHLIGHTED_KEY,
-                                                i.tr("Remove highlight"),
-                                                i.tr("Highlight"),
-                                            ),
-                                        ] {
-                                            if !shown {
-                                                continue;
-                                            }
-                                            let active =
-                                                o.get(key).and_then(Value::as_bool) == Some(true);
-                                            if ui
-                                                .small_button(if active { on } else { off })
-                                                .clicked()
-                                            {
-                                                asks.push(Box::new(move |s: &mut AppState| {
-                                                    s.toggle_harness_state(id, key)
-                                                }));
-                                            }
-                                        }
-                                        hovered
-                                    });
-                                    if row.inner {
-                                        p.hovered = Some(id);
-                                    }
-                                    // HPRJ-026: the commands of the object the row is of.
-                                    row.response.interact(egui::Sense::click()).context_menu(
-                                        |ui| {
-                                            crate::harness_menu_ui::menu(
-                                                state, ui, &i, id, &mut asks,
-                                            );
-                                        },
-                                    );
-                                    // HPRJ-094: a wire's lengths in its tooltip.
-                                    if o.class == hd::PATH_CLASS
-                                        && o.text(hd::PATH_KIND_KEY) == "wire"
-                                    {
-                                        row.response.on_hover_text(format!(
-                                            "{}: {:.1} mm\n{}: {:.1} mm",
-                                            i.tr("Length"),
-                                            seized_core::harness_routing::length(doc, o),
-                                            i.tr("Raw length"),
-                                            seized_core::harness_routing::raw_length(doc, o),
-                                        ));
-                                    }
-                                }
-                            }
-                        });
-                }
+                Tab::Tree => crate::harness_document_tree_ui::show(
+                    state,
+                    ui,
+                    &i,
+                    document,
+                    &p.find.filter,
+                    &mut p.tree,
+                    &mut p.hovered,
+                    &mut asks,
+                ),
                 Tab::Properties => {
                     let Some(id) = state.selection3d.first().copied() else {
                         ui.label(i.tr("Select an object."));

@@ -494,9 +494,19 @@ pub fn graph(
         .chain(paths("twist"))
         .chain(paths("cable"))
         .collect();
+    // Trays, ducts and leading parts are not drawn: what runs through nothing else is drawn
+    // by its own points.
+    let route = |o: &Object| -> Vec<hr::Segment> {
+        let mut segs = hr::routed(o);
+        segs.retain(|s| {
+            doc.get(s.organizer)
+                .is_some_and(|x| x.class == hd::PATH_CLASS && !matches!(kind(x), "tray" | "duct"))
+        });
+        segs
+    };
     // The nodes of each organizer's own points.
     let mut on: BTreeMap<ObjectId, Vec<usize>> = BTreeMap::new();
-    for o in organizers.iter().filter(|o| hr::routed(o).is_empty()) {
+    for o in organizers.iter().filter(|o| route(o).is_empty()) {
         on.insert(o.id, whole(&mut g, o, None));
     }
     // What runs through others leaves the nearest node of what it runs through for its own
@@ -504,14 +514,14 @@ pub fn graph(
     let lead = |g: &mut Graph, p: Vec3, o: &Object, index: usize| -> (usize, Option<usize>) {
         let source = o.id;
         let mut through = BTreeSet::new();
-        let mut stack = hr::routed(o);
+        let mut stack = route(o);
         let mut seen = BTreeSet::new();
         while let Some(s) = stack.pop() {
             match on.get(&s.organizer) {
                 Some(ids) => through.extend([s.index, s.index + 1].map(|k| ids.get(k).copied())),
                 // One running through another in turn.
                 None if seen.insert(s.organizer) => {
-                    stack.extend(doc.get(s.organizer).map(hr::routed).unwrap_or_default());
+                    stack.extend(doc.get(s.organizer).map(route).unwrap_or_default());
                 }
                 None => {}
             }
@@ -554,7 +564,7 @@ pub fn graph(
             }
         }
     };
-    for o in organizers.iter().filter(|o| !hr::routed(o).is_empty()) {
+    for o in organizers.iter().filter(|o| !route(o).is_empty()) {
         let pts = hpa::points(doc, o);
         for (k, p) in [pts.first(), pts.last()].into_iter().flatten().enumerate() {
             let (n, _) = lead(&mut g, p.at, o, k);
@@ -566,7 +576,7 @@ pub fn graph(
     let mut longest: BTreeMap<ObjectId, (usize, Option<usize>, f64)> = BTreeMap::new();
     let mut pairs: BTreeMap<[Option<ObjectId>; 2], [usize; 2]> = BTreeMap::new();
     for w in paths("wire") {
-        let routed = !hr::routed(w).is_empty();
+        let routed = !route(w).is_empty();
         let mut ends: Vec<(usize, EndSide, End, Option<usize>)> = Vec::new();
         // A cable drawing shows a connectable object once per path that ends at it: its wires
         // to another one with nothing between are one path, all others start on their own.

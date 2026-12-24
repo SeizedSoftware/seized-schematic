@@ -203,7 +203,8 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     }));
                 }
             }
-            if ui.button(i.tr("Create cable unit")).clicked() {
+            let by_hand = seized_core::harness_project::groups_by_hand(doc, document);
+            if by_hand.is_ok() && ui.button(i.tr("Create cable unit")).clicked() {
                 asks.push(Box::new(|s: &mut AppState| {
                     s.create_harness_cable_unit().map(drop)
                 }));
@@ -218,7 +219,7 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                     })
                 })
                 .collect();
-            if !cables.is_empty() {
+            if !cables.is_empty() && by_hand.is_ok() {
                 ui.separator();
                 ui.checkbox(&mut p.include.connectable, i.tr("Connectable objects"));
                 ui.checkbox(&mut p.include.labels, i.tr("Labels"));

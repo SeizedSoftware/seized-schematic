@@ -82,6 +82,25 @@ impl AppState {
         std::fs::write(path, cx::to_file(&f)).map_err(|err| format!("{}: {err}", path.display()))
     }
 
+    /// Export (HWS-034): entity `e` into a file the user names.
+    pub(crate) fn save_harness_entity(&mut self, e: ObjectId) -> Result<(), String> {
+        let name = self
+            .project_doc()?
+            .get(e)
+            .ok_or("No such complex entity")?
+            .text(hd::NAME_KEY)
+            .to_string();
+        let file = format!("{name}.{}", cx::FILE_EXTENSION);
+        let folder = self.projects_dir.clone();
+        match self
+            .picker
+            .save_file(&folder, &file, FileKind::ComplexEntity)
+        {
+            Some(f) => self.export_harness_entity(e, &f),
+            None => Ok(()),
+        }
+    }
+
     /// Import (HWS-034): the entity of file `path` into the open 3D document.
     pub fn import_harness_entity(&mut self, path: &Path) -> Result<ObjectId, String> {
         let text =
@@ -151,23 +170,12 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
                 .filter(|o| o.class == cx::CLASS)
             {
                 let id = e.id;
-                let name = e.text(hd::NAME_KEY).to_string();
                 ui.horizontal(|ui| {
                     if ui.button(i.tr("Copy")).clicked() {
                         asks.push(Box::new(move |s: &mut AppState| s.copy_harness_entity(id)));
                     }
                     if ui.button(i.tr("Export…")).clicked() {
-                        asks.push(Box::new(move |s: &mut AppState| {
-                            let file = format!("{name}.{}", cx::FILE_EXTENSION);
-                            let Some(f) = s.picker.save_file(
-                                &s.projects_dir.clone(),
-                                &file,
-                                FileKind::ComplexEntity,
-                            ) else {
-                                return Ok(());
-                            };
-                            s.export_harness_entity(id, &f)
-                        }));
+                        asks.push(Box::new(move |s: &mut AppState| s.save_harness_entity(id)));
                     }
                 });
                 for m in cx::members(e) {

@@ -321,7 +321,7 @@ pub const MULTIPLE_SEAL_KEY: &str = "part.harness_requires_multiple_seal";
 
 /// The pin settings with a value on the part and, overriding it, on a pin (HPRT-012,
 /// HPRT-013): the part's key and the pin's key.
-pub const SETTINGS: [(&str, &str, &str); 5] = [
+pub const SETTINGS: [(&str, &str, &str); 6] = [
     (
         "part.harness_extra_length",
         "harness_pin.extra_length",
@@ -339,7 +339,15 @@ pub const SETTINGS: [(&str, &str, &str); 5] = [
     ),
     (CAVITY_SIZE_KEY, "harness_pin.cavity_size", "Cavity size"),
     ("part.harness_sealed", "harness_pin.sealed", "Sealed"),
+    (
+        MULTIPLE_TERMINAL_KEY,
+        "harness_pin.multiple_terminal",
+        "Multiple wire terminal",
+    ),
 ];
+
+/// Whether all the wires on a pin share one terminal (HPRJ-059); unset, the document says.
+pub const MULTIPLE_TERMINAL_KEY: &str = "part.harness_multiple_terminal";
 
 /// The cavity size, a pin setting and a seal's or plug's own size (HPRT-031).
 pub const CAVITY_SIZE_KEY: &str = "part.harness_cavity_size";
