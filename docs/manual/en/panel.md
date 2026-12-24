@@ -289,6 +289,8 @@ A scheme for **Automatic dimensioning** says what the view dimensions by itself.
 
 {cmd:tools.model_views}, {cmd:tools.drilling_views} and {cmd:tools.copper_unfolds} list the views of each kind by layout space. There you update, freeze, number and delete them, or generate pages from templates. A frozen view keeps its picture whatever happens to the layout.
 
+On the tab **Templates**, a template says which pages to generate. The **Filter** takes a scheme of the layout space navigator: each item that passes gets a page. Without a filter each layout space gets one. The format comes from the fields below, or from a **Macro**: draw one page the way you want it, save it as a window or page macro and choose the file here. The pages take their identifiers from **Start page** and, where **Page sorting** says so, from the item. Generating the project reports updates these views too and adds the missing ones.
+
 {cmd:edit.go_to_all_representations} on a device lists the views that show it too, and highlights its lines there.
 
 Auxiliary lines of the layout space appear dashed. A view of single items shows only the lines beside them.

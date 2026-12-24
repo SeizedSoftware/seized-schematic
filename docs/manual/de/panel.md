@@ -275,6 +275,8 @@ Ein Schema für **Automatische Bemaßung** sagt, was die Ansicht selbst bemaßt.
 
 {cmd:tools.model_views}, {cmd:tools.drilling_views} und {cmd:tools.copper_unfolds} listen die Ansichten jeder Art nach Bauraum auf. Dort aktualisieren und nummerieren Sie sie, frieren sie ein, löschen sie oder erzeugen Seiten aus Vorlagen. Eine eingefrorene Ansicht behält ihr Bild, was auch immer mit dem Aufbau geschieht.
 
+Auf der Registerkarte **Vorlagen** legt eine Vorlage fest, welche Seiten erzeugt werden. Der **Filter** nimmt ein Schema des Bauraum-Navigators: Jedes Element, das er durchlässt, bekommt eine Seite. Ohne Filter bekommt jeder Bauraum eine. Das Format kommt aus den Feldern darunter oder aus einem **Makro**: Zeichnen Sie eine Seite so, wie Sie sie wollen, speichern Sie sie als Fenster- oder Seitenmakro und wählen Sie die Datei hier. Die Seiten bekommen ihre Kennzeichen von der **Startseite** und, wo die **Seitensortierung** es sagt, vom Element. Das Erzeugen der Projektauswertungen aktualisiert auch diese Ansichten und ergänzt fehlende.
+
 {cmd:edit.go_to_all_representations} an einem Gerät listet auch die Ansichten auf, die es zeigen, und hebt dort seine Linien hervor.
 
 Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte zeigt nur die Linien neben ihnen.

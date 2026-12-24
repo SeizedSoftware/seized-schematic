@@ -724,7 +724,7 @@ impl SettingsRegistry {
             ),
             // P3D-054: the view page templates.
             def(
-                crate::model_view::TEMPLATES_SETTING,
+                crate::view_template::SETTING,
                 Layer::Project,
                 "Reports/Model views",
                 Text,

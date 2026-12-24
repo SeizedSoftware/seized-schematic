@@ -22,6 +22,7 @@ mod dialog;
 mod manager;
 mod objects;
 mod schemes;
+mod templates;
 
 pub use dialog::ViewDialog;
 pub use manager::Manager;
@@ -371,103 +372,6 @@ impl AppState {
         self.update_model_view(id)
     }
 
-    /// The view page templates (P3D-054).
-    pub fn model_view_templates(&self) -> seized_core::numbering::Schemes<mv::Template> {
-        seized_core::numbering::read_schemes(&self.settings.text(mv::TEMPLATES_SETTING))
-    }
-
-    /// Saves `template` under `name` in the project settings.
-    pub fn save_model_view_template(
-        &mut self,
-        name: &str,
-        template: &mv::Template,
-    ) -> Result<(), String> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("Enter a template name".into());
-        }
-        let mut all = self.model_view_templates();
-        all.insert(
-            name.to_string(),
-            seized_core::numbering::Scheme {
-                description: String::new(),
-                value: template.clone(),
-            },
-        );
-        self.set_setting(
-            mv::TEMPLATES_SETTING,
-            Value::Text(seized_core::numbering::write_schemes(&all)),
-        )
-    }
-
-    pub fn delete_model_view_template(&mut self, name: &str) -> Result<(), String> {
-        let mut all = self.model_view_templates();
-        all.remove(name);
-        self.set_setting(
-            mv::TEMPLATES_SETTING,
-            Value::Text(seized_core::numbering::write_schemes(&all)),
-        )
-    }
-
-    /// Generate report (P3D-054): a panel layout page per basic item `template` matches,
-    /// numbered from its start page past the names taken, each with a model view. With
-    /// `replace`, an item the project already has such views of gets no new page: those views
-    /// take the template's settings. Returns the pages generated or changed.
-    pub fn generate_view_pages(
-        &mut self,
-        template: &mv::Template,
-        replace: bool,
-    ) -> Result<Vec<ObjectId>, String> {
-        let matches = template.matches(&self.session().ok_or("no project is open")?.doc);
-        if matches.is_empty() {
-            return Err("The template's filter matches no item".into());
-        }
-        let mut pages = Vec::new();
-        let mut number = template.start_page.max(1);
-        for (space, item) in matches {
-            let settings = template.settings(space, item);
-            let existing: Vec<(ObjectId, ObjectId, String)> = if replace {
-                let doc = &self.session().ok_or("no project is open")?.doc;
-                template
-                    .existing(doc, space, item)
-                    .into_iter()
-                    .filter_map(|o| Some((o.id, o.parent?, o.text(mv::NAME_KEY).to_string())))
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            if !existing.is_empty() {
-                for (id, page, name) in existing {
-                    let named = Settings {
-                        name,
-                        ..settings.clone()
-                    };
-                    self.apply_model_view_settings(id, &named)?;
-                    pages.push(page);
-                }
-                continue;
-            }
-            let page = loop {
-                match self.create_page(
-                    &number.to_string(),
-                    seized_core::page::PageType::PanelLayout,
-                    &template.description,
-                    "",
-                    "",
-                ) {
-                    Ok(p) => break p,
-                    // The name is taken: the next number.
-                    Err(_) if number < template.start_page.max(1) + 10_000 => number += 1,
-                    Err(e) => return Err(e),
-                }
-            };
-            number += 1;
-            self.insert_model_view(page, template.frame(), &settings)?;
-            pages.push(page);
-        }
-        Ok(pages)
-    }
-
     /// Number views (P3D-053).
     pub fn number_model_views(&mut self, start: u64, digits: usize) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
@@ -564,12 +468,39 @@ impl AppState {
             2 => 3,
             _ => return Err(invalid("ANGLE is 0, 1 or 2".into())),
         };
-        // ROOTELEMENTS: basic items by their navigator label, separated by ;.
+        s.set_kind(match num("VIEWTYPE", "0")? as i64 {
+            0..=2 => mv::Kind::ModelView,
+            3 => mv::Kind::CopperUnfold,
+            4 => mv::Kind::DrillingView,
+            _ => return Err(invalid("VIEWTYPE is 0 to 4".into())),
+        });
+        let labeling = seized_core::view_schemes::labeling_schemes(&self.settings);
+        let selection = seized_core::view_schemes::selection_schemes(&self.settings);
+        let dimensioning = seized_core::view_dimensions::schemes(&self.settings);
+        let scheme = |key: &str, known: Vec<&String>| -> Result<String, ActionError> {
+            let name = c.get(key).unwrap_or("").trim().to_string();
+            match name.is_empty() || known.contains(&&name) {
+                true => Ok(name),
+                false => Err(invalid(format!("{key}: there is no scheme {name}"))),
+            }
+        };
+        s.labeling = scheme("ITEMLABELING", labeling.keys().collect())?;
+        if c.get("SELECTIONSCHEME")
+            .is_some_and(|n| !n.trim().is_empty())
+        {
+            s.selection = scheme("SELECTIONSCHEME", selection.keys().collect())?;
+        }
+        s.dimensioning = scheme("DIMENSIONING", dimensioning.keys().collect())?;
+        // ROOTELEMENTS: basic items by their navigator label or their id.
         let roots = c.get("ROOTELEMENTS").unwrap_or("").to_string();
-        for name in roots.split(';').map(str::trim).filter(|n| !n.is_empty()) {
+        for name in roots
+            .split([';', '#'])
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        {
             let item = seized_core::placement3d::items_in(doc, space)
                 .into_iter()
-                .find(|o| seized_core::devices3d::label(doc, o) == name)
+                .find(|o| o.id.to_string() == name || seized_core::devices3d::label(doc, o) == name)
                 .ok_or_else(|| invalid(format!("No item {name} in the layout space")))?;
             s.items.push(item.id);
         }
@@ -593,6 +524,7 @@ impl AppState {
             .map(|o| o.text(mv::NAME_KEY).to_string())
             .unwrap_or_default();
         c.set(seized_core::action::RESULT, name);
+        c.set("OBJECTID", id.to_string());
         Ok(())
     }
 
@@ -826,16 +758,28 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
         ),
         Param::optional(
             "ROOTELEMENTS",
-            "Basic items by their labels, separated by ;",
+            "Basic items by their labels or ids, separated by ; or #",
             "",
         ),
         Param::optional("SCALESETTING", "0 automatic, 1 fit, 2 manual", "0"),
         Param::optional("SCALE", "With SCALESETTING 2: n of 1:n", ""),
         Param::optional(
-            "OBJECTID",
-            "Identifying name of the new view (not used)",
+            "VIEWTYPE",
+            "0 undefined, 1 cabinet, 2 EMI (these three model views), 3 copper unfold, 4 2D drilling view",
+            "0",
+        ),
+        Param::optional(
+            "SELECTIONSCHEME",
+            "The item selection scheme of a model view; empty: the default one",
             "",
         ),
+        Param::optional("ITEMLABELING", "The item labeling scheme; empty: off", ""),
+        Param::optional(
+            "DIMENSIONING",
+            "The scheme for automatic dimensioning; empty: off",
+            "",
+        ),
+        Param::optional("OBJECTID", "Returned: the id of the new view", ""),
     ];
     const PREVIEW: &[Param] = &[
         Param::optional("PROJECTNAME", "The project; the open one when empty", ""),
@@ -887,7 +831,7 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
                 .map(|t| t.value)
                 .ok_or_else(|| ActionError::InvalidArgument(format!("No template {name}")))?;
             let pages = s
-                .generate_view_pages(&t, false)
+                .generate_view_pages(&name, &t, false)
                 .map_err(ActionError::Failed)?;
             c.set(seized_core::action::RESULT, pages.len().to_string());
             Ok(())
@@ -928,10 +872,11 @@ pub fn register(r: &mut ActionRegistry<AppState>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::actions::tests::test_state;
     use seized_core::page::PageType;
+    use seized_core::view_template as vt;
 
     #[test]
     fn insert_model_view_with_style_3_gives_a_simplified_hidden_line_front_view() {
@@ -956,6 +901,9 @@ mod tests {
             ("VIEWNAME", ""),
             ("STYLE", "3"),
             ("VIEWPOINT", "front"),
+            ("ITEMLABELING", seized_core::view_schemes::DEFAULT),
+            ("VIEWTYPE", "1"),
+            ("ROOTELEMENTS", &panel.to_string()),
         ] {
             c.set(k, v);
         }
@@ -963,6 +911,8 @@ mod tests {
         assert_eq!(c.get(seized_core::action::RESULT), Some("1"));
         let doc = &s.session().unwrap().doc;
         let view = mv::views(doc)[0];
+        assert_eq!(c.get("OBJECTID"), Some(view.id.to_string().as_str()));
+        assert_eq!(Settings::of(view).unwrap().items, [panel]);
         let set = Settings::of(view).unwrap();
         assert_eq!(set.style, Style::HiddenLinesSimplified);
         assert_eq!(set.viewpoint, Viewpoint::Front);
@@ -983,6 +933,7 @@ mod tests {
             s.session().unwrap().doc.get(id).unwrap().text(mv::NAME_KEY),
             "001"
         );
+        c.set("ROOTELEMENTS", "");
         let mut bad = c.clone();
         bad.set("VIEWPOINT", "up");
         assert!(s.insert_model_view_action(&mut bad).is_err());
@@ -1129,6 +1080,102 @@ mod tests {
         assert!(s.start_cut_out_legends().is_err(), "the view has one");
     }
 
+    /// Passes mounting panels.
+    pub(crate) fn panels() -> seized_core::filter::Filter {
+        use seized_core::filter::{Criterion, Filter, Operator, Row};
+        let key = seized_core::function::DEFINITION_KEY;
+        Filter {
+            rows: vec![Row::Criterion(Criterion::new(
+                key,
+                Operator::Equal,
+                "Mounting panel",
+            ))],
+        }
+    }
+
+    #[test]
+    fn a_template_takes_its_pages_from_a_macro_and_project_reports_keep_them() {
+        // P3D-054: the view, prepared by hand and saved in a macro, on a page per panel.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.macros_dir = tmp.path().to_path_buf();
+        s.create_project(tmp.path(), "P").unwrap();
+        let space = s.new_layout_space().unwrap();
+        for space in [space, s.new_layout_space().unwrap()] {
+            s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
+        }
+        let page = s
+            .create_page("90", PageType::PanelLayout, "", "", "")
+            .unwrap();
+        let mut set = Settings::new(space);
+        set.viewpoint = Viewpoint::Top;
+        set.edge_width = 0.7;
+        let frame = Rect {
+            min: pt(30.0, 40.0),
+            max: pt(230.0, 240.0),
+        };
+        let view = s.insert_model_view(page, frame, &set).unwrap();
+        s.element_selection.page = Some(page);
+        s.element_selection.ids = [view].into();
+        let saved = |s: &mut AppState, name: &str| {
+            let Some(crate::state::Dialog::SaveMacro(mut d)) = s.dialog.take() else {
+                panic!("no dialog");
+            };
+            d.name = name.into();
+            s.save_macro(&d, false).unwrap();
+        };
+        s.ask_save_macro().unwrap();
+        saved(&mut s, "window");
+        crate::navigator::select_pages(&mut s, &[page]);
+        s.ask_save_page_macro().unwrap();
+        saved(&mut s, "page");
+        s.delete_model_views(&[view]).unwrap();
+        let mut t = vt::Template {
+            filter: Some(panels()),
+            view_description: seized_core::view_template::Description {
+                text: "Panel".into(),
+                ..Default::default()
+            },
+            trade: Some(seized_core::trade::Trade::Hydraulics),
+            ..vt::Template::default()
+        };
+        let views = |s: &AppState| -> Vec<(ObjectId, Settings)> {
+            mv::views(&s.session().unwrap().doc)
+                .into_iter()
+                .map(|v| (v.id, Settings::of(v).unwrap()))
+                .collect()
+        };
+        for (n, file) in ["window.sschwm", "page.sschpm"].into_iter().enumerate() {
+            t.macro_file = file.into();
+            let name = format!("Panels {file}");
+            s.save_model_view_template(&name, &t).unwrap();
+            let pages = s.generate_view_pages(&name, &t, false).unwrap();
+            assert_eq!(pages.len(), 2, "{file}");
+            for page in pages {
+                let doc = &s.session().unwrap().doc;
+                assert_eq!(
+                    seized_core::trade::of_page(doc.get(page).unwrap()),
+                    Some(seized_core::trade::Trade::Hydraulics)
+                );
+                let view = doc.children(page).find_map(|o| Settings::of(o)).unwrap();
+                assert_eq!((view.viewpoint, view.edge_width), (Viewpoint::Top, 0.7));
+                assert_eq!(view.description, "Panel");
+                assert_eq!(view.items.len(), 1);
+            }
+            assert_eq!(views(&s).len(), 2 * (n + 1), "{file}");
+        }
+        let made = views(&s);
+        for (id, _) in &made {
+            assert!(!mv::generated(&s.session().unwrap().doc, *id).is_empty());
+        }
+        // Project reports update them instead of making more.
+        s.generate_project_reports().unwrap();
+        assert_eq!(views(&s), made);
+        // A macro without a view of the kind is no use.
+        t.kind = mv::Kind::DrillingView;
+        assert!(s.generate_view_pages("Panels", &t, false).is_err());
+    }
+
     #[test]
     fn a_template_filtering_three_panels_generates_three_pages() {
         // P3D-054 AC through the application and its action.
@@ -1142,9 +1189,9 @@ mod tests {
         // Page 1 exists: generation starts past it.
         s.create_page("1", PageType::PanelLayout, "", "", "")
             .unwrap();
-        let t = mv::Template {
-            filter: "mounting_panel".into(),
-            ..mv::Template::default()
+        let t = vt::Template {
+            filter: Some(panels()),
+            ..vt::Template::default()
         };
         s.save_model_view_template("Panels", &t).unwrap();
         let mut c = ActionContext::new();

@@ -3,11 +3,10 @@
 //! Number views, and the templates pages are generated from (P3D-054).
 
 use eframe::egui;
-use seized_core::model_view::{self as mv, Kind, Settings, Style, Template};
+use seized_core::model_view::{self as mv, Kind, Settings};
 use seized_core::object::{Object, ObjectId};
-use seized_core::view_schemes;
-use seized_geom::view3d::Viewpoint;
 
+use super::templates::{self, Edited};
 use crate::i18n::I18n;
 use crate::state::AppState;
 
@@ -21,7 +20,7 @@ pub struct Manager {
     /// Number views: start value and number of digits, while asked for.
     pub numbering: Option<(u64, usize)>,
     /// The selected template as edited.
-    pub template: Option<(String, Template)>,
+    pub template: Option<Edited>,
     pub error: Option<String>,
 }
 
@@ -57,10 +56,7 @@ enum Ask {
     GoTo(ObjectId),
     Numbering,
     Number,
-    Template(String),
-    NewTemplate,
-    DeleteTemplate,
-    Generate,
+    Template(templates::Ask),
 }
 
 impl AppState {
@@ -76,20 +72,6 @@ impl AppState {
             .filter(|(id, s)| node.is_none_or(|n| n == *id || n == s.space))
             .map(|(id, _)| id)
             .collect()
-    }
-
-    /// The names of the templates of `kind`, in order.
-    fn model_view_template_names(&self, kind: Kind) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .model_view_templates()
-            .into_iter()
-            .filter(|(_, t)| t.value.kind == kind)
-            .map(|(n, _)| n)
-            .collect();
-        names.sort_by(|a, b| {
-            seized_core::page::NaturalKey::new(a).cmp(&seized_core::page::NaturalKey::new(b))
-        });
-        names
     }
 }
 
@@ -137,27 +119,19 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             ui.separator();
             crate::backstage::show_error(ui, &d.error);
             if d.templates {
-                templates_tab(state, ui, &i, &mut d, &mut ask);
+                let asked = templates::tab(state, ui, &i, d.kind, &mut d.template);
+                ask = asked.map(Ask::Template);
             } else {
                 views_tab(state, ui, &i, &mut d, &mut ask);
             }
         });
     // What was typed is kept once it is complete.
     let busy = ctx.egui_is_using_pointer() || ctx.memory(|m| m.focused().is_some());
-    let leaves = matches!(
-        ask,
-        Some(Ask::Template(_) | Ask::NewTemplate | Ask::Generate)
-    );
-    if (!busy || leaves || !open || !d.templates)
-        && let Some((name, t)) = &d.template
-        && state.can_edit()
-        && state
-            .model_view_templates()
-            .get(name)
-            .is_some_and(|s| s.value != *t)
-        && let Err(e) = state.save_model_view_template(name, t)
+    if (!busy || matches!(ask, Some(Ask::Template(_))) || !open || !d.templates)
+        && let Some(edited) = &mut d.template
+        && let Err(e) = state.keep_view_template(edited)
     {
-        d.error = Some(e);
+        d.error = Some(i.tr(&e).to_string());
     }
     let mut keep = open;
     if let Some(ask) = ask {
@@ -220,33 +194,7 @@ fn answer(state: &mut AppState, d: &mut Manager, ask: Ask) -> Result<bool, Strin
                 state.number_model_views(start, digits)?;
             }
         }
-        Ask::Template(name) => {
-            let found = state.model_view_templates().remove(&name);
-            d.template = found.map(|t| (name, t.value));
-        }
-        Ask::NewTemplate => {
-            let all = state.model_view_templates();
-            let name = (1..)
-                .map(|n: u32| n.to_string())
-                .find(|n| !all.contains_key(n))
-                .unwrap_or_default();
-            let t = Template {
-                kind: d.kind,
-                ..Template::default()
-            };
-            state.save_model_view_template(&name, &t)?;
-            d.template = Some((name, t));
-        }
-        Ask::DeleteTemplate => {
-            if let Some((name, _)) = d.template.take() {
-                state.delete_model_view_template(&name)?;
-            }
-        }
-        Ask::Generate => {
-            let (_, t) = d.template.clone().ok_or("Choose a template")?;
-            let pages = state.generate_view_pages(&t, false)?;
-            state.status = format!("{}: {}", state.i18n.tr("Pages generated"), pages.len());
-        }
+        Ask::Template(a) => templates::answer(state, d.kind, &mut d.template, a)?,
     }
     Ok(true)
 }
@@ -478,126 +426,4 @@ fn values(state: &AppState, ui: &mut egui::Ui, i: &I18n, o: &Object, ask: &mut O
     if ui.button(i.tr("Properties…")).clicked() {
         *ask = Some(Ask::Properties(o.id));
     }
-}
-
-fn templates_tab(
-    state: &AppState,
-    ui: &mut egui::Ui,
-    i: &I18n,
-    d: &mut Manager,
-    ask: &mut Option<Ask>,
-) {
-    let edit = state.can_edit();
-    let chosen = d.template.is_some();
-    ui.horizontal(|ui| {
-        for (on, label, make) in [
-            (chosen, "Generate report", (|| Ask::Generate) as fn() -> Ask),
-            (true, "New", || Ask::NewTemplate),
-            (chosen, "Delete", || Ask::DeleteTemplate),
-        ] {
-            if ui
-                .add_enabled(edit && on, egui::Button::new(i.tr(label)))
-                .clicked()
-            {
-                *ask = Some(make());
-            }
-        }
-    });
-    let names = state.model_view_template_names(d.kind);
-    egui::Panel::left(ui.scope_id().with("view_templates"))
-        .default_size(160.0)
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for n in &names {
-                    let on = d.template.as_ref().is_some_and(|(x, _)| x == n);
-                    if ui.selectable_label(on, n).clicked() {
-                        *ask = Some(Ask::Template(n.clone()));
-                    }
-                }
-            });
-        });
-    let Some((_, t)) = &mut d.template else {
-        ui.weak(i.tr("Choose a template"));
-        return;
-    };
-    let labeling: Vec<String> = view_schemes::labeling_schemes(&state.settings)
-        .into_keys()
-        .collect();
-    ui.add_enabled_ui(edit, |ui| {
-        egui::Grid::new("view_template")
-            .num_columns(2)
-            .show(ui, |ui| template_fields(ui, i, t, &labeling));
-    });
-}
-
-fn template_fields(ui: &mut egui::Ui, i: &I18n, t: &mut Template, labeling: &[String]) {
-    let l = ui.label(i.tr("Start page"));
-    ui.add(egui::DragValue::new(&mut t.start_page).range(1..=99_999))
-        .labelled_by(l.id);
-    ui.end_row();
-    let l = ui.label(i.tr("Filter"));
-    ui.text_edit_singleline(&mut t.filter)
-        .labelled_by(l.id)
-        .on_hover_text(
-            i.tr("Part of the basic items' function definition; empty: one view per layout space"),
-        );
-    ui.end_row();
-    let l = ui.label(i.tr("Page description"));
-    ui.text_edit_singleline(&mut t.description)
-        .labelled_by(l.id);
-    ui.end_row();
-    if t.kind == Kind::ModelView {
-        let l = ui.label(i.tr("Viewpoint"));
-        let shown = Viewpoint::from_code(&t.viewpoint).unwrap_or(Viewpoint::Front);
-        egui::ComboBox::from_id_salt("mv_template_viewpoint")
-            .selected_text(i.tr(shown.label()))
-            .show_ui(ui, |ui| {
-                for v in Viewpoint::ALL {
-                    ui.selectable_value(&mut t.viewpoint, v.code().to_string(), i.tr(v.label()));
-                }
-            })
-            .response
-            .labelled_by(l.id);
-        ui.end_row();
-        let l = ui.label(i.tr("Style"));
-        let shown = Style::from_code(t.style).unwrap_or(Style::HiddenLines);
-        egui::ComboBox::from_id_salt("mv_template_style")
-            .selected_text(i.tr(shown.label()))
-            .show_ui(ui, |ui| {
-                for v in Style::ALL {
-                    ui.selectable_value(&mut t.style, v.code(), i.tr(v.label()));
-                }
-            })
-            .response
-            .labelled_by(l.id);
-        ui.end_row();
-    }
-    if t.kind != Kind::CopperUnfold {
-        let l = ui.label(i.tr("Item labeling"));
-        let off = i.tr("Off");
-        egui::ComboBox::from_id_salt("mv_template_labeling")
-            .selected_text(if t.labeling.is_empty() {
-                off
-            } else {
-                &t.labeling
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut t.labeling, String::new(), off);
-                for n in labeling {
-                    ui.selectable_value(&mut t.labeling, n.clone(), n);
-                }
-            })
-            .response
-            .labelled_by(l.id);
-        ui.end_row();
-    }
-    ui.label(i.tr("Frame"));
-    let (x, y, w, h) = &mut t.frame;
-    ui.horizontal(|ui| {
-        for (name, v) in [("X", x), ("Y", y), ("Width", w), ("Height", h)] {
-            let b = ui.add(egui::DragValue::new(v).suffix(" mm"));
-            crate::widgets::name_control(b, i.tr(name));
-        }
-    });
-    ui.end_row();
 }

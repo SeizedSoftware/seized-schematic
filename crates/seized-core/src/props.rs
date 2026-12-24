@@ -751,6 +751,11 @@ impl PropertyRegistry {
                 (mv::HIDDEN_KEY, "Hidden items", ValueType::Text),
                 (mv::MOVED_KEY, "Moved property texts", ValueType::Text),
                 (
+                    crate::view_template::TEMPLATE_KEY,
+                    "Template for model views",
+                    ValueType::Text,
+                ),
+                (
                     mv::SUPPRESS_LEGEND_KEY,
                     "Suppress generation of enclosure legend",
                     ValueType::Bool,

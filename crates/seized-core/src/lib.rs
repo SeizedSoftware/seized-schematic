@@ -443,6 +443,7 @@ pub mod verification;
 pub mod view3d_settings;
 pub mod view_dimensions;
 pub mod view_schemes;
+pub mod view_template;
 pub mod viewer;
 pub mod wire_bundles;
 pub mod wirefab;
