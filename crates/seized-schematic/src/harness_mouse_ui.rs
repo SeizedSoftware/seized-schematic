@@ -61,6 +61,10 @@ pub struct Mouse {
     pub dimension: Option<PathPoint>,
     /// The side of it that stays when its length changes.
     pub anchor: wd::Anchor,
+    /// The end of the selected path its shape is read from, marked with Ctrl+click.
+    pub from_end: Option<PathPoint>,
+    /// The alignment the space bar starts again.
+    pub repeat: Option<crate::harness_align_ui::Kind>,
     grabbed: Option<Grabbed>,
     hovered: Option<ObjectId>,
 }
@@ -118,7 +122,14 @@ impl AppState {
 
     /// A click on a point of the selected path chooses it. `true` when taken.
     pub(crate) fn choose_harness_point(&mut self, c: &Click) -> bool {
-        let under = self.harness_point_under(c).filter(|_| !c.ctrl && !c.alt);
+        let under = self.harness_point_under(c);
+        // HPRJ-072: Ctrl marks the end the path's shape is read from.
+        let last = self.harness_path_points().len().saturating_sub(1);
+        if let Some(p) = under.filter(|p| c.ctrl && (p.k == 0 || p.k == last)) {
+            self.harness_mouse.from_end = Some(p);
+            return true;
+        }
+        let under = under.filter(|_| !c.ctrl && !c.alt);
         self.harness_mouse.point = under;
         under.is_some()
     }
@@ -216,6 +227,11 @@ impl AppState {
         if self.harness_waits_for_points() {
             return Vec::new();
         }
+        let reach = self.settings.int(prefs::HANDLE_REACH_SETTING) as f64;
+        let size = self.view3d.points(reach);
+        if let Some((_, at)) = self.harness_pattern_set() {
+            return vec![handles3d::pattern_grip(at, size)];
+        }
         let point = self.chosen_harness_point().is_some();
         let mode = self.harness_mouse.handles.filter(|m| match m {
             Handles::Move => true,
@@ -223,12 +239,13 @@ impl AppState {
             Handles::Rotate => !point,
             Handles::Scale => !point && self.harness_scalable().is_some(),
         });
-        let reach = self.settings.int(prefs::HANDLE_REACH_SETTING) as f64;
-        let size = self.view3d.points(reach);
-        match (mode, self.harness_handle_frame()) {
+        let mut out = match (mode, self.harness_handle_frame()) {
             (Some(m), Some(frame)) => grips(m, &frame, size),
             _ => Vec::new(),
-        }
+        };
+        // Longer than the other handles, so that they stay apart.
+        out.extend(self.harness_fold_grips(size * 1.5));
+        out
     }
 
     /// What dragging handle `h` does so far: the motion, and the frame it is seen from.
@@ -239,6 +256,14 @@ impl AppState {
     }
 
     fn drop_harness_handle(&mut self, h: Handle, d: &Dragged) -> Result<(), String> {
+        match h {
+            Handle::Pattern => {
+                self.turn_harness_pattern(d);
+                return Ok(());
+            }
+            Handle::Arm(side) => return self.drop_harness_fold(side, d),
+            _ => {}
+        }
         let Some((m, frame)) = self.harness_motion(h, d) else {
             return Ok(());
         };
@@ -261,7 +286,7 @@ impl AppState {
                 let now = self.project_doc()?.get(id).map_or(1.0, hx::scale);
                 self.scale_harness_model(id, now * m.scale)
             }
-            Handle::Pattern => Ok(()),
+            Handle::Pattern | Handle::Arm(_) => Ok(()),
         }
     }
 
@@ -520,6 +545,7 @@ impl AppState {
             || self.harness_reshape.is_some()
             || self.harness_attaching.is_some()
             || self.harness_points.is_some()
+            || self.harness_align.is_some()
             || self.harness_bend.is_some()
             || self.harness_background_placing.is_some()
             || self.harness_reconnect.is_some()
@@ -531,6 +557,8 @@ impl AppState {
             | self.harness_attaching.take().is_some()
             | self.harness_adding.take().is_some()
             | self.harness_points.take().is_some()
+            | self.harness_align.take().is_some()
+            | self.harness_aid.take().is_some()
             | self.harness_bend.take().is_some()
             | self.harness_background_placing.take().is_some()
             | self.harness_reconnect.take().is_some()
@@ -541,10 +569,19 @@ impl AppState {
     /// Esc lets go of the point, then the handles; Delete takes the chosen control point,
     /// else the selection away.
     fn harness_mouse_keys(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input()
-            || !self.view3d.hovered
-            || self.harness_waits_for_points()
-        {
+        if ctx.egui_wants_keyboard_input() || !self.view3d.hovered {
+            return;
+        }
+        if self.harness_aid.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.harness_aid = None;
+            return;
+        }
+        if self.harness_waits_for_points() {
+            return;
+        }
+        if !self.harness_clicks_wait() && ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+            let r = self.repeat_harness_align();
+            self.harness_report(r);
             return;
         }
         let (esc, del) = ctx.input(|i| {
@@ -640,14 +677,27 @@ impl AppState {
         }
         self.route_marks(&mut out);
         self.harness_command_marks(&mut out, hover);
+        self.harness_align_marks(&mut out, &shapes, hover);
+        let held = match self.harness_mouse.grabbed {
+            Some(Grabbed::Handle(h)) => self.view3d.dragged.map(|d| (h, d)),
+            _ => None,
+        };
+        let ring = held.as_ref().filter(|(h, _)| *h == Handle::Pattern);
+        self.harness_pattern_marks(&mut out, &shapes, ring.map(|(_, d)| d));
+        let arm = held.as_ref().and_then(|(h, d)| match h {
+            Handle::Arm(side) => Some((*side, d)),
+            _ => None,
+        });
+        self.harness_fold_marks(&mut out, arm);
+        let from_end = self.harness_mouse.from_end;
         let chosen = self.harness_mouse.point;
         out.extend(
             self.harness_path_points()
                 .into_iter()
                 .map(|(p, at)| Mark3d::Point {
                     at,
-                    color: PREVIEW,
-                    filled: chosen == Some(p),
+                    color: if from_end == Some(p) { HOVER } else { PREVIEW },
+                    filled: chosen == Some(p) || from_end == Some(p),
                 }),
         );
         self.harness_drag_marks(&mut out, &shapes, hover);
@@ -840,13 +890,13 @@ impl AppState {
             Handle::Ring(k) => {
                 hm::rotate_objects(doc, document, &ids, k, degrees, self.harness_mouse.local)
             }
-            Handle::Scale | Handle::Pattern => Ok(Vec::new()),
+            Handle::Scale | Handle::Pattern | Handle::Arm(_) => Ok(Vec::new()),
         };
         let mut label = match h {
             Handle::Axis(_) | Handle::Plane(_) => format!("{:.2} mm", m.t.length()),
             Handle::Ring(_) => format!("{degrees:.1}°"),
             Handle::Scale => format!("× {:.3}", m.scale),
-            Handle::Pattern => String::new(),
+            Handle::Pattern | Handle::Arm(_) => String::new(),
         };
         match changes {
             Ok(cs) if !self.harness_shows_lengths() => drop(cs),

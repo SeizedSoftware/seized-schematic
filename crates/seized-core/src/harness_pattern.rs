@@ -5,8 +5,14 @@
 //! the whole pattern with the originals; deleting only the node leaves every member as an
 //! independent part.
 
+use seized_geom::design::Pattern;
+use seized_geom::view3d::Vec3;
+
 use crate::command::Change;
+use crate::harness_accessories as ac;
+use crate::harness_attached as at;
 use crate::harness_doc as hd;
+use crate::harness_manipulate as hm;
 use crate::harness_project as hpj;
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
@@ -16,29 +22,72 @@ pub const NAME_KEY: &str = "harness_pattern.name";
 /// On each member: the pattern it belongs to.
 pub const MEMBER_KEY: &str = "harness.pattern";
 
-/// What a pattern is made of (HPRJ-061).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Pattern {
-    /// Copies along X, Y and Z, the original included (at least 1 each).
-    pub counts: [usize; 3],
-    /// The step along each axis, mm; negative goes the other way.
-    pub distance: [f64; 3],
-    pub prefix: String,
-    pub separator: String,
-    /// The number of the first copy's name.
-    pub first: usize,
+/// Which accessories the copies get that the originals have (HPRJ-061): those their library
+/// part never goes without, and the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Accessories {
+    pub mandatory: bool,
+    pub optional: bool,
 }
 
-impl Default for Pattern {
+impl Default for Accessories {
     fn default() -> Self {
-        Pattern {
-            counts: [2, 1, 1],
-            distance: [20.0, 20.0, 20.0],
-            prefix: "X".into(),
-            separator: String::new(),
-            first: 1,
+        Accessories {
+            mandatory: true,
+            optional: true,
         }
     }
+}
+
+/// The settings a new pattern starts from.
+pub fn default_pattern() -> Pattern {
+    Pattern {
+        counts: [2, 1, 1],
+        offsets: [20.0; 3],
+        prefix: "X".into(),
+        ..Pattern::default()
+    }
+}
+
+/// What serves placement `o` and comes along with its copies: its accessories and the parts
+/// attached to its pins, those of a wire left out, with the key naming what they serve.
+fn serving<'a>(
+    doc: &'a Document,
+    document: ObjectId,
+    o: &Object,
+    which: Accessories,
+) -> Vec<(&'a Object, &'static str)> {
+    let part = hd::stored_part(doc, o);
+    let choices = part.map_or(Vec::new(), |p| ac::choices(doc, p.id));
+    doc.children(document)
+        .filter_map(|a| {
+            let (key, number, variant) = match a.class.as_str() {
+                at::CLASS if a.text(at::WIRE_KEY).is_empty() => (
+                    at::PLACEMENT_KEY,
+                    a.text(at::PART_KEY),
+                    a.text(at::VARIANT_KEY),
+                ),
+                ac::CLASS => (ac::HOST_KEY, a.text(ac::PART_KEY), a.text(ac::VARIANT_KEY)),
+                hd::PLACEMENT_CLASS => {
+                    let (number, variant) = hd::part_of(a);
+                    (ac::HOST_KEY, number, variant)
+                }
+                _ => return None,
+            };
+            if ObjectId::parse(a.text(key)) != Some(o.id) {
+                return None;
+            }
+            let mandatory = choices
+                .iter()
+                .any(|c| c.mandatory && c.number == number && c.variant == variant);
+            let wanted = if mandatory {
+                which.mandatory
+            } else {
+                which.optional
+            };
+            wanted.then_some((a, key))
+        })
+        .collect()
 }
 
 /// Whether placement `o` can be patterned: a placed library part, not an imported model,
@@ -70,21 +119,20 @@ pub fn patterns(doc: &Document, document: ObjectId) -> Vec<&Object> {
         .collect()
 }
 
-/// Create pattern (HPRJ-061): copies of `sources` on the grid of `p`, all of them (the
+/// Create pattern (HPRJ-061): copies of `sources` in the cells of `p`, all of them (the
 /// sources too) members of a new Pattern node. Returns the node.
 pub fn create(
     doc: &Document,
     document: ObjectId,
     sources: &[ObjectId],
     p: &Pattern,
+    accessories: Accessories,
 ) -> Result<(ObjectId, Vec<Change>), String> {
     if sources.is_empty() {
         return Err("Select the parts to pattern".into());
     }
-    if p.counts.contains(&0) {
-        return Err("Each direction needs at least one copy".into());
-    }
-    if p.counts.iter().product::<usize>() < 2 {
+    let cells = p.cells()?;
+    if cells.len() < 2 {
         return Err("A pattern needs more than one copy".into());
     }
     let objects: Vec<&Object> = sources
@@ -109,34 +157,34 @@ pub fn create(
             .iter()
             .map(|id| Change::set(*id, MEMBER_KEY, member.clone())),
     );
-    let mut n = p.first;
-    for k in 0..p.counts[2] {
-        for j in 0..p.counts[1] {
-            for i in 0..p.counts[0] {
-                if (i, j, k) == (0, 0, 0) {
+    let mut n = 0;
+    for d in &cells[1..] {
+        for o in &objects {
+            let (copy, cs) = hpj::copy_subtree(doc, o.id, &p.name(n));
+            n += 1;
+            out.extend(cs);
+            out.extend(moved(o, copy, *d));
+            out.push(Change::set(copy, MEMBER_KEY, member.clone()));
+            for (a, key) in serving(doc, document, o, accessories) {
+                // Selected too, it is copied as a part of its own.
+                if sources.contains(&a.id) {
                     continue;
                 }
-                let d = [
-                    p.distance[0] * i as f64,
-                    p.distance[1] * j as f64,
-                    p.distance[2] * k as f64,
-                ];
-                for o in &objects {
-                    let name = format!("{}{}{n}", p.prefix, p.separator);
-                    n += 1;
-                    let (copy, mut cs) = hpj::copy_subtree(doc, o.id, &name);
-                    for c in &mut cs {
-                        if let Change::Insert(x) = c
-                            && x.id == copy
-                        {
-                            let at = hd::position(o);
-                            for (key, v) in hd::TRANSFORM_KEYS[..3].iter().zip([0, 1, 2]) {
-                                x.props.insert_raw(key, 0, Value::Dec(at[v] + d[v]));
-                            }
-                            x.props.insert_raw(MEMBER_KEY, 0, member.clone());
+                let (with, cs) = hpj::copy_subtree(doc, a.id, a.text(hd::NAME_KEY));
+                out.extend(cs);
+                out.push(Change::set(with, key, Value::Text(copy.to_string())));
+                if a.class == hd::PLACEMENT_CLASS {
+                    out.extend(moved(a, with, *d));
+                }
+                // One that follows its host does so in the copy too.
+                for c in hm::constraints_of(doc, document, a.id) {
+                    if hm::ends(c) == Some((o.id, a.id)) {
+                        let (own, cs) = hpj::copy_subtree(doc, c.id, "");
+                        out.extend(cs);
+                        for (key, id) in [(hm::MASTER_KEY, copy), (hm::SLAVE_KEY, with)] {
+                            out.push(Change::set(own, key, Value::Text(id.to_string())));
                         }
                     }
-                    out.extend(cs);
                 }
             }
         }
@@ -144,17 +192,31 @@ pub fn create(
     Ok((pid, out))
 }
 
-/// Delete of a member (HPRJ-061): the whole pattern goes, the originals and the node too.
-pub fn delete_whole(doc: &Document, document: ObjectId, member: ObjectId) -> Vec<Change> {
-    let Some(p) = doc.get(member).and_then(pattern_of) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for m in members(doc, document, p) {
-        out.extend(crate::command::remove_subtree(doc, m));
-    }
-    out.push(Change::Remove(p));
-    out
+/// The changes putting `copy`, a copy of placement `o`, `d` beside it.
+fn moved(o: &Object, copy: ObjectId, d: Vec3) -> impl Iterator<Item = Change> {
+    let [x, y, z] = hd::position(o);
+    hd::TRANSFORM_KEYS[..3]
+        .iter()
+        .zip([x + d.x, y + d.y, z + d.z])
+        .map(move |(key, v)| Change::set(copy, key, Value::Dec(v)))
+}
+
+/// The patterns `ids` have a member of, and all their members (HPRJ-061: deleting one
+/// deletes the pattern with the originals).
+pub fn whole(
+    doc: &Document,
+    document: ObjectId,
+    ids: &[ObjectId],
+) -> (Vec<ObjectId>, Vec<ObjectId>) {
+    let mut nodes: Vec<ObjectId> = (ids.iter())
+        .filter_map(|id| doc.get(*id).and_then(pattern_of))
+        .collect();
+    nodes.sort();
+    nodes.dedup();
+    let all = (nodes.iter())
+        .flat_map(|p| members(doc, document, *p))
+        .collect();
+    (nodes, all)
 }
 
 /// Delete of the node only (HPRJ-061): every member stays, on its own.

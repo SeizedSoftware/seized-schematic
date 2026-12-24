@@ -163,6 +163,26 @@ pub fn snap_targets(o: &Object) -> Vec<Target> {
     out
 }
 
+/// What the [`snap_targets`] of `o` are called, in the same order.
+pub fn snap_names(o: &Object) -> Vec<&'static str> {
+    match Kind::of(o.text(KIND_KEY)) {
+        Some(Kind::Line) => vec!["Start of the line", "End of the line", "Centre"],
+        Some(Kind::Plane) => vec![
+            "Corner 1",
+            "Corner 2",
+            "Corner 3",
+            "Corner 4",
+            "Centre",
+            "Middle of edge 1",
+            "Middle of edge 2",
+            "Middle of edge 3",
+            "Middle of edge 4",
+        ],
+        Some(Kind::CoordinateSystem) => vec!["Origin", "XY plane", "YZ plane", "XZ plane"],
+        _ => vec!["Point"],
+    }
+}
+
 /// The points to snap to on auxiliary object `o`: a point; a line's ends and centre; a
 /// plane's corners, centre and edge midpoints; a coordinate system's origin.
 pub fn snap_points(o: &Object) -> Vec<[f64; 3]> {
@@ -184,6 +204,11 @@ pub fn snap_points(o: &Object) -> Vec<[f64; 3]> {
         }
         _ => vec![a],
     }
+}
+
+/// Whether `o` is an auxiliary coordinate system.
+pub fn is_system(o: &Object) -> bool {
+    o.class == CLASS && Kind::of(o.text(KIND_KEY)) == Some(Kind::CoordinateSystem)
 }
 
 /// Document `document`'s auxiliary objects.

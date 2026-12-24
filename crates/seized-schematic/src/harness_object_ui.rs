@@ -455,7 +455,8 @@ fn constraints(ui: &mut egui::Ui, i: &I18n, doc: &Document, o: &Object, asks: &m
             };
             let id = c.id;
             ui.label(format!("{} > {}", name(master), name(slave)));
-            // Selected, its offset is edited where it is drawn, and its menu turns it round.
+            crate::harness_manipulate_ui::offset_field(ui, i, c, asks);
+            // Selected, its menu turns it round.
             if ui.small_button(i.tr("Edit constraint")).clicked() {
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.selection3d = vec![id];

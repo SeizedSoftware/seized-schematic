@@ -10,7 +10,7 @@ use seized_core::harness_pins as pn;
 use seized_core::harness_prefs::{self as prefs, PinLook};
 use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
-use seized_geom::design::{self, Aux, Constraint, Face, Kind, Pattern};
+use seized_geom::design::{self, Aux, Constraint, Face, Kind, Pattern, Picked};
 use seized_geom::primitives::{Placement, chain};
 use seized_geom::view3d::{Vec3, v3};
 
@@ -57,14 +57,6 @@ pub enum AlignMode {
     Surfaces,
     Points,
     Edges,
-}
-
-/// What an alignment click picked on an object.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Picked {
-    Face(Face),
-    Point(Vec3),
-    Edge(Vec3, Vec3),
 }
 
 /// The command taking points.
@@ -564,7 +556,7 @@ impl AppState {
             }
             Tool::Align {
                 src: Some((_, p)), ..
-            } => view::picked_marks(out, None, p),
+            } => handles3d::picked_marks(out, None, p),
             t => {
                 let mut pts = t.points().to_vec();
                 if let Tool::Extrude { closed: true, .. } = t {
@@ -600,7 +592,7 @@ impl AppState {
             match view::align_pick(shapes, doc, part, mode, c, reach) {
                 Ok((id, p)) => {
                     let shape = shapes.all.iter().find(|s| s.id == id);
-                    view::picked_marks(out, shape, &p);
+                    handles3d::picked_marks(out, shape, &p);
                 }
                 Err(_) if src.is_some() && mode == AlignMode::Surfaces => {
                     self.reference_marks(out, shapes, c);
@@ -619,14 +611,14 @@ impl AppState {
                     normal,
                 });
                 for s in &shapes.all {
-                    view::picked_marks(out, Some(s), &face);
+                    handles3d::picked_marks(out, Some(s), &face);
                 }
             }
             return;
         }
         if self.picks_axis_edge() {
             if let Some((a, b)) = self.edge_under(c) {
-                view::picked_marks(out, None, &Picked::Edge(a, b));
+                handles3d::picked_marks(out, None, &Picked::Edge(a, b));
             }
             return;
         }
@@ -1019,12 +1011,8 @@ impl AppState {
             .as_ref()
             .and_then(|w| num(&w.tools.offset))
             .unwrap_or(0.0);
-        let motion = match (s, picked) {
-            (Picked::Face(a), Picked::Face(b)) => design::align_surfaces(a, b, offset),
-            (Picked::Point(a), Picked::Point(b)) => design::align_points(a, b),
-            (Picked::Edge(a, b), Picked::Edge(c, d)) => design::align_edges((a, b), (c, d)),
-            _ => return Err("Pick the same kind of element".into()),
-        };
+        let motion =
+            design::align(s, picked, offset, false).ok_or("Pick the same kind of element")?;
         self.finish_tool();
         let cs = w3::align(self.library_doc()?, sid, &motion)?;
         self.window3d_commit("Align", cs)
@@ -1328,49 +1316,52 @@ pub fn panel(
         egui::CollapsingHeader::new(i.tr("Pattern")).show(ui, |ui| {
             w.tools.pattern_open = true;
             let p = &mut w.tools.pattern;
-            egui::Grid::new("w3d_pattern").show(ui, |ui| {
-                ui.label("");
-                for a in ["X", "Y", "Z"] {
-                    ui.label(a);
-                }
-                ui.end_row();
-                let l = ui.label(i.tr("Copies")).id;
-                for c in &mut p.counts {
-                    ui.add(egui::DragValue::new(c).range(1..=100))
-                        .labelled_by(l);
-                }
-                ui.end_row();
-                let l = ui.label(i.tr("Distance")).id;
-                for o in &mut p.offsets {
-                    ui.add(egui::DragValue::new(o)).labelled_by(l);
-                }
-                ui.end_row();
-                let l = ui.label(i.tr("Odd row offset")).id;
-                ui.add(egui::DragValue::new(&mut p.odd_offset))
-                    .labelled_by(l);
-                ui.end_row();
-                let l = ui.label(i.tr("Rotation")).id;
-                ui.add(egui::DragValue::new(&mut p.rotation).suffix("°"))
-                    .labelled_by(l)
-                    .on_hover_text(
-                        i.tr("Turns the rows and columns; also by the ring in the view"),
-                    );
-                ui.end_row();
-                let l = ui.label(i.tr("Name prefix")).id;
-                ui.add(text_field(&mut p.prefix, 60.0)).labelled_by(l);
-                ui.end_row();
-                let l = ui.label(i.tr("Separator")).id;
-                ui.add(text_field(&mut p.separator, 30.0)).labelled_by(l);
-                ui.end_row();
-                let l = ui.label(i.tr("Starting index")).id;
-                ui.add(egui::DragValue::new(&mut p.start)).labelled_by(l);
-                ui.end_row();
-            });
+            pattern_fields(ui, i, p);
             if ui.button(i.tr("OK")).clicked() {
                 *ask = Some(Box::new(|s: &mut AppState| s.pattern_window3d()));
             }
         });
     }
+}
+
+/// The settings of a pattern: its copies, distances and names.
+pub(crate) fn pattern_fields(ui: &mut egui::Ui, i: &crate::i18n::I18n, p: &mut Pattern) {
+    egui::Grid::new("harness_pattern_fields").show(ui, |ui| {
+        ui.label("");
+        for a in ["X", "Y", "Z"] {
+            ui.label(a);
+        }
+        ui.end_row();
+        let l = ui.label(i.tr("Copies")).id;
+        for c in &mut p.counts {
+            ui.add(egui::DragValue::new(c).range(1..=100))
+                .labelled_by(l);
+        }
+        ui.end_row();
+        let l = ui.label(i.tr("Distance")).id;
+        for o in &mut p.offsets {
+            ui.add(egui::DragValue::new(o)).labelled_by(l);
+        }
+        ui.end_row();
+        let l = ui.label(i.tr("Odd row offset")).id;
+        ui.add(egui::DragValue::new(&mut p.odd_offset))
+            .labelled_by(l);
+        ui.end_row();
+        let l = ui.label(i.tr("Rotation")).id;
+        ui.add(egui::DragValue::new(&mut p.rotation).suffix("°"))
+            .labelled_by(l)
+            .on_hover_text(i.tr("Turns the rows and columns; also by the ring in the view"));
+        ui.end_row();
+        let l = ui.label(i.tr("Name prefix")).id;
+        ui.add(text_field(&mut p.prefix, 60.0)).labelled_by(l);
+        ui.end_row();
+        let l = ui.label(i.tr("Separator")).id;
+        ui.add(text_field(&mut p.separator, 30.0)).labelled_by(l);
+        ui.end_row();
+        let l = ui.label(i.tr("Starting index")).id;
+        ui.add(egui::DragValue::new(&mut p.start)).labelled_by(l);
+        ui.end_row();
+    });
 }
 
 #[cfg(test)]

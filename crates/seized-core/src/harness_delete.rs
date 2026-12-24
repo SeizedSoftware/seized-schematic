@@ -20,6 +20,10 @@ pub fn delete(doc: &Document, document: ObjectId, ids: &[ObjectId]) -> Vec<Chang
     let mut hanging: Vec<ObjectId> = Vec::new();
     // HWS-004: a prefabricated cable goes with a part its wires were connected to by hand.
     let mut wanted: Vec<ObjectId> = ids.to_vec();
+    let (nodes, members) = crate::harness_pattern::whole(doc, document, ids);
+    out.extend(nodes.iter().map(|n| Change::Remove(*n)));
+    wanted.retain(|id| !nodes.contains(id));
+    wanted.extend(members);
     wanted.extend(
         doc.children(document)
             .filter(|o| o.class == hd::PATH_CLASS && crate::harness_cable_place::conductor(doc, o))

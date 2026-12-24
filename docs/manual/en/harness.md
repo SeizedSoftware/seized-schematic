@@ -39,6 +39,8 @@ Harness projects and libraries are files of their own, beside the schematic proj
 * {cmd:harness.project_from_schematic} creates one with the data of the open schematic.
 * {cmd:harness.project_structure} shows variants and documents. The context menu adds, copies and revises them. Project files such as data sheets can be attached there too. A sign marks each drawing and report that is out of date: **Update** on it or on a node above it fills it again.
 
+At the project's node the structure window lists its **Electrical options**, and at a variant's node the **Electrical configurations**: each is a name with the options it has. Change them in the table. A new name goes to everything that uses the old one, and a deleted option leaves its configurations and objects. You can also paste rows from a spreadsheet.
+
 **Save as template** on the project keeps its options, configurations, active library and description for new projects. **File**, **New** lists these templates under **Harness projects**: double-click one and give the new project a name and a location. **Save as template** on a workspace or workdesk keeps its settings, and **Add from template** makes a new one with them.
 
 {cmd:harness.restore_backup} brings a project back under a new name, or over the old one with **Overwrite existing project**. To remove a project, right-click it under **File**, **Open** and choose **Delete project from history…**. Its files stay unless you tick **Delete project files**, and its backups stay unless you tick **Delete project backup files** too.
@@ -120,6 +122,18 @@ The document panel beside the view shows the properties of what is selected. It 
 * A wire terminal comes with the crimp applicators of its part. Choose one for it under **Attached parts**; reports and wire lists show it.
 * A label shows its text and the value of each variable under **Ties, labels and accessories**.
 * The ends of a conductive shield have **Connect** and **Disconnect** under **Shield ends**, once its cable is attached to a connector.
+
+<a id="harness-align"></a>
+<!-- help: #harness_align; #harness_aid -->
+### Align, repeat and annotate
+
+* {cmd:harness.align_surfaces}, {cmd:harness.align_edges} and {cmd:harness.align_points}: click the surface, edge or point of the object that moves, then the one it goes to. {cmd:harness.align_auxiliary} does it with handles, mounting points and coordinate systems. The preview shows the result. N turns the object to the other side, and under **Locked axes** you choose what may not change. The space bar starts the last of these commands again.
+* {cmd:harness.copy_shape} takes the course of the selected path and {cmd:harness.paste_shape} gives it to another. Ctrl+click the path near an end to start from that end.
+* **Create pattern** under **Patterns** in the document panel repeats the selected parts in rows and columns. The view shows the copies before you make them, and the ring turns them. **Mandatory accessories** and **Optional accessories** come along when ticked. A pattern is moved, replaced and deleted as a whole.
+* {cmd:harness.auxiliary_point}, {cmd:harness.auxiliary_line}, {cmd:harness.auxiliary_plane} and {cmd:harness.auxiliary_system} are drawn by clicks and help to place other things. A part you place on one follows it.
+* {cmd:harness.annotation}: click what the note is about, then where the text goes. Click free space first for a note without a line.
+
+At a simply folded point of a ribbon cable two arms show how the cable comes in and goes out, with the angle between them. Drag one and that side of the cable turns, with Ctrl in steps.
 
 <a id="harness-attach"></a>
 <!-- help: #harness_attach -->

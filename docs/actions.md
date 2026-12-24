@@ -3649,6 +3649,36 @@ On surfaces: Whether points are taken on the surfaces of parts
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: L (in the 3D view of a harness document).
 
+## `harness.align_auxiliary`
+
+Align auxiliary objects: Bring a handle, a mounting point or a coordinate system of a part onto another's
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.align_edges`
+
+Place edge on edge: Bring an edge of an object onto an edge of another
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.align_points`
+
+Place point on point: Bring a key point, pin or control point onto another
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.align_surfaces`
+
+Place surface on surface: Bring a surface of an object against a surface of another
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.annotation`
+
+Annotation: Write a note in the 3D document, with a line to what it is about or without one
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `harness.attach`
 
 Attach part: Attach the part chosen in the part navigator to what is clicked: seals and plugs to pins, ties and labels to paths
@@ -3664,6 +3694,30 @@ Channels: menus, command line, scripts, ribbon customization.
 ## `harness.attach_graphical`
 
 Attach graphically: Attach the wire terminal or accessory chosen in the part navigator with its geometry
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.auxiliary_line`
+
+Auxiliary line: Draw an auxiliary line between two clicks
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.auxiliary_plane`
+
+Auxiliary plane: Draw an auxiliary plane from corner to corner
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.auxiliary_point`
+
+Auxiliary point: Put an auxiliary point where is clicked
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `harness.auxiliary_system`
+
+Auxiliary coordinate system: Put an auxiliary coordinate system where is clicked
 
 Channels: menus, command line, scripts, ribbon customization.
 
@@ -3684,6 +3738,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Place control point: Add a control point to the selected path where the next click aims
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: . (in the 3D view of a harness document).
+
+## `harness.copy_shape`
+
+Copy shape: Take the shape of the selected path, for Paste shape
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.display_configurations`
 
@@ -3827,6 +3887,12 @@ Channels: menus, command line, scripts, ribbon customization.
 Part navigator: Find library parts and place them in the open 3D document
 
 Channels: menus, command line, scripts, ribbon customization. Shortcut: P (in the 3D view).
+
+## `harness.paste_shape`
+
+Paste shape: Give the selected path the shape that was copied
+
+Channels: menus, command line, scripts, ribbon customization.
 
 ## `harness.place_cable`
 

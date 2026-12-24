@@ -58,11 +58,22 @@
 "parts.cloud_sync" = { kind = "own", from = "a cloud with two turning arrows" }
 "parts.cloud_upload" = { kind = "own", from = "a cloud with an arrow up" }
 "harness.add_to_cable_unit" = { kind = "own", from = "a frame around two lines and a plus" }
+"harness.align_auxiliary" = { kind = "own", from = "a mounting point brought onto another" }
+"harness.align_edges" = { kind = "own", from = "two bodies with their edges on one line" }
+"harness.align_points" = { kind = "own", from = "two points brought together" }
+"harness.align_surfaces" = { kind = "own", from = "two bodies surface against surface" }
+"harness.annotation" = { kind = "own", from = "a text with a line to what it is about" }
+"harness.auxiliary_line" = { kind = "own", from = "a dashed line between two points" }
+"harness.auxiliary_plane" = { kind = "own", from = "a dashed plane" }
+"harness.auxiliary_point" = { kind = "own", from = "a point with its cross lines" }
+"harness.auxiliary_system" = { kind = "own", from = "three axes" }
 "harness.bend_segment" = { kind = "own", from = "a path turned at one of its points" }
+"harness.copy_shape" = { kind = "own", from = "the course of a path taken along" }
 "harness.import_drawing" = { kind = "own", from = "a drawing sheet with lines" }
 "harness.import_image" = { kind = "own", from = "a picture of hills under the sun" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
+"harness.paste_shape" = { kind = "own", from = "the course of one path repeated on another" }
 "harness.place_loop" = { kind = "own", from = "a line with a loop in it" }
 "harness.prototype_cable" = { kind = "own", from = "a cable with its cores in a dashed square" }
 "harness.prototype_capacitor" = { kind = "own", from = "a capacitor in a dashed square" }

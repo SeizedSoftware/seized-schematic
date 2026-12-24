@@ -8,10 +8,11 @@ use eframe::egui;
 use seized_core::harness_doc as hd;
 use seized_core::harness_fixed_length as fl;
 use seized_core::harness_manipulate as hm;
-use seized_core::object::ObjectId;
+use seized_core::object::{Object, ObjectId};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::widgets;
 
 /// What the Manipulate section holds between frames.
 #[derive(Debug, Clone, PartialEq)]
@@ -117,12 +118,44 @@ impl AppState {
         self.harness_project_commit("Delete constraint", cs)
     }
 
+    /// The Offset of constraint `c` (HPRJ-060).
+    pub fn offset_harness_constraint(&mut self, c: ObjectId, offset: f64) -> Result<(), String> {
+        let document = self.required_harness_document()?;
+        let cs = hm::set_offset(self.project_doc()?, document, c, offset)?;
+        self.harness_project_commit("Offset", cs)
+    }
+
     /// Toggle master/slave (HPRJ-060).
     pub fn toggle_harness_constraint(&mut self, c: ObjectId) -> Result<(), String> {
         let o = self.project_doc()?.get(c).ok_or("No such constraint")?;
         let cs = hm::toggle(o)?;
         self.harness_project_commit("Toggle master/slave", cs)
     }
+}
+
+/// The Offset field of constraint `c`, where it has one (HPRJ-060).
+pub(crate) fn offset_field(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    c: &Object,
+    asks: &mut Vec<Ask>,
+) {
+    let Some(offset) = hm::offset(c) else {
+        ui.label("");
+        return;
+    };
+    let id = c.id;
+    let mut text = offset.to_string();
+    ui.horizontal(|ui| {
+        let label = ui.label(i.tr("Offset"));
+        if widgets::kept(ui, ("harness_offset", id), &mut text, |ui, t| {
+            ui.add(widgets::text_field(t, 60.0)).labelled_by(label.id)
+        }) {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.offset_harness_constraint(id, number(&text)?)
+            }));
+        }
+    });
 }
 
 /// The Manipulate section of the document panel (HPRJ-060, HPRJ-071, HPRJ-078).
@@ -241,6 +274,7 @@ pub fn section(
                         let id = c.id;
                         ui.label(format!("{} > {}", label(m), label(s)));
                         ui.label(c.text(hm::CONSTRAINT_KIND_KEY));
+                        offset_field(ui, i, c, asks);
                         if ui.small_button(i.tr("Toggle master/slave")).clicked() {
                             asks.push(Box::new(move |s: &mut AppState| {
                                 s.toggle_harness_constraint(id)

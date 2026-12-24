@@ -3161,6 +3161,8 @@ impl SeizedSchematicApp {
         crate::harness_prototypes_ui::window(&mut self.state, &ctx);
         crate::harness_background_ui::window(&mut self.state, &ctx);
         crate::harness_bend_ui::window(&mut self.state, &ctx);
+        crate::harness_align_ui::window(&mut self.state, &ctx);
+        crate::harness_auxiliary_ui::window(&mut self.state, &ctx);
         crate::harness_dimension_ui::window(&mut self.state, &ctx);
         crate::harness_reconnect_ui::window(&mut self.state, &ctx);
         crate::harness_hub_ui::window(&mut self.state, &ctx);
@@ -3278,6 +3280,7 @@ mod ui_tests {
     mod exchange_files;
     mod export3d;
     mod generator;
+    mod harness_align;
     mod harness_attach;
     mod harness_connector;
     mod harness_drawing_style;

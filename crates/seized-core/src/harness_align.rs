@@ -1,134 +1,64 @@
 //! Alignment and shape copying in harness 3D documents (T10.36; spec HPRJ-070, HPRJ-072):
-//! Place point on point moves an object so one of its key points lands on another's; Place
-//! surface on surface turns and moves an object so a face of its box lies against a face of
-//! another's (N flips it to face the same way); Copy shape gives a path the shape of another
-//! from a chosen end.
-//!
-//! The boxes are the objects' boxes as drawn (the caller works them out; they need the
-//! models), axis-aligned in the document.
+//! what was picked on an object, a coordinate system, an edge, a surface or a point, brought
+//! onto the same of another (N flips it, an axis may be locked); Copy shape gives a path the
+//! shape of another from a chosen end.
 
-use seized_geom::model3d::Quat;
+use seized_geom::design::{self, Picked};
+use seized_geom::primitives::Placement;
 use seized_geom::view3d::v3;
 
 use crate::command::Change;
+use crate::harness_auxiliary as ax;
 use crate::harness_manipulate as hm;
 use crate::harness_paths::{self as hpa, End, EndSide};
 use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
-/// A face of an axis-aligned box: its axis (0 = X, 1 = Y, 2 = Z) and whether it is the
-/// high side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Face {
-    pub axis: usize,
-    pub high: bool,
-}
-
-impl Face {
-    pub const ALL: [Face; 6] = [
-        Face {
-            axis: 0,
-            high: false,
-        },
-        Face {
-            axis: 0,
-            high: true,
-        },
-        Face {
-            axis: 1,
-            high: false,
-        },
-        Face {
-            axis: 1,
-            high: true,
-        },
-        Face {
-            axis: 2,
-            high: false,
-        },
-        Face {
-            axis: 2,
-            high: true,
-        },
-    ];
-
-    pub fn label(self) -> &'static str {
-        match (self.axis, self.high) {
-            (0, false) => "-X",
-            (0, true) => "+X",
-            (1, false) => "-Y",
-            (1, true) => "+Y",
-            (2, false) => "-Z",
-            _ => "+Z",
-        }
-    }
-
-    fn normal(self) -> [f64; 3] {
-        let mut n = [0.0; 3];
-        n[self.axis.min(2)] = if self.high { 1.0 } else { -1.0 };
-        n
-    }
-
-    /// The face's centre on box `b` (min, max).
-    fn centre(self, b: ([f64; 3], [f64; 3])) -> [f64; 3] {
-        let mut c = [0, 1, 2].map(|k| (b.0[k] + b.1[k]) / 2.0);
-        let k = self.axis.min(2);
-        c[k] = if self.high { b.1[k] } else { b.0[k] };
-        c
-    }
-}
-
-/// Place point on point (HPRJ-070): `source` moved so its point `from` lands on `to`; the
-/// two stay separate objects.
-pub fn point_on_point(
-    doc: &Document,
-    document: ObjectId,
-    source: ObjectId,
-    from: [f64; 3],
-    to: [f64; 3],
-) -> Result<Vec<Change>, String> {
-    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-    hm::transform_checked(
-        doc,
-        document,
-        &[source],
-        &|p| [p[0] + d[0], p[1] + d[1], p[2] + d[2]],
-        None,
-    )
-}
-
-/// Place surface on surface (HPRJ-070): `source` (box `sb`) turned about its box centre so
-/// its face `sf` looks against target face `tf` (box `tb`), or the same way when `flip` (N),
-/// and moved so the two face centres meet.
-#[allow(clippy::too_many_arguments)]
-pub fn surface_on_surface(
-    doc: &Document,
-    document: ObjectId,
-    source: ObjectId,
-    sb: ([f64; 3], [f64; 3]),
-    sf: Face,
-    tb: ([f64; 3], [f64; 3]),
-    tf: Face,
+/// The motion bringing `from` onto `to` (HPRJ-070), the same way round when `flip` (N). Along
+/// a locked axis the source stays where it is.
+pub fn motion(
+    from: Picked,
+    to: Picked,
     flip: bool,
+    locked: [bool; 3],
+) -> Result<Placement, String> {
+    let mut m = design::align(from, to, 0.0, flip).ok_or("Pick the same kind of element")?;
+    let d = m.apply(from.at()) - from.at();
+    let held = |k: usize, v: f64| if locked[k] { v } else { 0.0 };
+    m.t = m.t - v3(held(0, d.x), held(1, d.y), held(2, d.z));
+    Ok(m)
+}
+
+/// Aligns `source` by `m` with what was picked, `to`, on `target`. The two stay separate
+/// objects; where either is an auxiliary object, the source snaps to it and follows it from
+/// then on (HWS-020).
+pub fn align(
+    doc: &Document,
+    document: ObjectId,
+    source: ObjectId,
+    m: &Placement,
+    target: Option<(ObjectId, Picked)>,
 ) -> Result<Vec<Change>, String> {
-    let ns = sf.normal();
-    let nt = tf.normal();
-    let want = if flip { nt } else { nt.map(|v| -v) };
-    let q = Quat::between(v3(ns[0], ns[1], ns[2]), v3(want[0], want[1], want[2]));
-    let c = [0, 1, 2].map(|k| (sb.0[k] + sb.1[k]) / 2.0);
-    let turned = hm::rotate_about(q, c, sf.centre(sb));
-    let goal = tf.centre(tb);
-    let d = [0, 1, 2].map(|k| goal[k] - turned[k]);
-    hm::transform_checked(
-        doc,
-        document,
-        &[source],
-        &|p| {
-            let r = hm::rotate_about(q, c, p);
-            [r[0] + d[0], r[1] + d[1], r[2] + d[2]]
-        },
-        Some(q),
-    )
+    let at = |[x, y, z]: [f64; 3]| {
+        let p = m.apply(v3(x, y, z));
+        [p.x, p.y, p.z]
+    };
+    let mut out = hm::transform_checked(doc, document, &[source], &at, Some(m.q))?;
+    let auxiliary = |id| doc.get(id).is_some_and(|o| o.class == ax::CLASS);
+    let Some((target, to)) = target.filter(|(t, _)| auxiliary(source) || auxiliary(*t)) else {
+        return Ok(out);
+    };
+    // Where the target already follows the source, the other way round goes in a circle.
+    let tied = hm::slaves(doc, document, target).contains(&source)
+        || hm::with_slaves(doc, document, &[source]).contains(&target);
+    if !tied {
+        let mut c = hm::new_constraint(document, target, source, hm::OFFSET, 0.0);
+        if let (Picked::Face(f), Some(master)) = (to, doc.get(target)) {
+            hm::set_normal(&mut c, master, f.normal);
+        }
+        out.push(Change::Insert(c));
+    }
+    Ok(out)
 }
 
 /// Path `o`'s points from its start, or from its end when `reversed`.

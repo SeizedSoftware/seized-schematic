@@ -37,6 +37,8 @@ Kabelbaumprojekte und Bibliotheken sind eigene Dateien neben dem Schaltplanproje
 * {cmd:harness.project_from_schematic} legt eines mit den Daten des offenen Schaltplans an.
 * {cmd:harness.project_structure} zeigt Varianten und Dokumente. Das Kontextmenü fügt sie hinzu, kopiert und revidiert sie. Projektdateien wie Datenblätter lassen sich dort ebenfalls anhängen. Ein Zeichen markiert jede veraltete Zeichnung und jede veraltete Auswertung: **Aktualisieren** dort oder an einem Knoten darüber füllt sie neu.
 
+Am Knoten des Projekts listet das Strukturfenster dessen **Elektrische Optionen** auf, am Knoten einer Variante **Elektrische Konfigurationen**: Jede ist ein Name mit den Optionen, die sie hat. Ändern Sie sie in der Tabelle. Ein neuer Name geht an alles, was den alten verwendet, und eine gelöschte Option verschwindet aus ihren Konfigurationen und Objekten. Sie können auch Zeilen aus einer Tabellenkalkulation einfügen.
+
 **Als Vorlage speichern** am Projekt bewahrt seine Optionen, Konfigurationen, die aktive Bibliothek und die Beschreibung für neue Projekte auf. **Datei**, **Neu** listet diese Vorlagen unter **Kabelbaumprojekte** auf: Doppelklicken Sie eine und geben Sie dem neuen Projekt Name und Speicherort. **Als Vorlage speichern** an einem Arbeitsbereich oder Arbeitstisch bewahrt dessen Einstellungen auf, und **Aus Vorlage hinzufügen** legt damit einen neuen an.
 
 {cmd:harness.restore_backup} holt ein Projekt unter neuem Namen zurück, oder mit **Vorhandenes Projekt überschreiben** über das alte. Um ein Projekt zu entfernen, klicken Sie es unter **Datei**, **Öffnen** mit der rechten Maustaste an und wählen Sie **Projekt aus Verlauf löschen…**. Seine Dateien bleiben, wenn Sie nicht **Projektdateien löschen** ankreuzen, und seine Sicherungen bleiben, wenn Sie nicht auch **Sicherungsdateien des Projekts löschen** ankreuzen.
@@ -115,6 +117,17 @@ Das Dokumentfenster neben der Ansicht zeigt die Eigenschaften der Auswahl. Es ha
 * Ein Kontakt bringt die Crimpapplikatoren seines Teils mit. Wählen Sie einen davon unter **Anbauteile**; Berichte und Drahtlisten zeigen ihn.
 * Ein Etikett zeigt seinen Text und den Wert jeder Variablen unter **Kabelbinder, Etiketten und Zubehör**.
 * Die Enden eines leitfähigen Schirms haben **Verbinden** und **Trennen** unter **Schirmenden**, sobald sein Kabel an einem Steckverbinder hängt.
+
+<a id="harness-align"></a>
+### Ausrichten, wiederholen und beschriften
+
+* {cmd:harness.align_surfaces}, {cmd:harness.align_edges} und {cmd:harness.align_points}: Klicken Sie die Fläche, die Kante oder den Punkt des Objekts an, das sich bewegt, dann das Ziel. {cmd:harness.align_auxiliary} macht dies mit Griffen, Befestigungspunkten und Koordinatensystemen. Die Vorschau zeigt das Ergebnis. N dreht das Objekt auf die andere Seite, und unter **Gesperrte Achsen** wählen Sie, was sich nicht ändern darf. Die Leertaste startet den letzten dieser Befehle erneut.
+* {cmd:harness.copy_shape} übernimmt den Verlauf des ausgewählten Pfads und {cmd:harness.paste_shape} gibt ihn einem anderen. Klicken Sie den Pfad mit Strg nahe einem Ende an, um an diesem Ende zu beginnen.
+* **Muster erstellen** unter **Muster** im Dokumentfenster wiederholt die ausgewählten Teile in Reihen und Spalten. Die Ansicht zeigt die Kopien, bevor Sie sie erstellen, und der Ring dreht sie. **Pflichtzubehör** und **Optionales Zubehör** kommen mit, wenn sie angehakt sind. Ein Muster wird als Ganzes verschoben, ersetzt und gelöscht.
+* {cmd:harness.auxiliary_point}, {cmd:harness.auxiliary_line}, {cmd:harness.auxiliary_plane} und {cmd:harness.auxiliary_system} zeichnen Sie mit Klicken; sie helfen beim Platzieren. Ein Teil, das Sie darauf setzen, folgt ihnen.
+* {cmd:harness.annotation}: Klicken Sie an, worum es geht, und dann dorthin, wo der Text stehen soll. Für eine Anmerkung ohne Linie klicken Sie zuerst ins Freie.
+
+An einem einfach gefalteten Punkt eines Flachbandkabels zeigen zwei Arme, wie das Kabel ankommt und abgeht, mit dem Winkel dazwischen. Ziehen Sie an einem, dreht sich diese Seite des Kabels, mit Strg in Schritten.
 
 <a id="harness-attach"></a>
 ### Teile anbringen und Schutz verlegen

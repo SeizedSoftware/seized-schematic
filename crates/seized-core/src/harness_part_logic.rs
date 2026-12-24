@@ -551,6 +551,22 @@ fn placed_points(
         .collect()
 }
 
+/// What placement `o` can be aligned by (HPRJ-070), in document coordinates: its handles,
+/// mounting points and coordinate systems.
+pub fn placed_frames(project: &Document, o: &Object) -> Vec<Placement> {
+    let Some(p) = part_copy(project, o) else {
+        return Vec::new();
+    };
+    let at = window_frame(project, o);
+    w3::objects(project, p.id)
+        .into_iter()
+        .filter(|x| {
+            w3::aux(x).is_some_and(|a| is_marker(&a) || matches!(a, Aux::CoordinateSystem { .. }))
+        })
+        .map(|x| at.compose(&w3::world(project, x)))
+        .collect()
+}
+
 /// Placed leading part `o`'s clip points in document coordinates (HWS-010).
 pub fn placed_clip_points(project: &Document, o: &Object) -> Vec<(String, [f64; 3])> {
     placed_points(project, o, &|a| matches!(a, Aux::ClipPoint { .. }))

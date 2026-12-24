@@ -12,15 +12,27 @@ use crate::object::{Document, ObjectId};
 /// Document `document`'s key points: where its shown parts are placed, every point of its
 /// shown paths (their ends among them), and the snap points of its auxiliary objects.
 pub fn key_points(doc: &Document, document: ObjectId) -> Vec<Vec3> {
+    let owned = owned_key_points(doc, document).into_iter();
+    owned.map(|(_, p)| p).collect()
+}
+
+/// [`key_points`], each with the object that moves when it does: a path's control points
+/// move on their own, its ends with the path.
+pub fn owned_key_points(doc: &Document, document: ObjectId) -> Vec<(ObjectId, Vec3)> {
     let mut out = Vec::new();
     for o in doc.children(document).filter(|o| !hd::hidden(o)) {
         if o.class == hd::PLACEMENT_CLASS {
             let p = hd::position(o);
-            out.push(v3(p[0], p[1], p[2]));
+            out.push((o.id, v3(p[0], p[1], p[2])));
         } else if o.class == hd::PATH_CLASS {
-            out.extend(hpa::points(doc, o).iter().map(|p| p.at));
+            let own = hpa::control_points(doc, o.id);
+            for (k, p) in hpa::points(doc, o).iter().enumerate() {
+                let cp = k.checked_sub(1).and_then(|k| own.get(k));
+                out.push((cp.map_or(o.id, |c| c.id), p.at));
+            }
         } else if o.class == ax::CLASS {
-            out.extend(ax::snap_points(o).iter().map(|p| v3(p[0], p[1], p[2])));
+            let points = ax::snap_points(o).into_iter();
+            out.extend(points.map(|p| (o.id, v3(p[0], p[1], p[2]))));
         }
     }
     out

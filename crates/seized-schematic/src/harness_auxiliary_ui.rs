@@ -1,17 +1,20 @@
 //! Auxiliary objects and annotations in the desktop (T10.35; spec HWS-020, HWS-021): the
 //! document panel adds auxiliary points, lines, planes and coordinate systems by typed
-//! points, snaps the selected part or auxiliary object onto one of their snap points (an
-//! offset constraint follows), and adds annotations, with a leader line to the selected
-//! object or without one; the 3D view draws them.
+//! points or by clicks, snaps the selected part or auxiliary object onto one of their snap
+//! points (an offset constraint follows), and starts Annotation, whose clicks take a key point
+//! and the place of the text; the 3D view draws them.
 
 use eframe::egui;
 use seized_core::harness_auxiliary::{self as ax, Kind};
 use seized_core::harness_manipulate as hm;
 use seized_core::object::ObjectId;
-use seized_geom::view3d::{Mesh, v3};
+use seized_geom::view3d::{Mesh, Vec3, v3};
 
+use crate::handles3d::{self, PREVIEW};
+use crate::harness_aim_ui::{Aim, On};
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
+use crate::viewport3d::Mark3d;
 
 /// What the Auxiliary section holds between frames.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +24,55 @@ pub struct AuxDraft {
     pub end: [String; 3],
     pub aux: Option<ObjectId>,
     pub target: usize,
-    pub text: String,
-    pub leader: bool,
+}
+
+/// What clicks place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum What {
+    Auxiliary(Kind),
+    Annotation,
+}
+
+/// An auxiliary object or annotation being placed by clicks (T14.23).
+#[derive(Debug, Clone)]
+pub struct Aid {
+    what: What,
+    /// The point clicked first, and the object it is on.
+    first: Option<(Vec3, Option<ObjectId>)>,
+    text: String,
+    message: Option<String>,
+}
+
+impl Aid {
+    pub(crate) fn first(&self) -> Option<Vec3> {
+        self.first.map(|f| f.0)
+    }
+}
+
+impl What {
+    fn label(self) -> &'static str {
+        match self {
+            What::Auxiliary(k) => k.label(),
+            What::Annotation => "Annotation",
+        }
+    }
+
+    fn asks(self, first: bool) -> &'static str {
+        match (self, first) {
+            (What::Auxiliary(Kind::Point), _) => "Click where the point goes",
+            (What::Auxiliary(Kind::CoordinateSystem), _) => {
+                "Click where the coordinate system goes"
+            }
+            (What::Auxiliary(Kind::Line), true) => "Click where the line starts",
+            (What::Auxiliary(Kind::Line), false) => "Click where the line ends",
+            (What::Auxiliary(Kind::Plane), true) => "Click a corner of the plane",
+            (What::Auxiliary(Kind::Plane), false) => "Click the opposite corner",
+            (What::Annotation, true) => {
+                "Click the point of an object it is about, or free space for a note without a line"
+            }
+            (What::Annotation, false) => "Click where the text goes",
+        }
+    }
 }
 
 impl Default for AuxDraft {
@@ -34,8 +84,6 @@ impl Default for AuxDraft {
             end: zero(),
             aux: None,
             target: 0,
-            text: String::new(),
-            leader: true,
         }
     }
 }
@@ -90,6 +138,119 @@ impl AppState {
         let (id, c) = ax::annotate(self.project_doc()?, document, text, at, target)?;
         self.harness_project_commit("Annotation", vec![c])?;
         Ok(id)
+    }
+
+    /// Starts placing `what` by clicks.
+    pub fn start_harness_aid(&mut self, what: What) -> Result<(), String> {
+        self.required_harness_document()?;
+        self.harness_clicks_anew();
+        self.harness_aid = Some(Aid {
+            what,
+            first: None,
+            text: String::new(),
+            message: None,
+        });
+        Ok(())
+    }
+
+    /// The object `aim` is on.
+    fn harness_aimed_at(&self, aim: &Aim) -> Option<ObjectId> {
+        use seized_core::harness_paths::End;
+        match aim.on {
+            On::Free | On::Pin(End::Free(_)) => None,
+            On::Surface { on, .. } | On::Auxiliary(on) => Some(on),
+            On::Mounting { target, .. } => Some(target),
+            On::Pin(End::Pin { placement, .. }) => Some(placement),
+            On::Pin(End::Aux(id)) => Some(id),
+            On::KeyPoint => {
+                let document = self.open_harness_document_id()?;
+                let doc = self.project_doc().ok()?;
+                seized_core::harness_measure::owned_key_points(doc, document)
+                    .into_iter()
+                    .find(|(_, p)| (*p - aim.at).length() < 1e-6)
+                    .map(|(id, _)| id)
+            }
+        }
+    }
+
+    /// Takes the 3D view's click while something is placed by clicks. `true` when taken.
+    pub(crate) fn take_harness_aid_click(&mut self) -> bool {
+        if self.harness_aid.is_none() || self.open_harness_document_id().is_none() {
+            return false;
+        }
+        let Some(c) = self.view3d.clicked.take() else {
+            return false;
+        };
+        let last = self.harness_last_point();
+        let r = match self.harness_aim(&c, last) {
+            Some(aim) => self.harness_aid_click(&aim),
+            None => Err("Nothing there to take a point on".into()),
+        };
+        if let Some(a) = &mut self.harness_aid {
+            a.message = r.err();
+        }
+        true
+    }
+
+    fn harness_aid_click(&mut self, aim: &Aim) -> Result<(), String> {
+        let on = self.harness_aimed_at(aim);
+        let a = self.harness_aid.clone().ok_or("No command is waiting")?;
+        let two = match a.what {
+            What::Auxiliary(k) => matches!(k, Kind::Line | Kind::Plane),
+            // HWS-021: clicked once in free space, a note without a line.
+            What::Annotation => on.is_some(),
+        };
+        let at = |p: Vec3| [p.x, p.y, p.z];
+        match (a.what, a.first) {
+            (_, None) if two => {
+                if let Some(a) = &mut self.harness_aid {
+                    a.first = Some((aim.at, on));
+                }
+                return Ok(());
+            }
+            (What::Annotation, first) => {
+                let target = first.and_then(|(p, on)| Some((on?, at(p))));
+                self.annotate_harness(&a.text, aim.point(), target)?;
+            }
+            (What::Auxiliary(kind), first) => {
+                let (from, on) = first.unwrap_or((aim.at, on));
+                let document = self.required_harness_document()?;
+                let (id, c) = ax::add(document, kind, at(from), first.map(|_| aim.point()))?;
+                let mut cs = vec![c];
+                // HWS-020: put on an object, it follows it.
+                if let Some(on) = on {
+                    let doc = self.project_doc()?;
+                    let tie = hm::add_constraints(doc, document, on, &[id], hm::OFFSET, 0.0)?;
+                    cs.extend(tie);
+                }
+                self.harness_project_commit(kind.label(), cs)?;
+            }
+        }
+        // Ready for the next one.
+        if let Some(a) = &mut self.harness_aid {
+            a.first = None;
+        }
+        Ok(())
+    }
+
+    /// What the next click would make.
+    pub(crate) fn harness_aid_marks(&self, out: &mut Vec<Mark3d>, aim: Option<&Aim>) {
+        let Some(a) = &self.harness_aid else { return };
+        let (Some((from, _)), Some(aim)) = (a.first, aim) else {
+            return;
+        };
+        let to = aim.at;
+        if a.what == What::Auxiliary(Kind::Plane) {
+            let (x, y) = (v3(to.x, from.y, from.z), v3(from.x, to.y, from.z));
+            let opposite = v3(to.x, to.y, from.z);
+            out.push(Mark3d::Line {
+                points: vec![from, x, opposite, y, from],
+                color: PREVIEW,
+                width: 2.0,
+            });
+        } else {
+            handles3d::measured(out, &[from, to]);
+        }
     }
 
     /// The meshes of document `document`'s auxiliary objects, and a small cube where each
@@ -149,6 +310,10 @@ pub fn section(
                         s.add_harness_auxiliary(kind, point(&at)?, second).map(drop)
                     }));
                 }
+                if ui.button(i.tr("By clicks")).clicked() {
+                    let what = What::Auxiliary(d.kind);
+                    asks.push(Box::new(move |s: &mut AppState| s.start_harness_aid(what)));
+                }
             });
             // Snapping the selected object onto an auxiliary object's snap point.
             let auxes = ax::auxiliaries(doc, document);
@@ -178,8 +343,17 @@ pub fn section(
                         .response
                         .accessible_name(i.tr("Auxiliary object"));
                     if let Some(a) = chosen.map(|k| auxes[k]) {
-                        let n = ax::snap_targets(a).len();
-                        ui.add(egui::DragValue::new(&mut d.target).range(0..=n.saturating_sub(1)));
+                        let names = ax::snap_names(a);
+                        let text = names.get(d.target).copied().unwrap_or_default();
+                        egui::ComboBox::from_id_salt(("harness_aux_target", document))
+                            .selected_text(i.tr(text))
+                            .show_ui(ui, |ui| {
+                                for (k, n) in names.iter().enumerate() {
+                                    ui.selectable_value(&mut d.target, k, i.tr(n));
+                                }
+                            })
+                            .response
+                            .accessible_name(i.tr("Snap point"));
                         let target = d.target;
                         let aux = a.id;
                         if ui
@@ -197,24 +371,11 @@ pub fn section(
                     }
                 });
             }
-            // HWS-021: an annotation at the typed point.
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut d.text)
-                        .hint_text(i.tr("Annotation"))
-                        .desired_width(120.0),
-                );
-                ui.checkbox(&mut d.leader, i.tr("Leader line to the selected object"));
-                if ui.button(i.tr("Annotate")).clicked() {
-                    let (text, at) = (d.text.clone(), d.at.clone());
-                    let target = selected
-                        .filter(|_| d.leader)
-                        .and_then(|id| Some((id, hm::origin(doc, doc.get(id)?))));
-                    asks.push(Box::new(move |s: &mut AppState| {
-                        s.annotate_harness(&text, point(&at)?, target).map(drop)
-                    }));
-                }
-            });
+            if ui.button(i.tr("Annotation")).clicked() {
+                asks.push(Box::new(|s: &mut AppState| {
+                    s.start_harness_aid(What::Annotation)
+                }));
+            }
             for a in ax::annotations(doc, document) {
                 ui.label(format!(
                     "{}{}",
@@ -227,6 +388,74 @@ pub fn section(
                 ));
             }
         });
+}
+
+/// The command bar of what is placed by clicks.
+pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    let Some(mut a) = state.harness_aid.take() else {
+        return;
+    };
+    let i = state.i18n.clone();
+    let mut open = true;
+    egui::Window::new(i.tr(a.what.label()))
+        .id(egui::Id::unique("harness_aid"))
+        .open(&mut open)
+        .resizable(false)
+        .anchor(egui::Align2::LEFT_BOTTOM, [12.0, -40.0])
+        .show(ctx, |ui| {
+            if a.what == What::Annotation {
+                ui.horizontal(|ui| {
+                    let l = ui.label(i.tr("Text"));
+                    ui.add(crate::widgets::text_field(&mut a.text, 200.0))
+                        .labelled_by(l.id);
+                });
+            }
+            ui.label(i.tr(a.what.asks(a.first.is_none())));
+            if let Some(m) = &a.message {
+                ui.colored_label(ui.visuals().warn_fg_color, m);
+            }
+        });
+    if open {
+        state.harness_aid = Some(a);
+    }
+}
+
+pub fn register(r: &mut seized_core::action::ActionRegistry<AppState>) {
+    use seized_core::action::{ActionDef, ActionError, KeyScope};
+    for (id, desc, what) in [
+        (
+            "harness.auxiliary_point",
+            "Put an auxiliary point where is clicked",
+            What::Auxiliary(Kind::Point),
+        ),
+        (
+            "harness.auxiliary_line",
+            "Draw an auxiliary line between two clicks",
+            What::Auxiliary(Kind::Line),
+        ),
+        (
+            "harness.auxiliary_plane",
+            "Draw an auxiliary plane from corner to corner",
+            What::Auxiliary(Kind::Plane),
+        ),
+        (
+            "harness.auxiliary_system",
+            "Put an auxiliary coordinate system where is clicked",
+            What::Auxiliary(Kind::CoordinateSystem),
+        ),
+        (
+            "harness.annotation",
+            "Write a note in the 3D document, with a line to what it is about or without one",
+            What::Annotation,
+        ),
+    ] {
+        r.register(
+            ActionDef::new(id, what.label(), desc)
+                .scope(KeyScope::View3d)
+                .ui_only(),
+            move |s: &mut AppState, _| s.start_harness_aid(what).map_err(ActionError::Failed),
+        );
+    }
 }
 
 #[cfg(test)]
