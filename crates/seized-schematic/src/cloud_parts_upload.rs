@@ -603,8 +603,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(there(&db.id), ["A.1", "B.1"]);
-        // A duplicate ERP number aborts the upload and stands in the messages.
-        let c = part(&mut s, "C.1", "200");
+        // A duplicate ERP number aborts the upload and stands in the messages. Within one slot
+        // the database refuses it; across the slots only the check finds it.
+        let c = part(&mut s, "C.1", "");
+        let mut twice = erp(c, "200");
+        if let Change::SetProp { slot, .. } = &mut twice {
+            *slot = 2;
+        }
+        let db = s.parts_database().unwrap();
+        db.session.commit("erp", vec![twice]).unwrap();
         let refused = s
             .upload_parts_data(&conn, &What::Parts(vec![c]), &Target::New("Bad".into()))
             .unwrap_err();
