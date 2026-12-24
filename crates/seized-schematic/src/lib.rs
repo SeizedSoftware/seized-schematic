@@ -391,6 +391,7 @@ mod user_props_ui;
 mod value_field;
 mod verification_ui;
 mod view_history;
+mod view_windows3d_ui;
 mod viewer_publish;
 mod viewport3d;
 mod widgets;

@@ -917,8 +917,14 @@ pub struct AppState {
     pub parts_upgrade_prompt: bool,
     /// The check after an abnormal end of the parts editor (NEWS-002).
     pub parts_check: Option<crate::parts_ui::PartsCheck>,
-    /// The 3D view (ADR-0118).
+    /// The 3D view worked in (ADR-0118).
     pub view3d: crate::viewport3d::Viewport3d,
+    /// Whose view that is, and the views of the other windows (P3D-004).
+    pub active_view3d: crate::view_windows3d_ui::Slot,
+    pub views3d:
+        std::collections::BTreeMap<crate::view_windows3d_ui::Slot, crate::viewport3d::Viewport3d>,
+    /// The focused tab the 3D commands followed last.
+    pub focused_view3d: Option<crate::dock::Tab>,
     /// Part models loaded for the 3D view, by hash (ADR-0120: stored files never change, so
     /// a loaded model stays valid).
     /// The 3D items selected in the layout space navigator (P3D-026).
@@ -1368,6 +1374,9 @@ impl AppState {
             parts_upgrade_prompt: false,
             parts_check: None,
             view3d: Default::default(),
+            active_view3d: None,
+            views3d: Default::default(),
+            focused_view3d: None,
             models3d: Default::default(),
             drawn3d: Default::default(),
             selection3d: Vec::new(),

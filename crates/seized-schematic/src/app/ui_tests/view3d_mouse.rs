@@ -1630,3 +1630,104 @@ fn an_enclosure_is_exchanged_for_the_macro_variant_chosen() {
     assert!(misplaced && panels == 0);
     assert!(status.contains("Mounting rail"), "{status}");
 }
+
+#[test]
+fn a_layout_space_has_a_window_of_its_own_and_commands_go_to_the_one_clicked() {
+    // P3D-004, Open in new window.
+    use crate::dock::Tab;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut h = harness(tmp.path());
+    let s = &mut h.state_mut().state;
+    s.create_project(tmp.path(), "P").unwrap();
+    let mut spaces = Vec::new();
+    for _ in 0..2 {
+        let space = s.new_layout_space().unwrap();
+        let size = (600.0, 300.0, 700.0);
+        let kind = EnclosureType::Component;
+        spaces.push((space, s.place_enclosure(space, size, kind).unwrap()));
+    }
+    let [(one, box1), (two, box2)] = spaces[..] else {
+        unreachable!()
+    };
+    s.open_layout_space(one).unwrap();
+    s.selection3d = vec![box1];
+    s.open_layout_space_window(two).unwrap();
+    h.run_steps(4);
+    let s = &h.state().state;
+    assert!(
+        !s.dock
+            .find_tab(&Tab::LayoutSpace(two))
+            .unwrap()
+            .surface
+            .is_main()
+    );
+    assert_eq!(s.view3d.layout_space, Some(two));
+    assert_eq!(s.views3d[&None].layout_space, Some(one), "both show");
+    h.get_by_label("3D view – 2");
+
+    // A command started in the window ends when the other view is clicked, and a click there
+    // selects there.
+    command(&mut h, "Place", "Mounting rail");
+    assert!(h.state().state.tools3d.running.is_some());
+    let window = h
+        .state()
+        .state
+        .dock
+        .find_tab(&Tab::LayoutSpace(two))
+        .unwrap();
+    let state = &mut h.state_mut().state;
+    let w = state.dock.get_window_state_mut(window.surface).unwrap();
+    w.set_position(egui::pos2(0.0, 150.0))
+        .set_size(egui::vec2(420.0, 400.0));
+    h.run_steps(4);
+    let middle = |s: &AppState, slot| {
+        let view = if s.active_view3d == slot {
+            &s.view3d
+        } else {
+            &s.views3d[&slot]
+        };
+        view.on_screen(v3(300.0, 150.0, 350.0))
+    };
+    // The body clicked, of that enclosure.
+    let within = |s: &AppState, enclosure| {
+        let doc = &s.session().unwrap().doc;
+        let [id] = s.selection3d[..] else {
+            return false;
+        };
+        id == enclosure || doc.get(id).unwrap().parent == Some(enclosure)
+    };
+    let press = |h: &mut Checked, at| {
+        h.hover_at(at);
+        h.run_steps(2);
+        button(h, at, true, egui::Modifiers::NONE);
+        h.run_steps(1);
+        button(h, at, false, egui::Modifiers::NONE);
+        h.run_steps(3);
+    };
+    let at = middle(&h.state().state, None);
+    press(&mut h, at);
+    let s = &h.state().state;
+    assert_eq!((s.active_view3d, s.view3d.layout_space), (None, Some(one)));
+    assert!(s.tools3d.running.is_none());
+    assert!(within(s, box1), "{:?}", s.selection3d);
+    let at = middle(s, Some(two));
+    press(&mut h, at);
+    assert_eq!(h.state().state.active_view3d, Some(two));
+    assert!(within(&h.state().state, box2));
+    let idle = "Click an item to select it, drag a frame to select several";
+    assert!(
+        h.query_by_label(idle).is_some(),
+        "nothing selected in the other view"
+    );
+
+    // Opened again it is the same window; deleted, the window closes.
+    let s = &mut h.state_mut().state;
+    s.open_layout_space(one).unwrap();
+    s.open_layout_space(two).unwrap();
+    assert_eq!(s.active_view3d, Some(two));
+    s.delete_layout_space(two).unwrap();
+    h.run_steps(3);
+    let s = &h.state().state;
+    assert!(s.dock.find_tab(&Tab::LayoutSpace(two)).is_none());
+    assert_eq!((s.view3d.layout_space, s.views3d.len()), (Some(one), 0));
+}

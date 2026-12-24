@@ -2548,6 +2548,12 @@ impl egui_stack::TabViewer for DockViewer<'_> {
         {
             return title.into();
         }
+        if let Tab::LayoutSpace(id) = tab
+            && let Some(o) = self.state.session().and_then(|s| s.doc.get(*id))
+        {
+            let name = seized_core::layout_space::label(o);
+            return format!("{} – {name}", self.state.i18n.tr(tab.title())).into();
+        }
         // UI-046: an additional navigator names its project group.
         if let Tab::Navigator(n) = tab
             && let Some(nav) = self.state.project_groups().navigators.get(usize::from(*n))
@@ -2827,6 +2833,7 @@ impl eframe::App for SeizedSchematicApp {
             if !gone.is_empty() {
                 crate::dock::prune_pages(&mut s.dock, |id| !gone.contains(&id));
             }
+            s.settle_views3d();
             s.refresh_edited_report();
             s.ask_unexplained();
             s.prune_element_selection();
@@ -2889,6 +2896,7 @@ impl eframe::App for SeizedSchematicApp {
             {
                 s.focus_page(id);
             }
+            s.follow_focused_view3d();
             s.dock = layout;
             s.remember_layout(ui.ctx());
         });

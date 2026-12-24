@@ -35,6 +35,11 @@ impl AppState {
         doc.get(id)
             .filter(|o| o.class == layout_space::CLASS)
             .ok_or("the layout space no longer exists")?;
+        // Its own window shows it (P3D-004), else the 3D view of the workspace.
+        if crate::dock::contains(&self.dock, crate::dock::Tab::LayoutSpace(id)) {
+            return self.open_layout_space_window(id);
+        }
+        self.activate_view3d(None);
         self.view3d.open(id);
         // PRJ-054: one user at a time changes a layout space.
         self.lock_opened_page(id, "layout space");
@@ -108,6 +113,7 @@ fn representation_menu(state: &mut AppState, ui: &mut eframe::egui::Ui, i: &crat
 enum Ask {
     New,
     Open(ObjectId),
+    OpenWindow(ObjectId),
     /// A layout space ctrl-clicked for the production-planning export (NEWS-019).
     ChooseSpace(ObjectId),
     Properties(ObjectId),
@@ -362,6 +368,10 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             crate::widgets::form_context_menu(&r, |ui| {
                 if ui.button(i.tr("Open")).clicked() {
                     ask = Some(Ask::Open(o.id));
+                    ui.close();
+                }
+                if ui.button(i.tr("Open in new window")).clicked() {
+                    ask = Some(Ask::OpenWindow(o.id));
                     ui.close();
                 }
                 if ui.button(i.tr("Properties")).clicked() {
@@ -785,6 +795,7 @@ pub fn show(state: &mut AppState, ui: &mut eframe::egui::Ui) {
             .new_layout_space()
             .map(|id| state.layout_space_properties(id)),
         Some(Ask::Open(id)) => state.open_layout_space(id),
+        Some(Ask::OpenWindow(id)) => state.open_layout_space_window(id),
         Some(Ask::ChooseSpace(id)) => {
             let chosen = &mut state.layout_space_selection;
             match chosen.iter().position(|x| *x == id) {

@@ -142,6 +142,8 @@ A double click on a handle in the layout space navigator opens its properties, a
 
 When a part has got new dimensions or another 3D macro, right-click its placements in the layout space navigator and choose **Update part placement**. This also updates what is below the entry. The program lists the devices first. Each is drawn anew on the same corner, and what is mounted on it stays. When you chose parts in the 3D layout first, **Update main elements** in the menu of the layout space gives them to the devices on the schematic pages with the same full device tag.
 
+To see several layout spaces at once, right-click one in the layout space navigator and choose **Open in new window**. The commands above a view work in the window you clicked last. A command that is still running ends when you click into another window.
+
 To replace an enclosure, right-click it in the layout space navigator and choose **Exchange parts…**. Choose the new part and, when its 3D macro has several, the variant. What is mounted in the enclosure stays on the same spot of the same panel. What has no mounting surface in the new enclosure is listed below **Incorrectly placed** until you move it to a surface. Accessories stay when the new part names them too. Close gaps to the enclosures beside it by hand.
 
 The properties of an item have the tab **Part placement (3D)**. **Used drilling pattern** chooses one of the drilling patterns of the project for this item instead of those of its part. An item that is **Immovably attached to superior item** takes that item along when you move it, as a door takes its enclosure.
