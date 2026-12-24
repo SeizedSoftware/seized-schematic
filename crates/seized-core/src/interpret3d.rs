@@ -564,7 +564,13 @@ mod tests {
             (p3::world(&s.doc, p).translation - (tpl_at + v3(5000.0, 0.0, 0.0))).length() < 1e-6
         );
         // Again: the surface is there already.
-        let (_, c) = apply(&s.doc, &new, &of(tpl[1]), &bounds).unwrap();
+        let bounds = |o: &Object| crate::collision3d::stored_bounds(&s.doc, o);
+        let template = Template {
+            doc: &s.doc,
+            root: Some(tpl[1]),
+            bounds: &bounds,
+        };
+        let (_, c) = apply(&s.doc, &new, &template, &bounds).unwrap();
         let logic = |c: &&Change| matches!(c, Change::Insert(o) if o.class == lg::CLASS);
         assert_eq!(c.iter().filter(logic).count(), 0);
         // The bolt is like nothing of the enclosure.
