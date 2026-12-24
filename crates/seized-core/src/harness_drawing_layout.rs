@@ -45,6 +45,8 @@ pub struct Pin {
     pub side: EndSide,
     /// The object and the pin it ends at.
     pub placement: Option<ObjectId>,
+    /// That pin, in the object's part.
+    pub of: Option<ObjectId>,
     pub object: String,
     pub pin: String,
 }
@@ -610,6 +612,10 @@ pub fn graph(
                 wire: w.id,
                 side: *side,
                 placement,
+                of: match e {
+                    End::Pin { pin, .. } => Some(*pin),
+                    _ => None,
+                },
                 object,
                 pin,
             });

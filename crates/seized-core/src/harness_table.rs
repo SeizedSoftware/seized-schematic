@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use seized_geom::{Point, Shape, pt};
+use seized_geom::{Point, Shape, Transform, pt};
 
 use crate::command::Change;
 use crate::graphics;
@@ -87,25 +87,30 @@ pub struct Import {
     pub rows: Option<(usize, usize)>,
 }
 
-/// The cells of text `text` read as `how` says (HLIB-062: e.g. columns 5–10, rows 7–11).
-/// Quoted fields keep their separators.
-pub fn import(text: &str, how: &Import) -> Vec<Vec<String>> {
-    let lines = text
-        .lines()
-        .filter(|l| how.ignore.is_none_or(|c| !l.starts_with(c)));
-    let in_range = |k: usize, r: Option<(usize, usize)>| r.is_none_or(|(a, b)| k >= a && k <= b);
-    lines
-        .enumerate()
-        .filter(|(k, _)| in_range(k + 1, how.rows))
-        .map(|(_, l)| {
-            split(l, how.separator)
-                .into_iter()
-                .enumerate()
-                .filter(|(k, _)| in_range(k + 1, how.columns))
-                .map(|(_, c)| c)
+impl Import {
+    /// The cells of `rows` this takes (HLIB-062: e.g. columns 5–10, rows 7–11).
+    pub fn take(&self, rows: impl Iterator<Item = Vec<String>>) -> Vec<Vec<String>> {
+        fn within<T>(all: impl Iterator<Item = T>, r: Option<(usize, usize)>) -> Vec<T> {
+            let (from, to) = r.unwrap_or((1, usize::MAX));
+            all.enumerate()
+                .filter(|(k, _)| (from..=to).contains(&(k + 1)))
+                .map(|(_, x)| x)
                 .collect()
-        })
-        .collect()
+        }
+        within(rows, self.rows)
+            .into_iter()
+            .map(|r| within(r.into_iter(), self.columns))
+            .collect()
+    }
+}
+
+/// The cells of text `text` read as `how` says. Quoted fields keep their separators.
+pub fn import(text: &str, how: &Import) -> Vec<Vec<String>> {
+    how.take(
+        text.lines()
+            .filter(|l| how.ignore.is_none_or(|c| !l.starts_with(c)))
+            .map(|l| split(l, how.separator)),
+    )
 }
 
 fn split(line: &str, sep: char) -> Vec<String> {
@@ -128,13 +133,16 @@ fn split(line: &str, sep: char) -> Vec<String> {
     out.into_iter().map(|s| s.trim().to_string()).collect()
 }
 
-/// How a part of a table's text looks: its font (as text elements number them), size in mm
-/// and colour.
+/// How a part of a table's text looks: its font (as text elements number them), size in mm,
+/// colour and style.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TextStyle {
     pub font: i64,
     pub size: f64,
     pub color: i64,
+    pub bold: bool,
+    pub italic: bool,
 }
 
 impl Default for TextStyle {
@@ -143,6 +151,8 @@ impl Default for TextStyle {
             font: 1,
             size: 3.5,
             color: 0,
+            bold: false,
+            italic: false,
         }
     }
 }
@@ -199,8 +209,10 @@ pub struct Look {
     pub note: TextStyle,
     pub grid: LineStyle,
     pub border: LineStyle,
-    /// Neither the border nor the grid show (HDOC-015: a notes table without border).
-    pub no_lines: bool,
+    /// The border does not show (HDOC-015: a notes table without border).
+    pub no_border: bool,
+    /// The lines between the cells do not show.
+    pub no_grid: bool,
     /// Columns' widths as shares of the table's; none or too few: all alike.
     pub widths: Vec<f64>,
     /// The title moved from its place above the table's left corner (HDOC-023's handle).
@@ -333,7 +345,7 @@ pub fn layout(t: &Table, a: Point, b: Point) -> Vec<Piece> {
         }
     }
     let line = |a, b| Piece::Line(Shape::Line { a, b }, look.grid);
-    let lines = !look.no_lines;
+    let lines = !look.no_grid;
     for x in xs[1..m].iter().filter(|_| lines) {
         out.push(line(pt(*x, y0), pt(*x, y1)));
     }
@@ -351,10 +363,10 @@ pub fn layout(t: &Table, a: Point, b: Point) -> Vec<Piece> {
         out.push(line(pt(x0, y), pt(x1, y)));
     }
     let border = Shape::rect(pt(x0, y0), pt(x1, y1));
-    out.push(if lines {
-        Piece::Line(border, look.border)
-    } else {
+    out.push(if look.no_border {
         Piece::Hidden(border)
+    } else {
+        Piece::Line(border, look.border)
     });
     for (r, row) in rows.iter().enumerate() {
         let style = if t.is_header(r, rows.len()) {
@@ -408,14 +420,15 @@ pub fn layout(t: &Table, a: Point, b: Point) -> Vec<Piece> {
     out
 }
 
-/// The element drawing piece `p` in `window`.
-fn element(window: ObjectId, p: Piece) -> (ObjectId, Change) {
+/// The element drawing piece `p` in `window`, moved by `placed`.
+fn element(window: ObjectId, p: Piece, placed: &Transform) -> (ObjectId, Change) {
     use crate::format as f;
     let (shape, props): (Shape, Vec<(&str, Value)>) = match p {
         Piece::Text(at, text, s) => {
+            let along = placed.apply_vector(pt(1.0, 0.0));
             return crate::text::new_text(
                 window,
-                at,
+                placed.apply(at),
                 [
                     (crate::text::CONTENT_KEY, Value::Text(text)),
                     (crate::text::SIZE_KEY, Value::Coord(s.size)),
@@ -426,6 +439,12 @@ fn element(window: ObjectId, p: Piece) -> (ObjectId, Change) {
                         Value::Int(f::Choice::code(crate::text::Alignment::BasisLeft)),
                     ),
                     (f::COLOR_KEY, Value::Int(s.color)),
+                    (crate::text::BOLD_KEY, Value::Bool(s.bold)),
+                    (crate::text::ITALIC_KEY, Value::Bool(s.italic)),
+                    (
+                        crate::text::ANGLE_KEY,
+                        Value::Dec(along.y.atan2(along.x).to_degrees()),
+                    ),
                 ],
             );
         }
@@ -456,7 +475,7 @@ fn element(window: ObjectId, p: Piece) -> (ObjectId, Change) {
             ],
         ),
     };
-    let (id, c) = graphics::new_element(window, shape);
+    let (id, c) = graphics::new_element(window, shape.transform(placed));
     let Change::Insert(mut o) = c else {
         return (id, c);
     };
@@ -466,13 +485,18 @@ fn element(window: ObjectId, p: Piece) -> (ObjectId, Change) {
     (id, Change::Insert(o))
 }
 
+/// Where a table stands that is not turned.
+fn still() -> Transform {
+    Transform::translate(pt(0.0, 0.0))
+}
+
 /// A new table in window `window` from `a` to `b`: its group holding the settings and the
 /// generated lines and texts.
 pub fn add(window: ObjectId, t: &Table, a: Point, b: Point) -> (ObjectId, Vec<Change>) {
     let mut members = Vec::new();
     let mut out = Vec::new();
     for p in layout(t, a, b) {
-        let (id, c) = element(window, p);
+        let (id, c) = element(window, p, &still());
         members.push(id);
         out.push(c);
     }
@@ -509,6 +533,42 @@ const KEPT: [&str; 4] = [
 /// Table `group` with new settings or cells drawn from `a` to `b`: its drawing replaced,
 /// the group and what the user set on it kept.
 pub fn redraw(doc: &Document, group: ObjectId, t: &Table, a: Point, b: Point) -> Vec<Change> {
+    redraw_at(doc, group, t, (a, b), &still())
+}
+
+/// Table `group` with new settings or cells, drawn where it stands and turned as it is.
+pub fn update(doc: &Document, group: ObjectId, t: &Table) -> Result<Vec<Change>, String> {
+    of(doc, group).ok_or("Not a table")?;
+    // The border is the largest of its rectangles; backgrounds are the others.
+    let (corner, width, height, angle) = crate::groups::members(doc, group)
+        .into_iter()
+        .filter_map(|id| graphics::shape_of(doc.get(id)?))
+        .filter_map(|s| match s {
+            Shape::Rectangle {
+                corner,
+                width,
+                height,
+                angle,
+            } => Some((*corner, *width, *height, *angle)),
+            _ => None,
+        })
+        .max_by(|a, b| (a.1 * a.2).total_cmp(&(b.1 * b.2)))
+        .ok_or("The table has no border")?;
+    let (a, b) = (
+        pt(corner.x, corner.y + height),
+        pt(corner.x + width, corner.y),
+    );
+    let turned = Transform::rotate(angle, corner);
+    Ok(redraw_at(doc, group, t, (a, b), &turned))
+}
+
+fn redraw_at(
+    doc: &Document,
+    group: ObjectId,
+    t: &Table,
+    (a, b): (Point, Point),
+    placed: &Transform,
+) -> Vec<Change> {
     let Some(window) = doc.get(group).and_then(|g| g.parent) else {
         return Vec::new();
     };
@@ -524,7 +584,7 @@ pub fn redraw(doc: &Document, group: ObjectId, t: &Table, a: Point, b: Point) ->
         .unwrap_or_default();
     let mut out: Vec<Change> = members.into_iter().map(Change::Remove).collect();
     for p in layout(t, a, b) {
-        if let (_, Change::Insert(mut o)) = element(window, p) {
+        if let (_, Change::Insert(mut o)) = element(window, p, placed) {
             for (k, v) in &kept {
                 o.props.insert_raw(k, 0, v.clone());
             }
@@ -665,6 +725,35 @@ mod tests {
         t.look.odd_back.opacity = 50.0;
         assert_eq!(fills(&t).len(), 1);
         assert_ne!(fills(&t), [1]);
+    }
+
+    #[test]
+    fn a_turned_table_is_drawn_again_where_it_stands() {
+        let mut doc = Document::new();
+        let w = crate::object::Object::new("harness_w2d");
+        let wid = w.id;
+        doc.insert(w);
+        let t = Table::empty(2, 2);
+        let (g, cs) = add(wid, &t, pt(0.0, 20.0), pt(20.0, 0.0));
+        crate::command::apply_raw(&mut doc, cs);
+        let turn = Transform::rotate(90.0, pt(0.0, 0.0));
+        let cs = crate::harness_window2d::transform(&doc, &[g], &turn);
+        crate::command::apply_raw(&mut doc, cs);
+        let mut t2 = t;
+        t2.cells[0][0] = "A".into();
+        t2.look.no_border = true;
+        t2.look.odd_back.opacity = 100.0;
+        let cs = update(&doc, g, &t2).unwrap();
+        crate::command::apply_raw(&mut doc, cs);
+        assert_eq!(of(&doc, g), Some(t2));
+        // Still the same group, still where it was turned to.
+        let texts: Vec<_> = crate::groups::members(&doc, g)
+            .into_iter()
+            .filter_map(|id| doc.get(id))
+            .filter(|o| o.class == crate::props::class::TEXT)
+            .filter_map(graphics::shape_of)
+            .collect();
+        assert_eq!(*texts[0], Shape::Point { at: pt(-11.0, 1.0) });
     }
 
     #[test]
