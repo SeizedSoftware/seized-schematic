@@ -150,6 +150,7 @@ pub fn tree(doc: &Document, document: ObjectId) -> Vec<Group> {
                 hpa::AUX_PIN_CLASS,
                 bx::CLASS,
                 crate::harness_terminal_strips::CLASS,
+                crate::harness_background::CLASS,
                 hp::CLASS,
                 ha::CLASS,
                 at::CLASS,
@@ -364,6 +365,7 @@ fn named(doc: &Document, id: ObjectId) -> String {
     }
     [
         hp::NAME_KEY,
+        crate::harness_background::NAME_KEY,
         ha::PART_KEY,
         at::PART_KEY,
         crate::harness_auxiliary::TEXT_KEY,

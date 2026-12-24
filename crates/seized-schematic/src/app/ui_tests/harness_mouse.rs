@@ -325,3 +325,117 @@ fn the_levels_of_a_cable_go_to_their_pins_one_after_the_other() {
         (Some(ends[0]), &ends[1..])
     );
 }
+
+#[test]
+fn a_path_is_bent_and_its_dimension_edited_on_the_workdesk() {
+    use seized_core::harness_workdesk as wd;
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _) = workspace(tmp.path());
+    let variant = hpj::variants(doc(&h))[0].id;
+    let desk = hpj::documents(doc(&h), variant, hpj::DocKind::Workdesk)[0].id;
+    let s = &mut h.state_mut().state;
+    s.open_harness_document(desk).unwrap();
+    s.start_harness_path(hpa::PathKind::Bundle).unwrap();
+    for p in [[0.0; 3], [50.0, 0.0, 0.0], [100.0, 0.0, 0.0]] {
+        s.harness_path_point(p).unwrap();
+    }
+    let b = s.finish_harness_path(None).unwrap();
+    look(&mut h, Viewpoint::Top);
+    h.state_mut().state.selection3d = vec![b];
+    let at = |h: &Checked| -> Vec<Vec3> {
+        let doc = doc(h);
+        hpa::points(doc, doc.get(b).unwrap())
+            .iter()
+            .map(|p| p.at)
+            .collect()
+    };
+    // The middle point, then its right neighbour; the mouse turns it to the next sector.
+    h.state_mut().state.start_harness_bend().unwrap();
+    h.run_steps(2);
+    click(&mut h, v3(50.0, 0.0, 0.0));
+    click(&mut h, v3(100.0, 0.0, 0.0));
+    let s = &h.state().state;
+    assert!(s.harness_bends(), "{:?} {:?}", s.harness_bend, message(&h));
+    click(&mut h, v3(52.0, 40.0, 0.0));
+    let p = at(&h);
+    assert!((p[2] - v3(50.0, 50.0, 0.0)).length() < 1e-6, "{p:?}");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.state().state.harness_bend.is_none());
+    // The first segment's dimension stands 12 mm above it: clicked, it takes a new length.
+    click(&mut h, v3(15.0, 12.0, 0.0));
+    let chosen = h.state().state.chosen_harness_dimension();
+    assert_eq!(chosen.map(|d| d.0.segment), Some(0));
+    h.run_steps(2);
+    h.get_by_label("Flipped").click();
+    h.run_steps(2);
+    let o = doc(&h).get(b).unwrap();
+    assert!(wd::dimensions(doc(&h), o)[0].flipped);
+    click(&mut h, v3(15.0, -12.0, 0.0));
+    h.key_press(egui::Key::Delete);
+    h.run_steps(2);
+    let o = doc(&h).get(b).unwrap();
+    assert_eq!(wd::dimensions(doc(&h), o)[0].segment, 1);
+}
+
+/// HPRJ-047, HPRJ-048: a drawing by its lower-left corner and its width, an image by two
+/// corners, both clicked; a typed width brings the height along.
+#[test]
+fn a_drawing_and_an_image_are_placed_by_clicks() {
+    use seized_core::harness_background::{self as bg, Kind};
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut h, _) = workspace(tmp.path());
+    let png = tmp.path().join("photo.png");
+    image::RgbaImage::from_pixel(64, 32, image::Rgba([200, 10, 10, 255]))
+        .save(&png)
+        .unwrap();
+    let dxf = tmp.path().join("board.dxf");
+    std::fs::write(
+        &dxf,
+        "0\nSECTION\n2\nENTITIES\n0\nLINE\n8\n0\n10\n0\n20\n0\n11\n200\n21\n100\n0\nENDSEC\n0\nEOF\n",
+    )
+    .unwrap();
+    look(&mut h, Viewpoint::Top);
+    let placed = |h: &Checked| {
+        let s = &h.state().state;
+        let o = doc(h).get(s.selection3d[0]).unwrap();
+        (o.text(bg::NAME_KEY).to_string(), bg::size(o))
+    };
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5;
+    let s = &mut h.state_mut().state;
+    s.start_harness_background(Kind::Drawing, &dxf).unwrap();
+    h.run_steps(2);
+    click(&mut h, v3(-20.0, 10.0, 0.0));
+    click(&mut h, v3(40.0, 30.0, 0.0));
+    let (name, size) = placed(&h);
+    assert!(
+        name == "board" && near(size, (60.0, 30.0)),
+        "{name} {size:?}"
+    );
+    let s = &mut h.state_mut().state;
+    s.start_harness_background(Kind::Image, &png).unwrap();
+    h.run_steps(2);
+    click(&mut h, v3(-20.0, 0.0, 0.0));
+    click(&mut h, v3(20.0, -30.0, 0.0));
+    let (name, size) = placed(&h);
+    assert!(
+        name == "photo" && near(size, (40.0, 20.0)),
+        "{name} {size:?}"
+    );
+    // Typed: the height follows the width, and Place needs no click.
+    let s = &mut h.state_mut().state;
+    s.start_harness_background(Kind::Image, &png).unwrap();
+    h.run_steps(2);
+    let field = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Width (mm)");
+    field.click();
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    h.run_steps(1);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Width (mm)")
+        .type_text("90");
+    h.run_steps(2);
+    h.get_by_label("Place").click();
+    h.run_steps(2);
+    assert!(h.state().state.harness_background_placing.is_none());
+    assert!(near(placed(&h).1, (90.0, 45.0)), "{:?}", placed(&h));
+}

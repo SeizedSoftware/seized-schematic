@@ -57,6 +57,10 @@ pub struct Mouse {
     pub zoom_area: bool,
     /// The chosen point of the one selected path.
     pub point: Option<PathPoint>,
+    /// The chosen active dimension: its path and segment.
+    pub dimension: Option<PathPoint>,
+    /// The side of it that stays when its length changes.
+    pub anchor: wd::Anchor,
     grabbed: Option<Grabbed>,
     hovered: Option<ObjectId>,
 }
@@ -94,7 +98,7 @@ impl AppState {
     }
 
     /// The point of the selected path under `c`.
-    fn harness_point_under(&self, c: &Click) -> Option<PathPoint> {
+    pub(crate) fn harness_point_under(&self, c: &Click) -> Option<PathPoint> {
         let (ray, reach) = (c.ray(), self.view3d.reach());
         self.harness_path_points()
             .into_iter()
@@ -272,6 +276,14 @@ impl AppState {
     }
 
     fn harness_dragged(&mut self, d: &Dragged) -> Result<(), String> {
+        // HWS-032: the drag turns the path; where it goes is drawn meanwhile.
+        if self.harness_bends() {
+            return if d.done {
+                self.bend_harness_to(&d.to)
+            } else {
+                Ok(())
+            };
+        }
         let grabbed = match self.harness_mouse.grabbed {
             Some(g) => g,
             None => {
@@ -508,6 +520,8 @@ impl AppState {
             || self.harness_reshape.is_some()
             || self.harness_attaching.is_some()
             || self.harness_points.is_some()
+            || self.harness_bend.is_some()
+            || self.harness_background_placing.is_some()
             || self.harness_reconnect.is_some()
     }
 
@@ -517,6 +531,8 @@ impl AppState {
             | self.harness_attaching.take().is_some()
             | self.harness_adding.take().is_some()
             | self.harness_points.take().is_some()
+            | self.harness_bend.take().is_some()
+            | self.harness_background_placing.take().is_some()
             | self.harness_reconnect.take().is_some()
             | self.end_hub_placing()
             | self.end_harness_prototype()
@@ -541,6 +557,9 @@ impl AppState {
             return;
         }
         let m = &mut self.harness_mouse;
+        if esc && m.dimension.take().is_some() {
+            return;
+        }
         if esc && !std::mem::take(&mut m.zoom_area) && m.point.take().is_none() {
             m.handles = None;
             // HPRJ-065: what was shown stays shown.
@@ -551,6 +570,10 @@ impl AppState {
         if del && !self.selection3d.is_empty() {
             let r = match self.chosen_harness_point() {
                 Some((p, _)) => self.remove_harness_point(p),
+                None if self.chosen_harness_dimension().is_some() => {
+                    let d = self.harness_mouse.dimension.expect("just seen");
+                    self.delete_harness_dimension(d.path, d.k)
+                }
                 None => self.delete_harness_selection(),
             };
             self.harness_report(r);
@@ -628,6 +651,11 @@ impl AppState {
                 }),
         );
         self.harness_drag_marks(&mut out, &shapes, hover);
+        let pointer = self.view3d.dragged.map(|d| d.to).or(hover.copied());
+        if let Some(c) = pointer {
+            self.harness_bend_marks(&mut out, &c);
+            self.harness_background_marks(&mut out, &c);
+        }
         let tip = self
             .harness_mouse
             .hovered

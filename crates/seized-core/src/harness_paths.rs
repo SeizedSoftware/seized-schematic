@@ -441,8 +441,7 @@ pub fn finish(
         o.props
             .insert_raw(COLOR_KEY, 0, Value::Text(DEFAULT_BUNDLE_COLOR.into()));
     }
-    let segments = d.points.len() + 1;
-    for (k, v) in crate::harness_doc_prefs::new_path(doc, document, d.kind, part, segments) {
+    for (k, v) in crate::harness_doc_prefs::new_path(doc, document, d.kind, part) {
         o.props.insert_raw(k, 0, v);
     }
     let id = o.id;

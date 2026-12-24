@@ -39,8 +39,6 @@ pub struct Panel {
     pub props: crate::harness_properties_ui::PropsDraft,
     /// The workdesk section (HPRJ-038).
     pub workdesk: crate::harness_workdesk_ui::WorkdeskDraft,
-    /// The drawings and images section (HPRJ-047, HPRJ-048).
-    pub backgrounds: crate::harness_background_ui::BackgroundDraft,
     /// The Manipulate section (HPRJ-060, HPRJ-071, HPRJ-078).
     pub manipulate: crate::harness_manipulate_ui::ManipulateDraft,
     /// The auxiliary objects and annotations section (HWS-020, HWS-021).
@@ -128,7 +126,7 @@ impl AppState {
         let Some(c) = self.view3d.clicked.take() else {
             return;
         };
-        if self.choose_harness_point(&c) {
+        if self.choose_harness_point(&c) || self.choose_harness_dimension(&c) {
             return;
         }
         let hits = self.harness_objects_under(&c);
@@ -212,6 +210,10 @@ impl AppState {
             let to = crate::harness_workdesk_ui::moved(o, key, v);
             return self.move_harness_control_point(id, to);
         }
+        // HPRJ-047, HPRJ-048: width and height go together.
+        if let Some(cs) = AppState::harness_background_changes(o, key, value.as_ref()) {
+            return self.harness_project_commit(&def.name.clone(), cs?);
+        }
         self.harness_project_commit(
             &def.name.clone(),
             vec![seized_core::command::Change::SetProp {
@@ -228,6 +230,8 @@ impl AppState {
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
     // An armed part navigator takes the click for placing (HPRJ-062).
     if !state.take_harness_reconnect_click()
+        && !state.take_harness_bend_click()
+        && !state.take_harness_background_click()
         && !state.take_harness_reshape_click()
         && !state.take_harness_attach_click()
         && !state.take_harness_point_click()
@@ -437,14 +441,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                         &mut p.workdesk,
                         &mut asks,
                     );
-                    crate::harness_background_ui::section(
-                        state,
-                        ui,
-                        &i,
-                        document,
-                        &mut p.backgrounds,
-                        &mut asks,
-                    );
+                    crate::harness_background_ui::section(state, ui, &i, document, &mut asks);
                 }
                 Tab::Tree => crate::harness_document_tree_ui::show(
                     state,

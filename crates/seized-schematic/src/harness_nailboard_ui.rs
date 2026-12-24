@@ -924,6 +924,49 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_image_lies_on_a_nailboard_with_a_border() {
+        // HPRJ-048: images on nailboards and cable drawings are images of their page.
+        use seized_core::image as im;
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, page) = with_nailboard(tmp.path());
+        let png = tmp.path().join("photo.png");
+        image::RgbaImage::new(64, 32).save(&png).unwrap();
+        let file = seized_core::files::FileRef::referenced(png.to_string_lossy().into_owned());
+        let frame = seized_geom::Shape::Rectangle {
+            corner: seized_geom::Point::new(10.0, 10.0),
+            width: 40.0,
+            height: 20.0,
+            angle: 0.0,
+        };
+        s.place_image(page, frame, &file, (64.0, 32.0)).unwrap();
+        let of = |s: &AppState| {
+            let doc = &s.session().unwrap().doc;
+            let img = doc
+                .children(page)
+                .find(|o| o.class == seized_core::props::class::IMAGE)
+                .unwrap();
+            let content = s.page_content(page).unwrap();
+            let mine = content.items.iter().filter(|i| i.id == img.id);
+            let mine: Vec<_> = mine.cloned().collect();
+            (img.id, mine)
+        };
+        let (img, items) = of(&s);
+        assert_eq!(items.len(), 1);
+        s.harness_project_commit(
+            "Border",
+            vec![seized_core::command::Change::set(
+                img,
+                im::BORDER_COLOR_KEY,
+                Value::Int(1),
+            )],
+        )
+        .unwrap();
+        let (_, items) = of(&s);
+        assert_eq!(items.len(), 2);
+        assert!(items[1].image.is_none() && items[1].format.color == 1);
+    }
+
+    #[test]
     fn a_cable_drawing_is_made_from_the_open_document_s_cable_units() {
         // HDOC-008: no configuration step; the open workspace's cable units preselected.
         let tmp = tempfile::tempdir().unwrap();

@@ -134,6 +134,8 @@ pub enum Category {
     Constraints,
     /// The imported panel layout's spaces (HWS-051).
     LayoutSpaces,
+    /// What lies behind the document's contents (HPRJ-047, HPRJ-048).
+    Backgrounds,
     Other,
 }
 
@@ -153,6 +155,7 @@ impl Category {
             Category::Auxiliary => "Auxiliary objects",
             Category::Constraints => "Constraints",
             Category::LayoutSpaces => "Layout spaces",
+            Category::Backgrounds => "Drawings and images",
             Category::Other => "Other",
         }
     }
@@ -193,6 +196,9 @@ pub fn category(o: &Object) -> Category {
     }
     if o.class == crate::harness_manipulate::CONSTRAINT_CLASS {
         return Category::Constraints;
+    }
+    if o.class == crate::harness_background::CLASS {
+        return Category::Backgrounds;
     }
     if o.class == crate::harness_panel_layout::SPACE_CLASS
         || o.class == crate::harness_panel_layout::ITEM_CLASS

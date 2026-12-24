@@ -27,6 +27,16 @@ pub const GRID_COLOR_KEY: &str = "harness_workdesk.grid_color";
 pub const GRID_LINE_COLOR_KEY: &str = "harness_workdesk.grid_line_color";
 /// The value active dimensions show (HPRJ-038): [`SHOW_SEGMENT`] or [`SHOW_DISTANCE`].
 pub const DIMENSION_VALUE_KEY: &str = "harness_workdesk.dimension_value";
+/// Whether a click in the view chooses an active dimension; yes unless switched off.
+pub const DIMENSION_SELECTABLE_KEY: &str = "harness_workdesk.dimension_selectable";
+/// Dimension and help lines, mm on the screen.
+pub const DIMENSION_THICKNESS_KEY: &str = "harness_workdesk.dimension_thickness";
+/// What differs from the project's settings for active dimensions.
+pub const DIMENSION_COLOR_KEY: &str = "harness_workdesk.dimension_color";
+pub const DIMENSION_FONT_KEY: &str = "harness_workdesk.dimension_font";
+pub const DIMENSION_SIZE_KEY: &str = "harness_workdesk.dimension_size";
+pub const DIMENSION_BOLD_KEY: &str = "harness_workdesk.dimension_bold";
+pub const DIMENSION_ITALIC_KEY: &str = "harness_workdesk.dimension_italic";
 pub const SHOW_SEGMENT: &str = "segment";
 pub const SHOW_DISTANCE: &str = "distance";
 
@@ -57,11 +67,11 @@ pub const DIMENSION_VALUE_SETTING: &str = "project.harness_workdesk_dimension_va
 /// A path's deleted, flipped and spaced active dimensions, by segment number (HWS-036).
 pub const DIM_DELETED_KEY: &str = "harness_path.dimensions_deleted";
 pub const DIM_FLIPPED_KEY: &str = "harness_path.dimensions_flipped";
-/// `segment=space` per line, mm.
+/// `segment=space` per line, mm; segments as in [`segment_name`].
 pub const DIM_SPACE_KEY: &str = "harness_path.dimensions_space";
 
 /// The keys a workspace made from a workdesk leaves behind (HPRJ-040).
-pub const WORKDESK_KEYS: [&str; 15] = [
+pub const WORKDESK_KEYS: [&str; 22] = [
     GRID_NAME_KEY,
     GRID_DISTANCE_KEY,
     GRID_PATTERN_KEY,
@@ -69,6 +79,13 @@ pub const WORKDESK_KEYS: [&str; 15] = [
     GRID_COLOR_KEY,
     GRID_LINE_COLOR_KEY,
     DIMENSION_VALUE_KEY,
+    DIMENSION_SELECTABLE_KEY,
+    DIMENSION_THICKNESS_KEY,
+    DIMENSION_COLOR_KEY,
+    DIMENSION_FONT_KEY,
+    DIMENSION_SIZE_KEY,
+    DIMENSION_BOLD_KEY,
+    DIMENSION_ITALIC_KEY,
     RADIAL_NAME_KEY,
     RADIAL_SEGMENTS_KEY,
     RADIAL_STEPPING_KEY,
@@ -263,6 +280,15 @@ pub enum Shown {
     Distance,
 }
 
+impl Shown {
+    pub fn key(self) -> &'static str {
+        match self {
+            Shown::Segment => SHOW_SEGMENT,
+            Shown::Distance => SHOW_DISTANCE,
+        }
+    }
+}
+
 /// What workdesk `document`'s dimensions show: its own choice, else `default`.
 pub fn shown(doc: &Document, document: ObjectId, default: &str) -> Shown {
     let own = doc
@@ -302,19 +328,38 @@ impl Dimension {
     }
 }
 
-fn numbers(o: &Object, key: &str) -> Vec<usize> {
-    o.text(key)
-        .split_whitespace()
-        .filter_map(|t| t.parse().ok())
+/// In [`DIM_DELETED_KEY`]: every segment, those that come later too.
+pub const ALL_SEGMENTS: &str = "*";
+
+/// What the segments of path `o` are called in its dimension properties: by the control point
+/// each starts at, the first `0`. A name stays with its segment when points come and go.
+fn segment_names(doc: &Document, o: &Object) -> Vec<String> {
+    std::iter::once("0".to_string())
+        .chain(
+            hpa::control_points(doc, o.id)
+                .into_iter()
+                .map(|c| c.id.to_string()),
+        )
         .collect()
 }
 
-fn spaces(o: &Object) -> Vec<(usize, f64)> {
+fn segment_name(doc: &Document, o: &Object, segment: usize) -> Result<String, String> {
+    segment_names(doc, o)
+        .into_iter()
+        .nth(segment)
+        .ok_or_else(|| format!("The path has no segment {}", segment + 1))
+}
+
+fn names<'a>(o: &'a Object, key: &str) -> Vec<&'a str> {
+    o.text(key).split_whitespace().collect()
+}
+
+fn spaces(o: &Object) -> Vec<(&str, f64)> {
     o.text(DIM_SPACE_KEY)
         .lines()
         .filter_map(|l| {
             let (k, v) = l.split_once('=')?;
-            Some((k.trim().parse().ok()?, v.trim().parse().ok()?))
+            Some((k.trim(), v.trim().parse().ok()?))
         })
         .collect()
 }
@@ -346,38 +391,37 @@ fn along(
 pub fn dimensions(doc: &Document, o: &Object) -> Vec<Dimension> {
     let pts = hpa::points(doc, o);
     let ev = hpa::evaluate(doc, o);
-    let deleted = numbers(o, DIM_DELETED_KEY);
-    let flipped = numbers(o, DIM_FLIPPED_KEY);
+    let deleted = names(o, DIM_DELETED_KEY);
+    let flipped = names(o, DIM_FLIPPED_KEY);
     let spaces = spaces(o);
+    let called = segment_names(doc, o);
+    let is = |list: &[&str], k: usize| {
+        list.iter()
+            .any(|n| *n == ALL_SEGMENTS || called.get(k).is_some_and(|c| c == n))
+    };
     pts.windows(2)
         .enumerate()
-        .filter(|(k, _)| !deleted.contains(k))
+        .filter(|(k, _)| !is(&deleted, *k))
         .map(|(k, w)| Dimension {
             path: o.id,
             segment: k,
             length: along(&ev.polyline, w[0].at, w[1].at),
             distance: (w[1].at - w[0].at).length(),
-            flipped: flipped.contains(&k),
+            flipped: is(&flipped, k),
             space: spaces
                 .iter()
-                .find(|(s, _)| *s == k)
+                .find(|(s, _)| called.get(k).is_some_and(|c| c == s))
                 .map_or(0.0, |(_, v)| *v),
         })
         .collect()
 }
 
-fn set_numbers(id: ObjectId, key: &str, mut v: Vec<usize>) -> Change {
-    v.sort_unstable();
-    v.dedup();
-    let t: Vec<String> = v.iter().map(usize::to_string).collect();
-    Change::set(id, key, Value::Text(t.join(" ")))
-}
-
 /// Delete (HWS-036): path `o`'s dimension of segment `segment` goes.
-pub fn delete_dimension(o: &Object, segment: usize) -> Change {
-    let mut v = numbers(o, DIM_DELETED_KEY);
-    v.push(segment);
-    set_numbers(o.id, DIM_DELETED_KEY, v)
+pub fn delete_dimension(doc: &Document, o: &Object, segment: usize) -> Result<Change, String> {
+    let name = segment_name(doc, o, segment)?;
+    let mut v = names(o, DIM_DELETED_KEY);
+    v.push(&name);
+    Ok(Change::set(o.id, DIM_DELETED_KEY, Value::Text(v.join(" "))))
 }
 
 /// Regenerate (HWS-036): path `o`'s deleted dimensions come back.
@@ -386,33 +430,35 @@ pub fn regenerate(o: &Object) -> Change {
 }
 
 /// Flipped (HWS-036): the dimension of segment `segment` on the other side, or back.
-pub fn set_flipped(o: &Object, segment: usize, on: bool) -> Change {
-    let mut v = numbers(o, DIM_FLIPPED_KEY);
-    v.retain(|k| *k != segment);
+pub fn set_flipped(doc: &Document, o: &Object, segment: usize, on: bool) -> Result<Change, String> {
+    let name = segment_name(doc, o, segment)?;
+    let mut v = names(o, DIM_FLIPPED_KEY);
+    v.retain(|k| *k != name);
     if on {
-        v.push(segment);
+        v.push(&name);
     }
-    set_numbers(o.id, DIM_FLIPPED_KEY, v)
+    Ok(Change::set(o.id, DIM_FLIPPED_KEY, Value::Text(v.join(" "))))
 }
 
 /// Additional space (HWS-036) of the dimension of segment `segment`, mm, not negative.
-pub fn set_space(o: &Object, segment: usize, space: f64) -> Result<Change, String> {
+pub fn set_space(doc: &Document, o: &Object, segment: usize, space: f64) -> Result<Change, String> {
     if space.is_nan() || space < 0.0 {
         return Err("The additional space cannot be negative".into());
     }
+    let name = segment_name(doc, o, segment)?;
     let mut v = spaces(o);
-    v.retain(|(k, _)| *k != segment);
+    v.retain(|(k, _)| *k != name);
     if space > 0.0 {
-        v.push((segment, space));
+        v.push((&name, space));
     }
-    v.sort_by_key(|(k, _)| *k);
     let t: Vec<String> = v.iter().map(|(k, s)| format!("{k}={s}")).collect();
     Ok(Change::set(o.id, DIM_SPACE_KEY, Value::Text(t.join("\n"))))
 }
 
 /// Which neighbouring point stays where it is while a segment's length changes (HWS-036).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchor {
+    #[default]
     Left,
     Right,
 }
@@ -478,6 +524,37 @@ pub fn set_segment_length(
     move_point(doc, o, k, [to.x, to.y, to.z])
 }
 
+/// Segment length as measured along the path (HWS-036, HPRJ-038): the same, until the rounded
+/// or spline line between the two points is `length` long.
+pub fn set_length_along(
+    doc: &Document,
+    o: &Object,
+    segment: usize,
+    length: f64,
+    anchor: Anchor,
+) -> Result<Vec<Change>, String> {
+    let mut straight = length;
+    let mut out = set_segment_length(doc, o, segment, straight, anchor)?;
+    // The line grows about as its points draw apart, so a few rounds bring it there.
+    for _ in 0..12 {
+        let mut work = doc.clone();
+        crate::command::apply_raw(&mut work, out.clone());
+        let moved = work.get(o.id).ok_or("No such path")?;
+        let pts = hpa::points(&work, moved);
+        let is = along(
+            &hpa::evaluate(&work, moved).polyline,
+            pts[segment].at,
+            pts[segment + 1].at,
+        );
+        if (is - length).abs() < 1e-3 || is < 1e-9 {
+            break;
+        }
+        straight *= length / is;
+        out = set_segment_length(doc, o, segment, straight, anchor)?;
+    }
+    Ok(out)
+}
+
 /// A control point `distance` mm along path `o` from its point `from`, toward the next point
 /// (`forward`) or the previous (HWS-023~: offset placement in the workdesk). Within the
 /// segment only.
@@ -509,36 +586,62 @@ pub fn point_along(
     Ok(hpa::add_control_point(doc, o, [p.x, p.y, p.z]))
 }
 
-/// Bend path segment (HWS-032~): segment `segment` of path `o` gets a control point at its
-/// middle moved by `offset`, so the segment bends there.
-pub fn bend_segment(
+/// The angle of the segment from point `base` of path `o` to its neighbour `next`, degrees
+/// from X counter-clockwise, seen from above.
+pub fn segment_angle(doc: &Document, o: &Object, base: usize, next: usize) -> Option<f64> {
+    let pts = hpa::points(doc, o);
+    let d = pts.get(next)?.at - pts.get(base)?.at;
+    (d.x.hypot(d.y) > 1e-9).then(|| d.y.atan2(d.x).to_degrees())
+}
+
+/// Bend path segment (HWS-032): what of path `o` lies beyond point `base` on the side of its
+/// neighbour `next` turns about `base` by `degrees`, flat on the workdesk. An end on a pin
+/// stays there and only the points up to it turn.
+pub fn bend(
     doc: &Document,
     o: &Object,
-    segment: usize,
-    offset: [f64; 3],
+    base: usize,
+    next: usize,
+    degrees: f64,
 ) -> Result<Vec<Change>, String> {
-    let pts = hpa::points(doc, o);
-    let (a, b) = match (pts.get(segment), pts.get(segment + 1)) {
-        (Some(a), Some(b)) => (a.at, b.at),
-        _ => return Err(format!("The path has no segment {}", segment + 1)),
-    };
-    let m = (a + b) * 0.5;
-    let at = [m.x + offset[0], m.y + offset[1], m.z + offset[2]];
-    // The new point goes into this segment, whatever segment passes nearest the bent spot.
-    let mut out: Vec<Change> = hpa::control_points(doc, o.id)
-        .into_iter()
-        .enumerate()
-        .filter(|(n, _)| *n >= segment)
-        .map(|(n, c)| Change::set(c.id, hpa::CP_ORDER_KEY, Value::Int(n as i64 + 1)))
-        .collect();
-    let mut c = Object::new(hpa::CONTROL_POINT_CLASS);
-    c.parent = Some(o.id);
-    c.props
-        .insert_raw(hpa::CP_ORDER_KEY, 0, Value::Int(segment as i64));
-    for (k, v) in hpa::CP_POSITION_KEYS.iter().zip(at) {
-        c.props.insert_raw(k, 0, Value::Dec(v));
+    let mut out = Vec::new();
+    for (k, to) in bent(doc, o, base, next, degrees)? {
+        out.extend(move_point(doc, o, k, to)?);
     }
-    out.push(Change::Insert(c));
+    Ok(out)
+}
+
+/// The points [`bend`] moves, by number, and where to.
+pub fn bent(
+    doc: &Document,
+    o: &Object,
+    base: usize,
+    next: usize,
+    degrees: f64,
+) -> Result<Vec<(usize, [f64; 3])>, String> {
+    let pts = hpa::points(doc, o);
+    let last = pts.len().saturating_sub(1);
+    if base > last || next > last || base.abs_diff(next) != 1 {
+        return Err("Choose a point beside the first one".into());
+    }
+    let beyond = if next > base { next..=last } else { 0..=next };
+    let pivot = pts[base].at;
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut out = Vec::new();
+    for k in beyond {
+        let d = pts[k].at - pivot;
+        let to = [
+            pivot.x + d.x * cos - d.y * sin,
+            pivot.y + d.x * sin + d.y * cos,
+            pts[k].at.z,
+        ];
+        match move_point(doc, o, k, to) {
+            Ok(_) => out.push((k, to)),
+            // Only the far end may stay behind; without a point turning nothing bends.
+            Err(_) if k != next => {}
+            Err(e) => return Err(e),
+        }
+    }
     Ok(out)
 }
 
@@ -628,5 +731,88 @@ mod tests {
     fn snapping_keeps_the_height() {
         assert_eq!(snap([12.4, -7.6, 3.0], 5.0), [10.0, -10.0, 3.0]);
         assert_eq!(snap([1.0, 2.0, 3.0], 0.0), [1.0, 2.0, 3.0]);
+    }
+
+    /// A bundle through `points`, both ends free.
+    fn bundle(points: &[[f64; 3]]) -> (Document, ObjectId) {
+        use crate::command::apply_raw;
+        let mut doc = Document::new();
+        let mut d = Object::new(crate::harness_project::DOCUMENT_CLASS);
+        d.props.insert_raw(
+            hpj::KIND_KEY,
+            0,
+            Value::Text(hpj::DocKind::Workdesk.key().into()),
+        );
+        let document = d.id;
+        doc.insert(d);
+        let draft = hpa::Draft {
+            kind: hpa::PathKind::Bundle,
+            start: Some(hpa::End::Free(points[0])),
+            points: points[1..points.len() - 1].to_vec(),
+            interpolation: seized_geom::harness_path::Interpolation::RoundedCorners,
+        };
+        let end = hpa::End::Free(points[points.len() - 1]);
+        let (id, cs) = hpa::finish(&doc, document, &draft, end, None).unwrap();
+        apply_raw(&mut doc, cs);
+        (doc, id)
+    }
+
+    #[test]
+    fn bending_turns_the_rest_of_the_path_about_the_base() {
+        use crate::command::apply_raw;
+        let (mut doc, id) = bundle(&[
+            [0.0; 3],
+            [50.0, 0.0, 5.0],
+            [100.0, 0.0, 0.0],
+            [150.0, 0.0, 0.0],
+        ]);
+        let at = |doc: &Document| -> Vec<[f64; 3]> {
+            hpa::points(doc, doc.get(id).unwrap())
+                .iter()
+                .map(|p| [p.at.x, p.at.y, p.at.z].map(|v| (v * 1e6).round() / 1e6 + 0.0))
+                .collect()
+        };
+        let o = doc.get(id).unwrap();
+        assert_eq!(segment_angle(&doc, o, 1, 2), Some(0.0));
+        assert!(bend(&doc, o, 1, 3, 90.0).is_err());
+        let cs = bend(&doc, o, 1, 2, 90.0).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(
+            at(&doc),
+            [
+                [0.0; 3],
+                [50.0, 0.0, 5.0],
+                [50.0, 50.0, 0.0],
+                [50.0, 100.0, 0.0]
+            ]
+        );
+        // The other way round the start turns.
+        let cs = bend(&doc, doc.get(id).unwrap(), 1, 0, 90.0).unwrap();
+        apply_raw(&mut doc, cs);
+        assert_eq!(at(&doc)[0], [50.0, -50.0, 0.0]);
+    }
+
+    #[test]
+    fn a_dimension_keeps_its_choices_when_a_point_comes_before_it() {
+        use crate::command::apply_raw;
+        let (mut doc, id) = bundle(&[[0.0; 3], [100.0, 0.0, 0.0], [200.0, 0.0, 0.0]]);
+        let of = |doc: &Document| dimensions(doc, doc.get(id).unwrap());
+        let o = doc.get(id).unwrap();
+        let cs = vec![
+            set_flipped(&doc, o, 1, true).unwrap(),
+            set_space(&doc, o, 1, 7.0).unwrap(),
+        ];
+        assert!(set_flipped(&doc, o, 2, true).is_err());
+        apply_raw(&mut doc, cs);
+        let cs = point_along(&doc, doc.get(id).unwrap(), 0, 40.0, true).unwrap();
+        apply_raw(&mut doc, cs);
+        let kept: Vec<(bool, f64)> = of(&doc).iter().map(|d| (d.flipped, d.space)).collect();
+        assert_eq!(kept, [(false, 0.0), (false, 0.0), (true, 7.0)]);
+        let c = delete_dimension(&doc, doc.get(id).unwrap(), 1).unwrap();
+        apply_raw(&mut doc, vec![c]);
+        assert_eq!(
+            of(&doc).iter().map(|d| d.segment).collect::<Vec<_>>(),
+            [0, 2]
+        );
     }
 }

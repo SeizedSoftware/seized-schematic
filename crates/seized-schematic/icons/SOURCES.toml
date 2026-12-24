@@ -55,6 +55,9 @@
 "data.cloud" = { kind = "own", from = "a cloud with a folder" }
 "data.cloud_master_data" = { kind = "own", from = "a cloud with arrows up and down" }
 "harness.add_to_cable_unit" = { kind = "own", from = "a frame around two lines and a plus" }
+"harness.bend_segment" = { kind = "own", from = "a path turned at one of its points" }
+"harness.import_drawing" = { kind = "own", from = "a drawing sheet with lines" }
+"harness.import_image" = { kind = "own", from = "a picture of hills under the sun" }
 "harness.merge_bundles" = { kind = "own", from = "a bundle pressed together from both sides" }
 "harness.merge_points" = { kind = "own", from = "two lines ending in one point" }
 "harness.place_loop" = { kind = "own", from = "a line with a loop in it" }

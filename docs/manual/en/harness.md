@@ -192,6 +192,18 @@ To use a part of a design again, select it and press {cmd:edit.copy}. {cmd:edit.
 
 Terminals carry the name of their strip before their own, such as X1:3. **Place all accessories** puts the accessories of a strip in line behind its last terminal, in the order of its **Part sorting**.
 
+<a id="harness-workdesk"></a>
+<!-- help: #harness_bend; #harness_dimension; #harness_background -->
+### Work on a workdesk
+
+1. {cmd:harness.bend_segment}: click the point a path bends at, then the point beside it on the side that turns. The mouse turns that side in the steps of the radial grid. Click to keep it. Esc ends.
+2. Every segment of the selected path has a dimension. Click one to edit it: type a new **Segment length** or **Distance** and choose under **Anchor point** which end stays. **Flipped** puts it on the other side and **Additional space** moves it away. Del removes it and **Regenerate** in the document panel brings removed ones back.
+3. {cmd:harness.import_drawing} lays a DXF or DWG drawing behind the harness. Click its lower-left corner, then where its right edge goes. {cmd:harness.import_image} does the same with a picture, by two opposite corners. Instead of clicking, type the position and the size and choose **Place**.
+
+A chosen drawing or picture shows its size, scale, rotation and border colour as properties. A picture can lose its **Keep aspect ratio**. The project keeps a copy of the file. The lines of a drawing are shown, not its texts. A DWG needs the converter from the settings.
+
+On nailboards and cable drawings a picture is placed with {cmd:insert.image}. Its **Border colour** draws a line around it.
+
 <a id="harness-route"></a>
 <!-- help: #harness_routing -->
 ### Route wires through bundles

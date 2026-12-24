@@ -738,6 +738,10 @@ pub struct AppState {
     pub harness_auto_place: Option<crate::harness_attached_ui::AutoPlace>,
     /// The Accessories dialog (HWS-017).
     pub harness_accessory_dialog: Option<crate::harness_accessories_ui::AccessoryDialog>,
+    /// The drawing or image waiting for its place (HPRJ-047, HPRJ-048).
+    pub harness_background_placing: Option<crate::harness_background_ui::Placing>,
+    /// Bend path segment (HWS-032).
+    pub harness_bend: Option<crate::harness_bend_ui::Bend>,
     /// Reconnect in progress (HPRJ-073).
     pub harness_reconnect: Option<crate::harness_reconnect_ui::Reconnect>,
     /// Add to cable unit waiting for its objects (HWS-033).
@@ -1521,6 +1525,8 @@ impl AppState {
             },
             harness_route_clicks: None,
             harness_connections_editor: None,
+            harness_background_placing: None,
+            harness_bend: None,
             harness_reconnect: None,
             harness_prototype: None,
             harness_mismatch: None,

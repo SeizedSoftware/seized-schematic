@@ -181,6 +181,17 @@ Um einen Teil eines Entwurfs wieder zu verwenden, wählen Sie ihn aus und nehmen
 
 Klemmen tragen den Namen ihrer Klemmleiste vor ihrem eigenen, zum Beispiel X1:3. **Alle Zubehörteile platzieren** setzt das Zubehör einer Klemmleiste hinter ihre letzte Klemme in eine Reihe, in der Reihenfolge der **Teilesortierung**.
 
+<a id="harness-workdesk"></a>
+### Auf einem Arbeitstisch arbeiten
+
+1. {cmd:harness.bend_segment}: Klicken Sie auf den Punkt, an dem ein Pfad gebogen wird, dann auf den Punkt daneben auf der Seite, die sich dreht. Die Maus dreht diese Seite in den Schritten des radialen Rasters. Ein Klick behält sie. Esc beendet den Befehl.
+2. Jedes Segment des gewählten Pfades hat ein Maß. Klicken Sie eines an, um es zu bearbeiten: Geben Sie eine neue **Segmentlänge** oder einen neuen **Abstand** ein, und wählen Sie unter **Ankerpunkt**, welches Ende bleibt. **Gespiegelt** setzt es auf die andere Seite, und **Zusätzlicher Abstand** rückt es ab. Entf entfernt es, und **Neu erzeugen** im Dokumentfenster holt entfernte zurück.
+3. {cmd:harness.import_drawing} legt eine DXF- oder DWG-Zeichnung hinter den Kabelbaum. Klicken Sie auf die linke untere Ecke, dann dorthin, wo der rechte Rand liegen soll. {cmd:harness.import_image} macht dasselbe mit einem Bild, über zwei gegenüberliegende Ecken. Statt zu klicken, können Sie Lage und Größe eingeben und **Platzieren** wählen.
+
+Eine gewählte Zeichnung oder ein gewähltes Bild zeigt Größe, Maßstab, Drehung und Randfarbe als Eigenschaften. Ein Bild kann sein **Seitenverhältnis beibehalten** verlieren. Das Projekt behält eine Kopie der Datei. Von einer Zeichnung werden die Linien gezeigt, nicht die Texte. Eine DWG braucht den Konverter aus den Einstellungen.
+
+Auf Nagelbrettern und Kabelzeichnungen platzieren Sie ein Bild mit {cmd:insert.image}. Seine **Randfarbe** zieht eine Linie darum.
+
 <a id="harness-route"></a>
 ### Drähte durch Bündel führen
 

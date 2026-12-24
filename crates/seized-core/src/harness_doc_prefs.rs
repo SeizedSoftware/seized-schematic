@@ -504,7 +504,6 @@ pub fn new_path(
     document: ObjectId,
     kind: PathKind,
     part: Option<(&str, &str)>,
-    segments: usize,
 ) -> Vec<(&'static str, Value)> {
     let Some(d) = doc.get(document) else {
         return Vec::new();
@@ -538,11 +537,8 @@ pub fn new_path(
         _ => on(d, BUNDLE_DIMENSIONS_KEY),
     };
     if !shown {
-        let all: Vec<String> = (0..segments).map(|k| k.to_string()).collect();
-        out.push((
-            crate::harness_workdesk::DIM_DELETED_KEY,
-            Value::Text(all.join(" ")),
-        ));
+        use crate::harness_workdesk::{ALL_SEGMENTS, DIM_DELETED_KEY};
+        out.push((DIM_DELETED_KEY, Value::Text(ALL_SEGMENTS.into())));
     }
     out
 }
