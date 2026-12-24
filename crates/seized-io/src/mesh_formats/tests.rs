@@ -324,9 +324,9 @@ fn vrml_scenes_of_both_versions_are_read() {
         Separator { Coordinate3 { point [ 0 0 0, 1 0 0, 0 1 0, 0 0 1 ] }\n\
           IndexedFaceSet { coordIndex [ 0,2,1,-1, 0,1,3,-1, 1,2,3,-1, 0,3,2,-1 ] } }";
     let (n, _) = file("wrl", one.as_bytes()).unwrap();
-    close(bounds(&n), [0.0, -1.0, -1.0], [6.0, 1.0, 1.0]);
+    close(bounds(&n), [0.0, -1e3, -1e3], [6e3, 1e3, 1e3]);
     assert!(
-        (volume(&n) - 8.0 - 1.0 / 6.0).abs() < 1e-6,
+        (volume(&n) / 1e9 - 8.0 - 1.0 / 6.0).abs() < 1e-6,
         "{}",
         volume(&n)
     );
