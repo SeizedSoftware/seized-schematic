@@ -99,6 +99,6 @@ SQL Server (ADR-0105).
 ## Consequences
 
 * The harness module and the parts editor edit the same parts; a part's harness data are visible to both.
-* HLIB-024 and HLIB-025 (the synchronizer) are handed to Phase 12 for a separately stored library; the type and
+* A library whose master data are in another database is kept in step by the synchronizer of ADR-0286; the type and
   property mapping is built as a view of the shared parts (T10.79, T10.80).
 * The password does not protect the file's contents; KNOWN-GAPS says so.

@@ -9,6 +9,7 @@ mod arrangement_ui;
 mod autoconnect;
 mod automated_ui;
 mod automation;
+mod autostart;
 mod backstage;
 mod backup_ui;
 mod bld_area_ui;
@@ -142,6 +143,7 @@ mod harness_library_ui;
 mod harness_library_view_ui;
 mod harness_library_window_ui;
 mod harness_manipulate_ui;
+mod harness_master_ui;
 mod harness_measure_ui;
 mod harness_nailboard_ui;
 mod harness_nav;
@@ -207,6 +209,7 @@ mod layout_space_ui;
 mod legend_ui;
 mod library_files;
 mod library_migration;
+mod library_sync_ui;
 mod list_import_ui;
 mod listener;
 mod log_ui;
@@ -457,6 +460,22 @@ pub fn run() {
     {
         eprintln!("{APP_NAME}: crash reports are off: {e}");
     }
+    // ADR-0286: `--synchronizer DIR` keeps harness libraries in step with their master data in
+    // the background, by the settings in configuration directory DIR.
+    if let Some("--synchronizer") = args.first().map(String::as_str) {
+        let config = args.get(1).map_or_else(
+            || state::config_dirs(&cmd.startup).root,
+            std::path::PathBuf::from,
+        );
+        let result = seized_store::library_sync::run_background(&config, &|w| {
+            eprintln!("{APP_NAME}: {w}");
+        });
+        if let Err(e) = result {
+            eprintln!("{APP_NAME}: synchronizer: {e}");
+            exit(1);
+        }
+        exit(0);
+    }
     // ADR-0194: `--mcp [project]` speaks MCP on stdio: a bridge to the running instance of
     // this user, else a headless instance on the project. ADR-0208: `--mcp --headless
     // [project]` is always the headless instance, for pipelines.
@@ -620,9 +639,12 @@ fn exit(code: i32) -> ! {
 
 /// Whether command line `args` ask for the window, before they are understood.
 fn opens_window(args: &[String]) -> bool {
-    !args
-        .iter()
-        .any(|a| a.eq_ignore_ascii_case("/Auto") || a == "--mcp" || a == "--self-check")
+    !args.iter().any(|a| {
+        a.eq_ignore_ascii_case("/Auto")
+            || a == "--mcp"
+            || a == "--synchronizer"
+            || a == "--self-check"
+    })
 }
 
 #[cfg(test)]

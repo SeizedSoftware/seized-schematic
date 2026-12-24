@@ -261,6 +261,21 @@ pub fn window_exchange(ui: &mut egui::Ui, i: &crate::i18n::I18n, ask: &mut Optio
                 *ask = Some(Box::new(|s: &mut AppState| s.import_window3d_dialog()));
             }
         });
+        // HLIB-031: what the part's master data hold.
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(i.tr("Import 3D macro")).clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| {
+                    let part = s.open_window3d_part().ok_or("Open a 3D window")?;
+                    s.import_harness_macro(part)
+                }));
+            }
+            if ui.button(i.tr("Update connection point pattern")).clicked() {
+                *ask = Some(Box::new(|s: &mut AppState| {
+                    let part = s.open_window3d_part().ok_or("Open a 3D window")?;
+                    s.update_harness_pattern(part)
+                }));
+            }
+        });
     });
 }
 

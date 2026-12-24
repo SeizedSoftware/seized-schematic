@@ -2284,6 +2284,15 @@ impl SettingsRegistry {
                 "Harness libraries pinned in the recent list (HLIB-007)",
             ),
             def(
+                crate::harness_sync::INTEGRATED_SETTING,
+                Layer::User,
+                "Harness projects",
+                Bool,
+                Value::Bool(false),
+                "Integrated synchronization with master data",
+                "While a library with master data of its own is open, this program keeps both in step; without it a background synchronizer or a service does (HLIB-024, HLIB-066)",
+            ),
+            def(
                 crate::harness_workdesk::GRID_DISTANCE_SETTING,
                 Layer::Project,
                 "Harness projects",

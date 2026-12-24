@@ -50,8 +50,15 @@ pub struct DeviceBody {
     models: Vec<(String, Arc<Model>)>,
 }
 
-/// Reads variant `letter` (else the first one) of 3D macro `path` as a device's body.
-fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
+/// A 3D macro variant as stored: its letter, its objects and the models they name.
+pub(crate) struct Stored {
+    pub letter: char,
+    pub objects: Vec<seized_core::object::Object>,
+    pub models: Vec<(String, Arc<Model>)>,
+}
+
+/// Reads variant `letter` (else the first one) of 3D macro `path`.
+pub(crate) fn read_macro(path: &Path, letter: Option<char>) -> Result<Stored, String> {
     let letter = match letter {
         Some(l) => l,
         None => {
@@ -68,13 +75,27 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
         let m = Arc::new(macro_file::model(path, &hash)?);
         models.push((hash, m));
     }
+    Ok(Stored {
+        letter,
+        objects: loaded.objects,
+        models,
+    })
+}
+
+/// Reads variant `letter` (else the first one) of 3D macro `path` as a device's body.
+fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
+    let Stored {
+        letter,
+        objects,
+        models,
+    } = read_macro(path, letter)?;
     // Where each item stands relative to the handle, parents coming first.
     let mut at: HashMap<ObjectId, Rigid> = HashMap::new();
     let (mut lo, mut hi) = (
         v3(f64::MAX, f64::MAX, f64::MAX),
         v3(f64::MIN, f64::MIN, f64::MIN),
     );
-    for o in loaded.objects.iter().filter(|o| p3::is_item(o)) {
+    for o in objects.iter().filter(|o| p3::is_item(o)) {
         let above = o.parent.and_then(|p| at.get(&p)).copied();
         let t = above
             .unwrap_or(Rigid::IDENTITY)
@@ -99,7 +120,7 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
         return Err(format!("{} draws nothing on its surface", path.display()));
     }
     // Always projected onto the surface it stands on (P3D-028).
-    let handle = loaded.objects.iter().find_map(|o| {
+    let handle = objects.iter().find_map(|o| {
         let above = at
             .get(&o.parent?)
             .filter(|_| lg::kind(o) == Some(LogicKind::Handle))?;
@@ -115,7 +136,7 @@ fn read_body(path: &Path, letter: Option<char>) -> Result<DeviceBody, String> {
         .unwrap_or_default();
     Ok(DeviceBody {
         body: Arc::new(seized_core::devices3d::Body {
-            elements: loaded.objects,
+            elements: objects,
             corner: (lo.x, lo.y),
             handle,
             source: (name, letter),

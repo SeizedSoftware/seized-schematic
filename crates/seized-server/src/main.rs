@@ -8,6 +8,9 @@
 //!                     [--callback URL]...
 //! seized-server service install --data DIR [--name NAME] [--user USER] [serve options]
 //! seized-server service uninstall [--name NAME]
+//! seized-server synchronizer run --config DIR
+//! seized-server synchronizer install --config DIR [--name NAME] [--user USER]
+//! seized-server synchronizer uninstall --config DIR [--name NAME]
 //! seized-server catalog --data DIR --package FILE [--extras FILE]
 //! seized-server downloads --data DIR --from FOLDER
 //! seized-server tier --data DIR --org NAME demo|free
@@ -25,6 +28,11 @@
 //! below the `--results` folders are job results offered for download and cleaned up
 //! (ADR-0311), and only to the `--callback` addresses does it send a finished job's status
 //! (ADR-0294).
+//!
+//! `synchronizer` keeps harness libraries in step with their master data (ADR-0286), for the
+//! libraries and with the interval that the synchronizer's controller stored in configuration
+//! directory DIR. Its account has to read that directory and to write the libraries and their
+//! master data.
 //!
 //! The server speaks plain HTTP; put a TLS-terminating reverse proxy in front of it whenever it
 //! is reached from other machines.
@@ -100,11 +108,27 @@ fn service(args: &[String], data: Option<PathBuf>) -> Result<(), String> {
                 }
             }
             serve.extend(["--data".to_string(), data.display().to_string()]);
+            // The Windows service manager wants a program that speaks to it.
+            let words: &[&str] = if cfg!(windows) {
+                &["service", "run", "--name", &name]
+            } else {
+                &["serve"]
+            };
+            let mut arguments: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            arguments.extend(serve);
+            if !data.is_dir() {
+                return Err(format!(
+                    "{} is no folder: set it up with seized-server init",
+                    data.display()
+                ));
+            }
             service::install(&service::Service {
                 name: name.clone(),
+                title: "Seized Schematic server".into(),
+                confined: true,
                 program: std::env::current_exe().map_err(|e| e.to_string())?,
                 data,
-                serve,
+                arguments,
                 user: arg(args, "--user"),
             })?;
             println!("Service {name} is installed and serves on http://{addr}");
@@ -120,10 +144,72 @@ fn service(args: &[String], data: Option<PathBuf>) -> Result<(), String> {
             let (addr, options) = serve_options(args)?;
             let dir = data.clone();
             service::run(&name, &data, move || {
-                seized_server::start_with(&dir, &addr, options)
+                let running = seized_server::start_with(&dir, &addr, options)?;
+                Ok(Box::new(running) as service::Work)
             })
         }
         _ => Err("expected service install --data DIR or service uninstall".into()),
+    }
+}
+
+/// `seized-server synchronizer run|install|uninstall` (ADR-0286).
+fn synchronizer(args: &[String]) -> Result<(), String> {
+    use seized_server::service;
+    use seized_store::library_sync as sync;
+    let config = arg(args, "--config")
+        .map(PathBuf::from)
+        .ok_or("seized-server synchronizer needs --config: the directory with the settings of the synchronizer's controller")?;
+    let config = std::path::absolute(&config).map_err(|e| e.to_string())?;
+    let name = arg(args, "--name").unwrap_or_else(|| "seized-synchronizer".into());
+    // The controller has to know that a service does the work, and which.
+    let note = |service: &str| -> Result<(), String> {
+        let mut s = sync::Settings::load(&config)?;
+        s.service = service.to_string();
+        s.save(&config)
+    };
+    match args.get(1).map(String::as_str) {
+        Some("run") => sync::run_background(&config, &|w| eprintln!("seized-server: {w}")),
+        Some("install") => {
+            if !sync::settings_file(&config).is_file() {
+                return Err(format!(
+                    "There is no {}: list the libraries in the synchronizer's controller first",
+                    sync::settings_file(&config).display()
+                ));
+            }
+            let dir = config.display().to_string();
+            let words: &[&str] = if cfg!(windows) {
+                &["synchronizer", "service", "--name", &name, "--config", &dir]
+            } else {
+                &["synchronizer", "run", "--config", &dir]
+            };
+            service::install(&service::Service {
+                name: name.clone(),
+                title: "Seized Schematic library synchronizer".into(),
+                program: std::env::current_exe().map_err(|e| e.to_string())?,
+                data: config.join("harness"),
+                arguments: words.iter().map(|w| w.to_string()).collect(),
+                confined: false,
+                user: arg(args, "--user"),
+            })?;
+            note(&name)?;
+            println!("Service {name} is installed and synchronizes");
+            Ok(())
+        }
+        Some("uninstall") => {
+            service::uninstall(&name)?;
+            note("")?;
+            println!("Service {name} is removed; the synchronizer's settings stay");
+            Ok(())
+        }
+        #[cfg(windows)]
+        Some("service") => {
+            let data = config.join("harness");
+            service::run(&name, &data, move || {
+                let running = sync::start_background(&config, &|_| {})?;
+                Ok(Box::new(running) as service::Work)
+            })
+        }
+        _ => Err("expected synchronizer run, install or uninstall".into()),
     }
 }
 
@@ -132,6 +218,7 @@ fn main() {
     let data = arg(&args, "--data").map(PathBuf::from);
     let result = match (args.first().map(String::as_str), data) {
         (Some("service"), data) => service(&args, data),
+        (Some("synchronizer"), _) => synchronizer(&args),
         (Some("init"), Some(dir)) => {
             let (Some(org), Some(admin)) = (arg(&args, "--org"), arg(&args, "--admin")) else {
                 eprintln!("seized-server init needs --org and --admin");
@@ -230,7 +317,7 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results DIR]... [--callback URL]...\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
+                "usage: seized-server init --data DIR --org NAME --admin EMAIL [--name NAME]\n       seized-server serve --data DIR [--addr ADDR] [--cleanup-days 1-99] [--expose GROUPS] [--results DIR]... [--callback URL]...\n       seized-server service install --data DIR [--name NAME] [--user USER] [serve options]\n       seized-server service uninstall [--name NAME]\n       seized-server synchronizer run|install|uninstall --config DIR [--name NAME] [--user USER]\n       seized-server catalog --data DIR --package FILE [--extras FILE]\n       seized-server downloads --data DIR --from FOLDER\n       seized-server tier --data DIR --org NAME demo|free\n       seized-server mails --data DIR [--relay COMMAND [--from ADDRESS]]"
             );
             std::process::exit(2);
         }
