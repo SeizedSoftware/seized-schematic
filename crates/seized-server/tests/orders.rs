@@ -263,7 +263,6 @@ fn updating_an_order_in_check_mode_is_refused() {
             &OrderSettings {
                 check_mode: Some(true),
                 modification_mode: Some(true),
-                ..Default::default()
             },
         )
         .unwrap();
@@ -271,6 +270,7 @@ fn updating_an_order_in_check_mode_is_refused() {
     moved[3][4] = "+CAB2".into();
     let update = UpdateRequest {
         source: OrderSource::Rows { rows: moved },
+        preview: false,
     };
     let err = o.designer.update_order(&a.id, &update).unwrap_err();
     assert!(err.contains("check mode"), "{err}");
@@ -283,6 +283,14 @@ fn updating_an_order_in_check_mode_is_refused() {
             },
         )
         .unwrap();
+    // The review before the update changes nothing.
+    let before = o.designer.order(&a.id).unwrap();
+    let review = UpdateRequest {
+        preview: true,
+        ..update.clone()
+    };
+    assert_eq!(o.designer.update_order(&a.id, &review).unwrap().moved, 1);
+    assert_eq!(o.designer.order(&a.id).unwrap(), before);
     let sum = o.designer.update_order(&a.id, &update).unwrap();
     assert_eq!(sum.moved, 1);
     let order = o.designer.order(&a.id).unwrap();
@@ -355,8 +363,10 @@ fn work_needs_the_order_open() {
 fn connection_edits_follow_the_rules() {
     // BLD-037, BLD-038: ends installed one after the other; a locked property refused; the
     // rules change only while nobody works on the order.
-    use seized_core::prod_order::{EditRules, OrderSettings, WorkState};
-    use seized_core::prod_work::{End, WorkAction};
+    use seized_core::prod_admin::{INITIAL_ACCESS_CODE, SettingsChange};
+    use seized_core::prod_order::{WorkState, WorkStep};
+    use seized_core::prod_schemes::EditRules;
+    use seized_core::prod_work::{End, ItemRef, WorkAction};
     let o = org();
     let a = o
         .designer
@@ -366,48 +376,55 @@ fn connection_edits_follow_the_rules() {
             workplaces: vec![],
         })
         .unwrap();
-    let rules = EditRules {
-        enabled: true,
-        ranges: Default::default(),
-        locked: vec!["cross_section".into()],
-    };
-    o.designer
-        .order_settings(
-            &a.id,
-            &OrderSettings {
-                edit_rules: Some(rules.clone()),
-                ..Default::default()
+    let mut settings = o.designer.production_settings(INITIAL_ACCESS_CODE).unwrap();
+    settings.workflow.edit_properties = true;
+    settings.workflow.edit_rules.insert(
+        WorkStep::Connections,
+        EditRules {
+            ranges: Default::default(),
+            locked: vec!["Cross-section".into()],
+        },
+    );
+    let store = |settings| {
+        o.designer.set_production_settings(
+            INITIAL_ACCESS_CODE,
+            &SettingsChange {
+                settings,
+                new_access_code: None,
             },
         )
-        .unwrap();
+    };
+    let stored = store(settings).unwrap();
     o.user.open_order(&a.id).unwrap();
-    assert!(
-        o.designer
-            .order_settings(
-                &a.id,
-                &OrderSettings {
-                    edit_rules: Some(rules),
-                    ..Default::default()
-                },
-            )
-            .is_err(),
-        "someone works on it"
-    );
-    let end = |e| WorkAction::End { index: 0, end: e };
+    let mut other = stored.clone();
+    other.workflow.edit_rules.clear();
+    assert!(store(other).is_err(), "someone works on it");
+    let mut smart = stored;
+    smart.workflow.smart_filter = true;
+    store(smart).unwrap();
+    let end = |e| WorkAction::End {
+        index: 0,
+        end: e,
+        filter: Default::default(),
+    };
     let after = o.user.order_work(&a.id, &end(End::Source)).unwrap();
     assert_eq!(after.order.data.connections[0].state, WorkState::Partial);
     let after = o.user.order_work(&a.id, &end(End::Target)).unwrap();
     assert_eq!(after.order.data.connections[0].state, WorkState::Done);
+    let wire = ItemRef {
+        step: WorkStep::Connections,
+        index: 0,
+    };
     let edit = |property: &str| WorkAction::Edit {
-        indexes: vec![0],
+        items: vec![wire],
         property: property.into(),
         value: "2.5".into(),
-        at: 1,
     };
-    assert!(o.user.order_work(&a.id, &edit("cross_section")).is_err());
-    let after = o.user.order_work(&a.id, &edit("designation")).unwrap();
-    assert!(after.order.data.connections[0].edited);
+    assert!(o.user.order_work(&a.id, &edit("Cross-section")).is_err());
+    let after = o.user.order_work(&a.id, &edit("Designation")).unwrap();
+    assert!(seized_core::prod_work::edited(&after.order, wire));
     assert_eq!(after.order.history.len(), 1);
+    assert!(after.order.history[0].at > 0, "the server's time");
 }
 
 #[test]
@@ -435,7 +452,13 @@ fn checking_and_monitoring() {
     );
     o.user.open_order(&a.id).unwrap();
     o.user
-        .order_work(&a.id, &WorkAction::Whole { index: 0 })
+        .order_work(
+            &a.id,
+            &WorkAction::Whole {
+                index: 0,
+                filter: Default::default(),
+            },
+        )
         .unwrap();
     o.designer.order_settings(&a.id, &check_on).unwrap();
     let check = WorkAction::Check { index: 0 };
@@ -452,7 +475,8 @@ fn checking_and_monitoring() {
                 &a.id,
                 &WorkAction::End {
                     index: 0,
-                    end: End::Source
+                    end: End::Source,
+                    filter: Default::default(),
                 }
             )
             .is_err(),

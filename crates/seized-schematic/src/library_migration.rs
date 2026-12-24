@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use seized_core::cloud::{
-    CloudScheme, Collection, ElementKind, LibrarySearch, NewPartsDatabase, PartsDatabase,
+    CloudScheme, Collection, ElementKind, LibrarySearch, NewRevisionedFile, RevisionedFile,
 };
 use seized_core::cloud_access::Role;
 use seized_store::parts_store::PartsDb;
@@ -25,7 +25,7 @@ pub enum Target {
 /// What a migration did (step 4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Migrated {
-    pub database: PartsDatabase,
+    pub database: RevisionedFile,
     pub parts: usize,
     pub documents: usize,
 }
@@ -36,7 +36,7 @@ pub struct MigrationDialog {
     pub collection: Collection,
     /// 1 to 4.
     pub step: u8,
-    pub databases: Vec<PartsDatabase>,
+    pub databases: Vec<RevisionedFile>,
     pub schemes: Vec<CloudScheme>,
     /// The existing database chosen, or none for a new one.
     pub existing: Option<String>,
@@ -71,7 +71,7 @@ impl AppState {
                 .into_iter()
                 .find(|d| &d.id == id)
                 .ok_or("The parts database is gone")?,
-            Target::New(name) => client.create_parts_database(&NewPartsDatabase {
+            Target::New(name) => client.create_parts_database(&NewRevisionedFile {
                 name: name.trim().to_string(),
                 description: String::new(),
             })?,

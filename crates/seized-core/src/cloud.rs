@@ -221,10 +221,14 @@ pub struct Removed {
     pub files: u64,
 }
 
-/// A parts database in the cloud (CLD-038, ADR-0149): every change makes a new revision of the
-/// whole file.
+/// In the refusal of a change based on a revision the file is no longer at (ADR-0149); the
+/// revision it is at follows.
+pub const MOVED_ON: &str = "changed meanwhile: it is at revision";
+
+/// A parts database (CLD-038, ADR-0149) or a configurator model (ECM-002, ADR-0289) on the
+/// server: every change makes a new revision of the whole file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PartsDatabase {
+pub struct RevisionedFile {
     pub id: String,
     pub name: String,
     pub description: String,
@@ -237,9 +241,9 @@ pub struct PartsDatabase {
     pub author: String,
 }
 
-/// A parts database to create online (CLD-038).
+/// Such a file to create online.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NewPartsDatabase {
+pub struct NewRevisionedFile {
     pub name: String,
     pub description: String,
 }

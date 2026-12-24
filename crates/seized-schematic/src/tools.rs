@@ -89,13 +89,6 @@ pub enum Tool {
         reports: Vec<crate::reports_ui::NewReport>,
         outline: Vec<Shape>,
     },
-    /// The 2D drawing of library part `part` of the project (HPRT-038, HDOC-029): the picked
-    /// point becomes its lower left corner, bound to control point `bound` when given.
-    PlaceDrawing {
-        part: ObjectId,
-        bound: Option<ObjectId>,
-        outline: Vec<Shape>,
-    },
     /// Highlight area by keyboard (GED-023): Enter sets a corner, Enter ends.
     SelectArea { first: Option<Point> },
     /// Window zoom (GED-008): two corners; the command it interrupted resumes (GED-001).
@@ -168,6 +161,8 @@ pub enum Tool {
     /// GRAFCET elements and branches, one per click (GED-089): a click below an element
     /// hangs the new one under it; Tab steps through the variants.
     PlaceGrafcet(crate::sequence_ui::GrafcetPlace),
+    /// A command of a harness drawing (T14.24).
+    Harness(crate::harness_board_tools::BoardTool),
     /// The signs of a functional diagram's process, one per click (GED-089); Tab steps
     /// through the variants.
     PlaceSign {
@@ -478,12 +473,6 @@ pub enum Outcome {
         at: Point,
         reports: Vec<crate::reports_ui::NewReport>,
     },
-    /// Place a library part's 2D drawing with its lower left corner at `at` (HDOC-029).
-    PlaceDrawing {
-        at: Point,
-        part: ObjectId,
-        bound: Option<ObjectId>,
-    },
     /// Insert an element of the form being edited at `at` (ADR-0075).
     FormElement {
         at: Point,
@@ -581,7 +570,6 @@ impl Tool {
             Tool::Place { .. } => "Paste",
             Tool::BasePoint => "Base point shift",
             Tool::PlaceReport { .. } => "Place report",
-            Tool::PlaceDrawing { .. } => "Place 2D drawing",
             Tool::SelectArea { .. } => "Highlight area",
             Tool::ZoomWindow { .. } => "Zoom window",
             Tool::Curve(c) => c.label(),
@@ -606,6 +594,7 @@ impl Tool {
             Tool::PlaceNetPoint => "Net definition point",
             Tool::PlaceFunctional { .. } => "Place functional",
             Tool::PlaceGrafcet(place) => place.label(),
+            Tool::Harness(t) => t.label(),
             Tool::PlaceSign { sign, .. } => seized_core::format::Choice::name(*sign),
             Tool::PlacePipingPoint { .. } => "Piping definition point",
             Tool::EditPipingRoute { .. } => "Edit piping route",
@@ -677,7 +666,6 @@ impl Tool {
             Tool::Place { .. } => "Place the elements; X or Y aligns them with the original",
             Tool::BasePoint => "Pick the new base point",
             Tool::PlaceReport { .. } => "Pick where the report's form begins",
-            Tool::PlaceDrawing { .. } => "Pick where the drawing's lower left corner goes",
             Tool::SelectArea { first: None } => "Pick the first corner",
             Tool::SelectArea { .. } => "Pick the opposite corner; Tab switches corners",
             Tool::ZoomWindow { first: None } => "Pick a corner of the area to show",
@@ -717,6 +705,7 @@ impl Tool {
                 "Click the top left of a table row to place the function's property texts"
             }
             Tool::PlaceGrafcet(place) => place.prompt(),
+            Tool::Harness(t) => t.prompt(),
             Tool::PlaceSign { .. } => "Click where the sign goes; Tab: next variant",
             Tool::PlacePipingPoint { .. } => "Click a line of the piping",
             Tool::EditPipingRoute { .. } => {
@@ -784,6 +773,9 @@ impl Tool {
     /// Whether the command picks elements rather than points: its clicks are not snapped
     /// (a snap would land on the boundary between the sections it chooses from).
     pub fn picks_elements(&self) -> bool {
+        if let Tool::Harness(t) = self {
+            return t.picks();
+        }
         matches!(
             self,
             Tool::DockText { .. }
@@ -842,12 +834,12 @@ impl Tool {
             Tool::Mirror { first } => *first,
             Tool::Curve(c) => c.reference(),
             Tool::InsertCorner { at, .. } => Some(*at),
+            Tool::Harness(t) => t.reference(),
             Tool::Idle
             | Tool::Scale
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
-            | Tool::PlaceDrawing { .. }
             | Tool::SelectArea { .. }
             | Tool::ZoomWindow { .. }
             | Tool::PlaceText { .. }
@@ -901,7 +893,6 @@ impl Tool {
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
-            | Tool::PlaceDrawing { .. }
             | Tool::PlaceText { .. }
             | Tool::PlaceComment { .. }
             | Tool::PlaceSymbol { .. }
@@ -922,6 +913,7 @@ impl Tool {
                 !from.is_empty()
             }
             Tool::PlaceGrafcet(_) => false,
+            Tool::Harness(t) => t.in_progress(),
             Tool::ConnectionObjectLine { points, .. } => !points.is_empty(),
             Tool::PlaceDiagonal { first, .. } | Tool::InterruptPiping { first } => first.is_some(),
             Tool::SelectArea { first } | Tool::ZoomWindow { first } => first.is_some(),
@@ -1020,6 +1012,7 @@ impl Tool {
                 queue: queue.clone(),
             },
             Tool::CutOff => Tool::CutOff,
+            Tool::Harness(t) => Tool::Harness(t.fresh()),
             Tool::PlaceConnectionSymbol { choice, .. } => Tool::PlaceConnectionSymbol {
                 choice: *choice,
                 ctrl_travel: 0.0,
@@ -1115,7 +1108,6 @@ impl Tool {
             | Tool::Place { .. }
             | Tool::BasePoint
             | Tool::PlaceReport { .. }
-            | Tool::PlaceDrawing { .. }
             | Tool::PlaceText { .. }
             | Tool::PlaceComment { .. }
             | Tool::PlaceSymbol { .. } => self.clone(),
@@ -1210,7 +1202,6 @@ impl Tool {
             | Tool::PlaceGrafcet(_)
             | Tool::PlaceSign { .. }
             | Tool::PlacePart { .. }
-            | Tool::PlaceDrawing { .. }
             | Tool::PlaceReport { .. } => moved(Transform::translate(cursor)),
             Tool::PlaceSymbol { first, .. } => {
                 let mut v: Vec<Shape> = moved(Transform::translate(cursor));
@@ -1497,11 +1488,6 @@ impl Tool {
                 at: p,
                 reports: reports.clone(),
             },
-            Tool::PlaceDrawing { part, bound, .. } => Outcome::PlaceDrawing {
-                at: p,
-                part: *part,
-                bound: *bound,
-            },
             Tool::SelectArea { first } => match first {
                 None => return step(first, p),
                 Some(a) => Outcome::Select(*a, p),
@@ -1584,6 +1570,7 @@ impl Tool {
             | Tool::PartialPath { .. }
             | Tool::TopologyFunction { .. }
             | Tool::CutOff
+            | Tool::Harness(_)
             | Tool::ChangeLength { .. }
             | Tool::Round { .. }
             | Tool::Dimension(_) => return Outcome::Step,
@@ -1770,6 +1757,9 @@ impl AppState {
         if self.tools.active == Tool::CutOff {
             self.tools.on_page(page);
             return self.cut_off(page, p, tol);
+        }
+        if let Some(done) = self.board_pick(page, p, tol) {
+            return done;
         }
         if let Some(done) = self.connection_symbol_pick(page, p, tol) {
             return done;
@@ -2025,7 +2015,6 @@ impl AppState {
                 Ok(())
             }
             Outcome::PlaceReport { at, reports } => self.place_report(page, at, reports),
-            Outcome::PlaceDrawing { at, part, bound } => self.place_drawing(page, at, part, bound),
             Outcome::Select(a, b) => {
                 self.select_window(page, a, b, false);
                 Ok(())
@@ -2155,9 +2144,7 @@ impl AppState {
                 self.sequence_outline()
             }
             Tool::PlacePart { .. } => self.panel_outline(),
-            Tool::PlaceReport { outline, .. } | Tool::PlaceDrawing { outline, .. } => {
-                outline.clone()
-            }
+            Tool::PlaceReport { outline, .. } => outline.clone(),
             _ => Vec::new(),
         }
     }

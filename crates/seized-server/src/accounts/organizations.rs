@@ -29,6 +29,7 @@ pub(crate) fn memberships(c: &Connection, identity: &str) -> Result<Vec<Membersh
                     coalesce((SELECT email FROM accounts WHERE id = o.main_admin), ''),
                     coalesce((SELECT SUM(size) FROM items WHERE organization = o.id), 0)
                     + coalesce((SELECT SUM(size) FROM parts_databases WHERE organization = o.id), 0)
+                    + coalesce((SELECT SUM(size) FROM config_models WHERE organization = o.id), 0)
              FROM accounts a JOIN organizations o ON o.id = a.organization
              WHERE a.identity = ?1 AND a.state = 'joined'
                AND (o.deleted IS NULL OR (o.main_admin = a.id AND o.deleted >= ?2))
@@ -521,6 +522,7 @@ fn purge_one(c: &Connection, dir: &Path, org: &str) -> Result<(), ApiError> {
     let files = |c: &Connection| -> Result<Vec<String>, ApiError> {
         c.prepare(
             "SELECT sha256 FROM items UNION SELECT sha256 FROM parts_databases
+             UNION SELECT sha256 FROM config_models
              UNION SELECT sha256 FROM scheme_files UNION SELECT sha256 FROM viewer_versions
              UNION SELECT json_extract(draft, '$.document') FROM library_elements
                  WHERE json_extract(draft, '$.document') IS NOT NULL

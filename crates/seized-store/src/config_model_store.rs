@@ -113,6 +113,15 @@ impl ModelDb {
         Ok(())
     }
 
+    /// Writes the model as last saved to a new file `to`, whole and in one piece, while this one
+    /// stays open.
+    pub fn copy_to(&self, to: &Path) -> Result<()> {
+        match &self.db {
+            Some(db) => db.copy_to(to),
+            None => Err(StoreError::Corrupt("the empty model has no file".into())),
+        }
+    }
+
     /// Discard: the changes since the last save dropped and the model read again.
     pub fn discard(&mut self) -> Result<()> {
         let doc = match &self.db {

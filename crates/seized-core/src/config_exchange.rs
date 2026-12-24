@@ -693,6 +693,73 @@ pub fn history_line(p: &Publication) -> String {
     )
 }
 
+/// What a merge of whole models has to take over besides the assemblies (ADR-0289): the
+/// model's variables, users and rules. An object or property only `theirs` changed since `base`
+/// is taken; where both did, `ours` stays, and its name is returned.
+pub fn merge_rest(
+    base: &Document,
+    ours: &Document,
+    theirs: &Document,
+) -> (Vec<Change>, Vec<String>) {
+    // Copies of one file: the same objects have the same ids.
+    let outside = |doc: &Document| -> BTreeMap<ObjectId, Object> {
+        doc.iter()
+            .filter(|o| cm::assembly_of(doc, o.id).is_none())
+            .map(|o| (o.id, o.clone()))
+            .collect()
+    };
+    let (b, o, t) = (outside(base), outside(ours), outside(theirs));
+    let (mut changes, mut kept) = (Vec::new(), Vec::new());
+    // Parents first, so an inserted object finds its owner.
+    let mut ids: Vec<&ObjectId> = t.keys().collect();
+    let depth = |id: ObjectId| {
+        std::iter::successors(Some(id), |x| theirs.get(*x).and_then(|o| o.parent)).count()
+    };
+    ids.sort_by_key(|id| (depth(**id), **id));
+    for id in ids {
+        let new = &t[id];
+        match (b.get(id), o.get(id)) {
+            // Ours removed it; so it stays removed.
+            (Some(_), None) => {}
+            (None, None) => changes.push(Change::Insert(new.clone())),
+            (old, Some(mine)) => {
+                let mut keys: Vec<(String, u16)> = [Some(new), old, Some(mine)]
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|x| x.props.iter().map(|(k, i, _)| (k.to_string(), i)))
+                    .collect();
+                keys.sort();
+                keys.dedup();
+                for (k, i) in keys {
+                    let at = |x: Option<&Object>| x.and_then(|x| x.props.get(&k, i)).cloned();
+                    let (was, now, own) = (at(old), at(Some(new)), at(Some(mine)));
+                    if now == was || now == own {
+                        continue;
+                    }
+                    if own == was {
+                        changes.push(Change::SetProp {
+                            id: *id,
+                            key: k.clone(),
+                            slot: i,
+                            value: now,
+                        });
+                    } else {
+                        kept.push(format!("{} {k}", cm::name(mine)).trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    for id in b.keys().filter(|id| !t.contains_key(id)) {
+        if o.get(id) == b.get(id) {
+            changes.push(Change::Remove(*id));
+        } else if let Some(mine) = o.get(id) {
+            kept.push(cm::name(mine).to_string());
+        }
+    }
+    (changes, kept)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -727,6 +794,48 @@ mod tests {
         let p = plan(&d, x, &[], Mode::Add, None).unwrap();
         apply_raw(&mut d, resolve(&p, &[]).unwrap());
         d
+    }
+
+    #[test]
+    fn what_lies_outside_the_assemblies_is_merged_by_property() {
+        // ADR-0289.
+        let mut base = Document::new();
+        let root = base_root(&mut base);
+        let set = |d: &mut Document, k: &str, v: &str| {
+            crate::command::apply_raw(d, vec![Change::set(root, k, Value::Text(v.into()))]);
+        };
+        set(&mut base, "a", "1");
+        set(&mut base, "b", "1");
+        let user = |d: &mut Document, n: &str| {
+            let mut o = Object::new("config_user");
+            o.parent = Some(root);
+            o.props.insert_raw(cm::NAME_KEY, 0, Value::Text(n.into()));
+            let id = o.id;
+            crate::command::apply_raw(d, vec![Change::Insert(o)]);
+            id
+        };
+        let gone = user(&mut base, "Old");
+        let (mut ours, mut theirs) = (base.clone(), base.clone());
+        set(&mut ours, "a", "ours");
+        set(&mut theirs, "a", "theirs");
+        set(&mut theirs, "b", "theirs");
+        let new = user(&mut theirs, "New");
+        crate::command::apply_raw(&mut theirs, vec![Change::Remove(gone)]);
+        let (cs, kept) = merge_rest(&base, &ours, &theirs);
+        crate::command::apply_raw(&mut ours, cs);
+        let r = ours.get(root).unwrap();
+        assert_eq!((r.text("a"), r.text("b")), ("ours", "theirs"));
+        assert_eq!(kept, ["a"]);
+        assert!(ours.get(new).is_some() && ours.get(gone).is_none());
+        // Once more changes nothing.
+        assert!(merge_rest(&base, &ours, &theirs).0.is_empty());
+    }
+
+    fn base_root(d: &mut Document) -> ObjectId {
+        let r = cm::new_model();
+        let id = r.id;
+        d.insert(r);
+        id
     }
 
     #[test]

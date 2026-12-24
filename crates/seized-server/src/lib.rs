@@ -11,9 +11,11 @@ mod downloads;
 mod jobs;
 mod library;
 mod markups;
+mod models;
 mod orders;
 mod parts;
 mod production;
+mod revisions;
 mod schemes;
 pub mod service;
 mod storage;
@@ -115,7 +117,10 @@ pub(crate) fn open(dir: &Path) -> Result<Connection, String> {
     c.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
     c.execute_batch(storage::SCHEMA)
         .map_err(|e| e.to_string())?;
-    c.execute_batch(parts::SCHEMA).map_err(|e| e.to_string())?;
+    for kind in [&parts::FILES, &models::FILES] {
+        c.execute_batch(&revisions::schema(kind))
+            .map_err(|e| e.to_string())?;
+    }
     c.execute_batch(schemes::SCHEMA)
         .map_err(|e| e.to_string())?;
     c.execute_batch(library::SCHEMA)
@@ -1066,6 +1071,14 @@ fn routes(shared: AppState) -> Router {
             get(storage::get_shares).put(storage::put_shares),
         )
         .route(&format!("{API}{LINKS}/{{secret}}"), get(storage::link))
+        .route(
+            &format!("{API}/config-models"),
+            get(models::list).post(models::create),
+        )
+        .route(
+            &format!("{API}/config-models/{{id}}/content"),
+            get(models::download).put(models::upload),
+        )
         .route(
             &format!("{API}/parts-databases"),
             get(parts::list).post(parts::create),

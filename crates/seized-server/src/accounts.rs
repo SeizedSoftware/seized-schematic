@@ -260,8 +260,8 @@ fn product_of(path: &str) -> Option<Product> {
         .split('/')
         .next()?;
     match first {
-        "folders" | "items" | "links" | "parts-databases" | "schemes" | "orders" | "monitoring"
-        | "production" => Some(Product::DataManagement),
+        "folders" | "items" | "links" | "parts-databases" | "config-models" | "schemes"
+        | "orders" | "monitoring" | "production" => Some(Product::DataManagement),
         // Listing the workers is for whoever sees the jobs; the rest is a worker's own.
         "jobs" if path.contains("/jobs/workers/") => Some(Product::Worker),
         "jobs" => Some(Product::DataManagement),
@@ -856,4 +856,62 @@ pub(crate) fn tidy(s: &crate::Shared) -> Result<(), ApiError> {
     .map_err(internal)?;
     tokens::remind(&c, t)?;
     organizations::purge(&c, &s.dir, t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_service_asks_for_a_role() {
+        // What every member may ask, whatever their roles.
+        const OPEN: [&str; 4] = ["accounts", "mails", "me", "teams"];
+        let routes = include_str!("lib.rs");
+        for path in routes.split("(&format!(\"{API}/").skip(1) {
+            let first = path.split(['/', '"']).next().unwrap();
+            assert!(
+                product_of(&format!("{API}/{first}")).is_some() || OPEN.contains(&first),
+                "{first}: name its product in product_of"
+            );
+        }
+        assert_eq!(
+            product_of(&format!("{API}/config-models")),
+            Some(Product::DataManagement)
+        );
+    }
+
+    #[test]
+    fn every_table_of_files_is_counted_and_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        crate::init(tmp.path(), "Acme", "a@example.com", "Ada").unwrap();
+        let c = crate::open(tmp.path()).unwrap();
+        let mut q = c
+            .prepare(
+                "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) i
+                 WHERE m.type = 'table' AND i.name = 'sha256'",
+            )
+            .unwrap();
+        let tables: Vec<String> = q
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(tables.iter().any(|t| t == "config_models"));
+        let named = |source: &str, table: &str| {
+            source
+                .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|w| w == &["FROM", table])
+                .count()
+        };
+        for t in tables {
+            // `collect` and `stored_bytes`; the purge of an organization.
+            assert!(named(include_str!("storage.rs"), &t) >= 2, "{t}");
+            assert!(
+                named(include_str!("accounts/organizations.rs"), &t) >= 1,
+                "{t}"
+            );
+        }
+    }
 }

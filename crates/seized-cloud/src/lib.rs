@@ -18,9 +18,8 @@ use seized_core::cloud::{
 
 use seized_core::cloud::{
     API, Accessories, Account, CloudScheme, ErrorBody, Folder, Item, ItemKind, LINKS, Me, Move,
-    NewAccount, NewFolder, NewPartsDatabase, NewTeam, NewToken, Older, PartEdit, PartRow,
-    PartsDatabase, Removed, Rename, SchemeFile, Shares, Subject, Team, Token, Transport,
-    VERSION_HEADER,
+    NewAccount, NewFolder, NewRevisionedFile, NewTeam, NewToken, Older, PartEdit, PartRow, Removed,
+    Rename, RevisionedFile, SchemeFile, Shares, Subject, Team, Token, Transport, VERSION_HEADER,
 };
 use seized_core::markup;
 use serde::Serialize;
@@ -676,12 +675,12 @@ impl Client {
     }
 
     /// The organization's cloud parts databases (CLD-038).
-    pub fn parts_databases(&self) -> Result<Vec<PartsDatabase>, String> {
+    pub fn parts_databases(&self) -> Result<Vec<RevisionedFile>, String> {
         self.get("/parts-databases")
     }
 
     /// Creates an empty parts database online (CLD-038).
-    pub fn create_parts_database(&self, n: &NewPartsDatabase) -> Result<PartsDatabase, String> {
+    pub fn create_parts_database(&self, n: &NewRevisionedFile) -> Result<RevisionedFile, String> {
         self.post("/parts-databases", n)
     }
 
@@ -706,8 +705,36 @@ impl Client {
         id: &str,
         base: i64,
         file: &Path,
-    ) -> Result<PartsDatabase, String> {
+    ) -> Result<RevisionedFile, String> {
         let path = format!("/parts-databases/{}/content?base={base}", segment(id));
+        Self::answer(self.transport.upload("PUT", &path, &self.token, file)?)
+    }
+
+    /// The organization's configurator models (ECM-002, ADR-0289).
+    pub fn config_models(&self) -> Result<Vec<RevisionedFile>, String> {
+        self.get("/config-models")
+    }
+
+    /// Creates an empty configurator model on the server.
+    pub fn create_config_model(&self, n: &NewRevisionedFile) -> Result<RevisionedFile, String> {
+        self.post("/config-models", n)
+    }
+
+    /// Downloads configurator model `id` at `revision` into `to`; refused when it has moved on.
+    pub fn download_config_model(&self, id: &str, revision: i64, to: &Path) -> Result<(), String> {
+        let path = format!("/config-models/{}/content?revision={revision}", segment(id));
+        Self::done(self.transport.download(&path, &self.token, to)?)
+    }
+
+    /// Uploads `file` as the next revision of configurator model `id`, based on revision
+    /// `base`; refused with [`MOVED_ON`](seized_core::cloud::MOVED_ON) when it is not at it.
+    pub fn upload_config_model(
+        &self,
+        id: &str,
+        base: i64,
+        file: &Path,
+    ) -> Result<RevisionedFile, String> {
+        let path = format!("/config-models/{}/content?base={base}", segment(id));
         Self::answer(self.transport.upload("PUT", &path, &self.token, file)?)
     }
 
@@ -717,12 +744,12 @@ impl Client {
     }
 
     /// Creates a part in cloud database `id` (CLD-039).
-    pub fn create_cloud_part(&self, id: &str, e: &PartEdit) -> Result<PartsDatabase, String> {
+    pub fn create_cloud_part(&self, id: &str, e: &PartEdit) -> Result<RevisionedFile, String> {
         self.post(&format!("/parts-databases/{}/parts", segment(id)), e)
     }
 
     /// Changes a part's properties in cloud database `id` (CLD-039).
-    pub fn change_cloud_part(&self, id: &str, e: &PartEdit) -> Result<PartsDatabase, String> {
+    pub fn change_cloud_part(&self, id: &str, e: &PartEdit) -> Result<RevisionedFile, String> {
         self.put(&format!("/parts-databases/{}/parts", segment(id)), e)
     }
 
@@ -732,7 +759,7 @@ impl Client {
         id: &str,
         number: &str,
         variant: &str,
-    ) -> Result<PartsDatabase, String> {
+    ) -> Result<RevisionedFile, String> {
         let path = format!(
             "/parts-databases/{}/parts?number={}&variant={}",
             segment(id),
@@ -747,7 +774,7 @@ impl Client {
         &self,
         id: &str,
         a: &Accessories,
-    ) -> Result<PartsDatabase, String> {
+    ) -> Result<RevisionedFile, String> {
         self.put(&format!("/parts-databases/{}/accessories", segment(id)), a)
     }
 

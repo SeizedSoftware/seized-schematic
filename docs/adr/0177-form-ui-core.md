@@ -228,3 +228,28 @@ and renderer.
 * **Library import from a form**: the command `config.import_libraries` (root, libraries) adds libraries to the
   project's imports and saves the model; with `config.update_extensions` a form's two buttons give the tutorial's
   flow.
+
+## Amendment (T14.26): every attribute, and the design view as an editor
+
+* **The schema knows the attributes.** `config_form_schema` lists each element's attributes, which of them are
+  required, and what they hold (text, a number, usually one of a few values). The check, the shipped `formui.xsd`,
+  the content assist and the design view read this one list. A contract test renders a page per attribute and fails
+  when an attribute of the schema has no such test, so that a page never accepts what it does not apply.
+* **Sizes** (`hSize`, `vSize`, their `Min`, `Max` and `Px` forms) are characters or pixels; the size lies between
+  the limits, a dialog, tooltip window, group and data table take them as the fields do. A maximum below the natural
+  height scrolls a container and cuts a button.
+* **Data tables**: `freezeLeft` and `freezeRight` are numbers of columns. The table is then drawn as up to three
+  panes with one scroll position; each pane keeps its widths. Widths a page gives go before the fitting the
+  preferences ask for.
+* **An `include` in a table** takes the cells of the page's tables, and cells the page holds outside a table, with the
+  page's component as `this`.
+* **A content area** with `visible` false does not open. An `open` with the same component and page family stays in
+  its editor tab.
+* **A page tooltip** closed with the pointer still on its element opens again only after the pointer has left it.
+* **The design view edits**: elements, attributes, text, CDATA, comments and processing instructions are added,
+  changed, moved and removed through the popup menu of a node. An edit replaces its place in the source text
+  (`config_form_outline`), not the whole document, so the author's layout and the comments stay.
+* **Formulas in the source** have the content assist of the formula fields. It reads the class model where there is no
+  component to evaluate on (`config_assist`): `mc` is the class a component is installed in, else those that can hold
+  it; the variable of a block or of a surrounding loop is an item of its list.
+* The source view's five colours are preferences.

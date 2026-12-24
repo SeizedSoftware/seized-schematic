@@ -8,7 +8,7 @@
 //! therefore appear for users who customized their ribbon, and standard groups cannot be
 //! edited (commands go only into user-defined groups, UI-028).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -192,16 +192,17 @@ impl Ribbon {
         })
     }
 
-    /// Every place a command appears (find-command tooltips, UI-009).
-    pub fn locations(&self, command: &Command) -> Vec<Location> {
-        self.entries()
-            .filter(|(_, _, e)| e.command == *command)
-            .map(|(t, g, _)| Location {
+    /// Every place each command appears (find-command tooltips, UI-009).
+    pub fn locations(&self) -> HashMap<Command, Vec<Location>> {
+        let mut out: HashMap<Command, Vec<Location>> = HashMap::new();
+        for (t, g, e) in self.entries() {
+            out.entry(e.command.clone()).or_default().push(Location {
                 tab: t.title.clone(),
                 group: g.title.clone(),
                 user: g.is_user(),
-            })
-            .collect()
+            });
+        }
+        out
     }
 
     /// Action ids used in the ribbon that `known` does not accept (layouts are checked by tests).
@@ -734,9 +735,9 @@ mod tests {
     #[test]
     fn locations_and_user_ids() {
         let r = customized();
-        let loc = r.locations(&Command::new("page.open"));
+        let locations = r.locations();
         assert_eq!(
-            loc,
+            locations[&Command::new("page.open")],
             [Location {
                 tab: "Start".into(),
                 group: "HOME.PAGE".into(),
@@ -744,10 +745,10 @@ mod tests {
             }]
         );
         assert!(
-            r.locations(&Command::new("page.new")).is_empty(),
+            !locations.contains_key(&Command::new("page.new")),
             "args matter"
         );
-        let user = r.locations(&Command::with("page.new", &[("type", "overview")]));
+        let user = &locations[&Command::with("page.new", &[("type", "overview")])];
         assert!(user[0].user);
         assert_eq!(r.new_user_id(), "user.4");
         assert_eq!(r.unknown_actions(|id| id != "page.number"), ["page.number"]);

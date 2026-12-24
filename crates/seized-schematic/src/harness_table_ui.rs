@@ -14,10 +14,12 @@ use seized_core::harness_doc as hd;
 use seized_core::harness_library::ItemType;
 use seized_core::harness_nailboard as nb;
 use seized_core::harness_reports::Column as ReportColumn;
+use seized_core::harness_spot::Spot;
 use seized_core::harness_table as ht;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::table_filter;
 
+use crate::harness_board_tools::BoardTool;
 use crate::harness_library_ui::Ask;
 use crate::i18n::I18n;
 use crate::state::AppState;
@@ -281,7 +283,7 @@ fn length(ui: &mut egui::Ui, v: &mut f64, range: std::ops::RangeInclusive<f64>, 
 }
 
 /// A text's font, size and colour.
-fn text_style(
+pub(crate) fn text_style(
     ui: &mut egui::Ui,
     i: &I18n,
     bg: Background,
@@ -327,7 +329,7 @@ pub fn lines_shown(ui: &mut egui::Ui, i: &I18n, l: &mut ht::Look) -> bool {
 }
 
 /// A line's type, thickness and colour.
-fn line_style(
+pub(crate) fn line_style(
     ui: &mut egui::Ui,
     i: &I18n,
     bg: Background,
@@ -770,8 +772,6 @@ fn notes_list(ui: &mut egui::Ui, i: &I18n, n: &Notes) -> Option<Vec<(String, boo
 #[derive(Debug, Clone)]
 struct Draft {
     kind: Kind,
-    x: f64,
-    y: f64,
     subject: Option<ObjectId>,
     file: String,
     separator: String,
@@ -783,8 +783,6 @@ impl Default for Draft {
     fn default() -> Draft {
         Draft {
             kind: Kind::default(),
-            x: 20.0,
-            y: 200.0,
             subject: None,
             file: String::new(),
             separator: ";".into(),
@@ -831,7 +829,6 @@ pub fn section(
                     }));
                 }
             });
-            template_controls(ui, i, board, asks);
         });
     egui::CollapsingHeader::new(i.tr("Raster"))
         .id_salt("harness_board_raster")
@@ -858,15 +855,16 @@ fn place(
             nb::is_cable_drawing(o),
             &mut d.kind,
         );
-        for (label, v) in [("X", &mut d.x), ("Y", &mut d.y)] {
-            let l = ui.label(label);
-            ui.add(egui::DragValue::new(v).suffix(" mm"))
-                .labelled_by(l.id);
-        }
     });
     if d.kind.subject().is_some() {
         let choices: Vec<ObjectId> = if d.kind == Kind::Content {
-            bb::positions_on_page(doc, page).into_keys().collect()
+            bb::choices_on_page(doc, page)
+                .into_iter()
+                .filter_map(|s| match s {
+                    Spot::At(id) => Some(id),
+                    _ => None,
+                })
+                .collect()
         } else {
             nb::objects(doc, o)
                 .into_iter()
@@ -876,7 +874,7 @@ fn place(
         };
         let name = |c: ObjectId| {
             if d.kind == Kind::Content {
-                bb::point_label(doc, c)
+                bb::point_label(doc, c.into())
             } else {
                 doc.get(c)
                     .map(|p| p.text(hd::NAME_KEY).to_string())
@@ -936,9 +934,8 @@ fn place(
             notes: d.notes.clone().filter(|_| d.kind == Kind::Notes),
             ..Spec::new(d.kind)
         };
-        let at = seized_geom::pt(d.x, d.y);
         asks.push(Box::new(move |s: &mut AppState| {
-            s.board_tables(board, "Place table", |d, n| bt::place(d, n, &spec, at))
+            s.start_board_tool(BoardTool::Table(Box::new(spec)))
         }));
     }
     ui.data_mut(|x| x.insert_temp(id, d));
@@ -979,30 +976,6 @@ fn placed(
             }
         });
     }
-}
-
-/// Save the drawing as a template, or apply one (HDOC-009).
-fn template_controls(ui: &mut egui::Ui, i: &I18n, board: ObjectId, asks: &mut Vec<Ask>) {
-    ui.separator();
-    let id = egui::Id::unique(("harness_board_template", board));
-    let mut path: String = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    ui.horizontal(|ui| {
-        let l = ui.label(i.tr("Template"));
-        ui.text_edit_singleline(&mut path).labelled_by(l.id);
-        let p = std::path::PathBuf::from(path.trim());
-        if ui.button(i.tr("Save as template")).clicked() {
-            let p = p.clone();
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.save_board_template(board, &p)
-            }));
-        }
-        if ui.button(i.tr("Apply template")).clicked() {
-            asks.push(Box::new(move |s: &mut AppState| {
-                s.apply_board_template(board, &p)
-            }));
-        }
-    });
-    ui.data_mut(|d| d.insert_temp(id, path));
 }
 
 /// The raster (HDOC-034), one per drawing: placed from what is typed, then changed in place.
@@ -1084,7 +1057,7 @@ fn raster(
         ui.data_mut(|d| d.insert_temp(id, r));
         if ui.button(i.tr("Place raster")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
-                s.board_tables(board, "Place raster", |d, n| br::place(d, n, r))
+                s.start_board_tool(BoardTool::Raster(r))
             }));
         }
         return;
@@ -1187,10 +1160,18 @@ mod tests {
         h.run();
         h.get_by_label("Place raster").click();
         h.run();
+        let page = h.state().board_page(board).unwrap();
+        let at = seized_geom::pt(30.0, 40.0);
+        h.state_mut().pick_with(page, at, 1.0, false).unwrap();
+        h.run();
         let of = |h: &Harness<'_, Checked>| {
             br::of_board(h.state().project_doc().unwrap(), board).map(Raster::of)
         };
-        assert_eq!(of(&h), Some(Raster::default()));
+        let placed = Raster {
+            at: (30.0, 40.0),
+            ..Raster::default()
+        };
+        assert_eq!(of(&h), Some(placed));
         assert!(
             h.query_by_label("Place raster").is_none(),
             "one per drawing"

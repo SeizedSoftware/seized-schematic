@@ -1,6 +1,6 @@
 name: Nightly
 
-# What is too slow or too dear for every pull request (ADR-0312): Windows and macOS when main
+# What is too slow or too dear for every pull request (ADR-0312): all three systems when main
 # has changed since the last night, the advisories of the dependencies every night, and on
 # Mondays the performance baseline and fuzzing. A job that fails opens an issue of its own; its
 # next good run closes it.
@@ -45,7 +45,7 @@ jobs:
     if: needs.plan.outputs.changed == 'true'
     uses: ./.github/workflows/ci.yml
     with:
-      os: '["windows-latest","macos-latest"]'
+      os: '["ubuntu-latest","windows-latest","macos-latest"]'
 
   audit:
     needs: plan
