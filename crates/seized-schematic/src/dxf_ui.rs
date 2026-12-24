@@ -517,7 +517,15 @@ impl AppState {
                 .filter(|l| !l.trim().is_empty())
                 .fold(project_dir.clone(), |dir, level| dir.join(file_name(level))),
             };
+            // HDOC-067: a nailboard's or cable drawing's file is told apart from a page's.
+            let drawing = seized_core::harness_nailboard::of_page(doc, *id).is_some();
             let name = match s.naming {
+                Naming::PageName if drawing => {
+                    file_name(&seized_core::harness_exchange_prefs::file_name_2d(
+                        &self.settings,
+                        p.full_name.trim_start_matches('/'),
+                    ))
+                }
                 Naming::PageName => file_name(p.full_name.trim_start_matches('/')),
                 Naming::Properties => file_name(&seized_core::qr::fill_placeholders(
                     &s.name_format,

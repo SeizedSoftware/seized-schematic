@@ -709,7 +709,10 @@ pub fn auto_place(
                         .filter(|(_, req)| !o.required_only || *req)
                         .find(|(c, _)| suits(c, kind, t, cavity))
                 };
-                let label = format!("{}:{}", p.text(hd::NAME_KEY), pin.text(pn::DESIGNATION_KEY));
+                let label = crate::harness_prefs::device_pin(
+                    p.text(hd::NAME_KEY),
+                    pin.text(pn::DESIGNATION_KEY),
+                );
                 let Some((c, _)) = chosen else {
                     if !candidates.is_empty() {
                         log.push(Logged {

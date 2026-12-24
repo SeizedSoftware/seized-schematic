@@ -166,6 +166,54 @@ impl Tab {
         )
     }
 
+    /// The panel's sign on its tab (HDOC-061); an editor has none, its tab names what it
+    /// shows. Characters of the program's fonts: a tab's title is a text.
+    pub fn glyph(self) -> Option<&'static str> {
+        Some(match self {
+            Tab::Pages | Tab::Navigator(_) => "🗐",
+            Tab::Properties => "🔧",
+            Tab::Preview => "🖼",
+            Tab::Layers => "📑",
+            Tab::Devices => "🖥",
+            Tab::InsertCenter => "📥",
+            Tab::Connections => "🔗",
+            Tab::InterruptionPoints => "⮩",
+            Tab::Potentials => "⚡",
+            Tab::TerminalStrips => "☰",
+            Tab::Plugs => "🔌",
+            Tab::Cables => "➰",
+            Tab::Bom => "📋",
+            Tab::Messages => "⚠",
+            Tab::Plc => "🔢",
+            Tab::Macros => "📎",
+            Tab::Placeholders => "❓",
+            Tab::PanelLayout => "🚪",
+            Tab::Preplanning => "✏",
+            Tab::Topology => "🗺",
+            Tab::Harnesses => "🌲",
+            Tab::SegmentTemplates => "🗋",
+            Tab::Pipings => "💧",
+            Tab::ProjectOptions => "☑",
+            Tab::Comments => "💬",
+            Tab::View3d => "🎥",
+            Tab::LayoutSpaces => "🏠",
+            Tab::MountingLayout3d => "📦",
+            Tab::WiringManager => "🔨",
+            Tab::ConfigLibraries => "📚",
+            Tab::ConfigProjects => "📁",
+            Tab::ConfigProperties => "⚙",
+            Tab::ConfigLog => "📃",
+            Tab::ConfigSearch => "🔍",
+            Tab::ConfigAnalysis => "📈",
+            Tab::ConfigExchange => "👥",
+            Tab::Editor
+            | Tab::Page(_)
+            | Tab::ConfigEditor(_)
+            | Tab::ConfigForm(..)
+            | Tab::ConfigFormSource(_) => return None,
+        })
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Tab::Pages | Tab::Navigator(_) => "Pages",
@@ -826,6 +874,28 @@ pub fn from_json(text: &str) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_panel_has_a_sign_of_its_own_the_fonts_can_draw() {
+        // HDOC-061: tabs showing icons only must tell the panels apart.
+        let signs: Vec<&str> = Tab::PANELS
+            .iter()
+            .filter(|t| !matches!(t, Tab::Navigator(_)))
+            .filter_map(|t| t.glyph())
+            .collect();
+        let ctx = egui::Context::default();
+        let mut bad = Vec::new();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            let font = egui::TextStyle::Button.resolve(ui.style());
+            for (k, s) in signs.iter().enumerate() {
+                if signs[..k].contains(s) || !ui.fonts_mut(|f| f.has_glyphs(&font, s)) {
+                    bad.push(*s);
+                }
+            }
+        });
+        out.textures_delta.clear();
+        assert!(bad.is_empty(), "missing or twice: {bad:?}");
+    }
 
     #[test]
     fn flyouts_round_trip_as_text_and_toggle_off() {

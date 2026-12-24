@@ -406,7 +406,8 @@ impl AppState {
             .get(sg::CLASS, key)
             .ok_or("No such property")?
             .clone();
-        let value = seized_core::props::parse_value(&def, text, o.get(key), &self.lang)?;
+        let value =
+            seized_core::props::parse_typed(&def, text, o.get(key), &self.display_format())?;
         if o.get(key) == value.as_ref() {
             return Ok(());
         }

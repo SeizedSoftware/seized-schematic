@@ -589,9 +589,11 @@ mod tests {
                 format: &fmt,
             };
             let page = ObjectId::new();
-            w2::symbol(doc, sym, w2::Use::Nailboard, page, pt(9.0, 9.0), 0.0, &env)
+            let (window, by) =
+                w2::placed_window(doc, sym, w2::Use::Nailboard, pt(9.0, 9.0), 0.0).unwrap();
+            w2::drawing(doc, window, page, &by, &env)
                 .iter()
-                .map(|o| {
+                .map(|(_, o)| {
                     let Some(Shape::Circle { radius, .. }) = crate::graphics::shape_of(o) else {
                         panic!("a circle")
                     };

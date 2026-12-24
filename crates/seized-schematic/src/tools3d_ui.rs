@@ -2872,9 +2872,11 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     }
     state.forget_gone_3d();
     state.sync_view3d();
+    state.set_label_font(ui.ctx());
     let i = state.i18n.clone();
     if state.mouse_space().is_none() {
         state.cancel_tool3d();
+        state.mark_harness_view(ui.ctx());
         state.view3d.ui(ui, &state.settings, &i);
         return;
     }

@@ -69,7 +69,10 @@ Wählen Sie im Routing-Fenster, was Drähte benutzen dürfen, zum Beispiel Bünd
 1. {cmd:harness.nailboard_create} fragt nach einer Vorlage, den Kabelbäumen, einer elektrischen Konfiguration und der Darstellungskonfiguration.
 2. Das Nagelbrett ist eine Seite im Maßstab 1:1. Verschieben Sie Zweige, damit sie auf das Brett passen; die Längen bleiben.
 3. Das Nagelbrettfenster enthält Darstellungseinstellungen, Tabellen und Maße.
-4. Nach Änderungen in 3D aktualisieren Sie es unter **Zeichnungsquelle**. Ihre Anordnung bleibt.
+4. **Segment verschieben** dreht einen Zweig: Klicken Sie ihn an und dann seine neue Richtung. **Teilbaum verschieben** verschiebt einen ganzen Kabelbaum oder einen Teil davon.
+5. **Segment kürzen** zeichnet eine lange Strecke kürzer, mit einer Lücke. Klicken Sie zwei Punkte an und dann, wie lang die Strecke gezeichnet wird. Maße behalten die wahre Länge.
+6. **Nagel platzieren**, **Anmerkung** und **Spinnendiagramm** funktionieren ebenso: Klicken Sie an, wozu sie gehören, und dann, wo sie stehen. Esc beendet einen Befehl.
+7. Nach Änderungen in 3D aktualisieren Sie es unter **Zeichnungsquelle**. Ihre Anordnung bleibt.
 
 {cmd:harness.cable_drawing_create} macht Zeichnungen von Kabeln mit Steckern an den Enden. Es stellt dieselben Fragen.
 
@@ -83,6 +86,11 @@ Das Nagelbrettfenster steht neben einem geöffneten Nagelbrett oder einer Kabelz
 3. **Umgebung** im Baum enthält die Raster. Ist das globale Raster sichtbar, fangen Punkte darauf, solange **Am Raster fangen** eingeschaltet ist.
 4. Unter **Ansichten** merkt sich **Ansicht speichern** den Ausschnitt, den Sie sehen. Eine Ansicht kann auch die Hervorhebungen zurückbringen, mit denen sie gespeichert wurde.
 5. **Hervorhebungsfarben** gehören dem Projekt. Sie stehen überall zur Wahl, wo Sie etwas dauerhaft hervorheben.
+6. Ein ganzer Kabelbaum ist eine eigene Zeile unter **Kabelbäume**. Mit **Maßstab** wird er kleiner oder größer gezeichnet, zum Beispiel 1:2. Die Maße zeigen weiter die wahren Längen.
+7. Ein selbst geschriebener Text kann einen Wert der Zeichnung oder des Projekts zeigen. Wählen Sie ihn aus und klicken Sie auf **Formel…**.
+8. Eine importierte Zeichnung ist eine Zeile unter **Freie Symbole**. Sie heißt wie die Datei, bis Sie den Namen ändern.
+
+Um zwei Nagelbretter zu vergleichen, wählen Sie eines in der Struktur des Projekts und klicken Sie auf **Vergleichen…**. Wählen Sie das zweite Nagelbrett, die Arten der Objekte und die Eigenschaften. Die Ergebnisse stehen unter **Vergleichen** im Nagelbrettfenster. Ein Doppelklick auf ein Ergebnis führt zum Objekt, auf dem zweiten Nagelbrett, wenn nur dieses es hat.
 
 Drücken Sie H, um die ausgewählten Objekte auszublenden.
 
@@ -113,6 +121,8 @@ Wählen Sie unter **Zeichnungsvorlage**, was eine Vorlage behält, und klicken S
 
 **Drahtsymbole** zeichnet für jede Ader ein Symbol der Bibliothek, in dem 2D-Pin, an den die Ader anschließt. **Aus Bibliothek wählen…** wählt es.
 
+Eine Kabelzeichnung zeigt die erste 2D-Ansicht eines Teils. **Weitere Ansichten platzieren** setzt die übrigen daneben. Ist **Drahtsymbole anzeigen** aus, zeigt ein ausgewähltes Symbol keine Drähte in seinen Pins.
+
 **2D-Zeichnung platzieren…** im Nagelbrettfenster setzt ein Schriftfeld, einen Rahmen, einen Nagel oder ein Symbol der Bibliothek dorthin, wo Sie klicken. Seine Texte mit Formel folgen dem Dokument. Ist **An einem Kontrollpunkt** angehakt, wählen Sie zuerst einen Kontrollpunkt, und die Zeichnung bleibt neben ihm.
 
 Eine Zeichnung ändert sich, wenn Sie die Konfiguration im Nagelbrettfenster wählen und auf **Anwenden** klicken. Mit **Darstellungskonfiguration vermeiden** behalten die ausgewählten Objekte ihr eigenes Aussehen.
@@ -135,7 +145,26 @@ Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**.
 <a id="harness-reports"></a>
 ### Auswertungen anlegen
 
-{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen.
+{cmd:harness.report_create} legt eine Tabelle an, zum Beispiel eine Stückliste oder eine Zuschnittliste. Klicken Sie auf einen Spaltenkopf, um danach zu sortieren, und mit der rechten Maustaste, um die Spalte auszublenden. **Einstellungen…** enthält alle Spalten, den Filter und die Optionen der Auswertung. Wählen Sie dann **Export**. Eine Auswertung zeigt, sortiert und summiert am Bildschirm und in der Datei dieselben Zeilen. **Projekt-Stücklisten-IDs** gibt jedem Teil des Projekts eine Nummer, die in allen Auswertungen gleich bleibt. {cmd:harness.translation_editor} enthält die Texte der Auswertungen und Zeichnungen in anderen Sprachen. Um eine Auswertung oder Zeichnung in einer davon zu zeigen, haken Sie in ihren Einstellungen **Benutzerdefinierte Übersetzung** an und wählen Sie die Sprache.
+
+**Verarbeiten nach** übergibt eine Auswertung an ein anderes Programm, das Sie in den Einstellungen für jede Art von Auswertung nennen. Sie können weiterarbeiten, während es läuft.
+
+<a id="harness-settings"></a>
+### Vorgaben für Kabelbäume festlegen
+
+{cmd:settings.open} hat drei Gruppen von Seiten für Kabelbäume: **Kabelbaumprojekte**, **Kabelbaumbibliothek** und **Kabelbaum-Datenaustausch**. Sie gelten auf drei Ebenen.
+
+1. Ihre eigenen Einstellungen enthalten Farben, Trennzeichen, Ordner und die Einheiten der Bibliothek. Sie begleiten Sie von Projekt zu Projekt.
+2. Die Einstellungen des Projekts enthalten die Raster des Arbeitstischs, die Namen in den Bäumen, die elektrischen Klassen und die Formatvorlagen der Berichte. Jeder, der das Projekt öffnet, bekommt sie.
+3. Die geöffnete Zeichnung oder das geöffnete 3D-Dokument hat eine eigene Seite. Ein neues Dokument übernimmt die Werte des Projekts. Eine spätere Änderung im Projekt ändert vorhandene Dokumente nicht.
+
+Ist **Originaldatei behalten** an, behält ein importiertes 3D-Modell seine Datei. **Originaldatei speichern…** schreibt sie unverändert wieder heraus.
+
+Ein Name in einem Baum ist eine Vorlage aus Eigenschaften und Trennzeichen. Ziehen Sie die Teile in die gewünschte Reihenfolge oder benutzen Sie die Pfeile. Ein Trennzeichen mit **Neben leeren Werten ausblenden** verschwindet, wenn der Wert daneben leer ist.
+
+Der Hub hat **Weitere Einstellungen**: welche Pins und Drähte er hinzufügt und unter **Schemata der Eigenschafts-Tags**, was auf dem Tag jeder Art von Eintrag steht. Um Schemata in ein anderes Projekt mitzunehmen, geben Sie dort einen Dateinamen ein und klicken Sie auf **Export**, im anderen Projekt auf **Importieren**.
+
+Im Fenster der Rapid-Prototypen sorgt **Als Vorgaben des Projekts speichern** dafür, dass neue Prototypen dieser Art mit den gezeigten Einstellungen beginnen.
 
 <a id="harness-library"></a>
 ### Die Kabelbaumbibliothek pflegen
@@ -144,7 +173,7 @@ Ein Filter ist eine Liste von Bedingungen, verknüpft mit **Und** oder **Oder**.
 2. **Neues Teil…** legt ein Teil einer Art an, zum Beispiel einen Stecker mit seinen Kontakten. **Externe Daten importieren…** liest Teile aus Tabellen und Austauschdateien.
 3. Das 2D-Fenster eines Teils enthält seine Zeichnung für Nagelbretter. Das 3D-Fenster enthält sein Modell, seine Kontakte und die Punkte, an denen Drähte austreten.
 
-Das Fenster zeigt links die Kategorien, in der Mitte die Teile der gewählten Kategorie und rechts ihre Daten. Klicken Sie mit der rechten Maustaste auf eine Kategorie, um sie umzubenennen, zu exportieren oder zu löschen. Die Tasten + und - klappen die gewählte Kategorie auf und zu, * und / alle. Ein Doppelklick auf ein Teil öffnet es in einem eigenen Register.
+Das Fenster zeigt links die Kategorien, in der Mitte die Teile der gewählten Kategorie und rechts ihre Daten. Klicken Sie mit der rechten Maustaste auf eine Kategorie, um sie umzubenennen, zu exportieren oder zu löschen. Die Tasten + und - klappen die gewählte Kategorie auf und zu, * und / alle. Ein Doppelklick auf ein Teil öffnet es in einem eigenen Register. Wonach die Kategorien unterteilt sind, etwa nach Hersteller oder Status, legen Sie in den Einstellungen auf der Seite **Kategoriebaum** fest.
 
 Ein neues Teil ist ein Entwurf, bis Sie es speichern. **Speichern** zeigt, welche Teile Fehler haben; ein Teil mit einem Fehler wird nicht gespeichert. Beim Schließen des Registers eines Entwurfs werden Sie dasselbe gefragt.
 

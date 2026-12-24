@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use seized_core::export3d::{Curve, Solid, StepVersion};
-use seized_geom::view3d::Vec3;
+use seized_geom::model3d::Rigid;
+use seized_geom::view3d::{Vec3, v3};
+
+use crate::mesh_formats::build::{self, Mat};
 
 mod ifc;
 
@@ -69,6 +72,10 @@ fn welded(positions: &[Vec3]) -> Vec<u32> {
         .collect()
 }
 
+fn triple(v: Vec3) -> String {
+    format!("({},{},{})", n(v.x), n(v.y), n(v.z))
+}
+
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     Vec3 {
         x: a.x - b.x,
@@ -124,8 +131,15 @@ fn step_header(
 
 /// The STEP file of `solids` and `curves` (P3D-047, HLIB-055) in `version`: one product named
 /// `name`, each solid a manifold solid B-rep of planar triangular faces sharing their
-/// vertices and edges, the curves as polylines in a wireframe representation of its own.
-pub fn step(name: &str, solids: &[Solid], curves: &[Curve], version: StepVersion) -> String {
+/// vertices and edges, the curves as polylines in a wireframe representation of its own. With
+/// `shared` a solid repeating another's shape refers to it as a mapped item (HLIB-069).
+pub fn step(
+    name: &str,
+    solids: &[Solid],
+    curves: &[Curve],
+    version: StepVersion,
+    shared: bool,
+) -> String {
     let (context, status, protocol, year, schema) = step_header(version);
     let mut d = String::new();
     let mut id = 0usize;
@@ -192,7 +206,32 @@ pub fn step(name: &str, solids: &[Solid], curves: &[Curve], version: StepVersion
     let x = next(&mut d, "DIRECTION('',(1.0,0.0,0.0))".into());
     let origin = next(&mut d, format!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
     let mut items = vec![origin];
-    for s in solids {
+    let repeated = if shared {
+        crate::mesh_formats::repeats(solids)
+    } else {
+        vec![None; solids.len()]
+    };
+    // A shape others repeat gets a representation of its own, which they and it map.
+    let mut maps: HashMap<usize, usize> = HashMap::new();
+    for (k, s) in solids.iter().enumerate() {
+        if let Some((first, at)) = &repeated[k]
+            && let Some(map) = maps.get(first)
+        {
+            let axis = |v: Vec3| at.apply_direction(v);
+            let place = [
+                format!("CARTESIAN_POINT('',{})", triple(at.translation)),
+                format!("DIRECTION('',{})", triple(axis(v3(0.0, 0.0, 1.0)))),
+                format!("DIRECTION('',{})", triple(axis(v3(1.0, 0.0, 0.0)))),
+            ]
+            .map(|e| next(&mut d, e));
+            let [o, z, x] = place;
+            let to = next(&mut d, format!("AXIS2_PLACEMENT_3D('',#{o},#{z},#{x})"));
+            items.push(next(
+                &mut d,
+                format!("MAPPED_ITEM('{}',#{map},#{to})", esc(&s.name)),
+            ));
+            continue;
+        }
         // Shared vertices and edges, as a closed faceted solid needs.
         let mut vertex: HashMap<u32, (usize, usize)> = HashMap::new();
         let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
@@ -318,9 +357,23 @@ pub fn step(name: &str, solids: &[Solid], curves: &[Curve], version: StepVersion
                     .join(",")
             ),
         );
-        items.push(next(
+        let brep = next(
             &mut d,
             format!("MANIFOLD_SOLID_BREP('{}',#{shell})", esc(&s.name)),
+        );
+        if !repeated.iter().flatten().any(|(first, _)| *first == k) {
+            items.push(brep);
+            continue;
+        }
+        let own = next(
+            &mut d,
+            format!("ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{origin},#{brep}),#{ctx})"),
+        );
+        let map = next(&mut d, format!("REPRESENTATION_MAP(#{origin},#{own})"));
+        maps.insert(k, map);
+        items.push(next(
+            &mut d,
+            format!("MAPPED_ITEM('{}',#{map},#{origin})", esc(&s.name)),
         ));
     }
     let rep = next(
@@ -430,23 +483,51 @@ pub fn vrml(solids: &[Solid]) -> (String, String) {
     (wrl, wri)
 }
 
+/// From the project's millimetres, z upwards, to glTF's metres, y upwards; by columns.
+const TO_GLTF: Mat = [
+    METRES, 0.0, 0.0, 0.0, 0.0, 0.0, -METRES, 0.0, 0.0, METRES, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+/// Placement `at` as a matrix by columns.
+fn by_columns(at: &Rigid) -> Mat {
+    let axis = |d: Vec3| at.apply_direction(d);
+    let (x, y, z) = (
+        axis(v3(1.0, 0.0, 0.0)),
+        axis(v3(0.0, 1.0, 0.0)),
+        axis(v3(0.0, 0.0, 1.0)),
+    );
+    let t = at.translation;
+    [
+        x.x, x.y, x.z, 0.0, y.x, y.y, y.z, 0.0, z.x, z.y, z.z, 0.0, t.x, t.y, t.z, 1.0,
+    ]
+}
+
 /// The glTF 2.0 file of `solids` (P3D-047): one mesh per solid, the buffer embedded. The
 /// meshes stay in the project's coordinates, which our own viewers read; each node's matrix
-/// turns them into those of glTF.
-pub fn gltf(name: &str, solids: &[Solid]) -> String {
-    let matrix = [
-        [METRES, 0.0, 0.0, 0.0],
-        [0.0, 0.0, -METRES, 0.0],
-        [0.0, METRES, 0.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ]
-    .concat();
+/// turns them into those of glTF. With `shared` a solid repeating another's shape is a node
+/// placing that one's mesh (HLIB-069).
+pub fn gltf(name: &str, solids: &[Solid], shared: bool) -> String {
     let mut buffer: Vec<u8> = Vec::new();
     let mut views = Vec::new();
     let mut accessors = Vec::new();
     let mut meshes = Vec::new();
     let mut nodes = Vec::new();
-    for (k, s) in solids.iter().enumerate() {
+    let repeated = if shared {
+        crate::mesh_formats::repeats(solids)
+    } else {
+        vec![None; solids.len()]
+    };
+    let mut mesh_of = Vec::with_capacity(solids.len());
+    for (s, repeats) in solids.iter().zip(repeated) {
+        if let Some((first, at)) = repeats {
+            let mesh = mesh_of[first];
+            let matrix = build::mul(&TO_GLTF, &by_columns(&at));
+            mesh_of.push(mesh);
+            nodes.push(serde_json::json!({"name": s.name, "mesh": mesh, "matrix": matrix}));
+            continue;
+        }
+        let k = meshes.len();
+        mesh_of.push(k);
         let start = buffer.len();
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for p in &s.positions {
@@ -469,7 +550,7 @@ pub fn gltf(name: &str, solids: &[Solid]) -> String {
         accessors.push(serde_json::json!({"bufferView": 2 * k, "componentType": 5126, "count": s.positions.len(), "type": "VEC3", "min": lo, "max": hi}));
         accessors.push(serde_json::json!({"bufferView": 2 * k + 1, "componentType": 5125, "count": s.triangles.len() * 3, "type": "SCALAR"}));
         meshes.push(serde_json::json!({"name": s.name, "primitives": [{"attributes": {"POSITION": 2 * k}, "indices": 2 * k + 1}]}));
-        nodes.push(serde_json::json!({"name": s.name, "mesh": k, "matrix": matrix}));
+        nodes.push(serde_json::json!({"name": s.name, "mesh": k, "matrix": TO_GLTF}));
     }
     let doc = serde_json::json!({
         "asset": {"version": "2.0", "generator": "Seized Schematic"},
@@ -597,7 +678,7 @@ mod tests {
             points: vec![v3(0.0, 0.0, 0.0), v3(50.0, 0.0, 0.0), v3(50.0, 9.0, 0.0)],
         }];
         for version in StepVersion::ALL {
-            let text = step("BR1", &solids, &lines, version);
+            let text = step("BR1", &solids, &lines, version, false);
             // Closed solids: 8 vertices and 18 edges each, 12 of the cuboid and 6 diagonals.
             assert_eq!(text.matches("VERTEX_POINT").count(), 16);
             assert_eq!(text.matches("EDGE_CURVE").count(), 36);
@@ -636,7 +717,7 @@ mod tests {
         // Our own reader takes it back.
         let mut named = solid("Schütz 'K1'", 0.0, false);
         named.name = "Schütz 'K1'".into();
-        let text = step("Gehäuse", &[named], &[], StepVersion::Ap242);
+        let text = step("Gehäuse", &[named], &[], StepVersion::Ap242, false);
         assert!(text.is_ascii());
         let back = crate::step::import(&text, &crate::step::Settings::default()).unwrap();
         assert!(
@@ -657,7 +738,7 @@ mod tests {
             2,
             "only the item with a device tag is numbered"
         );
-        let g: serde_json::Value = serde_json::from_str(&gltf("BR1", &solids)).unwrap();
+        let g: serde_json::Value = serde_json::from_str(&gltf("BR1", &solids, false)).unwrap();
         assert_eq!(g["meshes"].as_array().unwrap().len(), 2);
     }
 }

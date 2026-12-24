@@ -2529,6 +2529,12 @@ Path function text: Insert a text that the components of its schematic path take
 
 Channels: menus, command line, scripts, ribbon customization.
 
+## `draw.point`
+
+Point: Draw points, one with each click
+
+Channels: menus, command line, scripts, ribbon customization.
+
 ## `draw.polygon`
 
 Polygon: Draw a polygon point by point; Space closes it

@@ -49,7 +49,7 @@ impl AppState {
             doc,
             &file,
             &self.completion(),
-            &self.display_format(),
+            &self.library_format(),
             hx::Scope::Harnesses,
         );
         let n = rows.len();
@@ -234,7 +234,7 @@ fn sync_table(state: &mut AppState, ui: &mut egui::Ui, i: &I18n, d: &mut SyncDia
     let (id, class, _) = table_of(d.functions_tab);
     let keys = state.sync_columns(d);
     let rows = state.sync_rows(d);
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let fixed: Vec<&str> = FIXED
         .into_iter()
         .filter(|t| !d.relevant_only || *t != "Marked for deletion")

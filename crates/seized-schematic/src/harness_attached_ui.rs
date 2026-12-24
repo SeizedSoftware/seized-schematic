@@ -213,8 +213,14 @@ pub fn section(state: &AppState, ui: &mut egui::Ui, i: &crate::i18n::I18n, asks:
         .id_salt("harness_attached")
         .show(ui, |ui| {
             if ui.button(i.tr("Auto place attached parts")).clicked() {
-                asks.push(Box::new(|s: &mut AppState| {
-                    s.harness_auto_place.get_or_insert_with(AutoPlace::default);
+                asks.push(Box::new(move |s: &mut AppState| {
+                    use seized_core::harness_doc_prefs as prefs;
+                    let one = s
+                        .project_doc()?
+                        .get(document)
+                        .is_some_and(|d| prefs::on(d, prefs::ONE_TERMINAL_KEY));
+                    let w = s.harness_auto_place.get_or_insert_with(AutoPlace::default);
+                    w.options.one_terminal = one;
                     Ok(())
                 }));
             }

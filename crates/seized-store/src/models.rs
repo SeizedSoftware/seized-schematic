@@ -40,11 +40,28 @@ fn file_of(project_path: &Path, hash: &str) -> PathBuf {
     models_dir(project_path).join(format!("{hash}.{EXTENSION}"))
 }
 
+/// Where the file an imported model came from is kept, by its content too (HDOC-067).
+fn original_of(project_path: &Path, hash: &str) -> PathBuf {
+    models_dir(project_path).join(format!("{hash}.original"))
+}
+
 /// Stores `model`, returning its hash; a model already stored is not written again.
 pub fn store(project_path: &Path, model: &Model) -> Result<String, String> {
-    let bytes = model.encode();
-    let hash = hash_of(&bytes);
-    let file = file_of(project_path, &hash);
+    put(project_path, &model.encode(), file_of)
+}
+
+/// Keeps the original file `bytes`, returning its hash.
+pub fn store_original(project_path: &Path, bytes: &[u8]) -> Result<String, String> {
+    put(project_path, bytes, original_of)
+}
+
+fn put(
+    project_path: &Path,
+    bytes: &[u8],
+    place: fn(&Path, &str) -> PathBuf,
+) -> Result<String, String> {
+    let hash = hash_of(bytes);
+    let file = place(project_path, &hash);
     if file.exists() {
         return Ok(hash);
     }
@@ -52,22 +69,36 @@ pub fn store(project_path: &Path, model: &Model) -> Result<String, String> {
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // Written beside and renamed, so a crash never leaves a partial file under the hash.
     let tmp = dir.join(format!("{hash}.tmp"));
-    fs::write(&tmp, &bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
     Ok(hash)
 }
 
 /// The model stored under `hash`.
 pub fn load(project_path: &Path, hash: &str) -> Result<Model, String> {
+    let bytes = get(project_path, hash, file_of)?;
+    Model::decode(&bytes).map_err(|e| format!("{}: {e}", file_of(project_path, hash).display()))
+}
+
+/// The original file kept under `hash`.
+pub fn load_original(project_path: &Path, hash: &str) -> Result<Vec<u8>, String> {
+    get(project_path, hash, original_of)
+}
+
+fn get(
+    project_path: &Path,
+    hash: &str,
+    place: fn(&Path, &str) -> PathBuf,
+) -> Result<Vec<u8>, String> {
     if !is_hash(hash) {
         return Err(format!("{hash} is not a part model reference"));
     }
-    let file = file_of(project_path, hash);
+    let file = place(project_path, hash);
     let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     if hash_of(&bytes) != hash {
         return Err(format!("{} is damaged", file.display()));
     }
-    Model::decode(&bytes).map_err(|e| format!("{}: {e}", file.display()))
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -89,6 +120,10 @@ mod tests {
         assert_eq!(fs::read_dir(models_dir(&project)).unwrap().count(), 1);
         assert_eq!(load(&project, &h).unwrap(), m);
         assert!(load(&project, "../../etc/passwd").is_err());
+        // The file a model came from stands beside, never taken for a model.
+        let o = store_original(&project, b"solid x").unwrap();
+        assert_eq!(load_original(&project, &o).unwrap(), b"solid x");
+        assert!(load(&project, &o).is_err());
         let mut bytes = fs::read(file_of(&project, &h)).unwrap();
         bytes[12] ^= 1;
         fs::write(file_of(&project, &h), bytes).unwrap();

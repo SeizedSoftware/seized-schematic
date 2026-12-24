@@ -112,7 +112,12 @@ impl HarnessEdit {
                 id: o.id,
                 key: key.into(),
                 slot: 0,
-                value: seized_core::props::parse_value(def, text, o.get(key), &state.lang)?,
+                value: seized_core::props::parse_typed(
+                    def,
+                    text,
+                    o.get(key),
+                    &state.display_format(),
+                )?,
             });
         }
         Ok(out)

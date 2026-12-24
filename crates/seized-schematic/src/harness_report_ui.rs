@@ -146,7 +146,11 @@ impl AppState {
         let template = match w.template.trim() {
             "" => None,
             f => Some(rep::template_from_file(
-                &std::fs::read_to_string(f).map_err(|e| e.to_string())?,
+                &std::fs::read_to_string(
+                    self.harness_dir(seized_core::harness_prefs::TEMPLATES_DIR_SETTING)
+                        .join(f),
+                )
+                .map_err(|e| e.to_string())?,
             )?),
         };
         let id = self.add_harness_document(w.parent, DocKind::Report, &w.name, false)?;
@@ -276,13 +280,23 @@ impl AppState {
         let tr = self.harness_translations()?;
         let doc = &self.session().ok_or("No project is open")?.doc;
         let o = doc.get(id).ok_or("No such report")?;
-        seized_io::harness_report::write(doc, o, path, tr.as_deref())
+        let own = rep::report_type(o)
+            .map(|t| {
+                self.settings
+                    .text(seized_core::harness_project_prefs::style_sheet_setting(t))
+            })
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| self.project_path_vars().expand(p.trim()))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        seized_io::harness_report::write(doc, o, path, tr.as_deref(), own.as_ref().map(Path::new))
     }
 
     /// External report processing (HDOC-051, ADR-0170): report `id`'s processing XML in a
     /// temporary file, handed with `out` and the further arguments to the program the
-    /// settings name for the report's type, run without a shell and waited for.
-    pub fn process_report(&self, id: ObjectId, out: &Path) -> Result<(), String> {
+    /// settings name for the report's type, run without a shell. It runs beside the window:
+    /// [`Self::poll_report_processing`] says what became of it.
+    pub fn process_report(&mut self, id: ObjectId, out: &Path) -> Result<(), String> {
         use seized_core::harness_report_keywords as kw;
         let doc = &self.session().ok_or("No project is open")?.doc;
         let o = doc.get(id).ok_or("No such report")?;
@@ -309,27 +323,62 @@ impl AppState {
             let mut file = file;
             file.write_all(xml.as_bytes())
         };
-        let run = written.map_err(|e| e.to_string()).and_then(|()| {
-            std::process::Command::new(&program)
-                .arg(&path)
-                .arg(out)
-                .args(&extra)
-                .output()
-                .map_err(|e| format!("{program}: {e}"))
-        });
-        // The XML goes whatever became of the program.
-        let _ = std::fs::remove_file(&path);
-        let output = run?;
-        if output.status.success() {
-            return Ok(());
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&path);
+            return Err(e.to_string());
         }
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(if err.is_empty() {
-            format!("{program} failed ({})", output.status)
-        } else {
-            format!("{program} failed: {err}")
-        })
+        let out = out.to_path_buf();
+        self.report_processing.push(std::thread::spawn(move || {
+            run_processor(&program, &path, out, &extra)
+        }));
+        Ok(())
     }
+
+    /// Takes over the reports whose programs have ended, or, `wait`, all of them.
+    pub fn poll_report_processing(&mut self, wait: bool) {
+        let running = std::mem::take(&mut self.report_processing);
+        let (done, running): (Vec<_>, Vec<_>) =
+            running.into_iter().partition(|t| wait || t.is_finished());
+        self.report_processing = running;
+        for t in done {
+            match t.join() {
+                Ok(Ok(out)) => {
+                    let written = self.i18n.tr("Report written");
+                    self.status = format!("{written}: {}", out.display());
+                }
+                Ok(Err(e)) => self.report_error(e),
+                Err(_) => self.report_error("The report could not be processed".to_string()),
+            }
+        }
+    }
+}
+
+/// Runs processor `program` on the XML at `xml` and waits for it: the file it wrote, or what
+/// it complained about.
+fn run_processor(
+    program: &str,
+    xml: &Path,
+    out: std::path::PathBuf,
+    extra: &[String],
+) -> Result<std::path::PathBuf, String> {
+    let run = std::process::Command::new(program)
+        .arg(xml)
+        .arg(&out)
+        .args(extra)
+        .output()
+        .map_err(|e| format!("{program}: {e}"));
+    // The XML goes whatever became of the program.
+    let _ = std::fs::remove_file(xml);
+    let output = run?;
+    if output.status.success() {
+        return Ok(out);
+    }
+    let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if err.is_empty() {
+        format!("{program} failed ({})", output.status)
+    } else {
+        format!("{program} failed: {err}")
+    })
 }
 
 /// A new temporary file for a processing XML, created so no other file is overwritten.
@@ -463,6 +512,10 @@ pub fn wizard(state: &mut AppState, ctx: &egui::Context) {
 
 /// The report as a table (HDOC-053) with its panels (HDOC-054) and exports.
 pub fn window(state: &mut AppState, ctx: &egui::Context) {
+    state.poll_report_processing(false);
+    if !state.report_processing.is_empty() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+    }
     let Some(mut w) = state.harness_report.take() else {
         return;
     };
@@ -480,7 +533,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     let Some(o) = doc.get(w.report) else {
         return;
     };
-    let header = rep::header(o, tr.as_deref());
+    let header = rep::header(doc, o, tr.as_deref());
     let rows = rep::display_rows(doc, o, tr.as_deref());
     let mut open = true;
     let mut asks: Vec<Ask> = Vec::new();
@@ -515,11 +568,17 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
             crate::harness_board_ui::general_info(ui, &i, &fmt, o, false, &mut asks);
             source(ui, doc, o, &i, &fmt, &mut w, &mut asks);
             files(ui, &i, id, &mut w, &mut asks);
+            if !state.report_processing.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(i.tr("The report is being processed"));
+                });
+            }
             if let Some(m) = &w.message {
                 ui.colored_label(ui.visuals().warn_fg_color, m);
             }
         });
-    settings(ctx, o, &i, &rows, &mut w, &mut asks);
+    settings(ctx, o, &i, &rows, tr.as_deref(), &mut w, &mut asks);
     if !open {
         return;
     }
@@ -861,7 +920,7 @@ fn files(ui: &mut egui::Ui, i: &I18n, id: ObjectId, w: &mut ReportWindow, asks: 
         for (label, button, file, hint, run) in commands {
             let l = ui.label(i.tr(label)).on_hover_text(i.tr(hint));
             // In a grid a field is no wider than the space left, which is none here.
-            ui.add(egui::TextEdit::singleline(file).desired_width(400.0))
+            ui.add(egui::TextEdit::singleline(file).min_size(egui::vec2(400.0, 0.0)))
                 .labelled_by(l.id);
             if ui.button(i.tr(button)).clicked() {
                 let path = file.trim().to_string();
@@ -881,6 +940,7 @@ fn settings(
     o: &Object,
     i: &I18n,
     rows: &[rep::Row],
+    tr: Option<&seized_core::harness_translation::Translations>,
     w: &mut ReportWindow,
     asks: &mut Vec<Ask>,
 ) {
@@ -930,6 +990,7 @@ fn settings(
                             "report",
                             t.columns(),
                             &|k| rep::column(t, k),
+                            &|c| seized_core::harness_translation::shown(o, tr, c),
                             &mut shown,
                         ) {
                             asks.push(Box::new(move |s: &mut AppState| {
@@ -938,7 +999,13 @@ fn settings(
                         }
                     }
                     SettingsPage::Filter => {
-                        let mut cells = vec![rep::header(o, None)];
+                        // A filter names the columns by their captions.
+                        let mut cells: Vec<Vec<String>> = vec![
+                            rep::columns(o)
+                                .iter()
+                                .map(|c| c.caption.to_string())
+                                .collect(),
+                        ];
                         cells.extend(
                             rows.iter()
                                 .filter(|r| r.kind != RowKind::Totals)
@@ -1123,6 +1190,15 @@ mod tests {
         let xml = tmp.path().join("out/wires.xml");
         s.export_report(id, &xml).unwrap();
         assert!(tmp.path().join("out/wire_list.xsl").is_file());
+        // HDOC-072: the project's own style sheet in its place.
+        std::fs::write(tmp.path().join("own.xsl"), "<own/>").unwrap();
+        let setting =
+            seized_core::harness_project_prefs::style_sheet_setting(rep::ReportType::WireList);
+        let own = tmp.path().join("own.xsl").display().to_string();
+        s.set_setting(setting, Value::Text(own)).unwrap();
+        s.export_report(id, &xml).unwrap();
+        let beside = std::fs::read_to_string(tmp.path().join("out/wire_list.xsl")).unwrap();
+        assert_eq!(beside, "<own/>");
         let xlsx = tmp.path().join("out/wires.xlsx");
         s.export_report(id, &xlsx).unwrap();
         let cells = seized_io::list_file::read_xlsx(&std::fs::read(&xlsx).unwrap()).unwrap();
@@ -1158,6 +1234,8 @@ mod tests {
                 .set(p.arguments, Value::Text("\"a b\"".into()))
                 .unwrap();
             s.process_report(id, &processed).unwrap();
+            s.poll_report_processing(true);
+            assert!(s.status.contains("processed.txt"), "{}", s.status);
             let text = std::fs::read_to_string(&processed).unwrap();
             assert!(text.contains("<report type=\"wire_list\""), "{text}");
             assert!(text.contains("<from_object>-X1</from_object>"));
@@ -1172,13 +1250,15 @@ mod tests {
                 });
             assert!(!left, "the temporary XML is removed");
             std::fs::write(&script, "#!/bin/sh\necho broken template >&2\nexit 3\n").unwrap();
-            let err = s.process_report(id, &processed).unwrap_err();
+            s.process_report(id, &processed).unwrap();
+            s.poll_report_processing(true);
+            let err = std::mem::take(&mut s.errors).join("\n");
             assert!(err.contains("broken template"), "{err}");
         }
         // Column order.
         s.change_report_columns(id, |v| v.swap(0, 1)).unwrap();
         let doc = &s.session().unwrap().doc;
-        assert_eq!(rep::header(doc.get(id).unwrap(), None)[1], "Name");
+        assert_eq!(rep::header(doc, doc.get(id).unwrap(), None)[1], "Name");
         // T10.74: a connectable object report shows pin rows with its setting, back off with
         // Defaults; its template makes a report with the same columns and no type step.
         let mut w = s.report_wizard_from_open().unwrap();
@@ -1209,8 +1289,8 @@ mod tests {
         let copy = s.create_report(&w).unwrap();
         let doc = &s.session().unwrap().doc;
         assert_eq!(
-            rep::header(doc.get(copy).unwrap(), None),
-            rep::header(doc.get(objects).unwrap(), None)
+            rep::header(doc, doc.get(copy).unwrap(), None),
+            rep::header(doc, doc.get(objects).unwrap(), None)
         );
         // Sources: removed and added again; refused for a report covering its variant.
         let have = rep::sources(doc.get(copy).unwrap());

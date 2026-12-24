@@ -143,6 +143,7 @@ mod harness_exchange_ui;
 mod harness_files_ui;
 mod harness_functions_ui;
 mod harness_group_ui;
+mod harness_hub_tags_ui;
 mod harness_hub_ui;
 mod harness_import_ui;
 mod harness_instructions_ui;
@@ -150,6 +151,7 @@ mod harness_library_ui;
 mod harness_library_view_ui;
 mod harness_library_window_ui;
 mod harness_manipulate_ui;
+mod harness_marks_ui;
 mod harness_master_ui;
 mod harness_measure_ui;
 mod harness_nailboard_ui;
@@ -172,6 +174,7 @@ mod harness_route_ui;
 mod harness_search_ui;
 mod harness_sync_ui;
 mod harness_table_ui;
+mod harness_tags_ui;
 mod harness_tasks_ui;
 mod harness_terminal_strips_ui;
 mod harness_translation_ui;
@@ -366,6 +369,7 @@ mod selection;
 mod sequence_ui;
 mod session;
 mod setting_tables_ui;
+mod settings_choice_ui;
 mod settings_ui;
 mod shortcut;
 mod smart_connect_ui;
@@ -598,10 +602,23 @@ pub fn run() {
         .with_min_inner_size([800.0, 500.0])
         .with_visible(cmd.frame != cmdline::Frame::Hidden)
         .with_maximized(cmd.frame == cmdline::Frame::Maximized);
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
+    // HDOC-064: the driver is chosen before there is a window, so before the settings of the
+    // program are read.
+    let mut settings =
+        seized_core::settings::Settings::new(seized_core::settings::SettingsRegistry::standard());
+    seized_store::settings_store::load_file_layers(
+        &mut settings,
+        &state::config_dirs(&cmd.startup),
+        &seized_store::project_file::SystemEnv,
+    );
+    if let Some(o) = render3d::driver(&settings.text(seized_core::view3d_settings::DRIVER_SETTING))
+    {
+        options.wgpu_options = o;
+    }
     let root = state::config_dirs(&cmd.startup).root;
     let unfinished = crash::take_unfinished(&root);
     // The page shown when the program crashed may be what crashes it: the project is offered

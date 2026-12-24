@@ -12,6 +12,7 @@ use seized_core::command::Change;
 use seized_core::graphics::{self, Restack};
 use seized_core::groups;
 use seized_core::harness_points2d as p2;
+use seized_core::harness_prefs as prefs;
 use seized_core::harness_table::{self as ht, Table, TextStyle};
 use seized_core::harness_window2d as w2;
 use seized_core::object::{Document, ObjectId};
@@ -322,13 +323,30 @@ impl AppState {
         if let Some(l) = &mut self.harness_window {
             l.behind = true;
         }
-        self.harness_w2d = Some(Window2d::new(part, window));
+        self.harness_w2d = Some(Window2d {
+            font: prefs::text2d(&self.settings),
+            ..Window2d::new(part, window)
+        });
         Ok(())
     }
 
     /// Adds a 2D window to part `part` (Ctrl+F2) and shows it.
     pub fn add_window2d(&mut self, part: ObjectId) -> Result<ObjectId, String> {
-        let (id, c) = w2::add_window(self.library_doc()?, part);
+        let (id, mut c) = w2::add_window(self.library_doc()?, part);
+        // HLIB-068: the new window's paper and grid.
+        if let Change::Insert(o) = &mut c {
+            for (key, setting) in [
+                (w2::WIDTH_KEY, prefs::PAPER_WIDTH_SETTING),
+                (w2::HEIGHT_KEY, prefs::PAPER_HEIGHT_SETTING),
+                (w2::GRID_X_KEY, prefs::GRID_WIDTH_SETTING),
+                (w2::GRID_Y_KEY, prefs::GRID_HEIGHT_SETTING),
+            ] {
+                let v = self.settings.dec(setting);
+                if v > 0.0 {
+                    o.props.insert_raw(key, 0, Value::Dec(v));
+                }
+            }
+        }
         self.library_commit("Add 2D window", vec![c])?;
         if let Some(w) = &mut self.harness_w2d {
             w.show(id);
@@ -590,7 +608,13 @@ impl AppState {
                 let held = w2::anchored(doc, window, &mut p[..2], EXACT);
                 let dim = Pick::dimension(&p).ok_or("The dimension needs two points")?;
                 let (id, c) = seized_core::dimension::new_dimension(window, dim, &self.settings);
-                let mut cs = vec![c];
+                // HLIB-068: the window's font, not the project's.
+                let f = prefs::text2d(&self.settings);
+                let mut cs = vec![
+                    c,
+                    Change::set(id, seized_core::text::FONT_KEY, Value::Int(f.font)),
+                    Change::set(id, seized_core::text::SIZE_KEY, Value::Coord(f.size)),
+                ];
                 cs.extend(held.map(|v| Change::set(id, w2::ANCHORS_KEY, v)));
                 self.library_commit("Dimension", cs)?;
                 self.select_window2d([id]);
@@ -679,7 +703,7 @@ impl AppState {
         use seized_io::dxf;
         let (window, _) = self.window2d()?;
         let doc = self.library_doc()?;
-        let display = self.display_format();
+        let display = self.library_format();
         let languages = self.display_languages();
         let content = seized_io::scene::content_of(
             doc,
@@ -810,7 +834,11 @@ impl AppState {
             .get(w.part)
             .map(|o| seized_core::parts::Part(o).number().to_string())
             .unwrap_or_default();
-        let Some(f) = self.model_target(&number, crate::picker::FileKind::Cad, "dxf") else {
+        let Some(f) = self.model_target(
+            &seized_core::harness_exchange_prefs::file_name_2d(&self.settings, &number),
+            crate::picker::FileKind::Cad,
+            "dxf",
+        ) else {
             return Ok(());
         };
         self.export_window2d(&f)
@@ -1187,7 +1215,7 @@ fn commands(ui: &mut egui::Ui, i: &I18n, w: &mut Window2d, asks: &mut Vec<Ask>) 
                 }
             }
             if title == "Auxiliary" && ui.small_button(i.tr("Table…")).clicked() {
-                w.table = Some(Default::default());
+                w.table = Some(crate::harness_window2d_table_ui::TableDialog::new(w.font));
             }
         });
     }
@@ -1658,7 +1686,7 @@ mod tests {
             .unwrap();
         let doc = s.library_doc().unwrap();
         let o = doc.get(texts[1]).unwrap();
-        let fmt = s.display_format();
+        let fmt = s.library_format();
         let env = seized_core::formula::Env {
             doc,
             object: Some(o),

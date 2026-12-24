@@ -8,6 +8,8 @@
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::harness_pins as pn;
+use seized_core::harness_prefs::Colors;
 use seized_core::harness_window3d as w3;
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
@@ -58,8 +60,8 @@ pub struct Window3d {
     pub contents: w3::Contents,
 }
 
-const COLOR: [f32; 4] = [0.6, 0.64, 0.7, 1.0];
-const SELECTED: [f32; 4] = [0.95, 0.55, 0.1, 1.0];
+/// How much larger a selected or hovered pin is drawn (HDOC-064).
+const ENLARGED: f64 = 1.6;
 
 /// The length of the axes of a part with nothing in it yet, mm: about a connector's size.
 const EMPTY_SIZE: f64 = 30.0;
@@ -70,7 +72,7 @@ impl AppState {
         self.library_doc()?.get(part).ok_or("No such part")?;
         self.first_harness_macro(part);
         let doc = self.library_doc()?;
-        let contents = w3::contents(doc, part, COLOR);
+        let contents = w3::contents(doc, part, Colors::of(&self.settings).item);
         // The project's space the view goes back to: never another part's window.
         let before = match self.open_window3d_part() {
             Some(_) => self.harness_w3d.as_ref().and_then(|w| w.before),
@@ -92,6 +94,7 @@ impl AppState {
             angle: "90".into(),
             scale: "1".into(),
             contents,
+            tools: crate::harness_window3d_tools_ui::Tools::new(&self.settings),
             ..Window3d::default()
         });
         Ok(())
@@ -125,13 +128,28 @@ impl AppState {
             return;
         };
         let Ok(doc) = self.library_doc() else { return };
+        let colors = Colors::of(&self.settings);
+        let enlarge = self
+            .settings
+            .bool(seized_core::harness_prefs::ENLARGE_PINS_SETTING);
         let mut key = Vec::new();
         let mut meshes = Vec::new();
         let painter = crate::style_ui::Painter::new(doc);
-        for b in w3::bodies(doc, part, COLOR, Some(&w.contents)) {
+        for b in w3::bodies(doc, part, colors.item, Some(&w.contents)) {
             let mut m = b.mesh;
+            let marked = w.selection.contains(&b.id) || w.view.hovered == Some(b.id);
+            if enlarge
+                && marked
+                && doc.get(b.id).is_some_and(|o| o.class == pn::PIN_CLASS)
+                && let Some((lo, hi)) = m.bounds()
+            {
+                let c = (lo + hi) * 0.5;
+                for p in &mut m.positions {
+                    *p = c + (*p - c) * ENLARGED;
+                }
+            }
             if w.selection.contains(&b.id) {
-                m.color = SELECTED;
+                m.color = colors.selected;
             } else if let Some(o) = doc.get(b.look) {
                 painter.paint(&mut m, o, &b.frame);
             }
@@ -509,6 +527,7 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui) {
     panels(state, ui);
     let i = state.i18n.clone();
     state.sync_view3d();
+    state.set_label_font(ui.ctx());
     state.view3d.ui(ui, &state.settings, &i);
     if state.open_window3d_part().is_some() {
         state.window3d_mouse(ui.ctx());
@@ -673,7 +692,7 @@ fn tools(
 ) {
     let Ok(doc) = state.library_doc() else { return };
     crate::harness_window3d_tools_ui::panel(state, ui, i, w, ask);
-    crate::harness_exchange_ui::window_exchange(ui, i, ask);
+    crate::harness_exchange_ui::window_exchange(state, ui, i, &w.selection, ask);
     // Move, Rotate, Scale (HLIB-041).
     ui.horizontal_wrapped(|ui| {
         use crate::harness_window3d_view_ui::Handles;

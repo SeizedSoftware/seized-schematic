@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::harness_prefs as prefs;
 use seized_core::harness_project::{self as hpj, Command, DocKind, Node};
 use seized_core::harness_revisions as hr;
 use seized_core::object::ObjectId;
@@ -149,7 +150,7 @@ impl AppState {
             &creator,
             now(),
         )?;
-        self.new_workdesks_take_defaults(&mut changes);
+        self.new_documents_take_defaults(&mut changes);
         self.harness_project_commit("New harness project", changes)?;
         self.harness_structure.get_or_insert_with(|| StructureTab {
             open_after: true,
@@ -175,7 +176,7 @@ impl AppState {
         };
         let (id, c) = hpj::add_document(doc, parent, kind, &name, &self.editor(), now())?;
         let mut changes = vec![c];
-        self.new_workdesks_take_defaults(&mut changes);
+        self.new_documents_take_defaults(&mut changes);
         self.harness_project_commit("Add document", changes)?;
         if open_after && let Some(t) = &mut self.harness_structure {
             t.open.insert(id);
@@ -183,21 +184,13 @@ impl AppState {
         Ok(id)
     }
 
-    /// HLIB-067: the workdesks `changes` make get the radial grid's rays the settings say.
-    pub(crate) fn new_workdesks_take_defaults(&self, changes: &mut [Change]) {
-        let rays = self
-            .settings
-            .int(seized_core::harness_workdesk::RAYS_SETTING);
+    /// The documents `changes` make take what the settings say (HLIB-067, HDOC-069).
+    fn new_documents_take_defaults(&self, changes: &mut [Change]) {
         for c in changes {
             if let Change::Insert(o) = c
                 && o.class == hpj::DOCUMENT_CLASS
-                && hpj::kind(o) == Some(DocKind::Workdesk)
             {
-                o.props.insert_raw(
-                    seized_core::harness_workdesk::RADIAL_SEGMENTS_KEY,
-                    0,
-                    Value::Int(rays),
-                );
+                seized_core::harness_project_prefs::fill_new(&self.settings, o);
             }
         }
     }
@@ -205,7 +198,7 @@ impl AppState {
     /// Adds variant `name` with its workspace and workdesk.
     pub fn add_harness_variant(&mut self, name: &str) -> Result<ObjectId, String> {
         let (id, mut changes) = hpj::add_variant(self.project_doc()?, name, &self.editor(), now())?;
-        self.new_workdesks_take_defaults(&mut changes);
+        self.new_documents_take_defaults(&mut changes);
         self.harness_project_commit("Add variant", changes)?;
         Ok(id)
     }
@@ -322,6 +315,7 @@ impl AppState {
                     seized_core::harness_doc_files::import(self.project_doc()?, *v, &f)?;
                 self.harness_project_commit("Import document", changes)
             }
+            (Node::Document(id), Command::Compare) => self.start_board_comparison(*id),
             (Node::Document(id), Command::Open) => {
                 // Workspaces and workdesks open in the 3D view (ADR-0156); the others' editors
                 // come with their tasks.
@@ -542,7 +536,9 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                             ui.label(i.tr(label));
                             let mut text = o.text(key).to_string();
                             if crate::widgets::kept(ui, (id, key), &mut text, |ui, t| {
-                                ui.text_edit_singleline(t)
+                                // A field in a grid keeps the width it has when empty.
+                                let line = egui::TextEdit::singleline(t);
+                                ui.add(line.min_size(egui::vec2(180.0, 0.0)))
                             }) {
                                 edits.push((id, key, text));
                             }
@@ -558,6 +554,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     &n,
                     &mut t.settings,
                     &mut props_asks,
+                    false,
                 );
                 // HPRJ-017: documents' properties are edited in their own panels.
                 if let Some(id) = props_node {
@@ -653,7 +650,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     }
     if let Some((what, c)) = lib_ask {
         result = match what {
-            0 => state.attach_harness_library(Path::new(c.trim())),
+            0 => {
+                let folder = state.harness_dir(prefs::CONNECTIONS_DIR_SETTING);
+                state.attach_harness_library(&folder.join(c.trim()))
+            }
             1 => state.detach_harness_library(&c),
             2 => state.set_active_harness_library(&c),
             _ => {
@@ -661,7 +661,10 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
                     .harness_window
                     .get_or_insert_with(crate::harness_library_ui::LibraryWindow::default);
                 state.harness_dialog = Some(crate::harness_library_ui::Dialog::New {
-                    folder: state.projects_dir.display().to_string(),
+                    folder: state
+                        .harness_dir(prefs::LIBRARIES_DIR_SETTING)
+                        .display()
+                        .to_string(),
                     name: String::new(),
                     password: String::new(),
                     repeat: String::new(),

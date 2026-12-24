@@ -25,9 +25,8 @@ type Segment = (Vec3, Vec3);
 
 const PREVIEW: egui::Color32 = egui::Color32::from_rgb(20, 110, 220);
 const HOVER: egui::Color32 = egui::Color32::from_rgb(230, 160, 0);
-/// How far from the pointer a handle is still taken, and how large handles are, pixels.
+/// How far from the pointer a handle is still taken, pixels.
 const GRAB: f64 = 9.0;
-const HANDLE: f64 = 90.0;
 /// Rotation steps while Ctrl is held, degrees (HLIB-041).
 const STEP: f64 = 15.0;
 /// More preview lines than this are not drawn: the pointer would stop following the mouse.
@@ -39,12 +38,17 @@ pub struct Shape {
     pub id: ObjectId,
     pub mesh: Mesh,
     edges: OnceLock<Vec<Segment>>,
+    keys: OnceLock<Vec<Vec3>>,
 }
 
 impl Shape {
     /// What outlines the object: its sharp edges, or every edge of a round body.
     pub fn edges(&self) -> &[Segment] {
         self.edges.get_or_init(|| outline(&self.mesh))
+    }
+
+    pub fn key_points(&self) -> &[Vec3] {
+        self.keys.get_or_init(|| design::key_points(&self.mesh))
     }
 }
 
@@ -65,6 +69,7 @@ impl Shapes {
                 id,
                 mesh,
                 edges: OnceLock::new(),
+                keys: OnceLock::new(),
             })
             .collect();
         let mut keys = w3::key_points(doc, part);
@@ -206,6 +211,8 @@ pub struct View {
     pub tree_hover: Option<ObjectId>,
     /// The object under the mouse in the view.
     pub hovered: Option<ObjectId>,
+    /// The object last under the mouse and when, for its key points (HDOC-061).
+    left: Option<(ObjectId, std::time::Instant)>,
 }
 
 /// A handle's shape: closed areas are taken inside too.
@@ -541,7 +548,10 @@ impl AppState {
         else {
             return Vec::new();
         };
-        let size = HANDLE * self.view3d.camera.scale;
+        let reach = self
+            .settings
+            .int(seized_core::harness_prefs::HANDLE_REACH_SETTING) as f64;
+        let size = self.view3d.points(reach);
         let Some(frame) = self.handle_frame() else {
             return Vec::new();
         };
@@ -766,8 +776,19 @@ impl AppState {
         }
         if let Some(w) = &mut self.harness_w3d {
             w.view.hovered = under.map(|u| u.0);
+            if let Some(id) = w.view.hovered {
+                w.view.left = Some((id, std::time::Instant::now()));
+            }
         }
         let marks = self.window3d_marks(hover.as_ref());
+        if self
+            .harness_w3d
+            .as_ref()
+            .is_some_and(|w| w.view.left.is_some())
+        {
+            // The key points go again without a move of the mouse.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
         if marks != self.view3d.overlay {
             self.view3d.overlay = marks;
             ctx.request_repaint();
@@ -883,6 +904,23 @@ impl AppState {
         if let Ok(doc) = self.library_doc() {
             let edges = shapes.of(doc, &hot).flat_map(|s| s.edges().iter().copied());
             lines(&mut out, edges, HOVER);
+        }
+        // HDOC-061: the key points of the object the mouse is or was on, for a while.
+        let stays = self
+            .settings
+            .dec(seized_core::harness_prefs::KEY_POINT_TIME_SETTING);
+        if stays > 0.0
+            && let Some((id, at)) = self.harness_w3d.as_ref().and_then(|w| w.view.left)
+            && at.elapsed().as_secs_f64() < stays
+            && let Ok(doc) = self.library_doc()
+        {
+            let ids = [id];
+            let keys = shapes.of(doc, &ids).flat_map(|s| s.key_points().iter());
+            out.extend(keys.take(MAX_LINES).map(|at| Mark3d::Point {
+                at: *at,
+                color: HOVER,
+                filled: true,
+            }));
         }
         self.pattern_marks(&mut out, &shapes);
         if let Some(c) = hover {
@@ -1039,7 +1077,7 @@ impl AppState {
             Some(None) => {
                 let (a, b) = (d.from, d.to);
                 // The frame's other corners, on the screen's plane through the drag.
-                let (right, up, _) = seized_geom::view3d::basis(self.view3d.camera.view);
+                let (right, up, _) = self.view3d.camera.basis();
                 let v = b.origin - a.origin;
                 let (x, y) = (right * v.dot(right), up * v.dot(up));
                 let color = if v.dot(right) < 0.0 && !w.view.zoom_area {

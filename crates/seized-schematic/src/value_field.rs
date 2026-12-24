@@ -4,7 +4,7 @@
 //! grid ([`crate::property_panel`]).
 
 use eframe::egui;
-use seized_core::props::{Editor, PropertyDef, parse_value};
+use seized_core::props::{Editor, PropertyDef, parse_typed};
 use seized_core::value::{DisplayFormat, Value, ValueType};
 
 use crate::i18n::I18n;
@@ -71,7 +71,7 @@ pub fn show(
                 }
             }
         });
-        if let Some(v) = chosen.and_then(|t| parse_value(def, &t, None, &fmt.lang).ok()) {
+        if let Some(v) = chosen.and_then(|t| parse_typed(def, &t, None, fmt).ok()) {
             *value = v;
             return true;
         }
@@ -79,7 +79,7 @@ pub fn show(
     let mut changed = false;
     let mut problem = None;
     if r.changed() || typed.0.is_some() {
-        match parse_value(def, &text, value.as_ref(), &fmt.lang) {
+        match parse_typed(def, &text, value.as_ref(), fmt) {
             Ok(v) => {
                 changed = r.changed() && v != *value;
                 if r.changed() {

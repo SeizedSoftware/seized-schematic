@@ -5,12 +5,16 @@
 
 use eframe::egui;
 use seized_core::command::Change;
+use seized_core::formula::Formula;
+use seized_core::groups;
 use seized_core::harness_board as hb;
 use seized_core::harness_board_layers as bl;
 use seized_core::harness_board_move as bm;
 use seized_core::harness_board_tables as btab;
 use seized_core::harness_display as dc;
 use seized_core::harness_doc as hd;
+use seized_core::harness_drawing as hdr;
+use seized_core::harness_nailboard as nb;
 use seized_core::harness_part_extras::{self as px, Free};
 use seized_core::harness_project as hpj;
 use seized_core::harness_visibility as vis;
@@ -48,9 +52,13 @@ impl Default for PropsView {
 }
 
 impl AppState {
-    /// The name (HDOC-007) of drawn element `id`, as the tree shows it.
+    /// The name (HDOC-007) of drawn element or free symbol `id`, as the tree shows it.
     pub fn name_board_element(&mut self, id: ObjectId, name: &str) -> Result<(), String> {
-        let c = Change::set(id, hd::NAME_KEY, Value::Text(name.trim().into()));
+        let c = Change::set(
+            id,
+            name_key(self.project_doc()?, id),
+            Value::Text(name.trim().into()),
+        );
         self.harness_project_commit("Name", vec![c])
     }
 
@@ -93,6 +101,65 @@ impl AppState {
         }
         self.transform_elements(page, &t, false)
     }
+}
+
+impl AppState {
+    /// Draws harness `s` of nailboard `board` in scale `to` (HDOC-031); it stays selected.
+    pub fn scale_board_harness(
+        &mut self,
+        board: ObjectId,
+        s: nb::Source,
+        to: [u32; 2],
+    ) -> Result<(), String> {
+        self.board_step(board, "Scale", |doc, o| bm::scale_harness(doc, o, &s, to))?;
+        let doc = self.project_doc()?;
+        let o = doc.get(board).ok_or("The nailboard is gone")?;
+        let elements = hb::elements_of(doc, o, s.harness);
+        self.select_board_elements(board, &elements)
+    }
+
+    /// Lets text `id` of drawing `board` show what `f` gives (HDOC-021), or keep its words.
+    pub fn bind_board_text(
+        &mut self,
+        board: ObjectId,
+        id: ObjectId,
+        f: Option<&Formula>,
+    ) -> Result<(), String> {
+        self.one_step("Formula", |s| {
+            let o = s.project_doc()?.get(id).ok_or("The text is gone")?;
+            let changes = seized_core::harness_window2d::bind_text(o, f);
+            s.harness_project_commit("Formula", changes)?;
+            s.update_nailboard(board)
+        })
+    }
+
+    /// Shows or hides the wire symbols in the symbols of `objects` (HDOC-029).
+    pub fn show_board_wire_symbols(
+        &mut self,
+        board: ObjectId,
+        objects: &[ObjectId],
+        show: bool,
+    ) -> Result<(), String> {
+        self.board_step(board, "Show wire symbols", |_, o| {
+            Ok(vec![hdr::show_wire_symbols(o, objects, show)])
+        })
+    }
+}
+
+/// Where element or free symbol `id` has its name.
+fn name_key(doc: &Document, id: ObjectId) -> &'static str {
+    if doc.get(id).is_some_and(groups::is_group) {
+        groups::BLOCK_NAME_KEY
+    } else {
+        hd::NAME_KEY
+    }
+}
+
+/// The one thing `elements` are: an element, or all of one free symbol.
+fn one_unit<'a>(doc: &'a Document, elements: &[&Object]) -> Option<&'a Object> {
+    let mut units = elements.iter().map(|e| groups::unit_of(doc, e.id, true));
+    let first = units.next()?;
+    units.all(|u| u == first).then(|| doc.get(first))?
 }
 
 /// The selection, as the section needs it.
@@ -161,6 +228,11 @@ pub fn section(
         return;
     };
     egui::Grid::new("harness_board_props").show(ui, |ui| general(ui, state, doc, board, &c, asks));
+    if let (None, [e]) = (c.source, &c.elements[..])
+        && e.class == seized_core::props::class::TEXT
+    {
+        bound_text(ui, i, board.id, e, asks);
+    }
     egui::CollapsingHeader::new(i.tr("Position"))
         .id_salt("harness_board_position")
         .show(ui, |ui| position(ui, state, doc, page, &c, pv, asks));
@@ -198,11 +270,11 @@ fn general(
         ui.label(text);
         ui.end_row();
     };
-    match (c.source, &c.elements[..]) {
+    match (c.source, one_unit(doc, &c.elements)) {
         (Some(o), _) => row(ui, "Name", o.text(hd::NAME_KEY)),
-        (None, [e]) => {
+        (None, Some(e)) => {
             let l = ui.label(i.tr("Name"));
-            let mut name = e.text(hd::NAME_KEY).to_string();
+            let mut name = e.text(name_key(doc, e.id)).to_string();
             if crate::widgets::kept_line(ui, ("board_element_name", e.id), &l, &mut name) {
                 let id = e.id;
                 asks.push(Box::new(move |s: &mut AppState| {
@@ -210,9 +282,17 @@ fn general(
                 }));
             }
             ui.end_row();
-            row(ui, "Type", i.tr(seized_core::graphics::kind_name(e)));
+            let kind = if groups::is_group(e) {
+                "Free symbol"
+            } else {
+                seized_core::graphics::kind_name(e)
+            };
+            row(ui, "Type", i.tr(kind));
         }
-        (None, es) => row(ui, "Selected", &es.len().to_string()),
+        (None, None) => match hb::node_of(doc, board, &c.ids) {
+            Some(s) => harness(ui, state, doc, board, s, asks),
+            None => row(ui, "Selected", &c.elements.len().to_string()),
+        },
     }
     if let Some(o) = c.source.filter(|o| !o.text(hd::PART_KEY).is_empty()) {
         let (number, variant) = (o.text(hd::PART_KEY), o.text(hd::VARIANT_KEY));
@@ -223,6 +303,22 @@ fn general(
         if let Some(id) = seized_core::harness_bom::id_of(doc, number, variant) {
             row(ui, "Project BOM ID", &id);
         }
+    }
+    // HDOC-029: in the symbols the drawing has them in.
+    if let Some(o) = c.source.filter(|_| hdr::shows_wire_symbols(doc, board))
+        && c.elements
+            .iter()
+            .any(|e| hdr::holds_wire_symbols(board, e.text(dc::ROLE_KEY)))
+    {
+        ui.label("");
+        let mut show = !hdr::without_wire_symbols(board).contains(&o.id);
+        if ui.checkbox(&mut show, i.tr("Show wire symbols")).changed() {
+            let (board, object) = (board.id, o.id);
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.show_board_wire_symbols(board, &[object], show)
+            }));
+        }
+        ui.end_row();
     }
     ui.label(i.tr("Layer"));
     let on: Vec<Option<ObjectId>> = c
@@ -251,6 +347,70 @@ fn general(
     ui.end_row();
     ui.label("");
     ui.vertical(|ui| switches(ui, i, doc, c, asks));
+    ui.end_row();
+}
+
+/// HDOC-021: the user's own text showing a value of the document or the project.
+fn bound_text(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    board: ObjectId,
+    e: &Object,
+    asks: &mut Vec<Ask>,
+) {
+    use crate::harness_board_objects_ui::{formula_buttons, formula_editor};
+    let before = Formula::of(e);
+    let mut f = before.clone();
+    let salt = e.id.to_string();
+    ui.horizontal(|ui| {
+        ui.label(i.tr("Text"));
+        formula_buttons(ui, i, &salt, &mut f);
+    });
+    formula_editor(ui, i, &salt, &mut f);
+    if f != before {
+        let id = e.id;
+        asks.push(Box::new(move |s: &mut AppState| {
+            s.bind_board_text(board, id, f.as_ref())
+        }));
+    }
+}
+
+/// HDOC-031: a whole harness or cable unit, its name from the 3D document and its scale.
+fn harness(
+    ui: &mut egui::Ui,
+    state: &AppState,
+    doc: &Document,
+    board: &Object,
+    s: nb::Source,
+    asks: &mut Vec<Ask>,
+) {
+    let i = &state.i18n;
+    let cable = nb::is_cable_drawing(board);
+    ui.label(i.tr("Name"));
+    ui.label(doc.get(s.harness).map_or("", |h| h.text(hd::NAME_KEY)));
+    ui.end_row();
+    ui.label(i.tr("Type"));
+    ui.label(i.tr(if cable { "Cable unit" } else { "Wire harness" }));
+    ui.end_row();
+    // The lengths of a cable drawing are schematic: a scale would say nothing.
+    if cable {
+        return;
+    }
+    let l = ui
+        .label(i.tr("Scale ratio"))
+        .on_hover_text(i.tr("Drawn length : true length, two whole numbers"));
+    let now = bm::harness_scale(doc, board, &s);
+    let mut text = now.map_or_else(String::new, |[a, b]| format!("{a}:{b}"));
+    if crate::widgets::kept_line(ui, ("board_harness_scale", s.harness), &l, &mut text) {
+        let board = board.id;
+        asks.push(Box::new(move |st: &mut AppState| {
+            let to = text
+                .split_once(':')
+                .and_then(|(a, b)| Some([a.trim().parse().ok()?, b.trim().parse().ok()?]))
+                .ok_or("A scale is two whole numbers above zero")?;
+            st.scale_board_harness(board, s, to)
+        }));
+    }
     ui.end_row();
 }
 
@@ -528,4 +688,129 @@ fn part_properties(ui: &mut egui::Ui, state: &AppState, part: &Object, pv: &mut 
                     }
                 });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_imported_drawing_is_one_free_symbol_with_a_name() {
+        // HDOC-036.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, id) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let page = s.board_page(id).unwrap();
+        let file = tmp.path().join("clip.dxf");
+        let mut text = String::from("0\nSECTION\n2\nENTITIES\n");
+        for y in [0, 10] {
+            text.push_str(&format!("0\nLINE\n8\n0\n10\n0\n20\n{y}\n11\n50\n21\n{y}\n"));
+        }
+        text.push_str("0\nENDSEC\n0\nEOF\n");
+        std::fs::write(&file, text).unwrap();
+        let scheme = seized_core::scheme::DEFAULT_SCHEME;
+        let at = seized_geom::Point::new(5.0, 5.0);
+        let n = s.insert_dxf_at(&file, scheme, page, (1.0, 1.0), at);
+        assert_eq!(n, Ok(2));
+
+        let free = |s: &AppState| {
+            let doc = s.project_doc().unwrap();
+            let groups = hb::tree(doc, doc.get(id).unwrap());
+            let g = groups.into_iter().find(|g| g.label == "Free symbols");
+            g.expect("the group").rows
+        };
+        let rows = free(&s);
+        assert_eq!(rows.len(), 1, "one row for both lines");
+        assert_eq!(
+            (rows[0].label.as_str(), rows[0].elements.len()),
+            ("clip", 2)
+        );
+        let doc = s.project_doc().unwrap();
+        let elements: Vec<&Object> = rows[0]
+            .elements
+            .iter()
+            .filter_map(|e| doc.get(*e))
+            .collect();
+        let symbol = one_unit(doc, &elements).unwrap().id;
+        s.name_board_element(symbol, " Cable clip ").unwrap();
+        assert_eq!(free(&s)[0].label, "Cable clip");
+    }
+
+    #[test]
+    fn the_tree_s_harness_is_scaled_as_a_whole_and_stays_chosen() {
+        // HDOC-031.
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, id) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let node = |s: &AppState| {
+            let doc = s.project_doc().unwrap();
+            let groups = hb::tree(doc, doc.get(id).unwrap());
+            assert_eq!(groups[0].label, "Wire harnesses");
+            groups[0].rows[0].clone()
+        };
+        let row = node(&s);
+        s.select_board_elements(id, &row.elements).unwrap();
+        let doc = s.project_doc().unwrap();
+        let chosen: Vec<ObjectId> = s.element_selection.ids.iter().copied().collect();
+        let source = hb::node_of(doc, doc.get(id).unwrap(), &chosen).unwrap();
+        s.scale_board_harness(id, source, [1, 2]).unwrap();
+        let doc = s.project_doc().unwrap();
+        let board = doc.get(id).unwrap();
+        assert_eq!(bm::harness_scale(doc, board, &source), Some([1, 2]));
+        let chosen: Vec<ObjectId> = s.element_selection.ids.iter().copied().collect();
+        assert_eq!(chosen.len(), node(&s).elements.len());
+        assert_eq!(hb::node_of(doc, board, &chosen), Some(source));
+    }
+
+    #[test]
+    fn a_text_on_a_drawing_shows_a_value_of_its_document() {
+        // HDOC-021: bound through the formula editor, and followed at the next change.
+        use seized_core::formula::{Scope, Step, Type};
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, id) = crate::harness_nailboard_ui::tests::with_nailboard(tmp.path());
+        let page = s.board_page(id).unwrap();
+        let at = Point::new(5.0, 5.0);
+        let (text, c) = seized_core::text::new_text(
+            page,
+            at,
+            [(
+                seized_core::text::CONTENT_KEY,
+                seized_core::text::neutral("?"),
+            )],
+        );
+        s.harness_project_commit("Text", vec![c]).unwrap();
+        let name = Formula {
+            steps: vec![Step::Property {
+                scope: Scope::Document,
+                key: hpj::NAME_KEY.into(),
+                name: "Name".into(),
+                ty: Type::Text,
+            }],
+        };
+        let shown = |s: &AppState| {
+            let o = s.project_doc().unwrap().get(text).unwrap();
+            seized_core::text::content_of(o, &seized_core::value::Lang::new("en")).to_string()
+        };
+        s.bind_board_text(id, text, Some(&name)).unwrap();
+        s.set_harness_node_text(id, hpj::NAME_KEY, "Door left")
+            .unwrap();
+        s.update_nailboard(id).unwrap();
+        assert_eq!(shown(&s), "Door left");
+        s.bind_board_text(id, text, None).unwrap();
+        s.set_harness_node_text(id, hpj::NAME_KEY, "Door right")
+            .unwrap();
+        s.update_nailboard(id).unwrap();
+        assert_eq!(shown(&s), "Door left", "its words stay");
+    }
+
+    #[test]
+    fn the_point_command_draws_a_point_with_each_click() {
+        // HDOC-020.
+        let mut t = crate::tools::Tool::Point;
+        for x in [1.0, 2.0] {
+            let at = seized_geom::Point::new(x, 0.0);
+            let crate::tools::Outcome::Draw(shapes) = t.pick(at) else {
+                panic!("a point is drawn");
+            };
+            assert_eq!(shapes, [seized_geom::Shape::Point { at }]);
+        }
+    }
 }
