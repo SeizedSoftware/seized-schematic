@@ -136,15 +136,38 @@ pub(super) struct Picture {
     spec: cfm::ImageSpec,
 }
 
-/// Image `spec` (ECU-023) from its file in `images`.
+/// Image `spec` (ECU-023) from the model or its file in `images`, in shades of grey when it is
+/// disabled.
 pub(super) fn picture(
     ui: &egui::Ui,
+    doc: &Document,
     images: &crate::prefs_ui::ImageFolders,
     spec: &cfm::ImageSpec,
 ) -> Result<Picture, String> {
-    let path = images.file(&spec.file);
-    let (texture, size) =
-        image_texture(ui, &path).ok_or_else(|| format!("{} cannot be read", path.display()))?;
+    use seized_core::config_resource as cr;
+    let grey = spec.disabled || !ui.is_enabled();
+    let stored = spec
+        .object
+        .and_then(|o| doc.get(o))
+        .map(|o| o.text(cr::CONTENT_KEY))
+        .filter(|t| !t.is_empty());
+    let found = match (stored, spec.object) {
+        // Known by its content, which an import or an undo may change.
+        (Some(content), Some(object)) => image_texture(ui, ("config_image", content), grey, || {
+            let bytes = cr::internal(doc, object)?.ok()?;
+            image::load_from_memory(&bytes).ok()
+        }),
+        _ => {
+            let path = images.file(&spec.file);
+            image_texture(ui, ("config_form_page_image", &path), grey, || {
+                image::open(&path).ok()
+            })
+        }
+    };
+    let (texture, size) = found.ok_or_else(|| match stored {
+        Some(_) => format!("{} in the model cannot be read", spec.file),
+        None => format!("{} cannot be read", images.file(&spec.file).display()),
+    })?;
     let mut size = size * spec.scale as f32;
     if (spec.rotation.rem_euclid(360) / 90) % 2 == 1 {
         size = egui::vec2(size.y, size.x);
@@ -183,7 +206,7 @@ impl Picture {
             rect.left_bottom(),
         ];
         let tint = if self.spec.disabled || !ui.is_enabled() {
-            egui::Color32::from_gray(140).gamma_multiply(0.6)
+            egui::Color32::WHITE.gamma_multiply(0.6)
         } else {
             egui::Color32::WHITE
         };
@@ -213,7 +236,7 @@ pub(super) enum Icon {
 pub(super) fn icon(ui: &egui::Ui, p: &Page, img: Option<&str>) -> Result<Option<Icon>, String> {
     img.map(|src| {
         let spec = cfm::image(p.doc, &p.scope().eval(src)?)?;
-        picture(ui, &p.images, &spec).map(Icon::Picture)
+        picture(ui, p.doc, &p.images, &spec).map(Icon::Picture)
     })
     .transpose()
 }

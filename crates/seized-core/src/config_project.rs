@@ -7,7 +7,7 @@ use crate::command::{Change, apply_raw};
 use crate::config_component as cc;
 use crate::config_extension as ce;
 use crate::config_model::{self as cm, AssemblyKind};
-use crate::object::{Document, ObjectId};
+use crate::object::{Document, Object, ObjectId};
 use crate::value::Value;
 
 /// A project whose variants follow an explicit update (ECM-023, ECU-084).
@@ -120,6 +120,80 @@ pub fn delete_class(doc: &Document, class: ObjectId) -> Result<Vec<Change>, Stri
     Ok(out)
 }
 
+/// The class a class was copied from: its id, which survives moving and renaming it.
+pub const ORIGINAL_KEY: &str = "config_class.original";
+/// The original's absolute name, by which one deleted and made again is found.
+pub const ORIGINAL_NAME_KEY: &str = "config_class.original_name";
+
+/// The class `c` was copied from, while the model has it.
+pub fn original<'d>(doc: &'d Document, c: &Object) -> Option<&'d Object> {
+    ObjectId::parse(c.text(ORIGINAL_KEY))
+        .and_then(|id| doc.get(id))
+        .filter(|o| o.class == cc::CLASS_CLASS)
+}
+
+/// A copy of class `class` beside it with all that is in it, under a free name, remembering
+/// its original (ECM-020).
+pub fn copy_class(doc: &Document, class: ObjectId) -> Result<(ObjectId, Vec<Change>), String> {
+    let c = doc
+        .get(class)
+        .filter(|o| o.class == cc::CLASS_CLASS)
+        .ok_or("No such class")?;
+    let parent = c.parent.ok_or("No such class")?;
+    let name = (1..)
+        .map(|n| format!("{}_{n}", cm::name(c)))
+        .find(|n| !doc.children(parent).any(|o| cm::name(o) == n))
+        .expect("a free name");
+    let mut out = Vec::new();
+    let mut top = None;
+    let mut todo = vec![(c, parent)];
+    while let Some((o, below)) = todo.pop() {
+        let mut copy = Object::new(&o.class);
+        copy.props = o.props.clone();
+        copy.parent = Some(below);
+        if o.id == class {
+            top = Some(copy.id);
+            for (key, text) in [
+                (cm::NAME_KEY, name.clone()),
+                (ORIGINAL_KEY, class.to_string()),
+                (ORIGINAL_NAME_KEY, cm::absolute_name(doc, class)),
+            ] {
+                copy.props.insert_raw(key, 0, Value::Text(text));
+            }
+        }
+        todo.extend(doc.children(o.id).map(|k| (k, copy.id)));
+        out.push(Change::Insert(copy));
+    }
+    Ok((top.expect("the class itself"), out))
+}
+
+/// Maintain copy sources (ECM-020): each copy's note of its original made current. The note is
+/// the original's id; an original deleted and made again under its name is taken up again, and
+/// a note of a class that is gone is dropped.
+pub fn maintain_copy_sources(doc: &Document) -> Vec<Change> {
+    let mut out = Vec::new();
+    for c in doc.of_class(cc::CLASS_CLASS) {
+        if c.text(ORIGINAL_KEY).is_empty() {
+            continue;
+        }
+        let source = original(doc, c)
+            .or_else(|| cc::class_named(doc, c.text(ORIGINAL_NAME_KEY)))
+            .map(|o| (o.id.to_string(), cm::absolute_name(doc, o.id)));
+        let (id, name) = source.unzip();
+        for (key, new) in [(ORIGINAL_KEY, id), (ORIGINAL_NAME_KEY, name)] {
+            if c.text(key) != new.as_deref().unwrap_or_default() {
+                out.push(Change::SetProp {
+                    id: c.id,
+                    key: key.into(),
+                    slot: 0,
+                    value: new.map(Value::Text),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The project assembly `id` lies in, if it is one.
 fn project_of(doc: &Document, id: ObjectId) -> Option<ObjectId> {
     cm::assembly_of(doc, id)
@@ -131,9 +205,12 @@ fn project_of(doc: &Document, id: ObjectId) -> Option<ObjectId> {
 pub fn is_static(doc: &Document, id: ObjectId) -> bool {
     project_of(doc, id)
         .and_then(|p| doc.get(p))
-        .and_then(|p| p.get(STATIC_KEY))
-        .and_then(Value::as_bool)
-        == Some(true)
+        .is_some_and(|p| match p.get(STATIC_KEY).and_then(Value::as_bool) {
+            Some(own) => own,
+            None => {
+                crate::config_model_vars::flag(doc, crate::config_model_vars::EXPLICIT_VARIANTS_KEY)
+            }
+        })
 }
 
 /// Switches project `project` to or from the explicit variant update.
@@ -166,7 +243,7 @@ pub fn outdated(doc: &Document, project: ObjectId) -> bool {
 /// current result. Refused for a project without the explicit variant update.
 pub fn update_variants(doc: &Document, project: ObjectId) -> Result<Vec<Change>, String> {
     let p = doc.get(project).ok_or("No such project")?;
-    if p.get(STATIC_KEY).and_then(Value::as_bool) != Some(true) {
+    if !is_static(doc, project) {
         return Err(format!(
             "{} does not use the explicit variant update",
             cm::name(p)
@@ -267,6 +344,34 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_keeps_its_original_through_moves_and_loses_it_with_the_class() {
+        // ECM-020: maintain copy sources.
+        let mut m = model();
+        let (copy, cs) = copy_class(&m.doc, m.motor).unwrap();
+        apply_raw(&mut m.doc, cs);
+        let at = |doc: &Document| original(doc, doc.get(copy).unwrap()).map(|o| o.id);
+        assert_eq!(cm::absolute_name(&m.doc, copy), "L.Motor_1");
+        assert_eq!(cc::parameters(&m.doc, m.doc.get(copy).unwrap()).len(), 2);
+        assert_eq!(at(&m.doc), Some(m.motor));
+        assert!(maintain_copy_sources(&m.doc).is_empty());
+        // Deleted and made again under its name, it is the original again.
+        let cs = delete_class(&m.doc, m.motor).unwrap();
+        apply_raw(&mut m.doc, cs);
+        assert_eq!(at(&m.doc), None);
+        let mut gone = m.doc.clone();
+        let (again, c) = cc::add_class(&m.doc, m.lib, "Motor", cc::MECHATRONIC, &[]).unwrap();
+        apply_raw(&mut m.doc, vec![c]);
+        let cs = maintain_copy_sources(&m.doc);
+        apply_raw(&mut m.doc, cs);
+        assert_eq!(at(&m.doc), Some(again));
+        // Without one the note goes.
+        let cs = maintain_copy_sources(&gone);
+        apply_raw(&mut gone, cs);
+        assert!(gone.get(copy).unwrap().get(ORIGINAL_KEY).is_none());
+        assert!(maintain_copy_sources(&gone).is_empty());
+    }
+
+    #[test]
     fn a_static_project_follows_its_disablers_only_on_update() {
         // ECU-084 AC, ECM-023 (static mode).
         let mut m = model();
@@ -281,6 +386,24 @@ mod tests {
         apply_raw(&mut m.doc, vec![set_static(p, true)]);
         let c = cc::set_value(&m.doc, outer, "On", &Datum::Bool(false)).unwrap();
         apply_raw(&mut m.doc, vec![c]);
+        // Said for the whole model, it holds for the projects that say nothing themselves.
+        let mut whole = m.doc.clone();
+        let vars = [(
+            crate::config_model_vars::EXPLICIT_VARIANTS_KEY.to_string(),
+            "true".to_string(),
+        )];
+        let cs = crate::config_model_vars::set(&whole, &vars.into()).unwrap();
+        apply_raw(&mut whole, cs);
+        apply_raw(&mut whole, vec![set_static(p, false)]);
+        assert!(!is_static(&whole, inner));
+        let unset = Change::SetProp {
+            id: p,
+            key: STATIC_KEY.into(),
+            slot: 0,
+            value: None,
+        };
+        apply_raw(&mut whole, vec![unset]);
+        assert!(is_static(&whole, inner));
         // The disabler says off, but the project is not updated yet.
         assert!(cc::is_enabled(&m.doc, inner).0);
         assert!(outdated(&m.doc, p));

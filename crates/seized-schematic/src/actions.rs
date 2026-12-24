@@ -523,7 +523,16 @@ pub fn build_registry() -> ActionRegistry<AppState> {
     );
     r.enabled_when("project.store_files", AppState::has_project);
     // Graphical editor commands (T2.4, T2.7; GED-006 default keys).
-    let tools: [(ActionDef, fn() -> Tool); 13] = [
+    let tools: [(ActionDef, fn() -> Tool); 14] = [
+        (
+            def(
+                "draw.point",
+                "Point",
+                "Draw points, one with each click",
+                None,
+            ),
+            || Tool::Point,
+        ),
         (
             def(
                 "draw.line",
@@ -977,9 +986,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             Some("T"),
         ),
         |s: &mut AppState, _| {
-            s.dialog = Some(crate::state::Dialog::Text(
-                crate::text_ui::TextDialog::insert(s.lang.clone()),
-            ));
+            s.dialog = Some(crate::state::Dialog::Text(s.new_text_dialog()));
             Ok(())
         },
     );
@@ -993,7 +1000,7 @@ pub fn build_registry() -> ActionRegistry<AppState> {
             None,
         ),
         |s: &mut AppState, _| {
-            let mut d = crate::text_ui::TextDialog::insert(s.lang.clone());
+            let mut d = s.new_text_dialog();
             d.path_function_text = true;
             s.dialog = Some(crate::state::Dialog::Text(d));
             Ok(())
@@ -5769,6 +5776,7 @@ pub fn default_ribbon() -> Ribbon {
                         "insert.graphics",
                         "Graphics",
                         vec![
+                            button("draw.point"),
                             button("draw.line"),
                             button("draw.polyline"),
                             button("draw.polygon"),

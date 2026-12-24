@@ -762,7 +762,9 @@ pub struct AppState {
     pub board_views: crate::harness_board_views_ui::ViewsView,
     pub board_print: crate::harness_board_print_ui::PrintView,
     /// The open nailboard's comparison (HDOC-039).
-    pub board_compare: Option<crate::harness_board_compare_ui::CompareView>,
+    pub board_compare: BTreeMap<ObjectId, crate::harness_board_compare_ui::CompareView>,
+    /// The nailboard whose comparison the wizard sets up.
+    pub board_compare_wizard: Option<ObjectId>,
     /// The configurator workbench and its model (ADR-0172).
     pub config_workbench: Option<crate::config_workbench_ui::Workbench>,
     pub harness_remembered: seized_core::harness_paths::Remembered,
@@ -1264,6 +1266,8 @@ pub struct AppState {
     pub(crate) updates: crate::updates_ui::Updates,
     /// The delivered content being installed after the first start (T14.7).
     pub(crate) delivered_content: Option<std::thread::JoinHandle<Result<usize, String>>>,
+    /// The programs processing harness reports, each with the file it writes (HDOC-051).
+    pub(crate) report_processing: Vec<std::thread::JoinHandle<Result<std::path::PathBuf, String>>>,
     /// What the startup file set beyond settings (ADR-0182): the title's location, the
     /// console log, the pause-calculation button.
     pub(crate) startup: seized_core::startup::Startup,
@@ -1495,7 +1499,8 @@ impl AppState {
             board_styles: Default::default(),
             board_views: Default::default(),
             board_print: Default::default(),
-            board_compare: None,
+            board_compare: BTreeMap::new(),
+            board_compare_wizard: None,
             config_workbench: None,
             harness_remembered: Default::default(),
             portal_allowed: None,
@@ -1711,6 +1716,7 @@ impl AppState {
             job_worker: None,
             updates: Default::default(),
             delivered_content: None,
+            report_processing: Vec::new(),
             startup: Default::default(),
             plugins: Vec::new(),
             gui_started: false,
@@ -2131,6 +2137,7 @@ impl AppState {
 
     /// Applies settings that drive app state (UI language, projects folder).
     pub fn apply_settings(&mut self) {
+        self.config_pools_from_settings();
         let ui_lang = self
             .lang_override
             .clone()
@@ -2404,22 +2411,6 @@ impl AppState {
         })
     }
 
-    /// The unit a number typed without one gets, by the unit settings: lengths and weights
-    /// have one, the other quantities their base unit (HPRT-005).
-    pub fn default_unit(
-        &self,
-        g: seized_core::units::UnitGroup,
-    ) -> &'static seized_core::units::Unit {
-        use seized_core::units::UnitGroup;
-        match g {
-            UnitGroup::Length => self.length_unit(),
-            UnitGroup::Mass => g
-                .unit(&self.settings.text("user.display.weight_unit"))
-                .unwrap_or(g.base()),
-            _ => g.base(),
-        }
-    }
-
     /// The unit lengths are shown and typed in (mm or inch, user setting).
     pub fn length_unit(&self) -> &'static seized_core::units::Unit {
         use seized_core::units::UnitGroup;
@@ -2542,6 +2533,15 @@ impl AppState {
 
     pub fn display_format(&self) -> seized_core::value::DisplayFormat {
         seized_core::value::DisplayFormat::from_settings(&self.settings, self.lang.clone())
+    }
+
+    /// How values of the harness library are shown and typed: in the library's units
+    /// (HLIB-071, HPRT-005), all else as [`AppState::display_format`].
+    pub fn library_format(&self) -> seized_core::value::DisplayFormat {
+        seized_core::value::DisplayFormat {
+            units: seized_core::harness_unit_prefs::library(&self.settings),
+            ..self.display_format()
+        }
     }
 
     /// The name written to Creator and Last editor (PRJ-057): the sign-in name, or with

@@ -830,7 +830,7 @@ mod tests {
             id: id.into(),
             email: format!("{id}@x"),
             name: name.into(),
-            role: crate::cloud_access::Role::Designer,
+            role: Some(crate::cloud_access::Role::Designer),
         };
         let accounts = [
             account("a", "Anna"),

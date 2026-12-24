@@ -7,15 +7,13 @@
 
 use eframe::egui;
 use seized_core::harness_doc as hd;
+use seized_core::harness_prefs::Colors;
 use seized_core::harness_visibility as vis;
 use seized_core::object::{Object, ObjectId};
 
 use crate::harness_library_ui::Ask;
 use crate::state::AppState;
 
-pub const SELECTED_COLOR: [f32; 4] = [0.95, 0.55, 0.1, 1.0];
-/// The default permanent and mouse-over highlight colour (HPRJ-079).
-pub const HIGHLIGHT_COLOR: [f32; 4] = [0.2, 0.7, 0.95, 1.0];
 /// How opaque a hidden object is in interactive visibility (HPRJ-065).
 const GHOST_ALPHA: f32 = 0.25;
 
@@ -27,7 +25,7 @@ pub enum Look {
     Ghost,
     Normal,
     Highlighted([f32; 4]),
-    Selected,
+    Selected([f32; 4]),
 }
 
 impl Look {
@@ -37,8 +35,7 @@ impl Look {
             Look::Hidden => None,
             Look::Ghost => Some([base[0], base[1], base[2], GHOST_ALPHA]),
             Look::Normal => Some(base),
-            Look::Highlighted(c) => Some(c),
-            Look::Selected => Some(SELECTED_COLOR),
+            Look::Highlighted(c) | Look::Selected(c) => Some(c),
         }
     }
 
@@ -51,6 +48,7 @@ impl Look {
 /// Everything that decides how the objects of the open document are drawn.
 #[derive(Debug, Clone, Default)]
 pub struct Looks {
+    pub colors: Colors,
     /// Isolation (HPRJ-065): only these are drawn.
     pub isolated: Option<Vec<ObjectId>>,
     /// Interactive visibility (HPRJ-065): hidden objects drawn see-through.
@@ -73,10 +71,10 @@ impl Looks {
             };
         }
         if self.selected.contains(&o.id) {
-            return Look::Selected;
+            return Look::Selected(self.colors.selected);
         }
         if let Some((_, c)) = self.highlighted.iter().find(|(id, _)| *id == o.id) {
-            return Look::Highlighted(c.map_or(HIGHLIGHT_COLOR, |c| {
+            return Look::Highlighted(c.map_or(self.colors.permanent, |c| {
                 [
                     f32::from(c[0]) / 255.0,
                     f32::from(c[1]) / 255.0,
@@ -86,7 +84,7 @@ impl Looks {
             }));
         }
         if self.hovered == Some(o.id) {
-            return Look::Highlighted(HIGHLIGHT_COLOR);
+            return Look::Highlighted(self.colors.hovered);
         }
         Look::Normal
     }
@@ -107,6 +105,7 @@ impl AppState {
     pub(crate) fn harness_looks(&self, document: ObjectId) -> Looks {
         let panel = self.harness_panel.as_ref();
         Looks {
+            colors: Colors::of(&self.settings),
             isolated: panel.and_then(|p| p.view.isolated.clone()),
             interactive: panel.is_some_and(|p| p.view.interactive),
             selected: self.selection3d.clone(),

@@ -223,6 +223,11 @@ impl AppState {
             folder("resources", PathBuf::from(resources.trim()))?;
         }
         folder("dropins", self.dropins_dir())?;
+        // ECA-025: what the data sources were asked, when that is logged.
+        let queries = self.config_query_log();
+        if queries.is_file() {
+            files.push(("queries.log".into(), read(&queries)?));
+        }
         for p in crate::crash::reports(&self.config.root) {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
             files.push((format!("crashes/{}", name.unwrap_or_default()), read(&p)?));
@@ -326,6 +331,7 @@ pub(crate) fn register(r: &mut ActionRegistry<AppState>) {
         |s: &mut AppState, c| {
             let text = |k: &str| c.get(k).unwrap_or_default().to_string();
             let mail = Mail {
+                reply_to: String::new(),
                 from: text("From"),
                 to: recipients(&text("To")),
                 cc: recipients(&text("Cc")),

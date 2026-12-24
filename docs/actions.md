@@ -1345,6 +1345,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `FileName` | The model exchange file to write | no |  |  |
 | `Assemblies` | The libraries and projects to export, comma-separated; none: every one | yes |  |  |
+| `Exclude` | The units to leave out, by absolute name, comma-separated | yes |  |  |
 
 ## `config.export_model_variables`
 
@@ -2549,6 +2550,12 @@ Channels: menus, command line, scripts, ribbon customization. Shortcut: Ctrl+F2.
 ## `draw.path_function_text`
 
 Path function text: Insert a text that the components of its schematic path take as their function text
+
+Channels: menus, command line, scripts, ribbon customization.
+
+## `draw.point`
+
+Point: Draw points, one with each click
 
 Channels: menus, command line, scripts, ribbon customization.
 

@@ -312,26 +312,6 @@ pub fn symbol_shapes(
         .collect()
 }
 
-/// Part `part`'s window for `u` placed as a symbol like [`symbol_shapes`]: its elements
-/// for page `page`, in drawing order, with the look they were given in the library, texts
-/// and formula-driven properties showing their values in `env` (HDOC-017, HPRT-039). A text
-/// with a formula keeps it.
-pub fn symbol(
-    doc: &Document,
-    part: ObjectId,
-    u: Use,
-    page: ObjectId,
-    at: Point,
-    direction: f64,
-    env: &crate::formula::Env,
-) -> Vec<Object> {
-    placed_window(doc, part, u, at, direction)
-        .map_or_else(Vec::new, |(w, t)| drawing(doc, w, page, &t, env))
-        .into_iter()
-        .map(|(_, o)| o)
-        .collect()
-}
-
 /// What an element of a window has there only: it is placed without them.
 const LIBRARY_ONLY: [&str; 7] = [
     groups::GROUP_KEY,
@@ -343,8 +323,10 @@ const LIBRARY_ONLY: [&str; 7] = [
     crate::harness_symbol::STYLE_FORMULAS_KEY,
 ];
 
-/// The drawing of window `w` for page `page`, moved by `t`: each element with the one of the
-/// window it is a copy of.
+/// The drawing of window `w` for page `page`, moved by `t`, in drawing order: each element
+/// with the one of the window it is a copy of, with the look it was given in the library;
+/// texts and formula-driven properties show their values in `env` (HDOC-017, HPRT-039), and
+/// a text with a formula keeps it.
 pub(crate) fn drawing(
     doc: &Document,
     w: &Object,
@@ -434,6 +416,22 @@ pub fn place(
         }
     }
     Ok(out)
+}
+
+/// Text `o` of a drawing showing what `f` gives from the next [`refresh_texts`] on, or its
+/// words as they are now.
+pub fn bind_text(o: &Object, f: Option<&crate::formula::Formula>) -> Vec<Change> {
+    let words = o.get(crate::text::CONTENT_KEY).cloned();
+    let formula = f.map_or_else(|| Value::Text(String::new()), |f| f.to_value());
+    vec![
+        Change::set(o.id, crate::formula::FORMULA_KEY, formula),
+        // What stands there now is not the user's word against the formula's.
+        Change::set(
+            o.id,
+            SHOWN_KEY,
+            words.unwrap_or_else(|| crate::text::neutral(String::new())),
+        ),
+    ]
 }
 
 /// The placed texts of page `page` brought to what their formulas give now, those replaced

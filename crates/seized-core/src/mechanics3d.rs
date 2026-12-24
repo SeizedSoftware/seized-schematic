@@ -74,23 +74,136 @@ pub fn resize_panel(
     if !panel_size_editable(doc, id) {
         return Err("The size of a mounting panel with a part comes from the part".into());
     }
+    redraw_panel(doc, id, (w, h, d), store)
+}
+
+/// Mounting panel `id` drawn anew `w` × `h` × `d`, from its bottom left corner.
+fn redraw_panel(
+    doc: &Document,
+    id: ObjectId,
+    (w, h, d): (f64, f64, f64),
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
     if w <= 0.0 || h <= 0.0 || d <= 0.0 {
         return Err("A mounting panel needs a width, height and depth".into());
     }
+    let was = doc
+        .get(id)
+        .and_then(panel_size)
+        .ok_or("Select a mounting panel")?;
     let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(w, h, d)))?;
     let mut changes = vec![Change::set(id, p3::MODEL_KEY, Value::Text(hash))];
     for (k, v) in PANEL_SIZE_KEYS.iter().zip([w, h, d]) {
         changes.push(Change::set(id, k, Value::Dec(v)));
     }
-    for o in lg::of_item(doc, id) {
-        if matches!(
-            lg::kind(o),
-            Some(Kind::PlacementArea | Kind::MountingSurface)
-        ) {
-            changes.push(Change::Remove(o.id));
+    let logic = (
+        panel_logic(id, was.0, was.1, was.2),
+        panel_logic(id, w, h, d),
+    );
+    changes.extend(redraw_logic(doc, id, logic));
+    let by = v3(0.0, 0.0, d - was.2);
+    let shifted = shift_mounted(doc, id, was.2, by, &changes);
+    changes.extend(shifted);
+    Ok(changes)
+}
+
+/// Item `id`'s own logic, which was `old`, made `new`. Each element stays the object it is:
+/// locked areas, cut-outs and grids hang below the surfaces.
+fn redraw_logic(
+    doc: &Document,
+    id: ObjectId,
+    (old, new): (Vec<Object>, Vec<Object>),
+) -> Vec<Change> {
+    let same = |a: &Object, b: &Object| {
+        let (p, q) = (p3::placement(a), p3::placement(b));
+        lg::kind(a) == lg::kind(b) && (p.translation - q.translation).length() < 1e-6
+    };
+    let own = lg::of_item(doc, id);
+    let mut out = Vec::new();
+    for (was, now) in old.iter().zip(new) {
+        let Some(o) = own.iter().find(|o| same(o, was)) else {
+            out.push(Change::Insert(now));
+            continue;
+        };
+        for (key, slot, v) in now.props.iter() {
+            // The user may have given it a name of its own.
+            if key != lg::NAME_KEY {
+                out.push(Change::SetProp {
+                    id: o.id,
+                    key: key.into(),
+                    slot,
+                    value: Some(v.clone()),
+                });
+            }
         }
     }
-    changes.extend(panel_logic(id, w, h, d).into_iter().map(Change::Insert));
+    out
+}
+
+/// What is mounted on item `id` in the plane `height` above its back moved by `by`, in the
+/// item's coordinates, with the mounting aids there; without what `redrawn` changes already.
+fn shift_mounted(
+    doc: &Document,
+    id: ObjectId,
+    height: f64,
+    by: Vec3,
+    redrawn: &[Change],
+) -> Vec<Change> {
+    if by.length() < 1e-9 {
+        return Vec::new();
+    }
+    let redrawn = |id: ObjectId| {
+        let changed = |c: &Change| matches!(c, Change::SetProp { id: x, .. } if *x == id);
+        redrawn.iter().any(changed)
+    };
+    doc.children(id)
+        .filter(|c| p3::is_item(c) || lg::kind(c).is_some())
+        .filter(|c| (p3::placement(c).translation.z - height).abs() < 0.5)
+        .filter(|c| !redrawn(c.id))
+        .flat_map(|c| {
+            let mut at = p3::placement(c);
+            at.translation = at.translation + by;
+            p3::set_placement(c.id, &at)
+        })
+        .collect()
+}
+
+/// Update part placement (P3D-041) of a mounting panel or length-variable item `id` whose
+/// part measures `size` now, as far as it says. A rail or duct takes the part's height as its
+/// profile's width and its depth as the profile's height (P3D-016); it keeps its length and
+/// its middle, and what stands on it stays on its top. Read-only sizes: commit as a system
+/// change.
+pub fn update_from_part(
+    doc: &Document,
+    id: ObjectId,
+    [w, h, d]: [Option<f64>; 3],
+    store: &mut Store<'_>,
+) -> Result<Vec<Change>, String> {
+    const NO_SIZE: &str = "The part has no dimensions";
+    let o = doc.get(id).ok_or("the item no longer exists")?;
+    let Some(kind) = length_kind(o) else {
+        let size = (w.ok_or(NO_SIZE)?, h.ok_or(NO_SIZE)?, d.ok_or(NO_SIZE)?);
+        return redraw_panel(doc, id, size, store);
+    };
+    if kind == LengthKind::WiringComb {
+        return Err("A wiring comb is drawn from its outline: place it again".into());
+    }
+    let (was, now) = (profile_of(o), (h.ok_or(NO_SIZE)?, d.ok_or(NO_SIZE)?));
+    let length = length_of(o);
+    let hash = store(&Model::cuboid(v3(0.0, 0.0, 0.0), v3(length, now.0, now.1)))?;
+    let mut changes = vec![
+        Change::set(id, p3::MODEL_KEY, Value::Text(hash)),
+        Change::set(id, PROFILE_WIDTH_KEY, Value::Dec(now.0)),
+        Change::set(id, PROFILE_HEIGHT_KEY, Value::Dec(now.1)),
+    ];
+    let across = (now.0 - was.0) / 2.0;
+    let frame = p3::placement(o).then_inner(&at(0.0, -across, 0.0));
+    changes.extend(p3::set_placement(id, &frame));
+    let logic = [was, now].map(|profile| length_logic(id, kind, profile, length));
+    changes.extend(redraw_logic(doc, id, logic.into()));
+    let by = v3(0.0, across, now.1 - was.1);
+    let shifted = shift_mounted(doc, id, was.1, by, &changes);
+    changes.extend(shifted);
     Ok(changes)
 }
 
@@ -959,6 +1072,68 @@ mod tests {
     }
 
     #[test]
+    fn a_rail_and_its_panel_take_the_new_size_of_their_parts() {
+        // P3D-041: the rail keeps its length and middle, its top and what stands there follow.
+        let (mut s, space) = project();
+        let mut st = store();
+        let at0 = at(0.0, 0.0, 0.0);
+        let size = (600.0, 800.0, 3.0);
+        let (panel, c) = mounting_panel(&s.doc, &[], space, &at0, size, &mut st).unwrap();
+        s.commit("panel", c).unwrap();
+        let front = surface_of(&s.doc, panel, "Front").clone();
+        for kind in [LengthKind::MountingRail, LengthKind::CRail] {
+            let ends = ((100.0, 400.0), (500.0, 400.0));
+            let handle = LengthHandle::Center;
+            let (rail, c) = length_item(&front, kind, (35.0, 7.5), ends, handle, &mut st).unwrap();
+            s.commit("rail", c).unwrap();
+            let top = surface_of(&s.doc, rail, "Top").clone();
+            let ends = ((50.0, 17.5), (90.0, 17.5));
+            let (on, c) = length_item(
+                &top,
+                LengthKind::UserRail,
+                (10.0, 5.0),
+                ends,
+                handle,
+                &mut st,
+            )
+            .unwrap();
+            s.commit("on it", c).unwrap();
+            let middle = |s: &Session, id| {
+                let o = s.doc.get(id).unwrap();
+                let (w, _) = profile_of(o);
+                p3::world(&s.doc, o).apply(v3(0.0, w / 2.0, 0.0))
+            };
+            let was = middle(&s, on);
+            let part = [Some(2000.0), Some(45.0), Some(15.0)];
+            let c = update_from_part(&s.doc, rail, part, &mut st).unwrap();
+            s.commit_system("update", c).unwrap();
+            let o = s.doc.get(rail).unwrap();
+            assert_eq!((profile_of(o), length_of(o)), ((45.0, 15.0), 400.0));
+            assert!(close(middle(&s, rail), v3(100.0, 400.0, 3.0)));
+            assert_eq!(surface_of(&s.doc, rail, "Top").id, top.id);
+            assert!(close(middle(&s, on), was + v3(0.0, 0.0, 7.5)));
+            for l in lg::of_item(&s.doc, rail) {
+                if lg::kind(l) == Some(Kind::MountingLine) {
+                    let start = lg::world(&s.doc, l).translation;
+                    assert!(close(start, v3(100.0, 400.0, 18.0)), "{start:?}");
+                }
+            }
+            let part = [None, Some(45.0), None];
+            assert!(update_from_part(&s.doc, rail, part, &mut st).is_err());
+            // The panel gets thicker: the rail stays on it.
+            let part = [Some(700.0), Some(900.0), Some(5.0)];
+            let c = update_from_part(&s.doc, panel, part, &mut st).unwrap();
+            s.commit_system("update", c).unwrap();
+            assert!(close(middle(&s, rail), v3(100.0, 400.0, 5.0)));
+            let part = [Some(600.0), Some(800.0), Some(3.0)];
+            let c = update_from_part(&s.doc, panel, part, &mut st).unwrap();
+            s.commit_system("back", c).unwrap();
+            let gone = crate::command::remove_subtree(&s.doc, rail);
+            s.commit_system("next", gone).unwrap();
+        }
+    }
+
+    #[test]
     fn a_standard_panel_keeps_its_size_and_full_transparency_hides() {
         // DEV-058 AC.
         let (mut s, space) = project();
@@ -974,11 +1149,14 @@ mod tests {
         .unwrap();
         s.commit("panel", c).unwrap();
         assert!(panel_size_editable(&s.doc, panel));
+        let was = surface_of(&s.doc, panel, "Front").id;
         let c = resize_panel(&s.doc, panel, (400.0, 500.0, 2.0), &mut st).unwrap();
         s.commit_system("resize", c).unwrap();
         let o = s.doc.get(panel).unwrap();
         assert_eq!(panel_size(o), Some((400.0, 500.0, 2.0)));
         let front = surface_of(&s.doc, panel, "Front");
+        assert_eq!(front.id, was, "what hangs below it keeps its place");
+        assert_eq!(p3::placement(front).translation.z, 2.0);
         assert!((dec(front, lg::WIDTH_KEY) - 400.0).abs() < 1e-9);
         assert_eq!(
             lg::of_item(&s.doc, panel)

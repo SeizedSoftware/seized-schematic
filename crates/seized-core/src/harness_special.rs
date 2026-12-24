@@ -373,6 +373,19 @@ pub fn size_setting(t: ItemType) -> Option<&'static str> {
     })
 }
 
+/// Gives the special components `changes` create without a size the one `size` holds for their
+/// type (HLIB-072): made by hand or read from schematic data alike.
+pub fn with_default_sizes(changes: &mut [Change], size: impl Fn(&'static str) -> f64) {
+    for c in changes {
+        let Change::Insert(o) = c else { continue };
+        let setting = hl::item_type(o).and_then(size_setting);
+        if let Some(setting) = setting.filter(|_| length(o, SIZE_KEY).is_none()) {
+            let d = crate::units::Quantity::in_base(crate::units::UnitGroup::Length, size(setting));
+            o.props.insert_raw(SIZE_KEY, 0, Value::Quantity(d));
+        }
+    }
+}
+
 /// A special component's sphere (HPRT-018): its radius and colour, at the origin and never
 /// moved from it; none for other items and for older components not yet upgraded.
 pub fn representation(o: &Object) -> Option<(f64, [f32; 4])> {
@@ -396,16 +409,8 @@ pub fn starters(t: ItemType) -> Vec<(&'static str, Value)> {
     if !t.is_special_component() {
         return Vec::new();
     }
-    vec![
-        (REPRESENTATION_KEY, Value::Bool(true)),
-        (
-            SIZE_KEY,
-            Value::Quantity(crate::units::Quantity::in_base(
-                crate::units::UnitGroup::Length,
-                DEFAULT_SIZE,
-            )),
-        ),
-    ]
+    // Without a size it is drawn in the default one until [`with_default_sizes`].
+    vec![(REPRESENTATION_KEY, Value::Bool(true))]
 }
 
 /// The upgrade of older special components (HPRT-018): each without its sphere gets one,

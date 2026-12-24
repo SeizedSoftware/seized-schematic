@@ -21,6 +21,8 @@ pub const Y_KEY: &str = "harness_pin.y";
 pub const Z_KEY: &str = "harness_pin.z";
 pub const RADIUS_KEY: &str = "harness_pin.radius";
 pub const COLOR_KEY: &str = "harness_pin.color";
+/// The mark at a ribbon grouped pin's first wire (HLIB-050); without a colour it has none.
+pub const NOTCH_COLOR_KEY: &str = "harness_pin.notch_color";
 /// A terminal pin's level and terminal designation (HPRT-016).
 pub const LEVEL_KEY: &str = "harness_pin.level";
 pub const TERMINAL_KEY: &str = "harness_pin.terminal_designation";
@@ -248,12 +250,18 @@ pub fn mapped(c: &Object) -> Vec<ObjectId> {
 /// for terminals `terminal designation : connection points - level`; for the device
 /// categories and special components the connection points alone (HPRT-017, HPRT-018).
 pub fn full_name(t: ItemType, pin: &Object) -> String {
+    full_name_by(t, pin, &crate::harness_prefs::naming())
+}
+
+/// [`full_name`] with separators `by`: what is stored or read from files has the default
+/// ones, whoever works on it.
+pub fn full_name_by(t: ItemType, pin: &Object, by: &crate::harness_prefs::Naming) -> String {
     let cp = pin.text(CP_KEY);
     let join = |a: &str| {
         if cp.is_empty() {
             a.to_string()
         } else {
-            format!("{a}:{cp}")
+            format!("{a}{}{cp}", by.point)
         }
     };
     match t {
@@ -261,10 +269,9 @@ pub fn full_name(t: ItemType, pin: &Object) -> String {
             let base = join(pin.text(TERMINAL_KEY));
             match pin.text(LEVEL_KEY) {
                 "" => base,
-                level => format!("{base} - {level}"),
+                level => format!("{base}{}{level}", by.level),
             }
-        }
-        // HPRT-017, HPRT-018: the connection point designations alone.
+        } // HPRT-017, HPRT-018: the connection point designations alone.
         t if t.is_device_category() || t.is_special_component() => cp.to_string(),
         _ => join(pin.text(DESIGNATION_KEY)),
     }

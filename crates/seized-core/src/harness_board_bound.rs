@@ -227,6 +227,80 @@ pub fn nail(
     Ok((id, vec![Change::Insert(o)]))
 }
 
+/// How new nails of 2D document `board` look (HDOC-075).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NailLook {
+    /// How far it reaches across, mm: a symbol of the library as it is drawn there.
+    pub size: f64,
+    /// The part whose symbol is drawn instead of a circle.
+    pub part: Option<ObjectId>,
+}
+
+/// The nails document `board` asks for: a symbol the project lacks is named, not passed over.
+pub fn nail_look(doc: &Document, board: &Object) -> Result<NailLook, String> {
+    use crate::harness_doc_prefs as prefs;
+    let number = prefs::text(board, prefs::NAIL_SYMBOL_KEY);
+    if number.trim().is_empty() {
+        return Ok(NailLook {
+            size: prefs::dec(board, prefs::NAIL_SIZE_KEY),
+            part: None,
+        });
+    }
+    let part = crate::part_reference::stored(doc, number.trim(), "")
+        .ok_or_else(|| format!("{} is not in the project", number.trim()))?;
+    let r = nail_symbol(doc, part.id)
+        .iter()
+        .map(Shape::bounds)
+        .reduce(seized_geom::Rect::union)
+        .ok_or_else(|| format!("{} has no 2D drawing", number.trim()))?;
+    Ok(NailLook {
+        size: r.width().max(r.height()),
+        part: Some(part.id),
+    })
+}
+
+/// The shapes of nail symbol `part`, wherever its window has them.
+pub fn nail_symbol(doc: &Document, part: ObjectId) -> Vec<Shape> {
+    use crate::harness_window2d as hw;
+    hw::symbol_shapes(doc, part, hw::Use::Nailboard, Point::ORIGIN, 0.0)
+}
+
+/// A nail as document `board` wants it at point `cp`, its middle at `center` (HDOC-030).
+pub fn place_nail(
+    doc: &Document,
+    board: &Object,
+    cp: Spot,
+    center: Point,
+    settings: &crate::settings::Settings,
+) -> Result<Vec<Change>, String> {
+    let page = ObjectId::parse(board.text(nb::PAGE_KEY)).ok_or("The nailboard has no page")?;
+    let look = nail_look(doc, board)?;
+    // Made as a circle either way: that refuses ribbon cables and measures the offset.
+    let (circle, made) = nail(doc, page, cp, center, look.size)?;
+    let Some(part) = look.part.and_then(|p| doc.get(p)) else {
+        return Ok(made);
+    };
+    let offset = made
+        .iter()
+        .find_map(|c| match c {
+            Change::Insert(o) if o.id == circle => o.get(NAIL_KEY).cloned(),
+            _ => None,
+        })
+        .ok_or("The nail has no offset")?;
+    let r = nail_symbol(doc, part.id)
+        .iter()
+        .map(Shape::bounds)
+        .reduce(seized_geom::Rect::union)
+        .ok_or("The nail has no 2D drawing")?;
+    let corner = center - Point::new(r.width() / 2.0, r.height() / 2.0);
+    let mut out = place_part_symbol(doc, board, part, corner, Some(cp), settings)?;
+    // One element of the symbol is the nail, so that a nail counts once.
+    if let Some(Change::Insert(o)) = out.first_mut() {
+        o.props.insert_raw(NAIL_KEY, 0, offset);
+    }
+    Ok(out)
+}
+
 /// The symbols of entity `o` (HDOC-029), each with a name to choose it by: its part's, and
 /// those of the parts an assembly or device is made of.
 pub fn entity_symbols(doc: &Document, o: &Object) -> Vec<(String, ObjectId)> {
@@ -279,6 +353,10 @@ pub fn place_part_symbol(
             o.props.insert_raw(OFFSET_KEYS[0], 0, Value::Dec(a.x - p.x));
             o.props.insert_raw(OFFSET_KEYS[1], 0, Value::Dec(a.y - p.y));
         }
+    }
+    // One thing to pick, to name and to move.
+    if out.len() > 1 {
+        crate::groups::block_of(&mut out, part.text(crate::parts::NUMBER_KEY));
     }
     Ok(out.into_iter().map(Change::Insert).collect())
 }

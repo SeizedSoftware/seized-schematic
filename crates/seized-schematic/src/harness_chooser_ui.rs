@@ -120,7 +120,7 @@ impl Chooser {
             return Vec::new();
         };
         let found = (!self.find.trim().is_empty())
-            .then(|| hq::quick_search(doc, &self.find, &state.display_format()));
+            .then(|| hq::quick_search(doc, &self.find, &state.library_format()));
         let mut out: Vec<&Object> = doc
             .of_class(parts::CLASS)
             .filter(|o| purpose.offers(doc, o))
@@ -283,7 +283,7 @@ fn list(state: &AppState, ui: &mut egui::Ui, i: &I18n, c: &mut Chooser, single: 
     if ids.is_empty() {
         ui.weak(i.tr("The library has no part to choose here."));
     }
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let mut done = false;
     egui::ScrollArea::both()
         .auto_shrink([false, false])

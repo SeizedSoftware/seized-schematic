@@ -10,6 +10,7 @@ use seized_core::command::Change;
 use seized_core::harness_library::{self as hl, Category, ItemType};
 use seized_core::harness_part::{self as hp, NewItem};
 use seized_core::harness_pins as pn;
+use seized_core::harness_prefs::{self as prefs, PinLook};
 use seized_core::object::ObjectId;
 use seized_core::value::Value;
 use seized_store::file_lock::FileLock;
@@ -57,7 +58,8 @@ pub enum Opening {
 pub struct LibraryWindow {
     /// The style library's materials and hatches (ADR-0164).
     pub styles: crate::style_ui::StylePanel,
-    /// The selected category, by key.
+    /// The selected node of the category tree, and the category it lies in, by key.
+    pub place: seized_core::harness_category_tree::Place,
     pub category: Option<String>,
     pub new_category: Option<NewCategory>,
     /// Renaming the selected category: the name typed.
@@ -124,6 +126,7 @@ impl Default for LibraryWindow {
     fn default() -> Self {
         LibraryWindow {
             behind: false,
+            place: Vec::new(),
             category: None,
             new_category: None,
             rename: None,
@@ -535,26 +538,29 @@ impl AppState {
         self.library_commit("Rename category", changes)
     }
 
+    /// The size new special components get, by the setting of their type (HLIB-072).
+    fn special_sizes(&self) -> impl Fn(&'static str) -> f64 + use<> {
+        let settings = self.settings.clone();
+        move |key| settings.dec(key)
+    }
+
     /// Creates harness item `t` with `data` (HPRT-002); a category typed that does not exist
     /// yet comes into existence at the top, holding `t` (HPRT-004). One commit: refused as a
     /// whole without the mandatory data.
     pub fn create_harness_item(&mut self, t: ItemType, data: &NewItem) -> Result<ObjectId, String> {
-        // HLIB-072: a special component made without a size takes its type's default.
+        // HLIB-072: what new wires and cables start with.
         let mut data = data.clone();
-        if let Some(key) = seized_core::harness_special::size_setting(t)
-            && !data
-                .starters
-                .iter()
-                .any(|(k, _)| k == seized_core::harness_special::SIZE_KEY)
+        let color = match t {
+            ItemType::Wire => prefs::new_color(&self.settings, prefs::WIRE_COLOR_SETTING),
+            ItemType::Cable => prefs::new_color(&self.settings, prefs::INSULATION_COLOR_SETTING),
+            _ => None,
+        };
+        if let Some(c) = color
+            && !data.starters.iter().any(|(k, _)| k == "part.color")
         {
-            data.starters.push((
-                seized_core::harness_special::SIZE_KEY.to_string(),
-                Value::Quantity(seized_core::units::Quantity::in_base(
-                    seized_core::units::UnitGroup::Length,
-                    self.settings.dec(key),
-                )),
-            ));
+            data.starters.push(("part.color".into(), c));
         }
+        let sizes = self.special_sizes();
         let key = data.category.trim().to_string();
         let mut cats = self.harness_categories();
         let db = self.harness_db()?;
@@ -568,6 +574,9 @@ impl AppState {
             ));
         }
         let (id, insert) = hp::new_item(&db.session.doc, db.root, t, &data)?;
+        let mut insert = [insert];
+        seized_core::harness_special::with_default_sizes(&mut insert, &sizes);
+        let [insert] = insert;
         // HLIB-012: a new part is a draft until saved.
         let insert = match insert {
             Change::Insert(mut o) => {
@@ -587,7 +596,7 @@ impl AppState {
 
     /// Part `part`'s value of `key` as text, the way the editor shows it.
     pub fn harness_text(&self, part: ObjectId, key: &str) -> String {
-        let fmt = self.display_format();
+        let fmt = self.library_format();
         self.harness_library
             .as_ref()
             .and_then(|l| l.db.session.doc.get(part))
@@ -604,12 +613,17 @@ impl AppState {
         key: &str,
         text: &str,
     ) -> Result<(), String> {
-        let lang = self.lang.clone();
-        let units = [
-            seized_core::units::UnitGroup::Length,
-            seized_core::units::UnitGroup::Mass,
-        ]
-        .map(|g| (g, self.default_unit(g)));
+        // HDOC-061: the language library texts are entered in, and one text for all of them.
+        let lang = match self.settings.text(prefs::TEXT_LANGUAGE_SETTING).trim() {
+            "" => self.lang.clone(),
+            l => seized_core::value::Lang::new(l),
+        };
+        let neutral = self.settings.bool(prefs::NEUTRAL_TEXTS_SETTING);
+        // HPRT-005: a number without a unit is completed from the unit settings.
+        let fmt = seized_core::value::DisplayFormat {
+            lang: lang.clone(),
+            ..self.library_format()
+        };
         let db = self.harness_db()?;
         let o = db.session.doc.get(part).ok_or("No such part or pin")?;
         // The session's registry: built-in definitions and the library's own user-defined
@@ -626,19 +640,8 @@ impl AppState {
         if o.class == seized_core::parts::CLASS {
             seized_core::harness_special::check_set(o, key)?;
         }
-        // HPRT-005: a number without a unit is completed from the unit settings.
-        let unit = match def.value_type {
-            seized_core::value::ValueType::Quantity(g) => {
-                units.iter().find(|(u, _)| *u == g).map(|(_, u)| *u)
-            }
-            _ => None,
-        };
-        let number = text.trim().replace(',', ".").parse::<f64>().is_ok();
-        let text = match unit {
-            Some(u) if number => format!("{} {}", text.trim(), u.symbol),
-            _ => text.to_string(),
-        };
-        let value = seized_core::props::parse_value(&def, &text, o.get(key), &lang)
+        let current = o.get(key).filter(|_| !neutral);
+        let value = seized_core::props::parse_typed(&def, text, current, &fmt)
             .map_err(|e| format!("{}: {e}", def.name))?;
         // HLIB-027: obsolete and discontinued go together; cleared, the status before.
         // HLIB-028: a wire's two colours are its colour and stripe.
@@ -720,8 +723,8 @@ impl AppState {
         use seized_core::units::UnitGroup;
         seized_core::harness_import::with_default_units(
             columns,
-            self.default_unit(UnitGroup::Length).symbol,
-            self.default_unit(UnitGroup::Mass).symbol,
+            self.library_format().units.of(UnitGroup::Length).symbol,
+            self.library_format().units.of(UnitGroup::Mass).symbol,
         )
     }
 
@@ -735,8 +738,10 @@ impl AppState {
     ) -> Result<seized_store::harness_library::Imported, String> {
         use seized_core::harness_import as hi;
         let read = hi::read_with(data, &self.harness_import_columns(columns), settings)?;
+        let sizes = self.special_sizes();
         let db = self.harness_db()?;
-        let (changes, counts) = hi::apply(&db.session.doc, db.root, &read, settings.existing)?;
+        let (mut changes, counts) = hi::apply(&db.session.doc, db.root, &read, settings.existing)?;
+        seized_core::harness_special::with_default_sizes(&mut changes, &sizes);
         if !changes.is_empty() {
             self.library_commit("Import external data", changes)?;
         }
@@ -761,6 +766,16 @@ impl AppState {
     /// Removes external number row `row`.
     pub fn remove_harness_number(&mut self, row: ObjectId) -> Result<(), String> {
         self.library_commit("External number", vec![Change::Remove(row)])
+    }
+
+    /// The folder file dialogs start in by `setting` (HDOC-061): its own, else the projects
+    /// folder.
+    pub(crate) fn harness_dir(&self, setting: &str) -> PathBuf {
+        let own = self.settings.text(setting);
+        match own.trim() {
+            "" => self.projects_dir.clone(),
+            d => self.expanded(d).map_or_else(|_| d.into(), PathBuf::from),
+        }
     }
 
     /// The parts of category `key`, by part number.
@@ -970,7 +985,7 @@ fn master_data(
             "",
         );
         if let Some(e) = edit {
-            let fmt = state.display_format();
+            let fmt = state.library_format();
             apply_edit(state, GridDoc::Library, e, &fmt);
             w.message = state.prop_ui.message.take();
             w.fields.clear();
@@ -980,7 +995,10 @@ fn master_data(
 
 pub(crate) fn new_dialog(state: &AppState) -> Dialog {
     Dialog::New {
-        folder: state.projects_dir.display().to_string(),
+        folder: state
+            .harness_dir(prefs::LIBRARIES_DIR_SETTING)
+            .display()
+            .to_string(),
         name: String::new(),
         password: String::new(),
         repeat: String::new(),
@@ -1250,7 +1268,7 @@ pub(crate) fn dialog(state: &mut AppState, ctx: &egui::Context) {
                                         .harness_window
                                         .get_or_insert_with(LibraryWindow::default);
                                     w.show_part(Some(id));
-                                    w.category = Some(data.category.trim().to_string());
+                                    w.choose_category(data.category.trim());
                                     done = true;
                                 }
                                 Err(e) => *error = Some(e),
@@ -1579,7 +1597,7 @@ pub(crate) fn unit_tip(state: &AppState, r: egui::Response, key: &str) -> egui::
     r.on_hover_ui(|ui| {
         ui.label(i.tr("Units"));
         for u in g.units() {
-            if u.symbol == state.default_unit(g).symbol {
+            if u.symbol == state.library_format().units.of(g).symbol {
                 ui.strong(format!("{} ({})", u.symbol, i.tr("default")));
             } else {
                 ui.label(u.symbol);
@@ -1939,24 +1957,30 @@ fn pin_section(
         if pn::container(doc, part).is_none() {
             if ui.button(i.tr("Add grouped pin")).clicked() {
                 ask = Some(Box::new(move |s: &mut AppState| {
+                    let look = PinLook::of(&s.settings);
                     s.harness_commit("Grouped pin", |d| {
-                        pn::add_group(d, part, None).map(|(_, c)| c)
+                        pn::add_group(d, part, None).map(|(_, c)| look.dress(c))
                     })
                 }));
             }
             if ui.button(i.tr("Add pin")).clicked() {
                 let n = pn::pins(doc, part).len() + 1;
                 ask = Some(Box::new(move |s: &mut AppState| {
+                    let look = PinLook::of(&s.settings);
+                    let radius = s.settings.dec(prefs::PIN_SIZE_SETTING) / 2.0;
                     s.harness_commit("Pin", |d| {
-                        pn::add_pin(d, part, &n.to_string(), [0.0, 0.0, 0.0], 0.5)
-                            .map(|(_, c)| vec![c])
+                        pn::add_pin(d, part, &n.to_string(), [0.0, 0.0, 0.0], radius)
+                            .map(|(_, c)| look.dress(vec![c]))
                     })
                 }));
             }
         } else if ui.button(i.tr("Add pins")).clicked() {
             // HPRT-013: pins are added in the table only under a grouped pin.
             ask = Some(Box::new(move |s: &mut AppState| {
-                s.harness_commit("Pins", |d| pn::add_table_pins(d, part, 1))
+                let look = PinLook::of(&s.settings);
+                s.harness_commit("Pins", |d| {
+                    pn::add_table_pins(d, part, 1).map(|c| look.dress(c))
+                })
             }));
         }
     });
@@ -2262,6 +2286,20 @@ mod tests {
         };
         assert_eq!(size(&mut s, ItemType::Fuse, "F"), 12.0);
         assert_eq!(size(&mut s, ItemType::Resistor, "R"), hs::DEFAULT_SIZE);
+        // New wires and what is put into a cable have their colours, a twist its factor.
+        for (key, v) in [
+            (prefs::WIRE_COLOR_SETTING, Value::Text("BU".into())),
+            (prefs::SHIELD_COLOR_SETTING, Value::Text("GY".into())),
+            (prefs::TWIST_FACTOR_SETTING, Value::Dec(1.2)),
+        ] {
+            s.settings.set(key, v).unwrap();
+        }
+        use seized_core::harness_cable::Node;
+        let of = |k| prefs::cable_node(&s.settings, k);
+        assert_eq!(of(Node::Wire)[0].1, Value::Text("BU".into()));
+        assert_eq!(of(Node::Shield)[0].1, Value::Text("GY".into()));
+        assert_eq!(of(Node::Twisted)[0].1, Value::Dec(1.2));
+        assert!(of(Node::Insulator).is_empty());
         // Only special components have a default size.
         for t in ItemType::ALL.iter().copied() {
             assert_eq!(

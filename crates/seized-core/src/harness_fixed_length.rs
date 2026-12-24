@@ -96,16 +96,15 @@ pub fn within(doc: &Document, o: &Object) -> Option<bool> {
     Some((hr::length(doc, o) - f.required).abs() <= f.tolerance + 1e-9)
 }
 
-/// The annotation shown for path `o` while editing (HPRJ-074): its name, Length and
-/// required length.
-pub fn annotation(doc: &Document, o: &Object) -> Option<String> {
-    let f = fixed(doc, o)?;
-    Some(format!(
-        "{}: {:.1} / {:.1} mm",
+/// The annotation shown for path `o` while editing (HPRJ-074): its name, its Length and, of
+/// a fixed one, the required length.
+pub fn annotation(doc: &Document, o: &Object) -> String {
+    let required = fixed(doc, o).map_or(String::new(), |f| format!(" / {:.1}", f.required));
+    format!(
+        "{}: {:.1}{required} mm",
         o.text(hd::NAME_KEY),
-        hr::length(doc, o),
-        f.required
-    ))
+        hr::length(doc, o)
+    )
 }
 
 /// `doc` with `changes` applied: how the document would be.
@@ -273,7 +272,7 @@ mod tests {
         let o = doc.get(w).unwrap();
         assert!((hr::length(&doc, o) - 300.0).abs() < 1e-6);
         assert_eq!(within(&doc, o), Some(true));
-        assert_eq!(annotation(&doc, o).unwrap(), "W1: 300.0 / 300.0 mm");
+        assert_eq!(annotation(&doc, o), "W1: 300.0 / 300.0 mm");
         // Moved 20 mm on (320): beyond the tolerance, no snap.
         assert_eq!(
             snap_delta(&doc, document, &[x2], [20.0, 0.0, 0.0]),

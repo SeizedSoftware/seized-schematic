@@ -7,6 +7,7 @@ use seized_core::command::Change;
 use seized_core::harness_library::{self as hl, ItemType};
 use seized_core::harness_part_logic as lg;
 use seized_core::harness_pins as pn;
+use seized_core::harness_prefs::PinLook;
 use seized_core::object::{Document, Object, ObjectId};
 use seized_core::parts;
 use seized_core::value::Value;
@@ -53,6 +54,7 @@ impl AppState {
     pub fn add_window3d_group(&mut self, ribbon: Option<([f64; 3], bool)>) -> Result<(), String> {
         let part = self.open_window3d_part().ok_or("Open a 3D window")?;
         let (id, cs) = pn::add_group(self.library_doc()?, part, ribbon)?;
+        let cs = PinLook::of(&self.settings).dress(cs);
         self.window3d_commit("Grouped pin", cs)?;
         if let Some(w) = &mut self.harness_w3d {
             w.selection = vec![id];
@@ -66,7 +68,8 @@ impl AppState {
         let doc = self.library_doc()?;
         let o = doc.get(part).ok_or("No such part")?;
         let (id, c) = pn::add_connection_pin(doc, o, &[])?;
-        self.window3d_commit("Connection pin", vec![c])?;
+        let cs = PinLook::of(&self.settings).dress(vec![c]);
+        self.window3d_commit("Connection pin", cs)?;
         if let Some(w) = &mut self.harness_w3d {
             w.selection = vec![id];
             w.mapping = Some(Mapping {
@@ -315,5 +318,43 @@ mod tests {
         s.open_part_window3d(con).unwrap();
         s.add_window3d_group(None).unwrap();
         assert!(s.add_window3d_group(Some(([1.0; 3], true))).is_err());
+    }
+
+    #[test]
+    fn new_pins_follow_the_settings_and_the_highlighted_one_is_larger() {
+        // HLIB-067, HDOC-064.
+        use seized_core::harness_prefs as prefs;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_harness_library(tmp.path(), "Lib", "").unwrap();
+        let mut set = |k: &str, v: Value| s.settings.set(k, v).unwrap();
+        set(prefs::PIN_PREFIX_SETTING, Value::Text("P".into()));
+        set(prefs::PIN_COLOR_SETTING, Value::Text("#00ff00".into()));
+        set(prefs::PIN_SIZE_SETTING, Value::Dec(3.0));
+        set(prefs::UP_AXIS_SETTING, Value::Text("y".into()));
+        set(prefs::PLANES_SETTING, Value::Bool(true));
+        let data = hp::NewItem {
+            number: "C-1".into(),
+            category: "Connectors".into(),
+            ..hp::NewItem::default()
+        };
+        let con = s.create_harness_item(ItemType::Connector, &data).unwrap();
+        s.open_part_window3d(con).unwrap();
+        s.harness_w3d.as_mut().unwrap().tools.tool = Tool::Pin;
+        s.window3d_point(seized_geom::view3d::v3(0.0, 0.0, 0.0))
+            .unwrap();
+        let pin = s.harness_w3d.as_ref().unwrap().selection[0];
+        let o = s.library_doc().unwrap().get(pin).unwrap();
+        assert_eq!(o.text(pn::DESIGNATION_KEY), "P1");
+        assert_eq!(o.text(pn::COLOR_KEY), "#00ff00");
+        s.sync_view3d();
+        assert!(s.view3d.camera.y_up);
+        assert_eq!(s.view3d.planes, Some(100.0));
+        let (lo, hi) = s.view3d.scene.meshes.last().unwrap().bounds().unwrap();
+        assert!((hi.x - lo.x - 4.8).abs() < 1e-9, "selected: {lo:?} {hi:?}");
+        s.harness_w3d.as_mut().unwrap().selection.clear();
+        s.sync_view3d();
+        let (lo, hi) = s.view3d.scene.meshes.last().unwrap().bounds().unwrap();
+        assert!((hi.x - lo.x - 3.0).abs() < 1e-9, "at rest: {lo:?} {hi:?}");
     }
 }

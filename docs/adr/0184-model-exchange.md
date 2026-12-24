@@ -83,3 +83,17 @@ The model file itself is a SQLite database. It is not something two people can m
 * **Merging by absolute name.** A rename would then look like a deletion plus an addition on the other side.
 * **One exchange file per assembly in a folder.** It would work just as well for diffs, but the spec's exchange file is
   one file chosen in a wizard.
+
+## Amended 2026-12-24: units left out, one publication at a time (T14.26)
+
+* **An export may leave out units.** The file names them, and an import neither deletes nor changes what the receiver
+  has there: missing on purpose is not deleted.
+* **Components a class brought** go with the class when an import deletes it. They are no relational conflict, since
+  nobody chose them.
+* **Publishing holds a lock**, `<common model>.lock` with the user's name, from reading the common model to replacing it.
+  Two people publishing at once could otherwise both pass the "fetch first" check. A lock left by a program that ended is
+  ignored after two minutes. The new file is written beside the old one and renamed over it, so a reader never sees
+  half a file.
+* **A model not saved yet** has a base too, in the temporary folder under the model's id.
+* **Conflicts are listed** with the attributes first and the relations between objects last, and each leads to its
+  object.

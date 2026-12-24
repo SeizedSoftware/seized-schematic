@@ -298,6 +298,55 @@ fn build(t: ReportType) -> Vec<Column> {
     out
 }
 
+/// Whether the values of keyword `key` are numbers: a spreadsheet gets them as such, while
+/// a part number of digits only stays the text it is.
+pub fn numeric(key: &str) -> bool {
+    let key = key
+        .strip_suffix("_from")
+        .or_else(|| key.strip_suffix("_to"))
+        .unwrap_or(key);
+    if ["position_", "rotation_", "temperature_", "diameter"]
+        .iter()
+        .any(|p| key.starts_with(p))
+    {
+        return true;
+    }
+    if ["length", "weight", "cost", "diameter", "quantity", "_unit"]
+        .iter()
+        .any(|e| key.ends_with(e))
+        && key != "cable_unit"
+    {
+        return true;
+    }
+    matches!(
+        key,
+        "amount"
+            | "count"
+            | "pins"
+            | "cross_section"
+            | "wire_strands"
+            | "lead_time"
+            | "quantity_per_package"
+            | "bending_radius_factor"
+            | "cost_per_item"
+            | "weight_per_item"
+            | "crimp_force"
+            | "capacity"
+            | "rated_current"
+            | "resistance"
+            | "max_voltage"
+            | "power_consumption"
+            | "power_dissipation"
+            | "response_time"
+            | "length_correction"
+            | "density"
+            | "fill_ratio"
+            | "overlap_ratio"
+            | "thickness"
+            | "width"
+    )
+}
+
 /// What a row stands for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -543,7 +592,7 @@ fn parents(doc: &Document, o: &Object, kinds: &[&str]) -> String {
             out.push(n);
         }
     }
-    out.join(", ")
+    crate::harness_prefs::list(&out)
 }
 
 /// The labels on path `o`.
@@ -563,7 +612,7 @@ fn path_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str) -> Op
         node.and_then(|n| node_cell(n, key))
             .filter(|v| !v.is_empty())
     };
-    let all = |v: Vec<String>| v.join(", ");
+    let all = |v: Vec<String>| crate::harness_prefs::list(&v);
     Some(match key {
         "name" => o.text(hd::NAME_KEY).to_string(),
         "color" => match o.text(hpa::COLOR_KEY) {
@@ -877,7 +926,7 @@ pub fn pin_cells(
                 .iter()
                 .filter_map(|(w, _)| Some(doc.get(*w)?.text(hd::NAME_KEY).to_string()))
                 .collect::<Vec<_>>()
-                .join(", "),
+                .join(&crate::harness_prefs::naming().values),
         ),
         (
             "cavity_size",
@@ -916,7 +965,7 @@ fn protection_cell(doc: &Document, o: &Object, part: Option<&Object>, key: &str)
             .into_iter()
             .filter_map(|id| Some(doc.get(id)?.text(hd::NAME_KEY).to_string()))
             .collect::<Vec<_>>()
-            .join(", "),
+            .join(&crate::harness_prefs::naming().values),
         "length_correction" => of_part(hs::LENGTH_CORRECTION_KEY)?,
         "crossing" => of_part(hs::CROSSINGS_KEY)?,
         "density" => of_part(hs::DENSITY_KEY)?,
@@ -1024,7 +1073,7 @@ fn part_data(doc: &Document, p: &Object, key: &str) -> Option<String> {
                 .to_string()
         })
         .collect::<Vec<_>>()
-        .join(", "),
+        .join(&crate::harness_prefs::naming().values),
         "capacity" => text(p, hs::CAPACITY_KEY),
         "rated_current" => text(p, hs::RATED_CURRENT_KEY),
         "resistance" => text(p, hs::RESISTANCE_KEY),
@@ -1099,7 +1148,7 @@ fn part_cell(doc: &Document, e: &Entry, p: Option<&Object>, key: &str) -> Option
                     .filter_map(|o| Some(doc.get(*o)?.text(hd::NAME_KEY)))
                     .filter(|n| !n.is_empty())
                     .collect::<Vec<_>>()
-                    .join(", "),
+                    .join(&crate::harness_prefs::naming().values),
             );
         }
         "name" if e.object.is_none() => return Some(String::new()),
@@ -1169,7 +1218,9 @@ fn place_cell(doc: &Document, o: &Object, key: &str) -> Option<String> {
         "cable_unit_part_number" => unit()?
             .text(crate::harness_cable_units::PART_KEY)
             .to_string(),
-        "electrical_options" => crate::harness_options::object_options(o).join(", "),
+        "electrical_options" => {
+            crate::harness_options::object_options(o).join(&crate::harness_prefs::naming().values)
+        }
         _ => return None,
     })
 }
@@ -1195,6 +1246,27 @@ mod tests {
             .find(|p| p.text(crate::parts::NUMBER_KEY) == "C-2")
             .unwrap()
             .id
+    }
+
+    #[test]
+    fn numbers_are_told_from_words_made_of_digits() {
+        for k in [
+            "length",
+            "stripping_length_from",
+            "raw_total_cost",
+            "cost_per_unit",
+        ] {
+            assert!(numeric(k), "{k}");
+        }
+        for k in [
+            "part_number",
+            "erp_number",
+            "cable_unit",
+            "from_pin",
+            "coating_material_to",
+        ] {
+            assert!(!numeric(k), "{k}");
+        }
     }
 
     #[test]
@@ -1394,13 +1466,37 @@ mod tests {
             }],
         )
         .unwrap();
-        apply_raw(&mut doc, vec![free]);
+        apply_raw(
+            &mut doc,
+            vec![
+                free,
+                Change::set(
+                    part,
+                    hl::TYPE_KEY,
+                    Value::Text(hl::ItemType::Connector.key().into()),
+                ),
+            ],
+        );
         retype(&mut doc, r, ReportType::ConnectableObject, &[]);
         let rows = shown(&mut doc, r, "userdef_Colour_x0020_code,master_part_number");
         assert_eq!(rows[0].cells, ["RD", "C-2"]);
         assert_eq!(
-            rep::header(doc.get(r).unwrap(), None),
+            rep::header(&doc, doc.get(r).unwrap(), None),
             ["Colour code", "part_number"]
+        );
+        // HDOC-075: the document has the object type before the name.
+        let on = |k: &str, v| Change::set(r, k, v);
+        use crate::harness_doc_prefs as dp;
+        apply_raw(
+            &mut doc,
+            vec![
+                on(dp::TYPE_PREFIX_KEY, Value::Bool(true)),
+                on(dp::PREFIX_DELIMITER_KEY, Value::Text(": ".into())),
+            ],
+        );
+        assert_eq!(
+            rep::header(&doc, doc.get(r).unwrap(), None),
+            ["Connector: Colour code", "part_number"]
         );
     }
 

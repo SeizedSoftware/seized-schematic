@@ -167,6 +167,10 @@ pub fn dimension(
     for (k, v) in hdi::style(&set, "dimension", &o.class) {
         o.props.insert_raw(k, 0, v);
     }
+    // HDOC-072: what the project says of the dimensions drawn by hand goes before it.
+    for (k, v) in crate::harness_project_prefs::dimension_look(settings) {
+        o.props.insert_raw(k, 0, v);
+    }
     for (k, v) in [
         (DIM_A_KEY, Value::Text(a.to_string())),
         (DIM_B_KEY, Value::Text(b.to_string())),

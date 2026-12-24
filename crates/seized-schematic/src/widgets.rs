@@ -402,7 +402,8 @@ pub fn kept(
         return false;
     }
     ui.data_mut(|d| d.remove::<String>(id));
-    if r.lost_focus() && typed != *text {
+    // Changed without the focus: a dialog of the field put its text in.
+    if (r.lost_focus() || r.changed()) && typed != *text {
         *text = typed;
         return true;
     }
@@ -430,6 +431,17 @@ pub fn multiline(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
         egui::Modifiers::COMMAND,
         egui::Key::Enter,
     ))
+}
+
+/// The editor of a source text in a view of its own: no dialog for Enter to confirm, so Enter
+/// breaks the line.
+pub fn code(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    multiline(text)
+        .code_editor()
+        .return_key(egui::KeyboardShortcut::new(
+            egui::Modifiers::NONE,
+            egui::Key::Enter,
+        ))
 }
 
 fn multi_line_id(field: egui::Id) -> egui::Id {

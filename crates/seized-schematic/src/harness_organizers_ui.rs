@@ -203,13 +203,7 @@ impl AppState {
 /// The meshes of document `document`'s shared points (HPRJ-077) in its shared point colour,
 /// and its loops (HPRJ-082) as rings around their control points.
 pub fn meshes(doc: &seized_core::object::Document, document: ObjectId) -> Vec<Mesh> {
-    let c = ho::shared_color(doc, document);
-    let color = [
-        c[0] as f32 / 255.0,
-        c[1] as f32 / 255.0,
-        c[2] as f32 / 255.0,
-        1.0,
-    ];
+    let color = ho::shared_color(doc, document);
     let h = 2.0;
     let mut out: Vec<Mesh> = ho::shared_points(doc, document)
         .into_iter()
@@ -298,7 +292,8 @@ fn fixed_length(
         }
     });
     ui.data_mut(|x| x.insert_temp(salt, draft));
-    if let Some(a) = fl::annotation(doc, o) {
+    if fl::fixed(doc, o).is_some() {
+        let a = fl::annotation(doc, o);
         let ok = fl::within(doc, o) == Some(true);
         let color = if ok {
             ui.visuals().text_color()

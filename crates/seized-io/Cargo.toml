@@ -45,5 +45,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [dev-dependencies]
 # egui's bundled font, already built for the app: a real font for export tests.
 epaint_default_fonts = "0.37.0"
+# The sample harness the golden drawings are made of (tests/golden_drawings.rs).
+seized-core = { workspace = true, features = ["samples"] }
 # Files written and read back by the 3D exchange tests (T10.22), as the other crates do.
 tempfile = "3.27.0"

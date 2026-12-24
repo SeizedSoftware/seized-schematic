@@ -56,7 +56,7 @@ impl Pin {
     /// `X1:2`; the name alone for an auxiliary pin.
     pub fn label(&self) -> String {
         if self.placement.is_some() {
-            format!("{}:{}", self.object, self.pin)
+            crate::harness_prefs::device_pin(&self.object, &self.pin)
         } else {
             self.object.clone()
         }

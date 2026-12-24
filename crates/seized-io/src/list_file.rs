@@ -243,9 +243,54 @@ pub fn xml_unescape(s: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// What a workbook's cell holds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CellValue {
+    Text(String),
+    /// A number, written with the digits it has here, so nothing is rounded on the way.
+    Number(String),
+}
+
+impl CellValue {
+    /// `v` as a number when it is one, written with a decimal point; else as text.
+    pub fn number(v: String) -> CellValue {
+        let digits = v
+            .trim_start_matches('-')
+            .starts_with(|c: char| c.is_ascii_digit());
+        if digits && v.parse::<f64>().is_ok_and(f64::is_finite) {
+            CellValue::Number(v)
+        } else {
+            CellValue::Text(v)
+        }
+    }
+
+    /// The XML of the cell at `reference`, with the attributes `attrs` it has besides.
+    pub(crate) fn to_xml(&self, reference: &str, attrs: &str) -> String {
+        match self {
+            CellValue::Text(t) => format!(
+                "<c r=\"{reference}\"{attrs} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
+                xml_escape(t)
+            ),
+            CellValue::Number(n) => format!("<c r=\"{reference}\"{attrs}><v>{n}</v></c>"),
+        }
+    }
+}
+
 /// An XLSX workbook (PLC-031, SYS-008): one sheet per `(name, rows)`, its rows as text
 /// cells. Names are made valid and unique (31 characters, none of `[]:*?/\\`).
 pub fn write_xlsx<S: AsRef<str>>(sheets: &[(S, Vec<Vec<String>>)]) -> Vec<u8> {
+    let cells: Vec<(&str, Vec<Vec<CellValue>>)> = sheets
+        .iter()
+        .map(|(n, rows)| {
+            let text = |r: &Vec<String>| r.iter().cloned().map(CellValue::Text).collect();
+            (n.as_ref(), rows.iter().map(text).collect())
+        })
+        .collect();
+    write_workbook(&cells)
+}
+
+/// [`write_xlsx`] with cells that may be numbers.
+pub fn write_workbook<S: AsRef<str>>(sheets: &[(S, Vec<Vec<CellValue>>)]) -> Vec<u8> {
     let col = |mut k: usize| {
         let mut s = String::new();
         k += 1;
@@ -256,19 +301,14 @@ pub fn write_xlsx<S: AsRef<str>>(sheets: &[(S, Vec<Vec<String>>)]) -> Vec<u8> {
         }
         s
     };
-    let sheet_xml = |rows: &[Vec<String>]| {
+    let sheet_xml = |rows: &[Vec<CellValue>]| {
         let mut sheet = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>",
         );
         for (r, row) in rows.iter().enumerate() {
             sheet.push_str(&format!("<row r=\"{}\">", r + 1));
             for (c, v) in row.iter().enumerate() {
-                sheet.push_str(&format!(
-                    "<c r=\"{}{}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-                    col(c),
-                    r + 1,
-                    xml_escape(v)
-                ));
+                sheet.push_str(&v.to_xml(&format!("{}{}", col(c), r + 1), ""));
             }
             sheet.push_str("</row>");
         }

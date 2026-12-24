@@ -239,7 +239,7 @@ pub fn template(ui: &mut egui::Ui, i: &I18n, board: &Object, asks: &mut Vec<Ask>
     ui.horizontal(|ui| {
         if ui.button(i.tr("Save as template…")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
-                let start = s.projects_dir.clone();
+                let start = s.harness_dir(seized_core::harness_prefs::TEMPLATES_DIR_SETTING);
                 match s
                     .picker
                     .save_file(&start, "template.json", FileKind::HarnessTemplate)
@@ -251,7 +251,7 @@ pub fn template(ui: &mut egui::Ui, i: &I18n, board: &Object, asks: &mut Vec<Ask>
         }
         if ui.button(i.tr("Apply template…")).clicked() {
             asks.push(Box::new(move |s: &mut AppState| {
-                let start = s.projects_dir.clone();
+                let start = s.harness_dir(seized_core::harness_prefs::TEMPLATES_DIR_SETTING);
                 match s.picker.open_file(&start, FileKind::HarnessTemplate) {
                     Some(f) => s.apply_board_template(b, &f),
                     None => Ok(()),

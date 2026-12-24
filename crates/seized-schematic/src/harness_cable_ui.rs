@@ -27,7 +27,12 @@ impl AppState {
         kind: Node,
         name: &str,
     ) -> Result<ObjectId, String> {
-        let (id, c) = hc::add_node(self.library_doc()?, cable, parent, kind, name)?;
+        let (id, mut c) = hc::add_node(self.library_doc()?, cable, parent, kind, name)?;
+        if let Change::Insert(o) = &mut c {
+            for (key, v) in seized_core::harness_prefs::cable_node(&self.settings, kind) {
+                o.props.insert_raw(key, 0, v);
+            }
+        }
         self.library_commit("Add cable content", vec![c])?;
         Ok(id)
     }
@@ -86,7 +91,7 @@ impl AppState {
         let def = seized_core::props::PropertyRegistry::shared()
             .get(&o.class, key)
             .ok_or_else(|| format!("{key} is no property of {}", o.class))?;
-        let value = seized_core::props::parse_value(def, text, o.get(key), &self.lang)
+        let value = seized_core::props::parse_typed(def, text, o.get(key), &self.library_format())
             .map_err(|e| format!("{}: {e}", def.name))?;
         let name = def.name.clone();
         self.library_commit(
@@ -149,7 +154,7 @@ fn field(
 ) {
     let Ok(doc) = state.library_doc() else { return };
     let Some(o) = doc.get(id) else { return };
-    let fmt = state.display_format();
+    let fmt = state.library_format();
     let shown = o.get(key).map(|v| v.display(&fmt)).unwrap_or_default();
     ui.label(i.tr(label));
     let mem_id = egui::Id::unique(("library_field", id, key));

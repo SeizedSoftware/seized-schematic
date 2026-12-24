@@ -71,7 +71,7 @@ fn admit(
     who: &Caller,
     code: &str,
 ) -> Result<(String, ProductionSettings), ApiError> {
-    if who.account.role < Role::Designer {
+    if who.role < Role::Designer {
         return Err(forbidden("open the production administration"));
     }
     let (access, settings) = load(c, &who.organization)?;
