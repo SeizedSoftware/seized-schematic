@@ -1384,12 +1384,12 @@ impl AppState {
             let lines = t.targets.lines.iter();
             out.extend(lines.map(|(_, l)| line(l.clone(), LINE_COLOR, 1.5)));
         }
-        if let Some(g) = r.picks.first().and_then(|p| self.grip_of(p)) {
-            if r.picks.len() < 3 {
-                let chosen = r.picks.get(1).or(p).and_then(|p| p.part);
-                let (reach, inward) = (self.view3d.reach(), w == Wiring::BendRadius);
-                out.extend(arrow_marks(g, chosen, reach, &["X", "Y", "Z", "R"], inward));
-            }
+        if let Some(g) = r.picks.first().and_then(|p| self.grip_of(p))
+            && r.picks.len() < 3
+        {
+            let chosen = r.picks.get(1).or(p).and_then(|p| p.part);
+            let (reach, inward) = (self.view3d.reach(), w == Wiring::BendRadius);
+            out.extend(arrow_marks(g, chosen, reach, &["X", "Y", "Z", "R"], inward));
         }
         if w == Wiring::ManualNet {
             out.extend(self.net_marks(p));

@@ -79,10 +79,10 @@ pub fn air_meshes(
                 .map(|x| x.cross(dir))
                 .into_iter()
                 .max_by(|p, q| p.length().total_cmp(&q.length()));
-            let side = across.unwrap_or_default().normalized() * (size * 0.2);
+            let side = across.unwrap_or_default().normalized() * (size * 0.22);
             let back = a.to - dir * (size * 0.3);
             for end in [a.from, back + side, back - side] {
-                out.extend(crate::routing3d_ui::bar(end, a.to, size * 0.03, color));
+                out.extend(crate::routing3d_ui::bar(end, a.to, size * 0.07, color));
             }
         }
     }

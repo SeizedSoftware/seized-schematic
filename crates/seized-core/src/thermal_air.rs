@@ -108,7 +108,7 @@ pub fn airflow(doc: &Document, space: ObjectId) -> Vec<Airflow> {
                 middle.y - lo.y
             };
             let edge = leaves(dir.y, to_top).min(leaves(dir.z, size.z / 2.0));
-            let length = size.x.max(size.y).max(size.z).clamp(50.0, 400.0) / 2.0;
+            let length = size.x.max(size.y).max(size.z).clamp(100.0, 400.0);
             let near = middle + dir * edge;
             let far = near + dir * length;
             let w = p3::world(doc, at);
