@@ -3239,6 +3239,18 @@ impl PropertyRegistry {
                 ),
                 (
                     cc::CLASS_CLASS,
+                    crate::config_project::ORIGINAL_KEY,
+                    "Original",
+                    ValueType::Text,
+                ),
+                (
+                    cc::CLASS_CLASS,
+                    crate::config_project::ORIGINAL_NAME_KEY,
+                    "Original's name",
+                    ValueType::Text,
+                ),
+                (
+                    cc::CLASS_CLASS,
                     cc::INTERFACE_KEY,
                     "Interface",
                     ValueType::Bool,
@@ -3349,6 +3361,37 @@ impl PropertyRegistry {
                     ValueType::Text,
                 ),
                 (cs::SOURCE_CLASS, cs::USER_KEY, "User", ValueType::Text),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::PASSWORD_KEY,
+                    "Encrypted password",
+                    ValueType::Text,
+                ),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::ENCODING_KEY,
+                    "Encoding",
+                    ValueType::Text,
+                ),
+                (
+                    cs::SOURCE_CLASS,
+                    cs::DRIVER_KEY,
+                    "Java driver",
+                    ValueType::Text,
+                ),
+                // ECM-026, ECM-027: file sources and images in the model.
+                (
+                    cs::SOURCE_CLASS,
+                    crate::config_resource::CONTENT_KEY,
+                    "Internal resource",
+                    ValueType::Text,
+                ),
+                (
+                    cs::IMAGE_CLASS,
+                    crate::config_resource::CONTENT_KEY,
+                    "Internal resource",
+                    ValueType::Text,
+                ),
                 (
                     cs::SOURCE_CLASS,
                     cs::TABLE_KEY,

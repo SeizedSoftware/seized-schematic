@@ -58,7 +58,7 @@ pub const MECHATRONIC: &str = "System.Base.MechatronicComponent";
 
 /// The basic parameter types (ECC-003, ECF-001); any class name is a type too.
 /// `Plug` and `Socket` hold the identifiers that link discipline components (ECC-012).
-pub const BASIC_TYPES: [&str; 14] = [
+pub const BASIC_TYPES: [&str; 15] = [
     "Boolean",
     "Integer",
     "Real",
@@ -73,70 +73,9 @@ pub const BASIC_TYPES: [&str; 14] = [
     "Component",
     "Plug",
     "Socket",
+    // A picture file, by the rules of the class's own image.
+    "Image",
 ];
-
-/// The PLC types (ECM-015) with their value ranges; `None` for those held as text until
-/// their formats are built (date, time, addresses, data blocks).
-pub const PLC_TYPES: &[(&str, Option<(f64, f64)>)] = &[
-    ("BOOL", Some((0.0, 1.0))),
-    ("BYTE", Some((0.0, 255.0))),
-    ("WORD", Some((0.0, 65_535.0))),
-    ("DWORD", Some((0.0, 4_294_967_295.0))),
-    ("LWORD", Some((0.0, 18_446_744_073_709_551_615.0))),
-    ("SINT", Some((-128.0, 127.0))),
-    ("INT", Some((-32_768.0, 32_767.0))),
-    ("DINT", Some((-2_147_483_648.0, 2_147_483_647.0))),
-    ("USINT", Some((0.0, 255.0))),
-    ("UINT", Some((0.0, 65_535.0))),
-    ("UDINT", Some((0.0, 4_294_967_295.0))),
-    ("ULINT", Some((0.0, 18_446_744_073_709_551_615.0))),
-    ("CHAR", Some((0.0, 255.0))),
-    ("REAL", None),
-    ("LREAL", None),
-    ("STRING", None),
-    ("DATE", None),
-    ("TIME", None),
-    ("TIME_OF_DAY", None),
-    ("TOD", None),
-    ("DT", None),
-    ("DATE_AND_TIME", None),
-    ("S5TIME", None),
-    ("COUNTER", Some((0.0, 999.0))),
-    ("TIMER", None),
-    ("POINTER", None),
-    ("ANY", None),
-];
-
-/// The longest PLC `STRING` (ECM-015).
-pub const PLC_STRING_MAX: usize = 254;
-
-pub(crate) fn plc_type(ty: &str) -> Option<Option<(f64, f64)>> {
-    PLC_TYPES.iter().find(|(n, _)| *n == ty).map(|(_, r)| *r)
-}
-
-/// An IEC integer literal: decimal, `16#FF`, `2#1010` or `8#17`, `_` separators allowed.
-fn iec_integer(t: &str) -> Option<f64> {
-    let t = t.replace('_', "");
-    let (radix, digits) = match t.split_once('#') {
-        Some((r, d)) => (r.parse::<u32>().ok()?, d.to_string()),
-        None => (10, t),
-    };
-    let (neg, digits) = match digits.strip_prefix('-') {
-        Some(d) => (true, d.to_string()),
-        None => (false, digits),
-    };
-    let v = u128::from_str_radix(&digits, radix).ok()? as f64;
-    Some(if neg { -v } else { v })
-}
-
-/// A whole number as a datum: an Integer when it fits, else a Real (ADR-0188).
-fn whole(v: f64) -> Datum {
-    if v >= f64::from(i32::MIN) && v <= f64::from(i32::MAX) {
-        Datum::Int(v as i32)
-    } else {
-        Datum::Real(v)
-    }
-}
 
 /// A configurator value (ADR-0173): null is not the empty string.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,6 +84,8 @@ pub enum Datum {
     Null,
     Bool(bool),
     Int(i32),
+    /// A whole number an Integer does not hold, such as a ULINT (ECM-015).
+    Whole(i128),
     Real(f64),
     Str(String),
     List(Vec<Datum>),
@@ -222,6 +163,34 @@ pub fn construct(kind: &str, items: Vec<Datum>) -> Result<Datum, String> {
 }
 
 impl Datum {
+    /// `v` as an Integer where it fits.
+    pub fn whole(v: i128) -> Datum {
+        i32::try_from(v).map_or(Datum::Whole(v), Datum::Int)
+    }
+
+    /// The whole number this is, also when held as a Real without a fraction.
+    pub fn as_whole(&self) -> Option<i128> {
+        match self {
+            Datum::Int(i) => Some((*i).into()),
+            Datum::Whole(i) => Some(*i),
+            // Past 2^53 a Real names no single whole number.
+            Datum::Real(r) if r.fract() == 0.0 && r.abs() <= 9_007_199_254_740_992.0 => {
+                Some(*r as i128)
+            }
+            _ => None,
+        }
+    }
+
+    /// The number this is.
+    pub fn number(&self) -> Option<f64> {
+        match self {
+            Datum::Int(i) => Some((*i).into()),
+            Datum::Whole(i) => Some(*i as f64),
+            Datum::Real(r) => Some(*r),
+            _ => None,
+        }
+    }
+
     pub fn to_json(&self) -> String {
         serde_json::to_string(self).expect("a datum serializes")
     }
@@ -262,12 +231,61 @@ pub fn ancestors<'d>(doc: &'d Document, c: &'d Object) -> Vec<&'d Object> {
     out
 }
 
-fn interfaces(c: &Object) -> Vec<&str> {
+/// The interfaces class `c` names itself: those it implements, or as an interface extends.
+pub fn interfaces(c: &Object) -> Vec<&str> {
     c.text(INTERFACES_KEY)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect()
+}
+
+/// The interfaces class `c` has (ECM-024) and the class or interface that declares each: its
+/// own first, then those of its superclasses and those the interfaces extend.
+pub fn declared_interfaces(doc: &Document, c: &Object) -> Vec<(String, ObjectId)> {
+    let mut out: Vec<(String, ObjectId)> = Vec::new();
+    let mut todo: std::collections::VecDeque<&Object> = ancestors(doc, c).into();
+    while let Some(o) = todo.pop_front() {
+        for i in interfaces(o) {
+            if out.iter().any(|(n, _)| n == i) {
+                continue;
+            }
+            out.push((i.to_string(), o.id));
+            todo.extend(class_named(doc, i));
+        }
+    }
+    out
+}
+
+/// Whether class `c` is an interface.
+pub fn is_interface(c: &Object) -> bool {
+    c.get(INTERFACE_KEY).and_then(Value::as_bool) == Some(true)
+}
+
+/// The change giving class `id` interfaces `names` of its own (ECM-024): visible interfaces,
+/// none of which extends the class.
+pub fn set_interfaces(doc: &Document, id: ObjectId, names: &[String]) -> Result<Change, String> {
+    let c = doc
+        .get(id)
+        .filter(|o| o.class == CLASS_CLASS)
+        .ok_or("No such class")?;
+    let own = cm::absolute_name(doc, id);
+    for n in names {
+        let i = class_named(doc, n)
+            .filter(|i| is_interface(i))
+            .ok_or_else(|| format!("{n} is no interface"))?;
+        if !cm::visible(doc, id, i.id) {
+            return Err(format!("{n} lies in a library this one does not import"));
+        }
+        if is_a(doc, i, &own) {
+            return Err(format!("{n} extends {} already", cm::name(c)));
+        }
+    }
+    Ok(Change::set(
+        id,
+        INTERFACES_KEY,
+        Value::Text(names.join("\n")),
+    ))
 }
 
 /// Whether class `c` is of type `ty`: itself, a superclass, a system type one derives from,
@@ -420,9 +438,10 @@ pub fn set_superclass(doc: &Document, id: ObjectId, superclass: &str) -> Result<
     Ok(Change::set(id, SUPER_KEY, Value::Text(superclass.into())))
 }
 
-pub(crate) fn is_type(doc: &Document, ty: &str) -> bool {
+/// Whether `ty` names a parameter type: a basic, PLC or 3D type, a class or a system type.
+pub fn is_type(doc: &Document, ty: &str) -> bool {
     BASIC_TYPES.contains(&ty)
-        || plc_type(ty).is_some()
+        || crate::config_plc_types::is(ty)
         || crate::config_layout3d::base_type(ty).is_some()
         || class_named(doc, ty).is_some()
         || is_system_type(ty)
@@ -443,32 +462,13 @@ pub fn parse_literal(doc: &Document, ty: &str, text: &str) -> Result<Datum, Stri
         },
         "Integer" => Datum::Int(t.parse().map_err(|_| bad())?),
         "Real" => Datum::Real(t.parse().map_err(|_| bad())?),
-        "String" | "Plug" | "Socket" => Datum::Str(t.trim_matches('"').to_string()),
-        "BOOL" => match t {
-            "true" | "TRUE" | "1" => Datum::Bool(true),
-            "false" | "FALSE" | "0" => Datum::Bool(false),
-            _ => return Err(bad()),
-        },
-        "REAL" | "LREAL" => Datum::Real(t.parse().map_err(|_| bad())?),
+        "String" | "Plug" | "Socket" | "Image" => Datum::Str(t.trim_matches('"').to_string()),
         // ECM-014: the 3D text types.
         _ if crate::config_layout3d::base_type(ty) == Some("String") => {
             Datum::Str(t.trim_matches('"').to_string())
         }
-        _ => match plc_type(ty) {
-            Some(Some(_)) => {
-                let d = whole(iec_integer(t).ok_or_else(bad)?);
-                if !accepts(doc, ty, &d) {
-                    return Err(format!("{t} is out of the range of {ty}"));
-                }
-                d
-            }
-            Some(None) => {
-                let d = Datum::Str(t.trim_matches('\'').to_string());
-                if !accepts(doc, ty, &d) {
-                    return Err(format!("{ty} holds at most {PLC_STRING_MAX} characters"));
-                }
-                d
-            }
+        _ => match crate::config_plc_types::parse(ty, t) {
+            Some(d) => d?,
             None if is_type(doc, ty) => return Err(format!("{ty} values are set on instances")),
             None => return Err(format!("There is no type {ty}")),
         },
@@ -482,32 +482,22 @@ pub fn accepts(doc: &Document, ty: &str, d: &Datum) -> bool {
     if let Some(ok) = crate::config_layout3d::accepts(ty, d) {
         return ok;
     }
+    if *d == Datum::Null {
+        return true;
+    }
+    if let Some(ok) = crate::config_plc_types::accepts(ty, d) {
+        return ok;
+    }
     match (ty, d) {
-        (_, Datum::Null) => true,
         ("Boolean", Datum::Bool(_))
         | ("Integer", Datum::Int(_))
-        | ("Real", Datum::Real(_) | Datum::Int(_))
-        | ("String" | "Plug" | "Socket", Datum::Str(_))
+        | ("Real", Datum::Real(_) | Datum::Int(_) | Datum::Whole(_))
+        | ("String" | "Plug" | "Socket" | "Image", Datum::Str(_))
         | ("List", Datum::List(_))
         | ("Set", Datum::Set(_))
         | ("Bag", Datum::Bag(_))
         | ("Pair", Datum::Pair(..)) => true,
         (_, Datum::Map(k, _)) => ty == k.name(),
-        // ECM-015: PLC numbers within their range.
-        ("BOOL", Datum::Bool(_)) | ("REAL" | "LREAL", Datum::Real(_) | Datum::Int(_)) => true,
-        (_, Datum::Int(_) | Datum::Real(_)) if matches!(plc_type(ty), Some(Some(_))) => {
-            let Some(Some((lo, hi))) = plc_type(ty) else {
-                return false;
-            };
-            let v = match d {
-                Datum::Int(i) => f64::from(*i),
-                Datum::Real(r) => *r,
-                _ => return false,
-            };
-            v.fract() == 0.0 && v >= lo && v <= hi
-        }
-        ("STRING", Datum::Str(s)) => s.chars().count() <= PLC_STRING_MAX,
-        (_, Datum::Str(_)) if matches!(plc_type(ty), Some(None)) => true,
         // ADR-0185: a connection point holds its address, a sensor's or actuator's
         // connection the point it goes to, both as text.
         (_, Datum::Str(_))
@@ -1323,7 +1313,10 @@ pub fn stored_value(
 /// Instance `instance`'s parameter `name` (ECF-002, ECC-005): its own value, else the
 /// formula of the most derived class defining it, evaluated (ADR-0174).
 pub fn value(doc: &Document, instance: ObjectId, name: &str) -> Result<Datum, String> {
-    crate::config_formula::Context::new(doc).parameter(instance, name)
+    let shared = crate::config_formula::shared_cache();
+    crate::config_formula::Context::new(doc)
+        .cached(shared.as_deref())
+        .parameter(instance, name)
 }
 
 #[cfg(test)]

@@ -37,6 +37,14 @@ pub const XML_COLOUR_SETTINGS: [(&str, &str); 5] = [
 ];
 pub const TEMP_FOLDER_SETTING: &str = "user.configurator.temp_folder";
 pub const MEDIA_FOLDER_SETTING: &str = "user.configurator.media_folder";
+/// Where data files are looked for that do not lie beside the model (ECA-025).
+pub const DATA_FOLDER_SETTING: &str = "user.configurator.data_folder";
+/// Whether editing an office database document warns of the suite's quick starter (ECA-025).
+pub const OFFICE_WARNING_SETTING: &str = "user.configurator.office_warning";
+/// Whether the queries of data sources are written to a file for a problem report (ECA-025).
+pub const LOG_QUERIES_SETTING: &str = "user.configurator.log_queries";
+/// The Java program that runs the Java drivers of data sources (ADR-0183).
+pub const JAVA_SETTING: &str = "user.configurator.java";
 pub const PROFILING_SETTING: &str = "user.configurator.profiling";
 pub const PROFILING_MS_SETTING: &str = "user.configurator.profiling_ms";
 pub const INSPECT_BRANCHES_SETTING: &str = "user.configurator.inspect_branches";

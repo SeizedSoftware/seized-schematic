@@ -42,24 +42,9 @@ fn in_library(doc: &Document, id: ObjectId) -> bool {
     cm::assembly_of(doc, id).and_then(cm::kind) == Some(cm::AssemblyKind::Library)
 }
 
-fn interface_names(c: &Object) -> Vec<String> {
-    c.text(cc::INTERFACES_KEY)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(String::from)
-        .collect()
-}
-
 fn is_top_level(doc: &Document, c: &Object) -> bool {
     cc::level_of(doc, c)
         .and_then(|l| l.get(cc::TOP_KEY))
-        .and_then(crate::value::Value::as_bool)
-        == Some(true)
-}
-
-fn is_interface(c: &Object) -> bool {
-    c.get(cc::INTERFACE_KEY)
         .and_then(crate::value::Value::as_bool)
         == Some(true)
 }
@@ -74,7 +59,7 @@ struct Reach {
     definitions: HashSet<String>,
 }
 
-fn reach(doc: &Document) -> Reach {
+fn reach(doc: &Document, stop: &dyn Fn() -> bool) -> Reach {
     let classes: Vec<&Object> = doc
         .of_class(cc::CLASS_CLASS)
         .filter(|c| in_library(doc, c.id))
@@ -83,22 +68,25 @@ fn reach(doc: &Document) -> Reach {
     let mut todo: Vec<&Object> = classes
         .iter()
         .copied()
-        .filter(|c| cc::instantiable(c) && !is_interface(c) && is_top_level(doc, c))
+        .filter(|c| cc::instantiable(c) && !cc::is_interface(c) && is_top_level(doc, c))
         .collect();
     let mut used: HashSet<ObjectId> = HashSet::new();
     while let Some(c) = todo.pop() {
+        if stop() {
+            break;
+        }
         if !installable.insert(c.id) {
             continue;
         }
         for a in cc::ancestors(doc, c) {
             used.insert(a.id);
             // Interfaces, and the interfaces those extend (ADR-0189).
-            let mut ifaces = interface_names(a);
+            let mut ifaces = cc::interfaces(a);
             while let Some(n) = ifaces.pop() {
-                if let Some(i) = cc::class_named(doc, &n)
+                if let Some(i) = cc::class_named(doc, n)
                     && used.insert(i.id)
                 {
-                    ifaces.extend(interface_names(i));
+                    ifaces.extend(cc::interfaces(i));
                 }
             }
         }
@@ -113,10 +101,9 @@ fn reach(doc: &Document) -> Reach {
                 used.insert(t.id);
             }
             todo.extend(
-                classes
-                    .iter()
-                    .copied()
-                    .filter(|k| cc::instantiable(k) && !is_interface(k) && cc::is_a(doc, k, ty)),
+                classes.iter().copied().filter(|k| {
+                    cc::instantiable(k) && !cc::is_interface(k) && cc::is_a(doc, k, ty)
+                }),
             );
         }
     }
@@ -148,13 +135,31 @@ fn held_in_projects(doc: &Document, p: ObjectId) -> bool {
     })
 }
 
+/// Whether abstract class `c` has a method, its own or one of a superclass.
+fn has_method(doc: &Document, c: &Object) -> bool {
+    cc::ancestors(doc, c)
+        .iter()
+        .any(|a| !crate::config_method::methods(doc, a.id).is_empty())
+}
+
+/// Whether class `c` has a class method of its own.
+fn has_class_method(doc: &Document, c: &Object) -> bool {
+    crate::config_method::methods(doc, c.id).iter().any(|m| {
+        m.get(crate::config_method::STATIC_KEY)
+            .and_then(crate::value::Value::as_bool)
+            == Some(true)
+    })
+}
+
 /// The unused-objects search (ECM-019): parameters, parameter definitions, interfaces and
 /// classes of the libraries that can never be installed from the top-level components, the
 /// components installed in them and their extension points. Objects that only use each other
 /// are unused. Projects are ignored, except that a parameter row says whether a project
-/// component holds it. Abstract classes are left out: they have no methods of their own yet
-/// (ECM-019's exception). The model is validated first, and errors stop the search.
-pub fn unused_objects(doc: &Document) -> Result<Vec<Row>, Vec<Problem>> {
+/// component holds it. Left out are classes with class methods, which are called without a
+/// component, and abstract classes without a method, which only group others. The model is
+/// validated first, and errors stop the search. Once `stop` says so it ends early, with what
+/// it has.
+pub fn unused_objects(doc: &Document, stop: &dyn Fn() -> bool) -> Result<Vec<Row>, Vec<Problem>> {
     let errors: Vec<Problem> = mt::validate(doc)
         .into_iter()
         .filter(|p| p.severity == Severity::Error)
@@ -162,14 +167,15 @@ pub fn unused_objects(doc: &Document) -> Result<Vec<Row>, Vec<Problem>> {
     if !errors.is_empty() {
         return Err(errors);
     }
-    let r = reach(doc);
+    let r = reach(doc, stop);
     let mut out: Vec<Row> = Vec::new();
     for c in doc.of_class(cc::CLASS_CLASS) {
         if in_library(doc, c.id)
             && !r.classes.contains(&c.id)
-            && (cc::instantiable(c) || is_interface(c))
+            && (cc::instantiable(c) || cc::is_interface(c) || has_method(doc, c))
+            && !has_class_method(doc, c)
         {
-            let what = if is_interface(c) {
+            let what = if cc::is_interface(c) {
                 "Interface"
             } else {
                 "Class"
@@ -178,6 +184,9 @@ pub fn unused_objects(doc: &Document) -> Result<Vec<Row>, Vec<Problem>> {
         }
     }
     for p in doc.of_class(cc::PARAMETER_CLASS) {
+        if stop() {
+            break;
+        }
         if in_library(doc, p.id) && !r.parameters.contains(&p.id) {
             let mut x = row(doc, p, "Parameter".into());
             x.installed = Some(held_in_projects(doc, p.id));
@@ -197,12 +206,20 @@ pub fn unused_objects(doc: &Document) -> Result<Vec<Row>, Vec<Problem>> {
 
 /// The failed-formula search (ECM-019): in `scope` (none: every project), the enabled
 /// project components whose parameters, disablers or extension-point selections give an
-/// error, as `targets` asks.
-pub fn failed_formulas(doc: &Document, scope: Option<ObjectId>, targets: Targets) -> Vec<Row> {
+/// error, as `targets` asks. Once `stop` says so it ends early, with what it has.
+pub fn failed_formulas(
+    doc: &Document,
+    scope: Option<ObjectId>,
+    targets: Targets,
+    stop: &dyn Fn() -> bool,
+) -> Vec<Row> {
     let mut out = Vec::new();
     // A disabled component is enabled for this search when its disabler fails (the maximum
     // principle), so it is reached here too.
-    for id in mt::enabled_instances(doc, scope) {
+    for id in mt::enabled_instances(doc, scope, stop) {
+        if stop() {
+            break;
+        }
         let o = doc.get(id).expect("listed");
         let Some(class) = cc::class_named(doc, o.text(cc::OF_KEY)) else {
             continue;
@@ -286,27 +303,20 @@ pub fn formulas(
     disablers_only: bool,
 ) -> Vec<FormulaHit> {
     let mut out = Vec::new();
-    for (class, key) in mt::FORMULAS {
-        if disablers_only && *key != cc::DISABLER_KEY {
+    for (o, key, f) in mt::formula_texts(doc) {
+        if (disablers_only && key != cc::DISABLER_KEY)
+            || scope.is_some_and(|s| !mt::within(doc, o.id, s))
+            || !pattern.is_match(f)
+        {
             continue;
         }
-        for o in doc.of_class(class) {
-            let f = o.text(key);
-            if f.trim().is_empty()
-                || !(mt::always_formula(class, key) || crate::config_formula::is_formula(f))
-                || scope.is_some_and(|s| !mt::within(doc, o.id, s))
-                || !pattern.is_match(f)
-            {
-                continue;
-            }
-            out.push(FormulaHit {
-                id: o.id,
-                key,
-                formula: f.to_string(),
-                declaring: role(o, key),
-                component: holder(doc, o),
-            });
-        }
+        out.push(FormulaHit {
+            id: o.id,
+            key,
+            formula: f.to_string(),
+            declaring: role(o, key),
+            component: holder(doc, o),
+        });
     }
     out.sort_by(|a, b| {
         a.component
@@ -518,7 +528,7 @@ mod tests {
         // ECM-019 AC.
         let (mut m, _, spare) = machine();
         let orphan = m.param(spare, "Unreachable", "0");
-        let rows = unused_objects(&m.doc).unwrap();
+        let rows = unused_objects(&m.doc, &|| false).unwrap();
         let p = rows.iter().find(|r| r.id == orphan).expect("listed");
         assert_eq!(p.installed, Some(false));
         assert_eq!(p.absolute, "L.Spare.Unreachable");
@@ -532,7 +542,7 @@ mod tests {
         let machine = cc::class_named(&m.doc, "L.Machine").unwrap().id;
         let (_, c) = cc::add_placeholder(&m.doc, machine, "Extra", "L.Spare", "0..n").unwrap();
         m.apply(vec![c]);
-        let rows = unused_objects(&m.doc).unwrap();
+        let rows = unused_objects(&m.doc, &|| false).unwrap();
         assert!(
             rows.iter().all(|r| r.id != orphan && r.id != spare),
             "{rows:?}"
@@ -544,7 +554,7 @@ mod tests {
             crate::value::Value::Text("Gone".into()),
         )];
         m.apply(cs);
-        assert!(unused_objects(&m.doc).is_err());
+        assert!(unused_objects(&m.doc, &|| false).is_err());
     }
 
     #[test]
@@ -555,7 +565,7 @@ mod tests {
         m.apply(cs);
         let (_, c) = cc::add_installed(&m.doc, spare, "O", "L.Other").unwrap();
         m.apply(vec![c]);
-        let rows = unused_objects(&m.doc).unwrap();
+        let rows = unused_objects(&m.doc, &|| false).unwrap();
         assert!(rows.iter().any(|r| r.id == spare));
         assert!(rows.iter().any(|r| r.id == other));
     }
@@ -583,7 +593,7 @@ mod tests {
             .id;
         let cs = vec![cc::set_disabler(&m.doc, m1, "=$Power > 'x'").unwrap()];
         m.apply(cs);
-        let failed = failed_formulas(&m.doc, Some(p), Targets::default());
+        let failed = failed_formulas(&m.doc, Some(p), Targets::default(), &|| false);
         let details: Vec<&str> = failed.iter().map(|r| r.detail.as_str()).collect();
         assert!(
             details
@@ -601,7 +611,7 @@ mod tests {
             ..Targets::default()
         };
         assert!(
-            failed_formulas(&m.doc, Some(p), only)
+            failed_formulas(&m.doc, Some(p), only, &|| false)
                 .iter()
                 .all(|r| !r.detail.starts_with("Disabler"))
         );

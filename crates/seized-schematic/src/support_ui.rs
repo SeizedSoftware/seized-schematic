@@ -223,6 +223,11 @@ impl AppState {
             folder("resources", PathBuf::from(resources.trim()))?;
         }
         folder("dropins", self.dropins_dir())?;
+        // ECA-025: what the data sources were asked, when that is logged.
+        let queries = self.config_query_log();
+        if queries.is_file() {
+            files.push(("queries.log".into(), read(&queries)?));
+        }
         for p in crate::crash::reports(&self.config.root) {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
             files.push((format!("crashes/{}", name.unwrap_or_default()), read(&p)?));

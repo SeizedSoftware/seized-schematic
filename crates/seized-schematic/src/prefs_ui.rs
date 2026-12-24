@@ -12,10 +12,11 @@ use seized_core::config_prefs as cp;
 use crate::state::{AppState, Dialog};
 
 /// The settings holding a resource folder, shown with where they resolve to (ECA-026).
-const RESOURCE_FOLDERS: [&str; 3] = [
+const RESOURCE_FOLDERS: [&str; 4] = [
     "user.configurator.resource_root",
     cp::NOTES_FOLDER_SETTING,
     cp::MEDIA_FOLDER_SETTING,
+    cp::DATA_FOLDER_SETTING,
 ];
 
 /// Where a relative image file is looked for, in this order: beside the model, in the model's

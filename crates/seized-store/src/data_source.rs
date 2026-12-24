@@ -1,6 +1,7 @@
 //! The database data sources of the configurator (T11.25, ADR-0183; spec ECM-025, ECM-026):
-//! SQLite files, PostgreSQL and SQL Server, queried with SQL passed through unchanged, so each
-//! server's identifier rules apply. SQLite and PostgreSQL connections are pooled per source.
+//! SQLite files, office database documents, PostgreSQL, SQL Server and whatever has a Java driver,
+//! queried with SQL passed through unchanged, so each server's identifier rules apply.
+//! Connections are pooled per source.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -8,11 +9,25 @@ use std::sync::{Arc, Mutex};
 
 use seized_core::config_source::{Kind, Request, Source, Table};
 
+use crate::java_source::{Java, JavaConnection};
 use crate::pool::{Pool, Settings};
 
 enum Conn {
     Sqlite(rusqlite::Connection),
     Postgres(Box<postgres::Client>),
+    SqlServer(Box<crate::sql_server::OpenConnection>),
+    Java(Box<JavaConnection>),
+}
+
+impl Conn {
+    fn query(&mut self, sql: &str) -> Result<Table, String> {
+        match self {
+            Conn::Sqlite(c) => sqlite_query(c, sql),
+            Conn::Postgres(c) => postgres_query(c, sql),
+            Conn::SqlServer(c) => c.query(sql),
+            Conn::Java(c) => c.query(sql),
+        }
+    }
 }
 
 /// The pools of the sources queried so far, one per source and connection.
@@ -20,6 +35,20 @@ enum Conn {
 pub struct Sources {
     pools: Mutex<HashMap<String, Arc<Pool<Conn>>>>,
     pub settings: Settings,
+    /// The Java program that runs Java drivers; empty for the one on the search path.
+    pub java: String,
+}
+
+/// The connection settings of PostgreSQL source `s`.
+fn postgres_config(s: &Source) -> Result<postgres::Config, String> {
+    let mut config: postgres::Config = s.url.parse().map_err(|e: postgres::Error| e.to_string())?;
+    if !s.user.is_empty() {
+        config.user(&s.user);
+    }
+    if !s.password.is_empty() {
+        config.password(&s.password);
+    }
+    Ok(config)
 }
 
 fn select_all(table: &str) -> String {
@@ -27,11 +56,18 @@ fn select_all(table: &str) -> String {
 }
 
 impl Sources {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, java: String) -> Self {
         Sources {
             pools: Mutex::new(HashMap::new()),
             settings,
+            java,
         }
+    }
+
+    /// Closes the connections to file `path` that are not in use (ECM-026: before it is edited).
+    pub fn close_file(&self, path: &Path) {
+        let mut pools = self.pools.lock().expect("the pools' lock");
+        pools.retain(|key, _| !is_file_key(key, path));
     }
 
     fn pool(
@@ -50,6 +86,9 @@ impl Sources {
 
     /// Source `s`'s answer to `request`; a file source's file lies relative to `base`.
     pub fn query(&self, base: &Path, s: &Source, request: &Request) -> Result<Table, String> {
+        if s.kind == Kind::Csv {
+            return seized_core::config_formula::csv_query(base, s, request);
+        }
         let sql = match request {
             Request::Content(t) => {
                 let t = t.as_deref().unwrap_or(&s.table);
@@ -64,9 +103,6 @@ impl Sources {
             Request::Perform(q) => q.clone(),
             Request::Available => "SELECT 1".into(),
         };
-        if s.kind == Kind::Csv {
-            return seized_core::config_formula::csv_query(base, s, request);
-        }
         let r = self.run(base, s, &sql);
         match request {
             Request::Available => Ok(Table {
@@ -131,15 +167,9 @@ impl Sources {
                 tx.commit().map_err(|e| e.to_string())
             }
             Kind::Postgres => {
-                let mut config: postgres::Config =
-                    s.url.parse().map_err(|e: postgres::Error| e.to_string())?;
-                if !s.user.is_empty() {
-                    config.user(&s.user);
-                }
-                if !s.password.is_empty() {
-                    config.password(&s.password);
-                }
-                let mut c = config.connect(postgres::NoTls).map_err(|e| e.to_string())?;
+                let mut c = postgres_config(s)?
+                    .connect(postgres::NoTls)
+                    .map_err(|e| e.to_string())?;
                 let mut tx = c.transaction().map_err(|e| e.to_string())?;
                 tx.batch_execute(&format!("{drop}; {create}"))
                     .map_err(|e| e.to_string())?;
@@ -162,7 +192,7 @@ impl Sources {
                 }
                 tx.commit().map_err(|e| e.to_string())
             }
-            Kind::Csv | Kind::SqlServer => Err(format!(
+            Kind::Csv | Kind::Office | Kind::SqlServer | Kind::Java => Err(format!(
                 "A {} data source is not written to; use SQLite or PostgreSQL",
                 s.kind.key()
             )),
@@ -170,7 +200,19 @@ impl Sources {
     }
 
     fn run(&self, base: &Path, s: &Source, sql: &str) -> Result<Table, String> {
-        match s.kind {
+        let source = s.clone();
+        let java = Java {
+            java: self.java.clone(),
+            drivers: s
+                .driver
+                .split(';')
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(|d| base.join(d))
+                .collect(),
+        };
+        let path = base.join(&s.file);
+        let pool = match s.kind {
             Kind::Csv => unreachable!("answered above"),
             Kind::SqlServer => {
                 let server = crate::sql_server::Server {
@@ -180,50 +222,69 @@ impl Sources {
                     password: s.password.clone(),
                     ..Default::default()
                 };
-                server.query(sql)
+                self.pool(format!("sqlserver:{}:{}", s.url, s.user), move || {
+                    crate::sql_server::OpenConnection::open(&server)
+                        .map(|c| Conn::SqlServer(Box::new(c)))
+                })?
             }
-            Kind::Sqlite => {
-                let path = base.join(&s.file);
-                let key = format!("sqlite:{}", path.display());
-                let pool = self.pool(key, move || {
-                    rusqlite::Connection::open_with_flags(
-                        &path,
-                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-                    )
-                    .map(Conn::Sqlite)
+            Kind::Sqlite => self.pool(file_key(&path), move || {
+                rusqlite::Connection::open_with_flags(
+                    &path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .map(Conn::Sqlite)
+                .map_err(|e| e.to_string())
+            })?,
+            Kind::Office => {
+                // Each connection works on a copy of the document as it was: one saved since
+                // is read anew.
+                let key = file_key(&path);
+                self.pools
+                    .lock()
+                    .expect("the pools' lock")
+                    .retain(|k, _| *k == key || !is_file_key(k, &path));
+                self.pool(key, move || {
+                    JavaConnection::open_office(&java, &path).map(|c| Conn::Java(Box::new(c)))
+                })?
+            }
+            Kind::Postgres => self.pool(format!("postgres:{}:{}", s.url, s.user), move || {
+                postgres_config(&source)?
+                    .connect(postgres::NoTls)
+                    .map(|c| Conn::Postgres(Box::new(c)))
                     .map_err(|e| e.to_string())
-                })?;
-                let mut lease = pool.get()?;
-                let Conn::Sqlite(c) = &mut *lease else {
-                    unreachable!("a SQLite pool")
-                };
-                sqlite_query(c, sql)
-            }
-            Kind::Postgres => {
-                let (url, user, password) = (s.url.clone(), s.user.clone(), s.password.clone());
-                let key = format!("postgres:{url}:{user}");
-                let pool = self.pool(key, move || {
-                    let mut config: postgres::Config =
-                        url.parse().map_err(|e: postgres::Error| e.to_string())?;
-                    if !user.is_empty() {
-                        config.user(&user);
-                    }
-                    if !password.is_empty() {
-                        config.password(&password);
-                    }
-                    config
-                        .connect(postgres::NoTls)
-                        .map(|c| Conn::Postgres(Box::new(c)))
-                        .map_err(|e| e.to_string())
-                })?;
-                let mut lease = pool.get()?;
-                let Conn::Postgres(c) = &mut *lease else {
-                    unreachable!("a PostgreSQL pool")
-                };
-                postgres_query(c, sql)
-            }
+            })?,
+            Kind::Java => self.pool(
+                format!("java:{}:{}:{}", s.driver, s.url, s.user),
+                move || {
+                    JavaConnection::open(&java, &source.url, &source.user, &source.password)
+                        .map(|c| Conn::Java(Box::new(c)))
+                },
+            )?,
+        };
+        let mut lease = pool.get()?;
+        let r = lease.query(sql);
+        // The connection may be what is broken: a server restarted, a program ended.
+        if r.is_err() && s.kind != Kind::Sqlite {
+            lease.discard();
         }
+        r
     }
+}
+
+/// The key of the pool for file `path`: its name and when it was last written.
+fn file_key(path: &Path) -> String {
+    let written = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    format!("file:{written}:{}", path.display())
+}
+
+fn is_file_key(key: &str, path: &Path) -> bool {
+    key.strip_prefix("file:")
+        .and_then(|k| k.split_once(':'))
+        .is_some_and(|(_, p)| Path::new(p) == path)
 }
 
 fn sqlite_query(c: &rusqlite::Connection, sql: &str) -> Result<Table, String> {
@@ -282,6 +343,8 @@ mod tests {
             file: String::new(),
             separator: ';',
             comment: None,
+            encoding: String::new(),
+            driver: String::new(),
             url: String::new(),
             user: String::new(),
             password: String::new(),
@@ -301,10 +364,13 @@ mod tests {
         let mut s = source(Kind::Sqlite);
         s.file = "d.sqlite".into();
         s.table = "Projects".into();
-        let sources = Sources::new(Settings {
-            pause: std::time::Duration::from_millis(1),
-            ..Settings::default()
-        });
+        let sources = Sources::new(
+            Settings {
+                pause: std::time::Duration::from_millis(1),
+                ..Settings::default()
+            },
+            String::new(),
+        );
         let t = sources
             .query(tmp.path(), &s, &Request::Content(None))
             .unwrap();
@@ -325,6 +391,107 @@ mod tests {
         assert_eq!(no.rows[0][0].as_deref(), Some("false"));
     }
 
+    /// ECM-025 with real drivers: `SEIZED_TEST_JAVA_DRIVERS` names the folder with the jar files
+    /// of Java DB (`derby*.jar`) and of HSQLDB 1.8 (`hsqldb*.jar`); without it the test does
+    /// nothing.
+    #[test]
+    fn databases_with_a_java_driver_answer() {
+        let Ok(folder) = std::env::var("SEIZED_TEST_JAVA_DRIVERS") else {
+            return;
+        };
+        let jar = |start: &str| {
+            std::fs::read_dir(&folder)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|p| p.file_name().unwrap().to_string_lossy().starts_with(start))
+                .unwrap()
+                .display()
+                .to_string()
+        };
+        let sources = Sources::new(
+            Settings {
+                attempts: 1,
+                maximum: 1,
+                ..Settings::default()
+            },
+            String::new(),
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = source(Kind::Java);
+        s.driver = jar("derby");
+        s.url = "jdbc:derby:memory:parts;create=true".into();
+        let run = |s: &Source, q: &str| sources.query(tmp.path(), s, &Request::Perform(q.into()));
+        run(&s, "CREATE TABLE \"Mixed\" (a INT, b VARCHAR(20))").unwrap();
+        run(
+            &s,
+            "INSERT INTO \"Mixed\" VALUES (1, 'Ж'), (2, NULL), (3, '')",
+        )
+        .unwrap();
+        let t = run(&s, "SELECT * FROM \"Mixed\" ORDER BY a").unwrap();
+        assert_eq!(t.columns, ["A", "B"]);
+        assert_eq!(
+            t.rows,
+            [
+                [Some("1".to_string()), Some("Ж".to_string())],
+                [Some("2".to_string()), None],
+                [Some("3".to_string()), Some(String::new())],
+            ]
+        );
+        let none = run(&s, "SELECT a FROM \"Mixed\" WHERE a > 9").unwrap();
+        assert_eq!((none.columns.len(), none.rows.len()), (1, 0));
+        let e = run(&s, "SELECT * FROM Mixed").unwrap_err();
+        assert!(e.contains("MIXED"), "{e}");
+        s.driver = "none.jar".into();
+        assert!(run(&s, "VALUES 1").unwrap_err().contains("none.jar"));
+
+        // A database document, as an office suite writes one: a database closed is a script
+        // and, for its cached tables, a data file.
+        let db = tmp.path().join("made");
+        let mut h = source(Kind::Java);
+        h.driver = jar("hsqldb");
+        h.user = "SA".into();
+        h.url = format!("jdbc:hsqldb:file:{}", db.display());
+        run(
+            &h,
+            "CREATE CACHED TABLE \"Projects\" (NAME VARCHAR, \"Customer\" VARCHAR)",
+        )
+        .unwrap();
+        run(&h, "INSERT INTO \"Projects\" VALUES ('P1', 'ACME')").unwrap();
+        run(&h, "SHUTDOWN").unwrap();
+        let file = tmp.path().join("projects.odb");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
+        for part in ["script", "properties", "data", "backup"] {
+            let Ok(bytes) = std::fs::read(db.with_extension(part)) else {
+                continue;
+            };
+            z.start_file(
+                format!("database/{part}"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            std::io::Write::write_all(&mut z, &bytes).unwrap();
+        }
+        z.finish().unwrap();
+        let mut o = source(Kind::Office);
+        o.driver = h.driver.clone();
+        o.file = "projects.odb".into();
+        o.table = "\"Projects\"".into();
+        let t = sources
+            .query(tmp.path(), &o, &Request::Content(None))
+            .unwrap();
+        assert_eq!(t.columns, ["NAME", "Customer"]);
+        assert_eq!(t.rows, [[Some("P1".to_string()), Some("ACME".to_string())]]);
+        sources.close_file(&file);
+        assert!(
+            sources
+                .pools
+                .lock()
+                .unwrap()
+                .keys()
+                .all(|k| !is_file_key(k, &file))
+        );
+    }
+
     /// ECM-025 AC against a real server: `SEIZED_TEST_POSTGRES_URL` names it (with user and
     /// password); without it the test does nothing, as the Phase 11 plan has it.
     #[test]
@@ -334,7 +501,7 @@ mod tests {
         };
         let mut s = source(Kind::Postgres);
         s.url = url;
-        let sources = Sources::new(Settings::default());
+        let sources = Sources::default();
         let run = |q: &str| sources.query(Path::new("."), &s, &Request::Perform(q.into()));
         run(r#"DROP TABLE IF EXISTS "MixedCase"; CREATE TABLE "MixedCase" (a int); INSERT INTO "MixedCase" VALUES (1)"#)
             .unwrap();
@@ -356,7 +523,7 @@ mod tests {
         };
         let mut s = source(Kind::SqlServer);
         s.url = server.connection_string;
-        let sources = Sources::new(Settings::default());
+        let sources = Sources::default();
         let run =
             |s: &Source, q: &str| sources.query(Path::new("."), s, &Request::Perform(q.into()));
         let t = run(

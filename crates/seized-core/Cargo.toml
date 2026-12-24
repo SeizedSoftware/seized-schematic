@@ -17,6 +17,10 @@ semver = "1.0.28"
 base64 = "0.22.1"
 # Password hashing for configurator users (ECM-034).
 argon2 = "0.6.0"
+# The passwords of data sources in the model (ADR-0183).
+chacha20poly1305 = "0.11.0"
+# The encodings of CSV data sources (ECM-025).
+encoding_rs = "0.8.35"
 # date() in formulas (ECF-040).
 chrono = "0.4.45"
 # Java-compatible regular expressions in formulas (ECF-042).

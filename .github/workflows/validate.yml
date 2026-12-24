@@ -99,6 +99,20 @@ jobs:
           SEIZED_TEST_POSTGRES_URL: postgres://postgres:test@localhost:5432/postgres
           SEIZED_TEST_SQL_SERVER: Server=tcp:localhost,1433;User Id=sa;Password=Only-for-tests-1;TrustServerCertificate=true
         run: cargo test -p seized-store --lib -- server postgres
+      - name: Data sources with a Java driver
+        env:
+          SEIZED_TEST_JAVA_DRIVERS: ${{ runner.temp }}/drivers
+        run: |
+          mkdir "$SEIZED_TEST_JAVA_DRIVERS"
+          cd "$SEIZED_TEST_JAVA_DRIVERS"
+          curl -sSfO https://repo1.maven.org/maven2/org/hsqldb/hsqldb/1.8.0.10/hsqldb-1.8.0.10.jar
+          curl -sSfO https://repo1.maven.org/maven2/org/apache/derby/derby/10.14.2.0/derby-10.14.2.0.jar
+          sha256sum --check <<'SUMS'
+          2c40eb581e5221ab33c7c796979b49ce404e7e393357c58f7bcdb30a09efca72  derby-10.14.2.0.jar
+          b04b3b3ac295d497c87230eeb4f888327a5a15b9c3c1567db202a51d83ac9e41  hsqldb-1.8.0.10.jar
+          SUMS
+          cd "$GITHUB_WORKSPACE"
+          cargo test -p seized-store --lib -- java_driver
 
   report:
     needs: [files, databases]

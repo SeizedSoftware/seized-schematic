@@ -10,12 +10,13 @@ use std::path::Path;
 
 use eframe::egui;
 
-use crate::config_assist_ui::formula_field;
+use crate::config_assist_ui::Fields;
 use seized_core::command::Change;
 use seized_core::config_assist::Place;
 use seized_core::config_component::{self as cc, Datum};
 use seized_core::config_log::Severity;
 use seized_core::config_model::{self as cm, AssemblyKind, Connection};
+use seized_core::config_source as cs;
 use seized_core::object::{Document, ObjectId};
 use seized_core::value::Value;
 use seized_store::config_model_store::ModelDb;
@@ -64,19 +65,45 @@ pub struct ClassDraft {
     pub parameters: Vec<(Option<ObjectId>, String, String, String, String)>,
     /// The installed components (ECM-011): inherited, own and new.
     pub installed: Vec<InstalledDraft>,
-    /// Own installed components removed in the draft.
+    /// Own parameters, installed components and placeholders removed in the draft.
     pub removed: Vec<ObjectId>,
     /// The placeholders and extension points (ECC-007, ECM-024): inherited, own and new.
     pub placeholders: Vec<PlaceholderDraft>,
     /// The class's form UI document (ECC-024).
     pub form_ui: String,
+    /// ECM-024: an interface, and the interfaces it implements or extends itself.
+    pub is_interface: bool,
+    pub interfaces: Vec<String>,
+    /// ECC-008: a level component's rules; none for any other class.
+    pub level: Option<LevelDraft>,
+}
+
+/// The rules of a level component (ECC-008, ECT-011).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelDraft {
+    /// Its components may stand on the configuration root.
+    pub top: bool,
+    /// The levels, by name, whose components may go into its own.
+    pub below: Vec<String>,
+}
+
+/// What an empty project's Add > Mechatronic offers (ECM-017).
+#[derive(Debug, Clone)]
+pub struct Adding {
+    pub root: ObjectId,
+    /// The level chosen.
+    pub level: String,
+    /// The components of the level, and whether they are inserted.
+    pub classes: Vec<(String, bool)>,
+    pub filter: String,
 }
 
 /// The finder's state (ECC-034).
 #[derive(Debug, Clone, Default)]
 pub struct Finder {
     pub query: seized_core::config_finder::Query,
-    pub kind: Option<seized_core::config_finder::Kind>,
+    /// The kinds of object looked for; none: every kind (ECM-019).
+    pub kinds: Vec<seized_core::config_finder::Kind>,
     /// Only the selected assembly's objects.
     pub in_selected: bool,
     pub results: Vec<seized_core::config_finder::Row>,
@@ -130,8 +157,8 @@ pub struct DefinitionDraft {
     pub comment: String,
     pub validity: String,
     pub warning: String,
-    /// One literal per line.
-    pub selection: String,
+    /// The literals of the values.
+    pub selection: Vec<String>,
     pub standardized: bool,
 }
 
@@ -142,7 +169,11 @@ impl DefinitionDraft {
             comment: o.text(cm::COMMENT_KEY).to_string(),
             validity: o.text(pd::VALIDITY_KEY).to_string(),
             warning: o.text(pd::WARNING_KEY).to_string(),
-            selection: o.text(pd::SELECTION_KEY).to_string(),
+            selection: o
+                .text(pd::SELECTION_KEY)
+                .lines()
+                .map(String::from)
+                .collect(),
             standardized: o.get(pd::STANDARDIZED_KEY).and_then(Value::as_bool) == Some(true),
         }
     }
@@ -264,6 +295,19 @@ impl ClassDraft {
                 })
                 .collect(),
             form_ui: seized_core::config_form::form_ui(doc, id).to_string(),
+            is_interface: cc::is_interface(c),
+            interfaces: cc::interfaces(c).into_iter().map(String::from).collect(),
+            level: cc::level_of(doc, c)
+                .filter(|l| l.id == id)
+                .map(|l| LevelDraft {
+                    top: l.get(cc::TOP_KEY).and_then(Value::as_bool) == Some(true),
+                    below: l
+                        .text(cc::PERMITTED_KEY)
+                        .lines()
+                        .map(|n| n.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .collect(),
+                }),
         })
     }
 }
@@ -359,8 +403,11 @@ pub struct Workbench {
     pub finder: Finder,
     /// The notes section (ECC-028).
     pub notes: crate::config_notes_ui::NoteState,
-    /// The objects asked to be deleted, waiting for confirmation (ECM-017).
-    pub confirm_delete: Vec<ObjectId>,
+    /// The objects asked to be deleted, each with whether it goes, waiting for confirmation
+    /// (ECM-017).
+    pub confirm_delete: Vec<(ObjectId, bool)>,
+    /// The levels' components offered for an empty project (ECM-017).
+    pub adding: Option<Adding>,
     /// The component selector's base class and column filters (ECM-017).
     pub selector_base: String,
     pub selector_filters: Vec<String>,
@@ -369,6 +416,8 @@ pub struct Workbench {
     pub user: Option<String>,
     /// The data sources' connection pools (ADR-0183).
     pub sources: seized_store::data_source::Sources,
+    /// The editors of data and media sources (ECM-025, ECM-027).
+    pub source_editors: crate::config_source_ui::SourceEditors,
     /// The formula cache while it runs (ECU-083); shared so an evaluation holds it while a
     /// command it calls stops the cache.
     pub formula_cache: Option<std::rc::Rc<seized_core::config_formula::Cache>>,
@@ -430,11 +479,13 @@ impl Workbench {
             finder: Finder::default(),
             notes: crate::config_notes_ui::NoteState::default(),
             confirm_delete: Vec::new(),
+            adding: None,
             selector_base: String::new(),
             selector_filters: Vec::new(),
             message: None,
             user: None,
             sources: seized_store::data_source::Sources::default(),
+            source_editors: crate::config_source_ui::SourceEditors::default(),
             formula_cache: None,
             text: crate::config_text_ui::TextState::default(),
             import: crate::config_import_ui::ImportWizard::default(),
@@ -510,6 +561,7 @@ impl AppState {
         };
         let mut w = Workbench::with_model(model, &perspective);
         w.server = from_server;
+        w.log = self.kept_config_log();
         self.config_workbench = Some(w);
         self.config_pools_from_settings();
         self.set_config_perspective(&perspective)
@@ -623,8 +675,14 @@ impl AppState {
             attempts: n("pool_attempts") as u32,
             pause: std::time::Duration::from_millis(n("pool_pause_ms")),
         };
-        if let Some(w) = self.config_workbench.as_mut() {
-            w.sources = seized_store::data_source::Sources::new(settings);
+        let java = self
+            .settings
+            .text(seized_core::config_prefs::JAVA_SETTING)
+            .to_string();
+        if let Some(w) = self.config_workbench.as_mut()
+            && (w.sources.settings != settings || w.sources.java != java)
+        {
+            w.sources = seized_store::data_source::Sources::new(settings, java);
         }
     }
 
@@ -764,6 +822,34 @@ impl AppState {
             seized_core::config_project::new_project(doc, &w.name, &w.imports, &w.components)?;
         self.config_commit("New project", cs)?;
         Ok(p)
+    }
+
+    /// A copy of class `class` beside it (ECM-020), selected.
+    pub fn copy_config_class(&mut self, class: ObjectId) -> Result<ObjectId, String> {
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let (id, cs) = seized_core::config_project::copy_class(doc, class)?;
+        self.config_commit("Duplicate", cs)?;
+        self.select_config(id)?;
+        Ok(id)
+    }
+
+    /// Opens what a formula's result names (ECM-019): each class in its editor, the project
+    /// components marked in the project catalog.
+    pub fn open_config_objects(&mut self, ids: &[ObjectId]) -> Result<(), String> {
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let (classes, others): (Vec<ObjectId>, Vec<ObjectId>) = ids
+            .iter()
+            .filter(|id| doc.get(**id).is_some())
+            .partition(|id| doc.get(**id).is_some_and(|o| o.class == cc::CLASS_CLASS));
+        for c in classes {
+            self.open_config_editor(c)?;
+        }
+        if let Some(first) = others.first() {
+            self.select_config(*first)?;
+            let w = self.workbench()?;
+            w.marked = others;
+        }
+        Ok(())
     }
 
     /// Deletes `ids` in one step (ECM-005, ECM-017): a component with everything below it, a
@@ -929,27 +1015,46 @@ impl AppState {
     /// Drop on a project root or component (ECT-015): an instance of class `class` named
     /// after it, refused by the level rules (only top levels on the root).
     pub fn drop_config_class(&mut self, target: ObjectId, class: &str) -> Result<ObjectId, String> {
-        let doc = self.config_doc().ok_or("Choose a model file")?;
-        let simple = class.rsplit('.').next().unwrap_or(class);
-        let name = free_name(doc, target, simple);
-        let (id, mut cs) = cc::instantiate(doc, target, class, &name, None)?;
-        // ECM-017: a drop fills the extension points of the dropped component.
-        let mut work = doc.clone();
-        seized_core::command::apply_raw(&mut work, cs.clone());
-        let u = seized_core::config_extension::update(
-            &work,
-            id,
-            None,
-            seized_core::config_extension::Levels::All,
-            false,
-        )?;
-        cs.extend(u.changes);
+        self.insert_config_classes(target, &[class.to_string()])
+            .map(|ids| ids[0])
+    }
+
+    /// Inserts a component of each of `classes` below `target` in one step (ECM-017).
+    pub fn insert_config_classes(
+        &mut self,
+        target: ObjectId,
+        classes: &[String],
+    ) -> Result<Vec<ObjectId>, String> {
+        let mut work = self.config_doc().ok_or("Choose a model file")?.clone();
+        let (mut cs, mut ids, mut messages) = (Vec::new(), Vec::new(), Vec::new());
+        for class in classes {
+            let simple = class.rsplit('.').next().unwrap_or(class);
+            let name = free_name(&work, target, simple);
+            let (id, c) = cc::instantiate(&work, target, class, &name, None)?;
+            seized_core::command::apply_raw(&mut work, c.clone());
+            cs.extend(c);
+            // ECM-017: a drop fills the extension points of the dropped component.
+            let u = seized_core::config_extension::update(
+                &work,
+                id,
+                None,
+                seized_core::config_extension::Levels::All,
+                false,
+            )?;
+            seized_core::command::apply_raw(&mut work, u.changes.clone());
+            cs.extend(u.changes);
+            messages.extend(u.messages.into_iter().map(|m| (id, m)));
+            ids.push(id);
+        }
+        if ids.is_empty() {
+            return Err("Mark a component".into());
+        }
         self.config_commit("Instantiate", cs)?;
-        for m in u.messages {
+        for (id, m) in messages {
             self.log_config(LOG_COMPONENT, Severity::Warning, &m, Some(id));
         }
-        self.after_instantiation(&[id]);
-        Ok(id)
+        self.after_instantiation(&ids);
+        Ok(ids)
     }
 
     /// Sets instance `id`'s parameter `name` from `text` (a literal of its type).
@@ -968,8 +1073,21 @@ impl AppState {
             .bool(seized_core::config_prefs::OBSERVE_CONDITIONS_SETTING)
     }
 
-    /// ECM-012: a value failing its validity check stands, and its warning is logged.
+    /// ECM-012: a formula whose result is no value of the parameter's type is logged as an
+    /// error; a value failing its validity check stands, and its warning is logged.
     fn log_validity(&mut self, id: ObjectId, name: &str) {
+        let error = self
+            .config_doc()
+            .and_then(|doc| cc::value(doc, id, name).err());
+        if let Some(e) = error {
+            self.log_config(
+                LOG_COMPONENT,
+                Severity::Error,
+                &format!("{name}: {e}"),
+                Some(id),
+            );
+            return;
+        }
         let warning = self
             .config_doc()
             .filter(|_| self.observes_conditions())
@@ -1036,6 +1154,65 @@ impl AppState {
         self.config_commit("Move formula to library component", cs)
     }
 
+    /// Move formula to the installed component of the class that brought `id` (ECM-016).
+    pub fn move_config_formula_installed(
+        &mut self,
+        id: ObjectId,
+        name: &str,
+    ) -> Result<(), String> {
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let cs = seized_core::config_param_def::move_to_installed(doc, id, name)?;
+        self.config_commit("Move formula to installed component", cs)
+    }
+
+    /// Move formula to the superordinate component (ECM-016): what installed component
+    /// `installed` of class `class` sets for `name` becomes a parameter of the class, named
+    /// after it or, where the class has one of that name, after the component too.
+    pub fn move_config_formula_up(
+        &mut self,
+        class: ObjectId,
+        installed: ObjectId,
+        name: &str,
+    ) -> Result<(), String> {
+        if self.config_editor_dirty(class) {
+            return Err("Save the component first".into());
+        }
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let c = doc.get(class).ok_or("The class is gone")?;
+        let i = doc.get(installed).ok_or("No such installed component")?;
+        let taken = cc::parameters(doc, c).iter().any(|p| cm::name(p) == name);
+        let as_name = if taken {
+            format!("{}_{name}", cm::name(i))
+        } else {
+            name.to_string()
+        };
+        let cs =
+            seized_core::config_param_def::move_to_superordinate(doc, installed, name, &as_name)?;
+        self.config_commit("Move formula to superordinate component", cs)?;
+        // The open editor shows the class as it is now.
+        let fresh = self.config_doc().and_then(|doc| ClassDraft::of(doc, class));
+        if let Some(d) = fresh {
+            self.workbench()?.editors.insert(class, d);
+        }
+        Ok(())
+    }
+
+    /// Asks for a picture and sets it as value `name` of component `id` (ECM-013), relative
+    /// to the image folder where it lies in it.
+    pub fn choose_config_image(&mut self, id: ObjectId, name: &str) -> Result<(), String> {
+        let folder = self.config_image_folder()?;
+        let start = folder.clone().unwrap_or_else(|| self.config_base_dir());
+        let Some(file) = self
+            .picker
+            .open_file(&start, crate::picker::FileKind::Image)
+        else {
+            return Ok(());
+        };
+        let inside = folder.and_then(|f| file.strip_prefix(f).ok().map(Path::to_path_buf));
+        let text = inside.unwrap_or(file).display().to_string();
+        self.set_config_value(id, name, &text)
+    }
+
     /// New parameter definition in library or unit `parent` (ECM-012).
     pub fn new_config_parameter(
         &mut self,
@@ -1059,8 +1236,8 @@ impl AppState {
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let selection: Vec<String> = d
             .selection
-            .lines()
-            .map(str::trim)
+            .iter()
+            .map(|l| l.trim())
             .filter(|l| !l.is_empty())
             .map(String::from)
             .collect();
@@ -1251,18 +1428,23 @@ impl AppState {
             return Ok(());
         }
         let action = seized_core::config_action::sequence(doc, id);
+        let source = cs::draft(doc, id);
         let assembly = crate::config_assembly_ui::AssemblyDraft::of(doc, id);
         let class = ClassDraft::of(doc, id);
         let w = self.workbench()?;
-        match (action, assembly, class) {
-            (Some(d), ..) => drop(w.actions.entry(id).or_insert(d)),
-            (_, Some(d), _) => drop(w.assemblies.entry(id).or_insert(d)),
-            (.., Some(d)) => drop(w.editors.entry(id).or_insert(d)),
-            _ => {
-                return Err(
-                    "Only components, commands, actions, libraries and projects have an editor"
+        if let Some(d) = source {
+            w.source_editors.drafts.entry(id).or_insert(d);
+        } else {
+            match (action, assembly, class) {
+                (Some(d), ..) => drop(w.actions.entry(id).or_insert(d)),
+                (_, Some(d), _) => drop(w.assemblies.entry(id).or_insert(d)),
+                (.., Some(d)) => drop(w.editors.entry(id).or_insert(d)),
+                _ => {
+                    return Err(
+                    "Only components, commands, actions, data and media sources, libraries and projects have an editor"
                         .into(),
                 );
+                }
             }
         }
         dock::open_editor_tab(&mut self.dock, Tab::ConfigEditor(id));
@@ -1289,6 +1471,7 @@ impl AppState {
         if let Some(w) = self.config_workbench.as_mut() {
             w.editors.remove(&id);
             w.actions.remove(&id);
+            w.source_editors.close(id);
             w.assemblies.remove(&id);
             if let Some(p) = w.pages.get_mut(&id) {
                 p.close();
@@ -1301,7 +1484,10 @@ impl AppState {
 
     /// Whether editor `id` has edits not saved.
     pub fn config_editor_dirty(&self, id: ObjectId) -> bool {
-        if self.config_action_dirty(id) || self.config_assembly_dirty(id) {
+        if self.config_action_dirty(id)
+            || self.config_source_dirty(id)
+            || self.config_assembly_dirty(id)
+        {
             return true;
         }
         let (Some(doc), Some(d)) = (
@@ -1364,6 +1550,20 @@ impl AppState {
                 &mut cs,
             );
         }
+        if draft.is_interface != saved.is_interface {
+            step(
+                &mut planned,
+                vec![cc::set_interface(id, draft.is_interface)],
+                &mut cs,
+            );
+        }
+        if draft.interfaces != saved.interfaces {
+            let c = cc::set_interfaces(&planned, id, &draft.interfaces)?;
+            step(&mut planned, vec![c], &mut cs);
+        }
+        if let Some(l) = draft.level.as_ref().filter(|_| draft.level != saved.level) {
+            step(&mut planned, cc::set_levels(id, &l.below, l.top), &mut cs);
+        }
         if draft.image != saved.image {
             let c = cc::set_image(&planned, id, &draft.image)?;
             step(&mut planned, vec![c], &mut cs);
@@ -1383,6 +1583,11 @@ impl AppState {
                 None => return Err(format!("{} is no output type", draft.output)),
             };
             step(&mut planned, vec![c], &mut cs);
+        }
+        // First: what comes new may take a removed one's name.
+        for r in &draft.removed {
+            let c = seized_core::config_search::remove(&planned, *r)?;
+            step(&mut planned, c, &mut cs);
         }
         for (pid, name, ty, comment, formula) in &draft.parameters {
             match pid {
@@ -1427,10 +1632,6 @@ impl AppState {
                     }
                 }
             }
-        }
-        for r in &draft.removed {
-            let c = cc::remove_installed(&planned, *r)?;
-            step(&mut planned, c, &mut cs);
         }
         let mut order = Vec::new();
         for d in draft.installed.iter().filter(|d| !d.inherited) {
@@ -1587,7 +1788,7 @@ impl AppState {
             .config_workbench
             .as_ref()
             .ok_or("The configurator is not open")?;
-        let rows = seized_core::config_finder::find(doc, scope, w.finder.kind, &w.finder.query)?;
+        let rows = seized_core::config_finder::find(doc, scope, &w.finder.kinds, &w.finder.query)?;
         let f = &mut self.workbench()?.finder;
         f.marked = vec![false; rows.len()];
         f.results = rows;
@@ -1618,20 +1819,35 @@ impl AppState {
     }
 
     /// Inserts the marked classes into the focused component editor as installed
-    /// components (ECC-034: OK adds the marked results to the current editor).
+    /// components (ECC-034: OK adds the marked results to the current editor), else below the
+    /// selected project component or configuration root (ECM-017).
     pub fn insert_config_found(&mut self) -> Result<(), String> {
-        let Some(Tab::ConfigEditor(editor)) = self.focused_tab else {
-            return Err("Open the component editor to insert into".into());
+        let editor = match self.focused_tab {
+            Some(Tab::ConfigEditor(e)) => Some(e),
+            _ => None,
         };
+        use seized_core::config_finder::Kind;
         let w = self.workbench()?;
         let classes: Vec<String> = w
             .finder
             .results
             .iter()
             .zip(&w.finder.marked)
-            .filter(|(r, m)| **m && r.meta.starts_with("Class"))
+            .filter(|(r, m)| **m && [Kind::Class, Kind::Discipline].contains(&r.kind))
             .map(|(r, _)| format!("{}.{}", r.unit, r.name))
             .collect();
+        let selected = w.selected;
+        let Some(editor) = editor else {
+            let doc = self.config_doc().ok_or("Choose a model file")?;
+            let target = selected
+                .filter(|id| {
+                    doc.get(*id).is_some_and(|o| {
+                        [cc::INSTANCE_CLASS, cm::MECHATRONIC_CLASS].contains(&o.class.as_str())
+                    })
+                })
+                .ok_or("Open the component editor to insert into, or select a project component")?;
+            return self.insert_config_classes(target, &classes).map(drop);
+        };
         let d = w.editors.get_mut(&editor).ok_or("The editor is not open")?;
         for of in classes {
             let base = of.rsplit('.').next().unwrap_or(&of).to_string();
@@ -1765,7 +1981,7 @@ pub(crate) type Ask = Box<dyn FnOnce(&mut AppState) -> Result<(), String>>;
 
 /// What a drag from the library catalog carries: a class's absolute name.
 #[derive(Debug, Clone)]
-struct DraggedClass(String);
+pub(crate) struct DraggedClass(pub(crate) String);
 
 pub(crate) fn report(state: &mut AppState, asks: Vec<Ask>) {
     for a in asks {
@@ -2046,6 +2262,10 @@ fn node(
         seized_core::config_action::ACTION_CLASS => {
             format!("{} {}", i.tr("Action"), cm::name(o))
         }
+        cs::SOURCE_CLASS => format!("{} {}", i.tr("Data source"), cm::name(o)),
+        cs::IMAGE_CLASS => format!("{} {}", i.tr("Image"), cm::name(o)),
+        cs::REGISTER_CLASS => format!("{} {}", i.tr("Image register"), cm::name(o)),
+        cs::EXTENSION_CLASS => format!("{} {}", i.tr("Register extension"), cm::name(o)),
         _ => cm::name(o).to_string(),
     };
     let sign = look.sign(o);
@@ -2071,7 +2291,7 @@ fn node(
                         | cc::INSTANCE_CLASS
                         | seized_core::config_param_def::DEF_CLASS
                         | seized_core::config_action::ACTION_CLASS
-                )
+                ) || cs::is_source(&c.class)
             })
             .collect();
         // ECA-029: the explorer order of the preferences.
@@ -2097,9 +2317,18 @@ fn node(
             None => r,
         };
         if r.clicked() {
-            let mark = ui.input(|x| x.modifiers.command);
+            let (mark, follow) = ui.input(|x| (x.modifiers.command, x.modifiers.alt));
+            // ECM-019: Alt+click follows a component to its class.
+            let class = Some(o)
+                .filter(|o| {
+                    follow && [cc::INSTANCE_CLASS, cc::INSTALLED_CLASS].contains(&o.class.as_str())
+                })
+                .and_then(|o| cc::class_named(doc, o.text(cc::OF_KEY)))
+                .map(|c| c.id);
             asks.push(Box::new(move |s: &mut AppState| {
-                if mark {
+                if let Some(class) = class {
+                    s.open_config_editor(class)
+                } else if mark {
                     s.mark_config(id)
                 } else {
                     s.select_config(id)
@@ -2144,6 +2373,7 @@ fn has_editor(o: &seized_core::object::Object) -> bool {
         seized_core::config_action::ACTION_CLASS,
     ]
     .contains(&o.class.as_str())
+        || cs::is_source(&o.class)
 }
 
 /// The objects marked in `w`, else the selected one.
@@ -2300,9 +2530,46 @@ fn context_menu(
                 })
                 .map(|c| cm::absolute_name(doc, c.id))
                 .collect();
+            let empty = doc.children(id).next().is_none();
             ui.menu_button(i.tr("Add"), |ui| {
                 if tops.is_empty() {
                     ui.weak(i.tr("No top-level components"));
+                    return;
+                }
+                // An empty project is begun with a level, whose components are then chosen.
+                if empty {
+                    ui.menu_button(i.tr("Mechatronic"), |ui| {
+                        let mut levels: Vec<String> = tops
+                            .iter()
+                            .filter_map(|c| cc::class_named(doc, c))
+                            .map(|c| level_name(doc, c))
+                            .collect();
+                        levels.sort();
+                        levels.dedup();
+                        for level in levels {
+                            if ui.button(&level).clicked() {
+                                let classes: Vec<(String, bool)> = tops
+                                    .iter()
+                                    .filter(|c| {
+                                        cc::class_named(doc, c)
+                                            .is_some_and(|c| level_name(doc, c) == level)
+                                    })
+                                    .map(|c| (c.clone(), false))
+                                    .collect();
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.workbench()?.adding = Some(Adding {
+                                        root: id,
+                                        level,
+                                        filter: String::new(),
+                                        classes,
+                                    });
+                                    Ok(())
+                                }));
+                                ui.close();
+                            }
+                        }
+                    });
+                    return;
                 }
                 for c in tops {
                     if ui.button(&c).clicked() {
@@ -2314,11 +2581,25 @@ fn context_menu(
                 }
             });
         }
+        if class && ui.button(i.tr("Duplicate")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.copy_config_class(id).map(drop)
+            }));
+            ui.close();
+        }
+        if (instance || class) && ui.button(i.tr("Show in analysis")).clicked() {
+            asks.push(Box::new(move |s: &mut AppState| {
+                s.select_config(id)?;
+                crate::dock::show_panel(&mut s.dock, &mut s.flyouts, Tab::ConfigAnalysis);
+                Ok(())
+            }));
+            ui.close();
+        }
         if instance || class || action || kind.is_some() {
             if ui.button(i.tr("Delete…")).clicked() {
                 let on = on.clone();
                 asks.push(Box::new(move |s: &mut AppState| {
-                    s.workbench()?.confirm_delete = on;
+                    s.workbench()?.confirm_delete = on.into_iter().map(|id| (id, true)).collect();
                     Ok(())
                 }));
                 ui.close();
@@ -2416,13 +2697,13 @@ fn confirm_delete(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) 
         return;
     };
     let doc = &w.model.as_ref().expect("checked").session.doc;
-    w.confirm_delete.retain(|id| doc.get(*id).is_some());
+    w.confirm_delete.retain(|(id, _)| doc.get(*id).is_some());
     if w.confirm_delete.is_empty() {
         return;
     }
     let mut close = false;
     ui.group(|ui| {
-        for id in &w.confirm_delete {
+        for (id, goes) in &mut w.confirm_delete {
             let Some(o) = doc.get(*id) else { continue };
             let what = cm::absolute_name(doc, *id);
             // How many project components lie below `root`.
@@ -2451,12 +2732,21 @@ fn confirm_delete(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) 
                 }
                 _ => i.tr("Everything below it goes too").to_string(),
             };
-            ui.strong(format!("{} {what}?", i.tr("Delete")));
+            let asked = egui::RichText::new(format!("{} {what}?", i.tr("Delete"))).strong();
+            ui.checkbox(goes, asked);
             ui.label(note);
         }
         ui.horizontal(|ui| {
-            if ui.button(i.tr("Delete")).clicked() {
-                let ids = w.confirm_delete.clone();
+            let ids: Vec<ObjectId> = w
+                .confirm_delete
+                .iter()
+                .filter(|(_, goes)| *goes)
+                .map(|(id, _)| *id)
+                .collect();
+            if ui
+                .add_enabled(!ids.is_empty(), egui::Button::new(i.tr("Delete")))
+                .clicked()
+            {
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.delete_config_objects(&ids)
                 }));
@@ -2469,6 +2759,61 @@ fn confirm_delete(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) 
     });
     if close {
         w.confirm_delete.clear();
+    }
+}
+
+/// The name of the level the components of class `c` belong to.
+fn level_name(doc: &Document, c: &seized_core::object::Object) -> String {
+    cm::name(cc::level_of(doc, c).unwrap_or(c)).to_string()
+}
+
+/// The components of a level to begin an empty project with (ECM-017), several at once.
+fn adding(state: &mut AppState, ui: &mut egui::Ui, asks: &mut Vec<Ask>) {
+    let i = state.i18n.clone();
+    let Some(w) = state.config_workbench.as_mut() else {
+        return;
+    };
+    let Some(a) = w.adding.as_mut() else { return };
+    let mut close = false;
+    ui.group(|ui| {
+        ui.strong(format!("{}: {}", i.tr("Insert components"), a.level));
+        let l = ui.label(i.tr("Filter"));
+        ui.text_edit_singleline(&mut a.filter).labelled_by(l.id);
+        let wanted = a.filter.trim().to_lowercase();
+        egui::ScrollArea::vertical()
+            .id_salt("config_adding")
+            .max_height(200.0)
+            .show(ui, |ui| {
+                for (class, on) in &mut a.classes {
+                    if class.to_lowercase().contains(&wanted) {
+                        ui.checkbox(on, class.as_str());
+                    }
+                }
+            });
+        let chosen: Vec<String> = a
+            .classes
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(c, _)| c.clone())
+            .collect();
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(!chosen.is_empty(), egui::Button::new(i.tr("Insert marked")))
+                .clicked()
+            {
+                let root = a.root;
+                asks.push(Box::new(move |s: &mut AppState| {
+                    s.insert_config_classes(root, &chosen).map(drop)
+                }));
+                close = true;
+            }
+            if ui.button(i.tr("Cancel")).clicked() {
+                close = true;
+            }
+        });
+    });
+    if close {
+        w.adding = None;
     }
 }
 
@@ -2622,14 +2967,14 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     s.new_config_class(parent, &n, &sup).map(drop)
                 }));
             }
+        });
+        ui.horizontal_wrapped(|ui| {
             if ui.button(i.tr("New action")).clicked() {
                 let n = w.name.clone();
                 asks.push(Box::new(move |s: &mut AppState| {
                     s.new_config_action(parent, &n).map(drop)
                 }));
             }
-        });
-        ui.horizontal_wrapped(|ui| {
             // ECT-007: a command, run from sequence actions, forms and formulas.
             if ui.button(i.tr("New command")).clicked() {
                 let n = w.name.clone();
@@ -2637,6 +2982,7 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
                     s.new_config_command(parent, &n).map(drop)
                 }));
             }
+            crate::config_source_ui::new_buttons(ui, &i, doc, parent, &w.name, &mut asks);
             // ADR-0200: with the text generation module.
             if text_generation {
                 // ECM-037: a text discipline with its configuration objects, named after it.
@@ -2657,7 +3003,7 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         });
         ui.horizontal(|ui| {
             let tl = ui.label(i.tr("Type"));
-            ui.add(egui::TextEdit::singleline(&mut w.param_type).desired_width(80.0))
+            type_picker(ui, &i, doc, "config_new_type", parent, &mut w.param_type)
                 .labelled_by(tl.id);
             if ui.button(i.tr("New parameter")).clicked() {
                 let (n, ty) = (w.name.clone(), w.param_type.clone());
@@ -2674,6 +3020,69 @@ pub fn libraries(state: &mut AppState, ui: &mut egui::Ui) {
         .map(|a| a.id);
     finder_section(ui, &i, &mut w.finder, scope, &mut asks);
     report(state, asks);
+}
+
+/// The choice of a parameter type (ECM-012): the general, PLC and 3D layout types and the
+/// components `from` sees, narrowed by a filter.
+fn type_picker(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    from: ObjectId,
+    ty: &mut String,
+) -> egui::Response {
+    let filter_id = ui.make_persistent_id(("type_filter", salt));
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(ty.as_str())
+        .height(320.0)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
+            let l = ui.label(i.tr("Filter"));
+            ui.text_edit_singleline(&mut filter).labelled_by(l.id);
+            let mut classes: Vec<String> = doc
+                .of_class(cc::CLASS_CLASS)
+                .filter(|c| cm::visible(doc, from, c.id))
+                .map(|c| cm::absolute_name(doc, c.id))
+                .collect();
+            classes.sort();
+            let wanted = filter.trim().to_lowercase();
+            for (group, names) in [
+                ("General types", cc::BASIC_TYPES.map(String::from).to_vec()),
+                (
+                    "PLC types",
+                    seized_core::config_plc_types::names()
+                        .map(String::from)
+                        .collect(),
+                ),
+                (
+                    "3D layout types",
+                    seized_core::config_layout3d::TYPES
+                        .iter()
+                        .map(|(n, _)| n.to_string())
+                        .collect(),
+                ),
+                ("Components", classes),
+            ] {
+                let mut names = names
+                    .into_iter()
+                    .filter(|n| n.to_lowercase().contains(&wanted))
+                    .peekable();
+                if names.peek().is_some() {
+                    ui.strong(i.tr(group));
+                }
+                for n in names {
+                    if ui.selectable_label(*ty == n, &n).clicked() {
+                        *ty = n;
+                        filter.clear();
+                        ui.close();
+                    }
+                }
+            }
+            ui.data_mut(|d| d.insert_temp(filter_id, filter));
+        })
+        .response
 }
 
 /// The library objects named like the one being made (ECM-004).
@@ -2719,9 +3128,16 @@ fn finder_section(
 ) {
     use seized_core::config_finder::Kind;
     // Its title says what is looked for.
-    let title = match f.kind {
-        Some(k) => format!("{}: {}", i.tr("Find"), i.tr(k.label())),
-        None => i.tr("Find").to_string(),
+    let kinds = if f.kinds.is_empty() {
+        i.tr("All").to_string()
+    } else {
+        let names: Vec<&str> = f.kinds.iter().map(|k| i.tr(k.label())).collect();
+        names.join(", ")
+    };
+    let title = if f.kinds.is_empty() {
+        i.tr("Find").to_string()
+    } else {
+        format!("{}: {kinds}", i.tr("Find"))
     };
     egui::CollapsingHeader::new(title)
         .id_salt("config_finder")
@@ -2747,11 +3163,23 @@ fn finder_section(
                 ui.checkbox(&mut f.in_selected, i.tr("Selected library only"));
                 let kl = ui.label(i.tr("Kind"));
                 egui::ComboBox::from_id_salt("config_finder_kind")
-                    .selected_text(f.kind.map_or(i.tr("All"), |k| i.tr(k.label())))
+                    .selected_text(kinds)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut f.kind, None, i.tr("All"));
+                        if ui
+                            .selectable_label(f.kinds.is_empty(), i.tr("All"))
+                            .clicked()
+                        {
+                            f.kinds.clear();
+                        }
                         for k in Kind::ALL {
-                            ui.selectable_value(&mut f.kind, Some(k), i.tr(k.label()));
+                            let mut on = f.kinds.contains(&k);
+                            if ui.checkbox(&mut on, i.tr(k.label())).changed() {
+                                f.kinds.retain(|x| *x != k);
+                                if on {
+                                    f.kinds.push(k);
+                                }
+                            }
                         }
                     })
                     .response
@@ -2835,6 +3263,7 @@ pub fn projects(state: &mut AppState, ui: &mut egui::Ui) {
         return;
     }
     confirm_delete(state, ui, &mut asks);
+    adding(state, ui, &mut asks);
     state.follow_editor();
     let on = state.config_marked();
     let i = state.i18n.clone();
@@ -3172,8 +3601,14 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     let (error_bg, warning_bg) = (state.config_error_colour(), state.config_warning_colour());
     let observe = state.observes_conditions();
     let notes = state.config_note_look();
+    let colours = state.code_colours();
     let w = state.config_workbench.as_mut().expect("checked");
     let doc = &w.model.as_ref().expect("checked").session.doc;
+    let fields = Fields {
+        i: &i,
+        doc,
+        colours,
+    };
     let Some(id) = w.selected else {
         ui.label(i.tr("Nothing selected"));
         return;
@@ -3181,11 +3616,12 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
     let Some(o) = doc.get(id) else { return };
     ui.label(cm::absolute_name(doc, id));
     if o.class == seized_core::config_param_def::DEF_CLASS {
-        definition_page(ui, &i, doc, o, &mut w.definition, &mut asks);
+        definition_page(ui, fields, o, &mut w.definition, &mut asks);
     }
     notes_section(ui, &i, doc, id, &notes, &mut w.notes, &mut asks);
     // ECM-009, ECM-010: resources of a library, a unit or a class.
-    if [cm::ASSEMBLY_CLASS, cm::UNIT_CLASS, cc::CLASS_CLASS].contains(&o.class.as_str())
+    if ([cm::ASSEMBLY_CLASS, cm::UNIT_CLASS, cc::CLASS_CLASS].contains(&o.class.as_str())
+        || seized_core::config_resource::path_key(o).is_some())
         && cm::assembly_of(doc, id).and_then(cm::kind) == Some(AssemblyKind::Library)
     {
         crate::config_resource_ui::section(ui, &i, doc, id, &mut w.resources, &mut asks);
@@ -3231,6 +3667,7 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
             ui.colored_label(ui.visuals().warn_fg_color, e);
         }
         if let Some(c) = cc::class_named(doc, o.text(cc::OF_KEY)) {
+            let brought = seized_core::config_param_def::installed_source(doc, id).is_some();
             egui::Grid::new("config_values")
                 .striped(true)
                 .show(ui, |ui| {
@@ -3243,6 +3680,23 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                                 let r = ui
                                     .link(&n)
                                     .on_hover_text(i.tr("Alt+click: open the defining component"));
+                                // ECM-021: the inspector on a formula's result.
+                                r.context_menu(|ui| {
+                                    if ui.button(i.tr("Inspect formula")).clicked() {
+                                        let n = n.clone();
+                                        asks.push(Box::new(move |s: &mut AppState| {
+                                            s.inspect_config(id, &n)?;
+                                            s.workbench()?.tools.inspect_parameter = n;
+                                            crate::dock::show_panel(
+                                                &mut s.dock,
+                                                &mut s.flyouts,
+                                                Tab::ConfigAnalysis,
+                                            );
+                                            Ok(())
+                                        }));
+                                        ui.close();
+                                    }
+                                });
                                 if r.clicked() && ui.input(|x| x.modifiers.alt) {
                                     asks.push(Box::new(move |s: &mut AppState| {
                                         s.open_config_editor(class)
@@ -3274,11 +3728,27 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                                             v.extreme_bg_color = error_bg;
                                             v.override_text_color = Some(egui::Color32::BLACK);
                                         }
-                                        formula_field(ui, salt, t, w, true, doc, &Place::of(id))
+                                        fields.formula(ui, salt, t, w, true, &Place::of(id))
                                     })
                                     .inner
                                     .labelled_by(pl.id)
                                 });
+                                // ECM-019: a result naming objects opens them.
+                                let named = crate::config_tools_ui::objects_in(&d);
+                                if !named.is_empty() && ui.small_button(i.tr("Open")).clicked() {
+                                    asks.push(Box::new(move |s: &mut AppState| {
+                                        s.open_config_objects(&named)
+                                    }));
+                                }
+                                // ECM-013: an Image is chosen as a file.
+                                if cc::param_type(doc, p) == "Image"
+                                    && ui.small_button(i.tr("Browse…")).clicked()
+                                {
+                                    let n = n.clone();
+                                    asks.push(Box::new(move |s: &mut AppState| {
+                                        s.choose_config_image(id, &n)
+                                    }));
+                                }
                                 if left {
                                     let n = n.clone();
                                     asks.push(Box::new(move |s: &mut AppState| {
@@ -3308,11 +3778,30 @@ pub fn properties(state: &mut AppState, ui: &mut egui::Ui) {
                         }
                         // ECM-016: a project value or formula moves to the library.
                         let own = seized_core::config_param_def::has_project_value(doc, id, &n);
-                        if own && ui.small_button(i.tr("Move to library")).clicked() {
-                            asks.push(Box::new(move |s: &mut AppState| {
-                                s.move_config_formula(id, &n)
-                            }));
-                        }
+                        ui.horizontal(|ui| {
+                            if own && ui.small_button(i.tr("Move to library")).clicked() {
+                                let n = n.clone();
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.move_config_formula(id, &n)
+                                }));
+                            }
+                            // The component a class brought: that class may set it instead.
+                            if own
+                                && brought
+                                && ui
+                                    .small_button(i.tr("Move to installed component"))
+                                    .on_hover_text(
+                                        i.tr(
+                                            "Every component this class brings from now on has it",
+                                        ),
+                                    )
+                                    .clicked()
+                            {
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.move_config_formula_installed(id, &n)
+                                }));
+                            }
+                        });
                         ui.end_row();
                     }
                 });
@@ -3427,12 +3916,12 @@ fn extension_buttons(
 /// selection values, standardized; saved together.
 fn definition_page(
     ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    doc: &Document,
+    fields: Fields<'_>,
     o: &seized_core::object::Object,
     draft: &mut Option<(ObjectId, DefinitionDraft)>,
     asks: &mut Vec<Ask>,
 ) {
+    let i = fields.i;
     let saved = DefinitionDraft::of(o);
     if draft.as_ref().is_none_or(|(id, _)| *id != o.id) {
         *draft = Some((o.id, saved.clone()));
@@ -3450,21 +3939,20 @@ fn definition_page(
         let width = ui.spacing().text_edit_width;
         for (label, value) in [("Validity", &mut d.validity), ("Warning", &mut d.warning)] {
             let l = ui.label(i.tr(label));
-            formula_field(
-                ui,
-                ("config_definition", label),
-                value,
-                width,
-                true,
-                doc,
-                &Place::default(),
-            )
-            .labelled_by(l.id);
+            fields
+                .formula(
+                    ui,
+                    ("config_definition", label),
+                    value,
+                    width,
+                    true,
+                    &Place::default(),
+                )
+                .labelled_by(l.id);
             ui.end_row();
         }
         let l = ui.label(i.tr("Selection values"));
-        ui.add(crate::widgets::multiline(&mut d.selection).desired_rows(3))
-            .labelled_by(l.id);
+        selection_table(ui, i, l.id, &mut d.selection);
         ui.end_row();
     });
     ui.checkbox(&mut d.standardized, i.tr("Standardized"));
@@ -3476,6 +3964,51 @@ fn definition_page(
         asks.push(Box::new(move |s: &mut AppState| {
             s.save_config_parameter(id, &d)
         }));
+    }
+}
+
+/// The table of selection values (ECM-012), one row per value.
+/// The popup menu of a row copies the values, adds and removes.
+fn selection_table(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    label: egui::Id,
+    rows: &mut Vec<String>,
+) {
+    let (mut insert, mut remove, mut copy) = (None, None, false);
+    ui.vertical(|ui| {
+        for (k, row) in rows.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                let r = ui
+                    .add(egui::TextEdit::singleline(row).id_salt(("selection_value", k)))
+                    .labelled_by(label);
+                if ui.small_button(i.tr("Remove")).clicked() {
+                    remove = Some(k);
+                }
+                r.context_menu(|ui| {
+                    if ui.button(i.tr("Insert row above")).clicked() {
+                        insert = Some(k);
+                        ui.close();
+                    }
+                    if ui.button(i.tr("Copy all values")).clicked() {
+                        copy = true;
+                        ui.close();
+                    }
+                });
+            });
+        }
+        if ui.button(i.tr("Add value")).clicked() {
+            insert = Some(rows.len());
+        }
+    });
+    if copy {
+        ui.ctx().copy_text(rows.join("\n"));
+    }
+    if let Some(k) = remove {
+        rows.remove(k);
+    }
+    if let Some(k) = insert {
+        rows.insert(k, String::new());
     }
 }
 
@@ -3524,6 +4057,7 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         Some(seized_core::config_action::ACTION_CLASS) => {
             return crate::config_action_ui::editor(state, ui, id);
         }
+        Some(c) if cs::is_source(c) => return crate::config_source_ui::editor(state, ui, id),
         Some(cm::ASSEMBLY_CLASS) => return crate::config_assembly_ui::editor(state, ui, id),
         _ => {}
     }
@@ -3532,6 +4066,7 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
     // ECM-046: the preferences may keep macro editing to the external program.
     let edit_externally = state.model_flag("config_model.edit_macros_externally");
     // ECA-045: where a relative image lies.
+    let colours = state.code_colours();
     let image_folder = state.config_image_folder().ok().flatten();
     // ECT-013: a class without an image of its own shows its architecture component's.
     let inherited_image: Option<String> = state.config_doc().and_then(|doc| {
@@ -3576,6 +4111,7 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
         Some("Installed components"),
         form_editor.then_some("Form UI"),
         scripting.then_some("Methods"),
+        Some("Interfaces"),
     ];
     ui.horizontal(|ui| {
         pages.bar(ui, &i, &names);
@@ -3650,6 +4186,16 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                         ui.label("");
                         ui.checkbox(&mut d.is_abstract, i.tr("Abstract"));
                         ui.end_row();
+                        ui.label("");
+                        ui.checkbox(&mut d.is_interface, i.tr("Interface"))
+                            .on_hover_text(i.tr(
+                                "It names the parameters a component has to have, and has no \
+                                 components of its own",
+                            ));
+                        ui.end_row();
+                        if let Some(l) = d.level.as_mut() {
+                            level_rows(ui, &i, doc, id, l);
+                        }
                         let l = ui.label(i.tr("Resource"));
                         ui.text_edit_singleline(&mut d.resource).labelled_by(l.id);
                         ui.end_row();
@@ -3705,6 +4251,11 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                     });
             }
             1 => {
+                let fields = Fields {
+                    i: &i,
+                    doc,
+                    colours,
+                };
                 egui::Grid::new(("config_params", id))
                     .striped(true)
                     .show(ui, |ui| {
@@ -3714,36 +4265,45 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                             .collect();
                         ui.end_row();
                         let width = ui.spacing().text_edit_width;
-                        for (k, (_, n, ty, c, f)) in d.parameters.iter_mut().enumerate() {
+                        let mut remove = None;
+                        for (k, (saved, n, ty, c, f)) in d.parameters.iter_mut().enumerate() {
                             ui.text_edit_singleline(n).labelled_by(heads[0]);
-                            ui.label(ty.as_str());
+                            // A parameter keeps the type it was made with.
+                            if saved.is_some() {
+                                ui.label(ty.as_str());
+                            } else {
+                                type_picker(ui, &i, doc, ("config_param_type", id, k), id, ty)
+                                    .labelled_by(heads[1]);
+                            }
                             ui.text_edit_singleline(c).labelled_by(heads[2]);
-                            formula_field(
-                                ui,
-                                ("config_formula", id, k),
-                                f,
-                                width,
-                                true,
-                                doc,
-                                &Place::of(id),
-                            )
-                            .labelled_by(heads[3]);
+                            let salt = ("config_formula", id, k);
+                            fields
+                                .formula(ui, salt, f, width, true, &Place::of(id))
+                                .labelled_by(heads[3]);
+                            if ui
+                                .small_button(i.tr("Remove"))
+                                .on_hover_text(i.tr("With the values components have for it"))
+                                .clicked()
+                            {
+                                remove = Some(k);
+                            }
                             ui.end_row();
                         }
-                    });
-                ui.horizontal(|ui| {
-                    for ty in cc::BASIC_TYPES {
-                        if ui.small_button(format!("+ {}", i.tr(ty))).clicked() {
-                            d.parameters.push((
-                                None,
-                                format!("P{}", d.parameters.len() + 1),
-                                ty.to_string(),
-                                String::new(),
-                                String::new(),
-                            ));
+                        if let Some(k) = remove {
+                            d.removed.extend(d.parameters.remove(k).0);
                         }
-                    }
-                });
+                    });
+                if ui.button(i.tr("Add parameter")).clicked() {
+                    // Of the type of the one before: parameters often come in groups.
+                    let ty = d.parameters.last().map_or("String", |p| p.2.as_str());
+                    d.parameters.push((
+                        None,
+                        format!("P{}", d.parameters.len() + 1),
+                        ty.to_string(),
+                        String::new(),
+                        String::new(),
+                    ));
+                }
                 // ECM-012: a parameter defined once in a library, attached by reference.
                 let al = ui.label(i.tr("Attach parameter"));
                 egui::ComboBox::from_id_salt(("config_attach", id))
@@ -3780,10 +4340,16 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
                 });
             }
             4 => methods = true,
+            5 => interfaces_page(ui, &i, doc, id, d),
             _ => {
-                installed_page(ui, &i, doc, id, d, &offer, &mut asks);
+                let fields = Fields {
+                    i: &i,
+                    doc,
+                    colours,
+                };
+                installed_page(ui, fields, id, d, &offer, &mut asks);
                 ui.separator();
-                placeholders_page(ui, &i, doc, id, d);
+                placeholders_page(ui, fields, id, d);
             }
         }
     }
@@ -3800,13 +4366,13 @@ pub fn editor(state: &mut AppState, ui: &mut egui::Ui, id: ObjectId) {
 /// one numbered.
 fn installed_page(
     ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    doc: &Document,
+    fields: Fields<'_>,
     class: ObjectId,
     d: &mut ClassDraft,
     offer: &[(String, Vec<String>)],
     asks: &mut Vec<Ask>,
 ) {
+    let Fields { i, doc, .. } = fields;
     let add = |d: &mut ClassDraft, of: &str| {
         let base = of.rsplit('.').next().unwrap_or(of);
         let name = d.free_name(base);
@@ -3881,7 +4447,9 @@ fn installed_page(
                 let dl = ui.label(i.tr("Disabled"));
                 let on = !inst.inherited;
                 let salt = ("config_disabler", k);
-                formula_field(ui, salt, &mut inst.disabler, 120.0, on, doc, &at).labelled_by(dl.id);
+                fields
+                    .formula(ui, salt, &mut inst.disabler, 120.0, on, &at)
+                    .labelled_by(dl.id);
                 if inst.inherited {
                     ui.weak(i.tr("Inherited"));
                     if ui
@@ -3930,8 +4498,26 @@ fn installed_page(
                                 let pl = ui.label(p.as_str());
                                 let w = ui.spacing().text_edit_width;
                                 let salt = ("config_installed_value", k, p.as_str());
-                                formula_field(ui, salt, t, w, !inst.inherited, doc, &at)
+                                fields
+                                    .formula(ui, salt, t, w, !inst.inherited, &at)
                                     .labelled_by(pl.id);
+                                // ECM-016: the formula to this class, an interface formula
+                                // staying here.
+                                if let Some(installed) = inst.id.filter(|_| !t.is_empty())
+                                    && !inst.inherited
+                                    && ui
+                                        .small_button(i.tr("Move to this component"))
+                                        .on_hover_text(i.tr(
+                                            "It becomes a parameter of this component, which \
+                                             the installed one then reads",
+                                        ))
+                                        .clicked()
+                                {
+                                    let p = p.clone();
+                                    asks.push(Box::new(move |s: &mut AppState| {
+                                        s.move_config_formula_up(class, installed, &p)
+                                    }));
+                                }
                                 // ECM-008: what holds where nothing is set here.
                                 if let Some((_, b)) = base.filter(|_| t.is_empty()) {
                                     ui.weak(format!("{} {b}", i.tr("Inherited:")));
@@ -3986,6 +4572,118 @@ fn installed_page(
         .labelled_by(al.id);
 }
 
+/// The rules of a level component (ECC-008): whether it may stand on the configuration root
+/// and which levels may go into it.
+fn level_rows(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    id: ObjectId,
+    level: &mut LevelDraft,
+) {
+    ui.label("");
+    ui.checkbox(&mut level.top, i.tr("Top level"))
+        .on_hover_text(i.tr("Its components may stand on the configuration root"));
+    ui.end_row();
+    // The levels of the model; one named in the rules stays when its class is gone.
+    let mut names: Vec<String> = doc
+        .of_class(cc::CLASS_CLASS)
+        .filter(|c| cc::level_of(doc, c).is_some_and(|l| l.id == c.id) && !cc::is_interface(c))
+        .filter(|c| cm::visible(doc, id, c.id) || cm::visible(doc, c.id, id))
+        .map(|c| cm::name(c).to_string())
+        .chain(level.below.iter().cloned())
+        .collect();
+    names.sort();
+    names.dedup();
+    let l = ui.label(i.tr("Permitted sublevels"));
+    let shown = if level.below.is_empty() {
+        i.tr("None").to_string()
+    } else {
+        level.below.join(", ")
+    };
+    egui::ComboBox::from_id_salt(("config_levels", id))
+        .selected_text(shown)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            for n in names {
+                let mut on = level.below.contains(&n);
+                if ui.checkbox(&mut on, &n).changed() {
+                    level.below.retain(|x| *x != n);
+                    if on {
+                        level.below.push(n);
+                        level.below.sort();
+                    }
+                }
+            }
+        })
+        .response
+        .labelled_by(l.id);
+    ui.end_row();
+}
+
+/// The Interfaces page (ECM-024): the interfaces the class implements, or as an interface
+/// extends, with where each is declared; its own before the inherited ones.
+fn interfaces_page(
+    ui: &mut egui::Ui,
+    i: &crate::i18n::I18n,
+    doc: &Document,
+    id: ObjectId,
+    d: &mut ClassDraft,
+) {
+    let inherited: Vec<(String, ObjectId)> = doc
+        .get(id)
+        .map(|c| cc::declared_interfaces(doc, c))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(n, from)| *from != id && !d.interfaces.contains(n))
+        .collect();
+    let mut remove = None;
+    egui::Grid::new(("config_interfaces", id))
+        .num_columns(3)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.strong(i.tr("Interface"));
+            ui.strong(i.tr("Declared in"));
+            ui.end_row();
+            for (k, n) in d.interfaces.iter().enumerate() {
+                ui.label(n);
+                ui.label(cm::absolute_name(doc, id));
+                if ui.small_button(i.tr("Remove")).clicked() {
+                    remove = Some(k);
+                }
+                ui.end_row();
+            }
+            for (n, from) in &inherited {
+                ui.weak(n);
+                ui.weak(cm::absolute_name(doc, *from));
+                ui.end_row();
+            }
+        });
+    if let Some(k) = remove {
+        d.interfaces.remove(k);
+    }
+    let own = cm::absolute_name(doc, id);
+    let mut offered: Vec<String> = doc
+        .of_class(cc::CLASS_CLASS)
+        .filter(|c| cc::is_interface(c) && cm::visible(doc, id, c.id) && !cc::is_a(doc, c, &own))
+        .map(|c| cm::absolute_name(doc, c.id))
+        .filter(|n| !d.interfaces.contains(n))
+        .collect();
+    offered.sort();
+    let l = ui.label(i.tr("Add interface"));
+    egui::ComboBox::from_id_salt(("config_add_interface", id))
+        .selected_text("…")
+        .show_ui(ui, |ui| {
+            for n in offered {
+                if ui.selectable_label(false, &n).clicked() {
+                    d.interfaces.push(n);
+                }
+            }
+        })
+        .response
+        .labelled_by(l.id);
+}
+
 /// Where a formula of a component of class `of` standing in class `owner` is evaluated
 /// (ECC-035).
 fn inside(doc: &Document, owner: ObjectId, of: &str) -> Place {
@@ -3999,14 +4697,10 @@ fn inside(doc: &Document, owner: ObjectId, of: &str) -> Place {
 /// The placeholders of a component (ECC-007, ECM-024): name, type (a class or interface),
 /// multiplicity, the extension-point flag and the selection formula; inherited ones
 /// read-only.
-fn placeholders_page(
-    ui: &mut egui::Ui,
-    i: &crate::i18n::I18n,
-    doc: &Document,
-    class: ObjectId,
-    d: &mut ClassDraft,
-) {
+fn placeholders_page(ui: &mut egui::Ui, fields: Fields<'_>, class: ObjectId, d: &mut ClassDraft) {
+    let Fields { i, doc, .. } = fields;
     ui.strong(i.tr("Placeholders"));
+    let mut remove = None;
     for (k, p) in d.placeholders.iter_mut().enumerate() {
         ui.push_id(("config_placeholder", k), |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -4022,25 +4716,24 @@ fn placeholders_page(
                 }
                 let l = ui.label(i.tr("Selection formula"));
                 let salt = ("config_selection", k);
-                formula_field(
-                    ui,
-                    salt,
-                    &mut p.selection,
-                    160.0,
-                    on,
-                    doc,
-                    &inside(doc, class, &p.ty),
-                )
-                .labelled_by(l.id);
+                let at = inside(doc, class, &p.ty);
+                fields
+                    .formula(ui, salt, &mut p.selection, 160.0, on, &at)
+                    .labelled_by(l.id);
                 ui.add_enabled(
                     on,
                     egui::Checkbox::new(&mut p.extension, i.tr("Extension point")),
                 );
                 if p.inherited {
                     ui.weak(i.tr("Inherited"));
+                } else if ui.small_button(i.tr("Remove")).clicked() {
+                    remove = Some(k);
                 }
             });
         });
+    }
+    if let Some(k) = remove {
+        d.removed.extend(d.placeholders.remove(k).id);
     }
     if ui.button(i.tr("Add placeholder")).clicked() {
         let n = (1..)
@@ -4079,6 +4772,7 @@ pub fn editor_title(state: &AppState, id: ObjectId) -> Option<String> {
         .get(&id)
         .map(|d| &d.name)
         .or_else(|| w.actions.get(&id).map(|d| &d.name))
+        .or_else(|| w.source_editors.drafts.get(&id).map(|d| &d.name))
         .or_else(|| w.assemblies.get(&id).map(|d| &d.name))?;
     Some(format!(
         "{name}{}",
@@ -4096,6 +4790,7 @@ pub fn prune_editors(state: &mut AppState) {
     if let Some(w) = state.config_workbench.as_mut() {
         w.editors.retain(|id, _| open.contains(id));
         w.actions.retain(|id, _| open.contains(id));
+        w.source_editors.drafts.retain(|id, _| open.contains(id));
         w.assemblies.retain(|id, _| open.contains(id));
         for (id, p) in &mut w.pages {
             if !open.contains(id) {
@@ -4466,7 +5161,7 @@ pub(crate) mod tests {
                 comment: "Rated torque".into(),
                 validity: "value > 50 and value < 100".into(),
                 warning: "between 50 and 100".into(),
-                selection: String::new(),
+                selection: Vec::new(),
                 standardized: true,
             },
         )
@@ -4766,8 +5461,19 @@ pub(crate) mod tests {
         assert_eq!(doc.of_class(cc::INSTANCE_CLASS).count(), 0);
         // The views render: the confirmation, the selector, the project buttons.
         let machine = cc::class_named(doc, "L.Machine").unwrap().id;
+        // ECM-017: the marked results of the finder go into an empty project in one step.
+        let top = level_name(doc, cc::class_named(doc, "L.Machine").unwrap());
+        assert_eq!(top, "Machine");
+        s.select_config(root).unwrap();
+        s.focused_tab = None;
+        s.config_workbench.as_mut().unwrap().finder.query.text = "Machine".into();
+        s.run_config_find(None).unwrap();
+        let f = &mut s.config_workbench.as_mut().unwrap().finder;
+        f.marked.fill(true);
+        s.insert_config_found().unwrap();
+        assert!(s.config_doc().unwrap().children(root).count() >= 1);
         let w = s.config_workbench.as_mut().unwrap();
-        w.confirm_delete = vec![machine];
+        w.confirm_delete = vec![(machine, true)];
         w.selector_base = "L.Machine".into();
         w.selected = Some(root);
         let mut h = egui_kittest::Harness::<crate::actions::tests::Checked>::builder()
@@ -4793,7 +5499,7 @@ pub(crate) mod tests {
             let f = &mut s.config_workbench.as_mut().unwrap().finder;
             f.query.text = "^(Feeder|Machine)$".into();
             f.query.regex = true;
-            f.kind = Some(seized_core::config_finder::Kind::Class);
+            f.kinds = vec![seized_core::config_finder::Kind::Class];
             f.export_path = tmp.path().join("found.csv").display().to_string();
             f.headings = true;
         }

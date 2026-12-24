@@ -5,7 +5,9 @@
 
 use eframe::egui;
 use seized_core::config_assist::{self, Completion};
-use seized_core::object::{Document, ObjectId};
+use seized_core::object::ObjectId;
+
+use crate::config_assist_ui::Fields;
 use seized_io::config_form_outline::{self as outline, Edit, NodeKind};
 use seized_io::config_form_schema::{self as schema, Assist, Problem};
 
@@ -332,7 +334,12 @@ pub fn show(state: &mut AppState, ui: &mut egui::Ui, class: ObjectId) {
     }
     ui.separator();
     if s.design {
-        design(ui, &i, &mut s, class, state.config_doc(), &mut asks);
+        let fields = state.config_doc().map(|doc| Fields {
+            i: &i,
+            doc,
+            colours: state.code_colours(),
+        });
+        design(ui, &i, &mut s, class, fields, &mut asks);
     } else {
         let palette = palette(ui, &state.xml_colours());
         source(ui, &i, &mut s, class, &palette, &mut asks);
@@ -364,9 +371,8 @@ fn source(
     let out = egui::ScrollArea::vertical()
         .max_height(ui.available_height() - 80.0)
         .show(ui, |ui| {
-            crate::widgets::multiline(&mut s.text)
+            crate::widgets::code(&mut s.text)
                 .id(id)
-                .code_editor()
                 .desired_width(f32::INFINITY)
                 .desired_rows(30)
                 .layouter(&mut layouter)
@@ -459,7 +465,7 @@ fn design(
     i: &crate::i18n::I18n,
     s: &mut FormSource,
     class: ObjectId,
-    doc: Option<&Document>,
+    fields: Option<Fields<'_>>,
     asks: &mut Vec<Ask>,
 ) {
     if s.text.trim().is_empty() {
@@ -481,14 +487,13 @@ fn design(
     // The field of the value being typed: Enter or leaving it accepts, Esc drops it.
     let field = |ui: &mut egui::Ui, e: &mut DesignEdit| -> Option<bool> {
         let formula = matches!(e.what, DesignField::Attribute(..));
-        let r = match (doc, formula) {
-            (Some(doc), true) => crate::config_assist_ui::formula_field(
+        let r = match (fields, formula) {
+            (Some(f), true) => f.formula(
                 ui,
                 "config_form_design_value",
                 &mut e.text,
                 320.0,
                 true,
-                doc,
                 &config_assist::Place::of(class),
             ),
             _ => ui.add(

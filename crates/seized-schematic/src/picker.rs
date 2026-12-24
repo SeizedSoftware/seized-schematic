@@ -96,6 +96,8 @@ pub enum FileKind {
     TaskFilters,
     /// Model variables (ECA-033).
     ModelVariables,
+    /// Model data of the configurator (ECM-030).
+    ModelExchange,
     /// Configurator projects and their templates (ECM-006).
     Imx,
     ExcelWorkbook,
@@ -164,6 +166,10 @@ impl FileKind {
             FileKind::Csv => ("CSV", &["csv"]),
             FileKind::HarnessTemplate => ("Drawing template", &["json"]),
             FileKind::ModelVariables => ("Model variables", &["mdv"]),
+            FileKind::ModelExchange => (
+                "Model exchange file",
+                &[seized_core::config_exchange::EXTENSION],
+            ),
             FileKind::Imx => ("IMX", &["imx"]),
             FileKind::ExcelWorkbook => ("Excel", &["xls", "xlsx", "xlsm"]),
             FileKind::ImportScheme => ("Stylesheet or schema", &["xsl", "xslt", "xml"]),

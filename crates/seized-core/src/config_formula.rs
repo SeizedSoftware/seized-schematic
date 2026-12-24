@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 /// A token of a formula.
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
-    Int(i32),
+    Int(i128),
     Real(f64),
     Str(String),
     Ident(String),
@@ -118,7 +118,7 @@ fn lex(src: &str, starts: &mut Vec<usize>, at: &mut usize) -> Result<Vec<Tok>, S
             } else {
                 Tok::Int(
                     text.parse()
-                        .map_err(|_| format!("{text} is too large for an Integer"))?,
+                        .map_err(|_| format!("{text} is too large a number"))?,
                 )
             });
         } else if ch == '$' || ch == '§' || ch.is_alphabetic() || ch == '_' {
@@ -214,6 +214,7 @@ fn write_literal(f: &mut std::fmt::Formatter<'_>, d: &Datum) -> std::fmt::Result
         Datum::Null => f.write_str("null"),
         Datum::Bool(b) => write!(f, "{b}"),
         Datum::Int(i) => write!(f, "{i}"),
+        Datum::Whole(i) => write!(f, "{i}"),
         Datum::Real(r) => f.write_str(&real_text(*r)),
         Datum::Str(s) => {
             f.write_str("'")?;
@@ -391,6 +392,84 @@ impl std::fmt::Display for Expr {
             Expr::Range(a, b) => write!(f, "{}..{}", Operand(a), Operand(b)),
         }
     }
+}
+
+/// `e`, a formula of the component installed as `name`, written so that it gives the same on
+/// the component around it (ECM-016): `this` becomes `§name`, `mc` the component itself, and
+/// bare parameters (`is_parameter` tells them) and methods are asked of `§name`. Block, `let` and `trigger` names stay.
+pub fn seen_from_outside(e: &Expr, name: &str, is_parameter: &dyn Fn(&str) -> bool) -> Expr {
+    /// The component, and what its parameters are.
+    type Inner<'a> = (Expr, &'a dyn Fn(&str) -> bool);
+    fn go(e: &Expr, inner: &Inner, bound: &mut Vec<String>) -> Expr {
+        fn all(l: &[Expr], inner: &Inner, bound: &mut Vec<String>) -> Vec<Expr> {
+            l.iter().map(|x| go(x, inner, bound)).collect()
+        }
+        let of = |m: &str, args| Expr::Call(Box::new(inner.0.clone()), m.into(), args);
+        match e {
+            Expr::This => inner.0.clone(),
+            Expr::Mc => Expr::This,
+            Expr::Lit(_) | Expr::MRoot => e.clone(),
+            Expr::Param(p) => Expr::Member(Box::new(inner.0.clone()), p.clone()),
+            // `parameter` names the parameter being evaluated, `trigger` its caller's.
+            Expr::Name(n) if bound.contains(n) || n == "trigger" || n == "parameter" => e.clone(),
+            Expr::Name(n) if inner.1(n) => Expr::Member(Box::new(inner.0.clone()), n.clone()),
+            Expr::Name(n) => of(n, Vec::new()),
+            Expr::Func(f, a) if f == "parameter" => of(f, all(a, inner, bound)),
+            Expr::Func(f, a) => Expr::Func(f.clone(), all(a, inner, bound)),
+            Expr::Construct(k, a) => Expr::Construct(k.clone(), all(a, inner, bound)),
+            Expr::Member(t, p) => Expr::Member(Box::new(go(t, inner, bound)), p.clone()),
+            Expr::Call(t, m, a) => Expr::Call(
+                Box::new(go(t, inner, bound)),
+                m.clone(),
+                all(a, inner, bound),
+            ),
+            Expr::Unary(op, x) => Expr::Unary(op, Box::new(go(x, inner, bound))),
+            Expr::Binary(op, l, r) => Expr::Binary(
+                op,
+                Box::new(go(l, inner, bound)),
+                Box::new(go(r, inner, bound)),
+            ),
+            Expr::Cond(c, a, b) => Expr::Cond(
+                Box::new(go(c, inner, bound)),
+                Box::new(go(a, inner, bound)),
+                Box::new(go(b, inner, bound)),
+            ),
+            Expr::Block(names, body) => {
+                let n = bound.len();
+                bound.extend(names.iter().cloned());
+                let body = go(body, inner, bound);
+                bound.truncate(n);
+                Expr::Block(names.clone(), Box::new(body))
+            }
+            Expr::Let(defs, body) => {
+                let n = bound.len();
+                let defs = defs
+                    .iter()
+                    .map(|(d, x)| {
+                        let x = go(x, inner, bound);
+                        bound.push(d.clone());
+                        (d.clone(), x)
+                    })
+                    .collect();
+                let body = go(body, inner, bound);
+                bound.truncate(n);
+                Expr::Let(defs, Box::new(body))
+            }
+            Expr::Switch(s, cases, d) => Expr::Switch(
+                Box::new(go(s, inner, bound)),
+                cases
+                    .iter()
+                    .map(|(l, r)| (all(l, inner, bound), go(r, inner, bound)))
+                    .collect(),
+                Box::new(go(d, inner, bound)),
+            ),
+            Expr::Range(a, b) => {
+                Expr::Range(Box::new(go(a, inner, bound)), Box::new(go(b, inner, bound)))
+            }
+        }
+    }
+    let inner = (Expr::Name(format!("§{name}")), is_parameter);
+    go(e, &inner, &mut Vec::new())
 }
 
 /// How deep formulas may nest (ADR-0182): set from the startup file's stack size, 400
@@ -629,7 +708,7 @@ impl Parser {
         let t = self.peek().cloned().ok_or("The formula ends too early")?;
         self.k += 1;
         Ok(match t {
-            Tok::Int(i) => Expr::Lit(Datum::Int(i)),
+            Tok::Int(i) => Expr::Lit(Datum::whole(i)),
             Tok::Real(r) => Expr::Lit(Datum::Real(r)),
             Tok::Str(s) => Expr::Lit(Datum::Str(s)),
             Tok::Param(p) => Expr::Param(p),
@@ -898,6 +977,125 @@ pub fn receiver(
     Ok((component, name))
 }
 
+/// The functions and methods whose text argument is an object's absolute name.
+const NAMING: &[&str] = &[
+    "absRef",
+    "existsRef",
+    "existsType",
+    "isKindOf",
+    "isTypeOf",
+    "mos",
+    "ref",
+    "rmos",
+    "type",
+];
+
+/// An absolute name written in a formula's text (ECM-020): the function it is given to and
+/// where the name stands, between its quotes, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenName {
+    pub function: &'static str,
+    pub at: std::ops::Range<usize>,
+}
+
+/// The absolute names formula `text` gives to functions such as `type` and `ref`. Found in
+/// the text, not the tree, so that rewriting one keeps the comments and the spacing.
+pub fn written_names(text: &str) -> Vec<WrittenName> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    // The identifier just read, and the function whose argument list was just opened.
+    let mut word = 0..0;
+    let mut function: Option<&'static str> = None;
+    let mut k = 0;
+    while k < b.len() {
+        match b[k] {
+            b'/' if b.get(k + 1) == Some(&b'/') => {
+                while k < b.len() && b[k] != b'\n' {
+                    k += 1;
+                }
+                continue;
+            }
+            b'/' if b.get(k + 1) == Some(&b'*') => {
+                let mut depth = 0;
+                while k < b.len() {
+                    if b[k..].starts_with(b"/*") {
+                        depth += 1;
+                        k += 2;
+                    } else if b[k..].starts_with(b"*/") {
+                        depth -= 1;
+                        k += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        k += 1;
+                    }
+                }
+                continue;
+            }
+            b'\'' => {
+                let start = k + 1;
+                k = start;
+                while k < b.len() && b[k] != b'\'' {
+                    k += if b[k] == b'\\' { 2 } else { 1 };
+                }
+                if let Some(function) = function.take()
+                    && k < b.len()
+                {
+                    out.push(WrittenName {
+                        function,
+                        at: start..k,
+                    });
+                }
+                word = 0..0;
+            }
+            c if c.is_ascii_alphanumeric() || c == b'_' || !c.is_ascii() => {
+                let start = k;
+                while k < b.len()
+                    && (b[k].is_ascii_alphanumeric() || b[k] == b'_' || !b[k].is_ascii())
+                {
+                    k += 1;
+                }
+                word = start..k;
+                function = None;
+                continue;
+            }
+            b'(' => {
+                let name = &text[std::mem::take(&mut word)];
+                function = NAMING.iter().find(|n| **n == name).copied();
+            }
+            c if c.is_ascii_whitespace() => {}
+            _ => {
+                word = 0..0;
+                function = None;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Formula `text` with each name [`written_names`] finds replaced by what `new` gives for
+/// its function and itself; none when nothing changes.
+pub fn rewrite_names(
+    text: &str,
+    mut new: impl FnMut(&'static str, &str) -> Option<String>,
+) -> Option<String> {
+    let mut out = String::new();
+    let mut end = 0;
+    for w in written_names(text) {
+        if let Some(n) = new(w.function, &text[w.at.clone()]) {
+            out.push_str(&text[end..w.at.start]);
+            out.push_str(&n);
+            end = w.at.end;
+        }
+    }
+    (end > 0).then(|| {
+        out.push_str(&text[end..]);
+        out
+    })
+}
+
 /// Whether `text` is a formula: it starts with `=`.
 pub fn is_formula(text: &str) -> bool {
     text.trim_start().starts_with('=')
@@ -971,7 +1169,10 @@ pub fn csv_query(
         ));
     }
     let path = base.join(&source.file);
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
+    let text = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| crate::config_source::decode(&b, &source.encoding))
+        .map_err(|e| format!("{}: {e}", path.display()));
     match request {
         Request::Available => Ok(Table {
             columns: vec!["available".into()],
@@ -1055,6 +1256,30 @@ pub fn profile(time: std::time::Duration, name: impl FnOnce() -> String) {
 /// already evaluated until the cache is stopped (emptied). Stored values are always read.
 #[derive(Debug, Default)]
 pub struct Cache(std::cell::RefCell<std::collections::HashMap<(ObjectId, String), Datum>>);
+
+thread_local! {
+    /// The cache of the check running on this thread.
+    static SHARED: std::cell::RefCell<Option<std::rc::Rc<Cache>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f`, which changes nothing in the model, with one formula cache for every value it
+/// reads (ECM-022: a check of many components reads the same parameters again and again).
+pub fn with_shared_cache<T>(f: impl FnOnce() -> T) -> T {
+    /// Takes the cache away again, also when `f` panics.
+    struct Off(Option<std::rc::Rc<Cache>>);
+    impl Drop for Off {
+        fn drop(&mut self) {
+            SHARED.set(self.0.take());
+        }
+    }
+    let _off = Off(SHARED.replace(Some(std::rc::Rc::default())));
+    f()
+}
+
+/// The cache of the [`with_shared_cache`] running, if one is.
+pub(crate) fn shared_cache() -> Option<std::rc::Rc<Cache>> {
+    SHARED.with_borrow(Clone::clone)
+}
 
 impl Cache {
     /// How many results are kept.
@@ -1679,6 +1904,7 @@ impl<'d> Context<'d> {
             }
             Expr::Unary("-", x) => match self.eval(x, this)? {
                 Datum::Int(i) => Datum::Int(i.checked_neg().ok_or("Integer overflow")?),
+                Datum::Whole(i) => Datum::whole(i.checked_neg().ok_or("Integer overflow")?),
                 Datum::Real(r) => Datum::Real(-r),
                 Datum::Null => Datum::Null,
                 other => return Err(format!("- of a {}", type_name(&other))),
@@ -1882,6 +2108,8 @@ impl<'d> Context<'d> {
                 )
             }
             ("sessionID", []) => Datum::Str(format!("{}", std::process::id())),
+            // A model may come from anywhere: it does not get to read the secrets (ADR-0183).
+            ("systemProperty", [n]) if crate::config_source::is_secret(&text(n)?) => Datum::Null,
             ("systemProperty", [n]) => std::env::var(text(n)?).map_or(Datum::Null, Datum::Str),
             ("property", [k]) => self
                 .host()
@@ -2251,6 +2479,10 @@ impl<'d> Context<'d> {
             }
             (Datum::Int(i), "asDouble", []) => Datum::Real(f64::from(*i)),
             (Datum::Int(i), "asInteger", []) => Datum::Int(*i),
+            (Datum::Whole(i), "asDouble", []) => Datum::Real(*i as f64),
+            (Datum::Whole(_), "asInteger", []) => {
+                return Err("The number is too large for an Integer".into());
+            }
             (Datum::Real(r), "asDouble", []) => Datum::Real(*r),
             (Datum::Real(r), "asInteger", []) => Datum::Int(to_int(r.trunc())?),
             (Datum::Bool(b), "asBoolean", []) => Datum::Bool(*b),
@@ -3123,7 +3355,7 @@ fn collection_method(target: &Datum, m: &str, args: &[Datum]) -> Result<Option<D
 }
 
 fn is_num(d: &Datum) -> bool {
-    matches!(d, Datum::Int(_) | Datum::Real(_))
+    d.number().is_some()
 }
 
 fn to_int(r: f64) -> Result<i32, String> {
@@ -3147,6 +3379,7 @@ pub fn type_name(d: &Datum) -> &'static str {
         Datum::Null => "null",
         Datum::Bool(_) => "Boolean",
         Datum::Int(_) => "Integer",
+        Datum::Whole(_) => "whole number",
         Datum::Real(_) => "Real",
         Datum::Str(_) => "String",
         Datum::List(_) => "List",
@@ -3172,15 +3405,16 @@ fn arith_or_compare(op: &str, a: Datum, b: Datum) -> Result<Datum, String> {
         return Ok(Datum::Str(format!("{x}{y}")));
     }
     let ord: Option<Ordering> = match (&a, &b) {
-        (Datum::Int(x), Datum::Int(y)) => Some(x.cmp(y)),
-        (Datum::Int(_) | Datum::Real(_), Datum::Int(_) | Datum::Real(_)) => {
-            num(&a).partial_cmp(&num(&b))
+        (Datum::Int(_) | Datum::Whole(_), Datum::Int(_) | Datum::Whole(_)) => {
+            Some(a.as_whole().cmp(&b.as_whole()))
         }
+        _ if is_num(&a) && is_num(&b) => num(&a).partial_cmp(&num(&b)),
         (Datum::Str(x), Datum::Str(y)) => Some(x.cmp(y)),
         _ => None,
     };
     let eq = match (&a, &b) {
-        (Datum::Int(_) | Datum::Real(_), Datum::Int(_) | Datum::Real(_)) => num(&a) == num(&b),
+        (Datum::Whole(x), Datum::Whole(y)) => x == y,
+        _ if is_num(&a) && is_num(&b) => num(&a) == num(&b),
         _ => a == b,
     };
     let bad = || format!("{} {op} {}", type_name(&a), type_name(&b));
@@ -3209,7 +3443,21 @@ fn arith_or_compare(op: &str, a: Datum, b: Datum) -> Result<Datum, String> {
                 }
                 .ok_or("Integer overflow")?,
             ),
-            (Datum::Int(_) | Datum::Real(_), Datum::Int(_) | Datum::Real(_)) => {
+            // Beyond an Integer whole numbers stay exact, and as wide as they need to be.
+            (Datum::Int(_) | Datum::Whole(_), Datum::Int(_) | Datum::Whole(_)) => {
+                let (x, y) = (a.as_whole().expect("whole"), b.as_whole().expect("whole"));
+                Datum::whole(
+                    match op {
+                        "+" => x.checked_add(y),
+                        "-" => x.checked_sub(y),
+                        "*" => x.checked_mul(y),
+                        _ if y == 0 => return Err("Division by zero".into()),
+                        _ => x.checked_div(y),
+                    }
+                    .ok_or("Integer overflow")?,
+                )
+            }
+            _ if is_num(&a) && is_num(&b) => {
                 let (x, y) = (num(&a), num(&b));
                 // ECF-012: Double division follows IEEE (1.0/0.0 is infinite).
                 Datum::Real(match op {
@@ -3248,6 +3496,7 @@ fn scalar_text(d: &Datum) -> Option<String> {
     Some(match d {
         Datum::Str(s) => s.clone(),
         Datum::Int(i) => i.to_string(),
+        Datum::Whole(i) => i.to_string(),
         Datum::Real(r) => real_text(*r),
         Datum::Bool(b) => b.to_string(),
         _ => return None,
@@ -3502,16 +3751,15 @@ pub fn date(format: &str, now: chrono::DateTime<chrono::Local>) -> String {
 }
 
 fn num(d: &Datum) -> f64 {
-    match d {
-        Datum::Int(i) => f64::from(*i),
-        Datum::Real(r) => *r,
-        _ => f64::NAN,
-    }
+    d.number().unwrap_or(f64::NAN)
 }
 
 /// Evaluates formula `text` on component `this` (a test and console convenience).
 pub fn evaluate(doc: &Document, this: ObjectId, text: &str) -> Result<Datum, String> {
-    Context::new(doc).eval(&parse(text)?, this)
+    let shared = shared_cache();
+    Context::new(doc)
+        .cached(shared.as_deref())
+        .eval(&parse(text)?, this)
 }
 
 #[cfg(test)]

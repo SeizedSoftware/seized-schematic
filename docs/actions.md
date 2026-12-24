@@ -1322,6 +1322,7 @@ Channels: menus, command line, scripts.
 |---|---|---|---|---|
 | `FileName` | The model exchange file to write | no |  |  |
 | `Assemblies` | The libraries and projects to export, comma-separated; none: every one | yes |  |  |
+| `Exclude` | The units to leave out, by absolute name, comma-separated | yes |  |  |
 
 ## `config.export_model_variables`
 

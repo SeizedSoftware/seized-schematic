@@ -1457,6 +1457,8 @@ pub fn validate(s: &Scope, v: &Validators, text: &str) -> Result<Option<String>,
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImageSpec {
     pub file: String,
+    /// The image object, whose file may be in the model (ECM-027).
+    pub object: Option<ObjectId>,
     /// Clockwise, a multiple of 90 degrees.
     pub rotation: i32,
     pub scale: f64,
@@ -1471,6 +1473,7 @@ pub fn image(doc: &Document, d: &Datum) -> Result<ImageSpec, String> {
     use crate::config_source as cs;
     let plain = |file: String| ImageSpec {
         file,
+        object: None,
         rotation: 0,
         scale: 1.0,
         flip_h: false,
@@ -1496,6 +1499,7 @@ pub fn image(doc: &Document, d: &Datum) -> Result<ImageSpec, String> {
             let flag = |k: &str| matches!(get(k), Some((_, Datum::Bool(true))));
             Ok(ImageSpec {
                 file: object.text(cs::IMAGE_FILE_KEY).to_string(),
+                object: Some(object.id),
                 rotation: match get("rotation") {
                     Some((_, Datum::Int(r))) => r.rem_euclid(360),
                     _ => 0,

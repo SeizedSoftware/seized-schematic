@@ -21,6 +21,7 @@ pub mod harness_bookmarks;
 pub mod harness_files;
 pub mod harness_library;
 pub mod images;
+pub mod java_source;
 pub mod library_sync;
 pub mod macro_collection;
 pub mod macro_file;

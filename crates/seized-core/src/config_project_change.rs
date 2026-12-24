@@ -254,7 +254,12 @@ fn is_on_extension_point(doc: &Document, id: ObjectId) -> bool {
 fn scalar(d: &Datum) -> bool {
     matches!(
         d,
-        Datum::Null | Datum::Bool(_) | Datum::Int(_) | Datum::Real(_) | Datum::Str(_)
+        Datum::Null
+            | Datum::Bool(_)
+            | Datum::Int(_)
+            | Datum::Whole(_)
+            | Datum::Real(_)
+            | Datum::Str(_)
     )
 }
 
