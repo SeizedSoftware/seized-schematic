@@ -299,6 +299,8 @@ pub fn printing_with<T>(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use super::*;
     use crate::spool::{Spooler, SystemSpooler};
 
@@ -307,6 +309,8 @@ mod tests {
         // HDOC-047, with the printer Windows itself brings.
         let name = "Microsoft Print to PDF";
         if !SystemSpooler.printers().iter().any(|p| p.name == name) {
+            // Past the harness, which keeps what a passing test prints to itself.
+            let _ = writeln!(std::io::stderr(), "not tested: there is no {name}");
             return;
         }
         let paper = |options: &DriverChoices| {
