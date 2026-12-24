@@ -22,9 +22,10 @@ use seized_core::cloud::{
 };
 
 use seized_core::cloud::{
-    API, Accessories, Account, CloudScheme, ErrorBody, Folder, Item, ItemKind, LINKS, Me, Move,
-    NewAccount, NewFolder, NewRevisionedFile, NewTeam, NewToken, Older, PartEdit, PartRow, Removed,
-    Rename, RevisionedFile, SchemeFile, Shares, Subject, Team, Token, Transport, VERSION_HEADER,
+    API, Accessories, Account, CloudScheme, ErrorBody, Folder, Item, ItemKind, LINK, Me, Move,
+    MoveItem, NewAccount, NewFolder, NewRevisionedFile, NewTeam, NewToken, Older, PartEdit,
+    PartRow, Progress, Removed, Rename, RevisionedFile, SchemeFile, ShareInvitation, Shares,
+    Subject, Team, Token, Transport, VERSION_HEADER,
 };
 use seized_core::markup;
 use serde::Serialize;
@@ -358,6 +359,24 @@ impl Client {
         Self::answer(self.transport.upload("PUT", &path, &self.token, file)?)
     }
 
+    /// [`Client::upload`] of a project backup. With `unpack`, its documents and images also go
+    /// into `Documents` and `Images` below a folder named after it (CLD-030).
+    pub fn upload_project(
+        &self,
+        folder: &str,
+        name: &str,
+        file: &Path,
+        unpack: bool,
+    ) -> Result<Item, String> {
+        let path = format!(
+            "/folders/{}/{}/{}?unpack={unpack}",
+            segment(folder),
+            ItemKind::Project.segment(),
+            segment(name)
+        );
+        Self::answer(self.transport.upload("PUT", &path, &self.token, file)?)
+    }
+
     /// Downloads item `id` into the file at `to` (CLD-031).
     pub fn download(&self, id: &str, to: &Path) -> Result<(), String> {
         let path = format!("/items/{}/content", segment(id));
@@ -652,9 +671,28 @@ impl Client {
         )
     }
 
-    /// Publishes project `id` to the web viewer (CLD-033).
-    pub fn publish(&self, id: &str) -> Result<Item, String> {
+    /// Has the server draw project `id` as the next version in the web viewer (CLD-033). It
+    /// goes on after the answer: [`Client::publishing`].
+    pub fn publish(&self, id: &str) -> Result<Progress, String> {
         self.post(&format!("/items/{}/publish", segment(id)), &())
+    }
+
+    /// How far publishing project `id` is.
+    pub fn publishing(&self, id: &str) -> Result<Progress, String> {
+        self.get(&format!("/items/{}/publish", segment(id)))
+    }
+
+    /// Moves item `id` into folder `folder` (CLD-028).
+    pub fn move_item(&self, id: &str, folder: &str) -> Result<Item, String> {
+        let to = MoveItem {
+            folder: folder.to_string(),
+        };
+        self.post(&format!("/items/{}/move", segment(id)), &to)
+    }
+
+    /// Invites somebody into the organization and shares item `id` with them (CLD-029).
+    pub fn invite_to_item(&self, id: &str, n: &ShareInvitation) -> Result<Shares, String> {
+        self.post(&format!("/items/{}/invite", segment(id)), n)
     }
 
     /// A copy of project `id` in older format `format` (CLD-032).
@@ -679,11 +717,10 @@ impl Client {
         )?)
     }
 
-    /// Fetches what external link `secret` shares into the file at `to`, as its recipient does
-    /// (no token).
+    /// Fetches what external link `secret` shares into the file at `to`, as its recipient does.
     pub fn follow_link(&self, secret: &str, to: &Path) -> Result<(), String> {
-        let path = format!("{LINKS}/{}", segment(secret));
-        Self::done(self.transport.download(&path, "", to)?)
+        let path = format!("{LINK}/content");
+        Self::done(self.transport.download(&path, secret, to)?)
     }
 
     fn put<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T, String> {

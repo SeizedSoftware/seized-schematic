@@ -18,9 +18,11 @@ mod orders;
 mod pages;
 mod parts;
 mod production;
+mod program;
 mod revisions;
 mod schemes;
 pub mod service;
+mod shown;
 mod storage;
 mod tls;
 mod usage;
@@ -36,6 +38,7 @@ pub use catalog::{CatalogExtra, load_catalog};
 pub use downloads::load_downloads;
 pub use jobs::Results;
 pub use markups::{relay_mails, take_mails};
+pub use program::{Run, beside, process};
 pub use storage::older_name;
 pub use tls::Https;
 pub use usage::reports as usage_reports;
@@ -52,7 +55,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use rusqlite::{Connection, OptionalExtension, params};
 use seized_core::cloud::{
-    API, Account, ErrorBody, Folder, LINKS, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
+    API, Account, ErrorBody, Folder, LINK, MAX_UPLOAD, Me, NewAccount, NewFolder, NewTeam,
     NewToken, Team, Token, TokenInfo,
 };
 use seized_core::cloud_access::{Op, Role, role_allows};
@@ -256,6 +259,8 @@ pub struct Shared {
     pub(crate) free_storage: u64,
     /// The AI services the assistant may use (ADR-0323).
     pub(crate) assistants: Vec<String>,
+    /// The command line program that draws projects (ADR-0304).
+    pub(crate) program: program::Program,
 }
 
 impl Shared {
@@ -308,6 +313,9 @@ pub struct Options {
     /// The AI services organizations may use for the assistant with keys of their own, as
     /// [`assistant_service`] checks them. Without any there is no assistant.
     pub assistants: Vec<String>,
+    /// The command line program that draws and generates projects (ADR-0304). None by default:
+    /// projects are then published by the desktop only.
+    pub program: Option<PathBuf>,
 }
 
 pub use assistant::service as assistant_service;
@@ -494,6 +502,7 @@ impl Default for Options {
             proxies: Vec::new(),
             free_storage: FREE_STORAGE,
             assistants: Vec::new(),
+            program: None,
         }
     }
 }
@@ -587,6 +596,7 @@ async fn me(State(s): State<AppState>, h: HeaderMap) -> Result<axum::Json<Me>, A
             account: who.account,
             organization: who.organization,
             organization_name: name,
+            manages: who.manages,
         }))
     })
     .await
@@ -945,16 +955,35 @@ pub fn router_with(dir: &Path, options: Options) -> Result<Router, String> {
 }
 
 fn shared(dir: &Path, options: Options) -> Result<AppState, String> {
-    let callback = callbacks::http_callback();
-    shared_with(dir, options, callback, accounts::openid::network())
+    let program = options.program.clone().map(program::process);
+    shared_with(
+        dir,
+        options,
+        Outside {
+            program,
+            ..Outside::default()
+        },
+    )
 }
 
-fn shared_with(
-    dir: &Path,
-    options: Options,
+/// What the server reaches outside itself; tests put their own in place.
+struct Outside {
     callback: Callback,
     web: Web,
-) -> Result<AppState, String> {
+    program: Option<Run>,
+}
+
+impl Default for Outside {
+    fn default() -> Outside {
+        Outside {
+            callback: callbacks::http_callback(),
+            web: accounts::openid::network(),
+            program: None,
+        }
+    }
+}
+
+fn shared_with(dir: &Path, options: Options, outside: Outside) -> Result<AppState, String> {
     Ok(Arc::new(Shared {
         dir: dir.to_path_buf(),
         db: Mutex::new(open(dir)?),
@@ -966,16 +995,17 @@ fn shared_with(
         mail: options.mail,
         results: options.results,
         callbacks: options.callbacks,
-        callback,
+        callback: outside.callback,
         url: options.url.trim_end_matches('/').to_string(),
         open: options.open,
         contact: options.contact,
-        web,
+        web: outside.web,
         known: Mutex::default(),
         turns: accounts::Turns::default(),
         proxies: options.proxies,
         free_storage: options.free_storage,
         assistants: options.assistants,
+        program: program::Program::new(outside.program),
     }))
 }
 
@@ -1172,14 +1202,31 @@ fn routes(shared: AppState) -> Router {
         )
         .route(
             &format!("{API}/items/{{id}}/publish"),
-            post(storage::publish),
+            get(storage::publish_progress).post(storage::publish),
+        )
+        .route(&format!("{API}/items/{{id}}/view"), get(storage::view))
+        .route(
+            &format!("{API}/items/{{id}}/move"),
+            post(storage::move_item),
+        )
+        .route(
+            &format!("{API}/items/{{id}}/invite"),
+            post(storage::sharing::invite),
         )
         .route(&format!("{API}/items/{{id}}/older"), post(storage::older))
         .route(
             &format!("{API}/items/{{id}}/shares"),
             get(storage::get_shares).put(storage::put_shares),
         )
-        .route(&format!("{API}{LINKS}/{{secret}}"), get(storage::link))
+        .route(&format!("{API}{LINK}"), get(storage::sharing::shown_link))
+        .route(
+            &format!("{API}{LINK}/view"),
+            get(storage::sharing::view_link),
+        )
+        .route(
+            &format!("{API}{LINK}/content"),
+            get(storage::sharing::link_content),
+        )
         .route(
             &format!("{API}/config-models"),
             get(models::list).post(models::create),
@@ -1206,6 +1253,21 @@ fn routes(shared: AppState) -> Router {
         .route(
             &format!("{API}/parts-databases/{{id}}/accessories"),
             put(parts::set_accessories),
+        )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/sheet"),
+            get(parts::sheet).put(parts::change_sheet),
+        )
+        .route(
+            &format!("{API}/parts-databases/{{id}}/placements"),
+            get(parts::placements)
+                .post(parts::create_placement)
+                .put(parts::change_placement)
+                .delete(parts::delete_placement),
+        )
+        .route(
+            &format!("{API}/function-definitions"),
+            get(parts::definitions),
         )
         .route(&format!("{API}/library/elements"), post(library::create))
         .route(
@@ -1653,13 +1715,17 @@ impl InProcess {
 
     /// The server over data directory `dir` set up with `options`.
     pub fn with(dir: &Path, options: Options) -> Result<InProcess, String> {
+        InProcess::over(shared(dir, options)?)
+    }
+
+    fn over(state: AppState) -> Result<InProcess, String> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
         Ok(InProcess {
-            router: router_with(dir, options)?,
+            router: routes(state),
             rt,
         })
     }
@@ -1671,29 +1737,30 @@ impl InProcess {
         options: Options,
         callback: Callback,
     ) -> Result<InProcess, String> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(InProcess {
-            router: shared_with(dir, options, callback, accounts::openid::network()).map(routes)?,
-            rt,
-        })
+        let outside = Outside {
+            callback,
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
     }
 
     /// [`InProcess::with`], its sign-in providers (ADR-0302) answered by `web` instead of the
     /// network.
     pub fn with_web(dir: &Path, options: Options, web: Web) -> Result<InProcess, String> {
-        let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .map_err(|e| e.to_string())?;
-        Ok(InProcess {
-            router: shared_with(dir, options, callbacks::http_callback(), web).map(routes)?,
-            rt,
-        })
+        let outside = Outside {
+            web,
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
+    }
+
+    /// [`InProcess::with`], with `run` in the place of the command line program (ADR-0304).
+    pub fn with_program(dir: &Path, options: Options, run: Run) -> Result<InProcess, String> {
+        let outside = Outside {
+            program: Some(run),
+            ..Outside::default()
+        };
+        InProcess::over(shared_with(dir, options, outside)?)
     }
 
     /// Request `method` of `path` as given with `headers` and `body`, as a browser sends it:

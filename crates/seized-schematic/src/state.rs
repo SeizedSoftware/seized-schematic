@@ -684,6 +684,13 @@ pub struct AppState {
     pub plc_import_dialog: Option<crate::plc_exchange_ui::PlcImportDialog>,
     /// The data-management window (CLD-027).
     pub cloud_dialog: Option<crate::cloud_ui::CloudDialog>,
+    /// The dialog "Upload parts data" (PART-038).
+    pub parts_upload: Option<crate::cloud_parts_upload::UploadDialog>,
+    /// The question before local cloud data are deleted (PART-038): the parts databases with
+    /// changes the cloud lacks.
+    pub cloud_delete_local: Option<Vec<String>>,
+    /// Master data going up or coming down in the background (MD-004).
+    pub cloud_transfer: Option<crate::cloud_transfer::Transfer>,
     /// The assistant's window (CLD-008).
     pub(crate) assistant: crate::assistant_ui::Assistant,
     /// The online services of the signed-in member (UI-026).
@@ -1492,6 +1499,9 @@ impl AppState {
             plc_export_dialog: None,
             plc_import_dialog: None,
             cloud_dialog: None,
+            cloud_transfer: None,
+            parts_upload: None,
+            cloud_delete_local: None,
             assistant: Default::default(),
             services: Default::default(),
             open_page: crate::session::open_page,

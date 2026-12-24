@@ -6,13 +6,14 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use seized_core::cloud::{NewRevisionedFile, RevisionedFile};
 use seized_core::value::Value;
 use seized_store::parts_store::{EXTENSION, PartsDb};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::cloud_ui::{Connection, load_connection};
-use crate::parts_ui::{DATABASE_SETTING, SOURCE_SETTING};
+use crate::parts_ui::{DATABASE_SETTING, SOURCE_FILE, SOURCE_SETTING};
 use crate::state::AppState;
 
 /// The parts source that is a cloud database.
@@ -57,6 +58,67 @@ fn hash(path: &Path) -> Result<String, String> {
         h.update(&buf[..n]);
     }
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// The cloud parts database something goes into.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// By id.
+    Existing(String),
+    /// Created under a name.
+    New(String),
+}
+
+/// Uploads `file` as the content of `target`.
+pub(crate) fn upload_cloud_database(
+    client: &seized_cloud::Client,
+    target: &Target,
+    file: &Path,
+) -> Result<RevisionedFile, String> {
+    let db = match target {
+        Target::Existing(id) => existing(client, id)?,
+        Target::New(name) => client.create_parts_database(&NewRevisionedFile {
+            name: name.trim().to_string(),
+            description: String::new(),
+        })?,
+    };
+    client.upload_parts_database(&db.id, db.revision, file)
+}
+
+fn existing(client: &seized_cloud::Client, id: &str) -> Result<RevisionedFile, String> {
+    client
+        .parts_databases()?
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| "The parts database is gone".to_string())
+}
+
+/// Changes `target` in a copy of its current revision and uploads that against the revision,
+/// so a change made meanwhile is never overwritten unseen (ADR-0149). A new database is made
+/// on the server only once the change has worked.
+pub(crate) fn change_cloud_database<T>(
+    client: &seized_cloud::Client,
+    target: &Target,
+    change: impl FnOnce(&mut PartsDb) -> Result<T, String>,
+) -> Result<(RevisionedFile, T), String> {
+    let work = crate::cloud_ui::WorkDir::new()?;
+    let file = work.path().join(format!("target.{EXTENSION}"));
+    let (mut db, base) = match target {
+        Target::Existing(id) => {
+            let at = existing(client, id)?;
+            client.download_parts_database(&at.id, at.revision, &file)?;
+            (PartsDb::open(&file, false), Some(at))
+        }
+        Target::New(name) => (PartsDb::create(&file, name.trim()), None),
+    };
+    let changed = change(db.as_mut().map_err(|e| e.to_string())?)?;
+    drop(db);
+    PartsDb::checkpoint(&file).map_err(|e| e.to_string())?;
+    let uploaded = match base {
+        Some(at) => client.upload_parts_database(&at.id, at.revision, &file)?,
+        None => upload_cloud_database(client, target, &file)?,
+    };
+    Ok((uploaded, changed))
 }
 
 impl AppState {
@@ -206,6 +268,64 @@ impl AppState {
                 sha256: hash(&copy)?,
             },
         )
+    }
+
+    /// The names of the local copies with changes the cloud lacks.
+    pub fn unsent_cloud_parts(&self) -> Result<Vec<String>, String> {
+        let Ok(files) = std::fs::read_dir(self.cloud_parts_dir()) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        for f in files.flatten() {
+            let copy = f.path();
+            let id = copy.file_stem().and_then(|s| s.to_str());
+            let (Some(id), true) = (id, copy.extension().is_some_and(|e| e == EXTENSION)) else {
+                continue;
+            };
+            let synced = self.synced(id).unwrap_or_default();
+            PartsDb::checkpoint(&copy).map_err(|e| e.to_string())?;
+            if hash(&copy)? != synced.sha256 {
+                out.push(synced.name);
+            }
+        }
+        out.sort();
+        Ok(out)
+    }
+
+    /// Deletes the local copies; the parts source returns to a database file, chosen anew.
+    pub(crate) fn delete_local_cloud_parts(&mut self) -> Result<(), String> {
+        let used = self.cloud_parts_id().is_some();
+        if used {
+            self.close_parts();
+        }
+        let dir = self.cloud_parts_dir();
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        if used {
+            self.set_setting(SOURCE_SETTING, Value::Text(SOURCE_FILE.into()))?;
+            self.set_setting(CLOUD_DATABASE_SETTING, Value::Text(String::new()))?;
+            self.set_setting(DATABASE_SETTING, Value::Text(String::new()))?;
+        }
+        Ok(())
+    }
+
+    /// Synchronizes outside the parts editor (PART-038): the prompt opens when either side has
+    /// something new; otherwise the status says that both are alike.
+    pub fn synchronize_cloud_parts(&mut self) -> Result<(), String> {
+        let c = load_connection(&self.config.root)
+            .ok_or("Connect to the data management server first")?;
+        let s = self.cloud_parts_state(&c)?;
+        if s.needs_sync() {
+            self.cloud_parts_prompt = Some(s);
+        } else {
+            self.status = format!(
+                "{}: {}",
+                s.name,
+                self.i18n.tr("The local copy and the cloud are the same")
+            );
+        }
+        Ok(())
     }
 
     /// The check at start and around parts management (CLD-038): with a cloud source and a

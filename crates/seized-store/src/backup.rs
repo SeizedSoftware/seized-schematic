@@ -266,6 +266,26 @@ pub fn read_info(path: &Path) -> Result<BackupInfo> {
         .map_err(|e| ProjectError::BadProjectFile(e.to_string()))
 }
 
+/// The documents and images in the backup at `path`, one after another, each by its path in
+/// the project's data folder (`documents/manual.pdf`).
+pub fn each_document<E: From<ProjectError>>(
+    path: &Path,
+    mut take: impl FnMut(&str, Vec<u8>) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let w = whole(path)?;
+    let db = ProjectDb::open_package(&w.path, true).map_err(ProjectError::from)?;
+    for file in db.basic_paths().map_err(ProjectError::from)? {
+        let first = file.split('/').next().unwrap_or_default();
+        if ![crate::documents::DOCUMENTS_DIR, crate::images::IMAGES_DIR].contains(&first) {
+            continue;
+        }
+        if let Some(data) = db.basic_file(&file).map_err(ProjectError::from)? {
+            take(&file, data)?;
+        }
+    }
+    Ok(())
+}
+
 /// The backups in `dir` (not below it), sorted (PRJ-050 restore from a backup directory).
 pub fn backups_in(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out: Vec<PathBuf> = fs::read_dir(dir)?

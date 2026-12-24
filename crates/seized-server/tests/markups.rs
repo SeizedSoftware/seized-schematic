@@ -126,7 +126,7 @@ impl World {
                             until: None,
                         })
                         .collect(),
-                    external: Vec::new(),
+                    ..Shares::default()
                 },
             )
             .unwrap();

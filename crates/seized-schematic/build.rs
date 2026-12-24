@@ -2,8 +2,7 @@
 //! becomes an entry of `ICONS` in `$OUT_DIR/icons.rs` (keys `<action id>` and `ui/<name>`,
 //! sorted), so adding an icon is adding its file. The user manual (ADR-0229) is embedded the
 //! same way: every `docs/manual/<language>/<name>.md` becomes an entry of `MANUAL` in
-//! `$OUT_DIR/manual.rs`, and the files `i18n/<language>/*.toml` the entry of that language in
-//! `BUNDLES` in `$OUT_DIR/i18n.rs`. On Windows, also the program's own icon and version (ADR-0226).
+//! `$OUT_DIR/manual.rs`. On Windows, also the program's own icon and version (ADR-0226).
 
 use std::fmt::Write;
 use std::path::Path;
@@ -30,7 +29,6 @@ fn main() {
     windows_resource();
     icons();
     manual();
-    translations();
 }
 
 /// (language, name, path) of every `<dir>/<language>/<name>.<extension>`, sorted.
@@ -64,22 +62,6 @@ fn language_files(dir: &Path, extension: &str) -> Vec<(String, String, std::path
 fn write_generated(name: &str, content: String) {
     let path = Path::new(&std::env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(name);
     std::fs::write(path, content).expect("writing a generated file");
-}
-
-fn translations() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("i18n");
-    let files = language_files(&dir, "toml");
-    let mut out = String::from("static BUNDLES: &[(&str, &[&str])] = &[\n");
-    for language in files.chunk_by(|a, b| a.0 == b.0) {
-        writeln!(out, "    ({:?}, &[", language[0].0).expect("writing to a string");
-        for (_, _, f) in language {
-            writeln!(out, "        include_str!({:?}),", f.display().to_string())
-                .expect("writing to a string");
-        }
-        out.push_str("    ]),\n");
-    }
-    out.push_str("];\n");
-    write_generated("i18n.rs", out);
 }
 
 fn manual() {

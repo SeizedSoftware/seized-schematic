@@ -649,6 +649,7 @@ impl SeizedSchematicApp {
                     .unwrap_or(&self.state.status),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::cloud_transfer::status(&mut self.state, ui, &i);
                 // HLIB-024: how the open library stands with its master data.
                 crate::library_sync_ui::status_icon(&mut self.state, ui, &i);
                 // MCP-001: the agents' server, its address and the connected sessions.
@@ -3048,6 +3049,7 @@ impl SeizedSchematicApp {
             self.state.refresh_harness_library();
         }
         self.state.poll_library_sync(&ctx);
+        self.state.poll_cloud_transfer();
         if self.state.project.is_some() {
             if refresh {
                 self.state.refresh_shared();
@@ -3121,6 +3123,8 @@ impl SeizedSchematicApp {
         crate::improvement::question(&mut self.state, &ctx);
         crate::network_ui::window(&mut self.state, &ctx);
         crate::cloud_parts::prompt(&mut self.state, &ctx);
+        crate::cloud_parts_upload::window(&mut self.state, &ctx);
+        crate::cloud_parts_upload::delete_question(&mut self.state, &ctx);
         crate::cloud_master_data::window(&mut self.state, &ctx);
         crate::library_migration::window(&mut self.state, &ctx);
         // PART-003: what the portal imports goes where it was opened from.

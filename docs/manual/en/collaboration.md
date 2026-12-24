@@ -73,6 +73,8 @@ Under **General** you find the log file, the TLS version and the browser for the
 * **Open project** on a stored project downloads it and opens the copy. If you have a project of that name, the program asks before it replaces it.
 * A stored project can also be prepared for an older version of the program. Objects that the older version does not know can be lost.
 
+In the browser, open **Data management** on the start page of the server. There you make folders, upload projects and files with **Upload…** or by dropping them into an open folder, look at PDFs, pictures and texts, and move things by dragging them onto a folder. A project from the browser is a backup, see [backups](projects.md#backup).
+
 Stored projects are not edited together. Whoever uploads last replaces the copy on the server.
 
 <a id="share"></a>
@@ -81,13 +83,15 @@ Stored projects are not edited together. Whoever uploads last replaces the copy 
 
 1. Click **Share…** on a folder or a project.
 2. Add users or teams and choose **View**, **Limited** or **Edit**.
-3. For people outside the organization enter the e-mail address and choose whether they may view or also download.
+3. For people outside the organization enter the e-mail address and choose whether they may view or also download. They get a mail with a link.
 4. A date under **Share until** ends the share. Click **Apply**.
+
+Whoever manages the users can also choose **Invite into the organization** for an address. That person gets an invitation to the organization and a mail about what you share.
 
 <a id="publish"></a>
 ### Show a project in the web browser
 
-{cmd:file.publish_viewer} uploads the pages of the open project. Others open them in the browser, follow the jumps between devices, search, and add comments. The comments stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
+{cmd:file.publish_viewer} uploads the pages of the open project. A stored project is also published in the browser: choose it in **Data management** and click **Publish**. The server then draws its pages, which takes a while. A project that is published again gets a new version, and everybody it is shared with a mail. Others open them in the browser, follow the jumps between devices, search, and add comments. The comments stay in the viewer. To bring comments into the project, use a PDF, see [comments](pages.md#comments).
 
 <a id="account"></a>
 ### Your account in the browser

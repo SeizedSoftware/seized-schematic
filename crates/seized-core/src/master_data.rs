@@ -44,12 +44,13 @@ pub const DIRECTORY_SCHEMES: &str = "user.directories";
 /// The directory scheme in use.
 pub const DIRECTORY_SCHEME_SETTING: &str = "user.directories.scheme";
 /// The folder settings a directory scheme holds (MD-003).
-pub const DIRECTORY_SETTINGS: [&str; 5] = [
+pub const DIRECTORY_SETTINGS: [&str; 6] = [
     "user.projects_dir",
     "user.templates_dir",
     "user.symbols_dir",
     "user.forms_dir",
     "user.plot_frames_dir",
+    "user.macros_dir",
 ];
 
 /// The master data shipped with the program (MD-007): the starter symbol library and the

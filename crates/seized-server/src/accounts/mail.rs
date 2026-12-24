@@ -30,6 +30,27 @@ pub(crate) enum Text<'a> {
     },
     /// The recipient is the main administrator now (CLD-025), or of a new organization (CLD-016).
     MainAdministrator(&'a str),
+    /// A project or file is shared with somebody outside the organization (CLD-037).
+    Linked {
+        person: &'a str,
+        item: &'a str,
+        link: &'a str,
+        until: Option<&'a str>,
+    },
+    /// A project or file is shared with somebody invited just now (CLD-029).
+    Shared {
+        person: &'a str,
+        item: &'a str,
+        link: &'a str,
+        until: Option<&'a str>,
+    },
+    /// A project has a new version in the viewer (CLD-074).
+    NewVersion {
+        person: &'a str,
+        project: &'a str,
+        number: i64,
+        link: &'a str,
+    },
     /// Somebody joined with the serial and customer number (CLD-020).
     Joined {
         person: &'a str,
@@ -51,6 +72,11 @@ pub(crate) fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// Address `link` to click on, escaped.
+fn anchor(link: &str) -> String {
+    format!("<a href=\"{0}\">{0}</a>", escape(link))
 }
 
 impl Text<'_> {
@@ -76,7 +102,7 @@ impl Text<'_> {
                 format!("Invitation to {organization}"),
                 vec![
                     format!("You are invited to work in the organization {} on Seized Schematic's online services.", e(organization)),
-                    format!("<a href=\"{0}\">{0}</a>", e(link)),
+                    anchor(link),
                     "The link holds for 14 days and is for you only.".into(),
                 ],
             ),
@@ -84,7 +110,7 @@ impl Text<'_> {
                 format!("Einladung zu {organization}"),
                 vec![
                     format!("Sie sind eingeladen, in der Organisation {} mit den Online-Diensten von Seized Schematic zu arbeiten.", e(organization)),
-                    format!("<a href=\"{0}\">{0}</a>", e(link)),
+                    anchor(link),
                     "Der Link gilt 14 Tage und ist nur für Sie.".into(),
                 ],
             ),
@@ -135,6 +161,58 @@ impl Text<'_> {
             (Text::MainAdministrator(org), true) => (
                 format!("Sie sind Hauptadministrator von {org}"),
                 vec![format!("Sie verwalten Mitglieder, Rollen und Einstellungen der Organisation {}.", e(org))],
+            ),
+            (Text::Linked { person, item, link, until }, false) => (
+                format!("{person} shares {item} with you"),
+                vec![
+                    format!("{} shares {} with you.", e(person), e(item)),
+                    anchor(link),
+                    match until {
+                        Some(day) => format!("The link holds until {day}. Whoever has it can open this: do not pass it on."),
+                        None => "Whoever has the link can open this: do not pass it on.".into(),
+                    },
+                ],
+            ),
+            (Text::Linked { person, item, link, until }, true) => (
+                format!("{person} teilt {item} mit Ihnen"),
+                vec![
+                    format!("{} teilt {} mit Ihnen.", e(person), e(item)),
+                    anchor(link),
+                    match until {
+                        Some(day) => format!("Der Link gilt bis {day}. Wer ihn hat, kann dies öffnen: Geben Sie ihn nicht weiter."),
+                        None => "Wer den Link hat, kann dies öffnen: Geben Sie ihn nicht weiter.".into(),
+                    },
+                ],
+            ),
+            (Text::Shared { person, item, link, until }, false) => {
+                let mut text = vec![
+                    format!("{} shares {} with you. Accept the invitation to the organization first; it comes in a mail of its own.", e(person), e(item)),
+                    anchor(link),
+                ];
+                text.extend(until.map(|day| format!("You have access until {day}.")));
+                (format!("{person} shares {item} with you"), text)
+            }
+            (Text::Shared { person, item, link, until }, true) => {
+                let mut text = vec![
+                    format!("{} teilt {} mit Ihnen. Nehmen Sie zuerst die Einladung in die Organisation an; sie kommt in einer eigenen Mail.", e(person), e(item)),
+                    anchor(link),
+                ];
+                text.extend(until.map(|day| format!("Sie haben Zugriff bis {day}.")));
+                (format!("{person} teilt {item} mit Ihnen"), text)
+            }
+            (Text::NewVersion { person, project, number, link }, false) => (
+                format!("Version {number} of {project}"),
+                vec![
+                    format!("{} published version {number} of {} in the web viewer.", e(person), e(project)),
+                    anchor(link),
+                ],
+            ),
+            (Text::NewVersion { person, project, number, link }, true) => (
+                format!("Version {number} von {project}"),
+                vec![
+                    format!("{} hat Version {number} von {} im Web-Viewer veröffentlicht.", e(person), e(project)),
+                    anchor(link),
+                ],
             ),
             (Text::Joined { person, organization }, false) => (
                 format!("New member in {organization}"),

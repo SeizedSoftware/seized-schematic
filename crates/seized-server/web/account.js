@@ -263,7 +263,7 @@ async function acceptInvitation(secret) {
 const ABOUT = {
   UserManagement: L("Members, roles, teams and the sign-in policy"),
   Downloads: L("The program, its tools and older releases"),
-  DataManagement: L("Projects, parts and master data, in the desktop program"),
+  DataManagement: L("Projects and files of the organization, in folders"),
   Documentation: L("Machine documentation, in the desktop program"),
   Viewer: L("Published projects with markups, in the browser"),
   Library: L("The organization's own parts, in the desktop program"),
@@ -393,7 +393,7 @@ function once(title, text, secret) {
     h("div", { className: "actions" }, button(T("Copy"), () => attempt(async () => {
       await navigator.clipboard.writeText(secret);
       toast(T("Copied"));
-    })), button(T("I have stored it"), () => close(true), "main"))], true);
+    })), button(T("I have stored it"), () => close(true), "main"))], { once: true });
 }
 
 async function enroll() {

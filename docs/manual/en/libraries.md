@@ -62,7 +62,9 @@ Placeholder texts in an area are filled with the properties of the entry. Specia
 <!-- help: Cloud master data; Synchronize cloud master data -->
 ### Share master data through the server
 
-{cmd:data.cloud_master_data} compares your folders with the [scheme](glossary.md#scheme) on the [data management server](collaboration.md) and transfers items. When the server has newer master data, the program offers to download them at the start.
+{cmd:data.cloud_master_data} compares your folders with the [scheme](glossary.md#scheme) on the [data management server](collaboration.md) and transfers items. When the server has newer master data, the program offers to download them at the start. In the lists, a symbol library is one item.
+
+The transfer runs in the background. The status bar shows how far it is, and **Stop** ends it after the file in hand. The symbol libraries concerned cannot be edited until it ends. Files you put into the folders of a cloud scheme yourself are chosen for upload the next time you open the window.
 
 <a id="symbols"></a>
 <!-- help: Open symbol; New symbol; Symbol properties; Copy symbols; Close symbol editor -->

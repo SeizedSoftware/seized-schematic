@@ -305,15 +305,13 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     confirm_window(ctx, &i, &mut d, &mut requests);
     if let (Some(o), Some(sh)) = (d.overview.clone(), d.share.as_mut()) {
         let mut keep = true;
-        let mut apply = false;
+        let mut asked = None;
         egui::Window::new(i.tr("Share"))
             .open(&mut keep)
             .show(ctx, |ui| {
-                apply = crate::cloud_storage::share_ui(ui, &i, &o, sh)
+                asked = crate::cloud_storage::share_ui(ui, &i, &o, sh)
             });
-        if apply {
-            requests.push(Request::ApplyShares);
-        }
+        requests.extend(asked);
         if !keep {
             d.share = None;
         }
@@ -584,7 +582,14 @@ fn run_request(
             crate::session::open_with_system(&file)?;
             Ok(false)
         }
-        Request::Publish(item) => client()?.publish(&item.id).map(|_| true),
+        Request::Publish(item) => {
+            client()?.publish(&item.id)?;
+            d.notice = Some(
+                i.tr("The server draws the project; its new version is in the web viewer when it is done")
+                    .to_string(),
+            );
+            Ok(false)
+        }
         Request::Older(item, format) => {
             d.confirm = Some(Confirm::Older(item, format));
             Ok(false)
@@ -598,26 +603,34 @@ fn run_request(
             d.share = Some(ShareDialog::new(item, shares));
             Ok(false)
         }
+        Request::Invite => {
+            let Some(sh) = d.share.as_mut() else {
+                return Ok(false);
+            };
+            let after = client()?.invite_to_item(
+                &sh.item.id,
+                &seized_core::cloud::ShareInvitation {
+                    email: sh.add_email.trim().to_string(),
+                    permission: sh.invite_as,
+                    until: None,
+                },
+            )?;
+            let email = sh.add_email.clone();
+            sh.invited(&email, &after);
+            Ok(true)
+        }
         Request::ApplyShares => {
             let Some(sh) = d.share.as_mut() else {
                 return Ok(false);
             };
             let applied = client()?.set_shares(&sh.item.id, &sh.wanted()?)?;
-            let base = conn.url.trim_end_matches('/');
             let links = applied
                 .external
                 .iter()
                 .filter_map(|e| {
-                    e.link.as_ref().map(|l| {
-                        (
-                            e.email.clone(),
-                            format!(
-                                "{base}{}{}/{l}",
-                                seized_core::cloud::API,
-                                seized_core::cloud::LINKS
-                            ),
-                        )
-                    })
+                    let secret = e.link.as_ref()?;
+                    let page = seized_core::cloud::link_page(&conn.url, secret);
+                    Some((e.email.clone(), page))
                 })
                 .collect();
             let item = sh.item.clone();
@@ -643,11 +656,11 @@ fn run_request(
             Ok(false)
         }
         Request::DownloadScheme(scheme) => {
-            let name = state.cloud_download_scheme(conn, &scheme)?;
-            d.notice = Some(format!(
-                "{name}: {}",
-                i.tr("downloaded; choose it in the directory settings")
-            ));
+            state.cloud_download_scheme(conn, &scheme)?;
+            d.notice = Some(
+                i.tr("The scheme is being downloaded; the status bar shows how far it is")
+                    .to_string(),
+            );
             Ok(false)
         }
         Request::NewPartsDatabase(name) => {
