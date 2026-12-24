@@ -97,3 +97,24 @@ Documents are never edited after generation. The model is changed and the projec
   name from the schematic's script-arguments parameter (a map or a list of pairs); whole numbers arrive as
   Integers; `refreshFS` is the configurator's own and passed to no parameter. A failing script is a message of
   the generation, not its failure.
+
+## Amendment 2026-12-24: fragments on fragments, regeneration, the program's own options (T14.26)
+
+* **Fragments take fragments.** A fragment's macro may hold socket texts too. What is plugged into it is placed
+  relative to it, and its width counts with everything on it. A fragment never plugs into itself or into what hangs
+  on it.
+* **Fragments connect by where they lie**: autoconnect lines are derived from the placed points (ADR-0037), so a
+  generation has nothing to do for them.
+* **A page may be a window or symbol macro**: it is placed on a new page where it was drawn.
+* **Page numbers.** The page number parameter names a page; a chapter's number is that of its first page, and its
+  other pages follow. Regenerating a page puts it back at its number. A number that a page drawn by hand has is reported
+  and not taken.
+* **Macros choose by parameter**: the variant (letters, numbers or either), the representation type (its names are a
+  model variable) and, for a placeholder named `#<Name>`, the value set. A value set or variant the macro lacks ends
+  the generation before anything changed.
+* **Reuse checks the template.** The schematic records a digest of the template it was made from. When the template
+  changed, regenerating single pages is refused with that reason, and generating everything starts afresh.
+* **Preferences** keep plug and socket texts, macro boxes and placeholder objects or remove them, make each fragment a
+  group, and say whether the generation stops at the first fault.
+* **What the spec says about an external CAD program** (restarting its engine after a number of runs, its background
+  interface) has no counterpart: the generation runs in this program.

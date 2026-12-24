@@ -21,7 +21,7 @@ pub const LIBRARY: &str = "Plc";
 pub const KIND_KEY: &str = "config_parameter.plc_kind";
 
 /// A variable kind (ECF-044).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Input,
     Output,

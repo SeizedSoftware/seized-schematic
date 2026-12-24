@@ -442,8 +442,9 @@ impl AppState {
     ) -> Result<(), String> {
         let values: HashMap<String, String> =
             values.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-        let hidden = self.hidden_targets(before);
-        self.fill_new_placeholders(before, &values, "Generate")?;
+        let new = self.new_placeholders(before);
+        let hidden = self.hidden_targets(&new);
+        self.fill_placeholders(&new, &values, "Generate")?;
         self.hide(&hidden)
     }
 

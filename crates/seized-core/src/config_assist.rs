@@ -28,6 +28,7 @@ pub struct Completion {
 /// inserts the name and an opening bracket.
 pub const COMPONENT_METHODS: &[&str] = &[
     "absoluteName",
+    "anchor",
     "comment",
     "dc",
     "derived",
@@ -44,6 +45,7 @@ pub const COMPONENT_METHODS: &[&str] = &[
     "isNull",
     "isPlaceholder",
     "isPlaceholderPlaced",
+    "link",
     "mc",
     "mo(name)",
     "mos",

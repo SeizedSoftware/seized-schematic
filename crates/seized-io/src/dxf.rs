@@ -612,6 +612,62 @@ pub fn export(
     file_of(&w.d)
 }
 
+/// The code pages a DXF file is written in (MFG-014): `$DWGCODEPAGE`'s value and the
+/// encoding.
+pub const CODE_PAGES: [(&str, &encoding_rs::Encoding); 11] = [
+    ("ANSI_1252", encoding_rs::WINDOWS_1252),
+    ("ANSI_1250", encoding_rs::WINDOWS_1250),
+    ("ANSI_1251", encoding_rs::WINDOWS_1251),
+    ("ANSI_1253", encoding_rs::WINDOWS_1253),
+    ("ANSI_1254", encoding_rs::WINDOWS_1254),
+    ("ANSI_1257", encoding_rs::WINDOWS_1257),
+    ("ANSI_874", encoding_rs::WINDOWS_874),
+    ("ANSI_932", encoding_rs::SHIFT_JIS),
+    ("ANSI_936", encoding_rs::GBK),
+    ("ANSI_949", encoding_rs::EUC_KR),
+    ("ANSI_950", encoding_rs::BIG5),
+];
+
+/// The DXF file of `d` with its texts in `code_page`. Files up to 2004 hold the characters
+/// of their code page as such and others as `\\U+` with four digits; later ones are UTF-8
+/// whatever they name, and R12 names none, so its characters stay escaped.
+fn file_in(d: &mut Drawing, code_page: &str) -> Result<Vec<u8>, String> {
+    let (name, encoding) = CODE_PAGES
+        .into_iter()
+        .find(|(n, _)| *n == code_page.trim())
+        .ok_or_else(|| format!("There is no code page {code_page}"))?;
+    d.header.drawing_code_page = name.into();
+    let bytes = file_of(d)?;
+    let named = d.header.version > AcadVersion::R12 && d.header.version < AcadVersion::R2007;
+    let Some(text) = std::str::from_utf8(&bytes).ok().filter(|_| named) else {
+        return Ok(bytes);
+    };
+    let mut parts = text.split("\\U+");
+    let mut out: Vec<u8> = parts.next().unwrap_or_default().into();
+    for part in parts {
+        let own = part
+            .get(..4)
+            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+            .and_then(char::from_u32)
+            .and_then(|c| {
+                let c = c.to_string();
+                let (bytes, _, lost) = encoding.encode(&c);
+                (!lost).then(|| bytes.into_owned())
+            });
+        match own {
+            Some(bytes) => {
+                out.extend(bytes);
+                out.extend(part[4..].bytes());
+            }
+            None => {
+                out.extend(b"\\U+");
+                out.extend(part.bytes());
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The DXF file of `d`, repaired.
 fn file_of(d: &Drawing) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
@@ -1987,15 +2043,30 @@ fn spline_points(degree: usize, ctrl: &[Point], knots: &[f64], weights: &[f64]) 
         .collect()
 }
 
-/// The NC-DXF file of one machining field (MFG-014, ADR-0126): the field's rectangle, drill and
-/// thread holes as circles and diameter texts, and everything milled as closed polylines on
-/// the outline layer, each on its scheme's layer and colour. `outline` resolves a user
-/// outline's polyline by name; the outlines it cannot resolve are returned.
+/// A line between two points of a field.
+pub type FieldLine = ((f64, f64), (f64, f64));
+
+/// The NC-DXF file of one machining field (MFG-014, ADR-0126): the field's rectangle, the
+/// `silhouettes` of what is mounted on it, drill and thread holes as circles and diameter
+/// texts, and everything milled as closed polylines on the outline layer, each on its
+/// scheme's layer and colour. `outline` reads a user outline by name; the outlines it does
+/// not find are returned.
 pub fn nc_field(
     field: &seized_core::machining::Field,
     s: &seized_core::machining::DxfScheme,
+    silhouettes: &[FieldLine],
     outline: &mut seized_core::machining::OutlineResolver<'_>,
 ) -> Result<(Vec<u8>, Vec<String>), String> {
+    let (mut d, unresolved) = field_drawing(field, s, silhouettes, outline);
+    Ok((file_in(&mut d, &s.code_page)?, unresolved))
+}
+
+fn field_drawing(
+    field: &seized_core::machining::Field,
+    s: &seized_core::machining::DxfScheme,
+    silhouettes: &[FieldLine],
+    outline: &mut seized_core::machining::OutlineResolver<'_>,
+) -> (Drawing, Vec<String>) {
     use seized_core::drilling::DrillType;
     use seized_core::machining::{DxfLayer, contour};
     let maps = Maps::default();
@@ -2032,6 +2103,14 @@ pub fn nc_field(
         let (fw, fh) = field.size;
         let ring = [pt(0.0, 0.0), pt(fw, 0.0), pt(fw, fh), pt(0.0, fh)];
         w.polyline(&ring, &[], true, &layer, color, None);
+    }
+    if !silhouettes.is_empty()
+        && let Some((layer, color)) = on(&mut w, &s.silhouettes)
+    {
+        for (a, b) in silhouettes {
+            let line = de::Line::new(dp(pt(a.0, a.1)), dp(pt(b.0, b.1)));
+            w.add(EntityType::Line(line), &layer, color, None);
+        }
     }
     let mut unresolved = Vec::new();
     for f in &field.features {
@@ -2084,7 +2163,7 @@ pub fn nc_field(
         } else {
             None
         };
-        match contour(c, f.mirrored, resolved.as_deref()) {
+        match contour(c, f.mirrored, resolved.as_ref()) {
             Some(v) => {
                 let points: Vec<Point> = v.iter().map(|(x, y, _)| pt(*x, *y)).collect();
                 let bulges: Vec<f64> = v.iter().map(|(_, _, b)| *b).collect();
@@ -2093,7 +2172,7 @@ pub fn nc_field(
             None => unresolved.push(c.outline.clone()),
         }
     }
-    Ok((file_of(&w.d)?, unresolved))
+    (w.d, unresolved)
 }
 
 /// The copper DXF of one unfold (MFG-033, ADR-0141): the rectangle on the outline layer,
@@ -2102,26 +2181,16 @@ pub fn nc_field(
 pub fn copper_unfold(
     unfold: &seized_core::bending::Unfold,
     s: &seized_core::bending_export::CopperDxfScheme,
+    outline: &mut seized_core::machining::OutlineResolver<'_>,
 ) -> Result<Vec<u8>, String> {
-    use seized_core::machining::{DxfLayer, Feature, Field};
+    use seized_core::machining::{DxfLayer, Field};
     // The rectangle and cut-outs through the NC-DXF writer: the unfold as a field.
     let field = Field {
-        item: ObjectId::new(),
-        surface: None,
-        label: String::new(),
         size: (unfold.length, unfold.width),
-        features: unfold
-            .cutouts
-            .iter()
-            .map(|c| Feature {
-                cutout: c.clone(),
-                item: None,
-                mirrored: false,
-            })
-            .collect(),
+        features: unfold.cutouts.clone(),
+        ..Field::default()
     };
-    let (base, _) = nc_field(&field, &s.dxf, &mut |_| None)?;
-    let mut d = Drawing::load(&mut std::io::Cursor::new(base)).map_err(|e| e.to_string())?;
+    let (mut d, _) = field_drawing(&field, &s.dxf, &[], outline);
     let layer = |d: &mut Drawing, l: &DxfLayer| -> Option<(String, u8)> {
         l.on.then(|| {
             let name = cad_name(&l.layer);
@@ -2171,7 +2240,7 @@ pub fn copper_unfold(
             add(&mut d, EntityType::Text(t), &l);
         }
     }
-    file_of(&d)
+    file_in(&mut d, &s.dxf.code_page)
 }
 
 #[cfg(test)]
@@ -2958,6 +3027,69 @@ mod nc_tests {
     }
 
     #[test]
+    fn a_field_names_its_code_page_and_shows_what_is_mounted() {
+        // MFG-014: the code page of the texts, and item silhouettes on a layer of their own.
+        let hole = Feature {
+            cutout: Cutout {
+                kind: DrillType::Drill,
+                subtype: Subtype::Square,
+                at: (50.0, 50.0),
+                angle: 0.0,
+                dimensions: [8.0, 0.0, 0.0],
+                outline: String::new(),
+                always: false,
+            },
+            item: None,
+            mirrored: false,
+        };
+        let field = Field {
+            size: (300.0, 100.0),
+            features: vec![hole],
+            ..Field::default()
+        };
+        let mut s = DxfScheme {
+            version: "2000".into(),
+            hole_prefix: "\u{41e}\u{e4}".into(),
+            ..DxfScheme::default()
+        };
+        let lines = [((10.0, 10.0), (60.0, 10.0))];
+        let write = |s: &DxfScheme| nc_field(&field, s, &lines, &mut |_| None).unwrap().0;
+        let has = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
+        // Western Europe has the umlaut, not the Cyrillic letter.
+        let west = write(&s);
+        assert!(has(&west, b"ANSI_1252"));
+        assert!(has(&west, b"\\U+041E\xe48"));
+        s.code_page = "ANSI_1251".into();
+        let east = write(&s);
+        assert!(has(&east, b"ANSI_1251"));
+        assert!(has(&east, b"\xce\\U+00E48"));
+        let read = Drawing::load_with_encoding(
+            &mut std::io::Cursor::new(&east),
+            encoding_rs::WINDOWS_1251,
+        )
+        .unwrap();
+        let text = read.entities().find_map(|e| match &e.specific {
+            EntityType::Text(t) => Some(t.value.clone()),
+            _ => None,
+        });
+        assert_eq!(text.as_deref(), Some("\u{41e}\\U+00E48"));
+        // From 2007 on the file is UTF-8.
+        s.version = "2013".into();
+        assert!(has(&write(&s), "\u{41e}\u{e4}8".as_bytes()));
+        s.code_page = "437".into();
+        assert!(nc_field(&field, &s, &[], &mut |_| None).is_err());
+        s.code_page = "ANSI_1252".into();
+        let count = |s: &DxfScheme| {
+            let d = Drawing::load(&mut std::io::Cursor::new(write(s))).unwrap();
+            let line = |e: &&Entity| e.common.layer == "NC_SILHOUETTE";
+            d.entities().filter(line).count()
+        };
+        assert_eq!(count(&s), 0);
+        s.silhouettes.on = true;
+        assert_eq!(count(&s), 1);
+    }
+
+    #[test]
     fn small_holes_as_holes_and_large_as_outlines() {
         // MFG-014 AC: "small as hole, large as outline" with limit 20 mm: a 25 mm hole is an
         // outline, a 10 mm hole a circle with its text.
@@ -2980,12 +3112,13 @@ mod nc_tests {
             label: "MP1".into(),
             size: (300.0, 100.0),
             features: vec![hole(50.0, 25.0), hole(150.0, 10.0)],
+            ..Field::default()
         };
         let s = DxfScheme {
             hole_mode: HoleMode::SmallAsHole(20.0),
             ..DxfScheme::default()
         };
-        let (bytes, unresolved) = nc_field(&field, &s, &mut |_| None).unwrap();
+        let (bytes, unresolved) = nc_field(&field, &s, &[], &mut |_| None).unwrap();
         assert!(unresolved.is_empty());
         let text = String::from_utf8_lossy(&bytes);
         assert!(!text.contains("\n440\r\n"), "repaired like every DXF file");
@@ -3048,7 +3181,7 @@ mod copper_tests {
             cutouts: Vec::new(),
         };
         let texts = |s: &CopperDxfScheme| {
-            let bytes = copper_unfold(&u, s).unwrap();
+            let bytes = copper_unfold(&u, s, &mut |_| None).unwrap();
             let d = Drawing::load(&mut std::io::Cursor::new(bytes)).unwrap();
             let t = d
                 .entities()

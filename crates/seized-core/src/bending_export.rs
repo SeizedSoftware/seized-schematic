@@ -6,12 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::bending::{self, Unfold};
 use crate::copper as cu;
+use crate::copper_rail::Rail;
 use crate::drilling::{Cutout, DrillType};
 use crate::format::Choice;
 use crate::free_route3d as fr;
-use crate::machining::{DxfLayer, DxfScheme, Naming, Output};
+use crate::logic3d as lg;
+use crate::machining::{DxfLayer, DxfScheme, Feature, Naming, Output};
 use crate::object::{Document, Object, ObjectId};
-use seized_geom::view3d::Vec3;
+use crate::placement3d as p3;
+use seized_geom::view3d::{Vec3, v3};
 
 /// A stamping tool of the machine's tool list (MFG-032): a drill type and its dimensions
 /// (0 matches any).
@@ -111,7 +114,7 @@ pub struct CopperItem {
 }
 
 /// The rails a copper export takes (MFG-032): the selected busbars and the busbars of
-/// selected bundles; every busbar for the whole project.
+/// selected bundles; every busbar for the whole project. Unbent ones come for sawing.
 pub fn rails(doc: &Document, selected: &[ObjectId], whole_project: bool) -> Vec<ObjectId> {
     let mut out: Vec<ObjectId> = Vec::new();
     let mut push = |id: ObjectId| {
@@ -121,12 +124,12 @@ pub fn rails(doc: &Document, selected: &[ObjectId], whole_project: bool) -> Vec<
     };
     if whole_project {
         doc.of_class(crate::function::CLASS)
-            .filter(|o| cu::is(o))
+            .filter(|o| cu::is(o) || unbent(o))
             .for_each(|o| push(o.id));
     } else {
         for id in selected {
             let Some(o) = doc.get(*id) else { continue };
-            if cu::is(o) {
+            if cu::is(o) || unbent(o) {
                 push(o.id);
             } else if o.class == cu::BUNDLE_CLASS {
                 cu::rails_of(doc, o.id).iter().for_each(|r| push(r.id));
@@ -138,6 +141,68 @@ pub fn rails(doc: &Document, selected: &[ObjectId], whole_project: bool) -> Vec<
     out
 }
 
+/// Whether `o` is a busbar that was never bent: a rail of a busbar system or a placed part.
+fn unbent(o: &Object) -> bool {
+    o.text(crate::function::DEFINITION_KEY) == cu::DEFINITION
+        && !cu::is(o)
+        && Rail::read(o).is_none_or(|r| r.bends().is_empty())
+}
+
+/// Busbar `o` laid flat, with its thickness (MFG-030, MFG-032).
+pub fn unfolded(doc: &Document, o: &Object) -> Result<(Unfold, f64), String> {
+    if let Some(rail) = cu::rail(o) {
+        let u = bending::unfold(doc, o).ok_or(
+            "No unfolded length: the bending table lacks an entry (run Update part placements)",
+        )?;
+        return Ok((u, rail.thickness));
+    }
+    let flat = unbent(o).then(|| lies_flat(doc, o)).flatten();
+    flat.ok_or("Neither a bent busbar nor a straight one with a mounting surface".into())
+}
+
+/// A straight busbar as its upper mounting surface shows it, with its thickness.
+fn lies_flat(doc: &Document, o: &Object) -> Option<(Unfold, f64)> {
+    let up = v3(0.0, 0.0, 1.0);
+    let top = lg::of_item(doc, o.id).into_iter().find(|s| {
+        lg::kind(s) == Some(lg::Kind::MountingSurface)
+            && p3::placement(s).apply_direction(up).dot(up) > 0.999
+    })?;
+    let points = lg::outline(top);
+    let range = |v: fn(&(f64, f64)) -> f64| {
+        let all = points.iter().map(v);
+        let (lo, hi) = (
+            all.clone().fold(f64::MAX, f64::min),
+            all.fold(f64::MIN, f64::max),
+        );
+        (lo, hi - lo)
+    };
+    let ((x0, along), (y0, across)) = (range(|p| p.0), range(|p| p.1));
+    let turned = across > along;
+    let cutouts = doc
+        .children(top.id)
+        .filter_map(|c| Some(crate::drilling::cutout_of(c)?.0))
+        .map(|mut cutout| {
+            let (x, y) = (cutout.at.0 - x0, cutout.at.1 - y0);
+            cutout.at = if turned { (y, along - x) } else { (x, y) };
+            if turned && cutout.kind.turns() {
+                cutout.angle = (cutout.angle - 90.0).rem_euclid(360.0);
+            }
+            Feature {
+                cutout,
+                item: None,
+                mirrored: false,
+            }
+        })
+        .collect();
+    let unfold = Unfold {
+        length: along.max(across),
+        width: along.min(across),
+        bends: Vec::new(),
+        cutouts,
+    };
+    (unfold.width > 0.0).then(|| (unfold, p3::placement(top).translation.z.abs()))
+}
+
 /// The XML item of rail `o` (MFG-032), and why it or its punchings were not exported: no
 /// stored unfold, or no stamping tool for a cut-out.
 pub fn copper_item(
@@ -146,13 +211,11 @@ pub fn copper_item(
     name: &str,
     s: &CopperNcScheme,
 ) -> Result<(CopperItem, Vec<String>), String> {
-    let rail = cu::Rail::of(o).ok_or("Not a bent busbar")?;
-    let unfold = bending::unfold(doc, o).ok_or(
-        "No unfolded length: the bending table lacks an entry (run Update part placements)",
-    )?;
+    let (unfold, thickness) = unfolded(doc, o)?;
     let mut punchings = Vec::new();
     let mut left_out = Vec::new();
-    for c in &unfold.cutouts {
+    for f in &unfold.cutouts {
+        let c = &f.cutout;
         if s.tools.iter().any(|t| t.fits(c)) {
             punchings.push(c.clone());
         } else {
@@ -169,8 +232,8 @@ pub fn copper_item(
         CopperItem {
             name: name.to_string(),
             material: s.material.clone(),
-            width: rail.width,
-            thickness: rail.thickness,
+            width: unfold.width,
+            thickness,
             unfold,
             punchings,
         },
@@ -194,6 +257,9 @@ pub struct PipeItem {
     pub points: Vec<Vec3>,
     /// Each elbow's radius; 0 for the default.
     pub radii: Vec<f64>,
+    /// Of the pipe's part, mm, where it has them.
+    pub diameter: Option<f64>,
+    pub wall: Option<f64>,
 }
 
 /// The piping runs a pipe-bending export takes (MFG-047): runs selected or of selected
@@ -211,12 +277,16 @@ pub fn pipes<'a>(doc: &'a Document, selected: &[ObjectId], whole_project: bool) 
 }
 
 /// The pipe-bending item of run `r` named `name` (MFG-047).
-pub fn pipe_item(r: &Object, name: &str) -> PipeItem {
+pub fn pipe_item(doc: &Document, r: &Object, name: &str) -> PipeItem {
     let run = fr::Run::of(r);
+    let connection = ObjectId::parse(r.text(fr::CONNECTION_KEY)).and_then(|id| doc.get(id));
+    let measure = |key| crate::route3d::wire_measure(doc, connection?, key);
     PipeItem {
         name: name.to_string(),
         points: run.points,
         radii: run.radii,
+        diameter: measure("part.outside_diameter"),
+        wall: measure("part.wall_thickness"),
     }
 }
 

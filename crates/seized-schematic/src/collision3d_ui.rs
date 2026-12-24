@@ -430,6 +430,10 @@ mod tests {
             for (key, v) in keys.into_iter().zip(size) {
                 part.props.insert_raw(key, 0, Value::Dec(v));
             }
+            if id == rail {
+                let above = seized_core::collision3d::CLEARANCE_KEYS[2];
+                part.props.insert_raw(above, 0, Value::Dec(20.0));
+            }
             changes.push(Change::Insert(part));
             let rows = [part_reference::Row::new(number, "")];
             let doc = &s.session().unwrap().doc;
@@ -452,6 +456,15 @@ mod tests {
         };
         assert_eq!(of(rail), ((40.0, 15.0), 400.0, 2.0));
         assert_eq!(of(duct), ((35.0, 7.5), 400.0, 2.0), "it stays on the panel");
+        // P3D-038: the free space a part needs is a see-through body around the item.
+        s.sync_view3d();
+        assert_eq!(s.view3d.scene.models.len(), 3);
+        s.view3d.clearances = true;
+        s.sync_view3d();
+        let models = &s.view3d.scene.models;
+        let seen = models.iter().filter(|m| m.transparent()).count();
+        assert_eq!((models.len(), seen), (4, 1));
+        assert_eq!(s.view3d.picker.bodies.len(), 3, "not to be picked");
     }
 
     #[test]

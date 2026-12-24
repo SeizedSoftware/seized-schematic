@@ -1,0 +1,60 @@
+/* The web project viewer (T9.14, T9.15), after shell.css and in place of pages.css. */
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: var(--fg); display: grid;
+       grid-template-columns: 260px 1fr; grid-template-rows: 44px 1fr; height: 100vh; }
+body > header { grid-column: 1 / 3; background: var(--bar); color: #fff; display: flex;
+         align-items: center; gap: 12px; padding: 0 12px; }
+#tools input, #tools select, #tools button { font: inherit; }
+nav { background: var(--card); overflow: auto; border-right: 1px solid var(--line); padding: 8px; }
+nav h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+nav button { display: block; color: inherit; width: 100%; text-align: left; border: 0; background: none;
+             padding: 4px 6px; border-radius: 4px; cursor: pointer; font: inherit; }
+nav button.on, nav button:hover { background: var(--on); }
+main { overflow: auto; background: var(--bg); display: flex; flex-direction: column;
+       align-items: center; padding: 8px 16px 16px; gap: 8px; position: relative; }
+#markup-tools { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; align-self: stretch; }
+#markup-tools button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--card); color: inherit;
+                       border-radius: 4px; padding: 2px 6px; cursor: pointer; }
+#markup-tools button.on { background: #fee2e2; color: #7f1d1d; border-color: #ef4444; }
+.mk { display: flex; gap: 6px; align-items: baseline; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+.mk.on, .mk:hover { background: var(--on); }
+.dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid #9ca3af; flex: none; }
+.dot.unread { background: #9ca3af; }
+.red { color: var(--bad); } .green { color: #1a8a45; }
+.board { display: flex; gap: 8px; }
+.col { min-width: 140px; min-height: 120px; background: var(--bg); border-radius: 4px; padding: 4px; }
+.col h4 { margin: 0 0 4px; font-size: 12px; }
+.ticket { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 4px; margin-bottom: 4px; cursor: grab; }
+.danger { color: var(--bad); }
+#model { display: none; position: relative; align-self: stretch; flex: 1; min-height: 400px; }
+#model canvas.view { width: 100%; height: 100%; display: block; background: #f1f5f9; cursor: grab; }
+#model .cube { position: absolute; top: 8px; right: 8px; width: 120px; height: 120px; cursor: pointer; }
+#model .bar { position: absolute; left: 8px; top: 8px; display: flex; gap: 4px; }
+body.three #page, body.three #markup-tools { display: none; }
+body.three #model { display: block; }
+#page { background: #fff; box-shadow: 0 1px 4px #0003; transform-origin: top center; }
+#page svg { display: block; width: 100%; height: auto; }
+/* CLD-072: uniform line width makes thin lines visible. */
+body.uniform #page .l { stroke-width: 0.35 !important; }
+/* CLD-072: colour modes. */
+body.grey #page { filter: grayscale(1); }
+body.bw #page { filter: grayscale(1) contrast(100); }
+#hits button { font-size: 12px; }
+.muted { color: var(--muted); }
+dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
+.brand { color: #fff; text-decoration: none; font-weight: 600; white-space: nowrap; }
+#tools { display: flex; gap: 8px; min-width: 0; }
+#state { opacity: .8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Before somebody is signed in there is the entry only. */
+body > #entry { grid-column: 1 / 3; }
+body.ready > #entry, body:not(.ready) > :is(nav, main) { display: none; }
+body:not(.ready) { background: var(--bg); }
+/* On a phone the lists lie above the page. */
+@media (max-width: 760px) {
+  body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  body > header { grid-column: 1; flex-wrap: wrap; padding: 6px 12px; }
+  #tools { order: 1; flex-wrap: wrap; }
+  #find { width: 150px; }
+  nav { max-height: 32vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  body > #entry { grid-column: 1; padding: 0 16px; }
+}

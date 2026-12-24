@@ -23,6 +23,7 @@ pub const DISCIPLINE_UNIT_VAR: &str = "config_model.discipline_parameter_unit";
 pub const CREATE_PARAMETERS_VAR: &str = "config_model.create_parameters";
 pub const CREATE_UNITS_VAR: &str = "config_model.create_parameter_units";
 pub const INTERNAL_VAR: &str = "config_model.internal_resources";
+pub const WRITE_STRUCTURE_VAR: &str = "config_model.write_macro_structure";
 pub const STRUCTURE_VAR: &str = "config_model.macro_structure_parameter";
 
 /// The resources part of the workbench.
@@ -40,6 +41,8 @@ pub struct ResourceState {
     pub diffs: Vec<Diff>,
     /// The folder resources are externalized into.
     pub export_folder: String,
+    /// The text resource being edited.
+    pub text: Option<crate::config_text_ui::TextView>,
 }
 
 /// The files below `dir`, relative to it with `/` separators, in order.
@@ -65,7 +68,7 @@ fn files_below(dir: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn is_macro(p: &Path) -> bool {
+pub(crate) fn is_macro(p: &Path) -> bool {
     p.extension().is_some_and(|e| {
         let e = e.to_string_lossy().to_lowercase();
         e == "sschpm" || e == "sschwm"
@@ -81,7 +84,28 @@ impl AppState {
             discipline_unit: text(DISCIPLINE_UNIT_VAR),
             create_parameters: self.model_flag(CREATE_PARAMETERS_VAR),
             create_units: self.model_flag(CREATE_UNITS_VAR),
-            structure_parameter: text(STRUCTURE_VAR),
+            structure_parameter: if self.model_flag(WRITE_STRUCTURE_VAR) {
+                text(STRUCTURE_VAR)
+            } else {
+                String::new()
+            },
+        }
+    }
+
+    /// [`Self::config_resolution`] for class `class`: a text discipline has a parameter unit
+    /// of its own (ECM-037), and none means on the class.
+    pub(crate) fn config_resolution_of(&self, class: ObjectId) -> Resolution {
+        let res = self.config_resolution();
+        let unit = self.config_doc().and_then(|doc| {
+            let d = seized_core::config_text_discipline::discipline_of(doc, doc.get(class)?)?;
+            Some(d.unit)
+        });
+        match unit {
+            Some(discipline_unit) => Resolution {
+                discipline_unit,
+                ..res
+            },
+            None => res,
         }
     }
 
@@ -117,7 +141,19 @@ impl AppState {
     /// preferences (ECA-025).
     fn external_file(&self, id: ObjectId, path: &str) -> Result<PathBuf, String> {
         use seized_core::config_source as cs;
-        let class = self.config_doc().and_then(|d| d.get(id)).map(|o| &*o.class);
+        let object = self.config_doc().and_then(|d| Some((d, d.get(id)?)));
+        // A text discipline's resources lie in its folder, relative to the model file.
+        if let Some(d) =
+            object.and_then(|(doc, o)| seized_core::config_text_discipline::discipline_of(doc, o))
+        {
+            let p = PathBuf::from(
+                self.project_path_vars()
+                    .expand(path.trim())
+                    .map_err(|e| e.to_string())?,
+            );
+            return Ok(self.config_base_dir().join(d.folder.trim()).join(p));
+        }
+        let class = object.map(|(_, o)| &*o.class);
         if class == Some(cs::IMAGE_CLASS) {
             let path = self.project_path_vars().expand(path);
             return Ok(self.image_folders().file(&path.map_err(|e| e.to_string())?));
@@ -168,60 +204,6 @@ impl AppState {
         Ok(Some(base.join(v)))
     }
 
-    /// ECM-046: component class `class`'s macro opened for editing in a project of its own,
-    /// unless the model variables keep macros to the external program.
-    pub fn edit_config_macro(&mut self, class: ObjectId) -> Result<PathBuf, String> {
-        if self.model_flag("config_model.edit_macros_externally") {
-            return Err("Macros are edited only in the external program".into());
-        }
-        let doc = self.config_doc().ok_or("Choose a model file")?;
-        let path = doc
-            .get(class)
-            .map(|o| {
-                o.text(seized_core::config_discipline::RESOURCE_KEY)
-                    .to_string()
-            })
-            .filter(|p| !p.trim().is_empty())
-            .ok_or("The component references no macro")?;
-        let file = self.resource_file(class, &path)?;
-        if !is_macro(&file) {
-            return Err(format!("{path} is no macro"));
-        }
-        let dir = self
-            .config_temp_dir()
-            .join("seized-macro-edit")
-            .join(class.to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        let name = file
-            .file_stem()
-            .map_or_else(|| "Macro".into(), |n| n.to_string_lossy().into_owned());
-        self.create_project(&dir, &name)?;
-        if file
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("sschpm"))
-        {
-            let mut d = self.page_macro_paste(&file, None)?;
-            d.overwrite = true;
-            self.unattended(|s| s.paste_pages(&d))?;
-        } else {
-            let st = self.structure_of(None);
-            let n = self.suggest_page_name(&st);
-            let page =
-                self.create_page_in(&n, seized_core::PageType::SchematicMultiLine, "", &st)?;
-            let doc = seized_store::macro_file::read(&file)?;
-            let letter = seized_core::macros::variants(&doc)
-                .first()
-                .map(|v| v.letter)
-                .ok_or_else(|| format!("{} holds no variant", file.display()))?;
-            self.unattended(|s| s.place_macro(&file, letter, page, seized_geom::pt(100.0, 100.0)))?;
-        }
-        self.status = format!(
-            "Editing {}: save the macro over it, then synchronize the component",
-            file.display()
-        );
-        Ok(dir)
-    }
-
     /// What resource file `file` offers (ECM-010): a macro's placeholder variables, sockets and
     /// plugs; a text resource's parameter sequences, read by the parser of the text discipline
     /// class `class` belongs to (the default tokens otherwise).
@@ -233,44 +215,70 @@ impl AppState {
         if is_macro(file) {
             let doc = seized_store::macro_file::read(file)?;
             let mut iface = cr::macro_interface(&doc)?;
-            // ECM-043, ECA-041: a window macro's variant is chosen by a parameter, its first
-            // variant by default.
-            let variant = self
-                .model_var("config_model.variant_parameter")
-                .trim()
-                .to_string();
-            let window = file
+            // ECM-043, ECA-041: parameters choose a window macro's variant and representation
+            // type.
+            if file
                 .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("sschwm"));
-            if window && !variant.is_empty() && !iface.parameters.iter().any(|p| p.name == variant)
+                .is_some_and(|e| e.eq_ignore_ascii_case("sschwm"))
             {
-                let first = seized_core::macros::variants(&doc)
-                    .first()
-                    .map(|v| v.letter.to_string())
-                    .unwrap_or_default();
-                iface.parameters.push(cr::Offered {
-                    name: variant,
-                    ty: "String".into(),
-                    default: first,
-                    comment: "The macro variant (ECA-041)".into(),
-                });
+                for p in self
+                    .macro_naming()
+                    .offered(&seized_core::macros::variants(&doc))
+                {
+                    if !iface.parameters.iter().any(|x| x.name == p.name) {
+                        iface.parameters.push(p);
+                    }
+                }
             }
             return Ok(iface);
         }
+        if file
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(seized_store::basic_project::BASIC_EXT))
+        {
+            return self.template_interface(file);
+        }
         let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let parser = self
+        let (parser, plc) = self
             .config_doc()
             .zip(class)
             .and_then(|(doc, c)| {
-                let co = doc.get(c)?;
-                seized_core::config_text_discipline::disciplines(doc)
-                    .into_iter()
-                    .filter_map(|n| seized_core::config_text_discipline::discipline(doc, &n))
-                    .find(|d| cc::is_a(doc, co, &d.top))
-                    .map(|d| d.parser)
+                seized_core::config_text_discipline::discipline_of(doc, doc.get(c)?)
             })
+            .map(|d| (d.parser, d.plc))
             .unwrap_or_default();
-        Ok(cr::text_interface(&text, &parser))
+        Ok(cr::text_interface(&text, &parser, plc))
+    }
+
+    /// What the schematic's project template `file` offers (ECM-042): a parameter per
+    /// identifier block of its page structure, named by the model variables, so that a page
+    /// can ask which blocks the project uses.
+    fn template_interface(&self, file: &Path) -> Result<Interface, String> {
+        let read =
+            seized_store::basic_project::BasicSettings::read(file).map_err(|e| e.to_string())?;
+        let mut settings = self.settings.clone();
+        settings.load_layer(seized_core::settings::Layer::Project, read.settings);
+        let structure = seized_core::page::PageStructure::from_settings(&settings)?;
+        let names = self.schematic_names();
+        let parameters = structure
+            .shown
+            .iter()
+            .filter_map(|(block, _)| {
+                let (_, name) = names.blocks.iter().find(|(b, _)| b == block)?;
+                (!name.is_empty()).then(|| cr::Offered {
+                    name: name.clone(),
+                    ty: "String".into(),
+                    default: String::new(),
+                    comment: "A part of the page structure (ECM-042)".into(),
+                    choices: Vec::new(),
+                    kind: None,
+                })
+            })
+            .collect();
+        Ok(Interface {
+            parameters,
+            ..Interface::default()
+        })
     }
 
     /// "Create model from resources" (ECM-009): the rows for the files below `folder` under
@@ -347,16 +355,7 @@ impl AppState {
             let mut cs = Vec::new();
             for c in cr::resource_classes(&doc, scope) {
                 if cr::internal(&doc, c).is_some() {
-                    let path = doc
-                        .get(c)
-                        .map(|o| {
-                            o.text(seized_core::config_discipline::RESOURCE_KEY)
-                                .to_string()
-                        })
-                        .unwrap_or_default();
-                    let bytes = std::fs::read(self.model_resource(&path)?)
-                        .map_err(|e| format!("{path}: {e}"))?;
-                    cs.push(cr::internalize(c, &bytes));
+                    cs.push(self.internalized(c, &cr::path(&doc, c))?);
                 }
             }
             if !cs.is_empty() {
@@ -417,10 +416,40 @@ impl AppState {
             .position(|d| d.class == class)
             .ok_or("Nothing to synchronize for this class")?;
         let d = w.resources.diffs.remove(k);
-        let res = self.config_resolution();
+        let res = self.config_resolution_of(class);
         let doc = self.config_doc().ok_or("Choose a model file")?;
         let w = cr::apply(doc, &d, &res)?;
         self.config_commit("Synchronize", w.changes)
+    }
+
+    /// ECM-046: only parameter `name` of the synchronization view's class `class` added; the
+    /// other differences stay in the view.
+    pub fn transfer_parameter(&mut self, class: ObjectId, name: &str) -> Result<(), String> {
+        let d = self
+            .workbench()?
+            .resources
+            .diffs
+            .iter_mut()
+            .find(|d| d.class == class)
+            .ok_or("Nothing to synchronize for this class")?;
+        let k = d
+            .added
+            .iter()
+            .position(|p| p.name == name)
+            .ok_or_else(|| format!("The resource offers no new parameter {name}"))?;
+        let p = d.added.remove(k);
+        d.unchanged.push(p.name.clone());
+        let one = Diff {
+            class,
+            added: vec![p],
+            ..Diff::default()
+        };
+        let res = self.config_resolution_of(class);
+        let doc = self.config_doc().ok_or("Choose a model file")?;
+        let w = cr::apply(doc, &one, &res)?;
+        self.config_commit("Transfer parameter", w.changes)?;
+        self.workbench()?.resources.diffs.retain(|d| !d.is_empty());
+        Ok(())
     }
 
     /// Internalize the external files of `scope` (ECM-010, ECM-026, ECM-027).
@@ -502,7 +531,7 @@ impl AppState {
 
 /// The class providing the resource of component or class `id`: it or its nearest
 /// superclass that names one.
-fn holder(doc: &seized_core::object::Document, id: ObjectId) -> Option<ObjectId> {
+pub(crate) fn holder(doc: &seized_core::object::Document, id: ObjectId) -> Option<ObjectId> {
     let o = doc.get(id)?;
     let c = if o.class == cc::CLASS_CLASS {
         o
@@ -572,19 +601,45 @@ pub(crate) fn section(
                         }));
                     }
                 });
-                for n in &d.unchanged {
-                    ui.weak(n);
-                }
-                for n in &d.removed {
-                    ui.label(egui::RichText::new(n).strikethrough());
-                }
-                for p in &d.added {
-                    ui.label(format!("{} – {}", p.name, p.ty));
-                }
-                if d.description.0 != d.description.1 {
-                    ui.label(format!("{} ▶ {}", d.description.0, d.description.1));
-                }
+                // The parameters before on the left, after saving on the right.
+                egui::Grid::new(("config_resource_diff", class))
+                    .num_columns(3)
+                    .show(ui, |ui| {
+                        ui.strong(i.tr("Before"));
+                        ui.strong(i.tr("After"));
+                        ui.end_row();
+                        for n in &d.unchanged {
+                            ui.weak(n);
+                            ui.weak(n);
+                            ui.end_row();
+                        }
+                        for n in &d.removed {
+                            ui.label(egui::RichText::new(n).strikethrough());
+                            ui.end_row();
+                        }
+                        for p in &d.added {
+                            ui.label("");
+                            ui.label(format!("{} – {}", p.name, p.ty));
+                            if ui
+                                .button(i.tr("Transfer"))
+                                .on_hover_text(i.tr("Add only this parameter"))
+                                .clicked()
+                            {
+                                let name = p.name.clone();
+                                asks.push(Box::new(move |s: &mut AppState| {
+                                    s.transfer_parameter(class, &name)
+                                }));
+                            }
+                            ui.end_row();
+                        }
+                        if d.description.0 != d.description.1 {
+                            ui.label(&d.description.0);
+                            ui.label(&d.description.1);
+                            ui.end_row();
+                        }
+                    });
             }
+            crate::config_text_ui::view_section(ui, i, &mut r.text, asks);
             if !container {
                 return;
             }
@@ -593,6 +648,14 @@ pub(crate) fn section(
             ui.horizontal(|ui| {
                 let l = ui.label(i.tr("Folder"));
                 ui.text_edit_singleline(&mut r.folder).labelled_by(l.id);
+                if ui.button(i.tr("Browse…")).clicked() {
+                    asks.push(Box::new(|s: &mut AppState| {
+                        if let Some(d) = s.picker.pick_folder(&s.config_base_dir()) {
+                            s.workbench()?.resources.folder = d.display().to_string();
+                        }
+                        Ok(())
+                    }));
+                }
                 if ui.button(i.tr("Scan")).clicked() {
                     let f = PathBuf::from(r.folder.trim());
                     asks.push(Box::new(move |s: &mut AppState| {
@@ -756,8 +819,7 @@ mod tests {
         let mut s = test_state(tmp.path());
         page_macro(&mut s, tmp.path(), 8);
         let l = library(&mut s, tmp.path());
-        s.set_model_variable(STRUCTURE_VAR, "MacroStructure")
-            .unwrap();
+        s.set_model_variable(WRITE_STRUCTURE_VAR, "true").unwrap();
         let rows = s.scan_resources(l, &tmp.path().join("macros")).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(
@@ -828,5 +890,40 @@ mod tests {
         assert!(out.join("Page.sschpm").exists());
         assert!(cr::internal(s.config_doc().unwrap(), class).is_none());
         assert_eq!(s.internalize_resources(l).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_project_template_offers_the_blocks_of_its_page_structure() {
+        use seized_core::identifier::Block;
+        use seized_core::page::PageScheme;
+        // ECM-042: only the blocks the template uses, named by the model variables.
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = test_state(tmp.path());
+        s.create_project(&tmp.path().join("p"), "Template").unwrap();
+        for blocks in [
+            &[Block::FunctionDesignation, Block::LocationDesignation][..],
+            &[Block::FunctionDesignation],
+        ] {
+            let text = PageScheme::identifying(blocks).to_text();
+            s.set_setting("project.structure.page_blocks", Value::Text(text))
+                .unwrap();
+            let file = tmp.path().join("t.sschb");
+            s.save_basic_project(&file).unwrap();
+            s.open_configurator().unwrap();
+            if s.config_doc().is_none() {
+                s.switch_model(&tmp.path().join("m.sscm"), false).unwrap();
+            }
+            let i = s.resource_interface(None, &file).unwrap();
+            let names: Vec<String> = i.parameters.into_iter().map(|p| p.name).collect();
+            let expected: Vec<String> = blocks
+                .iter()
+                .map(|b| {
+                    let all = s.schematic_names().blocks;
+                    all.into_iter().find(|(x, _)| x == b).unwrap().1
+                })
+                .collect();
+            assert_eq!(names, expected);
+            std::fs::remove_file(&file).unwrap();
+        }
     }
 }

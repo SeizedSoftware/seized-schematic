@@ -341,7 +341,14 @@ pub fn upgraded(doc: &Document) -> Result<Vec<Change>, String> {
         let parser = td::discipline(&b.doc, LIST_DISCIPLINE)
             .ok_or("The text discipline is missing")?
             .parser;
-        let cs = td::missing_parameters(&b.doc, c, text, &parser, true)?;
+        let cs = crate::config_resource::parameters_from_text(
+            &b.doc,
+            c,
+            text,
+            &parser,
+            true,
+            &Default::default(),
+        )?;
         b.apply(cs);
         match name {
             "Chapter" => b.typed_param(c, "Socket", "Socket", "")?,
@@ -728,15 +735,15 @@ mod tests {
             let d = td::discipline(doc, LIST_DISCIPLINE).unwrap();
             let s = td::structure(doc, f.root, &d);
             let mut ctx = crate::config_formula::Context::new(doc).in_structure(&s);
-            let g = td::generate(&mut ctx, &s, &d, &mut |path: &str| {
+            let g = td::generate(&mut ctx, &s, &d, "", &mut |_, path: &str| {
                 LIST_TEXTS
                     .iter()
                     .find(|(p, _)| *p == path)
-                    .map(|(_, t)| (*t).to_string())
+                    .map(|(_, t)| t.as_bytes().to_vec())
                     .ok_or_else(|| format!("no {path}"))
             });
             assert!(g.messages.is_empty(), "{:?}", g.messages);
-            g.files[0].text.clone()
+            g.files[0].text().into_owned()
         };
         let text = list(&doc);
         println!("{text}");

@@ -47,8 +47,11 @@ fn blobs(dir: &Path) -> PathBuf {
     dir.join("blobs")
 }
 
+/// The file of the content with hash `sha`. What is no hash is no path either: it names a file
+/// that is never there, whoever put it into a record.
 pub(crate) fn blob(dir: &Path, sha: &str) -> PathBuf {
-    blobs(dir).join(sha)
+    let is_hash = sha.len() == 64 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    blobs(dir).join(if is_hash { sha } else { "none" })
 }
 
 fn kind_text(k: ItemKind) -> &'static str {
@@ -321,6 +324,27 @@ impl Drop for Incoming {
     }
 }
 
+/// Refuses a database from outside that brings queries of its own: this program's have none,
+/// and one that never ends would be run in the place of a table.
+pub(crate) fn check_database(path: &Path) -> Result<(), String> {
+    let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| e.to_string())?;
+    let foreign: bool = c
+        .query_row(
+            // By the text, which is what SQLite goes by; it writes these beginnings itself.
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE NOT (sql IS NULL
+                 OR sql LIKE 'CREATE TABLE %' OR sql LIKE 'CREATE INDEX %'
+                 OR sql LIKE 'CREATE UNIQUE INDEX %'))",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if foreign {
+        return Err("The database has views or triggers".into());
+    }
+    Ok(())
+}
+
 /// The SHA-256 of the file at `path`, as hex, and its size.
 pub(crate) fn hash_file(path: &Path) -> Result<(String, u64), ApiError> {
     let mut f = std::fs::File::open(path).map_err(internal)?;
@@ -434,6 +458,10 @@ pub(crate) async fn receive(
     file.flush().await.map_err(internal)?;
     file.sync_all().await.map_err(internal)?;
     drop(file);
+    // Again: other uploads may have come first, and each alone was within what was left.
+    if size > allowance(s, headers).await? {
+        return Err(too_large());
+    }
     Ok((incoming, hex(&h.finalize()), size))
 }
 
@@ -530,15 +558,18 @@ pub(crate) async fn upload(
     let (incoming, sha, size) = receive(&s, &h, body).await?;
     if kind == ItemKind::Project {
         let path = incoming.path.clone();
-        tokio::task::spawn_blocking(move || seized_store::backup::read_info(&path))
-            .await
-            .map_err(internal)?
-            .map_err(|_| {
-                ApiError(
-                    StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                    "Only project backups can be stored as projects".into(),
-                )
-            })?;
+        tokio::task::spawn_blocking(move || {
+            check_database(&path)?;
+            seized_store::backup::read_info(&path).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|_| {
+            ApiError(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "Only project backups can be stored as projects".into(),
+            )
+        })?;
     }
     let dir = s.dir.clone();
     with(s, h, move |c, who| {

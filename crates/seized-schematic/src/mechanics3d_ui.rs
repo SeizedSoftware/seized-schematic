@@ -1,16 +1,13 @@
 //! Enclosures, mounting panels, rails and ducts in the application (T8.5; spec P3D-013…016):
 //! placed from the layout space navigator with typed dimensions and points.
 
-use std::path::PathBuf;
-
 use seized_core::command::Change;
 use seized_core::mechanics3d::{self as m3, EnclosureType, LengthHandle, LengthKind};
 use seized_core::object::{Document, ObjectId};
-use seized_core::outline::{self, Comb};
+use seized_core::outline::Outline;
+use seized_core::profile3d::Profile;
 use seized_geom::model3d::Rigid;
-use seized_store::outline_file;
 
-use crate::i18n::I18n;
 use crate::state::AppState;
 
 /// The options for placing mechanical items.
@@ -23,8 +20,9 @@ pub struct MechanicsUi {
     pub panel: (f64, f64, f64),
     /// Profile width and height of each kind of length-variable item (mm).
     profiles: [(f64, f64); LengthKind::ALL.len()],
-    /// The outline of the wiring combs placed next, with their cut-out (MD-057).
-    comb_outline: Option<PathBuf>,
+    /// The extrusion outline user-defined rails and wiring combs are drawn from (MD-054,
+    /// MD-057), with its file's name; none for a box of the profile's size.
+    outlines: [Option<(String, Outline)>; LengthKind::ALL.len()],
     /// Where a length-variable item hangs on its start and end point.
     pub length_handle: LengthHandle,
 }
@@ -49,6 +47,41 @@ impl MechanicsUi {
     pub fn set_profile(&mut self, kind: LengthKind, profile: (f64, f64)) {
         self.profiles[Self::index(kind)] = profile;
     }
+
+    /// Whether items of `kind` can be drawn from an outline.
+    pub fn takes_outline(kind: LengthKind) -> bool {
+        matches!(kind, LengthKind::UserRail | LengthKind::WiringComb)
+    }
+
+    pub fn outline_of(&self, kind: LengthKind) -> Option<&(String, Outline)> {
+        self.outlines[Self::index(kind)].as_ref()
+    }
+
+    /// Draws items of `kind` from `outline`; the profile's size becomes the outline's.
+    pub fn set_outline(
+        &mut self,
+        kind: LengthKind,
+        outline: Option<(String, Outline)>,
+    ) -> Result<(), String> {
+        if let Some((_, o)) = &outline {
+            self.set_profile(kind, Profile::new(o)?.size());
+        }
+        self.outlines[Self::index(kind)] = outline;
+        Ok(())
+    }
+
+    /// Where the low edge of an item of `kind` lies across the line it is placed on.
+    pub fn low_edge(&self, kind: LengthKind) -> f64 {
+        let width = self.profile_of(kind).0;
+        let origin = self
+            .outline_of(kind)
+            .and_then(|(_, o)| Some(Profile::new(o).ok()?.origin_across()));
+        match self.length_handle {
+            LengthHandle::Center => -origin.unwrap_or(width / 2.0),
+            LengthHandle::Top => -width,
+            LengthHandle::Bottom => 0.0,
+        }
+    }
 }
 
 impl Default for MechanicsUi {
@@ -63,37 +96,9 @@ impl Default for MechanicsUi {
                 LengthKind::CRail => (30.0, 15.0),
                 _ => RAIL,
             }),
-            comb_outline: None,
+            outlines: Default::default(),
             length_handle: LengthHandle::Center,
         }
-    }
-}
-
-/// The outline of the wiring combs placed next, among the options of the command: with one,
-/// comb and cut-out have its measures.
-pub(crate) fn comb_options(state: &mut AppState, ui: &mut egui::Ui, i: &I18n) {
-    let name = |p: &PathBuf| {
-        let stem = p.file_stem().unwrap_or_default();
-        stem.to_string_lossy().into_owned()
-    };
-    let none = i.tr("None");
-    let now = state.logic_ui.mechanics.comb_outline.clone();
-    let mut chosen = None;
-    egui::ComboBox::from_label(i.tr("Outline"))
-        .selected_text(now.as_ref().map_or(none.to_string(), name))
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(now.is_none(), none).clicked() {
-                chosen = Some(None);
-            }
-            for p in state.comb_outlines() {
-                let on = now.as_ref() == Some(&p);
-                if ui.selectable_label(on, name(&p)).clicked() {
-                    chosen = Some(Some(p));
-                }
-            }
-        });
-    if let Some(path) = chosen {
-        state.choose_comb_outline(path);
     }
 }
 
@@ -146,7 +151,9 @@ impl AppState {
         })
     }
 
-    /// A length-variable item (P3D-016) on mounting surface `surface` by two points.
+    /// A length-variable item (P3D-016) on mounting surface `surface` by two points: a
+    /// user-defined rail or wiring comb from the outline chosen for its kind, a wiring comb
+    /// with its cut-out (MD-057).
     pub fn place_length_item(
         &mut self,
         surface: ObjectId,
@@ -155,15 +162,17 @@ impl AppState {
         points: ((f64, f64), (f64, f64)),
     ) -> Result<ObjectId, String> {
         let handle = self.logic_ui.mechanics.length_handle;
-        let comb = self
-            .comb_outline()
-            .filter(|_| kind == LengthKind::WiringComb);
+        let outline = self
+            .logic_ui
+            .mechanics
+            .outline_of(kind)
+            .map(|(_, o)| o.clone());
         self.place_combs(kind.label(), |doc, store| {
             let s = doc
                 .get(surface)
                 .ok_or("the mounting surface no longer exists")?;
-            match &comb {
-                Some(comb) => m3::wiring_comb(s, comb, points, handle, store),
+            match &outline {
+                Some(o) => m3::outlined_item(s, kind, o, points, handle, store),
                 None => m3::length_item(s, kind, profile, points, handle, store),
             }
         })
@@ -197,28 +206,6 @@ impl AppState {
             Ok((id, changes))
         })
     }
-
-    /// The comb that the outline chosen for wiring combs describes (MD-057).
-    fn comb_outline(&self) -> Option<Comb> {
-        let path = self.logic_ui.mechanics.comb_outline.as_ref()?;
-        outline::comb(&outline_file::load(path).ok()?)
-    }
-
-    /// The outlines that describe a wiring comb.
-    fn comb_outlines(&self) -> Vec<PathBuf> {
-        let mut out = self.outline_files();
-        out.retain(|p| outline_file::load(p).is_ok_and(|o| outline::comb(&o).is_some()));
-        out
-    }
-
-    /// Takes outline `path` for the wiring combs placed next, with its size as their profile.
-    fn choose_comb_outline(&mut self, path: Option<PathBuf>) {
-        self.logic_ui.mechanics.comb_outline = path;
-        if let Some(comb) = self.comb_outline() {
-            let m = &mut self.logic_ui.mechanics;
-            m.set_profile(LengthKind::WiringComb, comb.profile);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -235,8 +222,6 @@ mod tests {
         use seized_geom::pt;
         let tmp = tempfile::tempdir().unwrap();
         let mut s = test_state(tmp.path());
-        s.macros_dir = tmp.path().join("macros");
-        std::fs::create_dir_all(&s.macros_dir).unwrap();
         s.create_project(tmp.path(), "P").unwrap();
         let mut o = Outline::new(Kind::Extrusion);
         o.elements = vec![Element::Rectangle {
@@ -251,10 +236,10 @@ mod tests {
         ] {
             add_point(&mut o, kind, pt(x, y), None).unwrap();
         }
-        let path = outline_file::path_of(&s.macros_dir, "Comb 30", Kind::Extrusion);
-        outline_file::save(&path, &o, false).unwrap();
-        assert_eq!(s.comb_outlines(), std::slice::from_ref(&path));
-        s.choose_comb_outline(Some(path));
+        let mechanics = &mut s.logic_ui.mechanics;
+        mechanics
+            .set_outline(LengthKind::WiringComb, Some(("Comb 30".into(), o)))
+            .unwrap();
         let space = s.new_layout_space().unwrap();
         let panel = s.place_free_panel(space, (600.0, 800.0, 3.0)).unwrap();
         let surface = lg::of_item(&s.session().unwrap().doc, panel)
@@ -329,20 +314,16 @@ mod tests {
             m3::panel_size(doc.get(free).unwrap()),
             Some((400.0, 500.0, 2.0))
         );
-        s.project
-            .as_mut()
-            .unwrap()
-            .session
-            .commit(
-                "t",
-                vec![Change::set(
-                    free,
-                    m3::TRANSPARENCY_KEY,
-                    seized_core::value::Value::Int(100),
-                )],
-            )
-            .unwrap();
-        s.sync_view3d();
-        assert_eq!(s.view3d.scene.models.len(), 0);
+        let mut drawn = |percent| {
+            let t = seized_core::value::Value::Int(percent);
+            let c = vec![Change::set(free, m3::TRANSPARENCY_KEY, t)];
+            s.commit_3d("t", c).unwrap();
+            s.sync_view3d();
+            let models = s.view3d.scene.models.iter();
+            models.map(|m| m.color[3]).collect::<Vec<f32>>()
+        };
+        assert_eq!(drawn(0), [1.0]);
+        assert_eq!(drawn(25), [0.75], "in part it shows through");
+        assert_eq!(drawn(100), [0.0; 0]);
     }
 }

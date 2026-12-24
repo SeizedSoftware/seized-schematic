@@ -171,6 +171,18 @@ impl AppState {
         Some(d)
     }
 
+    /// The Display tab for an element that shows its own properties beside its point: an
+    /// outline definition point (MD-055) or a drilling pattern frame (MFG-037).
+    pub(crate) fn element_display(&self, o: &Object, class: &'static str) -> Option<Display> {
+        use seized_core::project_arrangements as pa;
+        let doc = &self.session()?.doc;
+        let named = pa::for_symbol(doc, &pa::subject_of(doc, o)?);
+        let mut d = Display::new(seized_core::component::arrangements(doc, o)?, named);
+        d.class = class;
+        d.values = self.placed_values(o, d.class, 0, |_, slot| Some(slot));
+        Some(d)
+    }
+
     /// The Display tab for segment placement `o` (PRE-036): the properties of its segment.
     pub(crate) fn segment_display(&self, o: &Object) -> Option<Display> {
         use seized_core::segment_graphics as sg;

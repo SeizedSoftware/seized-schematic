@@ -1,8 +1,9 @@
 name: Exchange files
 
 # Every week: the files the program writes are opened with other programs (tools/validate,
-# ADR-0313), and the database connections run against a real server. Also when the checks
-# themselves change. A failure on schedule opens an issue; the next good run closes it.
+# ADR-0313), the database connections run against real servers, and people sign in with a real
+# OpenID Connect provider. Also when the checks themselves change. A failure on schedule opens an
+# issue; the next good run closes it.
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -11,6 +12,7 @@ on:
     paths:
       - .github/workflows/validate.yml
       - tools/validate/**
+      - crates/seized-server/src/accounts/openid.rs
       - crates/seized-schematic/src/app/ui_tests/exchange_files.rs
 
 concurrency:
@@ -114,8 +116,30 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           cargo test -p seized-store --lib -- java_driver
 
+  # Signing in with an account of a real OpenID Connect provider (ADR-0302).
+  sign-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - name: Start Keycloak
+        run: |
+          docker run --detach --name keycloak --publish 8080:8080 \
+            --volume "$PWD/tools/validate/openid-realm.json:/opt/keycloak/data/import/seized-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8 start-dev --import-realm
+      - run: cargo build -p seized-server
+      - run: python3 tools/validate/openid.py --server target/debug/seized-server --issuer http://localhost:8080/realms/seized
+      - if: failure()
+        run: docker logs keycloak
+
   report:
-    needs: [files, databases]
+    needs: [files, databases, sign-in]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:
@@ -125,10 +149,10 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          GOOD: ${{ needs.files.result == 'success' && needs.databases.result == 'success' }}
+          GOOD: ${{ needs.files.result == 'success' && needs.databases.result == 'success' && needs.sign-in.result == 'success' }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Weekly run: other programs cannot read our files or databases"
+          title="Weekly run: something fails with other programs"
           open=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
           if [ "$GOOD" = true ]; then
             [ -z "$open" ] || gh issue close "$open" --comment "Good again at $GITHUB_SHA: $RUN"

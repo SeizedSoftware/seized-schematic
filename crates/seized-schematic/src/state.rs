@@ -299,6 +299,10 @@ pub enum Dialog {
     Frames(crate::plot_frame_editor::FramesDialog),
     FrameProperties(Box<crate::plot_frame_editor::FramePropertiesDialog>),
     FrameField(crate::plot_frame_editor::FieldDialog),
+    /// The outline editor's dialogs (ADR-0250).
+    Outline(Box<crate::outline_ui::OutlineDialog>),
+    /// The properties of a cut-out or locked area (P3D-019…021).
+    Area(Box<crate::drilling3d_ui::AreaDialog>),
     /// New functions in the device navigator (FUN-017).
     GenerateFunctions(crate::device_nav::GenerateDialog),
     /// Automatic cable selection (CAB-024).
@@ -652,17 +656,18 @@ pub struct AppState {
     /// The Model views dialog (P3D-053).
     pub model_views: Option<crate::model_view_ui::ModelViewsDialog>,
     /// T8.22: the outline editor (ADR-0125) and whether its window is shown.
-    pub outline_editor: crate::outline_ui::OutlineEditor,
-    pub outline_editor_shown: bool,
+    pub outline_editor: Option<crate::outline_ui::OutlineEditor>,
     /// T8.23: the drilling pattern frame window (MFG-037).
     pub frame_dialog: Option<crate::drilling_frame_ui::FrameDialog>,
     /// Busbar (bending) and the copper rail window (MFG-024, MFG-026).
-    pub copper_place: Option<crate::copper_ui::CopperPlace>,
-    pub copper_edit: Option<crate::copper_ui::CopperEdit>,
+    pub copper_place: crate::copper_ui::CopperPlace,
+    /// The rail the copper rail window shows.
+    pub copper_edit: Option<ObjectId>,
     /// The bending tables editor (MFG-028).
     pub bending_tables_edit: Option<crate::copper_ui::TablesEdit>,
     /// The thermal design and weight results (MFG-042, MFG-043, MFG-045).
     pub thermal_report: Option<crate::thermal_ui::ThermalReport>,
+    pub power_dialog: Option<crate::thermal_ui::PowerDialog>,
     /// The production-planning export dialog (NEWS-019).
     pub production_dialog: Option<crate::thermal_ui::ProductionDialog>,
     /// The production package dialog (MFG-020).
@@ -764,6 +769,8 @@ pub struct AppState {
     pub board_compare_wizard: Option<ObjectId>,
     /// The configurator workbench and its model (ADR-0172).
     pub config_workbench: Option<crate::config_workbench_ui::Workbench>,
+    /// The resources of components open in an editor (ECM-010).
+    pub config_edits: Vec<crate::config_resource_edit::ResourceEdit>,
     pub harness_remembered: seized_core::harness_paths::Remembered,
     /// Whether this member may use the parts catalog portal, as the server said last; none
     /// when not asked (no connection).
@@ -1433,13 +1440,13 @@ impl AppState {
             segment_import: None,
             list_import: None,
             model_views: None,
-            outline_editor: Default::default(),
-            outline_editor_shown: false,
+            outline_editor: None,
             frame_dialog: None,
-            copper_place: None,
+            copper_place: Default::default(),
             copper_edit: None,
             bending_tables_edit: None,
             thermal_report: None,
+            power_dialog: None,
             layout_space_selection: Vec::new(),
             production_dialog: None,
             package_dialog: None,
@@ -1500,6 +1507,7 @@ impl AppState {
             board_compare: BTreeMap::new(),
             board_compare_wizard: None,
             config_workbench: None,
+            config_edits: Vec::new(),
             harness_remembered: Default::default(),
             portal_allowed: None,
             export3d_dialog: None,

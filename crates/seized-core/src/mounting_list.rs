@@ -243,19 +243,14 @@ mod tests {
             .find(|o| crate::logic3d::kind(o) == Some(crate::logic3d::Kind::MountingSurface))
             .unwrap()
             .clone();
-        let rail = crate::copper::Rail {
-            path: vec![(0.0, 0.0), (300.0, 0.0)],
-            radius: 10.0,
-            radii: Vec::new(),
-            style: crate::copper::Style::Flat,
-            width: 30.0,
-            thickness: 5.0,
-            delivery: 0.0,
-        };
+        let path = [(0.0, 0.0), (300.0, 0.0)];
+        let flat = crate::copper_rail::Style::Flat;
+        let rail = crate::copper_rail::Rail::in_plane(&path, flat, 10.0, (30.0, 5.0), 0.0);
+        let how = crate::copper::Placing::default();
         let mut last = None;
         for y in [100.0, 200.0, 300.0] {
             let (id, c) =
-                crate::copper::place(&s.doc, &surface, (100.0, y), &rail, &mut store).unwrap();
+                crate::copper::place(&s.doc, &surface, (100.0, y), &rail, how, &mut store).unwrap();
             s.commit("rail", c).unwrap();
             last = Some(id);
         }

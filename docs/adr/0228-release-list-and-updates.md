@@ -34,3 +34,8 @@ from its own server (CLD-014), without the program ever needing the internet (SY
 * The repository is private, so its releases are no public address: the website has to serve `releases.json` and the
   files at the default address before the check finds anything there.
 * Activation keys, which CLD-014 lists beside the downloads, are not built: SYS-017 rules activation out.
+
+## Amendment (2026-12-24, T14.30)
+
+The downloads page is opened with the account; an access token still does
+([ADR-0303](0303-pages-in-the-browser.md)). It lists the files for the system chosen in the person's settings first.

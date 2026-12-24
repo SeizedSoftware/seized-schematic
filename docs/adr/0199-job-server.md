@@ -155,3 +155,8 @@ Two facts constrain the design:
   `admin` (everything else). A reverse proxy opens the groups a deployment needs; the server can also answer only
   some of them itself (`--expose create,status`), denying the rest with 403. HTTPS stays at the proxy (ADR-0146),
   so the reference's key store settings have no counterpart.
+
+## Amendment (2026-12-24, T14.30)
+
+The administration page is opened with the account; an access token still does
+([ADR-0303](0303-pages-in-the-browser.md)).

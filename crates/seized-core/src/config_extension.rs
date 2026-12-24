@@ -511,7 +511,7 @@ mod tests {
         let u = update(&doc, root, None, Levels::All, true).unwrap();
         assert_eq!((u.added, u.messages.len()), (2, 0), "{:?}", u.messages);
         apply(&mut doc, u.changes);
-        let plan = cd::plan(&doc, root, "", "");
+        let plan = cd::plan(&doc, root, &cd::Rules::default());
         assert!(plan.messages.is_empty(), "{:?}", plan.messages);
         assert_eq!(plan.pages[0].sockets[0].fragments.len(), 2);
     }

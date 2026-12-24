@@ -753,7 +753,7 @@ impl Tool {
             Tool::CutOff => "Pick the section to cut off",
             Tool::SymbolPoint { .. } => "Pick where the connection point goes; Tab turns it",
             Tool::SymbolProperty { .. } => "Pick where the property goes",
-            Tool::FormElement(_) => "Pick where it goes",
+            Tool::FormElement(item) => item.prompt(),
             Tool::FormArea { first: None, .. } => "Pick a corner of the area",
             Tool::FormArea { .. } => "Pick the opposite corner",
             Tool::ChangeLength { target: None } => "Pick the end of a line or arc",
@@ -1150,10 +1150,7 @@ impl Tool {
             Tool::PlaceBox { first: Some(f), .. } | Tool::FormArea { first: Some(f), .. } => {
                 vec![rectangle(*f, cursor, false)]
             }
-            Tool::FormElement(_) => vec![Shape::Circle {
-                center: cursor,
-                radius: 0.5,
-            }],
+            Tool::FormElement(item) => item.preview(cursor),
             Tool::Move { base: Some(b) } | Tool::Duplicate { base: Some(b) } => {
                 moved(Transform::translate(cursor - *b))
             }
@@ -2017,7 +2014,10 @@ impl AppState {
             }
             Outcome::Base(p) => {
                 // MAC-013: Define handle borrows the point.
-                if !self.macro_handle_picked(p) && !self.macro_box_handle_picked(p) {
+                if !self.macro_handle_picked(p)
+                    && !self.macro_box_handle_picked(p)
+                    && !self.frame_origin_picked(p)
+                {
                     self.base_point = Some((page, p));
                 }
                 Ok(())

@@ -71,7 +71,7 @@ Doppelklicken Sie auf einen platzierten Artikel oder eine Montageplatte.
 <a id="legend"></a>
 ### Eine Schaltschranklegende anlegen
 
-Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
+Eine Legende nummeriert die Artikel auf einer Platte und listet sie auf. {cmd:insert.window_legends} hängt die Legende jeder Platte der Seite nacheinander an den Mauszeiger: Klicken Sie, wohin sie soll. Die Auswertungsart für Schaltschranklegenden setzt sie auf eine eigene Seite. {cmd:insert.cut_out_legends} macht dasselbe für die Bohransichten der Seite: Deren Legende listet jeden Ausschnitt mit Lage und Größe auf. {cmd:edit.legend_items} ändert Reihenfolge und Nummern; für einen Bauraum hat dessen [Navigator](glossary.md#navigator) denselben Befehl.
 
 <a id="panel-3d"></a>
 ### Einen Schrank in 3D aufbauen
@@ -98,11 +98,21 @@ Die Vorschau zeigt, wohin ein Klick platziert. Lässt sich ein Artikel auf mehre
 <a id="views-3d"></a>
 ### Eine Ansicht eines Schranks speichern
 
-1. Öffnen Sie {cmd:data.layout_spaces_navigator} und klappen Sie **Bauraumansichten** auf.
+1. Öffnen Sie {cmd:view.layout_space_views}. Das Fenster zeigt die Ansichten des geöffneten Bauraums und kann wie jedes andere am Rand des Programmfensters ausklappen.
 2. Drehen Sie die 3D-Ansicht wie gewünscht, blenden Sie aus, was im Weg ist, klicken Sie auf eine der zehn Kacheln und dann auf **Aktuelle Ansicht hinzufügen**. Ein Doppelklick auf eine leere Kachel tut dasselbe.
 3. Geben Sie ihr einen Namen.
 
 Jede Kachel zeigt ein Bild ihrer Ansicht. **Ansicht verwenden** oder ein Doppelklick auf die Kachel holt sie zurück. **Blickwinkel** und **Sichtbarkeit** legen fest, ob sie die Blickrichtung, das Ausgeblendete oder beides ändert. Jede Kachel kann in den Einstellungen der Tastenkürzel eine eigene Taste bekommen.
+
+<a id="copy-layout-space"></a>
+### Bauräume kopieren
+
+1. Klicken Sie in {cmd:data.layout_spaces_navigator} mit der rechten Maustaste auf einen Bauraum und wählen Sie **Kopieren** oder **Ausschneiden**. Für mehrere klicken Sie diese zuerst mit Strg an.
+2. Klicken Sie im Navigator dieses oder eines anderen Projekts auf **Bauräume einfügen…**.
+3. Prüfen Sie die Tabelle. Jede Zeile hat eine Quelle und das, was daraus wird. **Automatischer Bauraumname** nummeriert die Kopien ab der höchsten Nummer weiter; ohne ihn geben Sie die Namen ein. Ohne **Überschreiben** wird ein vorhandener Name abgelehnt.
+4. Ändern Sie die Strukturkennzeichen, wenn die Kopie zu einem anderen Teil der Anlage gehört. Betriebsmittel, die das Kennzeichen ihres Bauraums hatten, bekommen das neue. **Zurücksetzen** holt die Kennzeichen der Quelle zurück.
+
+Gespeicherte Ansichten werden nicht mitkopiert.
 
 <a id="edit-3d"></a>
 ### Einen 3D-Aufbau ändern
@@ -143,6 +153,8 @@ Um ein Gehäuse zu ersetzen, klicken Sie es im Bauraum-Navigator mit der rechten
 Um zu tauschen, was auf zwei Montageflächen steht, wählen Sie {cmd:view3d.exchange_surfaces} und klicken auf die erste oder auf ein Betriebsmittel darauf. Sie wird hellgrün, ihre Elemente werden dunkler grün. Klicken Sie dann auf die andere, sie ist gelb. Die Ansicht zeigt schon vor dem Klick, wohin alles kommt. Statt zu klicken, können Sie mit der Tabulatortaste durch die Montageflächen gehen und mit der Leertaste die gezeigte nehmen. Umschalt+Tab geht zurück.
 
 Die Eigenschaften eines Teils haben die Registerkarte **Artikelplatzierung (3D)**. **Verwendetes Bohrbild** wählt für dieses Teil eines der Bohrbilder des Projekts anstelle derer seines Artikels. Ein Teil, das **Unverrückbar am übergeordneten Objekt befestigt** ist, nimmt dieses beim Verschieben mit, so wie eine Tür ihr Gehäuse.
+
+**Transparenz (%)** in den Eigenschaften eines Teils lässt erkennen, was dahinter liegt. Bei 100 % wird das Teil nicht gezeichnet. **Montagefreiräume** im Kontextmenü des Bauraum-Navigators zeigt den Platz, den Artikel frei brauchen, als durchscheinende Körper, und die Kollisionsprüfung hält ihn frei.
 
 Die Farben der 3D-Ansicht stehen in den Einstellungen auf der Seite **3D**.
 
@@ -254,24 +266,50 @@ Hilfslinien des Bauraums erscheinen gestrichelt. Eine Ansicht einzelner Objekte 
 <a id="busbars"></a>
 ### Kupferschienen biegen
 
-1. {cmd:insert.copper_busbar} platziert eine Schiene aus einem Artikel und einer Form.
-2. {cmd:edit.copper_rail} ändert Länge, Winkel und Biegungen und stapelt mehrere Schienen zu einem Paket.
-3. {cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge.
+1. Zeichnen Sie die Form im Kontureditor ({cmd:master.new_outline}, Typ **Form (Kupfer)**): Linien ab dem Nullpunkt, eine nach der anderen.
+2. Wählen Sie {cmd:insert.copper_busbar}. Geben Sie Artikel, Form und Biegeradius an. **Flachkant biegen** geht über die breite Seite, **Hochkant biegen** über die schmale. Enthält das 3D-Makro des Artikels eine gebogene Schiene, kommen Form und Radius aus dem Makro.
+3. Klicken Sie auf die Stelle der Schiene. N legt sie in ein neues Kupferbündel; auf einer Schiene kommt sie in deren Bündel. **Um 180° gedreht hinter der Fläche** in der Zeile über der Ansicht setzt sie auf die Rückseite.
+
+Ein Klick wählt das ganze Kupferbündel, mit Umschalt eine einzelne Schiene. Der Bauraum-Navigator zeigt die Bündel unter **Kupferbündel**.
+
+Um eine Schiene zu formen, wählen Sie einen dieser Befehle und klicken auf einen Griff. Statt des letzten Klicks können Sie einen Wert eingeben.
+
+* {cmd:view3d.copper_length} verschiebt ein Ende.
+* {cmd:view3d.copper_angle} dreht alles hinter einer Biegung. Ein Winkel von 0 entfernt die Biegung.
+* {cmd:view3d.copper_positions} verschiebt eine Biegung oder einen Schenkel entlang der Pfeile. Beide Enden bleiben.
+* {cmd:view3d.copper_new_position} fügt eine Biegung ein: Klicken Sie auf das Ende, das bleibt, dann auf die Stelle. Eine breite Seite ergibt eine flache Biegung, eine schmale eine hochkante.
+
+{cmd:edit.copper_rail} zeigt das Kupferbündel, den Radius jeder Biegung und die gestreckte Länge. **Vorgefertigt** schützt die Form.
+
+Eine Schiene auf einer anderen übernimmt deren Ausbrüche. Wenn Sie das automatische Aktualisieren in den Einstellungen ausschalten, nutzen Sie nach einer Änderung {cmd:view3d.copper_cut_outs}. Klicken Sie auf eine Schiene und dann auf einen Schenkel einer anderen, um Ausbrüche von Hand weiterzugeben.
+
+{cmd:settings.bending_tables} enthält, wie viel Länge eine Biegung verbraucht, je Dicke und Radius. Daraus ergibt sich die gestreckte Länge. Klicken Sie in der Tabelle auf einen Radius oder Winkel, um ihn zu ändern oder zu löschen.
 
 <a id="thermal"></a>
 ### Wärme und Gewicht berechnen
 
-* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank oder einzelnen Geräten die Nummer ihres Felds.
+* {cmd:tools.power_dissipation} addiert die Verlustleistung der platzierten Artikel je Klimatisierungsfeld. Geben Sie vorher dem Schrank, der Montageplatte oder einzelnen Geräten in ihren Eigenschaften die Nummer ihres Felds. Der Dialog listet die Felder auf. **Alle Felder des Projekts anzeigen** zeigt auch die der anderen Bauräume. Temperaturen und Aufstellung des Gehäuses können Sie dort eingeben.
 * {cmd:tools.power_distribution_check} meldet Felder, in denen eine Hälfte viel mehr Wärme bekommt als die andere.
 * {cmd:view.power_density_3d} färbt die Geräte nach der Wärme je Fläche.
+* {cmd:view.airflow_3d} zeichnet, wo Geräte kalte Luft ansaugen (blau) und warme ausblasen (rot). Bei einem Klimagerät ist es umgekehrt. {cmd:view.cooled_area_3d} zeigt, wie weit seine kalte Luft reicht. {cmd:view.airflow_area_3d} zeigt die freizuhaltenden Bereiche.
 * {cmd:tools.enclosure_weight} addiert das Gewicht.
 
-Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit.
+Die Werte kommen von den Artikeln. Ein Artikel ohne Wert zählt nicht mit. Eine Baugruppe ohne Gewicht hat das ihrer Komponenten. Die Luftströmung kommt aus den Eigenschaften der Platzierung unter **Klimatisierung**: die Winkel (0 ist gerade von der Montagefläche weg, 90 nach oben), die Reichweite und der freizuhaltende Bereich. Das 3D-Makro eines Artikels kann sie mitbringen.
+
+<a id="cut-outs"></a>
+### Bohrungen und Ausbrüche platzieren
+
+1. Wählen Sie {cmd:view3d.cutout} oder {cmd:view3d.cutout_pattern}. In der Zeile über der Ansicht stehen Typ und Maße oder das Bohrbild.
+2. Klicken Sie auf die Stelle der Bohrung. {cmd:view3d.next_handle} wechselt die Ecke oder Seite, die an der Maus hängt. Mehrere Ausbrüche lassen sich in einer Reihe mit gleichem Abstand platzieren.
+3. Doppelklicken Sie auf einen Ausbruch, um Typ, Maße oder Lage als Zahlen zu ändern.
+
+{cmd:view3d.area_size} verschiebt die Seiten einer Sperrfläche. Eine Sperrfläche nimmt keine Geräte auf, eine Ausschnitt-Sperrfläche keine Bohrungen.
 
 <a id="machining"></a>
 ### Daten an die Fertigung geben
 
-* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu.
+* {cmd:tools.machining_export} schreibt Bohrungen und Ausbrüche von Platten und Türen als DXF oder für eine Maschine. Ein Maschinenschema ordnet den Durchmessern Bohrer zu. Der Export rechnet mit den Werten im Fenster; ein gespeichertes Schema behält sie für das nächste Mal.
+* Der Fräser läuft innerhalb der Kante eines Ausschnitts. Eine NC-Kontur wird nach ihrem NC-Satz für die Maschine gefräst; fehlt er, sagt die Meldung nach dem Export, dass sie wie ein normaler Ausschnitt gefräst wurde. Mit **Stege nachbearbeiten** nimmt ein zweites Programm weg, was das Blech hält.
 * {cmd:file.export_3d} schreibt Bauräume als STEP, VRML, IFC oder glTF. Die Einstellungen eines Formats lassen sich als **Schema** aufheben. **Auf gesamtes Projekt anwenden** nimmt alle Bauräume.
 * {cmd:file.export_design_space} schreibt eine STEP-Datei je Artikel und eine XML-Liste, wo die Artikel stehen, für ein mechanisches CAD-System.
 * {cmd:file.export_production_planning} schreibt die Bearbeitung von Gehäusen als AutomationML.

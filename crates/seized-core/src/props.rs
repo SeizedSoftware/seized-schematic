@@ -203,6 +203,7 @@ impl PropertyRegistry {
             r.define_parts();
             r.define_interruption_messages();
             r.define_layout_spaces();
+            r.mirror_thermal();
             r.mirror_computed();
             r.describe();
             r
@@ -430,6 +431,10 @@ impl PropertyRegistry {
         );
         self.define(
             crate::function::CLASS,
+            PropertyDef::new(m3::OUTLINE_KEY, "Outline", ValueType::Text).internal(),
+        );
+        self.define(
+            crate::function::CLASS,
             PropertyDef::new(m3::ENCLOSURE_SIZE_KEY, "Enclosure size", ValueType::Text).internal(),
         );
         self.define(
@@ -458,20 +463,21 @@ impl PropertyRegistry {
         }
         // MFG-023…027 (ADR-0127): bent busbars, their bundles.
         {
-            use crate::copper as cu;
+            use crate::{copper as cu, copper_rail as cr};
             self.define(
                 crate::function::CLASS,
                 PropertyDef::new(cu::COPPER_KEY, "Bent busbar", ValueType::Bool).internal(),
             );
             for (key, name, t) in [
-                (cu::PATH_KEY, "Form", ValueType::Text),
-                (cu::BEND_RADII_KEY, "Bending radii", ValueType::Text),
+                (cr::PATH_KEY, "Form", ValueType::Text),
+                (cr::BEND_RADII_KEY, "Bending radii", ValueType::Text),
                 (
                     crate::bending::CORRECTIONS_KEY,
                     "Bending corrections",
                     ValueType::Text,
                 ),
-                (cu::STYLE_KEY, "Bending style", ValueType::Text),
+                (cr::FRONT_KEY, "Front", ValueType::Text),
+                (cr::STYLE_KEY, "Bending style", ValueType::Text),
                 (cu::BUNDLE_KEY, "Copper bundle", ValueType::Text),
             ] {
                 self.define(
@@ -480,10 +486,10 @@ impl PropertyRegistry {
                 );
             }
             for (key, name) in [
-                (cu::RADIUS_KEY, "Bending radius"),
-                (cu::WIDTH_KEY, "Width"),
-                (cu::THICKNESS_KEY, "Depth"),
-                (cu::DELIVERY_KEY, "Delivery length"),
+                (cr::RADIUS_KEY, "Bending radius"),
+                (cr::WIDTH_KEY, "Width"),
+                (cr::THICKNESS_KEY, "Depth"),
+                (cr::DELIVERY_KEY, "Delivery length"),
                 (crate::bending::LENGTH_KEY, "Unfolded length"),
             ] {
                 // Written with the path by placing and reshaping only (ADR-0127): a value
@@ -501,10 +507,45 @@ impl PropertyRegistry {
                     .category("Copper"),
             );
             self.define(
+                crate::function::CLASS,
+                PropertyDef::new(
+                    cu::MULTIPLE_KEY,
+                    "Multiple cut-out possible",
+                    ValueType::Bool,
+                )
+                .category("Copper"),
+            );
+            self.define(
+                crate::function::CLASS,
+                PropertyDef::new(cu::HELD_KEY, "Cut-outs taken over held", ValueType::Bool)
+                    .internal(),
+            );
+            self.define(
+                crate::logic3d::CLASS,
+                PropertyDef::new(cu::SOURCES_KEY, "Cut-outs taken over from", ValueType::Text)
+                    .internal(),
+            );
+            self.define(
+                crate::drilling::CUTOUT_CLASS,
+                PropertyDef::new(cu::TAKEN_KEY, "Taken over", ValueType::Bool).internal(),
+            );
+            self.define(
                 cu::BUNDLE_CLASS,
                 PropertyDef::new(cu::BUNDLE_NAME_KEY, "Name", ValueType::Text)
                     .category("Copper bundle"),
             );
+            self.define(
+                cu::BUNDLE_CLASS,
+                PropertyDef::new(cu::BUNDLE_DESCRIPTION_KEY, "Description", ValueType::Text)
+                    .category("Copper bundle"),
+            );
+            // Its full device tag.
+            for b in crate::identifier::DEVICE_BLOCKS {
+                self.define(
+                    cu::BUNDLE_CLASS,
+                    PropertyDef::new(b.key(), b.label(), ValueType::Text).category("Structure"),
+                );
+            }
             self.define(
                 cu::BUNDLE_CLASS,
                 PropertyDef::new(cu::BUNDLE_NUMBER_KEY, "Number", ValueType::Int)
@@ -713,6 +754,13 @@ impl PropertyRegistry {
                     ValueType::Bool,
                 ),
                 (mv::DRILLING_KEY, "Drilling view", ValueType::Bool),
+                (
+                    mv::SILHOUETTES_KEY,
+                    "Display item silhouettes",
+                    ValueType::Bool,
+                ),
+                (mv::EDGE_WIDTH_KEY, "Edge width", ValueType::Coord),
+                (mv::LEGEND_FORM_KEY, "Legend form", ValueType::Text),
                 (mv::UNFOLD_KEY, "Copper unfold", ValueType::Text),
             ] {
                 let d = PropertyDef::new(key, label, t).category("Model view");
@@ -3157,6 +3205,16 @@ impl PropertyRegistry {
                 ValueType::Text,
             ),
         );
+        // ECA-027: which state of its template a generated project was made from.
+        self.define(
+            class::PROJECT,
+            PropertyDef::new(
+                "configurator_template",
+                "Configurator template",
+                ValueType::Text,
+            )
+            .internal(),
+        );
         // T10.10: the integration hub (ADR-0157).
         use crate::harness_hub as hh;
         for (k, n) in [
@@ -3503,6 +3561,12 @@ impl PropertyRegistry {
                 ),
                 (
                     cc::PARAMETER_CLASS,
+                    crate::config_param_def::RESOURCE_SELECTION_KEY,
+                    "Selection values from the resource",
+                    ValueType::Text,
+                ),
+                (
+                    cc::PARAMETER_CLASS,
                     crate::config_resource::FROM_RESOURCE_KEY,
                     "From the resource",
                     ValueType::Bool,
@@ -3554,6 +3618,37 @@ impl PropertyRegistry {
                     td::DISCIPLINE_CLASS,
                     td::LABEL_KEY,
                     "Display name",
+                    ValueType::Text,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::UNIT_KEY,
+                    "Parameter unit",
+                    ValueType::Text,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::SINGLE_FILE_KEY,
+                    "One file for all contents",
+                    ValueType::Bool,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::INTERNAL_KEY,
+                    "Store new resources in the model",
+                    ValueType::Bool,
+                ),
+                (
+                    td::DISCIPLINE_CLASS,
+                    crate::config_plc_symbols::FORMAT_KEY,
+                    "Symbol table",
+                    ValueType::Text,
+                ),
+                (td::DISCIPLINE_CLASS, td::ICON_KEY, "Icon", ValueType::Text),
+                (
+                    td::DISCIPLINE_CLASS,
+                    td::ROOT_LABEL_KEY,
+                    "Name of the root",
                     ValueType::Text,
                 ),
                 (td::PARSER_CLASS, td::START_KEY, "Start", ValueType::Text),
@@ -3759,7 +3854,7 @@ impl PropertyRegistry {
             let t = match v.kind {
                 Kind::Bool => ValueType::Bool,
                 Kind::Int { .. } => ValueType::Int,
-                Kind::Text | Kind::Choice(_) => ValueType::Text,
+                Kind::Text | Kind::Choice(_) | Kind::Secret => ValueType::Text,
             };
             self.define(
                 crate::config_model::MODEL_CLASS,
@@ -4071,6 +4166,43 @@ impl PropertyRegistry {
     /// ADR-0217: what the catalogue lists for strips, plugs and cables in reports and for 3D
     /// functions, on the objects it is computed for; no object has those classes, so property
     /// lists, filters and forms would never offer it.
+    /// ADR-0119, ADR-0142: a placement in a layout space is a function, so what the catalogue
+    /// says of thermal design on placements are function properties (MFG-041, MFG-042).
+    fn mirror_thermal(&mut self) {
+        use crate::thermal as th;
+        use crate::thermal_air as air;
+        let on_placements = [
+            th::FIELD_KEY,
+            th::DEVICE_FIELD_KEY,
+            th::SIMULTANEITY_KEY,
+            th::CURRENT_KEY,
+            th::LOSS_KEY,
+            th::SITUATION_KEY,
+        ];
+        let temperatures = th::TEMPERATURES.map(|(key, _)| key);
+        let angles = [air::INTAKE_KEY, air::DISCHARGE_KEY, air::REACH_KEY];
+        let reserved = air::RESERVED_KEYS.into_iter().flatten();
+        for (class, keys) in [
+            (
+                "3d_function",
+                on_placements.into_iter().chain(temperatures).collect(),
+            ),
+            ("3d_part_placement_thermal_design", angles.to_vec()),
+            ("mechanical_object", reserved.collect::<Vec<_>>()),
+        ] {
+            for key in keys {
+                let Some(mut d) = self.get(class, key).cloned() else {
+                    continue;
+                };
+                d.category = "Thermal design".into();
+                if key == th::SITUATION_KEY {
+                    d = d.choices::<th::Situation>();
+                }
+                self.define(crate::function::CLASS, d);
+            }
+        }
+    }
+
     fn mirror_computed(&mut self) {
         for (carrier, class, keys) in crate::computed::carried() {
             for key in keys {
@@ -5482,6 +5614,8 @@ impl PropertyRegistry {
                         Bool,
                     ),
                     PropertyDef::new(ph::DATA_KEY, "Assignments and value sets", Text).internal(),
+                    // ECM-046: the way from a generated macro back to its component.
+                    PropertyDef::new("configurator_component", "Configurator component", Text),
                 ] {
                     r.define(ph::CLASS, d.category("Placeholder object"));
                 }
@@ -5950,6 +6084,47 @@ impl PropertyRegistry {
                     .internal()
                     .category("Plot frame"),
             );
+        }
+        // ADR-0250: the outline editor's own elements and the outline on its page.
+        {
+            use crate::outline_page as op;
+            for c in op::CLASSES {
+                r.define(
+                    c,
+                    PropertyDef::new(crate::layers::LAYER_KEY, "Layer", Int)
+                        .editor(Editor::Layer)
+                        .category("Outline"),
+                );
+            }
+            for c in [op::RECORD_CLASS, op::DRILL_CLASS, op::FIN_CLASS] {
+                r.define(
+                    c,
+                    PropertyDef::new(op::NC_KEY, "NC data", Text)
+                        .internal()
+                        .category("Outline"),
+                );
+            }
+            for d in [
+                PropertyDef::new(op::KIND_KEY, "Definition point kind", Text).internal(),
+                PropertyDef::new(op::COUNTER_KEY, "Counter", Int),
+                PropertyDef::new(op::SUBCOUNTER_KEY, "Subcounter", Int),
+                PropertyDef::new(op::DIRECTION_KEY, "Direction", Dec),
+                PropertyDef::new(crate::arrangement::KEY, "Property arrangement", Text).internal(),
+                PropertyDef::new(
+                    crate::project_arrangements::REF_KEY,
+                    "Property arrangement name",
+                    Text,
+                )
+                .internal(),
+            ] {
+                r.define(op::POINT_CLASS, d.category("Outline"));
+            }
+            for d in [
+                PropertyDef::new(op::OUTLINE_KEY, "Outline", Text),
+                PropertyDef::new(op::SHOWN_KEY, "NC record shown", Text),
+            ] {
+                r.define(class::PAGE, d.internal().category("Outline"));
+            }
         }
         // ADR-0075: the form editor's own elements and the form on its page.
         {

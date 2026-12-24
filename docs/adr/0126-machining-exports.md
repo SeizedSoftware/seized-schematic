@@ -1,6 +1,6 @@
 # ADR-0126: Machining exports
 
-**Status:** accepted (2026-11-20) · **Spec:** MFG-001, MFG-002, MFG-003, MFG-014, MFG-015, MFG-016, AUTO-035~ (T8.24
+**Status:** accepted (2026-11-20), extended by ADR-0251 · **Spec:** MFG-001, MFG-002, MFG-003, MFG-014, MFG-015, MFG-016, AUTO-035~ (T8.24
 part 1); MFG-017, MFG-018, RPT-016~ (part 2) · **Builds on:** ADR-0138 (drilling patterns and cut-outs),
 ADR-0128 (device logic), ADR-0005 (schemes), ADR-0122 (wire fabrication schemes)
 

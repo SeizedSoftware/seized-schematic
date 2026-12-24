@@ -37,10 +37,14 @@ Select the project in the project catalog. The buttons below the tree then work 
 
 * **Generate electrical project** makes a schematic project from the components, in the folder for output: a page for each page component, with the macros placed and their values filled in. **Open electrical project** opens it.
 * **Generate schematic** does the same into a folder and under a name that you enter.
-* **Generate structure** shows beforehand which pages will be made.
+* **Generate structure** shows beforehand which pages will be made. The structure stands below the project catalog; a click on a component in it goes to the component in the project.
 * **Update IO** assigns the missing PLC addresses. **Overwrite IO** assigns all of them anew.
 
 Forms can hold buttons that generate single pages or 3D layout spaces.
+
+A schematic is generated again after every change of the values. Pages that you drew yourself stay. If the template has changed since, generate the whole project once.
+
+**Open component in configurator** goes from a generated object, or from its page, back to the component that made it. The settings under Configurator, Schematic generation say what generated pages keep: macro boxes, placeholder objects, and the texts that say where fragments go.
 
 <a id="workbench"></a>
 <!-- help: panel:Library catalog; panel:Project catalog; panel:Component; panel:Configurator properties; panel:Configurator project; Insert components; #formula_editor -->
@@ -58,6 +62,8 @@ A formula that works in a project can become the class's own. **Move to library*
 
 The context menu of an object holds what can be done with it: open it, delete it, make a component from a class, or open a project in the project perspective, in this window or in one of its own. Ctrl+click marks several objects, Alt+click opens the class of a component. **Duplicate** copies a class; the copy knows its original. In a project that is still empty, **Add** asks for a level and then lists its components, of which several can be inserted at once. **Show view** in the library catalog opens the other views. **Pin** in an editor keeps a page in view beside the one you choose next.
 
+A resource can be edited from its component. **Edit resource** opens a macro as a project of its own; closing that project saves the macro into the component. If the macro has new variables, a list shows them, and **Transfer** makes parameters of them. Which program opens which type of file is a setting, **Editors of resources**.
+
 An action puts commands on a context menu. Enter a name in the library catalog and click **New action**, then choose the class it is for, where it is offered and the commands it runs in order.
 
 <a id="config-forms"></a>
@@ -65,6 +71,20 @@ An action puts commands on a context menu. Enter a name in the library catalog a
 ### Build forms
 
 A form is an XML document inside a class. The form source panel edits it, as text or as a tree. It offers the elements allowed at the cursor and lists errors.
+
+<a id="config-3d"></a>
+### Describe a control panel in 3D
+
+Components of a layout space stand for the cabinet, its mounting panel, rails, ducts, busbars and devices.
+
+* Give a component a part number. Its size, its 3D macro and its drilling pattern then come from the parts database. The parts database of the model is set in **Model variables…**; without one the configurator uses the open one.
+* A coordinate counts from the lower left corner of the surface. Instead of it, a component can be placed by a point of another one, for example a cut-out in the door in front of a switch on a rail.
+* A door has two surfaces, `Outside` and `Inside`.
+
+<a id="config-plc"></a>
+### Generate a PLC program
+
+A PLC discipline writes the program from templates. In its properties choose a **Symbol table** if the target tool needs one: it lists the connected sensors and actuators with their addresses. **PLC tool command** in the settings starts a program that takes over the files after each generation.
 
 <a id="config-analysis"></a>
 <!-- help: panel:Configurator search; panel:Analysis; panel:Message log -->

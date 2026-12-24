@@ -172,7 +172,8 @@ fn the_viewer_application_and_its_shortcuts_are_served() {
     };
     let (status, page) = get("/viewer/");
     assert_eq!(status, 200);
-    assert!(page.contains("/viewer/shortcuts"));
+    assert!(page.contains("viewer.js"));
+    assert!(get("/viewer/viewer.js").1.contains("/viewer/shortcuts"));
     // CLD-073 AC: pressing 3 opens the 3D area: the table the page loads says so.
     let (status, table) = get("/api/v1/viewer/shortcuts");
     assert_eq!(status, 200);

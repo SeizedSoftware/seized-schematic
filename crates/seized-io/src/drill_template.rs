@@ -73,7 +73,7 @@ pub fn marks(
         } else {
             None
         };
-        let Some(v) = contour(c, f.mirrored, resolved.as_deref()) else {
+        let Some(v) = contour(c, f.mirrored, resolved.as_ref()) else {
             unresolved.push(c.outline.clone());
             continue;
         };
@@ -130,6 +130,7 @@ mod tests {
             label: "MP1".into(),
             size: (200.0, 100.0),
             features: vec![hole(50.0, 30.0, 10.0), hole(150.0, 70.0, 6.0)],
+            ..Field::default()
         }
     }
 

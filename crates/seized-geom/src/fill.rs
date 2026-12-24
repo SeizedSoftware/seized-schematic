@@ -83,6 +83,65 @@ pub fn triangulate(polygon: &[Point]) -> Vec<[usize; 3]> {
     out
 }
 
+/// Polygon `outer` with `holes` cut into it as one closed walk: each hole joined to it by a
+/// line there and back where nothing lies between, so that [`triangulate`] covers what is
+/// left. The holes lie inside `outer` and apart from each other.
+pub fn with_holes(outer: &[Point], holes: &[Vec<Point>]) -> Vec<Point> {
+    let area =
+        |p: &[Point]| -> f64 { (0..p.len()).map(|i| p[i].cross(p[(i + 1) % p.len()])).sum() };
+    let turned = |p: &[Point], ccw: bool| -> Vec<Point> {
+        let mut p = p.to_vec();
+        if (area(&p) > 0.0) != ccw {
+            p.reverse();
+        }
+        p
+    };
+    let mut walk = turned(outer, true);
+    let mut left: Vec<Vec<Point>> = holes
+        .iter()
+        .filter(|h| h.len() > 2)
+        .map(|h| turned(h, false))
+        .collect();
+    while !left.is_empty() {
+        // The shortest join is never crossed by another edge.
+        let mut best = (f64::MAX, 0, 0, 0);
+        for (h, hole) in left.iter().enumerate() {
+            for (j, q) in hole.iter().enumerate() {
+                for (i, p) in walk.iter().enumerate() {
+                    let d = p.distance(*q);
+                    if d < best.0 && opens_to(&walk, i, *q) {
+                        best = (d, h, j, i);
+                    }
+                }
+            }
+        }
+        let (d, h, j, i) = best;
+        if d == f64::MAX {
+            break;
+        }
+        let hole = left.remove(h);
+        let mut round: Vec<Point> = (0..=hole.len())
+            .map(|k| hole[(j + k) % hole.len()])
+            .collect();
+        round.push(walk[i]);
+        walk.splice(i + 1..i + 1, round);
+    }
+    walk
+}
+
+/// Whether `q` lies on the inner side of counter-clockwise `walk` at its corner `i`: of the
+/// two passes of a joined corner only one faces a given direction.
+fn opens_to(walk: &[Point], i: usize, q: Point) -> bool {
+    let n = walk.len();
+    let (a, b, c) = (walk[(i + n - 1) % n], walk[i], walk[(i + 1) % n]);
+    let (left_of_in, left_of_out) = ((b - a).cross(q - b) > 0.0, (c - b).cross(q - b) > 0.0);
+    if (b - a).cross(c - b) >= 0.0 {
+        left_of_in && left_of_out
+    } else {
+        left_of_in || left_of_out
+    }
+}
+
 fn in_triangle(p: Point, a: Point, b: Point, c: Point) -> bool {
     let (d1, d2, d3) = (
         (b - a).cross(p - a),
@@ -127,6 +186,27 @@ pub fn hatch(polygon: &[Point], angle: f64, spacing: f64) -> Vec<(Point, Point)>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holes_are_left_out_of_the_triangles() {
+        let rect = |x: f64, y: f64, w: f64, h: f64| {
+            vec![pt(x, y), pt(x + w, y), pt(x + w, y + h), pt(x, y + h)]
+        };
+        let holes = [
+            rect(10.0, 10.0, 20.0, 20.0),
+            rect(40.0, 10.0, 20.0, 20.0),
+            rect(70.0, 5.0, 10.0, 30.0),
+        ];
+        let walk = with_holes(&rect(0.0, 0.0, 100.0, 40.0), &holes);
+        let covered: f64 = triangulate(&walk)
+            .iter()
+            .map(|[a, b, c]| (walk[*b] - walk[*a]).cross(walk[*c] - walk[*a]) / 2.0)
+            .sum();
+        assert!(
+            (covered - (4000.0 - 400.0 - 400.0 - 300.0)).abs() < 1e-6,
+            "{covered}"
+        );
+    }
 
     #[test]
     fn dashes_follow_the_pattern() {

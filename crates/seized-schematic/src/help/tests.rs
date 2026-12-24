@@ -111,6 +111,8 @@ fn contexts_of_the_program() -> BTreeSet<String> {
         ("component_ui.rs", "pub fn title("),
         ("connection_symbols_ui.rs", "pub fn dialog_title("),
         ("connection_numbering_ui.rs", "pub fn title("),
+        ("drilling3d_ui.rs", "pub fn title("),
+        ("outline_ui.rs", "pub fn title("),
     ] {
         out.extend(match_texts(&section(file, titles, "\n}\n")));
     }

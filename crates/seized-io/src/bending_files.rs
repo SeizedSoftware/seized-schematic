@@ -69,17 +69,23 @@ pub fn copper_xml(item: &CopperItem, project: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// The pipe-bending XML of `pipe` (MFG-047): its points and each elbow's radius; the
+/// The pipe-bending XML of `pipe` (MFG-047): its part's diameter and wall thickness, its
+/// points and each elbow's radius; the
 /// machine's software computes the sawing length and the bend data.
 pub fn pipe_xml(pipe: &PipeItem, project: &str) -> Vec<u8> {
+    let measure = |name: &str, v: Option<f64>| {
+        v.map_or_else(String::new, |v| format!(" {name}=\"{}\"", n(v)))
+    };
     let mut out = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!-- Seized Schematic pipe-bending export (layout of ADR-0141) -->\n\
-         <Pipe software=\"{} {}\" project=\"{}\" name=\"{}\">\n  <Points>\n",
+         <Pipe software=\"{} {}\" project=\"{}\" name=\"{}\"{}{}>\n  <Points>\n",
         seized_core::APP_NAME,
         env!("CARGO_PKG_VERSION"),
         esc(project),
-        esc(&pipe.name)
+        esc(&pipe.name),
+        measure("diameter", pipe.diameter),
+        measure("wallThickness", pipe.wall)
     );
     for p in &pipe.points {
         out.push_str(&format!(
@@ -146,9 +152,12 @@ mod tests {
             name: "Pipe 1".into(),
             points: vec![v3(0.0, 0.0, 0.0), v3(100.0, 0.0, 0.0), v3(100.0, 50.0, 0.0)],
             radii: vec![20.0],
+            diameter: Some(12.0),
+            wall: None,
         };
         let text = String::from_utf8(pipe_xml(&pipe, "P")).unwrap();
         assert_eq!(text.matches("<Point ").count(), 3);
+        assert!(text.contains("name=\"Pipe 1\" diameter=\"12\">"), "{text}");
         assert!(text.contains("<Elbow point=\"2\" radius=\"20\"/>"));
     }
 }

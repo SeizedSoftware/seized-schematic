@@ -108,6 +108,7 @@ pub fn window(state: &mut AppState, ctx: &egui::Context) {
     egui::Window::new(i.tr("Device dimensions"))
         .collapsible(false)
         .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .show(ctx, |ui| {
             ui.label(i.tr("The parts of these devices have no complete dimensions."));
             egui::ScrollArea::vertical()
@@ -293,10 +294,12 @@ impl AppState {
     /// beneath them.
     pub fn delete_items_3d(&mut self, ids: &[ObjectId]) -> Result<(), String> {
         let doc = &self.session().ok_or("no project is open")?.doc;
-        let changes = ids
+        let mut changes: Vec<_> = ids
             .iter()
             .flat_map(|id| d3::delete_with_subordinates(doc, *id))
             .collect();
+        // MFG-025: a copper bundle ends with its last busbar.
+        changes.extend(seized_core::copper::emptied(doc, ids, None));
         self.commit_3d("Delete", changes)
     }
 
@@ -420,14 +423,16 @@ pub fn placement_tab(
     );
 }
 
-/// The keys [`placement_tab`] edits: the dialog holds them whatever its table shows.
-pub const PLACEMENT_TAB_KEYS: [&str; 6] = [
+/// The keys [`placement_tab`] and the format tab edit: the dialog holds them whatever its
+/// table shows.
+pub const ITEM_TAB_KEYS: [&str; 7] = [
     p3::NAME_KEY,
     seized_core::collision3d::LEGEND_KEY,
     seized_core::drilling::USED_PATTERN_KEY,
     seized_core::mounting_list::OUTPUT_KEY,
     seized_core::machining::REQUIRES_HOLES_KEY,
     p3::ATTACHED_KEY,
+    seized_core::mechanics3d::TRANSPARENCY_KEY,
 ];
 
 #[cfg(test)]

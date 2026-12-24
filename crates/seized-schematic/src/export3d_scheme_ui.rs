@@ -167,7 +167,7 @@ pub(crate) fn property_menu(
 
 /// A list of property keys: each a button that removes it, a menu that adds one, and with
 /// `separators` a menu of texts between them.
-fn property_list(
+pub(crate) fn property_list(
     ui: &mut egui::Ui,
     i: &I18n,
     keys: &mut Vec<String>,
@@ -227,12 +227,23 @@ pub fn naming_ui(
     });
 }
 
-/// Which subdirectories the files go into: none, or a level per property.
-pub fn subdirectories_ui(ui: &mut egui::Ui, i: &I18n, output: &mut Output, classes: &[&str]) {
+/// Which subdirectories the files go into: none, with `structure` a level per structure
+/// designation of the item, or a level per property.
+pub fn subdirectories_ui(
+    ui: &mut egui::Ui,
+    i: &I18n,
+    output: &mut Output,
+    classes: &[&str],
+    structure: bool,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.label(i.tr("Subdirectories"));
         let s = &mut output.subdirectories;
         ui.radio_value(s, Subdirectories::None, i.tr("None"));
+        if structure {
+            let by_structure = Subdirectories::ProjectStructure;
+            ui.radio_value(s, by_structure, i.tr("Project structure"));
+        }
         let properties = matches!(s, Subdirectories::Properties(_));
         // Its own id: the file names have a choice of the same name.
         ui.push_id("subdirectories", |ui| {

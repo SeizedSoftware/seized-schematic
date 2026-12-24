@@ -40,6 +40,8 @@ pub enum FormItem {
     FrameField(f64, seized_core::plot_frame::Source),
     /// A column (true) or row text of the plot frame being edited (MD-037): the next index.
     FramePathText(bool),
+    /// What is placed on the outline being edited (ADR-0250).
+    Outline(crate::outline_ui::OutlineItem),
 }
 
 impl FormItem {
@@ -51,11 +53,33 @@ impl FormItem {
             FormItem::FrameField(..) => "Title block field",
             FormItem::FramePathText(true) => "Column text",
             FormItem::FramePathText(false) => "Row text",
+            FormItem::Outline(item) => item.label(),
         }
     }
 
-    fn change(&self, page: ObjectId, at: Point) -> Change {
+    /// What the status line asks for.
+    pub fn prompt(&self) -> &'static str {
         match self {
+            FormItem::Outline(item) => item.prompt(),
+            _ => "Pick where it goes",
+        }
+    }
+
+    /// What is drawn at the cursor while it is placed.
+    pub fn preview(&self, cursor: Point) -> Vec<Shape> {
+        match self {
+            FormItem::Outline(item) => item.preview(cursor),
+            _ => vec![Shape::Circle {
+                center: cursor,
+                radius: 0.5,
+            }],
+        }
+    }
+
+    /// The change placing it; none for what [`AppState::insert_form_item`] works out from
+    /// the page.
+    fn change(&self, page: ObjectId, at: Point) -> Option<Change> {
+        Some(match self {
             FormItem::Placeholder(p) => {
                 form_page::new_placeholder(page, &PlaceholderText { at, ..p.clone() })
             }
@@ -64,16 +88,8 @@ impl FormItem {
             FormItem::FrameField(height, source) => {
                 seized_core::frame_page::new_field(page, at, *height, source.clone())
             }
-            FormItem::FramePathText(column) => seized_core::frame_page::new_path_text(
-                page,
-                at,
-                seized_core::frame_page::PathText {
-                    column: *column,
-                    index: 0,
-                    height: 2.2,
-                },
-            ),
-        }
+            FormItem::FramePathText(_) | FormItem::Outline(_) => return None,
+        })
     }
 }
 
@@ -576,6 +592,9 @@ impl AppState {
         at: Point,
         item: &FormItem,
     ) -> Result<(), String> {
+        if let FormItem::Outline(item) = item {
+            return self.insert_outline_item(page, at, item);
+        }
         let label = self.i18n.tr(item.label()).to_string();
         let change = match item {
             // MD-037: a new column or row text designates the next path without one.
@@ -601,7 +620,7 @@ impl AppState {
                     },
                 )
             }
-            _ => item.change(page, at),
+            _ => item.change(page, at).ok_or("Nothing to insert")?,
         };
         self.commit_on_page(page, label, vec![change])
     }
@@ -648,6 +667,10 @@ impl AppState {
         // ADR-0076: a plot frame's title block field opens its dialog too.
         if o.class == seized_core::frame_page::FIELD_CLASS {
             return self.field_dialog(id).map(Dialog::FrameField);
+        }
+        // ADR-0250: so do an outline's definition points and NC records.
+        if seized_core::outline_page::is_outline_element(o) {
+            return self.outline_element_dialog(id);
         }
         let page = o.parent?;
         let form_type = form_page::header_of(doc, page).ok()?.form_type;
